@@ -933,6 +933,7 @@ BASE_FEATURE_PARAM(int,
 
 BASE_FEATURE(kTlsGreaseSigalgs, base::FEATURE_ENABLED_BY_DEFAULT);
 
+<<<<<<< ours
 BASE_FEATURE(kEnableBackendCleanupTrackerOnHttpCache,
 #if BUILDFLAG(CRONET_BUILD)
              // Disable for Cronet because when a CronetContext is shut down,
@@ -948,5 +949,38 @@ BASE_FEATURE(kEnableBackendCleanupTrackerOnHttpCache,
 
 BASE_FEATURE(kPartitionWebSocketEndpointLocksByNetworkAnonymizationKey,
              base::FEATURE_ENABLED_BY_DEFAULT);
+=======
+#if BUILDFLAG(IS_COBALT)
+BASE_FEATURE(kCobaltHttpCacheFontAndPassThrough,
+             "CobaltHttpCacheFontAndPassThrough",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltQuicDeferAckOnlyPackets,
+             "CobaltQuicDeferAckOnlyPackets",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltQuicReadBatch,
+             "CobaltQuicReadBatch",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+const base::FeatureParam<int> kCobaltQuicReadBatchPackets{
+    &kCobaltQuicReadBatch, "CobaltQuicReadBatch_packets", 16};
+
+BASE_FEATURE(kCobaltEnableQuic,
+             "CobaltEnableQuic",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Cobalt's Finch flattens params across features into one namespace, so
+// the param names are prefixed with the feature name.
+const base::FeatureParam<std::string> kCobaltQuicConnectionOptions{
+    &kCobaltEnableQuic, "CobaltEnableQuic_connection_options",
+    "BWS2,BWRS"};
+const base::FeatureParam<int> kCobaltQuicBrokenInitialDelaySeconds{
+    &kCobaltEnableQuic, "CobaltEnableQuic_broken_initial_delay_s", 10};
+const base::FeatureParam<int> kCobaltQuicBrokenMaxDelaySeconds{
+    &kCobaltEnableQuic, "CobaltEnableQuic_broken_max_delay_s", 1800};
+const base::FeatureParam<bool> kCobaltQuicMarkBrokenOnBlackhole{
+    &kCobaltEnableQuic, "CobaltEnableQuic_mark_broken_on_blackhole", true};
+#endif  // BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
 }  // namespace net::features

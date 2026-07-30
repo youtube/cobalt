@@ -6,9 +6,12 @@ import("//build/config/android/config.gni")
 import("//build/config/c++/c++.gni")
 import("//build/config/unwind.gni")
 
-target(libcxxabi_target_type, "libc++abi") {
+source_set("libc++abi") {
   if (export_libcxxabi_from_executables) {
     visibility = [ "//build/config:executable_deps" ]
+    if (is_cobalt_hermetic_build) {
+      visibility += [ "//buildtools/third_party/libc++" ]
+    }
   } else {
     visibility = [ "//buildtools/third_party/libc++" ]
   }
@@ -16,7 +19,11 @@ target(libcxxabi_target_type, "libc++abi") {
   # Fuchsia builds don't link against any libraries that provide stack
   # unwinding symbols, unlike Linux does with glibc (same applies for Android).
   # Build and link against libunwind manually to get this functionality.
-  if (use_custom_libunwind) {
+  # Neither do the hermetic Cobalt builds, which don't link the platform's
+  # libraries. Link Cobalt's copy.
+  if (is_cobalt_hermetic_build) {
+    deps = [ "//third_party/llvm-project/libunwind:unwind" ]
+  } else if (use_custom_libunwind) {
     deps = [ "//buildtools/third_party/libunwind" ]
   }
 
@@ -62,7 +69,7 @@ target(libcxxabi_target_type, "libc++abi") {
   # TODO(crbug.com/469458284): Remove this once libc++abi is rolled again.
   defines += [ "_LIBCPP_CONSTINIT=constinit" ]
 
-  if (is_linux || is_android) {
+  if ((is_linux || is_android) && !is_cobalt_hermetic_build) {
     defines += [ "_LIBCXXABI_USE_FUTEX" ]
   }
 

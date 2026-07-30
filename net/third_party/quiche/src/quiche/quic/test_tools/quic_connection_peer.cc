@@ -646,5 +646,14 @@ QuicConnectionPeer::GetLastReceivedPacketInfo(QuicConnection* connection) {
   return connection->last_received_packet_info_;
 }
 
+#if BUILDFLAG(IS_COBALT)
+// static
+void QuicConnectionPeer::SetAllowDeferringAckOnlyPackets(
+    QuicConnection* connection,
+    bool allow) {
+  connection->allow_deferring_ack_only_packets_ = allow;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 }  // namespace test
 }  // namespace quic

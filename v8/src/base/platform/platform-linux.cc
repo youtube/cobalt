@@ -47,6 +47,8 @@
 #include "src/base/platform/platform-posix.h"
 #include "src/base/platform/platform.h"
 
+#include "build/build_config.h"
+
 #if !defined(MREMAP_DONTUNMAP)
 // We define this to support building against versions that do not yet expose
 // it. Instead, we check at runtime in KernelSupportsRemapDontUnmap.
@@ -83,6 +85,7 @@ void OS::SignalCodeMovingGC() {
 
 void OS::AdjustSchedulingParams() {}
 
+#if !BUILDFLAG(IS_STARBOARD)
 void* OS::RemapShared(void* old_address, void* new_address, size_t size) {
   void* result =
       mremap(old_address, 0, size, MREMAP_FIXED | MREMAP_MAYMOVE, new_address);
@@ -93,6 +96,7 @@ void* OS::RemapShared(void* old_address, void* new_address, size_t size) {
   DCHECK(result == new_address);
   return result;
 }
+#endif
 
 std::optional<OS::MemoryRange> OS::GetFirstFreeMemoryRangeWithin(
     OS::Address boundary_start, OS::Address boundary_end, size_t minimum_size,
@@ -172,6 +176,7 @@ MemoryRegion FindEnclosingMapping(uintptr_t target_start, size_t size) {
   }
 }
 
+#if !BUILDFLAG(IS_STARBOARD)
 bool KernelSupportsRemapDontUnmap() {
   static bool supported = [] {
     struct utsname buffer;
@@ -189,6 +194,7 @@ bool KernelSupportsRemapDontUnmap() {
 
   return supported;
 }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 }  // namespace
 
 // static
@@ -238,6 +244,9 @@ bool OS::RemapPages(const void* address, size_t size, void* new_address,
 
   int protection = GetProtectionFromMemoryPermission(access);
 
+#if !BUILDFLAG(IS_STARBOARD)
+  // Cobalt: mremap() is not supported on Starboard platforms, so always use
+  // the /proc/self/maps fallback below.
   if (KernelSupportsRemapDontUnmap()) {
     void* result =
         mremap(const_cast<void*>(address), size, size,
@@ -253,6 +262,7 @@ bool OS::RemapPages(const void* address, size_t size, void* new_address,
       return true;
     }
   }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
   // Fallback to reading /proc/self/maps if mremap approach fails.
   MemoryRegion enclosing_region = FindEnclosingMapping(address_addr, size);

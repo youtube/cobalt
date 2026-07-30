@@ -19,8 +19,16 @@
 
 namespace quic {
 class QuicClock;
+#if BUILDFLAG(IS_COBALT)
+class QuicConnection;
+#endif  // BUILDFLAG(IS_COBALT)
 }  // namespace quic
 namespace net {
+#if BUILDFLAG(IS_COBALT)
+namespace test {
+class QuicChromiumPacketReaderPeer;
+}  // namespace test
+#endif  // BUILDFLAG(IS_COBALT)
 
 // If more than this many packets have been read or more than that many
 // milliseconds have passed, QuicChromiumPacketReader::StartReading() yields by
@@ -44,6 +52,9 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
     virtual bool OnPacket(const quic::QuicReceivedPacket& packet,
                           const quic::QuicSocketAddress& local_address,
                           const quic::QuicSocketAddress& peer_address) = 0;
+#if BUILDFLAG(IS_COBALT)
+    virtual quic::QuicConnection* GetConnection();
+#endif  // BUILDFLAG(IS_COBALT)
   };
 
   QuicChromiumPacketReader(std::unique_ptr<DatagramClientSocket> socket,
@@ -82,6 +93,17 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
 
   std::unique_ptr<DatagramClientSocket> socket_;
 
+#if BUILDFLAG(IS_COBALT)
+  friend class test::QuicChromiumPacketReaderPeer;
+
+  // Version of StartReading that reads multiple packets per read call.
+  int StartReadingMultiplePackets();
+  // A completion callback invoked when a multiple packet read completes.
+  void OnReadMultiplePacketComplete(int result);
+  // Return true if reading should continue.
+  bool ProcessMultiplePacketReadResult(int result);
+#endif
+
   raw_ptr<Visitor> visitor_;
   const bool use_read_multiple_;
   bool read_pending_ = false;
@@ -95,6 +117,16 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
 
   base::circular_deque<DatagramMetadata> pending_datagrams_;
 
+#if BUILDFLAG(IS_COBALT)
+  // Static flag to remember when ReadMultiplePackets has ever returned
+  // ERR_NOT_IMPLEMENTED
+  static bool try_reading_multiple_packets_;
+
+  // Results from ReadMultiplePackets.
+  Socket::ReadPacketResults read_results_;
+#endif
+
+  // Note: This has to remain the last member of the class.
   base::WeakPtrFactory<QuicChromiumPacketReader> weak_factory_{this};
 };
 
