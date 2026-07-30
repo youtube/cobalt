@@ -355,6 +355,7 @@ void TestRenderFrameHost::SimulateManifestURLUpdate(const GURL& manifest_url) {
   GetPage().UpdateManifestUrl(manifest_url);
 }
 
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 TestRenderFrameHost* TestRenderFrameHost::AppendFencedFrame() {
   fenced_frames_.push_back(std::make_unique<FencedFrame>(
       weak_ptr_factory_.GetSafeRef(), /* was_discarded= */ false));
@@ -373,6 +374,7 @@ TestRenderFrameHost* TestRenderFrameHost::AppendFencedFrame() {
       base::UnguessableToken::Create());
   return static_cast<TestRenderFrameHost*>(fenced_frame->GetInnerRoot());
 }
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 
 void TestRenderFrameHost::SendNavigate(int nav_entry_id,
                                        bool did_create_new_entry,
@@ -628,6 +630,7 @@ void TestRenderFrameHost::SimulateCommitProcessed(
       same_document);
 }
 
+<<<<<<< ours
 void TestRenderFrameHost::SimulateOnSameDocumentCommitProcessed(
     const base::UnguessableToken& navigation_token,
     bool should_replace_current_entry,
@@ -641,15 +644,24 @@ void TestRenderFrameHost::SetPrefetchedSignedExchangeCacheForTesting(
   prefetched_signed_exchange_cache_ = std::move(cache);
 }
 
+=======
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 void TestRenderFrameHost::CreateHidServiceForTesting(
     mojo::PendingReceiver<blink::mojom::HidService> receiver) {
   RenderFrameHostImpl::GetHidService(std::move(receiver));
 }
+<<<<<<< ours
+=======
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
+#if !BUILDFLAG(IS_COBALT)
 void TestRenderFrameHost::CreateWebUsbServiceForTesting(
     mojo::PendingReceiver<blink::mojom::WebUsbService> receiver) {
   RenderFrameHostImpl::CreateWebUsbService(std::move(receiver));
 }
+#endif
 
 void TestRenderFrameHost::ResetLocalFrame() {
   local_frame_.reset();
