@@ -89,9 +89,15 @@ void AwFieldTrials::RegisterFeatureOverrides(base::FeatureList* feature_list) {
   aw_feature_overrides.DisableFeature(
       blink::features::kEnforceNoopenerOnBlobURLNavigation);
 
+<<<<<<< ours
   // DISABLED_TEMPORARY: https://crbug.com/40593023
+=======
+  // Disable the passthrough on WebView.
+#if BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
+>>>>>>> theirs
   aw_feature_overrides.DisableFeature(
       ::features::kDefaultPassthroughCommandDecoder);
+#endif
 
   // DISABLED_TEMPORARY: https://crbug.com/1493153. HDR does not support webview
   // yet.

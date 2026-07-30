@@ -40,6 +40,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/default_clock.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/permissions_policy/document_policy_feature.mojom-blink.h"
@@ -580,11 +581,18 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
         entries = &long_animation_frame_buffer_;
       break;
 
+<<<<<<< ours
     // Conditional user timing entries are included in other relevant
     // Performance entries. They are not retrievable through Performance
     // interface.
     case PerformanceEntry::kMarkConditional:
       break;
+=======
+#if BUILDFLAG(IS_COBALT)
+    case PerformanceEntry::kCobaltFrame:
+      break;
+#endif
+>>>>>>> theirs
 
     case PerformanceEntry::kInvalid:
       break;

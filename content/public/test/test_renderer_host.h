@@ -148,16 +148,28 @@ class RenderFrameHostTester {
   // Simulates the receipt of a manifest URL.
   virtual void SimulateManifestURLUpdate(const GURL& manifest_url) = 0;
 
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
   // Creates and appends a fenced frame.
   virtual RenderFrameHost* AppendFencedFrame() = 0;
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 
+<<<<<<< ours
   // Creates the HidService and binds `receiver`.
   virtual void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
+=======
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+  // Creates the HidService and binds `receiver`.
+  virtual void CreateHidServiceForTesting(
+      mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
+#if !BUILDFLAG(IS_COBALT)
   // Creates the WebUsbService and binds `receiver`.
   virtual void CreateWebUsbServiceForTesting(
       mojo::PendingReceiver<blink::mojom::WebUsbService> receiver) = 0;
+#endif  // !BUILDFLAG(IS_COBALT)
 
   // Detaches the LocalFrame mojo connection to the renderer. This is useful
   // when tests override the creation logic for the LocalFrame and need the
