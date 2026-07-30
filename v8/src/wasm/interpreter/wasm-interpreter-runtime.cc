@@ -1866,7 +1866,11 @@ void WasmInterpreterRuntime::ClearIndirectCallCacheEntry(
   DirectHandle<TrustedManaged<InterpreterHandle>> handle =
       GetOrCreateInterpreterHandle(isolate, trusted_data);
   WasmInterpreterRuntime* wasm_runtime =
+<<<<<<< ours
       handle->raw()->interpreter()->GetWasmRuntime();
+=======
+      handle->ptr()->interpreter()->GetWasmRuntime();
+>>>>>>> theirs
   // SANDBOX SAFETY: `indirect_call_tables_` is an out-of-cage std::vector.
   // Bounds-check unconditionally (see PurgeIndirectCallCache) so a mismatched
   // {table_index}/{entry_index} can never drive an out-of-cage OOB write.

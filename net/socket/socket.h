@@ -14,6 +14,12 @@
 #include "net/base/net_export.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <stddef.h>
+
+#include "net/base/io_buffer.h"
+#endif
+
 namespace net {
 
 class IOBuffer;
@@ -38,6 +44,47 @@ class NET_EXPORT Socket {
   virtual int Read(IOBuffer* buf,
                    int buf_len,
                    CompletionOnceCallback callback) = 0;
+
+#if BUILDFLAG(IS_COBALT)
+  // The structs' raw pointers (char* buffer and ReadPacketResult* packets)
+  // alias memory owned by ReadPacketResults::buffer. Calling ReleaseBuffer()
+  // (or destroying ReadPacketResults) recycles the backing IOBufferWithSize
+  // into a small bounded pool and clears the raw pointers.
+  struct ReadPacketResult {
+    RAW_PTR_EXCLUSION char* buffer;
+    int result;
+    uint8_t tos = 0;
+  };
+  struct ReadPacketResults {
+    ReadPacketResults();
+    ReadPacketResults(ReadPacketResults&& other) noexcept;
+    ReadPacketResults& operator=(ReadPacketResults&& other) noexcept;
+    ReadPacketResults(const ReadPacketResults&) = delete;
+    ReadPacketResults& operator=(const ReadPacketResults&) = delete;
+    ~ReadPacketResults();
+
+    // Acquires a backing buffer for |max_packets| entries of
+    // |packet_buffer_size| bytes each. Returns false (leaving the results
+    // empty) if arguments are non-positive or the total byte size overflows.
+    // Callers must not modify packets[i].buffer pointers and must only inspect
+    // packets[0..result - 1] because reused buffers retain prior per-packet
+    // results and payloads.
+    [[nodiscard]] bool AcquireBuffer(int max_packets, int packet_buffer_size);
+    void ReleaseBuffer();
+    void clear() { ReleaseBuffer(); }
+
+    static void ClearBufferPoolForTesting();
+    static size_t GetBufferPoolSizeForTesting();
+
+    scoped_refptr<IOBufferWithSize> buffer;
+    int result = 0;
+    int packet_buffer_size = 0;
+    RAW_PTR_EXCLUSION ReadPacketResult* packets = nullptr;
+  };
+  virtual int ReadMultiplePackets(ReadPacketResults* results,
+                                  int read_buffer_size,
+                                  CompletionOnceCallback callback);
+#endif
 
   // Reads data, up to |buf_len| bytes, into |buf| without blocking. Default
   // implementation returns ERR_READ_IF_READY_NOT_IMPLEMENTED. Caller should

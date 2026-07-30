@@ -666,6 +666,14 @@ struct NetworkContextParams {
   // do not have an associated `URLLoaderFactory`.
   pending_remote<URLLoaderNetworkServiceObserver>?
       device_bound_sessions_network_observer;
+
+  // Extra request headers (e.g. Cobalt's Sec-CH-UA-Co-* client hints) that the
+  // network service adds to URLLoader requests targeting potentially
+  // trustworthy URLs (and strips on untrustworthy redirect hops). This avoids
+  // the per-request round trips to the browser that a TrustedHeaderClient
+  // would need. The headers are fixed for the lifetime of the context.
+  [EnableIf=is_cobalt]
+  map<string, string> cobalt_extra_request_headers;
 };
 
 struct NetworkConditions {

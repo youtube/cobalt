@@ -12,9 +12,14 @@
 
 #include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "media/base/media_export.h"
 
 namespace media {
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+class SegmentedByteQueue;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 // Interface for receiving WebM parser events.
 //
@@ -40,6 +45,13 @@ class MEDIA_EXPORT WebMParserClient {
   virtual bool OnUInt(int id, int64_t val);
   virtual bool OnFloat(int id, double val);
   virtual bool OnBinary(int id, base::span<const uint8_t> data);
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Same as above, for the `size` bytes at `offset` in `queue`.
+  virtual bool OnBinary(int id,
+                        SegmentedByteQueue& queue,
+                        int offset,
+                        int size);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Note that |str| is not necessarily a valid WebM string-value; various EBML
   // "s" or "8" string elements are specified as either ASCII-printable (0x20 -
@@ -77,7 +89,15 @@ class MEDIA_EXPORT WebMListParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
+<<<<<<< ours
   int Parse(base::span<const uint8_t> buf);
+=======
+  int Parse(const uint8_t* buf, int size);
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Same as above, for the `size` bytes at `offset` in `queue`.
+  int Parse(SegmentedByteQueue& queue, int offset, int size);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+>>>>>>> theirs
 
   // Returns true if the entire list has been parsed.
   bool IsParsingComplete() const;
@@ -114,7 +134,22 @@ class MEDIA_EXPORT WebMListParser {
   int ParseListElement(int header_size,
                        int id,
                        int64_t element_size,
+<<<<<<< ours
                        base::span<const uint8_t> data);
+=======
+                       const uint8_t* data,
+                       int size);
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Same as above, with the element contents given as the `size` bytes at
+  // `offset` in `queue`.
+  int ParseListElement(int header_size,
+                       int id,
+                       int64_t element_size,
+                       SegmentedByteQueue& queue,
+                       int offset,
+                       int size);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+>>>>>>> theirs
 
   // Called when starting to parse a new list.
   //
@@ -168,6 +203,16 @@ class MEDIA_EXPORT WebMListParser {
 int MEDIA_EXPORT WebMParseElementHeader(base::span<const uint8_t> buf,
                                         int* id,
                                         int64_t* element_size);
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+// Same as above, for the `size` bytes at `offset` in `queue`. The header is
+// read in place unless it straddles a segment boundary.
+int MEDIA_EXPORT WebMParseElementHeader(SegmentedByteQueue& queue,
+                                        int offset,
+                                        int size,
+                                        int* id,
+                                        int64_t* element_size);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 }  // namespace media
 

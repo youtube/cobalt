@@ -36,6 +36,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/threading/sequence_local_storage_slot.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/types/optional_util.h"
@@ -51,14 +52,25 @@
 #include "components/services/storage/public/mojom/storage_service.mojom.h"
 #include "components/services/storage/storage_service_impl.h"
 #include "components/variations/net/variations_http_headers.h"
+<<<<<<< ours
+=======
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+#include "content/browser/aggregation_service/aggregation_service.h"
+#include "content/browser/aggregation_service/aggregation_service_impl.h"
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 #include "content/browser/background_fetch/background_fetch_context.h"
 #include "content/browser/blob_storage/blob_registry_wrapper.h"
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "content/browser/bluetooth/bluetooth_allowed_devices_map.h"
+#endif
 #include "content/browser/broadcast_channel/broadcast_channel_service.h"
 #include "content/browser/browsing_data/clear_site_data_handler.h"
 #include "content/browser/browsing_data/storage_partition_code_cache_data_remover.h"
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/browsing_topics/browsing_topics_site_data_manager_impl.h"
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/buckets/bucket_manager.h"
 #include "content/browser/cache_storage/cache_storage_control_wrapper.h"
 #include "content/browser/code_cache/generated_code_cache.h"
@@ -75,6 +87,12 @@
 #include "content/browser/guest_page_holder_impl.h"
 #include "content/browser/host_zoom_level_context.h"
 #include "content/browser/indexed_db/indexed_db_control_wrapper.h"
+<<<<<<< ours
+=======
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+#include "content/browser/interest_group/interest_group_manager_impl.h"
+#endif
+>>>>>>> theirs
 #include "content/browser/loader/keep_alive_url_loader_service.h"
 #include "content/browser/loader/reconnectable_url_loader_factory.h"
 #include "content/browser/loader/subresource_proxying_url_loader_service.h"
@@ -94,7 +112,9 @@
 #include "content/browser/renderer_host/navigation_state_keep_alive.h"
 #include "content/browser/service_worker/service_worker_client.h"
 #include "content/browser/service_worker/service_worker_context_core.h"
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/service_worker/service_worker_context_wrapper.h"
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/ssl/ssl_client_auth_handler.h"
 #include "content/browser/ssl/ssl_error_handler.h"
 #include "content/browser/ssl_private_key_impl.h"
@@ -188,6 +208,9 @@ namespace {
 using Type = StoragePartitionImpl::ContextType;
 
 const storage::QuotaSettings* g_test_quota_settings;
+#if BUILDFLAG(IS_COBALT)
+const storage::QuotaSettings* g_test_cache_quota_settings;
+#endif
 
 // Timeout after which the
 // History.ClearBrowsingData.Duration.SlowTasks180sStoragePartition histogram is
@@ -993,6 +1016,9 @@ class StoragePartitionImpl::DataDeletionHelper {
       const base::FilePath& path,
       DOMStorageContextWrapper* dom_storage_context,
       storage::QuotaManager* quota_manager,
+#if BUILDFLAG(IS_COBALT)
+      storage::QuotaManager* cache_quota_manager,
+#endif
       storage::SpecialStoragePolicy* special_storage_policy,
       storage::FileSystemContext* filesystem_context,
       network::mojom::CookieManager* cookie_manager,
@@ -1447,7 +1473,6 @@ void StoragePartitionImpl::Initialize(
 
   lock_manager_ = std::make_unique<LockManager<storage::BucketId>>();
 
-
   scoped_refptr<ChromeBlobStorageContext> blob_context =
       ChromeBlobStorageContext::GetFor(browser_context_);
 
@@ -1469,8 +1494,32 @@ void StoragePartitionImpl::Initialize(
           ChromeBlobStorageContext::GetRemoteFor(browser_context_),
           std::move(file_system_access_context), GetIOThreadTaskRunner({}));
 
+  base::FilePath cache_storage_path = path;
+#if BUILDFLAG(IS_COBALT)
+  if (!is_in_memory()) {
+    base::FilePath custom_cache_path =
+        GetContentClient()->browser()->GetCacheStoragePath(
+            browser_context_, partition_path_, relative_partition_path_);
+    if (!custom_cache_path.empty()) {
+      cache_storage_path = custom_cache_path;
+      cache_quota_context_ = base::MakeRefCounted<QuotaContext>(
+          is_in_memory(), cache_storage_path,
+          browser_context_->GetSpecialStoragePolicy(),
+          base::BindRepeating(&StoragePartitionImpl::GetCacheQuotaSettings,
+                              weak_factory_.GetWeakPtr()));
+      cache_quota_manager_ = cache_quota_context_->quota_manager();
+      quota_manager_proxy = cache_quota_manager_->proxy();
+      if (storage_notification_service) {
+        cache_quota_manager_->SetStoragePressureCallback(
+            storage_notification_service
+                ->CreateThreadSafePressureNotificationCallback());
+      }
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   cache_storage_control_wrapper_ = std::make_unique<CacheStorageControlWrapper>(
-      GetIOThreadTaskRunner({}), path,
+      GetIOThreadTaskRunner({}), cache_storage_path,
       browser_context_->GetSpecialStoragePolicy(), quota_manager_proxy,
       ChromeBlobStorageContext::GetRemoteFor(browser_context_));
   base::UmaHistogramTimes(
@@ -1516,8 +1565,10 @@ void StoragePartitionImpl::Initialize(
 
   broadcast_channel_service_ = std::make_unique<BroadcastChannelService>();
 
+#if !BUILDFLAG(IS_COBALT)
   bluetooth_allowed_devices_map_ =
       std::make_unique<BluetoothAllowedDevicesMap>();
+#endif
 
   shared_url_loader_factory_for_browser_process_ = std::make_unique<
       ReconnectableURLLoaderFactoryForIOThreadWrapper>(base::BindRepeating(
@@ -1559,16 +1610,41 @@ void StoragePartitionImpl::Initialize(
 
   bucket_manager_ = std::make_unique<BucketManager>(this);
 
+<<<<<<< ours
+=======
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  if (base::FeatureList::IsEnabled(network::features::kInterestGroupStorage)) {
+    // Auction worklets on non-Android use dedicated processes; on Android due
+    // to high cost of process launch they try to reuse renderers.
+    interest_group_manager_ = std::make_unique<InterestGroupManagerImpl>(
+        path, is_in_memory(),
+#if BUILDFLAG(IS_ANDROID)
+        InterestGroupManagerImpl::ProcessMode::kInRenderer,
+#else
+        InterestGroupManagerImpl::ProcessMode::kDedicated,
+#endif
+        GetURLLoaderFactoryForBrowserProcess(),
+        base::BindRepeating(&BrowserContext::GetKAnonymityServiceDelegate,
+                            // This use of Unretained is safe since the browser
+                            // context owns this storage partition.
+                            base::Unretained(browser_context_)));
+  }
+
+>>>>>>> theirs
   // The Topics API is not available in Incognito mode.
   if (!is_in_memory() &&
       base::FeatureList::IsEnabled(network::features::kBrowsingTopics)) {
     browsing_topics_site_data_manager_ =
         std::make_unique<BrowsingTopicsSiteDataManagerImpl>(path);
   }
+<<<<<<< ours
   base::UmaHistogramTimes(
       "Storage.StoragePartition.InitializeDuration.BackgroundTasks",
       step_timer.Elapsed());
   step_timer = base::ElapsedTimer();
+=======
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
   GeneratedCodeCacheSettings settings =
       GetContentClient()->browser()->GetGeneratedCodeCacheSettings(
@@ -1597,6 +1673,14 @@ void StoragePartitionImpl::Initialize(
 
   font_access_manager_ = FontAccessManager::Create();
 
+<<<<<<< ours
+=======
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  aggregation_service_ =
+      std::make_unique<AggregationServiceImpl>(is_in_memory(), path, this);
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+
+>>>>>>> theirs
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
   if (is_in_memory()) {
     // Pass an empty path if in_memory so that CdmStorage.db is not stored on
@@ -1772,6 +1856,13 @@ QuotaContext* StoragePartitionImpl::GetQuotaContext() {
   return quota_context_.get();
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool StoragePartitionImpl::HasSplitQuota() {
+  DCHECK(initialized_);
+  return cache_quota_context_ != nullptr;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 storage::mojom::CacheStorageControl*
 StoragePartitionImpl::GetCacheStorageControl() {
   DCHECK(initialized_);
@@ -1831,11 +1922,13 @@ BroadcastChannelService* StoragePartitionImpl::GetBroadcastChannelService() {
   return broadcast_channel_service_.get();
 }
 
+#if !BUILDFLAG(IS_COBALT)
 BluetoothAllowedDevicesMap*
 StoragePartitionImpl::GetBluetoothAllowedDevicesMap() {
   DCHECK(initialized_);
   return bluetooth_allowed_devices_map_.get();
 }
+#endif
 
 BlobRegistryWrapper* StoragePartitionImpl::GetBlobRegistry() {
   DCHECK(initialized_);
@@ -1924,17 +2017,43 @@ StoragePartitionImpl::GetDeviceBoundSessionManager() {
 #endif  // BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
 }
 
+<<<<<<< ours
+=======
+InterestGroupManager* StoragePartitionImpl::GetInterestGroupManager() {
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  DCHECK(initialized_);
+  return interest_group_manager_.get();
+#else
+  return nullptr;
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+}
+
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 BrowsingTopicsSiteDataManager*
 StoragePartitionImpl::GetBrowsingTopicsSiteDataManager() {
   DCHECK(initialized_);
   return browsing_topics_site_data_manager_.get();
 }
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
 ContentIndexContextImpl* StoragePartitionImpl::GetContentIndexContext() {
   DCHECK(initialized_);
   return content_index_context_.get();
 }
 
+<<<<<<< ours
+=======
+AggregationService* StoragePartitionImpl::GetAggregationService() {
+  DCHECK(initialized_);
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  return aggregation_service_.get();
+#else
+  return nullptr;
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+}
+
+>>>>>>> theirs
 leveldb_proto::ProtoDatabaseProvider*
 StoragePartitionImpl::GetProtoDatabaseProvider() {
   if (!proto_database_provider_) {
@@ -2577,6 +2696,21 @@ void StoragePartitionImpl::OnSharedStorageHeaderReceived(
   std::move(callback).Run();
 }
 
+<<<<<<< ours
+=======
+void StoragePartitionImpl::OnAdAuctionEventRecordHeaderReceived(
+    network::AdAuctionEventRecord event_record,
+    const std::optional<url::Origin>& top_frame_origin) {
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  DCHECK(browser_context());
+  interest_group_manager_->RecordViewClick(
+      *browser_context(),
+      url_loader_network_observers_.current_context().navigation_or_document(),
+      top_frame_origin, std::move(event_record));
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+}
+
+>>>>>>> theirs
 void StoragePartitionImpl::Clone(
     mojo::PendingReceiver<network::mojom::URLLoaderNetworkServiceObserver>
         observer) {
@@ -2859,8 +2993,24 @@ void StoragePartitionImpl::ClearDataImpl(
   helper->ClearData(
       storage_key, filter_builder, std::move(storage_key_policy_matcher),
       std::move(cookie_deletion_filter), GetPath(), dom_storage_context_.get(),
+<<<<<<< ours
       quota_manager_.get(), special_storage_policy_.get(),
       filesystem_context_.get(), GetCookieManagerForBrowserProcess(),
+=======
+      quota_manager_.get(),
+#if BUILDFLAG(IS_COBALT)
+      cache_quota_manager_.get(),
+#endif
+      special_storage_policy_.get(), filesystem_context_.get(),
+      GetCookieManagerForBrowserProcess(),
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+      interest_group_manager_.get(),
+      aggregation_service_.get(),
+#else
+      nullptr,
+      nullptr,
+#endif
+>>>>>>> theirs
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
       cdm_storage_manager_.get(),
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
@@ -2958,6 +3108,9 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
     const base::FilePath& path,
     DOMStorageContextWrapper* dom_storage_context,
     storage::QuotaManager* quota_manager,
+#if BUILDFLAG(IS_COBALT)
+    storage::QuotaManager* cache_quota_manager,
+#endif
     storage::SpecialStoragePolicy* special_storage_policy,
     storage::FileSystemContext* filesystem_context,
     network::mojom::CookieManager* cookie_manager,
@@ -3055,6 +3208,7 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
                 CreateTaskCompletionClosure(TracingDataType::kCookies))));
   }
 
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   // It is not expected to only delete internal interest group data, or to
   // request interest group removal to be extra-thorough w/o asking for
   // interest group removal.
@@ -3063,6 +3217,15 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
   DCHECK(!(remove_mask_ & REMOVE_DATA_MASK_INTEREST_GROUPS_USER_CLEAR) ||
          remove_mask_ & REMOVE_DATA_MASK_INTEREST_GROUPS);
 
+<<<<<<< ours
+=======
+  if (remove_mask_ & REMOVE_DATA_MASK_INTEREST_GROUP_PERMISSIONS_CACHE) {
+    if (interest_group_manager) {
+      interest_group_manager->ClearPermissionsCache();
+    }
+  }
+#endif
+>>>>>>> theirs
 
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
   if ((remove_mask_ & REMOVE_DATA_MASK_MEDIA_LICENSES)) {
@@ -3085,6 +3248,17 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
         storage_key, storage_policy_ref, combined_storage_key_matcher,
         perform_storage_cleanup,
         CreateTaskCompletionClosure(TracingDataType::kQuota));
+#if BUILDFLAG(IS_COBALT)
+    if (cache_quota_manager &&
+        (remove_mask_ & REMOVE_DATA_MASK_CACHE_STORAGE)) {
+      ClearQuotaManagedData(
+          cache_quota_manager, begin, end,
+          StoragePartitionImpl::GenerateQuotaClientTypes(remove_mask_),
+          storage_key, storage_policy_ref, combined_storage_key_matcher,
+          perform_storage_cleanup,
+          CreateTaskCompletionClosure(TracingDataType::kQuota));
+    }
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
   if (remove_mask_ & REMOVE_DATA_MASK_LOCAL_STORAGE) {
@@ -3135,6 +3309,25 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
     }
   }
 
+<<<<<<< ours
+=======
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+  if (aggregation_service &&
+      (remove_mask_ & REMOVE_DATA_MASK_AGGREGATION_SERVICE)) {
+    // Currently the aggregation service only stores public keys and we don't
+    // have information on the page/context that uses the public key origin,
+    // therefore we don't check origins and instead just delete all rows in the
+    // given time range.
+    // TODO(crbug.com/40210305): Consider fine-grained deletion of public keys.
+    // TODO(crbug.com/40815455): Consider adding aggregation service origins to
+    // `CookiesTreeModel`.
+    aggregation_service->ClearData(
+        begin, end, generic_filter,
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            CreateTaskCompletionClosure(TracingDataType::kAggregationService)));
+  }
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
   if (remove_mask_ & REMOVE_DATA_MASK_DEVICE_BOUND_SESSIONS &&
       device_bound_session_manager) {
     device_bound_session_manager->DeleteAllSessions(
@@ -3281,10 +3474,12 @@ void StoragePartitionImpl::ResetURLLoaderFactories() {
       ->Reset();
 }
 
+#if !BUILDFLAG(IS_COBALT)
 void StoragePartitionImpl::ClearBluetoothAllowedDevicesMapForTesting() {
   DCHECK(initialized_);
   bluetooth_allowed_devices_map_->Clear();
 }
+#endif
 
 void StoragePartitionImpl::AddObserver(DataRemovalObserver* observer) {
   data_removal_observers_.AddObserver(observer);
@@ -3456,6 +3651,18 @@ void StoragePartitionImpl::OverrideSharedWorkerServiceForTesting(
   shared_worker_service_ = std::move(shared_worker_service);
 }
 
+<<<<<<< ours
+=======
+
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+void StoragePartitionImpl::OverrideAggregationServiceForTesting(
+    std::unique_ptr<AggregationService> aggregation_service) {
+  DCHECK(initialized_);
+  aggregation_service_ = std::move(aggregation_service);
+}
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+
+>>>>>>> theirs
 void StoragePartitionImpl::OverrideDeviceBoundSessionManagerForTesting(
     std::unique_ptr<network::mojom::DeviceBoundSessionManager>
         device_bound_session_manager) {
@@ -3477,6 +3684,27 @@ void StoragePartitionImpl::GetQuotaSettings(
       GetPath(), browser_context_->IsOffTheRecord(),
       storage::GetDefaultDeviceInfoHelper(), std::move(callback));
 }
+
+#if BUILDFLAG(IS_COBALT)
+void StoragePartitionImpl::GetCacheQuotaSettings(
+    storage::OptionalQuotaSettingsCallback callback) {
+  if (g_test_cache_quota_settings) {
+    // For debugging tests harness can inject settings.
+    std::move(callback).Run(*g_test_cache_quota_settings);
+    return;
+  }
+
+  base::FilePath cache_path =
+      GetContentClient()->browser()->GetCacheStoragePath(
+          browser_context_, partition_path_, relative_partition_path_);
+  if (cache_path.empty()) {
+    cache_path = GetPath();
+  }
+
+  GetContentClient()->browser()->GetCacheQuotaSettings(
+      browser_context_, cache_path, std::move(callback));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void StoragePartitionImpl::InitNetworkContext() {
   network::mojom::NetworkContextParamsPtr context_params =
@@ -3612,6 +3840,13 @@ void StoragePartition::SetDefaultQuotaSettingsForTesting(
     const storage::QuotaSettings* settings) {
   g_test_quota_settings = settings;
 }
+
+#if BUILDFLAG(IS_COBALT)
+void StoragePartition::SetDefaultCacheQuotaSettingsForTesting(
+    const storage::QuotaSettings* settings) {
+  g_test_cache_quota_settings = settings;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 mojo::PendingRemote<network::mojom::CookieAccessObserver>
 StoragePartitionImpl::CreateCookieAccessObserverForServiceWorker() {
