@@ -338,6 +338,15 @@ class AccessibilityStateDelegateImpl {
     public int getRecommendedTimeoutMillis(int minimumTimeout, int nonA11yTimeout) {
         if (!mInitialized) updateAccessibilityServices();
 
+        // NEW GUARD: AccessibilityManager#getRecommendedTimeoutMillis is API 29 (Android Q).
+        // Below Q the method does not exist; return the documented fallback (the max of the two
+        // timeouts, exactly as the javadoc above specifies for versions < Q).
+        // WARNING: upstream has no guard here, because upstream's floor is API 29; a roll that
+        // rewrites this code will drop the guard silently.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return Math.max(minimumTimeout, nonA11yTimeout);
+        }
+
         int recommendedTimeout =
                 fetchAccessibilityManager()
                         .getRecommendedTimeoutMillis(
