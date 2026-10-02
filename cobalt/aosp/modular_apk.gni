@@ -101,11 +101,13 @@ template("modular_apk") {
     }
 
     # The platform provides the fonts from cobalt_font_package.
-    renaming_sources += [ "$root_build_dir/fonts/fonts.xml" ]
+    renaming_sources +=
+        [ "$sb_static_contents_output_data_dir/fonts/fonts.xml" ]
     renaming_destinations += [ "fonts/fonts.xml" ]
     foreach(_font, font_files) {
       _font_file = get_path_info(_font, "file")
-      renaming_sources += [ "$root_build_dir/fonts/$_font_file" ]
+      renaming_sources +=
+          [ "$sb_static_contents_output_data_dir/fonts/$_font_file" ]
       renaming_destinations += [ "fonts/$_font_file" ]
     }
 

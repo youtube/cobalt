@@ -24,5 +24,5 @@ copy("nplb_file_tests_data") {
 
   subdir = "starboard/nplb/file_tests"
 
-  outputs = [ "$sb_static_contents_output_data_dir/test/$subdir/{{source_target_relative}}" ]
+  outputs = [ "$root_out_dir/test/$subdir/{{source_target_relative}}" ]
 }

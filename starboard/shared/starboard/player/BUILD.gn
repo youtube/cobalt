@@ -47,7 +47,7 @@ action("player_download_test_data") {
 
   sha_outputs = []
   subdir = "starboard/shared/starboard/player"
-  outdir = "$sb_static_contents_output_data_dir/test/$subdir"
+  outdir = "$root_out_dir/test/$subdir"
   foreach(sha_source, sha_sources) {
     sha_outputs +=
         [ string_join("/",

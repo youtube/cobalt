@@ -17,7 +17,7 @@ Book: /youtube/cobalt/_book.yaml
 | **`sb_enable_lib`**<br><br> Enables embedding Cobalt as a shared library within another app. This requires a 'lib' starboard implementation for the corresponding platform.<br><br>The default value is `false`. |
 | **`sb_evergreen_compatible_use_libunwind`**<br><br> Whether to use the libunwind library on Evergreen compatible platform.<br><br>The default value is `false`. |
 | **`sb_filter_based_player`**<br><br> Used to indicate that the player is filter based.<br><br>The default value is `true`. |
-| **`sb_static_contents_output_data_dir`**<br><br> Directory path to static contents' data.<br><br>The default value is `"/project_out_dir"`. |
+| **`sb_static_contents_output_data_dir`**<br><br> Directory path where static content (fonts and SSL certificates) is staged in the build output. Test data is staged in $root_out_dir instead, next to its test executable.<br><br>The default value is `"/project_out_dir"`. |
 | **`source_set_configs`**<br><br> Target-specific configurations for source_set targets.<br><br>The default value is `[]`. |
 | **`starboard_level_final_executable_type`**<br><br>The default value is `"executable"`. |
 | **`starboard_level_gtest_target_type`**<br><br>The default value is `"executable"`. |

@@ -185,7 +185,7 @@ if (current_toolchain == starboard_toolchain) {
       "testdata/uncompressed",
     ]
     subdir = "starboard/elf_loader"
-    outputs = [ "$sb_static_contents_output_data_dir/test/$subdir/{{source_target_relative}}" ]
+    outputs = [ "$root_out_dir/test/$subdir/{{source_target_relative}}" ]
   }
 
   static_library("constants") {

@@ -27,8 +27,10 @@ declare_args() {
   # requires a 'lib' starboard implementation for the corresponding platform.
   sb_enable_lib = false
 
-  # Directory path to static contents' data.
-  sb_static_contents_output_data_dir = "$root_out_dir"
+  # Directory path where static content (fonts and SSL certificates) is staged
+  # in the build output. Test data is staged in $root_out_dir instead, next to
+  # its test executable.
+  sb_static_contents_output_data_dir = "$root_build_dir"
 
   # Whether to use the libunwind library on Evergreen compatible platform.
   sb_evergreen_compatible_use_libunwind = false

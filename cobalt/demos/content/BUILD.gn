@@ -128,7 +128,5 @@ copy("demos_testdata") {
     ]
   }
 
-  outputs = [
-    "$sb_static_contents_output_data_dir/test/demos/{{source_target_relative}}",
-  ]
+  outputs = [ "$root_out_dir/test/demos/{{source_target_relative}}" ]
 }
