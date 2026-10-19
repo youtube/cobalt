@@ -122,6 +122,11 @@
 #include "services/service_manager/public/cpp/interface_provider.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/base_paths.h"
+#include "base/test/scoped_path_override.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using net::CanonicalCookie;
 using CookieDeletionFilter = network::mojom::CookieDeletionFilter;
 using CookieDeletionFilterPtr = network::mojom::CookieDeletionFilterPtr;
@@ -898,9 +903,15 @@ class StoragePartitionShaderClearTest : public testing::Test {
     InitGpuDiskCacheFactorySingleton();
 
     gpu::GpuDiskCacheType type = gpu::GpuDiskCacheType::kGlShaders;
-    auto handle = GetGpuDiskCacheFactorySingleton()->GetCacheHandle(
-        type, browser_context()->GetDefaultStoragePartition()->GetPath().Append(
-                  gpu::GetGpuDiskCacheSubdir(type)));
+#if BUILDFLAG(IS_COBALT)
+    base::FilePath cache_path = GetCobaltGpuDiskCachePath(type);
+#else
+    base::FilePath cache_path =
+        browser_context()->GetDefaultStoragePartition()->GetPath().Append(
+            gpu::GetGpuDiskCacheSubdir(type));
+#endif
+    auto handle =
+        GetGpuDiskCacheFactorySingleton()->GetCacheHandle(type, cache_path);
     cache_ =
         GetGpuDiskCacheFactorySingleton()->Create(handle, base::DoNothing());
   }
@@ -926,6 +937,9 @@ class StoragePartitionShaderClearTest : public testing::Test {
   TestBrowserContext* browser_context() { return browser_context_.get(); }
 
  private:
+#if BUILDFLAG(IS_COBALT)
+  base::ScopedPathOverride cache_override_{base::DIR_CACHE};
+#endif
   content::BrowserTaskEnvironment task_environment_;
   std::unique_ptr<TestBrowserContext> browser_context_;
 
