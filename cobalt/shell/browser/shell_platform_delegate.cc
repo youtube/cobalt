@@ -224,9 +224,6 @@ void ShellPlatformDelegate::OnReveal() {
 
   content::RestoreGpuProcessOnUI();
   base::HangWatcher::Resume();
-  // Clear the concealed state in StarboardRenderer so subsequent playback or
-  // pipeline resume requests can create new SbPlayer instances.
-  media::StarboardRenderer::ResumeActiveRenderers();
   pending_reveal_web_contents_.clear();
   bool started_waiting = false;
   for (auto* shell : Shell::windows()) {
@@ -246,6 +243,14 @@ void ShellPlatformDelegate::OnReveal() {
 #endif
     }
     RevealShell(shell);
+  }
+  // Clear the concealed state in StarboardRenderer after RevealShell() has
+  // created the new SbWindow so subsequent playback or pipeline resume requests
+  // can create new SbPlayer instances. Skip resuming if SbWindowCreate() failed
+  // (!HasPlatformWindow()), since the lifecycle controller immediately
+  // re-conceals.
+  if (HasPlatformWindow()) {
+    media::StarboardRenderer::ResumeActiveRenderers();
   }
   is_visible_ = true;
 }
