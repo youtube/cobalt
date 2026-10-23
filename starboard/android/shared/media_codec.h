@@ -89,6 +89,7 @@ class MediaCodec {
     bool enable_ndk_video = false;
     // True for video with more than 8 bits per channel.
     bool is_high_bit_depth = false;
+    bool enable_reuse_video_codec = false;
   };
 
   static constexpr int32_t kBufferFlagCodecConfig = 2;
