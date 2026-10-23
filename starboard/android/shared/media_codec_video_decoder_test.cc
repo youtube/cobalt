@@ -1244,6 +1244,109 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_TRUE(fake_video_surface_.visibility_changes().empty());
   EXPECT_FALSE(error_called_);
 }
+
+ExperimentalFeatures MakeReuseVideoCodecFeatures() {
+  return ExperimentalFeatures(ExperimentalFeatures::Map{
+      {std::string(kMediaReuseVideoCodec.key()), int64_t{1}}});
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ReuseVideoCodecHidesOnTeardownAndShowsOnFirstDraw) {
+  if (android_get_device_api_level() < 34) {
+    GTEST_SKIP() << "Requires API level 34+";
+  }
+  // A cached codec keeps the surface from being cleared via EGL, so codecs are
+  // reused only together with hiding the surface on teardown and showing it
+  // with the first frame of the next playback.
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                MakeReuseVideoCodecFeatures(),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/{},
+                /*use_android_overlay=*/false);
+  auto platform_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(platform_options.has_value());
+  EXPECT_TRUE(platform_options->enable_reuse_video_codec);
+
+  InitializeDecoderWithDrawing();
+  ASSERT_THAT(DecodeFrame(/*index=*/0, /*timestamp=*/10000), Optional(true));
+  EXPECT_EQ(fake_video_surface_.show_with_next_frame_count(), 1);
+
+  decoder_.reset();
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 0);
+  EXPECT_EQ(fake_video_surface_.visibility_changes(), std::vector<bool>{false});
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ReuseVideoCodecRequiresApplyTransactionToFrameOnSurfaceCleanup) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+
+  // Without hiding the surface on teardown, codecs are not reused, and the
+  // surface is cleaned up via EGL like without reuse.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                MakeReuseVideoCodecFeatures(),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/{},
+                /*use_android_overlay=*/false);
+  auto platform_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(platform_options.has_value());
+  EXPECT_FALSE(platform_options->enable_reuse_video_codec);
+
+  InitializeDecoderWithDrawing();
+  EXPECT_THAT(DecodeFrame(/*index=*/0, /*timestamp=*/10000), Optional(true));
+  EXPECT_EQ(fake_video_surface_.show_with_next_frame_count(), 0);
+
+  decoder_.reset();
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
+  EXPECT_TRUE(fake_video_surface_.visibility_changes().empty());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ReuseVideoCodecIsDisabledForAndroidOverlaySurfaces) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+
+  // Decoders rendering to an AndroidOverlay surface don't hide the surface on
+  // teardown, so they don't reuse codecs either.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                MakeReuseVideoCodecFeatures());
+  auto platform_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(platform_options.has_value());
+  EXPECT_FALSE(platform_options->enable_reuse_video_codec);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, ReuseVideoCodecIsDisabledWithExoPlayer) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+  // The surface isn't hidden on teardown with ExoPlayer enabled, so codecs are
+  // not reused either.
+  scoped_feature_list.InitAndEnableFeature(features::kEnableExoPlayer);
+
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                MakeReuseVideoCodecFeatures(),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/{},
+                /*use_android_overlay=*/false);
+  auto platform_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(platform_options.has_value());
+  EXPECT_FALSE(platform_options->enable_reuse_video_codec);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, ReuseVideoCodecIsDisabledByDefault) {
+  CreateDecoder();
+  auto platform_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(platform_options.has_value());
+  EXPECT_FALSE(platform_options->enable_reuse_video_codec);
+}
 #endif  // !BUILDFLAG(IS_STARBOARD)
 
 }  // namespace

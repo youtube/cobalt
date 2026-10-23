@@ -41,6 +41,7 @@ import dev.cobalt.coat.javabridge.CobaltJavaScriptInterface;
 import dev.cobalt.coat.javabridge.HTMLMediaElementExtension;
 import dev.cobalt.features.CobaltFeatureList;
 import dev.cobalt.media.AudioOutputManager;
+import dev.cobalt.media.MediaCodecCache;
 import dev.cobalt.media.MediaCodecCapabilitiesLogger;
 import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.shell.Shell;
@@ -666,6 +667,9 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   @Override
   protected void onStop() {
     long stopTimestamp = System.nanoTime() / 1000L;
+    // Releases the idle cached codec, if any. A codec still used by a player is released, instead
+    // of cached, when the player lets go of it.
+    MediaCodecCache.stopCaching();
     if (isNvidiaShield()) {
       unregisterDisplayListener();
     }
