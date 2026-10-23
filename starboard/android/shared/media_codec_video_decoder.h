@@ -259,6 +259,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
   const uint32_t decoder_improvements_flags_;
+  // True if the punch-out video surface is hidden on teardown, and shown
+  // together with the first frame of the next playback, instead of being
+  // cleared via EGL. See |kApplyTransactionToFrameOnSurfaceCleanup|.
   const bool apply_transaction_to_frame_on_surface_cleanup_;
 
   // On some platforms tunnel mode is only supported in the secure pipeline.  So
@@ -310,6 +313,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool end_of_stream_written_ = false;
   volatile int64_t first_buffer_timestamp_;  // microseconds
   std::atomic_bool has_new_texture_available_{false};
+  // Set when the first frame is drawn, or when the surface is hidden on
+  // teardown, so that the surface is shown at most once per decoder.
   std::atomic_bool has_drawn_first_frame_{false};
 
   // Accessed only on the decoder thread. |owns_video_surface_| tracks active
@@ -317,6 +322,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // across codec resets/teardowns unless the surface itself is destroyed.
   bool owns_video_surface_ = false;
   bool needs_surface_reset_or_cleanup_ = false;
+  // Only used on the decoder thread.
   bool has_hidden_video_surface_on_teardown_ = false;
   std::mutex surface_destroy_mutex_;
   std::condition_variable surface_condition_variable_;
