@@ -15,10 +15,15 @@
 #include "cobalt/shell/browser/h5vcc_scheme_url_loader_factory.h"
 
 #include <string>
+#include <utility>
 
+#include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
+#include "cobalt/shell/browser/splash_cache_reader.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "cobalt/shell/common/url_constants.h"
 #include "cobalt/testing/browser_tests/browser/test_shell.h"
@@ -159,17 +164,16 @@ class H5vccSchemeURLLoaderFactoryCacheBrowserTest
     // is disabled by default. Browser tests can't override features once the
     // browser starts, e.g., with a ScopedFeatureList in
     // CreatedBrowserMainParts(), which fails a DCHECK on Android, so this
-    // overrides it in the factory before the browser starts. Otherwise, the
-    // feature's default applies.
-    H5vccSchemeURLLoaderFactory::SetCachedSplashFileEnabledForTesting(
+    // overrides it with SetCachedSplashFileEnabledForTesting() before the
+    // browser starts. Otherwise, the feature's default applies.
+    SetCachedSplashFileEnabledForTesting(
         enable_cached_splash_file_ ? std::optional<bool>(true) : std::nullopt);
     H5vccSchemeURLLoaderFactoryBrowserTest::SetUp();
   }
 
   void TearDown() override {
     H5vccSchemeURLLoaderFactoryBrowserTest::TearDown();
-    H5vccSchemeURLLoaderFactory::SetCachedSplashFileEnabledForTesting(
-        std::nullopt);
+    SetCachedSplashFileEnabledForTesting(std::nullopt);
   }
 
   // Verifies that the splash video is correctly loaded from the cache (or
@@ -432,6 +436,73 @@ IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
   EXPECT_GE(EvalJs(shell(), kScript).ExtractDouble(), 990);
 }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+// splash.html?native_video=true requests a video hole player through
+// MediaFactory::CreateMediaPlayer() and reaches HAVE_ENOUGH_DATA without MSE.
+IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
+                       LoadSplashHtmlNativeVideo) {
+  GURL splash_url(std::string(kH5vccEmbeddedScheme) +
+                  "://splash.html?native_video=true");
+  ASSERT_TRUE(NavigateToURL(shell(), splash_url));
+
+  constexpr char kScript[] = R"(
+    (async () => {
+      if (!document.documentElement.classList.contains('native-video')) {
+        return 'Missing native-video class';
+      }
+      const video = document.getElementById('video');
+      if (!video) {
+        return 'No video element';
+      }
+      if (!video.src.startsWith('blob:') ||
+          !video.src.endsWith('#cobalt-video-hole')) {
+        return 'Unexpected src: ' + video.src;
+      }
+      if (video.readyState < 4) {
+        await new Promise((resolve, reject) => {
+          video.addEventListener('canplaythrough', resolve, {once: true});
+          video.addEventListener(
+              'error',
+              () => reject('Video error: ' + (video.error?.code ?? 'unknown')),
+              {once: true});
+        });
+      }
+      return [
+        video.readyState,
+        video.videoWidth + 'x' + video.videoHeight,
+        video.duration === Infinity ? 'Infinity' : String(video.duration),
+      ].join('|');
+    })();
+  )";
+  EXPECT_EQ("4|1920x1080|Infinity", EvalJs(shell(), kScript));
+}
+
+// A regular web page cannot create a VideoHoleWebMediaPlayer using the
+// #cobalt-video-hole fragment.
+IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
+                       VideoHoleRejectedForWebOrigin) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
+
+  constexpr char kScript[] = R"(
+    (async () => {
+      const video = document.createElement('video');
+      document.body.appendChild(video);
+      const outcome = new Promise((resolve) => {
+        video.addEventListener('error', () => resolve('error'), {once: true});
+        video.addEventListener(
+            'loadedmetadata', () => resolve('loaded'), {once: true});
+      });
+      video.src = URL.createObjectURL(new Blob()) + '#cobalt-video-hole';
+      const result = await outcome;
+      return result + '|' + video.readyState + '|' + video.videoWidth;
+    })();
+  )";
+  EXPECT_EQ("error|0|0", EvalJs(shell(), kScript));
+}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryCacheBrowserTest,
                        LoadSplashVideoNoCache) {
   VerifySplashVideoFromCacheWithContent(
@@ -503,6 +574,99 @@ IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryCacheDisabledBrowserTest,
       /*content=*/"aaabbbccc", /*expected_content=*/"BUILTIN_SPLASH_480",
       /*expected_uma_state=*/
       SplashScreenFetchedState::kSkippedCachedAssets);
+}
+
+// The reader of the video played natively, with NativeVideoSplashScreen.
+class SplashCacheReaderBrowserTest
+    : public H5vccSchemeURLLoaderFactoryCacheBrowserTest {
+ public:
+  SplashCacheReaderBrowserTest() = default;
+
+  // Puts `content` as splash.webm in the cache `cache_name` of the splash
+  // domain.
+  void PutSplashVideoInCache(const std::string& cache_name,
+                             const std::string& content) {
+    ASSERT_TRUE(embedded_test_server()->Start());
+    H5vccSchemeURLLoaderFactory::SetSplashDomainForTesting(
+        embedded_test_server()->base_url().spec());
+    EXPECT_TRUE(
+        NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
+    EXPECT_EQ("Success", EvalJs(shell(), base::StringPrintf(R"(
+      (async () => {
+        const cache = await caches.open('%s');
+        await cache.put('splash.webm',
+                        new Response(new Blob(['%s'], {type: 'video/webm'})));
+        return 'Success';
+      })();
+    )",
+                                                            cache_name.c_str(),
+                                                            content.c_str())));
+  }
+
+  // Reads splash.webm from the cache `cache_name`.
+  std::pair<SplashScreenFetchedState, std::string> ReadSplashVideo(
+      const std::u16string& cache_name) {
+    base::RunLoop run_loop;
+    std::pair<SplashScreenFetchedState, std::string> result;
+    std::unique_ptr<SplashCacheReader> reader =
+        H5vccSchemeURLLoaderFactory::CreateSplashCacheReader(
+            shell()->web_contents()->GetBrowserContext());
+    reader->Read("splash.webm", cache_name,
+                 base::BindLambdaForTesting(
+                     [&](SplashScreenFetchedState state, std::string content) {
+                       result = {state, std::move(content)};
+                       run_loop.Quit();
+                     }));
+    run_loop.Run();
+    return result;
+  }
+
+ protected:
+  explicit SplashCacheReaderBrowserTest(bool enable_cached_splash_file)
+      : H5vccSchemeURLLoaderFactoryCacheBrowserTest(enable_cached_splash_file) {
+  }
+};
+
+// As in Finch's crash safe mode, or with the kill switch.
+class SplashCacheReaderCacheDisabledBrowserTest
+    : public SplashCacheReaderBrowserTest {
+ public:
+  SplashCacheReaderCacheDisabledBrowserTest()
+      : SplashCacheReaderBrowserTest(/*enable_cached_splash_file=*/false) {}
+};
+
+IN_PROC_BROWSER_TEST_F(SplashCacheReaderBrowserTest, ReadsCachedVideo) {
+  PutSplashVideoInCache("music", "aaabbbccc");
+
+  EXPECT_EQ(
+      ReadSplashVideo(u"music"),
+      std::pair(SplashScreenFetchedState::kOkCache, std::string("aaabbbccc")));
+}
+
+IN_PROC_BROWSER_TEST_F(SplashCacheReaderBrowserTest, ReadsNothingIfNotCached) {
+  PutSplashVideoInCache("music", "aaabbbccc");
+
+  EXPECT_EQ(ReadSplashVideo(u"default"),
+            std::pair(SplashScreenFetchedState::kOkBuiltIn, std::string()));
+}
+
+IN_PROC_BROWSER_TEST_F(SplashCacheReaderBrowserTest, ReadsNothingIfTooLarge) {
+  H5vccSchemeURLLoaderFactory::SetSplashContentSizeForTesting(8);
+  PutSplashVideoInCache("default", "aaabbbccc");
+
+  EXPECT_EQ(ReadSplashVideo(u"default"),
+            std::pair(SplashScreenFetchedState::kErrorOnCacheFileOversize,
+                      std::string()));
+  H5vccSchemeURLLoaderFactory::SetSplashContentSizeForTesting(std::nullopt);
+}
+
+IN_PROC_BROWSER_TEST_F(SplashCacheReaderCacheDisabledBrowserTest,
+                       IgnoresCachedVideo) {
+  PutSplashVideoInCache("music", "aaabbbccc");
+
+  EXPECT_EQ(
+      ReadSplashVideo(u"music"),
+      std::pair(SplashScreenFetchedState::kSkippedCachedAssets, std::string()));
 }
 
 }  // namespace content
