@@ -22,6 +22,7 @@
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "cobalt/shell/browser/splash_cache_reader.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "cobalt/shell/common/url_constants.h"
@@ -435,6 +436,73 @@ IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
   EXPECT_GE(EvalJs(shell(), kScript).ExtractDouble(), 990);
 }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+// splash.html?native_video=true requests a video hole player through
+// MediaFactory::CreateMediaPlayer() and reaches HAVE_ENOUGH_DATA without MSE.
+IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
+                       LoadSplashHtmlNativeVideo) {
+  GURL splash_url(std::string(kH5vccEmbeddedScheme) +
+                  "://splash.html?native_video=true");
+  ASSERT_TRUE(NavigateToURL(shell(), splash_url));
+
+  constexpr char kScript[] = R"(
+    (async () => {
+      if (!document.documentElement.classList.contains('native-video')) {
+        return 'Missing native-video class';
+      }
+      const video = document.getElementById('video');
+      if (!video) {
+        return 'No video element';
+      }
+      if (!video.src.startsWith('blob:') ||
+          !video.src.endsWith('#cobalt-video-hole')) {
+        return 'Unexpected src: ' + video.src;
+      }
+      if (video.readyState < 4) {
+        await new Promise((resolve, reject) => {
+          video.addEventListener('canplaythrough', resolve, {once: true});
+          video.addEventListener(
+              'error',
+              () => reject('Video error: ' + (video.error?.code ?? 'unknown')),
+              {once: true});
+        });
+      }
+      return [
+        video.readyState,
+        video.videoWidth + 'x' + video.videoHeight,
+        video.duration === Infinity ? 'Infinity' : String(video.duration),
+      ].join('|');
+    })();
+  )";
+  EXPECT_EQ("4|1920x1080|Infinity", EvalJs(shell(), kScript));
+}
+
+// A regular web page cannot create a VideoHoleWebMediaPlayer using the
+// #cobalt-video-hole fragment.
+IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
+                       VideoHoleRejectedForWebOrigin) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
+
+  constexpr char kScript[] = R"(
+    (async () => {
+      const video = document.createElement('video');
+      document.body.appendChild(video);
+      const outcome = new Promise((resolve) => {
+        video.addEventListener('error', () => resolve('error'), {once: true});
+        video.addEventListener(
+            'loadedmetadata', () => resolve('loaded'), {once: true});
+      });
+      video.src = URL.createObjectURL(new Blob()) + '#cobalt-video-hole';
+      const result = await outcome;
+      return result + '|' + video.readyState + '|' + video.videoWidth;
+    })();
+  )";
+  EXPECT_EQ("error|0|0", EvalJs(shell(), kScript));
+}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryCacheBrowserTest,
                        LoadSplashVideoNoCache) {
   VerifySplashVideoFromCacheWithContent(
@@ -508,7 +576,7 @@ IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryCacheDisabledBrowserTest,
       SplashScreenFetchedState::kSkippedCachedAssets);
 }
 
-// Reads the cached splash video with a SplashCacheReader directly.
+// The reader of the video played natively, with NativeVideoSplashScreen.
 class SplashCacheReaderBrowserTest
     : public H5vccSchemeURLLoaderFactoryCacheBrowserTest {
  public:

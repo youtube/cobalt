@@ -123,6 +123,13 @@ BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
 // Locally: --enable-features=EnableCachedSplashFile
 BASE_DECLARE_FEATURE(kEnableCachedSplashFile);
 
+// Plays the splash screen video natively with an SbPlayer, instead of a <video>
+// element with MSE. Takes precedence over ForceVideoSplashScreen. Falls back to
+// the image without VP9 or punch-out, and to the main WebContents if the video
+// can't start or fails before its first frame.
+// Locally: --enable-features=NativeVideoSplashScreen
+BASE_DECLARE_FEATURE(kNativeVideoSplashScreen);
+
 // Enables overriding the splash screen configuration with the params below.
 BASE_DECLARE_FEATURE(kSplashScreenConfig);
 
