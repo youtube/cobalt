@@ -78,7 +78,8 @@ struct CodecInfo {
     HISTOGRAM_DTSE,
     HISTOGRAM_AC4,
     HISTOGRAM_IAMF,
-    HISTOGRAM_MAX = HISTOGRAM_IAMF  // Must be equal to largest logged entry.
+    HISTOGRAM_AV2,                 // = 21
+    HISTOGRAM_MAX = HISTOGRAM_AV2  // Must be equal to largest logged entry.
   };
 
   const char* pattern;
