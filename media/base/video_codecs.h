@@ -32,12 +32,13 @@ enum class VideoCodec {
   kHEVC = 8,
   kDolbyVision = 9,
   kAV1 = 10,
+  kAV2 = 11,
   // DO NOT ADD RANDOM VIDEO CODECS!
   //
   // The only acceptable time to add a new codec is if there is production code
   // that uses said codec in the same CL.
 
-  kMaxValue = kAV1,  // Must equal the last "real" codec above.
+  kMaxValue = kAV2,  // Must equal the last "real" codec above.
 };
 // LINT.ThenChange(//tools/metrics/histograms/enums.xml:VideoCodec)
 
@@ -123,7 +124,18 @@ enum VideoCodecProfile {
   VVCPROFILE_MAIN12_444_STILL_PICTURE = 50,
   VVCPROFILE_MAIN16_444_STILL_PICTURE = 51,
   VVCPROFILE_MAX = VVCPROFILE_MAIN16_444_STILL_PICTURE,
-  VIDEO_CODEC_PROFILE_MAX = VVCPROFILE_MAIN16_444_STILL_PICTURE,
+  // Cobalt: upstream Chromium numbers AV2 39-45 (after VVC removal);
+  // Cobalt (M138) still has VVC at 37-51, so AV2 follows at 52-58.
+  AV2PROFILE_MIN = 52,
+  AV2PROFILE_MAIN_420_10_IP0 = AV2PROFILE_MIN,
+  AV2PROFILE_MAIN_420_10_IP1 = 53,
+  AV2PROFILE_MAIN_420_10_IP2 = 54,
+  AV2PROFILE_MAIN_422_10_IP1 = 55,
+  AV2PROFILE_MAIN_444_10_IP1 = 56,
+  AV2PROFILE_MAIN_444C_12_IP2 = 57,
+  AV2PROFILE_CONFIGURABLE = 58,
+  AV2PROFILE_MAX = AV2PROFILE_CONFIGURABLE,
+  VIDEO_CODEC_PROFILE_MAX = AV2PROFILE_MAX,
 };
 // clang-format off
 // LINT.ThenChange(//gpu/config/gpu_info.h:VideoCodecProfile, //tools/metrics/histograms/enums.xml:VideoCodecProfile)
