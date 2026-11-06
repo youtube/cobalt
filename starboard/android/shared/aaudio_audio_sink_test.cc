@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "starboard/android/shared/audio_renderer_sink_android.h"
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -59,7 +60,7 @@ struct FakeRenderer {
     ++renderer->update_source_status_count;
     // The sink copies frames right after this call.
     SetIfUnset(renderer->first_update_source_status_us, CurrentMonotonicTime());
-    *frames_in_buffer = kFramesPerChannel;
+    *frames_in_buffer = renderer->frames_in_buffer;
     *offset_in_frames = 0;
     *is_playing = true;
     *is_eos_reached = false;
@@ -72,7 +73,7 @@ struct FakeRenderer {
     EXPECT_FALSE(renderer->sink_destroyed.load());
     EXPECT_GT(frames_consumed, 0);
     // No more frames than in the buffer can be consumed.
-    EXPECT_LE(frames_consumed, kFramesPerChannel);
+    EXPECT_LE(frames_consumed, renderer->frames_in_buffer);
     EXPECT_LE(frames_consumed_at, CurrentMonotonicTime());
     // Before |frames_consumed|, which tests wait for.
     SetIfUnset(renderer->first_consume_frames_us, frames_consumed_at);
@@ -89,6 +90,9 @@ struct FakeRenderer {
   }
 
   std::atomic_bool sink_destroyed = false;
+  // The frames the renderer reports in its buffer, at most the frames per
+  // channel of the sink.
+  int frames_in_buffer = kFramesPerChannel;
   std::atomic_int update_source_status_count = 0;
   std::atomic<int64_t> frames_consumed = 0;
   // When UpdateSourceStatus() and ConsumeFrames() were first called, 0 if
@@ -143,10 +147,17 @@ class AaudioAudioSinkTest : public ::testing::Test {
     AaudioAudioSink::ResetUnsupportedFormatsForTesting();
   }
 
-  std::unique_ptr<AaudioAudioSink> CreateSink(FakeRenderer* renderer) {
+  std::unique_ptr<AaudioAudioSink> CreateSink(
+      FakeRenderer* renderer,
+      int frames_per_channel = kFramesPerChannel,
+      int sample_rate = kSampleRate) {
+    if (buffer_.size() < static_cast<size_t>(frames_per_channel * kChannels)) {
+      buffer_.resize(frames_per_channel * kChannels, 0.0f);
+      frame_buffers_[0] = buffer_.data();
+    }
     return AaudioAudioSink::Create(
-        kChannels, kSampleRate, kSbMediaAudioSampleTypeFloat32, frame_buffers_,
-        kFramesPerChannel,
+        kChannels, sample_rate, kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        frames_per_channel,
         {&FakeRenderer::UpdateSourceStatus, &FakeRenderer::ConsumeFrames,
          &FakeRenderer::OnError},
         /*is_web_audio=*/false, renderer);
@@ -172,12 +183,12 @@ class AaudioAudioSinkTest : public ::testing::Test {
         [&] { return sink.GetStreamOpenCountForTesting() >= count; });
   }
 
-  // Returns the rate at which frames are consumed over about 1 s, in frames
-  // per second.
-  int64_t MeasureConsumptionRate() {
+  // Returns the rate at which frames are consumed over about |duration_us|, in
+  // frames per second.
+  int64_t MeasureConsumptionRate(int64_t duration_us = 1'000'000) {
     const int64_t start_frames = renderer_.frames_consumed.load();
     const int64_t start_us = CurrentMonotonicTime();
-    usleep(1'000'000);
+    usleep(duration_us);
     const int64_t elapsed_us = CurrentMonotonicTime() - start_us;
     return (renderer_.frames_consumed.load() - start_frames) * 1'000'000 /
            elapsed_us;
@@ -496,6 +507,79 @@ TEST_F(AaudioAudioSinkTest, ReopenedStreamContinuesConsumption) {
   // Frames presented by the new stream are consumed at the sample rate.
   usleep(200'000);
   ExpectConsumptionAtSampleRate();
+  EXPECT_EQ(renderer_.error_count.load(), 0);
+
+  DestroySink(std::move(sink));
+}
+
+// AaudioAudioSink reports frames as consumed only when they are presented, so
+// the frames in flight (up to the output latency, ~250 ms on streams without
+// a low latency path) stay in the renderer's buffer. The renderer's buffer
+// size from AudioRendererSinkAndroid must leave room for them; otherwise the
+// sink pads the data callbacks with silence and plays slower than real time.
+// Note that this can only fail on devices with a high output latency.
+TEST_F(AaudioAudioSinkTest, RendererBufferSizeLeavesRoomForFramesInFlight) {
+  AudioStreamInfo audio_stream_info;
+  audio_stream_info.codec = kSbMediaAudioCodecOpus;
+  audio_stream_info.number_of_channels = kChannels;
+  audio_stream_info.samples_per_second = kSampleRate;
+  audio_stream_info.bits_per_sample = 32;
+  AudioRendererSinkAndroid::Options options;
+  options.enable_ndk_audio_pull_sink = true;
+  int max_cached_frames = 0;
+  int min_frames_per_append = 0;
+  AudioRendererSinkAndroid(audio_stream_info, options)
+      .GetAudioRendererParams(audio_stream_info, &max_cached_frames,
+                              &min_frames_per_append);
+  SB_LOG(INFO) << "max_cached_frames: " << max_cached_frames
+               << ", min_frames_per_append: " << min_frames_per_append;
+  ASSERT_GT(max_cached_frames, min_frames_per_append);
+
+  // The renderer appends frames in chunks of |min_frames_per_append|, so its
+  // buffer may be short of full by up to that.
+  renderer_.frames_in_buffer = max_cached_frames - min_frames_per_append;
+  auto sink = CreateSink(&renderer_, max_cached_frames);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed());
+  usleep(500'000);
+
+  // Measure over 3 s, as frames are consumed per data callback, i.e. per burst
+  // of up to ~100 ms.
+  const int64_t rate = MeasureConsumptionRate(3'000'000);
+  SB_LOG(INFO) << "Frames consumed per second: " << rate;
+  EXPECT_GT(rate, kSampleRate * 93 / 100);
+  EXPECT_LT(rate, kSampleRate * 107 / 100);
+  EXPECT_EQ(renderer_.error_count.load(), 0);
+
+  DestroySink(std::move(sink));
+}
+
+TEST_F(AaudioAudioSinkTest, LowLatencyFallback44100HzPlaysAtSampleRate) {
+  constexpr int kSampleRate44100 = 44100;
+  AudioStreamInfo audio_stream_info;
+  audio_stream_info.codec = kSbMediaAudioCodecAac;
+  audio_stream_info.number_of_channels = kChannels;
+  audio_stream_info.samples_per_second = kSampleRate44100;
+  audio_stream_info.bits_per_sample = 32;
+  AudioRendererSinkAndroid::Options options;
+  options.enable_ndk_audio_pull_sink = true;
+  int max_cached_frames = 0;
+  int min_frames_per_append = 0;
+  AudioRendererSinkAndroid(audio_stream_info, options)
+      .GetAudioRendererParams(audio_stream_info, &max_cached_frames,
+                              &min_frames_per_append);
+  ASSERT_GT(max_cached_frames, min_frames_per_append);
+
+  renderer_.frames_in_buffer = max_cached_frames - min_frames_per_append;
+  auto sink = CreateSink(&renderer_, max_cached_frames, kSampleRate44100);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed());
+  usleep(500'000);
+
+  const int64_t rate = MeasureConsumptionRate(3'000'000);
+  SB_LOG(INFO) << "44.1 kHz frames consumed per second: " << rate;
+  EXPECT_GT(rate, kSampleRate44100 * 97 / 100);
+  EXPECT_LT(rate, kSampleRate44100 * 107 / 100);
   EXPECT_EQ(renderer_.error_count.load(), 0);
 
   DestroySink(std::move(sink));

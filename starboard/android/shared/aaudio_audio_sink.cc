@@ -609,14 +609,30 @@ class AaudioAudioSink::StreamController
     const int64_t open_ms = ElapsedMs(open_start_us);
 
     const int32_t burst_frames = AAudio::Stream_GetFramesPerBurst(stream);
+    const aaudio_performance_mode_t negotiated_perf_mode =
+        AAudio::Stream_GetPerformanceMode(stream);
+    const aaudio_sharing_mode_t sharing_mode =
+        AAudio::Stream_GetSharingMode(stream);
+    const int32_t capacity_frames =
+        AAudio::Stream_GetBufferCapacityInFrames(stream);
     // No callback runs before AAudioStream_requestStart() below.
     frames_written_.store(0, std::memory_order_relaxed);
     stream_ = stream;
     handle_ = handle;
     delay_before_close_us_ = GetDelayBeforeCloseUs(burst_frames, sample_rate_);
-    if (burst_frames > 0) {
+    // Only shrink the buffer to 2 bursts when Android actually granted
+    // LOW_LATENCY (e.g. MMAP / FastMixer). When Android downgrades LOW_LATENCY
+    // to NONE (legacy AudioStreamTrack, e.g. 44.1 kHz AAC on Mi Stick),
+    // burst_frames can be 20 ms while capacity is ~85 ms; shrinking a legacy
+    // AudioTrack to 2 bursts causes continuous underruns and slow playback.
+    if (negotiated_perf_mode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY &&
+        burst_frames > 0) {
       AAudio::Stream_SetBufferSizeInFrames(stream, burst_frames * 2);
+    } else if (capacity_frames > 0) {
+      AAudio::Stream_SetBufferSizeInFrames(stream, capacity_frames);
     }
+    const int32_t buf_size_frames =
+        AAudio::Stream_GetBufferSizeInFrames(stream);
 
     const int64_t start_start_us = CurrentMonotonicTime();
     if (aaudio_result_t result = AAudio::Stream_RequestStart(stream);
@@ -630,7 +646,11 @@ class AaudioAudioSink::StreamController
     open_count_.fetch_add(1);
     SB_LOG(INFO) << "AaudioAudioSink (Pull Mode) created: channels="
                  << channels_ << ", rate=" << sample_rate_
-                 << ", burst=" << burst_frames << ", open_ms=" << open_ms
+                 << ", burst=" << burst_frames
+                 << ", perf_mode=" << negotiated_perf_mode
+                 << ", sharing_mode=" << sharing_mode
+                 << ", capacity=" << capacity_frames
+                 << ", buf_size=" << buf_size_frames << ", open_ms=" << open_ms
                  << ", start_ms=" << ElapsedMs(start_start_us);
     return AAUDIO_OK;
   }

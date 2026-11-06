@@ -102,6 +102,8 @@ class AudioRendererSinkAndroid final : public AudioRendererSinkImpl {
       int sampling_frequency_hz) const override;
 
   const bool is_tunnel_mode_enabled_;
+  // Whether the AAudio pull sink (AaudioAudioSink) may be used.
+  const bool enable_ndk_audio_pull_sink_;
   const bool enable_video_renderer_vsp_adjustment_;
   const bool allow_flush_during_seek_;
   // The output format required by the platform. Currently it's only set when
