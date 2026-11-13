@@ -15,10 +15,12 @@
 #ifndef STARBOARD_ANDROID_SHARED_AUDIO_DECODER_PASSTHROUGH_H_
 #define STARBOARD_ANDROID_SHARED_AUDIO_DECODER_PASSTHROUGH_H_
 
+#include <algorithm>
 #include <optional>
 #include <queue>
 #include <utility>
 
+#include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/ref_counted.h"
 #include "starboard/media.h"
@@ -65,10 +67,13 @@ class AudioDecoderPassthrough : public AudioDecoder {
     //       mode on more platforms.
     const int kChannels = 1;
     for (const auto& input_buffer : input_buffers) {
+      auto input_bytes = input_buffer->as_span();
       DecodedAudio decoded_audio(
           kChannels, kSbMediaAudioSampleTypeInt16Deprecated,
           input_buffer->timestamp(), input_buffer->size());
-      memcpy(decoded_audio.data(), input_buffer->data(), input_buffer->size());
+      auto output_bytes = decoded_audio.as_span();
+      SB_CHECK_EQ(input_bytes.size(), output_bytes.size());
+      std::copy(input_bytes.begin(), input_bytes.end(), output_bytes.begin());
       decoded_audios_.push(std::move(decoded_audio));
       output_cb_();
     }

@@ -23,6 +23,7 @@
 #include "starboard/android/shared/media_codec_audio_decoder.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/media.h"
+#include "starboard/common/span.h"
 #include "starboard/common/string.h"
 #include "starboard/common/thread_options.h"
 #include "starboard/common/time.h"
@@ -44,9 +45,7 @@ constexpr int kPreferredBufferSizeInBytes = 16 * 1024;
 // works for AC-3, E-AC-3, and E-AC-3-JOC.
 // The ExoPlayer implementation is based on
 // https://www.etsi.org/deliver/etsi_ts/102300_102399/102366/01.04.01_60/ts_102366v010401p.pdf.
-int ParseAc3SyncframeAudioSampleCount(const uint8_t* buffer, int size) {
-  SB_CHECK(buffer);
-
+int ParseAc3SyncframeAudioSampleCount(span<const uint8_t> buffer) {
   constexpr int kAudioSamplesPerAudioBlock = 256;
   // Each syncframe has 6 blocks that provide 256 new audio samples. See
   // subsection 4.1.
@@ -54,8 +53,8 @@ int ParseAc3SyncframeAudioSampleCount(const uint8_t* buffer, int size) {
   // Number of audio blocks per E-AC-3 syncframe, indexed by numblkscod.
   constexpr int kBlocksPerSyncFrameByNumblkscod[] = {1, 2, 3, 6};
 
-  if (size < 6) {
-    SB_LOG(WARNING) << "Invalid e/ac3 input buffer size " << size;
+  if (buffer.size() < 6) {
+    SB_LOG(WARNING) << "Invalid e/ac3 input buffer size " << buffer.size();
     return kAc3SyncFrameAudioSampleCount;
   }
 
@@ -122,8 +121,7 @@ AudioRendererPassthrough::CreateForTesting(
 // static
 int AudioRendererPassthrough::ParseAc3SyncframeAudioSampleCountForTesting(
     const std::vector<uint8_t>& buffer) {
-  return ParseAc3SyncframeAudioSampleCount(buffer.data(),
-                                           static_cast<int>(buffer.size()));
+  return ParseAc3SyncframeAudioSampleCount(buffer);
 }
 
 AudioRendererPassthrough::AudioRendererPassthrough(
@@ -574,19 +572,17 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
         SB_LOG(INFO) << "Audio track stopped: " << *stopped_timestamp_;
       }
     } else {
-      auto sample_buffer = decoded_audio_writing_in_progress_->data() +
-                           decoded_audio_writing_offset_;
-      auto samples_to_write =
-          (decoded_audio_writing_in_progress_->size_in_bytes() -
-           decoded_audio_writing_offset_);
+      auto remaining_samples =
+          decoded_audio_writing_in_progress_->as_span().subspan(
+              static_cast<size_t>(decoded_audio_writing_offset_));
       // |sync_time| is only used in tunnel mode, where it's written into the
       // A/V sync header of the buffer.  On a partial write, AudioTrack keeps
       // track of the remaining bytes of the current A/V sync packet, and
       // ignores |sync_time| when the rest of the buffer is written.  So it's
       // fine to always pass the timestamp of the buffer.
       auto sync_time = decoded_audio_writing_in_progress_->timestamp();
-      int samples_written = audio_track_->WriteSample(
-          make_span(sample_buffer, samples_to_write), sync_time);
+      int samples_written =
+          audio_track_->WriteSample(remaining_samples, sync_time);
       // Error code returned as negative value, like kAudioTrackErrorDeadObject.
       if (samples_written < 0) {
         if (samples_written == AudioTrack::kAudioTrackErrorDeadObject) {
@@ -680,14 +676,13 @@ void AudioRendererPassthrough::OnDecoderOutput() {
     // audio decoded, so it's thread-safe even if the code is not synchronized
     // using a lock.
     if (frames_per_input_buffer_ == 0) {
-      frames_per_input_buffer_ = ParseAc3SyncframeAudioSampleCount(
-          decoded_audio->data(), decoded_audio->size_in_bytes());
+      frames_per_input_buffer_ =
+          ParseAc3SyncframeAudioSampleCount(decoded_audio->as_span());
       SB_LOG(INFO) << "Got frames per input buffer "
                    << frames_per_input_buffer_;
     } else {
       SB_DCHECK(frames_per_input_buffer_ ==
-                ParseAc3SyncframeAudioSampleCount(
-                    decoded_audio->data(), decoded_audio->size_in_bytes()));
+                ParseAc3SyncframeAudioSampleCount(decoded_audio->as_span()));
     }
   }
 
