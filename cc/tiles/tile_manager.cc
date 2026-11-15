@@ -437,6 +437,13 @@ void TileManager::FinishTasksAndCleanUp() {
   // decode cache.
   bool can_clear_decode_policy_tracking = false;
   checker_image_tracker_.ClearTracker(can_clear_decode_policy_tracking);
+#if BUILDFLAG(IS_COBALT)
+  image_controller_.UnrefImages(direct_picture_locked_images_);
+  direct_picture_locked_images_.clear();
+  direct_picture_image_tasks_.clear();
+  tiles_pending_direct_picture_handoff_.clear();
+  has_pending_direct_picture_image_updates_ = false;
+#endif
   image_controller_.SetImageDecodeCache(nullptr);
   locked_image_tasks_.clear();
 }
@@ -600,6 +607,9 @@ void TileManager::Release(Tile* tile) {
   CHECK(tile->deleted());
 
   FreeResourcesForTile(tile);
+#if BUILDFLAG(IS_COBALT)
+  tiles_pending_direct_picture_handoff_.erase(tile->id());
+#endif
   client_->NotifyTileStateChanged(tile, /*update_damage=*/false);
   tiles_.erase(tile->id());
 }
@@ -643,6 +653,28 @@ void TileManager::DidFinishRunningAllTileTasks(base::TimeTicks start_time,
 
   has_scheduled_tile_tasks_ = false;
   has_pending_queries_ = has_pending_queries;
+
+#if BUILDFLAG(IS_COBALT)
+  if (has_pending_direct_picture_image_updates_) {
+    has_pending_direct_picture_image_updates_ = false;
+    bool waiting_on_worker_gpu_commands = false;
+    if (ImageDecodeCache* cache = image_controller_.cache()) {
+      for (const auto& draw_image : direct_picture_locked_images_) {
+        if (cache->HasPendingTransferCacheUpload(draw_image)) {
+          waiting_on_worker_gpu_commands = true;
+          break;
+        }
+      }
+    }
+    if (waiting_on_worker_gpu_commands) {
+      client_->NotifyWhenWorkerRasterCommandsComplete(base::BindOnce(
+          &TileManager::OnDirectPictureImageUploadsCommitted,
+          ready_to_draw_callback_weak_ptr_factory_.GetWeakPtr()));
+    } else {
+      OnDirectPictureImageUploadsCommitted();
+    }
+  }
+#endif
 
   if (all_tiles_that_need_to_be_rasterized_are_scheduled_ &&
       !resource_pool_->ResourceUsageTooHigh()) {
@@ -902,6 +934,22 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
                                 global_state_.num_resources_limit);
   MemoryUsage soft_memory_limit(global_state_.soft_memory_limit_in_bytes,
                                 global_state_.num_resources_limit);
+#if BUILDFLAG(IS_COBALT)
+  PrioritizedWorkToSchedule work_to_schedule;
+  CheckerImageTracker::ImageDecodeQueue direct_picture_checker_queue;
+  bool freed_direct_picture_resource = false;
+  if (tile_manager_settings_.use_direct_picture_quads_when_static) {
+    freed_direct_picture_resource = ProcessDirectPictureTiles(
+        &work_to_schedule, &direct_picture_checker_queue);
+  }
+  MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
+                           resource_pool_->resource_count());
+
+  std::unique_ptr<RasterTilePriorityQueue> raster_priority_queue(
+      client_->BuildRasterQueue(global_state_.tree_priority,
+                                RasterTilePriorityQueue::Type::ALL));
+  std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue;
+#else
   MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
                            resource_pool_->resource_count());
 
@@ -910,9 +958,11 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
                                 RasterTilePriorityQueue::Type::ALL));
   std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue;
   PrioritizedWorkToSchedule work_to_schedule;
+#endif
   const bool raster_occluded_tiles = ShouldRasterOccludedTiles();
 #if BUILDFLAG(IS_COBALT)
   const bool skewport_lookahead =
+      !tile_manager_settings_.use_direct_picture_quads_when_static &&
       global_state_.memory_limit_policy ==
           TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM &&
       base::FeatureList::IsEnabled(
@@ -1135,6 +1185,17 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
   // as possible to stay within the memory limit.
   eviction_priority_queue = FreeTileResourcesUntilUsageIsWithinLimit(
       std::move(eviction_priority_queue), hard_memory_limit, &memory_usage);
+#if BUILDFLAG(IS_COBALT)
+  if (freed_direct_picture_resource) {
+    resource_pool_->EvictUnusedResources();
+  }
+  if (!direct_picture_checker_queue.empty()) {
+    work_to_schedule.checker_image_decode_queue.insert(
+        work_to_schedule.checker_image_decode_queue.end(),
+        std::make_move_iterator(direct_picture_checker_queue.begin()),
+        std::make_move_iterator(direct_picture_checker_queue.end()));
+  }
+#endif
 
   // At this point, if we ran out of memory when allocating resources and we
   // couldn't go past even the NOW bin, this means we have evicted resources
@@ -1444,6 +1505,59 @@ void TileManager::ScheduleTasks(PrioritizedWorkToSchedule work_to_schedule) {
   // only exist within the task graph runner.
   locked_image_tasks_.swap(new_locked_image_tasks);
 
+#if BUILDFLAG(IS_COBALT)
+  std::vector<DrawImage> new_direct_picture_images =
+      std::move(work_to_schedule.direct_picture_images);
+  std::vector<scoped_refptr<TileTask>> new_direct_image_tasks;
+  if (!new_direct_picture_images.empty()) {
+    ImageDecodeCache::TracingInfo direct_tracing_info(prepare_tiles_count_,
+                                                      TilePriority::NOW);
+    bool has_at_raster_images = false;
+    bool has_hardware_accelerated_jpeg_candidates = false;
+    bool has_hardware_accelerated_webp_candidates = false;
+    image_controller_.ConvertImagesToTasks(
+        &new_direct_picture_images, &new_direct_image_tasks,
+        &has_at_raster_images, &has_hardware_accelerated_jpeg_candidates,
+        &has_hardware_accelerated_webp_candidates, direct_tracing_info);
+    decoded_image_tracker_.OnImagesUsedInDraw(new_direct_picture_images);
+  }
+  image_controller_.UnrefImages(direct_picture_locked_images_);
+  direct_picture_locked_images_ = std::move(new_direct_picture_images);
+
+  for (auto& task : new_direct_image_tasks) {
+    if (!task || task->HasCompleted()) {
+      continue;
+    }
+    auto decode_it =
+        std::ranges::find(graph_.nodes, task.get(), &TaskGraph::Node::task);
+    if (decode_it != graph_.nodes.end()) {
+      if (!IsForegroundCategory(decode_it->category)) {
+        decode_it->category = TASK_CATEGORY_FOREGROUND;
+      }
+      continue;
+    }
+    InsertNodeForDecodeTask(task.get(), priority++,
+                            /*use_foreground_category=*/true);
+    all_count++;
+    graph_.edges.emplace_back(task.get(), all_done_task.get());
+  }
+
+  bool any_pending_direct_upload =
+      !new_direct_image_tasks.empty() ||
+      !tiles_pending_direct_picture_handoff_.empty();
+  if (!any_pending_direct_upload && image_controller_.cache()) {
+    for (const auto& draw_image : direct_picture_locked_images_) {
+      if (image_controller_.cache()->HasPendingTransferCacheUpload(
+              draw_image)) {
+        any_pending_direct_upload = true;
+        break;
+      }
+    }
+  }
+  has_pending_direct_picture_image_updates_ = any_pending_direct_upload;
+  direct_picture_image_tasks_.swap(new_direct_image_tasks);
+#endif
+
   // We must reduce the amount of unused resources before calling
   // ScheduleTasks to prevent usage from rising above limits.
   resource_pool_->ReduceResourceUsage();
@@ -1543,6 +1657,17 @@ scoped_refptr<TileTask> TileManager::CreateRasterTask(
     resource = resource_pool_->TryAcquireResourceForPartialRaster(
         tile->id(), tile->invalidated_content_rect(), tile->invalidated_id(),
         &invalidated_rect, target_color_params.color_space, debug_name);
+#if BUILDFLAG(IS_COBALT)
+    if (resource &&
+        prioritized_tile.source_tiling()
+            ->client()
+            ->IsSingleTileVisibleInterestAreaEnabled() &&
+        (resource.size().width() < tile->desired_texture_size().width() ||
+         resource.size().height() < tile->desired_texture_size().height())) {
+      resource = ResourcePool::InUsePoolResource();
+      invalidated_rect = tile->invalidated_content_rect();
+    }
+#endif
 
     constexpr double kLogProbability = 0.001;
     if (metrics_sub_sampler_.ShouldSample(kLogProbability)) {
@@ -1567,9 +1692,18 @@ scoped_refptr<TileTask> TileManager::CreateRasterTask(
   } else {
     const std::string& debug_name =
         prioritized_tile.source_tiling()->raster_source()->debug_name();
+#if BUILDFLAG(IS_COBALT)
+    resource = resource_pool_->AcquireResource(
+        tile->desired_texture_size(), format, target_color_params.color_space,
+        debug_name,
+        prioritized_tile.source_tiling()
+            ->client()
+            ->IsSingleTileVisibleInterestAreaEnabled());
+#else
     resource = resource_pool_->AcquireResource(
         tile->desired_texture_size(), format, target_color_params.color_space,
         debug_name);
+#endif
     DCHECK(resource);
   }
 
@@ -1799,6 +1933,19 @@ void TileManager::OnRasterTaskCompleted(
     resource_pool_->ReleaseResource(std::move(resource));
     return;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  if (tile->tiling() && !tile->tiling()->is_caching_in_texture()) {
+    raster_buffer_provider_->NotifyWorkSubmitted();
+    resource_pool_->ReleaseResource(std::move(resource));
+    resource_pool_->EvictUnusedResources();
+    if (!tile->draw_info().IsReadyToDraw()) {
+      tile->draw_info().set_use_picture_quad();
+      client_->NotifyTileStateChanged(tile);
+    }
+    return;
+  }
+#endif
 
   raster_buffer_provider_->NotifyWorkSubmitted();
 
@@ -2416,5 +2563,272 @@ TileManager::PrioritizedWorkToSchedule::PrioritizedWorkToSchedule() = default;
 TileManager::PrioritizedWorkToSchedule::PrioritizedWorkToSchedule(
     PrioritizedWorkToSchedule&& other) = default;
 TileManager::PrioritizedWorkToSchedule::~PrioritizedWorkToSchedule() = default;
+
+#if BUILDFLAG(IS_COBALT)
+scoped_refptr<const viz::PictureDrawQuad::DirectPictureImagePayload>
+TileManager::CreateDirectPictureImagePayload(
+    const PictureLayerTilingClient* tiling_client,
+    const gfx::Rect& enclosing_layer_rect,
+    float contents_scale_key,
+    WhichTree tree,
+    const TargetColorParams& target_color_params,
+    viz::PictureDrawQuad::ImageAnimationMap* out_image_animation_map) {
+  DCHECK(tiling_client);
+  std::vector<const DrawImage*> images_in_rect =
+      tiling_client->GetDiscardableImagesInRect(enclosing_layer_rect);
+  auto payload =
+      base::MakeRefCounted<viz::PictureDrawQuad::DirectPictureImagePayload>();
+  if (images_in_rect.empty()) {
+    return payload;
+  }
+
+  ImageDecodeCache* cache = image_controller_.cache();
+  std::vector<std::pair<PaintImage::Id,
+                        viz::PictureDrawQuad::DirectPictureImageBinding>>
+      bindings;
+  bindings.reserve(images_in_rect.size());
+  std::vector<PaintImage::Id> skipped;
+
+  for (const auto* original_draw_image : images_in_rect) {
+    const PaintImage& paint_image = original_draw_image->paint_image();
+    if (paint_image.IsPaintWorklet()) {
+      continue;
+    }
+    const size_t frame_index = client_->GetFrameIndexForImage(paint_image, tree);
+    if (out_image_animation_map && paint_image.ShouldAnimate()) {
+      (*out_image_animation_map)[paint_image.stable_id()] = frame_index;
+    }
+    DrawImage draw_image(*original_draw_image, contents_scale_key, frame_index,
+                         target_color_params);
+    if (checker_image_tracker_.ShouldCheckerImage(draw_image, tree)) {
+      skipped.push_back(paint_image.stable_id());
+      continue;
+    }
+    if (!cache || !cache->UseCacheForDrawImage(draw_image)) {
+      continue;
+    }
+    std::optional<ImageDecodeCache::DirectPictureImageBinding> binding =
+        cache->GetUploadedImageBindingForDirectPicture(draw_image);
+    if (binding.has_value()) {
+      viz::PictureDrawQuad::DirectPictureImageBinding quad_binding;
+      quad_binding.transfer_cache_id = binding->transfer_cache_id;
+      quad_binding.scale_adjustment = binding->scale_adjustment;
+      quad_binding.filter_quality = binding->filter_quality;
+      bindings.emplace_back(paint_image.stable_id(), quad_binding);
+    } else {
+      skipped.push_back(paint_image.stable_id());
+    }
+  }
+
+  payload->image_bindings =
+      base::flat_map<PaintImage::Id,
+                     viz::PictureDrawQuad::DirectPictureImageBinding>(
+          std::move(bindings));
+  std::erase_if(skipped, [&](PaintImage::Id id) {
+    return payload->image_bindings.contains(id);
+  });
+  payload->skipped_images = PaintImageIdFlatSet(std::move(skipped));
+  return payload;
+}
+
+bool TileManager::ProcessDirectPictureTiles(
+    PrioritizedWorkToSchedule* work_to_schedule,
+    CheckerImageTracker::ImageDecodeQueue* direct_picture_checker_queue) {
+  tiles_pending_direct_picture_handoff_.clear();
+  bool freed_any_resource = false;
+  ImageDecodeCache* cache = image_controller_.cache();
+
+  for (auto& [tile_id, tile_ptr] : tiles_) {
+    Tile* tile = tile_ptr.get();
+    const PictureLayerTiling* tiling = tile->tiling();
+    if (!tiling || tiling->is_caching_in_texture()) {
+      continue;
+    }
+    const PictureLayerTilingClient* tiling_client = tiling->client();
+    if (!tiling_client || !tiling_client->IsDirectPictureQuadModeEnabled()) {
+      continue;
+    }
+
+    TileDrawInfo& draw_info = tile->draw_info();
+    if (!draw_info.has_resource() && !tile->is_solid_color_analysis_performed() &&
+        tile->use_picture_analysis() && kUseColorEstimator &&
+        tiling->raster_source()) {
+      tile->set_solid_color_analysis_performed(true);
+      SkColor4f color = SkColors::kTransparent;
+      constexpr int kMaxOpsToAnalyze = 5;
+      if (tiling->raster_source()->PerformSolidColorAnalysis(
+              tile->enclosing_layer_rect(), &color, kMaxOpsToAnalyze)) {
+        draw_info.set_solid_color(color);
+        client_->NotifyTileStateChanged(tile);
+        continue;
+      }
+    }
+
+    if (draw_info.mode() == TileDrawInfo::SOLID_COLOR_MODE) {
+      continue;
+    }
+
+    const bool is_visible_candidate =
+        tiling_client->HasValidTilePriorities() &&
+        tiling->resolution() == HIGH_RESOLUTION &&
+        tiling->IsTileInVisibleOrPendingVisibleRect(tile) &&
+        (ShouldRasterOccludedTiles() ||
+         tiling->IsTileUnoccludedOnCurrentTree(tile));
+
+    if (!is_visible_candidate) {
+      if (draw_info.has_resource()) {
+        FreeResourcesForTile(tile);
+        freed_any_resource = true;
+      }
+      if (draw_info.mode() != TileDrawInfo::PICTURE_QUAD_MODE) {
+        draw_info.set_use_picture_quad();
+        client_->NotifyTileStateChanged(tile, /*update_damage=*/false);
+      }
+      continue;
+    }
+
+    bool all_direct_images_ready = true;
+    if (tiling->raster_source() &&
+        tiling->raster_source()->GetDisplayItemList()) {
+      const gfx::ContentColorUsage content_color_usage =
+          tiling->raster_source()->GetDisplayItemList()->content_color_usage();
+      const TargetColorParams target_color_params =
+          client_->GetTargetColorParams(content_color_usage);
+      const WhichTree tree = tiling->tree();
+      const bool should_decode_checkered =
+          tiling->ShouldDecodeCheckeredImagesForTile(tile);
+
+      std::vector<const DrawImage*> images_in_tile =
+          tiling_client->GetDiscardableImagesInRect(
+              tile->enclosing_layer_rect());
+      for (const auto* original_draw_image : images_in_tile) {
+        const PaintImage& paint_image = original_draw_image->paint_image();
+        if (paint_image.IsPaintWorklet()) {
+          continue;
+        }
+        const size_t frame_index =
+            client_->GetFrameIndexForImage(paint_image, tree);
+        DrawImage draw_image(*original_draw_image, tile->contents_scale_key(),
+                             frame_index, target_color_params);
+        if (checker_image_tracker_.ShouldCheckerImage(draw_image, tree)) {
+          if (draw_info.has_resource() && draw_info.IsReadyToDraw() &&
+              !draw_info.is_checker_imaged()) {
+            all_direct_images_ready = false;
+          }
+          if (should_decode_checkered) {
+            direct_picture_checker_queue->emplace_back(
+                draw_image.paint_image(),
+                CheckerImageTracker::DecodeType::kRaster);
+          }
+        } else {
+          if (cache && cache->UseCacheForDrawImage(draw_image) &&
+              !cache->GetUploadedImageBindingForDirectPicture(draw_image)
+                   .has_value()) {
+            all_direct_images_ready = false;
+          }
+          work_to_schedule->direct_picture_images.push_back(
+              std::move(draw_image));
+        }
+      }
+    }
+
+    if (draw_info.mode() != TileDrawInfo::PICTURE_QUAD_MODE) {
+      if (draw_info.has_resource() && draw_info.IsReadyToDraw() &&
+          !all_direct_images_ready) {
+        tiles_pending_direct_picture_handoff_.insert(tile->id());
+      } else {
+        if (draw_info.has_resource()) {
+          FreeResourcesForTile(tile);
+          freed_any_resource = true;
+        }
+        draw_info.set_use_picture_quad();
+        client_->NotifyTileStateChanged(tile);
+      }
+    }
+  }
+
+  return freed_any_resource;
+}
+
+void TileManager::OnDirectPictureImageUploadsCommitted() {
+  if (!tile_task_manager_ || !resource_pool_) {
+    return;
+  }
+  bool transitioned_any_tile = false;
+  bool freed_any_resource = false;
+  ImageDecodeCache* cache = image_controller_.cache();
+  for (auto it = tiles_pending_direct_picture_handoff_.begin();
+       it != tiles_pending_direct_picture_handoff_.end();) {
+    auto found = tiles_.find(*it);
+    if (found == tiles_.end()) {
+      it = tiles_pending_direct_picture_handoff_.erase(it);
+      continue;
+    }
+    Tile* tile = found->second.get();
+    const PictureLayerTiling* tiling = tile->tiling();
+    if (!tiling || tiling->is_caching_in_texture()) {
+      it = tiles_pending_direct_picture_handoff_.erase(it);
+      continue;
+    }
+
+    bool waiting_on_rechecker_or_upload = false;
+    if (tile->draw_info().has_resource() && tile->draw_info().IsReadyToDraw() &&
+        tiling->raster_source() &&
+        tiling->raster_source()->GetDisplayItemList() && tiling->client()) {
+      const gfx::ContentColorUsage content_color_usage =
+          tiling->raster_source()->GetDisplayItemList()->content_color_usage();
+      const TargetColorParams target_color_params =
+          client_->GetTargetColorParams(content_color_usage);
+      const WhichTree tree = tiling->tree();
+      std::vector<const DrawImage*> images_in_tile =
+          tiling->client()->GetDiscardableImagesInRect(
+              tile->enclosing_layer_rect());
+      for (const auto* original_draw_image : images_in_tile) {
+        const PaintImage& paint_image = original_draw_image->paint_image();
+        if (paint_image.IsPaintWorklet()) {
+          continue;
+        }
+        const size_t frame_index =
+            client_->GetFrameIndexForImage(paint_image, tree);
+        DrawImage draw_image(*original_draw_image, tile->contents_scale_key(),
+                             frame_index, target_color_params);
+        if (checker_image_tracker_.ShouldCheckerImage(draw_image, tree)) {
+          if (!tile->draw_info().is_checker_imaged()) {
+            waiting_on_rechecker_or_upload = true;
+            break;
+          }
+        } else if (cache && cache->HasPendingTransferCacheUpload(draw_image)) {
+          waiting_on_rechecker_or_upload = true;
+          break;
+        }
+      }
+    }
+
+    if (waiting_on_rechecker_or_upload) {
+      ++it;
+      continue;
+    }
+
+    if (tile->draw_info().has_resource()) {
+      FreeResourcesForTile(tile);
+      freed_any_resource = true;
+    }
+    if (tile->draw_info().mode() != TileDrawInfo::PICTURE_QUAD_MODE &&
+        tile->draw_info().mode() != TileDrawInfo::SOLID_COLOR_MODE) {
+      tile->draw_info().set_use_picture_quad();
+      client_->NotifyTileStateChanged(tile);
+      transitioned_any_tile = true;
+    }
+    it = tiles_pending_direct_picture_handoff_.erase(it);
+  }
+
+  if (freed_any_resource) {
+    resource_pool_->EvictUnusedResources();
+  }
+  if (transitioned_any_tile || !direct_picture_locked_images_.empty()) {
+    client_->DidUpdateDirectPictureImages();
+  }
+}
+#endif
 
 }  // namespace cc

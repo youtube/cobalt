@@ -188,6 +188,13 @@ class CC_EXPORT GpuImageDecodeCache
   size_t GetMaximumMemoryLimitBytes() const override;
   bool UseCacheForDrawImage(const DrawImage& image) const override;
   void RecordStats() override;
+#if BUILDFLAG(IS_COBALT)
+  std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(
+      const DrawImage& draw_image) const override;
+  bool HasPendingTransferCacheUpload(
+      const DrawImage& draw_image) const override;
+#endif
 
   // MemoryDumpProvider overrides.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,

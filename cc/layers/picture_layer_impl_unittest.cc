@@ -16,6 +16,7 @@
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_host.h"
 #include "cc/base/features.h"
 #include "cc/base/math_util.h"
@@ -47,6 +48,14 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/geometry/test/geometry_util.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "cc/animation/animation_id_provider.h"
+#include "cc/animation/animation_timeline.h"
+#include "cc/test/animation_test_common.h"
+#include "cc/tiles/tiling_set_eviction_queue.h"
+#include "components/viz/common/quads/picture_draw_quad.h"
+#endif
 
 namespace cc {
 namespace {
@@ -7030,6 +7039,769 @@ TEST_P(LCDTextTest, TransformAnimation) {
   SetLocalTransformChanged(layer_.get());
   CheckCanUseLCDText(LCDTextDisallowedReason::kNone, "no transform animation");
 }
+
+#if BUILDFLAG(IS_COBALT)
+class CobaltDirectPictureQuadModeTest : public PictureLayerImplTest {
+ protected:
+  LayerTreeSettings CreateSettings() override {
+    LayerTreeSettings settings = PictureLayerImplTest::CreateSettings();
+    settings.single_tile_visible_interest_area = true;
+    settings.single_tile_visible_only = true;
+    settings.disallow_non_exact_resource_reuse = true;
+    settings.use_direct_picture_quads_when_static =
+        use_direct_picture_quads_when_static_;
+    return settings;
+  }
+
+  static scoped_refptr<FakeRasterSource> CreateNonSolidRasterSource(
+      const gfx::Size& bounds) {
+    FakeRecordingSource recording(bounds);
+    PaintFlags red_flags;
+    red_flags.setColor(SK_ColorRED);
+    recording.add_draw_rect_with_flags(
+        gfx::Rect(0, 0, bounds.width(), bounds.height()), red_flags);
+    PaintFlags blue_flags;
+    blue_flags.setColor(SK_ColorBLUE);
+    recording.add_draw_rect_with_flags(
+        gfx::Rect(0, 0, bounds.width() / 2, bounds.height() / 2), blue_flags);
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  }
+
+  bool use_direct_picture_quads_when_static_ = true;
+};
+
+// Verifies the user experience on a TV home screen in
+// --cobalt-tiling-mode=direct when one shelf layer animates (transform or
+// opacity) while surrounding shelf layers remain stationary: static layers keep
+// texture caching disabled, whereas only the actively animating layer enables
+// tile texture caching.
+TEST_F(CobaltDirectPictureQuadModeTest,
+       DirectModeCachesAnimatedLayersAndKeepsStaticLayersUncached) {
+  auto raster_source = CreateNonSolidRasterSource(gfx::Size(200, 200));
+  SetupPendingTree(raster_source);
+
+  LayerTreeImpl* tree = host_impl()->pending_tree();
+  FakePictureLayerImpl* static_layer = pending_layer();
+  FakePictureLayerImpl* anim_layer =
+      AddLayer<FakePictureLayerImpl>(tree, raster_source);
+
+  static_layer->SetBounds(gfx::Size(200, 200));
+  static_layer->SetDrawsContent(true);
+  anim_layer->SetBounds(gfx::Size(100, 100));
+  anim_layer->SetDrawsContent(true);
+
+  CopyProperties(static_layer, anim_layer);
+  CreateTransformNode(static_layer);
+  CreateEffectNode(static_layer);
+  CreateTransformNode(anim_layer);
+  CreateEffectNode(anim_layer);
+
+  UpdateDrawProperties(tree);
+  EXPECT_FALSE(static_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(static_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(anim_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(anim_layer->HighResTiling()->is_caching_in_texture());
+
+  // Start a transform animation on anim_layer.
+  GetTransformNode(anim_layer)->has_potential_animation = true;
+  SetLocalTransformChanged(anim_layer);
+  UpdateDrawProperties(tree);
+
+  EXPECT_TRUE(anim_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(anim_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(static_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(static_layer->HighResTiling()->is_caching_in_texture());
+
+  // End transform animation and start an opacity animation on static_layer.
+  GetTransformNode(anim_layer)->has_potential_animation = false;
+  SetLocalTransformChanged(anim_layer);
+  GetEffectNode(static_layer)->has_potential_opacity_animation = true;
+  UpdateDrawProperties(tree);
+
+  EXPECT_FALSE(anim_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(anim_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_TRUE(static_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(static_layer->HighResTiling()->is_caching_in_texture());
+}
+
+// Verifies the user experience across a complete Row-to-Row shelf transition
+// (Static -> Frame-0 Animating -> Mid-Animation -> Settled Static) in
+// --cobalt-tiling-mode=direct:
+// 1. While stationary, the shelf emits viz::PictureDrawQuad with zero missing
+//    tiles and zero bytes allocated in ResourcePool.
+// 2. At Frame 0 when a scroll animation begins before the tile texture finishes
+//    rasterizing, AppendQuads seamlessly falls back to viz::PictureDrawQuad
+//    with zero missing tiles so no blank or background flash appears.
+// 3. Once PrepareTiles completes rasterization during the animation, the shelf
+//    draws from a cached viz::TileDrawQuad texture.
+// 4. When the scroll animation settles, PrepareTiles switches the shelf back to
+//    viz::PictureDrawQuad and immediately evicts the idle ResourcePool backing
+//    to zero bytes.
+TEST_F(
+    CobaltDirectPictureQuadModeTest,
+    StaticToAnimatingFrameZeroFallsBackToPictureDrawQuadWithoutFlashAndSettlesToZeroMemory) {
+  const gfx::Size kLayerSize(320, 180);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+
+  auto raster_source = CreateNonSolidRasterSource(kLayerSize);
+  SetupPendingTree(raster_source);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending_layer()->SetBounds(kLayerSize);
+  pending_layer()->SetDrawsContent(true);
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  FakePictureLayerImpl* layer = active_layer();
+  layer->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(tree);
+
+  ManagedMemoryPolicy policy(64 * 1024 * 1024,
+                             gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING,
+                             64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // 1. Settled static state: PictureDrawQuad and 0 bytes in ResourcePool.
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->GetTotalMemoryUsageForTesting());
+  {
+    auto render_pass = viz::CompositorRenderPass::Create();
+    AppendQuadsData data;
+    layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+    layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                       render_pass.get(), &data);
+    layer->DidDraw(nullptr);
+    EXPECT_EQ(0, data.num_missing_tiles);
+    ASSERT_EQ(1u, render_pass->quad_list.size());
+    EXPECT_EQ(viz::DrawQuad::Material::kPictureContent,
+              render_pass->quad_list.front()->material);
+  }
+
+  // 2. Frame 0 of Static -> Animating before PrepareTiles rasterizes the new
+  // texture: tile is not yet ReadyToDraw, so AppendQuads falls back to
+  // viz::PictureDrawQuad with zero missing tiles (zero flash).
+  GetTransformNode(layer)->has_potential_animation = true;
+  SetLocalTransformChanged(layer);
+  UpdateDrawProperties(tree);
+  ASSERT_TRUE(layer->HighResTiling()->is_caching_in_texture());
+  Tile* tile = layer->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, tile);
+  EXPECT_FALSE(tile->draw_info().IsReadyToDraw());
+  {
+    auto render_pass = viz::CompositorRenderPass::Create();
+    AppendQuadsData data;
+    layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+    layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                       render_pass.get(), &data);
+    layer->DidDraw(nullptr);
+    EXPECT_EQ(0, data.num_missing_tiles);
+    ASSERT_EQ(1u, render_pass->quad_list.size());
+    EXPECT_EQ(viz::DrawQuad::Material::kPictureContent,
+              render_pass->quad_list.front()->material);
+  }
+
+  // 3. Mid-animation after PrepareTiles rasterizes the tile: draws via cached
+  // viz::TileDrawQuad texture in ResourcePool.
+  host_impl()->PrepareTiles();
+  EXPECT_GT(host_impl()->resource_pool()->GetTotalMemoryUsageForTesting(), 0u);
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  {
+    auto render_pass = viz::CompositorRenderPass::Create();
+    AppendQuadsData data;
+    layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+    layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                       render_pass.get(), &data);
+    layer->DidDraw(nullptr);
+    EXPECT_EQ(0, data.num_missing_tiles);
+    ASSERT_EQ(1u, render_pass->quad_list.size());
+    EXPECT_EQ(viz::DrawQuad::Material::kTiledContent,
+              render_pass->quad_list.front()->material);
+  }
+
+  // 4. Animation settles back to Static: PrepareTiles switches back to
+  // viz::PictureDrawQuad and immediately reclaims ResourcePool memory to 0 B.
+  GetTransformNode(layer)->has_potential_animation = false;
+  SetLocalTransformChanged(layer);
+  UpdateDrawProperties(tree);
+  EXPECT_FALSE(layer->HighResTiling()->is_caching_in_texture());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->GetTotalMemoryUsageForTesting());
+  {
+    auto render_pass = viz::CompositorRenderPass::Create();
+    AppendQuadsData data;
+    layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+    layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                       render_pass.get(), &data);
+    layer->DidDraw(nullptr);
+    EXPECT_EQ(0, data.num_missing_tiles);
+    ASSERT_EQ(1u, render_pass->quad_list.size());
+    EXPECT_EQ(viz::DrawQuad::Material::kPictureContent,
+              render_pass->quad_list.front()->material);
+  }
+}
+
+// Verifies the user experience when a main-thread commit activates a pending
+// tree that starts a transform animation on a previously static shelf layer
+// without any paint invalidation: the pending tiling enables texture caching,
+// marks its visible tile required for activation, and transfers texture-caching
+// state cleanly to the active tree on activation.
+TEST_F(CobaltDirectPictureQuadModeTest,
+       PendingToActiveActivationTransitionsTileCacheMode) {
+  auto raster_source = CreateNonSolidRasterSource(gfx::Size(200, 200));
+  SetupPendingTree(raster_source);
+  pending_layer()->SetBounds(gfx::Size(200, 200));
+  pending_layer()->SetDrawsContent(true);
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ASSERT_NE(nullptr, pending_layer()->HighResTiling());
+  EXPECT_FALSE(pending_layer()->HighResTiling()->is_caching_in_texture());
+  EXPECT_TRUE(pending_layer()->HighResTiling()->has_tiles());
+
+  ActivateTree();
+  ASSERT_NE(nullptr, active_layer()->HighResTiling());
+  EXPECT_FALSE(active_layer()->HighResTiling()->is_caching_in_texture());
+  EXPECT_TRUE(active_layer()->HighResTiling()->has_tiles());
+
+  // Commit again without any raster invalidation, but with a potential
+  // transform animation starting on the layer.
+  SetupPendingTree(raster_source);
+  GetTransformNode(pending_layer())->has_potential_animation = true;
+  SetLocalTransformChanged(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+
+  ASSERT_NE(nullptr, pending_layer()->HighResTiling());
+  EXPECT_TRUE(pending_layer()->HighResTiling()->is_caching_in_texture());
+  ASSERT_TRUE(pending_layer()->HighResTiling()->has_tiles());
+  Tile* pending_tile = pending_layer()->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, pending_tile);
+  EXPECT_TRUE(
+      pending_layer()->HighResTiling()->IsTileRequiredForActivation(
+          pending_tile));
+
+  ActivateTree();
+  EXPECT_TRUE(active_layer()->HighResTiling()->is_caching_in_texture());
+  EXPECT_TRUE(active_layer()->HighResTiling()->has_tiles());
+}
+
+// Verifies the user experience when scrolling a YouTube TV shelf row
+// (1920x320 on a 1920x1080 viewport) into, across, and out of the screen:
+// the shelf row allocates a single 1920x320 tile as soon as its top edge
+// enters the viewport, retains the same Tile instance across every scroll step
+// without resetting or resizing, and releases the tile once scrolled offscreen.
+TEST_F(CobaltDirectPictureQuadModeTest,
+       SubViewportShelfLayerDoesNotResetOrResizeAcrossScroll) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 320);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  auto raster_source = FakeRasterSource::CreateFilled(kShelfSize);
+  SetupPendingTree(raster_source);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+
+  FakePictureLayerImpl* layer = active_layer();
+  layer->SetBounds(kShelfSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+
+  PictureLayerTiling* tiling = layer->HighResTiling();
+  ASSERT_NE(nullptr, tiling);
+  EXPECT_EQ(gfx::Rect(kShelfSize), tiling->tiling_rect());
+  EXPECT_EQ(gfx::Size(1920, 320), tiling->tile_size());
+
+  // Step 1: Shelf row partially enters the bottom of the viewport (18px
+  // visible). A single 1920x320 tile is created.
+  tiling->ComputeTilePriorityRects(
+      /*visible_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 18),
+      /*skewport_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 180),
+      /*soon_border_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 320),
+      /*eventually_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 320),
+      /*ideal_contents_scale=*/1.0f, Occlusion());
+  Tile* initial_tile = tiling->TileAt(0, 0);
+  ASSERT_NE(nullptr, initial_tile);
+  EXPECT_EQ(1u, tiling->AllTilesForTesting().size());
+
+  // Step 2: Shelf row scrolls further into view (160px visible, then 320px
+  // fully visible, then 80px visible at top edge). The exact same Tile*
+  // instance and tile size are preserved without Reset().
+  for (const gfx::Rect& visible_rect :
+       {gfx::Rect(0, 0, 1920, 160), gfx::Rect(0, 0, 1920, 320),
+        gfx::Rect(0, 240, 1920, 80)}) {
+    tiling->ComputeTilePriorityRects(
+        visible_rect, visible_rect, gfx::Rect(kShelfSize),
+        gfx::Rect(kShelfSize), /*ideal_contents_scale=*/1.0f, Occlusion());
+    EXPECT_EQ(gfx::Rect(kShelfSize), tiling->tiling_rect());
+    EXPECT_EQ(gfx::Size(1920, 320), tiling->tile_size());
+    EXPECT_EQ(initial_tile, tiling->TileAt(0, 0));
+    EXPECT_EQ(1u, tiling->AllTilesForTesting().size());
+  }
+
+  // Step 3: Shelf row scrolls completely offscreen. The tile is evicted.
+  tiling->ComputeTilePriorityRects(
+      /*visible_rect_in_layer_space=*/gfx::Rect(),
+      /*skewport_rect_in_layer_space=*/gfx::Rect(),
+      /*soon_border_rect_in_layer_space=*/gfx::Rect(),
+      /*eventually_rect_in_layer_space=*/gfx::Rect(),
+      /*ideal_contents_scale=*/1.0f, Occlusion());
+  EXPECT_EQ(nullptr, tiling->TileAt(0, 0));
+  EXPECT_TRUE(tiling->AllTilesForTesting().empty());
+}
+
+// Verifies the user experience when scrolling a tall vertical container layer
+// (1920x4000 on a 1920x1080 viewport) during row-to-row navigation: the layer
+// partitions into 1920x288 strip tiles rather than a full-container mega-tile,
+// preserves overlapping visible strip tiles across scroll frames without
+// calling Reset(), and evicts strips that scroll out of the visible viewport.
+TEST_F(CobaltDirectPictureQuadModeTest,
+       OversizedScrollContainerUsesStripTilesAndEvictsOffscreenStrips) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kContainerSize(1920, 4000);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  auto raster_source = FakeRasterSource::CreateFilled(kContainerSize);
+  SetupPendingTree(raster_source);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+
+  FakePictureLayerImpl* layer = active_layer();
+  layer->SetBounds(kContainerSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+
+  PictureLayerTiling* tiling = layer->HighResTiling();
+  ASSERT_NE(nullptr, tiling);
+  EXPECT_EQ(gfx::Rect(kContainerSize), tiling->tiling_rect());
+  EXPECT_EQ(gfx::Size(1920, 288), tiling->tile_size());
+
+  // Initial viewport at y = 0..1080: only the 4 visible strips (j = 0..3) are
+  // created; offscreen strips (j >= 4) are not allocated.
+  tiling->ComputeTilePriorityRects(
+      /*visible_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 1080),
+      /*skewport_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 2000),
+      /*soon_border_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 2500),
+      /*eventually_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 4000),
+      /*ideal_contents_scale=*/1.0f, Occlusion());
+  Tile* strip_0 = tiling->TileAt(0, 0);
+  Tile* strip_1 = tiling->TileAt(0, 1);
+  Tile* strip_2 = tiling->TileAt(0, 2);
+  Tile* strip_3 = tiling->TileAt(0, 3);
+  EXPECT_NE(nullptr, strip_0);
+  EXPECT_NE(nullptr, strip_1);
+  EXPECT_NE(nullptr, strip_2);
+  EXPECT_NE(nullptr, strip_3);
+  EXPECT_EQ(nullptr, tiling->TileAt(0, 4));
+
+  // Scroll down to y = 320..1400: strip (0, 0) (y = 0..288) has scrolled above
+  // the viewport and is evicted, while overlapping strips (0, 1)..(0, 3) retain
+  // their exact Tile* pointers without Reset(), newly exposed strip (0, 4)
+  // (y = 1145..1431) is created, and offscreen strip (0, 5) (y = 1431..1717)
+  // remains unallocated.
+  tiling->ComputeTilePriorityRects(
+      /*visible_rect_in_layer_space=*/gfx::Rect(0, 320, 1920, 1080),
+      /*skewport_rect_in_layer_space=*/gfx::Rect(0, 320, 1920, 2000),
+      /*soon_border_rect_in_layer_space=*/gfx::Rect(0, 320, 1920, 2500),
+      /*eventually_rect_in_layer_space=*/gfx::Rect(0, 0, 1920, 4000),
+      /*ideal_contents_scale=*/1.0f, Occlusion());
+  EXPECT_EQ(nullptr, tiling->TileAt(0, 0));
+  EXPECT_EQ(strip_1, tiling->TileAt(0, 1));
+  EXPECT_EQ(strip_2, tiling->TileAt(0, 2));
+  EXPECT_EQ(strip_3, tiling->TileAt(0, 3));
+  EXPECT_NE(nullptr, tiling->TileAt(0, 4));
+  EXPECT_EQ(nullptr, tiling->TileAt(0, 5));
+}
+
+// Verifies the user experience when the compositor evaluates layers of
+// different heights and content densities on a 1920x1080 viewport: densely
+// painted 2-strip (1920x500) and 3-strip (1920x708) sub-viewport rows merge
+// into a single exact-sized tile when merged height does not exceed the total
+// height of non-solid strips, while sparse multi-strip overlays with empty or
+// solid strips (1920x500 or 1920x700) and full-screen layers (1920x1080) stay
+// tiled in 1920x288 strips so solid strips and offscreen strips are culled.
+TEST_F(CobaltDirectPictureQuadModeTest,
+       AutomaticOptimalSubViewportMultiStripAndSolidStripDetection) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kTwoStripSize(1920, 500);
+  const gfx::Size kThreeStripDenseSize(1920, 708);
+  const gfx::Size kThreeStripHollowSize(1920, 700);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  // Case 1: Densely painted 2-strip layer (1920x500) merges into 1 exact tile.
+  auto dense_raster = FakeRasterSource::CreateFilled(kTwoStripSize);
+  SetupPendingTree(dense_raster);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+
+  FakePictureLayerImpl* layer = active_layer();
+  layer->SetBounds(kTwoStripSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+  ASSERT_NE(nullptr, layer->HighResTiling());
+  EXPECT_EQ(gfx::Size(1920, 500), layer->HighResTiling()->tile_size());
+
+  // Case 2: 2-strip layer (1920x500) where the top strip (y = 0..100) has
+  // non-solid blended content and the bottom strip (y = 286..500) is a solid
+  // color uses 1920x288 strips so the bottom strip can be culled to 0 bytes.
+  FakeRecordingSource sparse_recording(kTwoStripSize);
+  PaintFlags red_flags;
+  red_flags.setColor(SK_ColorRED);
+  sparse_recording.add_draw_rect_with_flags(gfx::Rect(0, 0, 1920, 500),
+                                            red_flags);
+  PaintFlags blend_flags;
+  blend_flags.setColor(SK_ColorBLUE);
+  blend_flags.setBlendMode(SkBlendMode::kMultiply);
+  blend_flags.setAlphaf(0.5f);
+  sparse_recording.add_draw_rect_with_flags(gfx::Rect(0, 0, 1920, 100),
+                                            blend_flags);
+  sparse_recording.Rerecord();
+  auto sparse_raster =
+      base::MakeRefCounted<FakeRasterSource>(sparse_recording);
+
+  SetupPendingTree(sparse_raster);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+  layer = active_layer();
+  layer->SetBounds(kTwoStripSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+  ASSERT_NE(nullptr, layer->HighResTiling());
+  EXPECT_EQ(gfx::Size(1920, 288), layer->HighResTiling()->tile_size());
+
+  // Case 3: Densely painted 3-strip sub-viewport row (1920x708, 708 <= 3 * 288)
+  // merges into 1 exact 1920x708 tile using less memory than 3 strip textures.
+  auto dense_three_strip = FakeRasterSource::CreateFilled(kThreeStripDenseSize);
+  SetupPendingTree(dense_three_strip);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+  layer = active_layer();
+  layer->SetBounds(kThreeStripDenseSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+  ASSERT_NE(nullptr, layer->HighResTiling());
+  EXPECT_EQ(gfx::Size(1920, 708), layer->HighResTiling()->tile_size());
+
+  // Case 4: Sparse 3-strip overlay (1920x700) with top header (y = 0..80),
+  // solid middle strip (y = 286..574), and bottom footer (y = 620..700) has
+  // only 2 non-solid strips (700 > 2 * 288), so it stays in 1920x288 strips.
+  FakeRecordingSource hollow_recording(kThreeStripHollowSize);
+  hollow_recording.add_draw_rect_with_flags(gfx::Rect(0, 0, 1920, 700),
+                                            red_flags);
+  hollow_recording.add_draw_rect_with_flags(gfx::Rect(0, 0, 1920, 80),
+                                            blend_flags);
+  hollow_recording.add_draw_rect_with_flags(gfx::Rect(0, 620, 1920, 80),
+                                            blend_flags);
+  hollow_recording.Rerecord();
+  auto hollow_raster =
+      base::MakeRefCounted<FakeRasterSource>(hollow_recording);
+  SetupPendingTree(hollow_raster);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+  layer = active_layer();
+  layer->SetBounds(kThreeStripHollowSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+  ASSERT_NE(nullptr, layer->HighResTiling());
+  EXPECT_EQ(gfx::Size(1920, 288), layer->HighResTiling()->tile_size());
+
+  // Case 5: Full-viewport layer (1920x1080) stays tiled in 1920x288 strips.
+  auto full_viewport_raster = FakeRasterSource::CreateFilled(kViewportSize);
+  SetupPendingTree(full_viewport_raster);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  ActivateTree();
+  layer = active_layer();
+  layer->SetBounds(kViewportSize);
+  layer->SetDrawsContent(true);
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  layer->ResetRasterScale();
+  layer->UpdateTiles();
+  ASSERT_NE(nullptr, layer->HighResTiling());
+  EXPECT_EQ(gfx::Size(1920, 288), layer->HighResTiling()->tile_size());
+}
+
+class CobaltSingleTileVisibleTest : public CobaltDirectPictureQuadModeTest {
+ public:
+  CobaltSingleTileVisibleTest() {
+    use_direct_picture_quads_when_static_ = false;
+  }
+};
+
+// Verifies the user experience during a compositor-driven vertical scroll
+// transition with nested animated TransformNodes on a 1920x1080 viewport:
+// at frame 0 of the transition, incoming strip tiles on a tall container
+// (1920x1557) and the merged tile of an initially offscreen incoming row
+// (1920x705 at y = 1410) are immediately queued by TilingSetRasterQueueAll at
+// TilePriority::NOW without blocking tree activation or draw, mid-animation
+// commits do not overwrite already-rasterized lookahead tiles on activation,
+// AppendQuads reports zero missing tiles when the row enters the viewport, a
+// row two shelves down (y = 2115) allocates zero tiles, and scrolled-past
+// strip tiles are evicted as soon as the transition finishes.
+TEST_F(CobaltSingleTileVisibleTest,
+       ActiveTransformAnimationTrajectoryPreRastersDestinationAndEvictsAfterScroll) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kContainerSize(1920, 1557);
+  const gfx::Size kShelfSize(1920, 705);
+
+  auto container_raster = FakeRasterSource::CreateFilled(kContainerSize);
+  auto shelf_raster = FakeRasterSource::CreateFilled(kShelfSize);
+  SetupPendingTree(container_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  FakePictureLayerImpl* pending_container = pending_layer();
+  pending_container->SetBounds(kContainerSize);
+  pending_container->SetDrawsContent(true);
+  pending_container->set_gpu_raster_max_texture_size(kViewportSize);
+
+  FakePictureLayerImpl* pending_incoming_shelf =
+      AddLayer<FakePictureLayerImpl>(pending_tree, shelf_raster);
+  pending_incoming_shelf->SetBounds(kShelfSize);
+  pending_incoming_shelf->SetDrawsContent(true);
+  pending_incoming_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+  const int incoming_shelf_id = pending_incoming_shelf->id();
+
+  FakePictureLayerImpl* pending_far_shelf =
+      AddLayer<FakePictureLayerImpl>(pending_tree, shelf_raster);
+  pending_far_shelf->SetBounds(kShelfSize);
+  pending_far_shelf->SetDrawsContent(true);
+  pending_far_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+  const int far_shelf_id = pending_far_shelf->id();
+
+  // Build nested TransformNodes: outer (-400 px) -> inner (-305 px) = -705 px.
+  TransformNode& pending_outer = CreateTransformNode(pending_container);
+  const int outer_node_id = pending_outer.id;
+  pending_outer.element_id = ElementId(9001);
+  pending_outer.has_potential_animation = true;
+  pending_outer.is_currently_animating = true;
+
+  TransformTree& pending_transform_tree =
+      pending_tree->property_trees()->transform_tree_mutable();
+  int inner_node_id =
+      pending_transform_tree.Insert(TransformNode(), outer_node_id);
+  TransformNode* pending_inner = pending_transform_tree.Node(inner_node_id);
+  pending_inner->element_id = ElementId(9002);
+  pending_inner->has_potential_animation = true;
+  pending_inner->is_currently_animating = true;
+  pending_transform_tree.set_needs_update(true);
+
+  pending_container->SetTransformTreeIndex(inner_node_id);
+  CopyProperties(pending_container, pending_incoming_shelf);
+  pending_incoming_shelf->SetOffsetToTransformParent(
+      gfx::Vector2dF(0.f, 1410.f));
+  CopyProperties(pending_container, pending_far_shelf);
+  pending_far_shelf->SetOffsetToTransformParent(gfx::Vector2dF(0.f, 2115.f));
+
+  scoped_refptr<AnimationTimeline> timeline =
+      AnimationTimeline::Create(AnimationIdProvider::NextTimelineId());
+  host_impl()->animation_host()->AddAnimationTimeline(timeline);
+  AddAnimatedTransformToElementWithAnimation(ElementId(9001), timeline, 0.3, 0,
+                                             -400);
+  AddAnimatedTransformToElementWithAnimation(ElementId(9002), timeline, 0.3, 0,
+                                             -305);
+
+  pending_tree->property_trees()->set_needs_rebuild(false);
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  FakePictureLayerImpl* container_layer = active_layer();
+  auto* incoming_shelf =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(incoming_shelf_id));
+  auto* far_offscreen_shelf =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(far_shelf_id));
+  UpdateDrawProperties(tree);
+
+  // 1. Tall container (1920x1557 -> 6 strips of 1920x288): TilingSetRasterQueueAll
+  // visits both visible strips 0..3 and incoming lookahead strips 4..5 at
+  // TilePriority::NOW without blocking activation or draw.
+  PictureLayerTiling* container_tiling = container_layer->HighResTiling();
+  ASSERT_NE(nullptr, container_tiling);
+  EXPECT_EQ(gfx::Size(1920, 288), container_tiling->tile_size());
+  Tile* incoming_strip_4 = container_tiling->TileAt(0, 4);
+  Tile* incoming_strip_5 = container_tiling->TileAt(0, 5);
+  ASSERT_NE(nullptr, incoming_strip_4);
+  ASSERT_NE(nullptr, incoming_strip_5);
+
+  std::unique_ptr<TilingSetRasterQueueAll> container_queue =
+      TilingSetRasterQueueAll::Create(
+          container_layer->picture_layer_tiling_set(),
+          /*prioritize_low_res=*/false,
+          container_layer->contributes_to_drawn_render_surface());
+  ASSERT_NE(nullptr, container_queue);
+  std::set<const Tile*> queued_container_now_tiles;
+  while (!container_queue->IsEmpty()) {
+    const PrioritizedTile& pt = container_queue->Top();
+    if (pt.priority().priority_bin == TilePriority::NOW) {
+      queued_container_now_tiles.insert(pt.tile());
+    }
+    container_queue->Pop();
+  }
+  EXPECT_EQ(6u, queued_container_now_tiles.size());
+  EXPECT_TRUE(queued_container_now_tiles.contains(incoming_strip_4));
+  EXPECT_TRUE(queued_container_now_tiles.contains(incoming_strip_5));
+  EXPECT_FALSE(incoming_strip_4->required_for_activation());
+  EXPECT_FALSE(incoming_strip_4->required_for_draw());
+
+  // 2. Initially offscreen incoming shelf (y = 1410 -> y = 705) pre-creates its
+  // merged 4px-aligned 1920x708 tile at t = 0 ms, TilingSetRasterQueueAll
+  // schedules it at TilePriority::NOW (not latching all_tiles_done), and
+  // TilingSetRasterQueueRequired remains empty for both activation and draw.
+  EXPECT_TRUE(incoming_shelf->visible_layer_rect().IsEmpty());
+  PictureLayerTiling* incoming_tiling = incoming_shelf->HighResTiling();
+  ASSERT_NE(nullptr, incoming_tiling);
+  EXPECT_EQ(gfx::Size(1920, 708), incoming_tiling->tile_size());
+  Tile* precreated_shelf_tile = incoming_tiling->TileAt(0, 0);
+  ASSERT_NE(nullptr, precreated_shelf_tile);
+  EXPECT_FALSE(incoming_tiling->all_tiles_done());
+
+  std::unique_ptr<TilingSetRasterQueueAll> incoming_queue =
+      TilingSetRasterQueueAll::Create(
+          incoming_shelf->picture_layer_tiling_set(),
+          /*prioritize_low_res=*/false,
+          incoming_shelf->contributes_to_drawn_render_surface());
+  ASSERT_NE(nullptr, incoming_queue);
+  ASSERT_FALSE(incoming_queue->IsEmpty());
+  EXPECT_EQ(precreated_shelf_tile, incoming_queue->Top().tile());
+  EXPECT_EQ(TilePriority::NOW,
+            incoming_queue->Top().priority().priority_bin);
+  EXPECT_TRUE(incoming_queue->Top().should_decode_checkered_images_for_tile());
+  EXPECT_FALSE(incoming_queue->Top().is_process_for_images_only());
+  EXPECT_FALSE(precreated_shelf_tile->required_for_activation());
+  EXPECT_FALSE(precreated_shelf_tile->required_for_draw());
+  incoming_queue->Pop();
+  EXPECT_TRUE(incoming_queue->IsEmpty());
+
+  std::unique_ptr<TilingSetRasterQueueRequired> required_activation_queue =
+      TilingSetRasterQueueRequired::Create(
+          incoming_shelf->picture_layer_tiling_set(),
+          RasterTilePriorityQueue::Type::REQUIRED_FOR_ACTIVATION);
+  EXPECT_TRUE(!required_activation_queue ||
+              required_activation_queue->IsEmpty());
+  std::unique_ptr<TilingSetRasterQueueRequired> required_draw_queue =
+      TilingSetRasterQueueRequired::Create(
+          incoming_shelf->picture_layer_tiling_set(),
+          RasterTilePriorityQueue::Type::REQUIRED_FOR_DRAW);
+  EXPECT_TRUE(!required_draw_queue || required_draw_queue->IsEmpty());
+
+  // 3. Two-shelves-down row (y = 2115 -> y = 1410, still > 1080) creates 0 tiles.
+  if (PictureLayerTiling* far_tiling = far_offscreen_shelf->HighResTiling()) {
+    EXPECT_TRUE(far_tiling->AllTilesForTesting().empty());
+  }
+
+  // 4. Mark the offscreen lookahead tile rasterized on ACTIVE_TREE, then
+  // simulate a mid-animation main-thread commit (PENDING_TREE -> ActivateTree)
+  // without invalidation: PENDING_TREE must not allocate an unrasterized
+  // duplicate tile, ShouldDecodeCheckeredImagesForTile stays enabled on
+  // ACTIVE_TREE, and activation preserves the rasterized tile untouched.
+  precreated_shelf_tile->draw_info().SetSolidColorForTesting(SkColors::kGreen);
+  ASSERT_TRUE(precreated_shelf_tile->draw_info().IsReadyToDraw());
+
+  // Verify TilingSetEvictionQueue also agrees with PENDING_VISIBLE_RECT.
+  TilingSetEvictionQueue eviction_queue(
+      incoming_shelf->picture_layer_tiling_set(), /*is_drawing_layer=*/false);
+  EXPECT_TRUE(eviction_queue.IsEmpty());
+
+  SetupPendingTree(container_raster);
+  LayerTreeImpl* mid_pending_tree = host_impl()->pending_tree();
+  mid_pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  auto* mid_pending_incoming = static_cast<FakePictureLayerImpl*>(
+      mid_pending_tree->LayerById(incoming_shelf_id));
+  ASSERT_NE(nullptr, mid_pending_incoming);
+  mid_pending_incoming->SetRasterSource(shelf_raster, Region());
+  mid_pending_incoming->SetNeedsPushProperties();
+  mid_pending_tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(mid_pending_tree);
+
+  PictureLayerTiling* mid_pending_tiling =
+      mid_pending_incoming->HighResTiling();
+  ASSERT_NE(nullptr, mid_pending_tiling);
+  EXPECT_TRUE(mid_pending_tiling->AllTilesForTesting().empty());
+  EXPECT_TRUE(
+      incoming_tiling->ShouldDecodeCheckeredImagesForTile(precreated_shelf_tile));
+
+  ActivateTree();
+  tree = host_impl()->active_tree();
+  container_layer = active_layer();
+  incoming_shelf =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(incoming_shelf_id));
+  far_offscreen_shelf =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(far_shelf_id));
+  container_tiling = container_layer->HighResTiling();
+  incoming_tiling = incoming_shelf->HighResTiling();
+  ASSERT_EQ(precreated_shelf_tile, incoming_tiling->TileAt(0, 0));
+  EXPECT_TRUE(precreated_shelf_tile->draw_info().IsReadyToDraw());
+
+  // 5. Advance transforms to the settled end state (-400 px and -305 px = -705 px)
+  // and finish the timeline: scrolled-past container strips (0, 0) and (0, 1)
+  // evict immediately while the incoming shelf reuses its ready pre-rasterized
+  // tile with zero missing tiles in AppendQuads.
+  host_impl()->animation_host()->RemoveAnimationTimeline(timeline);
+  TransformTree& transform_tree =
+      tree->property_trees()->transform_tree_mutable();
+  TransformNode* mutable_outer = transform_tree.Node(outer_node_id);
+  mutable_outer->local.MakeIdentity();
+  mutable_outer->local.Translate(0.f, -400.f);
+  mutable_outer->needs_local_transform_update = true;
+  mutable_outer->SetTransformChanged(DamageReason::kUntracked);
+  mutable_outer->has_potential_animation = false;
+  mutable_outer->is_currently_animating = false;
+
+  TransformNode* inner_node = transform_tree.Node(inner_node_id);
+  inner_node->local.MakeIdentity();
+  inner_node->local.Translate(0.f, -305.f);
+  inner_node->needs_local_transform_update = true;
+  inner_node->SetTransformChanged(DamageReason::kUntracked);
+  inner_node->has_potential_animation = false;
+  inner_node->is_currently_animating = false;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+
+  const viz::BeginFrameArgs prev_args = tree->CurrentBeginFrameArgs();
+  host_impl()->DidFinishImplFrame(prev_args);
+  base::TimeTicks end_ticks = prev_args.frame_time + base::Milliseconds(350);
+  host_impl()->WillBeginImplFrame(
+      viz::CreateBeginFrameArgsForTesting(BEGINFRAME_FROM_HERE, 0, 2, end_ticks));
+  UpdateDrawProperties(tree);
+
+  EXPECT_EQ(nullptr, container_tiling->TileAt(0, 0));
+  EXPECT_EQ(nullptr, container_tiling->TileAt(0, 1));
+  EXPECT_NE(nullptr, container_tiling->TileAt(0, 2));
+  EXPECT_EQ(incoming_strip_4, container_tiling->TileAt(0, 4));
+  EXPECT_EQ(incoming_strip_5, container_tiling->TileAt(0, 5));
+  EXPECT_EQ(precreated_shelf_tile, incoming_tiling->TileAt(0, 0));
+  EXPECT_FALSE(incoming_shelf->visible_layer_rect().IsEmpty());
+
+  auto render_pass = viz::CompositorRenderPass::Create();
+  AppendQuadsData append_quads_data;
+  incoming_shelf->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+  incoming_shelf->AppendQuads(
+      AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false}, render_pass.get(),
+      &append_quads_data);
+  incoming_shelf->DidDraw(nullptr);
+  EXPECT_EQ(0, append_quads_data.num_missing_tiles);
+
+  if (PictureLayerTiling* far_tiling = far_offscreen_shelf->HighResTiling()) {
+    EXPECT_TRUE(far_tiling->AllTilesForTesting().empty());
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

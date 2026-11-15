@@ -745,6 +745,10 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       gpu_skewport_target_time_overridden = gpu_value > 0.0;
     }
   }
+  const std::string cobalt_tiling_mode =
+      cmd.GetSwitchValueASCII(::switches::kCobaltTilingMode);
+  const bool cobalt_direct_tiling_mode = (cobalt_tiling_mode == "direct");
+
   // When `kCobaltAnimationTileLookahead` is enabled, reuse Chromium's skewport
   // extrapolation (0.3s, unless already overridden to a positive value via
   // `kCobaltSkewportTargetTime`) and scale
@@ -752,7 +756,8 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // of screen height (e.g. 432 px = 40% at 1080p, 864 px at 4K). Keeping this
   // gated here leaves `kCobaltSkewportTargetTime` at 0.0s whenever
   // `kCobaltAnimationTileLookahead` is disabled via Finch.
-  if (base::FeatureList::IsEnabled(
+  if (!cobalt_direct_tiling_mode &&
+      base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead)) {
     constexpr float kLookaheadSkewportTargetTimeSeconds = 0.3f;
     if (!skewport_target_time_overridden) {
@@ -783,6 +788,12 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       settings.tiling_interest_area_padding =
           std::max(settings.tiling_interest_area_padding, min_interest_padding);
     }
+  }
+
+  if (cobalt_direct_tiling_mode) {
+    settings.single_tile_visible_interest_area = true;
+    settings.single_tile_visible_only = true;
+    settings.use_direct_picture_quads_when_static = true;
   }
 #endif
 

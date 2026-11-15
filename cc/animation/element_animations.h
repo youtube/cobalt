@@ -100,6 +100,11 @@ class CC_ANIMATION_EXPORT ElementAnimations
   // scale animations, or kInvalidScale if there is no active transform
   // animation or the scale cannot be computed.
   float MaximumScale(ElementId element_id, ElementListType list_type) const;
+#if BUILDFLAG(IS_COBALT)
+  bool GetTransformAnimationTarget(ElementId element_id,
+                                   ElementListType list_type,
+                                   gfx::Transform* out_target_transform) const;
+#endif
 
   bool ScrollOffsetAnimationWasInterrupted() const;
 

@@ -203,6 +203,12 @@ ServiceTransferCache::~ServiceTransferCache() {
   base::trace_event::MemoryDumpManager::GetInstance()->UnregisterDumpProvider(
       this);
 #if BUILDFLAG(IS_COBALT)
+  for (const auto& pair : entries_) {
+    if (pair.first.entry_type == cc::TransferCacheEntryType::kImage) {
+      cc::ServiceImageTransferCacheEntry::UnregisterInProcessImage(
+          pair.first.entry_id);
+    }
+  }
   g_total_image_memory_usage_bytes.fetch_sub(total_image_size_,
                                              std::memory_order_relaxed);
 #endif
@@ -236,6 +242,7 @@ bool ServiceTransferCache::CreateLockedEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    entry->RegisterInProcessImageIfApplicable(key.entry_id);
 #endif
   }
   entries_.Put(key, CacheEntryInternal(handle, std::move(entry)));
@@ -260,6 +267,7 @@ void ServiceTransferCache::CreateLocalEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    entry->RegisterInProcessImageIfApplicable(key.entry_id);
 #endif
   }
 
@@ -291,6 +299,8 @@ Iterator ServiceTransferCache::ForceDeleteEntry(Iterator it) {
     total_image_count_--;
     total_image_size_ -= it->second.entry->CachedSize();
 #if BUILDFLAG(IS_COBALT)
+    cc::ServiceImageTransferCacheEntry::UnregisterInProcessImage(
+        it->first.entry_id);
     g_total_image_memory_usage_bytes.fetch_sub(it->second.entry->CachedSize(),
                                                std::memory_order_relaxed);
 #endif
@@ -386,6 +396,8 @@ int ServiceTransferCache::RemoveOldEntriesUntil(
       total_image_count_--;
       total_image_size_ -= it->second.entry->CachedSize();
 #if BUILDFLAG(IS_COBALT)
+      cc::ServiceImageTransferCacheEntry::UnregisterInProcessImage(
+          it->first.entry_id);
       g_total_image_memory_usage_bytes.fetch_sub(
           it->second.entry->CachedSize(), std::memory_order_relaxed);
 #endif
@@ -446,6 +458,7 @@ bool ServiceTransferCache::CreateLockedHardwareDecodedImageEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    entry->RegisterInProcessImageIfApplicable(key.entry_id);
 #endif
   }
   entries_.Put(key, CacheEntryInternal(handle, std::move(entry)));

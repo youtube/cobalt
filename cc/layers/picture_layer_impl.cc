@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -50,7 +51,9 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "cc/trees/mutator_host.h"
 #include "cc/trees/property_tree.h"
+#include "ui/gfx/geometry/outsets.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
@@ -489,6 +492,79 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
   only_used_low_res_last_append_quads_ = true;
   gfx::Rect scaled_recorded_bounds = gfx::ScaleToEnclosingRect(
       raster_source_->recorded_bounds(), max_contents_scale);
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<const viz::PictureDrawQuad::DirectPictureImagePayload>
+      cached_direct_picture_payload;
+  viz::PictureDrawQuad::ImageAnimationMap cached_direct_image_animation_map;
+  bool has_cached_direct_picture_payload = false;
+  float cached_direct_picture_scale_key = 0.f;
+  auto append_direct_picture_quad = [&](const gfx::Rect& tile_geometry_rect,
+                                        const gfx::Rect& tile_visible_rect,
+                                        bool quad_needs_blending,
+                                        float image_scale_key) -> bool {
+    if (!raster_source_ || !raster_source_->HasRecordings() ||
+        !raster_source_->GetDisplayItemList()) {
+      return false;
+    }
+    gfx::Rect picture_geometry_rect =
+        SafeIntersectRects(tile_geometry_rect, scaled_recorded_bounds);
+    gfx::Rect picture_visible_rect =
+        SafeIntersectRects(tile_visible_rect, scaled_recorded_bounds);
+    if (picture_visible_rect.IsEmpty() || picture_geometry_rect.IsEmpty()) {
+      return true;
+    }
+
+    if (!has_cached_direct_picture_payload ||
+        cached_direct_picture_scale_key != image_scale_key) {
+      has_cached_direct_picture_payload = true;
+      cached_direct_picture_scale_key = image_scale_key;
+      cached_direct_image_animation_map.clear();
+      WhichTree tree = layer_tree_impl()->IsPendingTree()
+                           ? WhichTree::PENDING_TREE
+                           : WhichTree::ACTIVE_TREE;
+      if (TileManager* tile_manager = layer_tree_impl()->tile_manager()) {
+        const TargetColorParams target_color_params =
+            layer_tree_impl()->host_impl()->GetTargetColorParams(
+                GetContentColorUsage());
+        gfx::Rect visible_layer_query_rect = gfx::ScaleToEnclosingRect(
+            shared_quad_state->visible_quad_layer_rect,
+            1.f / max_contents_scale);
+        visible_layer_query_rect.Intersect(raster_source_->recorded_bounds());
+        cached_direct_picture_payload =
+            tile_manager->CreateDirectPictureImagePayload(
+                this, visible_layer_query_rect, image_scale_key, tree,
+                target_color_params, &cached_direct_image_animation_map);
+      } else if (discardable_image_map_) {
+        const auto* controller =
+            layer_tree_impl()->image_animation_controller();
+        for (const auto& image_data :
+             discardable_image_map_->animated_images_metadata()) {
+          cached_direct_image_animation_map[image_data.paint_image_id] =
+              controller->GetFrameIndexForImage(image_data.paint_image_id,
+                                                tree);
+        }
+      }
+    }
+
+    gfx::Rect offset_picture_rect = picture_geometry_rect;
+    offset_picture_rect.Offset(quad_offset);
+    gfx::Rect offset_picture_visible_rect = picture_visible_rect;
+    offset_picture_visible_rect.Offset(quad_offset);
+    gfx::Size texture_size = picture_geometry_rect.size();
+    gfx::RectF texture_rect((gfx::SizeF(texture_size)));
+
+    auto* quad = render_pass->CreateAndAppendDrawQuad<viz::PictureDrawQuad>();
+    quad->SetNew(shared_quad_state, offset_picture_rect,
+                 offset_picture_visible_rect, quad_needs_blending, texture_rect,
+                 texture_size, nearest_neighbor_, picture_geometry_rect,
+                 max_contents_scale, cached_direct_image_animation_map,
+                 raster_source_->GetDisplayItemList(),
+                 GetRasterInducingScrollOffsets());
+    quad->direct_picture_images = cached_direct_picture_payload;
+    ValidateQuadResources(quad);
+    return true;
+  };
+#endif
   for (auto iter =
            tilings_->Cover(shared_quad_state->visible_quad_layer_rect,
                            max_contents_scale, ideal_contents_scale_key());
@@ -569,10 +645,32 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
           has_draw_quad = true;
           break;
         }
+#if BUILDFLAG(IS_COBALT)
+        case TileDrawInfo::PICTURE_QUAD_MODE: {
+          has_draw_quad = append_direct_picture_quad(
+              geometry_rect, visible_geometry_rect, needs_blending,
+              iter->contents_scale_key());
+          break;
+        }
+#endif
         case TileDrawInfo::OOM_MODE:
           break;  // Checkerboard.
       }
     }
+
+#if BUILDFLAG(IS_COBALT)
+    if (!has_draw_quad && IsDirectPictureQuadModeEnabled() &&
+        (!*iter || iter->draw_info().mode() != TileDrawInfo::OOM_MODE)) {
+      const float fallback_scale_key =
+          *iter ? iter->contents_scale_key()
+                : (raster_contents_scale_key() > 0.f
+                       ? raster_contents_scale_key()
+                       : max_contents_scale);
+      has_draw_quad = append_direct_picture_quad(
+          geometry_rect, visible_geometry_rect, needs_blending,
+          fallback_scale_key);
+    }
+#endif
 
     if (!append_quads_data->checkerboarded_needs_record && scaled_cull_rect &&
         !scaled_cull_rect->Contains(visible_geometry_rect)) {
@@ -606,6 +704,13 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
 
       continue;
     }
+
+#if BUILDFLAG(IS_COBALT)
+    if (!iter.CurrentTiling()) {
+      only_used_low_res_last_append_quads_ = false;
+      continue;
+    }
+#endif
 
     if (iter.resolution() != HIGH_RESOLUTION) {
       append_quads_data->approximated_visible_content_area +=
@@ -723,6 +828,7 @@ bool PictureLayerImpl::UpdateTiles() {
   // upstream `PictureLayerTilingSet::ComputeSkewport()`, gated on an active 2D
   // translation animation with no visible video layer.
   const bool allow_skewport_lookahead =
+      !IsSingleTileVisibleInterestAreaEnabled() &&
       base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead) &&
       !layer_tree_impl()->has_visible_video_layer() &&
@@ -777,7 +883,8 @@ void PictureLayerImpl::UpdateViewportRectForTilePriorityInContentSpace() {
           layer_tree_impl()
               ->settings()
               .skewport_extrapolation_limit_in_screen_pixels;
-      if (visible_layer_rect().IsEmpty() &&
+      if (!IsSingleTileVisibleInterestAreaEnabled() &&
+          visible_layer_rect().IsEmpty() &&
           base::FeatureList::IsEnabled(
               base::features::kCobaltAnimationTileLookahead)) {
         padding_screen_pixels = std::max(
@@ -796,6 +903,11 @@ void PictureLayerImpl::UpdateViewportRectForTilePriorityInContentSpace() {
           SafeIntersectRects(visible_rect_in_content_space, padded_bounds);
     }
   }
+#if BUILDFLAG(IS_COBALT)
+  if (IsSingleTileVisibleOnlyEnabled()) {
+    visible_rect_in_content_space.Intersect(GetInitialVisibleLayerRect());
+  }
+#endif
   viewport_rect_for_tile_priority_in_content_space_ =
       visible_rect_in_content_space;
 }
@@ -1193,6 +1305,262 @@ const GlobalStateThatImpactsTilePriority& PictureLayerImpl::global_tile_state()
     const {
   return layer_tree_impl()->global_tile_state();
 }
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+bool IsLayerImplAnimated(const LayerImpl* layer) {
+  if (layer->screen_space_transform_is_animating()) {
+    return true;
+  }
+
+  bool has_existing_uninvalidated_twin = false;
+  if (layer->GetLayerType() == mojom::LayerType::kPicture) {
+    const auto* picture_layer = static_cast<const PictureLayerImpl*>(layer);
+    const Region* invalidation =
+        const_cast<PictureLayerImpl*>(picture_layer)->GetPendingInvalidation();
+    has_existing_uninvalidated_twin =
+        picture_layer->GetPendingOrActiveTwinLayer() != nullptr &&
+        (!invalidation || invalidation->IsEmpty());
+  }
+
+  const PropertyTrees* property_trees =
+      layer->layer_tree_impl()->property_trees();
+  const TransformTree& transform_tree = property_trees->transform_tree();
+  for (int node_id = layer->transform_tree_index();
+       node_id > kRootPropertyNodeId;) {
+    const TransformNode* node = transform_tree.Node(node_id);
+    if (!node) {
+      break;
+    }
+    if (node->has_potential_animation || node->is_currently_animating ||
+        node->to_screen_is_potentially_animated ||
+        node->will_change_transform ||
+        node->node_or_ancestors_will_change_transform ||
+        (has_existing_uninvalidated_twin && node->transform_changed())) {
+      return true;
+    }
+    node_id = node->parent_id;
+  }
+
+  const EffectTree& effect_tree = property_trees->effect_tree();
+  for (int node_id = layer->effect_tree_index();
+       node_id > kRootPropertyNodeId;) {
+    const EffectNode* node = effect_tree.Node(node_id);
+    if (!node) {
+      break;
+    }
+    if (node->has_potential_opacity_animation ||
+        node->has_potential_filter_animation ||
+        node->has_potential_backdrop_filter_animation ||
+        (has_existing_uninvalidated_twin && node->effect_changed)) {
+      return true;
+    }
+    node_id = node->parent_id;
+  }
+
+  return false;
+}
+
+}  // namespace
+
+bool PictureLayerImpl::IsSingleTileVisibleInterestAreaEnabled() const {
+  return layer_tree_impl()->settings().single_tile_visible_interest_area;
+}
+
+bool PictureLayerImpl::IsSingleTileVisibleOnlyEnabled() const {
+  return layer_tree_impl()->settings().single_tile_visible_only;
+}
+
+gfx::Rect PictureLayerImpl::GetInitialVisibleLayerRect() const {
+  gfx::Rect visible_rect = visible_layer_rect();
+  gfx::Rect viewport_rect = layer_tree_impl()->ViewportRectForTilePriority();
+  if (viewport_rect.IsEmpty()) {
+    viewport_rect = layer_tree_impl()->GetDeviceViewport();
+  }
+  if (!viewport_rect.IsEmpty() &&
+      (visible_rect.IsEmpty() || IsSingleTileVisibleOnlyEnabled())) {
+    gfx::Transform view_to_layer;
+    if (ScreenSpaceTransform().GetInverse(&view_to_layer)) {
+      gfx::Rect projected_viewport =
+          MathUtil::ProjectEnclosingClippedRect(view_to_layer, viewport_rect);
+      if (visible_rect.IsEmpty()) {
+        visible_rect = projected_viewport;
+      } else {
+        visible_rect.Intersect(projected_viewport);
+      }
+    }
+  }
+  visible_rect.Intersect(gfx::Rect(bounds()));
+  if (raster_source_) {
+    visible_rect.Intersect(raster_source_->recorded_bounds());
+  }
+  return visible_rect;
+}
+
+bool PictureLayerImpl::IsDirectPictureQuadModeEnabled() const {
+  return layer_tree_impl()->settings().use_direct_picture_quads_when_static;
+}
+
+bool PictureLayerImpl::ShouldCacheTileInTexture() const {
+  if (!IsDirectPictureQuadModeEnabled() || is_backdrop_filter_mask_) {
+    return true;
+  }
+  return IsLayerImplAnimated(this);
+}
+
+bool PictureLayerImpl::DidUpdateDirectPictureImages() {
+  if (!IsDirectPictureQuadModeEnabled() || ShouldCacheTileInTexture() ||
+      !draws_content() || !discardable_image_map_ ||
+      discardable_image_map_->empty()) {
+    return false;
+  }
+  gfx::Rect damage = visible_layer_rect();
+  if (damage.IsEmpty()) {
+    damage = gfx::Rect(bounds());
+  }
+  if (raster_source_) {
+    damage.Intersect(raster_source_->recorded_bounds());
+  }
+  if (damage.IsEmpty()) {
+    return false;
+  }
+  damage_rect_.Union(damage);
+  return true;
+}
+
+gfx::Rect PictureLayerImpl::GetAnimatedTargetVisibleRectInLayerSpace() const {
+  if (!IsSingleTileVisibleInterestAreaEnabled()) {
+    return gfx::Rect();
+  }
+  if (!IsOnActiveOrPendingTree()) {
+    return gfx::Rect();
+  }
+  const MutatorHost* mutator_host = layer_tree_impl()->mutator_host();
+  if (!mutator_host) {
+    return gfx::Rect();
+  }
+  const TransformTree& transform_tree = GetTransformTree();
+  const TransformNode* leaf_node =
+      transform_tree.Node(transform_tree_index());
+  if (!leaf_node || !leaf_node->to_screen_is_potentially_animated) {
+    return gfx::Rect();
+  }
+
+  constexpr size_t kInlineTransformChainCapacity = 32;
+  std::array<const TransformNode*, kInlineTransformChainCapacity> inline_chain;
+  std::vector<const TransformNode*> overflow_chain;
+  size_t chain_length = 0;
+  for (const TransformNode* node = leaf_node;
+       node && node->id > kRootPropertyNodeId;
+       node = transform_tree.parent(node)) {
+    if (chain_length < kInlineTransformChainCapacity) {
+      inline_chain[chain_length] = node;
+    } else {
+      if (overflow_chain.empty()) {
+        overflow_chain.assign(inline_chain.begin(), inline_chain.end());
+      }
+      overflow_chain.push_back(node);
+    }
+    ++chain_length;
+  }
+  if (chain_length == 0) {
+    return gfx::Rect();
+  }
+
+  const ElementListType list_type = layer_tree_impl()->IsActiveTree()
+                                        ? ElementListType::ACTIVE
+                                        : ElementListType::PENDING;
+  gfx::Transform target_to_screen =
+      transform_tree.ToScreen(kRootPropertyNodeId);
+  bool found_active_animation = false;
+
+  for (size_t i = chain_length; i > 0; --i) {
+    const TransformNode* ancestor =
+        overflow_chain.empty() ? inline_chain[i - 1] : overflow_chain[i - 1];
+    if (ancestor->flattens_inherited_transform) {
+      target_to_screen.Flatten();
+    }
+    gfx::Transform node_to_parent = ancestor->to_parent;
+    gfx::Transform target_local;
+    if (ancestor->has_potential_animation && ancestor->element_id &&
+        mutator_host->GetTransformAnimationTarget(
+            ancestor->element_id, list_type, &target_local)) {
+      found_active_animation = true;
+      node_to_parent.Translate(-ancestor->snap_amount.x(),
+                               -ancestor->snap_amount.y());
+      node_to_parent.Translate3d(ancestor->origin.x(), ancestor->origin.y(),
+                                 ancestor->origin.z());
+      gfx::Transform inv_local;
+      if (ancestor->local.GetInverse(&inv_local)) {
+        node_to_parent.PreConcat(inv_local);
+        node_to_parent.PreConcat(target_local);
+        node_to_parent.Translate3d(-ancestor->origin.x(), -ancestor->origin.y(),
+                                   -ancestor->origin.z());
+      } else {
+        node_to_parent = gfx::Transform();
+        node_to_parent.Translate3d(
+            ancestor->post_translation.x() + ancestor->origin.x(),
+            ancestor->post_translation.y() + ancestor->origin.y(),
+            ancestor->origin.z());
+        node_to_parent.Translate(-ancestor->scroll_offset().x(),
+                                 -ancestor->scroll_offset().y());
+        node_to_parent.PreConcat(target_local);
+        node_to_parent.Translate3d(-ancestor->origin.x(), -ancestor->origin.y(),
+                                   -ancestor->origin.z());
+      }
+    }
+    target_to_screen.PreConcat(node_to_parent);
+  }
+
+  if (!found_active_animation) {
+    return gfx::Rect();
+  }
+
+  target_to_screen.Translate(offset_to_transform_parent().x(),
+                             offset_to_transform_parent().y());
+
+  gfx::Rect viewport_rect = layer_tree_impl()->ViewportRectForTilePriority();
+  if (viewport_rect.IsEmpty()) {
+    viewport_rect = layer_tree_impl()->GetDeviceViewport();
+  }
+  if (viewport_rect.IsEmpty()) {
+    return gfx::Rect();
+  }
+
+  gfx::Transform target_view_to_layer;
+  if (!target_to_screen.GetInverse(&target_view_to_layer)) {
+    return gfx::Rect();
+  }
+  gfx::Rect swept_rect =
+      MathUtil::ProjectEnclosingClippedRect(target_view_to_layer, viewport_rect);
+  if (swept_rect.IsEmpty()) {
+    return gfx::Rect();
+  }
+
+  gfx::Transform current_view_to_layer;
+  if (ScreenSpaceTransform().GetInverse(&current_view_to_layer)) {
+    gfx::Rect current_projected = MathUtil::ProjectEnclosingClippedRect(
+        current_view_to_layer, viewport_rect);
+    if (!current_projected.IsEmpty()) {
+      swept_rect.Union(current_projected);
+      gfx::Rect max_lookahead = current_projected;
+      max_lookahead.Outset(gfx::Outsets::VH(current_projected.height(),
+                                            current_projected.width()));
+      swept_rect.Intersect(max_lookahead);
+    }
+  }
+
+  swept_rect.Intersect(gfx::Rect(bounds()));
+  if (raster_source_) {
+    swept_rect.Intersect(raster_source_->recorded_bounds());
+  }
+  if (swept_rect.IsEmpty() || swept_rect == GetInitialVisibleLayerRect()) {
+    return gfx::Rect();
+  }
+  return swept_rect;
+}
+#endif
 
 gfx::Rect PictureLayerImpl::GetEnclosingVisibleRectInTargetSpace() const {
   return GetScaledEnclosingVisibleRectInTargetSpace(
@@ -2164,8 +2532,20 @@ bool PictureLayerImpl::IsOnActiveOrPendingTree() const {
 }
 
 bool PictureLayerImpl::HasValidTilePriorities() const {
+#if BUILDFLAG(IS_COBALT)
+  if (!IsOnActiveOrPendingTree()) {
+    return false;
+  }
+  if (contributes_to_drawn_render_surface() || raster_even_if_not_drawn()) {
+    return true;
+  }
+  const EffectNode* effect_node = GetEffectTree().Node(effect_tree_index());
+  return effect_node && effect_node->is_drawn &&
+         !GetAnimatedTargetVisibleRectInLayerSpace().IsEmpty();
+#else
   return IsOnActiveOrPendingTree() &&
          (contributes_to_drawn_render_surface() || raster_even_if_not_drawn());
+#endif
 }
 
 PictureLayerImpl::ImageInvalidationResult

@@ -58,6 +58,12 @@ viz::DrawQuad* AllocateAndConstruct(
       quad = list->AllocateAndConstruct<viz::SharedElementDrawQuad>();
       quad->material = viz::DrawQuad::Material::kSharedElement;
       return quad;
+#if BUILDFLAG(IS_COBALT)
+    case viz::mojom::DrawQuadStateDataView::Tag::kPictureQuadState:
+      quad = list->AllocateAndConstruct<viz::PictureDrawQuad>();
+      quad->material = viz::DrawQuad::Material::kPictureContent;
+      return quad;
+#endif
   }
   NOTREACHED();
 }
@@ -218,6 +224,17 @@ bool StructTraits<viz::mojom::VideoHoleQuadStateDataView, viz::DrawQuad>::Read(
       static_cast<viz::VideoHoleDrawQuad*>(out);
   return data.ReadOverlayPlaneId(&video_hole_quad->overlay_plane_id);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+bool StructTraits<viz::mojom::PictureQuadStateDataView, viz::DrawQuad>::Read(
+    viz::mojom::PictureQuadStateDataView data,
+    viz::DrawQuad* out) {
+  viz::PictureDrawQuad* picture_quad = static_cast<viz::PictureDrawQuad*>(out);
+  return viz::PictureDrawQuad::ConsumeInProcessQuadPayload(
+      data.in_process_payload_id(), picture_quad);
+}
+#endif
 
 // static
 bool StructTraits<viz::mojom::DrawQuadDataView, viz::DrawQuad>::Read(

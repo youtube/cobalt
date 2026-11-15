@@ -129,6 +129,11 @@ class CC_ANIMATION_EXPORT KeyframeEffect : public gfx::KeyframeEffect {
   // scale animations, or kInvalidScale if there is no active transform
   // animation or the scale cannot be computed.
   float MaximumScale(ElementId, ElementListType) const;
+#if BUILDFLAG(IS_COBALT)
+  bool GetTransformAnimationTarget(ElementId element_id,
+                                   ElementListType list_type,
+                                   gfx::Transform* out_target_transform) const;
+#endif
 
   // Returns true if there is a keyframe_model that is either currently
   // animating the given property or scheduled to animate this property in the

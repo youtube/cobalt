@@ -41,4 +41,17 @@ ImageDecodeCache::ClientId ImageDecodeCache::GenerateClientId() {
   return ++next_available_id_;
 }
 
+#if BUILDFLAG(IS_COBALT)
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+ImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& image) const {
+  return std::nullopt;
+}
+
+bool ImageDecodeCache::HasPendingTransferCacheUpload(
+    const DrawImage& image) const {
+  return false;
+}
+#endif
+
 }  // namespace cc

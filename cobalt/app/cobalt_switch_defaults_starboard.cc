@@ -16,6 +16,7 @@
 
 #include "base/base_switches.h"
 #include "build/buildflag.h"
+#include "cc/base/switches.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/common/shell_switches.h"
@@ -121,6 +122,10 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
        "--no-decommit-pooled-pages "
        // Disable v8 concurrent marking by default.
        "--no-concurrent-marking"},
+      // Default to direct viz::PictureDrawQuad replay for static layers (zero
+      // tile texture VRAM) with merged/strip textures during active animations
+      // (override with --cobalt-tiling-mode=tiled).
+      {::switches::kCobaltTilingMode, "direct"},
   };
   return kCobaltSwitchDefaults;
 }

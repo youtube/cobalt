@@ -23,6 +23,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/target_color_params.h"
@@ -38,6 +39,10 @@
 #include "gpu/command_buffer/client/client_shared_image.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/common/quads/picture_draw_quad.h"
+#endif
+
 namespace base {
 namespace trace_event {
 class ConvertableToTraceFormat;
@@ -48,6 +53,9 @@ class TracedValue;
 namespace cc {
 class EvictionTilePriorityQueue;
 class ImageDecodeCache;
+#if BUILDFLAG(IS_COBALT)
+class PictureLayerTilingClient;
+#endif
 class RasterBufferProvider;
 class RasterQueryQueue;
 class TaskGraphRunner;
@@ -238,6 +246,17 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
                     base::trace_event::ProcessMemoryDump* pmd) override;
 
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<const viz::PictureDrawQuad::DirectPictureImagePayload>
+  CreateDirectPictureImagePayload(
+      const PictureLayerTilingClient* tiling_client,
+      const gfx::Rect& enclosing_layer_rect,
+      float contents_scale_key,
+      WhichTree tree,
+      const TargetColorParams& target_color_params,
+      viz::PictureDrawQuad::ImageAnimationMap* out_image_animation_map);
+#endif
+
  protected:
   friend class Tile;
   // Must be called by tile during destruction.
@@ -290,6 +309,9 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
     // are not necessarily associated with any tile.
     std::vector<DrawImage> extra_prepaint_images;
     CheckerImageTracker::ImageDecodeQueue checker_image_decode_queue;
+#if BUILDFLAG(IS_COBALT)
+    std::vector<DrawImage> direct_picture_images;
+#endif
   };
 
   // Frees the resources of all occluded tiles.
@@ -339,6 +361,12 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
       void (TileManager::*callback)());
   PrioritizedWorkToSchedule AssignGpuMemoryToTiles();
   void ScheduleTasks(PrioritizedWorkToSchedule work_to_schedule);
+#if BUILDFLAG(IS_COBALT)
+  bool ProcessDirectPictureTiles(
+      PrioritizedWorkToSchedule* work_to_schedule,
+      CheckerImageTracker::ImageDecodeQueue* direct_picture_checker_queue);
+  void OnDirectPictureImageUploadsCommitted();
+#endif
 
   void PartitionImagesForCheckering(
       const PrioritizedTile& prioritized_tile,
@@ -429,6 +457,12 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 
   std::unordered_map<Tile::Id, std::vector<DrawImage>> scheduled_draw_images_;
   std::vector<scoped_refptr<TileTask>> locked_image_tasks_;
+#if BUILDFLAG(IS_COBALT)
+  std::vector<DrawImage> direct_picture_locked_images_;
+  std::vector<scoped_refptr<TileTask>> direct_picture_image_tasks_;
+  std::unordered_set<Tile::Id> tiles_pending_direct_picture_handoff_;
+  bool has_pending_direct_picture_image_updates_ = false;
+#endif
 
   // Number of tiles with a checker-imaged resource or active raster tasks which
   // will create a checker-imaged resource.

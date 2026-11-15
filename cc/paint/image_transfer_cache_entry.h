@@ -27,6 +27,10 @@
 #include "ui/gfx/color_space.h"
 #include "ui/gfx/hdr_metadata.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/task/single_thread_task_runner.h"
+#endif
+
 class GrDirectContext;
 class SkColorSpace;
 class SkImage;
@@ -176,11 +180,40 @@ class CC_PAINT_EXPORT ServiceImageTransferCacheEntry final
                    skgpu::graphite::Recorder* graphite_recorder,
                    base::span<const uint8_t> data) final;
 #if BUILDFLAG(IS_COBALT)
+  class CC_PAINT_EXPORT ScopedInProcessImage {
+   public:
+    ScopedInProcessImage();
+    ScopedInProcessImage(
+        uint32_t entry_id,
+        sk_sp<SkImage> image,
+        scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+    ScopedInProcessImage(ScopedInProcessImage&& other) noexcept;
+    ScopedInProcessImage& operator=(ScopedInProcessImage&& other) noexcept;
+    ScopedInProcessImage(const ScopedInProcessImage&) = delete;
+    ScopedInProcessImage& operator=(const ScopedInProcessImage&) = delete;
+    ~ScopedInProcessImage();
+
+    explicit operator bool() const { return static_cast<bool>(image_); }
+    const sk_sp<SkImage>& image() const { return image_; }
+    void Reset();
+
+   private:
+    uint32_t entry_id_ = kInvalidImageTransferCacheEntryId;
+    sk_sp<SkImage> image_;
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;
+  };
+
   bool DeserializeInProcess(GrDirectContext* gr_context,
                             base::span<const uint8_t> data);
   sk_sp<SkImage> UploadImageInProcess(GrDirectContext* gr_context,
                                       sk_sp<SkImage> img,
                                       bool mip_mapped_for_upload);
+
+  static void RegisterInProcessImage(uint32_t entry_id, sk_sp<SkImage> image);
+  static void UnregisterInProcessImage(uint32_t entry_id);
+  static bool HasInProcessImage(uint32_t entry_id);
+  static ScopedInProcessImage AcquireInProcessImage(uint32_t entry_id);
+  void RegisterInProcessImageIfApplicable(uint32_t entry_id) const final;
 #endif  // BUILDFLAG(IS_COBALT)
 
   const sk_sp<SkImage>& image() const { return image_; }

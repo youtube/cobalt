@@ -163,6 +163,12 @@ class CC_ANIMATION_EXPORT AnimationHost : public MutatorHost,
 
   float MaximumScale(ElementId element_id,
                      ElementListType list_type) const override;
+#if BUILDFLAG(IS_COBALT)
+  bool GetTransformAnimationTarget(
+      ElementId element_id,
+      ElementListType list_type,
+      gfx::Transform* out_target_transform) const override;
+#endif
 
   bool IsElementAnimating(ElementId element_id) const override;
   bool HasTickingKeyframeModelForTesting(ElementId element_id) const override;

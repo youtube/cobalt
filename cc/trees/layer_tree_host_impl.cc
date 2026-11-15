@@ -2203,6 +2203,59 @@ void LayerTreeHostImpl::NotifyTileStateChanged(const Tile* tile,
   }
 }
 
+#if BUILDFLAG(IS_COBALT)
+void LayerTreeHostImpl::NotifyWhenWorkerRasterCommandsComplete(
+    base::OnceClosure callback) {
+  if (!layer_tree_frame_sink_) {
+    std::move(callback).Run();
+    return;
+  }
+  auto* worker_context_provider =
+      layer_tree_frame_sink_->worker_context_provider();
+  auto* context_provider = layer_tree_frame_sink_->context_provider();
+  if (!worker_context_provider || !context_provider ||
+      !context_provider->ContextSupport()) {
+    std::move(callback).Run();
+    return;
+  }
+  gpu::SyncToken sync_token;
+  {
+    viz::RasterContextProvider::ScopedRasterContextLock scoped_lock(
+        worker_context_provider);
+    auto* ri = worker_context_provider->RasterInterface();
+    if (!ri) {
+      std::move(callback).Run();
+      return;
+    }
+    ri->OrderingBarrierCHROMIUM();
+    ri->GenUnverifiedSyncTokenCHROMIUM(sync_token.GetData());
+    ri->ShallowFlushCHROMIUM();
+  }
+  if (!sync_token.HasData()) {
+    std::move(callback).Run();
+    return;
+  }
+  context_provider->ContextSupport()->SignalSyncToken(sync_token,
+                                                      std::move(callback));
+}
+
+void LayerTreeHostImpl::DidUpdateDirectPictureImages() {
+  if (!active_tree_) {
+    return;
+  }
+  bool has_damage = false;
+  for (PictureLayerImpl* layer : active_tree_->picture_layers()) {
+    if (layer->DidUpdateDirectPictureImages() ||
+        !layer->GetDamageRect().IsEmpty()) {
+      has_damage = true;
+    }
+  }
+  if (has_damage && !client_->IsInsideDraw()) {
+    SetNeedsRedraw();
+  }
+}
+#endif
+
 void LayerTreeHostImpl::SetMemoryPolicy(const ManagedMemoryPolicy& policy) {
   DCHECK(task_runner_provider_->IsImplThread());
 

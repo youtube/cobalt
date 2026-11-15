@@ -119,6 +119,9 @@ class CC_EXPORT LayerTreeSettings {
       ImageDecodeCacheUtils::GetPersistentCacheBudgetCount();
   size_t decoded_image_persistent_cache_budget_bytes =
       ImageDecodeCacheUtils::GetPersistentCacheBudgetBytes();
+  bool single_tile_visible_interest_area = false;
+  bool single_tile_visible_only = false;
+  bool use_direct_picture_quads_when_static = false;
 #endif
   int max_preraster_distance_in_screen_pixels = 1000;
   bool use_rgba_4444 = false;

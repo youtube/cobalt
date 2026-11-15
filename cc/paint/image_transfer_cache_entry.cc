@@ -44,6 +44,8 @@
 #include <tuple>
 #include <vector>
 
+#include "base/containers/flat_map.h"
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -143,6 +145,107 @@ class InProcessImageTransferCachePayloadRegistry {
   // A fallback search handles any out-of-order interleaving from concurrent
   // worker threads.
   base::circular_deque<Entry> entries_ GUARDED_BY(lock_);
+};
+
+class InProcessServiceImageRegistry {
+ public:
+  struct Entry {
+    sk_sp<SkImage> image;
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner;
+  };
+
+  static InProcessServiceImageRegistry& GetInstance() {
+    static base::NoDestructor<InProcessServiceImageRegistry> instance;
+    return *instance;
+  }
+
+  InProcessServiceImageRegistry(const InProcessServiceImageRegistry&) = delete;
+  InProcessServiceImageRegistry& operator=(
+      const InProcessServiceImageRegistry&) = delete;
+
+  void Register(uint32_t entry_id, sk_sp<SkImage> image) {
+    if (!image || entry_id == kInvalidImageTransferCacheEntryId) {
+      return;
+    }
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner =
+        base::SingleThreadTaskRunner::HasCurrentDefault()
+            ? base::SingleThreadTaskRunner::GetCurrentDefault()
+            : nullptr;
+    sk_sp<SkImage> replaced;
+    {
+      base::AutoLock lock(lock_);
+      auto it = entries_.find(entry_id);
+      if (it != entries_.end()) {
+        replaced = std::move(it->second.image);
+        it->second.image = std::move(image);
+        it->second.gpu_task_runner = std::move(task_runner);
+      } else {
+        entries_.emplace(entry_id,
+                         Entry{std::move(image), std::move(task_runner)});
+      }
+    }
+  }
+
+  void Unregister(uint32_t entry_id) {
+    sk_sp<SkImage> removed;
+    {
+      base::AutoLock lock(lock_);
+      auto it = entries_.find(entry_id);
+      if (it != entries_.end()) {
+        removed = std::move(it->second.image);
+        entries_.erase(it);
+      }
+    }
+  }
+
+  bool Contains(uint32_t entry_id) {
+    base::AutoLock lock(lock_);
+    return entries_.contains(entry_id);
+  }
+
+  ServiceImageTransferCacheEntry::ScopedInProcessImage Acquire(
+      uint32_t entry_id) {
+    base::AutoLock lock(lock_);
+    auto it = entries_.find(entry_id);
+    if (it == entries_.end() || !it->second.image) {
+      return ServiceImageTransferCacheEntry::ScopedInProcessImage();
+    }
+    return ServiceImageTransferCacheEntry::ScopedInProcessImage(
+        entry_id, it->second.image, it->second.gpu_task_runner);
+  }
+
+  void ReleaseScopedRef(
+      uint32_t entry_id,
+      sk_sp<SkImage> image,
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner) {
+    if (!image) {
+      return;
+    }
+    {
+      base::AutoLock lock(lock_);
+      auto it = entries_.find(entry_id);
+      if (it != entries_.end() && it->second.image.get() == image.get()) {
+        // The service cache still holds a strong reference on the GPU thread,
+        // so resetting under the lock only decrements refCnt (>= 2 -> >= 1) and
+        // never destroys Ganesh proxies on the caller thread.
+        image.reset();
+        return;
+      }
+    }
+    if (gpu_task_runner && !gpu_task_runner->BelongsToCurrentThread()) {
+      gpu_task_runner->PostTask(
+          FROM_HERE, base::BindOnce([](sk_sp<SkImage>) {}, std::move(image)));
+    }
+  }
+
+ private:
+  friend class base::NoDestructor<InProcessServiceImageRegistry>;
+
+  InProcessServiceImageRegistry() = default;
+  ~InProcessServiceImageRegistry() = default;
+
+  base::Lock lock_;
+  base::flat_map<uint32_t, Entry> entries_ GUARDED_BY(lock_);
 };
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -760,6 +863,83 @@ ServiceImageTransferCacheEntry::ServiceImageTransferCacheEntry(
     ServiceImageTransferCacheEntry&& other) = default;
 ServiceImageTransferCacheEntry& ServiceImageTransferCacheEntry::operator=(
     ServiceImageTransferCacheEntry&& other) = default;
+
+#if BUILDFLAG(IS_COBALT)
+ServiceImageTransferCacheEntry::ScopedInProcessImage::ScopedInProcessImage() =
+    default;
+
+ServiceImageTransferCacheEntry::ScopedInProcessImage::ScopedInProcessImage(
+    uint32_t entry_id,
+    sk_sp<SkImage> image,
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner)
+    : entry_id_(entry_id),
+      image_(std::move(image)),
+      gpu_task_runner_(std::move(gpu_task_runner)) {}
+
+ServiceImageTransferCacheEntry::ScopedInProcessImage::ScopedInProcessImage(
+    ScopedInProcessImage&& other) noexcept
+    : entry_id_(std::exchange(other.entry_id_,
+                              kInvalidImageTransferCacheEntryId)),
+      image_(std::move(other.image_)),
+      gpu_task_runner_(std::move(other.gpu_task_runner_)) {}
+
+ServiceImageTransferCacheEntry::ScopedInProcessImage&
+ServiceImageTransferCacheEntry::ScopedInProcessImage::operator=(
+    ScopedInProcessImage&& other) noexcept {
+  if (this != &other) {
+    Reset();
+    entry_id_ =
+        std::exchange(other.entry_id_, kInvalidImageTransferCacheEntryId);
+    image_ = std::move(other.image_);
+    gpu_task_runner_ = std::move(other.gpu_task_runner_);
+  }
+  return *this;
+}
+
+ServiceImageTransferCacheEntry::ScopedInProcessImage::~ScopedInProcessImage() {
+  Reset();
+}
+
+void ServiceImageTransferCacheEntry::ScopedInProcessImage::Reset() {
+  if (!image_) {
+    return;
+  }
+  const uint32_t id =
+      std::exchange(entry_id_, kInvalidImageTransferCacheEntryId);
+  InProcessServiceImageRegistry::GetInstance().ReleaseScopedRef(
+      id, std::move(image_), std::move(gpu_task_runner_));
+}
+
+// static
+void ServiceImageTransferCacheEntry::RegisterInProcessImage(
+    uint32_t entry_id,
+    sk_sp<SkImage> image) {
+  InProcessServiceImageRegistry::GetInstance().Register(entry_id,
+                                                        std::move(image));
+}
+
+void ServiceImageTransferCacheEntry::RegisterInProcessImageIfApplicable(
+    uint32_t entry_id) const {
+  RegisterInProcessImage(entry_id, image_);
+}
+
+// static
+void ServiceImageTransferCacheEntry::UnregisterInProcessImage(
+    uint32_t entry_id) {
+  InProcessServiceImageRegistry::GetInstance().Unregister(entry_id);
+}
+
+// static
+bool ServiceImageTransferCacheEntry::HasInProcessImage(uint32_t entry_id) {
+  return InProcessServiceImageRegistry::GetInstance().Contains(entry_id);
+}
+
+// static
+ServiceImageTransferCacheEntry::ScopedInProcessImage
+ServiceImageTransferCacheEntry::AcquireInProcessImage(uint32_t entry_id) {
+  return InProcessServiceImageRegistry::GetInstance().Acquire(entry_id);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 bool ServiceImageTransferCacheEntry::BuildFromHardwareDecodedImage(
     GrDirectContext* gr_context,

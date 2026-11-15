@@ -9,6 +9,7 @@
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
 #include "cc/base/devtools_instrumentation.h"
 #include "cc/cc_export.h"
 #include "cc/paint/decoded_draw_image.h"
@@ -16,6 +17,12 @@
 #include "cc/raster/tile_task.h"
 #include "cc/tiles/image_decode_cache_utils.h"
 #include "cc/tiles/tile_priority.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <optional>
+
+#include "cc/paint/image_transfer_cache_entry.h"
+#endif
 
 namespace cc {
 
@@ -192,6 +199,18 @@ class CC_EXPORT ImageDecodeCache {
   // to add additional logic. However, they should eventually use this to have a
   // new client id generated.
   virtual ClientId GenerateClientId();
+
+#if BUILDFLAG(IS_COBALT)
+  struct CC_EXPORT DirectPictureImageBinding {
+    uint32_t transfer_cache_id = kInvalidImageTransferCacheEntryId;
+    SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
+    PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kLow;
+  };
+
+  virtual std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
+  virtual bool HasPendingTransferCacheUpload(const DrawImage& image) const;
+#endif
 
  protected:
   static const ClientId kDefaultClientId;

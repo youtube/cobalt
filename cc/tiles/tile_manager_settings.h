@@ -5,6 +5,7 @@
 #ifndef CC_TILES_TILE_MANAGER_SETTINGS_H_
 #define CC_TILES_TILE_MANAGER_SETTINGS_H_
 
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 
 namespace cc {
@@ -14,6 +15,9 @@ struct CC_EXPORT TileManagerSettings {
   bool enable_checker_imaging = false;
   size_t min_image_bytes_to_checker = 1 * 1024 * 1024;
   bool needs_notify_ready_to_draw = true;
+#if BUILDFLAG(IS_COBALT)
+  bool use_direct_picture_quads_when_static = false;
+#endif
 };
 
 }  // namespace cc

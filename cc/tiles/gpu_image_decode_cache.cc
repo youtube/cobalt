@@ -1514,6 +1514,70 @@ bool GpuImageDecodeCache::UseCacheForDrawImage(
   return true;
 }
 
+#if BUILDFLAG(IS_COBALT)
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+GpuImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& draw_image) const {
+  if (!use_transfer_cache_ || !UseCacheForDrawImage(draw_image) ||
+      SkipImage(draw_image)) {
+    return std::nullopt;
+  }
+
+  base::AutoLock lock(lock_);
+  const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+  const ImageData* image_data = nullptr;
+  auto found_in_use = in_use_cache_.find(cache_key);
+  if (found_in_use != in_use_cache_.end()) {
+    image_data = found_in_use->second.image_data.get();
+  } else {
+    auto found_persistent = persistent_cache_.Peek(draw_image.frame_key());
+    if (found_persistent != persistent_cache_.end() &&
+        IsCompatible(found_persistent->second.get(), draw_image)) {
+      image_data = found_persistent->second.get();
+    }
+  }
+  if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+      !image_data->HasUploadedData() ||
+      !image_data->upload.transfer_cache_id().has_value()) {
+    return std::nullopt;
+  }
+  const uint32_t transfer_cache_id = *image_data->upload.transfer_cache_id();
+  if (!ServiceImageTransferCacheEntry::HasInProcessImage(transfer_cache_id)) {
+    return std::nullopt;
+  }
+
+  DirectPictureImageBinding binding;
+  binding.transfer_cache_id = transfer_cache_id;
+  binding.scale_adjustment = CalculateScaleFactorForMipLevel(
+      draw_image, AuxImage::kDefault, image_data->upload_scale_mip_level);
+  binding.filter_quality = CalculateDesiredFilterQuality(draw_image);
+  return binding;
+}
+
+bool GpuImageDecodeCache::HasPendingTransferCacheUpload(
+    const DrawImage& draw_image) const {
+  if (!use_transfer_cache_ || !UseCacheForDrawImage(draw_image) ||
+      SkipImage(draw_image)) {
+    return false;
+  }
+
+  base::AutoLock lock(lock_);
+  const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+  auto found_in_use = in_use_cache_.find(cache_key);
+  if (found_in_use == in_use_cache_.end()) {
+    return false;
+  }
+  const ImageData* image_data = found_in_use->second.image_data.get();
+  if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+      !image_data->HasUploadedData() ||
+      !image_data->upload.transfer_cache_id().has_value()) {
+    return false;
+  }
+  return !ServiceImageTransferCacheEntry::HasInProcessImage(
+      *image_data->upload.transfer_cache_id());
+}
+#endif
+
 DecodedDrawImage GpuImageDecodeCache::GetDecodedImageForDraw(
     const DrawImage& draw_image) {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("cc.debug"),
@@ -2021,6 +2085,11 @@ void GpuImageDecodeCache::UploadImageInTask(const DrawImage& draw_image) {
     DecodeImageAndGenerateDarkModeFilterIfNecessary(draw_image, image_data,
                                                     TaskType::kInRaster);
   UploadImageIfNecessary(draw_image, image_data);
+#if BUILDFLAG(IS_COBALT)
+  if (use_transfer_cache_) {
+    context_->RasterInterface()->ShallowFlushCHROMIUM();
+  }
+#endif
 }
 
 void GpuImageDecodeCache::OnImageDecodeTaskCompleted(

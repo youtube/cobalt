@@ -112,6 +112,12 @@
 #include "gpu/command_buffer/service/scheduler_sequence.h"
 #endif  // BUILDFLAG(IS_ANDROID) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/paint/decoded_draw_image.h"
+#include "cc/paint/image_provider.h"
+#include "cc/paint/image_transfer_cache_entry.h"
+#endif
+
 namespace viz {
 
 namespace {
@@ -2689,8 +2695,74 @@ void SkiaRenderer::DrawPictureQuad(const PictureDrawQuad* quad,
   raster_canvas->translate(-quad->content_rect.x(), -quad->content_rect.y());
   raster_canvas->clipRect(gfx::RectToSkRect(quad->content_rect));
   raster_canvas->scale(quad->contents_scale, quad->contents_scale);
+#if BUILDFLAG(IS_COBALT)
+  if (!quad->display_item_list) {
+    return;
+  }
+  class DirectPictureImageProvider final : public cc::ImageProvider {
+    STACK_ALLOCATED();
+
+   public:
+    explicit DirectPictureImageProvider(
+        const PictureDrawQuad::DirectPictureImagePayload* payload)
+        : payload_(payload) {}
+    ~DirectPictureImageProvider() override = default;
+
+    ScopedResult GetRasterContent(const cc::DrawImage& draw_image) override {
+      const cc::PaintImage& paint_image = draw_image.paint_image();
+      if (paint_image.IsPaintWorklet() || paint_image.IsDeferredPaintRecord()) {
+        return ScopedResult();
+      }
+      if (payload_) {
+        if (payload_->skipped_images.contains(paint_image.stable_id())) {
+          return ScopedResult();
+        }
+        auto it = payload_->image_bindings.find(paint_image.stable_id());
+        if (it != payload_->image_bindings.end()) {
+          auto scoped_image =
+              cc::ServiceImageTransferCacheEntry::AcquireInProcessImage(
+                  it->second.transfer_cache_id);
+          if (scoped_image) {
+            cc::PaintFlags::FilterQuality quality = it->second.filter_quality;
+            if (quality == cc::PaintFlags::FilterQuality::kMedium &&
+                !scoped_image.image()->hasMipmaps()) {
+              quality = cc::PaintFlags::FilterQuality::kLow;
+            }
+            cc::DecodedDrawImage decoded(
+                scoped_image.image(), nullptr, SkSize::Make(0, 0),
+                it->second.scale_adjustment, quality, /*is_budgeted=*/true);
+            return ScopedResult(
+                std::move(decoded),
+                base::BindOnce(
+                    [](cc::ServiceImageTransferCacheEntry::
+                           ScopedInProcessImage) {},
+                    std::move(scoped_image)));
+          }
+        }
+      }
+      if (paint_image.IsLazyGenerated() || paint_image.IsTextureBacked()) {
+        return ScopedResult();
+      }
+      sk_sp<SkImage> sk_image = paint_image.GetSwSkImage();
+      if (!sk_image) {
+        return ScopedResult();
+      }
+      return ScopedResult(cc::DecodedDrawImage(
+          std::move(sk_image), nullptr, SkSize::Make(0, 0),
+          SkSize::Make(1.f, 1.f), draw_image.filter_quality(),
+          /*is_budgeted=*/true));
+    }
+
+   private:
+    const PictureDrawQuad::DirectPictureImagePayload* payload_;
+  };
+  DirectPictureImageProvider image_provider(quad->direct_picture_images.get());
+  quad->display_item_list->Raster(raster_canvas, &image_provider,
+                                  &quad->raster_inducing_scroll_offsets);
+#else
   quad->display_item_list->Raster(raster_canvas, /*image_provider=*/nullptr,
                                   &quad->raster_inducing_scroll_offsets);
+#endif
 }
 
 void SkiaRenderer::DrawSolidColorQuad(const SolidColorDrawQuad* quad,

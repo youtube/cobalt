@@ -529,6 +529,11 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
       const DisplayItemList& display_list) const override;
 
   bool HasPendingTree() override;
+#if BUILDFLAG(IS_COBALT)
+  void NotifyWhenWorkerRasterCommandsComplete(
+      base::OnceClosure callback) override;
+  void DidUpdateDirectPictureImages() override;
+#endif
 
   // ScrollbarAnimationControllerClient implementation.
   void PostDelayedScrollbarAnimationTask(base::OnceClosure task,

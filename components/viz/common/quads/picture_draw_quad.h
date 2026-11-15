@@ -7,6 +7,7 @@
 
 #include "base/containers/flat_map.h"
 #include "base/memory/ref_counted.h"
+#include "build/build_config.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/paint/paint_image.h"
 #include "cc/paint/scroll_offset_map.h"
@@ -15,6 +16,14 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <cstdint>
+
+#include "cc/paint/image_transfer_cache_entry.h"
+#include "cc/paint/paint_flags.h"
+#include "third_party/skia/include/core/SkSize.h"
+#endif
 
 namespace viz {
 
@@ -46,6 +55,34 @@ class VIZ_COMMON_EXPORT PictureDrawQuad : public ContentDrawQuadBase {
   ImageAnimationMap image_animation_map;
   scoped_refptr<const cc::DisplayItemList> display_item_list;
   cc::ScrollOffsetMap raster_inducing_scroll_offsets;
+
+#if BUILDFLAG(IS_COBALT)
+  struct DirectPictureImageBinding {
+    uint32_t transfer_cache_id = cc::kInvalidImageTransferCacheEntryId;
+    SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
+    cc::PaintFlags::FilterQuality filter_quality =
+        cc::PaintFlags::FilterQuality::kLow;
+  };
+
+  struct VIZ_COMMON_EXPORT DirectPictureImagePayload
+      : public base::RefCountedThreadSafe<DirectPictureImagePayload> {
+    DirectPictureImagePayload();
+
+    base::flat_map<cc::PaintImage::Id, DirectPictureImageBinding>
+        image_bindings;
+    cc::PaintImageIdFlatSet skipped_images;
+
+   private:
+    friend class base::RefCountedThreadSafe<DirectPictureImagePayload>;
+    ~DirectPictureImagePayload();
+  };
+
+  scoped_refptr<const DirectPictureImagePayload> direct_picture_images;
+
+  static uint64_t RegisterInProcessQuadPayload(const PictureDrawQuad& quad);
+  static bool ConsumeInProcessQuadPayload(uint64_t payload_id,
+                                          PictureDrawQuad* out_quad);
+#endif
 
   static const PictureDrawQuad* MaterialCast(const DrawQuad* quad);
 

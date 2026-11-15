@@ -511,6 +511,12 @@ viz::mojom::TilePtr SerializeTile(
             mojom::MissingTileReason::kResourceNotReady);
       }
       break;
+#if BUILDFLAG(IS_COBALT)
+    case TileDrawInfo::PICTURE_QUAD_MODE:
+      wire->contents = viz::mojom::TileContents::NewMissingReason(
+          mojom::MissingTileReason::kResourceNotReady);
+      break;
+#endif
   }
   return wire;
 }
