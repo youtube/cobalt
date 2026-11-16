@@ -80,6 +80,8 @@ TileManagerSettings LayerTreeSettings::ToTileManagerSettings() const {
 #if BUILDFLAG(IS_COBALT)
   tile_manager_settings.checker_images_without_async_hint =
       checker_images_without_async_hint;
+  tile_manager_settings.allow_parallel_image_worker_tasks =
+      allow_parallel_image_worker_tasks;
   tile_manager_settings.use_direct_picture_quads_when_static =
       use_direct_picture_quads_when_static;
 #endif

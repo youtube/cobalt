@@ -135,7 +135,10 @@ CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
       client_(client),
       enable_checker_imaging_(enable_checker_imaging),
       min_image_bytes_to_checker_(min_image_bytes_to_checker),
-      checker_images_without_async_hint_(checker_images_without_async_hint) {}
+      checker_images_without_async_hint_(checker_images_without_async_hint),
+      max_concurrent_image_decodes_(checker_images_without_async_hint
+                                        ? kMaxConcurrentCobaltImageDecodes
+                                        : 1u) {}
 #else
 CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
                                          CheckerImageTrackerClient* client,
@@ -276,14 +279,22 @@ void CheckerImageTracker::DidFinishImageDecode(
                                   TRACE_ID_LOCAL(image_id));
 
   DCHECK_NE(ImageController::ImageDecodeResult::DECODE_NOT_REQUIRED, result);
+#if BUILDFLAG(IS_COBALT)
+  const size_t erased = outstanding_image_decodes_.erase(image_id);
+  DCHECK_EQ(erased, 1u);
+#else
   DCHECK_EQ(outstanding_image_decode_.value().stable_id(), image_id);
   outstanding_image_decode_.reset();
+#endif
 
   // The async decode state may have been cleared if the tracker was cleared
   // before this decode could be finished.
   auto it = image_async_decode_state_.find(image_id);
   if (it == image_async_decode_state_.end()) {
     DCHECK_EQ(image_id_to_decode_.count(image_id), 0u);
+#if BUILDFLAG(IS_COBALT)
+    ScheduleNextImageDecode();
+#endif
     return;
   }
 
@@ -430,10 +441,16 @@ void CheckerImageTracker::UpdateDecodeState(const DrawImage& draw_image,
 
   // If the decode is already in flight, then we will have to live with what we
   // have now.
+#if BUILDFLAG(IS_COBALT)
+  if (outstanding_image_decodes_.contains(paint_image_id)) {
+    return;
+  }
+#else
   if (outstanding_image_decode_.has_value() &&
       outstanding_image_decode_.value().stable_id() == paint_image_id) {
     return;
   }
+#endif
 
   // Choose the max scale and filter quality. This keeps the memory usage to the
   // minimum possible while still increasing the possibility of getting a cache
@@ -451,6 +468,47 @@ void CheckerImageTracker::UpdateDecodeState(const DrawImage& draw_image,
 void CheckerImageTracker::ScheduleNextImageDecode() {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("cc.debug"),
                "CheckerImageTracker::ScheduleNextImageDecode");
+#if BUILDFLAG(IS_COBALT)
+  while (outstanding_image_decodes_.size() < max_concurrent_image_decodes_ &&
+         !image_decode_queue_.empty() &&
+         image_decode_queue_.front().type <= decode_priority_allowed_) {
+    auto candidate = std::move(image_decode_queue_.front().paint_image);
+    image_decode_queue_.erase(image_decode_queue_.begin());
+
+    // Once an image has been decoded, it can still be present in the decode
+    // queue (duplicate entries), or while an image is still being skipped on
+    // the active tree. Check if the image is still ASYNC and not already in
+    // flight before scheduling a decode.
+    PaintImage::Id image_id = candidate.stable_id();
+    auto it = image_async_decode_state_.find(image_id);
+    CHECK(it != image_async_decode_state_.end());
+    if (it->second.policy != DecodePolicy::ASYNC ||
+        outstanding_image_decodes_.contains(image_id)) {
+      continue;
+    }
+
+    DrawImage draw_image(
+        candidate, it->second.use_dark_mode,
+        SkIRect::MakeWH(candidate.width(), candidate.height()),
+        it->second.filter_quality,
+        SkM44::Scale(it->second.scale.width(), it->second.scale.height()),
+        it->second.frame_index, it->second.target_color_params);
+    outstanding_image_decodes_.emplace(image_id, std::move(candidate));
+    DCHECK_EQ(image_id_to_decode_.count(image_id), 0u);
+    TRACE_EVENT_NESTABLE_ASYNC_BEGIN0(
+        "cc", "CheckerImageTracker::DeferImageDecode",
+        TRACE_ID_LOCAL(image_id));
+    ImageController::ImageDecodeRequestId request_id =
+        image_controller_->QueueImageDecode(
+            draw_image,
+            base::BindOnce(&CheckerImageTracker::DidFinishImageDecode,
+                           weak_factory_.GetWeakPtr(), image_id),
+            /*speculative=*/false);
+
+    image_id_to_decode_.emplace(image_id, std::make_unique<ScopedDecodeHolder>(
+                                              image_controller_, request_id));
+  }
+#else
   // We can have only one outstanding decode pending completion with the decode
   // service. We'll come back here when it is completed.
   if (outstanding_image_decode_.has_value())
@@ -509,6 +567,7 @@ void CheckerImageTracker::ScheduleNextImageDecode() {
 
   image_id_to_decode_.emplace(image_id, std::make_unique<ScopedDecodeHolder>(
                                             image_controller_, request_id));
+#endif
 }
 
 void CheckerImageTracker::UpdateImageDecodingHints(

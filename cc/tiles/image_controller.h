@@ -17,13 +17,22 @@
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/draw_image.h"
 #include "cc/raster/tile_task.h"
 #include "cc/tiles/image_decode_cache.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/memory/raw_ptr.h"
+#endif
+
 namespace cc {
+
+#if BUILDFLAG(IS_COBALT)
+class CompletionEvent;
+#endif
 
 class CC_EXPORT ImageController {
  public:
@@ -79,6 +88,7 @@ class CC_EXPORT ImageController {
                                                 bool speculative);
 #if BUILDFLAG(IS_COBALT)
   virtual bool HasCachedImageForDraw(const DrawImage& draw_image) const;
+  void set_max_concurrent_image_decodes(size_t max_concurrent_decodes);
 #endif
 
   // Signals that an external dependency of `task` has completed.
@@ -123,6 +133,32 @@ class CC_EXPORT ImageController {
     bool has_external_dependency;
   };
 
+#if BUILDFLAG(IS_COBALT)
+  // Ref-counted worker state shared across concurrent worker tasks so in-flight
+  // or queued ThreadPool tasks remain valid if ImageController is destroyed.
+  struct WorkerState : public base::RefCountedThreadSafe<WorkerState> {
+    WorkerState(scoped_refptr<base::SequencedTaskRunner> origin_task_runner,
+                base::WeakPtr<ImageController> weak_ptr);
+
+    base::Lock lock;
+    raw_ptr<CompletionEvent> idle_completion_event GUARDED_BY(lock) = nullptr;
+    std::map<ImageDecodeRequestId, ImageDecodeRequest> image_decode_queue
+        GUARDED_BY(lock);
+    std::map<ImageDecodeRequestId, ImageDecodeRequest>
+        requests_needing_completion GUARDED_BY(lock);
+    size_t max_concurrent_tasks GUARDED_BY(lock) = 1;
+    size_t queued_worker_tasks GUARDED_BY(lock) = 0;
+    size_t running_worker_tasks GUARDED_BY(lock) = 0;
+    bool stopping GUARDED_BY(lock) = false;
+
+    const scoped_refptr<base::SequencedTaskRunner> origin_task_runner;
+    const base::WeakPtr<ImageController> weak_ptr;
+
+   private:
+    friend class base::RefCountedThreadSafe<WorkerState>;
+    ~WorkerState();
+  };
+#else
   enum class WorkerTaskState {
     kNoTask,
     kQueuedTask,
@@ -147,6 +183,7 @@ class CC_EXPORT ImageController {
     const scoped_refptr<base::SequencedTaskRunner> origin_task_runner;
     const base::WeakPtr<ImageController> weak_ptr;
   };
+#endif
 
   void ForEachDecodeRequest(base::FunctionRef<void(ImageDecodeRequest&)>);
 
@@ -154,8 +191,15 @@ class CC_EXPORT ImageController {
 
   bool HasReadyToRunTask() const;
 
+#if BUILDFLAG(IS_COBALT)
+  static bool IsRequestReadyToRun(const ImageDecodeRequest& request);
+  static void ProcessNextImageDecodeOnWorkerThread(
+      scoped_refptr<WorkerState> worker_state);
+  static bool ProcessNextImageDecodeWithLock(WorkerState* worker_state);
+#else
   static void ProcessNextImageDecodeOnWorkerThread(WorkerState* worker_state);
   static void ProcessNextImageDecodeWithLock(WorkerState* worker_state);
+#endif
 
   void ImageDecodeCompleted(ImageDecodeRequestId id);
   ImageDecodeResult CompleteTaskForRequest(ImageDecodeRequest& request);
@@ -173,8 +217,12 @@ class CC_EXPORT ImageController {
   base::flat_map<ImageDecodeRequestId, DrawImage> requested_locked_images_;
   size_t image_cache_max_limit_bytes_ = 0u;
 
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<WorkerState> worker_state_;
+#else
   std::unique_ptr<WorkerState> worker_state_;
   base::RepeatingClosure worker_task_;
+#endif
 
   const base::RepeatingCallback<void(scoped_refptr<TileTask>)>
       notify_external_dependent_;

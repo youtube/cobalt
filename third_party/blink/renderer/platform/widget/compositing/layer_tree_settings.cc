@@ -798,6 +798,7 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
     settings.min_image_bytes_to_checker = 24 * 1024;
     settings.only_checker_images_with_gpu_raster = true;
     settings.checker_images_without_async_hint = true;
+    settings.allow_parallel_image_worker_tasks = true;
     settings.single_tile_visible_interest_area = true;
     settings.single_tile_visible_only = true;
     settings.use_direct_picture_quads_when_static = true;

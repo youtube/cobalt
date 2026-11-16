@@ -13,8 +13,16 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "cc/base/completion_event.h"
 #include "cc/tiles/tile_task_manager.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+
+#include "base/task/thread_pool.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#endif
 
 namespace cc {
 
@@ -28,6 +36,10 @@ ImageController::ImageController(
         notify_external_dependent)
     : worker_task_runner_(std::move(worker_task_runner)),
       notify_external_dependent_(std::move(notify_external_dependent)) {
+#if BUILDFLAG(IS_COBALT)
+  worker_state_ = base::MakeRefCounted<WorkerState>(
+      std::move(origin_task_runner), weak_ptr_factory_.GetWeakPtr());
+#else
   worker_state_ = std::make_unique<WorkerState>(std::move(origin_task_runner),
                                                 weak_ptr_factory_.GetWeakPtr());
   // base::Unretained is safe because `worker_state_` is guaranteed to be
@@ -36,6 +48,7 @@ ImageController::ImageController(
   worker_task_ = base::BindRepeating(
       &ImageController::ProcessNextImageDecodeOnWorkerThread,
       base::Unretained(worker_state_.get()));
+#endif
 }
 
 ImageController::~ImageController() {
@@ -78,6 +91,20 @@ void ImageController::StopWorkerTasks() {
   {
     base::AutoLock hold(worker_state_->lock);
 
+#if BUILDFLAG(IS_COBALT)
+    worker_state_->stopping = true;
+    while (worker_state_->running_worker_tasks > 0) {
+      CompletionEvent completion_event;
+      DCHECK(!worker_state_->idle_completion_event);
+      worker_state_->idle_completion_event = &completion_event;
+      {
+        base::AutoUnlock release(worker_state_->lock);
+        completion_event.Wait();
+      }
+      DCHECK(!worker_state_->idle_completion_event);
+    }
+    worker_state_->stopping = false;
+#else
     // If a worker task is running, post a task and wait for its completion to
     // "flush" the queue.
     while (worker_state_->task_state == WorkerTaskState::kRunningTask) {
@@ -88,6 +115,7 @@ void ImageController::StopWorkerTasks() {
                                     base::Unretained(&completion_event)));
       completion_event.Wait();
     }
+#endif
 
     // Now, begin cleanup.
 
@@ -168,8 +196,25 @@ void ImageController::StopWorkerTasks() {
   }
 }
 
+#if BUILDFLAG(IS_COBALT)
+// static
+bool ImageController::IsRequestReadyToRun(const ImageDecodeRequest& request) {
+  return !request.has_external_dependency &&
+         (!request.task || request.task->state().IsNew() ||
+          request.task->state().IsFinished() ||
+          request.task->state().IsCanceled());
+}
+#endif
+
 bool ImageController::HasReadyToRunTask() const {
   worker_state_->lock.AssertAcquired();
+#if BUILDFLAG(IS_COBALT)
+  return std::ranges::any_of(
+      worker_state_->image_decode_queue.begin(),
+      worker_state_->image_decode_queue.end(),
+      &ImageController::IsRequestReadyToRun,
+      &std::pair<const ImageDecodeRequestId, ImageDecodeRequest>::second);
+#else
   return std::ranges::any_of(
       worker_state_->image_decode_queue.begin(),
       worker_state_->image_decode_queue.end(),
@@ -177,6 +222,7 @@ bool ImageController::HasReadyToRunTask() const {
         return !request.has_external_dependency;
       },
       &std::pair<const ImageDecodeRequestId, ImageDecodeRequest>::second);
+#endif
 }
 
 bool ImageController::HasReadyToRunTaskForTesting() const {
@@ -189,6 +235,19 @@ void ImageController::FlushDecodeTasksForTesting() {
   std::vector<base::OnceClosure> callbacks;
   {
     base::AutoLock hold(worker_state_->lock);
+#if BUILDFLAG(IS_COBALT)
+    while (worker_state_->queued_worker_tasks > 0 ||
+           worker_state_->running_worker_tasks > 0) {
+      CompletionEvent completion_event;
+      DCHECK(!worker_state_->idle_completion_event);
+      worker_state_->idle_completion_event = &completion_event;
+      {
+        base::AutoUnlock release(worker_state_->lock);
+        completion_event.Wait();
+      }
+      DCHECK(!worker_state_->idle_completion_event);
+    }
+#else
     // If a worker task is running, post a task and wait for its completion to
     // "flush" the queue.
     while (worker_state_->task_state != WorkerTaskState::kNoTask) {
@@ -199,6 +258,7 @@ void ImageController::FlushDecodeTasksForTesting() {
                                     base::Unretained(&completion_event)));
       completion_event.Wait();
     }
+#endif
     while (HasReadyToRunTask()) {
       ImageController::ProcessNextImageDecodeWithLock(worker_state_.get());
     }
@@ -396,6 +456,76 @@ void ImageController::UnlockImageDecode(ImageDecodeRequestId id) {
   requested_locked_images_.erase(it);
 }
 
+#if BUILDFLAG(IS_COBALT)
+// static
+void ImageController::ProcessNextImageDecodeOnWorkerThread(
+    scoped_refptr<WorkerState> worker_state) {
+  TRACE_EVENT0("cc", "ImageController::ProcessNextImageDecodeOnWorkerThread");
+
+  base::AutoLock hold(worker_state->lock);
+  DCHECK_GT(worker_state->queued_worker_tasks, 0u);
+  --worker_state->queued_worker_tasks;
+  if (!worker_state->stopping) {
+    if (worker_state->max_concurrent_tasks > 1) {
+      while (!worker_state->stopping &&
+             ImageController::ProcessNextImageDecodeWithLock(
+                 worker_state.get())) {
+      }
+    } else {
+      ImageController::ProcessNextImageDecodeWithLock(worker_state.get());
+    }
+  }
+  if (worker_state->running_worker_tasks == 0 &&
+      (worker_state->stopping || worker_state->queued_worker_tasks == 0) &&
+      worker_state->idle_completion_event) {
+    CompletionEvent* event = worker_state->idle_completion_event.get();
+    worker_state->idle_completion_event = nullptr;
+    event->Signal();
+  }
+}
+
+bool ImageController::ProcessNextImageDecodeWithLock(
+    WorkerState* worker_state) {
+  worker_state->lock.AssertAcquired();
+
+  if (worker_state->image_decode_queue.empty()) {
+    return false;
+  }
+
+  auto decode_it = worker_state->image_decode_queue.begin();
+  while (decode_it != worker_state->image_decode_queue.end() &&
+         !IsRequestReadyToRun(decode_it->second)) {
+    ++decode_it;
+  }
+  if (decode_it == worker_state->image_decode_queue.end()) {
+    return false;
+  }
+
+  scoped_refptr<TileTask> decode_task = decode_it->second.task;
+  ImageDecodeRequestId decode_id = decode_it->second.id;
+  worker_state->requests_needing_completion[decode_id] =
+      std::move(decode_it->second);
+  worker_state->image_decode_queue.erase(decode_it);
+
+  if (decode_task && decode_task->state().IsNew()) {
+    decode_task->state().DidSchedule();
+    decode_task->state().DidStart();
+    ++worker_state->running_worker_tasks;
+    {
+      base::AutoUnlock release(worker_state->lock);
+      decode_task->RunOnWorkerThread();
+    }
+    DCHECK_GT(worker_state->running_worker_tasks, 0u);
+    --worker_state->running_worker_tasks;
+    decode_task->state().DidFinish();
+  }
+
+  worker_state->origin_task_runner->PostTask(
+      FROM_HERE, base::BindOnce(&ImageController::ImageDecodeCompleted,
+                                worker_state->weak_ptr, decode_id));
+  return true;
+}
+#else
 // static
 void ImageController::ProcessNextImageDecodeOnWorkerThread(
     WorkerState* worker_state) {
@@ -464,6 +594,7 @@ void ImageController::ProcessNextImageDecodeWithLock(
       FROM_HERE, base::BindOnce(&ImageController::ImageDecodeCompleted,
                                 worker_state->weak_ptr, decode_id));
 }
+#endif
 
 void ImageController::ImageDecodeCompleted(ImageDecodeRequestId id) {
   ImageDecodedCallback callback;
@@ -564,14 +695,66 @@ void ImageController::GenerateTasksForOrphanedRequests() {
 bool ImageController::HasCachedImageForDraw(const DrawImage& draw_image) const {
   return !cache_ || cache_->HasCachedImageForDraw(draw_image);
 }
+
+void ImageController::set_max_concurrent_image_decodes(
+    size_t max_concurrent_decodes) {
+  base::AutoLock hold(worker_state_->lock);
+  worker_state_->max_concurrent_tasks =
+      std::max<size_t>(1u, max_concurrent_decodes);
+}
 #endif
 
 void ImageController::ScheduleImageDecodeOnWorkerIfNeeded() {
+#if BUILDFLAG(IS_COBALT)
+  if (worker_state_->stopping) {
+    return;
+  }
+  const size_t ready_count = static_cast<size_t>(std::ranges::count_if(
+      worker_state_->image_decode_queue.begin(),
+      worker_state_->image_decode_queue.end(),
+      &ImageController::IsRequestReadyToRun,
+      &std::pair<const ImageDecodeRequestId, ImageDecodeRequest>::second));
+  if (ready_count == 0) {
+    return;
+  }
+  if (worker_state_->max_concurrent_tasks > 1 &&
+      base::ThreadPoolInstance::Get()) {
+    while ((worker_state_->queued_worker_tasks +
+            worker_state_->running_worker_tasks) <
+               worker_state_->max_concurrent_tasks &&
+           worker_state_->queued_worker_tasks < ready_count) {
+      ++worker_state_->queued_worker_tasks;
+      if (!base::ThreadPool::PostTask(
+              FROM_HERE,
+              {base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
+               base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+              base::BindOnce(
+                  &ImageController::ProcessNextImageDecodeOnWorkerThread,
+                  worker_state_))) {
+        --worker_state_->queued_worker_tasks;
+        break;
+      }
+    }
+    return;
+  }
+  if (worker_state_->queued_worker_tasks == 0 &&
+      worker_state_->running_worker_tasks == 0) {
+    ++worker_state_->queued_worker_tasks;
+    if (!worker_task_runner_->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                &ImageController::ProcessNextImageDecodeOnWorkerThread,
+                worker_state_))) {
+      --worker_state_->queued_worker_tasks;
+    }
+  }
+#else
   if (worker_state_->task_state == WorkerTaskState::kNoTask &&
       HasReadyToRunTask()) {
     worker_state_->task_state = WorkerTaskState::kQueuedTask;
     worker_task_runner_->PostTask(FROM_HERE, worker_task_);
   }
+#endif
 }
 
 ImageController::ImageDecodeRequest::ImageDecodeRequest() = default;

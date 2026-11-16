@@ -18,6 +18,7 @@
 #include "base/threading/simple_thread.h"
 #include "base/threading/thread_checker_impl.h"
 #include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
 #include "cc/base/features.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/test/cc_test_suite.h"
@@ -27,6 +28,10 @@
 #include "cc/test/test_tile_task_runner.h"
 #include "cc/tiles/image_decode_cache.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <array>
+#endif
 
 namespace cc {
 namespace {
@@ -749,6 +754,105 @@ TEST_F(ImageControllerTest, ExternalDependency) {
   EXPECT_TRUE(dependent->dependencies().empty());
   TestTileTaskRunner::ProcessTask(dependent.get());
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies the user experience when scrolling onto a YouTube TV row in
+// --cobalt-tiling-mode=direct where one large thumbnail decode takes longer
+// than sibling thumbnails: with set_max_concurrent_image_decodes(4), subsequent
+// queued thumbnail decodes run in parallel on base::ThreadPool and complete
+// immediately without waiting behind the blocked decode.
+TEST_F(ImageControllerTest,
+       ExecutesConcurrentOutOfRasterDecodesAcrossThreadPool) {
+  controller()->set_max_concurrent_image_decodes(4);
+
+  auto blocking_task = base::MakeRefCounted<BlockingTask>();
+  cache()->SetTaskToUse(blocking_task);
+
+  base::RunLoop blocking_loop;
+  DecodeClient blocking_client;
+  ImageController::ImageDecodeRequestId blocking_id =
+      controller()->QueueImageDecode(
+          image(),
+          base::BindOnce(&DecodeClient::Callback,
+                         base::Unretained(&blocking_client),
+                         blocking_loop.QuitClosure()),
+          /*speculative=*/false);
+
+  // Queue three fast sibling decodes while blocking_task remains blocked on its
+  // worker thread.
+  base::RunLoop fast_loop;
+  int remaining_fast_callbacks = 3;
+  auto on_fast_done = base::BindRepeating(
+      [](int* remaining, base::RepeatingClosure quit_closure) {
+        if (--(*remaining) == 0) {
+          quit_closure.Run();
+        }
+      },
+      base::Unretained(&remaining_fast_callbacks), fast_loop.QuitClosure());
+
+  std::array<scoped_refptr<SimpleTask>, 3> fast_tasks;
+  std::array<DecodeClient, 3> fast_clients;
+  std::array<ImageController::ImageDecodeRequestId, 3> fast_ids;
+  for (size_t i = 0; i < 3; ++i) {
+    fast_tasks[i] = base::MakeRefCounted<SimpleTask>(/*is_raster_task=*/false);
+    cache()->SetTaskToUse(fast_tasks[i]);
+    fast_ids[i] = controller()->QueueImageDecode(
+        image(),
+        base::BindOnce(&DecodeClient::Callback,
+                       base::Unretained(&fast_clients[i]), on_fast_done),
+        /*speculative=*/false);
+  }
+
+  // All three sibling decodes finish while blocking_task is still blocked.
+  RunOrTimeout(&fast_loop);
+  EXPECT_FALSE(blocking_task->has_run());
+  for (size_t i = 0; i < 3; ++i) {
+    EXPECT_TRUE(fast_tasks[i]->has_run());
+    EXPECT_TRUE(fast_tasks[i]->HasCompleted());
+    EXPECT_EQ(fast_ids[i], fast_clients[i].id());
+    EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS,
+              fast_clients[i].result());
+  }
+
+  blocking_task->AllowToRun();
+  RunOrTimeout(&blocking_loop);
+  EXPECT_TRUE(blocking_task->has_run());
+  EXPECT_TRUE(blocking_task->HasCompleted());
+  EXPECT_EQ(blocking_id, blocking_client.id());
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS,
+            blocking_client.result());
+}
+
+// Verifies the user experience when the app suspends or exits during a rapid
+// row scroll in --cobalt-tiling-mode=direct while up to 4 ThreadPool thumbnail
+// decodes are in flight and additional decodes are queued beyond the 4-worker
+// cap: tearing down ImageController drains running workers without hanging,
+// releases all image decode cache references, and notifies pending clients.
+TEST_F(ImageControllerTest,
+       StopsConcurrentWorkerTasksCleanlyWithRunningAndQueuedDecodes) {
+  controller()->set_max_concurrent_image_decodes(4);
+
+  std::array<scoped_refptr<BlockingTask>, 6> tasks;
+  std::array<DecodeClient, 6> clients;
+  for (size_t i = 0; i < tasks.size(); ++i) {
+    tasks[i] = base::MakeRefCounted<BlockingTask>();
+    cache()->SetTaskToUse(tasks[i]);
+    controller()->QueueImageDecode(
+        image(),
+        base::BindOnce(&DecodeClient::Callback, base::Unretained(&clients[i]),
+                       base::DoNothing()),
+        /*speculative=*/false);
+  }
+  EXPECT_EQ(6, cache()->number_of_refs());
+
+  for (auto& task : tasks) {
+    task->AllowToRun();
+  }
+  controller()->SetImageDecodeCache(nullptr);
+  EXPECT_EQ(0, cache()->number_of_refs());
+  ResetController();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

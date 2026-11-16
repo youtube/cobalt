@@ -17,6 +17,7 @@ struct CC_EXPORT TileManagerSettings {
   bool needs_notify_ready_to_draw = true;
 #if BUILDFLAG(IS_COBALT)
   bool checker_images_without_async_hint = false;
+  bool allow_parallel_image_worker_tasks = false;
   bool use_direct_picture_quads_when_static = false;
 #endif
 };

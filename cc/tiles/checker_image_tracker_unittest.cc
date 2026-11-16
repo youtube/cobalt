@@ -740,6 +740,80 @@ TEST_F(CheckerImageTrackerTest,
   image_controller_.set_image_evicted(id, true);
   EXPECT_TRUE(ShouldCheckerImage(css_thumbnail, WhichTree::ACTIVE_TREE));
 }
+
+// Verifies the user experience when scrolling onto a cold YouTube TV shelf row
+// containing six 640x360 CSS background-image thumbnails (DecodingMode::kSync):
+// CheckerImageTracker dispatches up to four thumbnails concurrently (skipping
+// duplicate entries and respecting kRaster vs kPreDecode priority limits) so
+// all four worker cores decode in parallel, then dispatches the remaining two
+// thumbnails as the first batch finishes until all six invalidate together.
+TEST_F(CheckerImageTrackerTest,
+       DispatchesUpToFourConcurrentDecodesForSyncCssThumbnails) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/24 * 1024);
+
+  std::vector<DrawImage> thumbnails;
+  for (int i = 0; i < 6; ++i) {
+    auto generator = CreatePaintImageGenerator(gfx::Size(640, 360));
+    const PaintImage::Id id = PaintImage::GetNextId();
+    checker_image_tracker_->UpdateImageDecodingHints(
+        {{id, PaintImage::DecodingMode::kSync}});
+    thumbnails.emplace_back(
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(std::move(generator))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .set_decoding_mode(PaintImage::DecodingMode::kSync)
+            .TakePaintImage(),
+        false, SkIRect::MakeWH(640, 360), PaintFlags::FilterQuality::kLow,
+        SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+  }
+
+  // Include a duplicate of the first thumbnail and mark the last two as
+  // kPreDecode while restricting priority to kRaster first.
+  CheckerImageTracker::ImageDecodeQueue queue = BuildImageDecodeQueue(
+      {thumbnails[0], thumbnails[0], thumbnails[1], thumbnails[2],
+       thumbnails[3], thumbnails[4], thumbnails[5]},
+      WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(queue.size(), 7u);
+  queue[5].type = CheckerImageTracker::DecodeType::kPreDecode;
+  queue[6].type = CheckerImageTracker::DecodeType::kPreDecode;
+
+  checker_image_tracker_->SetNoDecodesAllowed();
+  checker_image_tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
+
+  // Allowing kRaster immediately dispatches the four unique kRaster thumbnails
+  // in parallel without touching the two kPreDecode entries.
+  checker_image_tracker_->SetMaxDecodePriorityAllowed(
+      CheckerImageTracker::DecodeType::kRaster);
+  EXPECT_EQ(
+      static_cast<size_t>(image_controller_.num_of_locked_images()),
+      CheckerImageTracker::kMaxConcurrentCobaltImageDecodes);
+  EXPECT_EQ(image_controller_.decodes_requested().size(), 4u);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_TRUE(image_controller_.decodes_requested().contains(
+        thumbnails[i].paint_image().stable_id()));
+  }
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(image_controller_.decodes_requested().size(), 4u);
+
+  // Raising allowed priority to kPreDecode dispatches the remaining two
+  // thumbnails concurrently.
+  checker_image_tracker_->SetMaxDecodePriorityAllowed(
+      CheckerImageTracker::DecodeType::kPreDecode);
+  EXPECT_EQ(image_controller_.decodes_requested().size(), 6u);
+  base::RunLoop().RunUntilIdle();
+
+  PaintImageIdFlatSet settled =
+      checker_image_tracker_->TakePendingInvalidationsForDirectPicture();
+  EXPECT_EQ(settled.size(), 6u);
+  checker_image_tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace

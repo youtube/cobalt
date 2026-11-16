@@ -58,6 +58,7 @@
 #include "cc/paint/paint_image_builder.h"
 #include "cc/paint/paint_op_writer.h"
 #include "cc/test/animation_test_common.h"
+#include "cc/test/test_tile_task_runner.h"
 #include "cc/test/transfer_cache_test_helper.h"
 #include "cc/tiles/tiling_set_eviction_queue.h"
 #include "components/viz/common/quads/picture_draw_quad.h"
@@ -7939,6 +7940,189 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   ASSERT_EQ(1u, spinner_pass->quad_list.size());
   EXPECT_EQ(viz::DrawQuad::Material::kTiledContent,
             spinner_pass->quad_list.front()->material);
+}
+
+class CobaltDirectPictureQuadSmallPersistentCacheTest
+    : public CobaltDirectPictureQuadCheckerTest {
+ protected:
+  LayerTreeSettings CreateSettings() override {
+    LayerTreeSettings settings =
+        CobaltDirectPictureQuadCheckerTest::CreateSettings();
+    settings.decoded_image_persistent_cache_budget_count = 2;
+    return settings;
+  }
+};
+
+// Verifies the user experience on a Starboard TV device with a small persistent
+// decoded-image cache cap when a visible YouTube TV shelf with an already
+// uploaded 640x360 CSS thumbnail scrolls across the screen while offscreen or
+// incoming thumbnails churn through GpuImageDecodeCache: keeping visible
+// animating direct-mode images pinned in direct_picture_locked_images_ prevents
+// persistent-cache eviction mid-scroll so the shelf switches straight back to
+// viz::PictureDrawQuad on settle with 0 bytes in ResourcePool and no settle
+// re-checkering or lingering handoff tile texture.
+TEST_F(
+    CobaltDirectPictureQuadSmallPersistentCacheTest,
+    RetainsVisibleShelfImagesInCacheDuringScrollAnimationWithoutSettleRechecker) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(640, 360);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  const PaintImage::Id shelf_image_id = PaintImage::GetNextId();
+  PaintImage shelf_thumbnail =
+      PaintImageBuilder::WithDefault()
+          .set_id(shelf_image_id)
+          .set_paint_image_generator(CreatePaintImageGenerator(kShelfSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .set_decoding_mode(PaintImage::DecodingMode::kSync)
+          .TakePaintImage();
+
+  FakeRecordingSource recording(kShelfSize);
+  PaintFlags bg_flags;
+  bg_flags.setColor(SK_ColorDKGRAY);
+  recording.add_draw_rect_with_flags(gfx::Rect(kShelfSize), bg_flags);
+  recording.add_draw_image(shelf_thumbnail, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  FakePictureLayerImpl* pending_shelf = pending_layer();
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  TransformNode& pending_transform = CreateTransformNode(pending_shelf);
+  const int transform_node_id = pending_transform.id;
+  pending_transform.element_id = ElementId(9201);
+  CreateEffectNode(pending_shelf);
+  pending_tree->property_trees()->set_needs_rebuild(false);
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  host_impl()->UpdateImageDecodingHints(
+      {{shelf_image_id, PaintImage::DecodingMode::kSync}});
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  FakePictureLayerImpl* shelf_layer = active_layer();
+  shelf_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(tree);
+
+  ManagedMemoryPolicy policy(64 * 1024 * 1024,
+                             gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING,
+                             64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // 1. Stationary shelf: decode and upload shelf_thumbnail into PICTURE_QUAD_MODE.
+  host_impl()->PrepareTiles();
+  base::RunLoop().RunUntilIdle();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+
+  ASSERT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  ASSERT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+  ASSERT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // 2. Start a compositor scroll animation on shelf_layer and finish
+  // rasterizing its temporary TileDrawQuad texture (which releases the
+  // per-raster-task image reference).
+  scoped_refptr<AnimationTimeline> timeline =
+      AnimationTimeline::Create(AnimationIdProvider::NextTimelineId());
+  host_impl()->animation_host()->AddAnimationTimeline(timeline);
+  AddAnimatedTransformToElementWithAnimation(ElementId(9201), timeline, 0.3, 0,
+                                             -120);
+  TransformTree& transform_tree =
+      tree->property_trees()->transform_tree_mutable();
+  TransformNode* shelf_transform = transform_tree.Node(transform_node_id);
+  shelf_transform->has_potential_animation = true;
+  shelf_transform->is_currently_animating = true;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+  ASSERT_TRUE(shelf_layer->HighResTiling()->is_caching_in_texture());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  EXPECT_GT(host_impl()->resource_pool()->memory_usage_bytes(), 0u);
+
+  // 3. Churn three additional 640x360 thumbnails through GpuImageDecodeCache
+  // while persistent_cache_ is capped at 2 unreferenced items.
+  ImageDecodeCache* decode_cache = host_impl()->GetImageDecodeCache();
+  ASSERT_NE(nullptr, decode_cache);
+  const ImageDecodeCache::ClientId extra_client_id =
+      decode_cache->GenerateClientId();
+  for (int i = 0; i < 3; ++i) {
+    PaintImage churn_paint_image =
+        PaintImageBuilder::WithDefault()
+            .set_id(PaintImage::GetNextId())
+            .set_paint_image_generator(CreatePaintImageGenerator(kShelfSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    DrawImage churn_draw_image(
+        churn_paint_image, /*use_dark_mode=*/false,
+        SkIRect::MakeWH(kShelfSize.width(), kShelfSize.height()),
+        PaintFlags::FilterQuality::kLow, SkM44(),
+        PaintImage::kDefaultFrameIndex, TargetColorParams());
+    ImageDecodeCache::TaskResult task_result =
+        decode_cache->GetTaskForImageAndRef(
+            extra_client_id, churn_draw_image,
+            ImageDecodeCache::TracingInfo(1, TilePriority::NOW));
+    ASSERT_TRUE(task_result.need_unref);
+    if (task_result.task) {
+      for (auto& dep : task_result.task->dependencies()) {
+        TestTileTaskRunner::ProcessTask(dep.get());
+      }
+      TestTileTaskRunner::ProcessTask(task_result.task.get());
+    }
+    decode_cache->UnrefImage(churn_draw_image);
+    base::RunLoop().RunUntilIdle();
+  }
+
+  // 4. Settle the scroll animation: because shelf_thumbnail remained pinned in
+  // direct_picture_locked_images_ during the animation, PrepareTiles switches
+  // immediately to PICTURE_QUAD_MODE and frees the temporary ResourcePool
+  // texture on the exact settle frame without re-checkering.
+  host_impl()->animation_host()->RemoveAnimationTimeline(timeline);
+  shelf_transform = transform_tree.Node(transform_node_id);
+  shelf_transform->local.MakeIdentity();
+  shelf_transform->local.Translate(0.f, -120.f);
+  shelf_transform->needs_local_transform_update = true;
+  shelf_transform->SetTransformChanged(DamageReason::kUntracked);
+  shelf_transform->has_potential_animation = false;
+  shelf_transform->is_currently_animating = false;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+
+  const viz::BeginFrameArgs prev_args = tree->CurrentBeginFrameArgs();
+  host_impl()->DidFinishImplFrame(prev_args);
+  host_impl()->WillBeginImplFrame(viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 2,
+      prev_args.frame_time + base::Milliseconds(350)));
+  UpdateDrawProperties(tree);
+  ASSERT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+  EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  auto settle_pass = viz::CompositorRenderPass::Create();
+  AppendQuadsData settle_quads_data;
+  shelf_layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+  shelf_layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                           settle_pass.get(), &settle_quads_data);
+  shelf_layer->DidDraw(nullptr);
+  EXPECT_EQ(0, settle_quads_data.num_missing_tiles);
+  ASSERT_EQ(1u, settle_pass->quad_list.size());
+  EXPECT_EQ(viz::DrawQuad::Material::kPictureContent,
+            settle_pass->quad_list.front()->material);
+  const auto* picture_quad =
+      viz::PictureDrawQuad::MaterialCast(settle_pass->quad_list.front());
+  ASSERT_NE(nullptr, picture_quad->direct_picture_images);
+  EXPECT_EQ(1u, picture_quad->direct_picture_images->image_bindings.size());
 }
 
 class CobaltSingleTileVisibleTest : public CobaltDirectPictureQuadModeTest {

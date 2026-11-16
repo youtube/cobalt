@@ -19,6 +19,7 @@
 #include "third_party/skia/include/core/SkImage.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "base/containers/flat_map.h"
 #include "base/time/time.h"
 #endif
 
@@ -60,6 +61,8 @@ class CC_EXPORT CheckerImageTracker {
   };
 
 #if BUILDFLAG(IS_COBALT)
+  static constexpr size_t kMaxConcurrentCobaltImageDecodes = 4;
+
   CheckerImageTracker(ImageController* image_controller,
                       CheckerImageTrackerClient* client,
                       bool enable_checker_imaging,
@@ -215,6 +218,7 @@ class CC_EXPORT CheckerImageTracker {
   const size_t min_image_bytes_to_checker_;
 #if BUILDFLAG(IS_COBALT)
   const bool checker_images_without_async_hint_;
+  const size_t max_concurrent_image_decodes_;
   base::TimeTicks oldest_pending_invalidation_time_;
 #endif
 
@@ -237,9 +241,14 @@ class CC_EXPORT CheckerImageTracker {
   // The max decode type that is allowed to run, if decodes are allowed to run.
   int decode_priority_allowed_ = kNoDecodeAllowedPriority;
 
+#if BUILDFLAG(IS_COBALT)
+  // Currently outstanding image decodes scheduled with the decode service.
+  base::flat_map<PaintImage::Id, PaintImage> outstanding_image_decodes_;
+#else
   // The currently outstanding image decode that has been scheduled with the
   // decode service. There can be only one outstanding decode at a time.
   std::optional<PaintImage> outstanding_image_decode_;
+#endif
 
   // A map of ImageId to its DecodePolicy.
   std::unordered_map<PaintImage::Id, DecodeState> image_async_decode_state_;

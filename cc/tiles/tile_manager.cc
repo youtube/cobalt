@@ -410,6 +410,12 @@ TileManager::TileManager(
     base::trace_event::MemoryDumpManager::GetInstance()->RegisterDumpProvider(
         this, "TileManager", base::SingleThreadTaskRunner::GetCurrentDefault());
   }
+#if BUILDFLAG(IS_COBALT)
+  if (tile_manager_settings_.allow_parallel_image_worker_tasks) {
+    image_controller_.set_max_concurrent_image_decodes(
+        CheckerImageTracker::kMaxConcurrentCobaltImageDecodes);
+  }
+#endif
 }
 
 TileManager::~TileManager() {
@@ -2650,11 +2656,53 @@ bool TileManager::ProcessDirectPictureTiles(
   for (auto& [tile_id, tile_ptr] : tiles_) {
     Tile* tile = tile_ptr.get();
     const PictureLayerTiling* tiling = tile->tiling();
-    if (!tiling || tiling->is_caching_in_texture()) {
+    if (!tiling) {
       continue;
     }
     const PictureLayerTilingClient* tiling_client = tiling->client();
     if (!tiling_client || !tiling_client->IsDirectPictureQuadModeEnabled()) {
+      continue;
+    }
+
+    if (tiling->is_caching_in_texture()) {
+      // Keep already-cached images on visible animating direct-mode tiles
+      // pinned in direct_picture_locked_images_ across the scroll animation so
+      // releasing locked_image_tasks_ after tile rasterization cannot evict
+      // visible thumbnails via the persistent cache item cap and re-checker
+      // them on settle.
+      const bool is_visible_animating_tile =
+          cache && tiling_client->HasValidTilePriorities() &&
+          tiling->resolution() == HIGH_RESOLUTION &&
+          tiling->IsTileInVisibleOrPendingVisibleRect(tile) &&
+          (ShouldRasterOccludedTiles() ||
+           tiling->IsTileUnoccludedOnCurrentTree(tile));
+      if (is_visible_animating_tile && tiling->raster_source() &&
+          tiling->raster_source()->GetDisplayItemList()) {
+        const gfx::ContentColorUsage content_color_usage =
+            tiling->raster_source()->GetDisplayItemList()->content_color_usage();
+        const TargetColorParams target_color_params =
+            client_->GetTargetColorParams(content_color_usage);
+        const WhichTree tree = tiling->tree();
+        std::vector<const DrawImage*> images_in_tile =
+            tiling_client->GetDiscardableImagesInRect(
+                tile->enclosing_layer_rect());
+        for (const auto* original_draw_image : images_in_tile) {
+          const PaintImage& paint_image = original_draw_image->paint_image();
+          if (paint_image.IsPaintWorklet()) {
+            continue;
+          }
+          const size_t frame_index =
+              client_->GetFrameIndexForImage(paint_image, tree);
+          DrawImage draw_image(*original_draw_image, tile->contents_scale_key(),
+                               frame_index, target_color_params);
+          if (!checker_image_tracker_.ShouldCheckerImage(draw_image, tree) &&
+              cache->UseCacheForDrawImage(draw_image) &&
+              cache->HasCachedImageForDraw(draw_image)) {
+            work_to_schedule->direct_picture_images.push_back(
+                std::move(draw_image));
+          }
+        }
+      }
       continue;
     }
 
