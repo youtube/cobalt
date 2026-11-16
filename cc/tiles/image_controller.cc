@@ -560,6 +560,12 @@ void ImageController::GenerateTasksForOrphanedRequests() {
   ScheduleImageDecodeOnWorkerIfNeeded();
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool ImageController::HasCachedImageForDraw(const DrawImage& draw_image) const {
+  return !cache_ || cache_->HasCachedImageForDraw(draw_image);
+}
+#endif
+
 void ImageController::ScheduleImageDecodeOnWorkerIfNeeded() {
   if (worker_state_->task_state == WorkerTaskState::kNoTask &&
       HasReadyToRunTask()) {

@@ -42,6 +42,10 @@ ImageDecodeCache::ClientId ImageDecodeCache::GenerateClientId() {
 }
 
 #if BUILDFLAG(IS_COBALT)
+bool ImageDecodeCache::HasCachedImageForDraw(const DrawImage& image) const {
+  return false;
+}
+
 std::optional<ImageDecodeCache::DirectPictureImageBinding>
 ImageDecodeCache::GetUploadedImageBindingForDirectPicture(
     const DrawImage& image) const {

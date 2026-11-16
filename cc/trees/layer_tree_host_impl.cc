@@ -810,6 +810,9 @@ void LayerTreeHostImpl::CommitComplete() {
     else
       frame_trackers_.StopCustomSequence(sequence_id);
   }
+#if BUILDFLAG(IS_COBALT)
+  MaybeFlushCheckerImageInvalidationForDirectMode();
+#endif
 }
 
 void LayerTreeHostImpl::UpdateSyncTreeAfterCommitOrImplSideInvalidation() {
@@ -1104,6 +1107,23 @@ void LayerTreeHostImpl::AnimateInternal() {
 bool LayerTreeHostImpl::PrepareTiles() {
   DCHECK(!settings_.trees_in_viz_in_viz_process);
 
+#if BUILDFLAG(IS_COBALT)
+  PaintImageIdFlatSet direct_settled_checker_images;
+  if (settings_.use_direct_picture_quads_when_static &&
+      settings_.checker_images_without_async_hint &&
+      tile_manager_.HasPendingCheckerInvalidations() &&
+      !HasActiveAnimationForDirectCheckerInvalidation() &&
+      !HasPendingTree() &&
+      !tile_manager_.HasCheckerImagesPendingSyncTreeActivation() &&
+      AffectedActivePictureLayersUseDirectQuads()) {
+    direct_settled_checker_images =
+        tile_manager_.TakePendingCheckerInvalidationsForDirectPicture();
+    if (!direct_settled_checker_images.empty()) {
+      tile_priorities_dirty_ = true;
+    }
+  }
+#endif
+
   tile_priorities_dirty_ |= active_tree() && active_tree()->UpdateTiles();
   tile_priorities_dirty_ |= pending_tree() && pending_tree()->UpdateTiles();
 
@@ -1113,6 +1133,16 @@ bool LayerTreeHostImpl::PrepareTiles() {
   bool did_prepare_tiles = tile_manager_.PrepareTiles(global_tile_state_);
   if (did_prepare_tiles)
     tile_priorities_dirty_ = false;
+#if BUILDFLAG(IS_COBALT)
+  if (!direct_settled_checker_images.empty()) {
+    tile_manager_.ReleaseDirectPictureSettledCheckerDecodes(
+        direct_settled_checker_images);
+    if (did_prepare_tiles &&
+        !tile_manager_.HasPendingDirectPictureImageUpdates()) {
+      DidUpdateDirectPictureImages();
+    }
+  }
+#endif
   client_->DidPrepareTiles();
   return did_prepare_tiles;
 }
@@ -2092,6 +2122,13 @@ bool LayerTreeHostImpl::CheckColorSpaceContainsSrgb(
 }
 
 void LayerTreeHostImpl::RequestImplSideInvalidationForCheckerImagedTiles() {
+#if BUILDFLAG(IS_COBALT)
+  if (settings_.use_direct_picture_quads_when_static &&
+      settings_.checker_images_without_async_hint) {
+    MaybeFlushCheckerImageInvalidationForDirectMode();
+    return;
+  }
+#endif
   // When using impl-side invalidation for checker-imaging, a pending tree does
   // not need to be flushed as an independent update through the pipeline.
   bool needs_first_draw_on_activation = false;
@@ -2253,6 +2290,98 @@ void LayerTreeHostImpl::DidUpdateDirectPictureImages() {
   if (has_damage && !client_->IsInsideDraw()) {
     SetNeedsRedraw();
   }
+}
+
+bool LayerTreeHostImpl::HasActiveAnimationForDirectCheckerInvalidation() const {
+  const CheckerImageTracker& tracker = tile_manager_.checker_image_tracker();
+  const PaintImageIdFlatSet& pending_images =
+      tracker.images_pending_invalidation();
+  if (pending_images.empty()) {
+    return false;
+  }
+  const base::TimeTicks oldest_pending =
+      tracker.oldest_pending_invalidation_time();
+  if (!oldest_pending.is_null() &&
+      (base::TimeTicks::Now() - oldest_pending) >= base::Milliseconds(500)) {
+    return false;
+  }
+  if (mutator_host_ && mutator_host_->HasImplOnlyScrollAnimatingElement()) {
+    return true;
+  }
+  if (!active_tree_) {
+    return false;
+  }
+  const PropertyTrees* property_trees = active_tree_->property_trees();
+  const TransformTree& transform_tree = property_trees->transform_tree();
+  const EffectTree& effect_tree = property_trees->effect_tree();
+  for (const PictureLayerImpl* layer : active_tree_->picture_layers()) {
+    if (!layer->draws_content() ||
+        !layer->ReferencesAnyDiscardableImage(pending_images)) {
+      continue;
+    }
+    for (int node_id = layer->transform_tree_index();
+         node_id > kRootPropertyNodeId;) {
+      const TransformNode* node = transform_tree.Node(node_id);
+      if (!node) {
+        break;
+      }
+      if (node->has_potential_animation || node->is_currently_animating) {
+        return true;
+      }
+      node_id = node->parent_id;
+    }
+    for (int node_id = layer->effect_tree_index();
+         node_id > kRootPropertyNodeId;) {
+      const EffectNode* node = effect_tree.Node(node_id);
+      if (!node) {
+        break;
+      }
+      if (node->has_potential_opacity_animation ||
+          node->has_potential_filter_animation ||
+          node->has_potential_backdrop_filter_animation) {
+        return true;
+      }
+      node_id = node->parent_id;
+    }
+  }
+  return false;
+}
+
+bool LayerTreeHostImpl::AffectedActivePictureLayersUseDirectQuads() const {
+  if (!active_tree_) {
+    return false;
+  }
+  const PaintImageIdFlatSet& pending_images =
+      tile_manager_.checker_image_tracker().images_pending_invalidation();
+  for (const PictureLayerImpl* layer : active_tree_->picture_layers()) {
+    if (layer->draws_content() &&
+        layer->ReferencesAnyDiscardableImage(pending_images) &&
+        layer->ShouldCacheTileInTexture()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void LayerTreeHostImpl::MaybeFlushCheckerImageInvalidationForDirectMode() {
+  if (!settings_.use_direct_picture_quads_when_static ||
+      !settings_.checker_images_without_async_hint ||
+      !tile_manager_.HasPendingCheckerInvalidations() ||
+      HasActiveAnimationForDirectCheckerInvalidation()) {
+    return;
+  }
+  if (active_tree_ && active_tree_->needs_update_draw_properties()) {
+    active_tree_->UpdateDrawProperties(
+        /*update_tiles=*/true, /*update_image_animation_controller=*/true);
+  }
+  if (!HasPendingTree() &&
+      !tile_manager_.HasCheckerImagesPendingSyncTreeActivation() &&
+      AffectedActivePictureLayersUseDirectQuads()) {
+    PrepareTiles();
+    return;
+  }
+  client_->SetNeedsImplSideInvalidation(
+      /*needs_first_draw_on_activation=*/false);
 }
 #endif
 
@@ -4062,6 +4191,10 @@ void LayerTreeHostImpl::ActivateSyncTree() {
   if (input_delegate_)
     input_delegate_->DidActivatePendingTree();
 
+#if BUILDFLAG(IS_COBALT)
+  MaybeFlushCheckerImageInvalidationForDirectMode();
+#endif
+
   // Dump property trees and layers if VerboseLogEnabled().
   VERBOSE_LOG() << "After activating sync tree, the active tree:"
                 << "\nproperty_trees:\n"
@@ -5202,6 +5335,9 @@ void LayerTreeHostImpl::UpdateAnimationState(bool start_ready_animations) {
     if (!mutator_events_->IsEmpty())
       SetNeedsCommit();
   }
+#if BUILDFLAG(IS_COBALT)
+  MaybeFlushCheckerImageInvalidationForDirectMode();
+#endif
 }
 
 void LayerTreeHostImpl::ActivateAnimations() {

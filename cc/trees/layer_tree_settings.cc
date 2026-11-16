@@ -78,6 +78,8 @@ TileManagerSettings LayerTreeSettings::ToTileManagerSettings() const {
   tile_manager_settings.enable_checker_imaging = enable_checker_imaging;
   tile_manager_settings.min_image_bytes_to_checker = min_image_bytes_to_checker;
 #if BUILDFLAG(IS_COBALT)
+  tile_manager_settings.checker_images_without_async_hint =
+      checker_images_without_async_hint;
   tile_manager_settings.use_direct_picture_quads_when_static =
       use_direct_picture_quads_when_static;
 #endif

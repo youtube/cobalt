@@ -207,6 +207,7 @@ class CC_EXPORT ImageDecodeCache {
     PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kLow;
   };
 
+  virtual bool HasCachedImageForDraw(const DrawImage& image) const;
   virtual std::optional<DirectPictureImageBinding>
   GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
   virtual bool HasPendingTransferCacheUpload(const DrawImage& image) const;

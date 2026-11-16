@@ -1067,6 +1067,12 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   // Returns the most up to date display color spaces.
   gfx::DisplayColorSpaces GetDisplayColorSpaces() const;
 
+#if BUILDFLAG(IS_COBALT)
+  bool HasActiveAnimationForDirectCheckerInvalidation() const;
+  bool AffectedActivePictureLayersUseDirectQuads() const;
+  void MaybeFlushCheckerImageInvalidationForDirectMode();
+#endif
+
   // Once bound, this instance owns the InputHandler. However, an InputHandler
   // need not be bound so this should be null-checked before dereferencing.
   std::unique_ptr<InputDelegateForCompositor> input_delegate_;

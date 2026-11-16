@@ -60,6 +60,9 @@ class CC_EXPORT SoftwareImageDecodeCache
   size_t GetMaximumMemoryLimitBytes() const override;
   bool UseCacheForDrawImage(const DrawImage& image) const override;
   void RecordStats() override {}
+#if BUILDFLAG(IS_COBALT)
+  bool HasCachedImageForDraw(const DrawImage& image) const override;
+#endif
   ClientId GenerateClientId() override;
 
   // Decode the given image and store it in the cache. This is only called by an
@@ -137,11 +140,19 @@ class CC_EXPORT SoftwareImageDecodeCache
 
   void UnrefImage(const CacheKey& key) EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
+#if BUILDFLAG(IS_COBALT)
+  SkColorType GetColorTypeForPaintImage(
+      const TargetColorParams& target_color_params,
+      const PaintImage& paint_image) const;
+
+  mutable base::Lock lock_;
+#else
   SkColorType GetColorTypeForPaintImage(
       const TargetColorParams& target_color_params,
       const PaintImage& paint_image);
 
   base::Lock lock_;
+#endif
   // Decoded images and ref counts (predecode path).
   ImageLRUCache decoded_images_ GUARDED_BY(lock_);
 

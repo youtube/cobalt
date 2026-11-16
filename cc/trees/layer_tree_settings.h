@@ -121,6 +121,7 @@ class CC_EXPORT LayerTreeSettings {
       ImageDecodeCacheUtils::GetPersistentCacheBudgetBytes();
   bool single_tile_visible_interest_area = false;
   bool single_tile_visible_only = false;
+  bool checker_images_without_async_hint = false;
   bool use_direct_picture_quads_when_static = false;
 #endif
   int max_preraster_distance_in_screen_pixels = 1000;

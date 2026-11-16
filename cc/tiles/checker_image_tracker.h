@@ -12,10 +12,15 @@
 
 #include "base/containers/contains.h"
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 #include "cc/paint/image_id.h"
 #include "cc/tiles/image_controller.h"
 #include "third_party/skia/include/core/SkImage.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/time/time.h"
+#endif
 
 namespace cc {
 
@@ -54,10 +59,18 @@ class CC_EXPORT CheckerImageTracker {
     DecodeType type;
   };
 
+#if BUILDFLAG(IS_COBALT)
+  CheckerImageTracker(ImageController* image_controller,
+                      CheckerImageTrackerClient* client,
+                      bool enable_checker_imaging,
+                      size_t min_image_bytes_to_checker,
+                      bool checker_images_without_async_hint = false);
+#else
   CheckerImageTracker(ImageController* image_controller,
                       CheckerImageTrackerClient* client,
                       bool enable_checker_imaging,
                       size_t min_image_bytes_to_checker);
+#endif
   CheckerImageTracker(const CheckerImageTracker&) = delete;
   ~CheckerImageTracker();
 
@@ -84,6 +97,24 @@ class CC_EXPORT CheckerImageTracker {
   // TakeImagesToInvalidateOnSyncTree() must be followed by this when the
   // invalidated sync tree is activated.
   void DidActivateSyncTree();
+
+#if BUILDFLAG(IS_COBALT)
+  bool HasPendingInvalidations() const {
+    return !images_pending_invalidation_.empty();
+  }
+  const PaintImageIdFlatSet& images_pending_invalidation() const {
+    return images_pending_invalidation_;
+  }
+  base::TimeTicks oldest_pending_invalidation_time() const {
+    return oldest_pending_invalidation_time_;
+  }
+  bool HasImagesOnCurrentSyncTreePendingActivation() const {
+    return !invalidated_images_on_current_sync_tree_.empty();
+  }
+  PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture();
+  void ReleaseDirectPictureSettledDecodes(
+      const PaintImageIdFlatSet& settled_images);
+#endif
 
   // Called to reset the tracker state on navigation. This will release all
   // cached images. Setting |can_clear_decode_policy_tracking| will also result
@@ -140,6 +171,9 @@ class CC_EXPORT CheckerImageTracker {
   // queuing the image decode.
   struct DecodeState {
     DecodePolicy policy = DecodePolicy::SYNC;
+#if BUILDFLAG(IS_COBALT)
+    bool can_rechecker_on_eviction = false;
+#endif
     bool use_dark_mode = false;
     PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kNone;
     SkSize scale = SkSize::MakeEmpty();
@@ -179,6 +213,10 @@ class CC_EXPORT CheckerImageTracker {
   raw_ptr<CheckerImageTrackerClient> client_;
   const bool enable_checker_imaging_;
   const size_t min_image_bytes_to_checker_;
+#if BUILDFLAG(IS_COBALT)
+  const bool checker_images_without_async_hint_;
+  base::TimeTicks oldest_pending_invalidation_time_;
+#endif
 
   // Disables checkering of all images if set. As opposed to
   // |enable_checker_imaging_|, this setting can be toggled.

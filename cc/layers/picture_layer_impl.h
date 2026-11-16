@@ -102,6 +102,8 @@ class CC_EXPORT PictureLayerImpl
   bool ShouldCacheTileInTexture() const override;
   gfx::Rect GetAnimatedTargetVisibleRectInLayerSpace() const override;
   bool DidUpdateDirectPictureImages();
+  bool ReferencesAnyDiscardableImage(
+      const PaintImageIdFlatSet& image_ids) const;
   gfx::Vector2dF raster_contents_scale() const {
     return raster_contents_scale_;
   }

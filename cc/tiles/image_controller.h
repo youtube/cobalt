@@ -77,6 +77,9 @@ class CC_EXPORT ImageController {
   virtual ImageDecodeRequestId QueueImageDecode(const DrawImage& draw_image,
                                                 ImageDecodedCallback callback,
                                                 bool speculative);
+#if BUILDFLAG(IS_COBALT)
+  virtual bool HasCachedImageForDraw(const DrawImage& draw_image) const;
+#endif
 
   // Signals that an external dependency of `task` has completed.
   void ExternalDependencyCompletedForTask(scoped_refptr<TileTask> task);

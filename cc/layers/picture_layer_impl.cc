@@ -1429,6 +1429,19 @@ bool PictureLayerImpl::DidUpdateDirectPictureImages() {
   return true;
 }
 
+bool PictureLayerImpl::ReferencesAnyDiscardableImage(
+    const PaintImageIdFlatSet& image_ids) const {
+  if (!discardable_image_map_ || discardable_image_map_->empty()) {
+    return false;
+  }
+  for (PaintImage::Id image_id : image_ids) {
+    if (!discardable_image_map_->GetRectsForImage(image_id).empty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 gfx::Rect PictureLayerImpl::GetAnimatedTargetVisibleRectInLayerSpace() const {
   if (!IsSingleTileVisibleInterestAreaEnabled()) {
     return gfx::Rect();

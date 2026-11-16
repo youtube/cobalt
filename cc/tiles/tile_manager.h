@@ -155,6 +155,25 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   void DidActivateSyncTree();
   void ClearCheckerImageTracking(bool can_clear_decode_policy_tracking);
   void SetCheckerImagingForceDisabled(bool force_disable);
+#if BUILDFLAG(IS_COBALT)
+  bool HasPendingCheckerInvalidations() const {
+    return checker_image_tracker_.HasPendingInvalidations();
+  }
+  bool HasCheckerImagesPendingSyncTreeActivation() const {
+    return checker_image_tracker_
+        .HasImagesOnCurrentSyncTreePendingActivation();
+  }
+  PaintImageIdFlatSet TakePendingCheckerInvalidationsForDirectPicture() {
+    return checker_image_tracker_.TakePendingInvalidationsForDirectPicture();
+  }
+  void ReleaseDirectPictureSettledCheckerDecodes(
+      const PaintImageIdFlatSet& settled_images) {
+    checker_image_tracker_.ReleaseDirectPictureSettledDecodes(settled_images);
+  }
+  bool HasPendingDirectPictureImageUpdates() const {
+    return has_pending_direct_picture_image_updates_;
+  }
+#endif
 
   std::unique_ptr<base::trace_event::ConvertableToTraceFormat>
   BasicStateAsValue() const;
@@ -229,6 +248,11 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   CheckerImageTracker& checker_image_tracker() {
     return checker_image_tracker_;
   }
+#if BUILDFLAG(IS_COBALT)
+  const CheckerImageTracker& checker_image_tracker() const {
+    return checker_image_tracker_;
+  }
+#endif
   DecodedImageTracker& decoded_image_tracker() {
     return decoded_image_tracker_;
   }

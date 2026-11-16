@@ -791,6 +791,13 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   }
 
   if (cobalt_direct_tiling_mode) {
+    // Checker images larger than 24 kB (such as >= 88x88 channel avatars and
+    // shelf video thumbnails, while keeping <= 72x72 UI icons synchronous)
+    // even when the web app omits decoding="async", so tile rasterization
+    // does not block waiting on cold or evicted image decodes.
+    settings.min_image_bytes_to_checker = 24 * 1024;
+    settings.only_checker_images_with_gpu_raster = true;
+    settings.checker_images_without_async_hint = true;
     settings.single_tile_visible_interest_area = true;
     settings.single_tile_visible_only = true;
     settings.use_direct_picture_quads_when_static = true;

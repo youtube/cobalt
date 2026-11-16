@@ -381,10 +381,19 @@ TileManager::TileManager(
               &TileManager::ExternalDependencyCompletedForRasterTask,
               base::Unretained(this))),
       decoded_image_tracker_(&image_controller_, origin_task_runner),
+#if BUILDFLAG(IS_COBALT)
+      checker_image_tracker_(
+          &image_controller_,
+          this,
+          tile_manager_settings_.enable_checker_imaging,
+          tile_manager_settings_.min_image_bytes_to_checker,
+          tile_manager_settings_.checker_images_without_async_hint),
+#else
       checker_image_tracker_(&image_controller_,
                              this,
                              tile_manager_settings_.enable_checker_imaging,
                              tile_manager_settings_.min_image_bytes_to_checker),
+#endif
       more_tiles_need_prepare_check_notifier_(
           task_runner_,
           base::BindRepeating(&TileManager::CheckIfMoreTilesNeedToBePrepared,
@@ -1191,7 +1200,7 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
   }
   if (!direct_picture_checker_queue.empty()) {
     work_to_schedule.checker_image_decode_queue.insert(
-        work_to_schedule.checker_image_decode_queue.end(),
+        work_to_schedule.checker_image_decode_queue.begin(),
         std::make_move_iterator(direct_picture_checker_queue.begin()),
         std::make_move_iterator(direct_picture_checker_queue.end()));
   }

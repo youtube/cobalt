@@ -189,6 +189,7 @@ class CC_EXPORT GpuImageDecodeCache
   bool UseCacheForDrawImage(const DrawImage& image) const override;
   void RecordStats() override;
 #if BUILDFLAG(IS_COBALT)
+  bool HasCachedImageForDraw(const DrawImage& draw_image) const override;
   std::optional<DirectPictureImageBinding>
   GetUploadedImageBindingForDirectPicture(
       const DrawImage& draw_image) const override;

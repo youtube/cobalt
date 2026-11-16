@@ -124,7 +124,8 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
        "--no-concurrent-marking"},
       // Default to direct viz::PictureDrawQuad replay for static layers (zero
       // tile texture VRAM) with merged/strip textures during active animations
-      // (override with --cobalt-tiling-mode=tiled).
+      // and non-blocking async image checkering (override with
+      // --cobalt-tiling-mode=tiled).
       {::switches::kCobaltTilingMode, "direct"},
   };
   return kCobaltSwitchDefaults;

@@ -1515,6 +1515,63 @@ bool GpuImageDecodeCache::UseCacheForDrawImage(
 }
 
 #if BUILDFLAG(IS_COBALT)
+bool GpuImageDecodeCache::HasCachedImageForDraw(
+    const DrawImage& draw_image) const {
+  if (!UseCacheForDrawImage(draw_image) ||
+      !draw_image.paint_image().IsLazyGenerated() || SkipImage(draw_image)) {
+    return true;
+  }
+
+  base::AutoLock lock(lock_);
+  const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+  const ImageData* image_data = nullptr;
+  auto found_in_use = in_use_cache_.find(cache_key);
+  if (found_in_use != in_use_cache_.end()) {
+    image_data = found_in_use->second.image_data.get();
+  } else {
+    auto found_persistent = persistent_cache_.Peek(draw_image.frame_key());
+    if (found_persistent != persistent_cache_.end() &&
+        IsCompatible(found_persistent->second.get(), draw_image)) {
+      image_data = found_persistent->second.get();
+    }
+  }
+
+  if (!image_data) {
+    return false;
+  }
+  if (image_data->decode.decode_failure || image_data->is_bitmap_backed ||
+      image_data->decode.do_hardware_accelerated_decode() ||
+      image_data->decode.is_locked() || image_data->decode.HasData()) {
+    return true;
+  }
+  if (!image_data->HasUploadedData()) {
+    return false;
+  }
+  switch (image_data->mode) {
+    case DecodedDataMode::kTransferCache:
+      return image_data->upload.is_locked() ||
+             (image_data->upload.transfer_cache_id().has_value() &&
+              ServiceImageTransferCacheEntry::HasInProcessImage(
+                  *image_data->upload.transfer_cache_id()));
+    case DecodedDataMode::kGpu: {
+      if (image_data->upload.is_locked()) {
+        return true;
+      }
+      auto* context_support = context_->ContextSupport();
+      if (image_data->info.yuva.has_value()) {
+        return !context_support
+                    ->ThreadsafeDiscardableTextureIsDeletedForTracing(
+                        image_data->upload.gl_y_id());
+      }
+      return !context_support->ThreadsafeDiscardableTextureIsDeletedForTracing(
+          image_data->upload.gl_id());
+    }
+    case DecodedDataMode::kCpu:
+      return image_data->upload.image() != nullptr;
+  }
+  return false;
+}
+
 std::optional<ImageDecodeCache::DirectPictureImageBinding>
 GpuImageDecodeCache::GetUploadedImageBindingForDirectPicture(
     const DrawImage& draw_image) const {

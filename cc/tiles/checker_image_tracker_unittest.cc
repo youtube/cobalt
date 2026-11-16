@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/test/paint_image_matchers.h"
 #include "cc/test/skia_common.h"
@@ -50,6 +51,18 @@ class TestImageController : public ImageController {
   const std::vector<DrawImage>& decoded_images() const {
     return decoded_images_;
   }
+#if BUILDFLAG(IS_COBALT)
+  void set_image_evicted(PaintImage::Id id, bool evicted) {
+    if (evicted) {
+      evicted_images_.insert(id);
+    } else {
+      evicted_images_.erase(id);
+    }
+  }
+  bool HasCachedImageForDraw(const DrawImage& image) const override {
+    return !evicted_images_.contains(image.paint_image().stable_id());
+  }
+#endif
 
   void UnlockImageDecode(ImageDecodeRequestId id) override {
     DCHECK_EQ(locked_images_.count(id), 1U);
@@ -79,6 +92,9 @@ class TestImageController : public ImageController {
   std::unordered_set<ImageDecodeRequestId> locked_images_;
   PaintImageIdFlatSet decodes_requested_;
   std::vector<DrawImage> decoded_images_;
+#if BUILDFLAG(IS_COBALT)
+  PaintImageIdFlatSet evicted_images_;
+#endif
 };
 
 class CheckerImageTrackerTest : public testing::Test,
@@ -90,6 +106,17 @@ class CheckerImageTrackerTest : public testing::Test,
     LARGE_NON_CHECKERABLE
   };
 
+#if BUILDFLAG(IS_COBALT)
+  void SetUpTracker(bool checker_images_enabled,
+                    bool checker_images_without_async_hint = false,
+                    size_t size_to_checker = 512 * 1024) {
+    checker_image_tracker_ = std::make_unique<CheckerImageTracker>(
+        &image_controller_, this, checker_images_enabled, size_to_checker,
+        checker_images_without_async_hint);
+    checker_image_tracker_->SetMaxDecodePriorityAllowed(
+        CheckerImageTracker::DecodeType::kPreDecode);
+  }
+#else
   void SetUpTracker(bool checker_images_enabled) {
     size_t size_to_checker = 512 * 1024;
     checker_image_tracker_ = std::make_unique<CheckerImageTracker>(
@@ -97,6 +124,7 @@ class CheckerImageTrackerTest : public testing::Test,
     checker_image_tracker_->SetMaxDecodePriorityAllowed(
         CheckerImageTracker::DecodeType::kPreDecode);
   }
+#endif
 
   void TearDown() override { checker_image_tracker_.reset(); }
 
@@ -648,6 +676,71 @@ TEST_F(CheckerImageTrackerTest, UsageHintsMakeImagesSync) {
   // atomic updates from the pending tree.
   EXPECT_TRUE(ShouldCheckerImage(image, WhichTree::ACTIVE_TREE));
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies the user experience when scrolling through YouTube TV rows whose
+// 640x360 thumbnails are CSS background-images (which Blink marks kSyncDecode):
+// with checker_images_without_async_hint enabled, thumbnails >= 128 KB checker
+// asynchronously so ghost tiles render immediately without blocking raster,
+// subsequent kSync commit hints do not cancel in-flight async decodes, and
+// revisiting a scrolled-past row whose thumbnail was evicted from cache
+// re-checkers asynchronously instead of stalling on a synchronous decode.
+TEST_F(CheckerImageTrackerTest,
+       CheckersSyncCssImagesAndRecheckersAfterCacheEviction) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+
+  auto generator = CreatePaintImageGenerator(gfx::Size(640, 360));
+  const PaintImage::Id id = PaintImage::GetNextId();
+  checker_image_tracker_->UpdateImageDecodingHints(
+      {{id, PaintImage::DecodingMode::kSync}});
+  DrawImage css_thumbnail(
+      PaintImageBuilder::WithDefault()
+          .set_id(id)
+          .set_paint_image_generator(std::move(generator))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .set_decoding_mode(PaintImage::DecodingMode::kSync)
+          .TakePaintImage(),
+      false, SkIRect::MakeWH(640, 360), PaintFlags::FilterQuality::kLow,
+      SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+
+  // Cold CSS background-image checkers asynchronously despite kSync hint.
+  EXPECT_TRUE(ShouldCheckerImage(css_thumbnail, WhichTree::PENDING_TREE));
+
+  // A follow-up commit carrying kSync hints must not cancel checkering.
+  checker_image_tracker_->UpdateImageDecodingHints(
+      {{id, PaintImage::DecodingMode::kSync}});
+  EXPECT_TRUE(
+      checker_image_tracker_->TakeImagesToInvalidateOnSyncTree().empty());
+  EXPECT_TRUE(ShouldCheckerImage(css_thumbnail, WhichTree::PENDING_TREE));
+
+  // Schedule and complete the async worker decode.
+  CheckerImageTracker::ImageDecodeQueue queue =
+      BuildImageDecodeQueue({css_thumbnail}, WhichTree::PENDING_TREE);
+  ASSERT_EQ(queue.size(), 1u);
+  checker_image_tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_TRUE(invalidation_request_pending_);
+  PaintImageIdFlatSet invalidated =
+      checker_image_tracker_->TakeImagesToInvalidateOnSyncTree();
+  ASSERT_EQ(invalidated.size(), 1u);
+  EXPECT_EQ(*invalidated.begin(), id);
+
+  // Once invalidated and activated while still cached, it draws synchronously.
+  EXPECT_FALSE(ShouldCheckerImage(css_thumbnail, WhichTree::PENDING_TREE));
+  checker_image_tracker_->DidActivateSyncTree();
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
+  EXPECT_FALSE(ShouldCheckerImage(css_thumbnail, WhichTree::ACTIVE_TREE));
+
+  // After scrolling away and evicting the thumbnail from cache, revisiting the
+  // row re-checkers asynchronously instead of blocking raster.
+  image_controller_.set_image_evicted(id, true);
+  EXPECT_TRUE(ShouldCheckerImage(css_thumbnail, WhichTree::ACTIVE_TREE));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc
