@@ -1093,6 +1093,9 @@ void LayerTreeHostImpl::AnimateInternal() {
   did_animate |= AnimateBrowserControls(monotonic_time);
 
   if (did_animate) {
+#if BUILDFLAG(IS_COBALT)
+    RefreshDirectTileCacheHoldoff(/*schedule_prepare_tiles=*/true);
+#endif
     // Animating stuff can change the root scroll offset, so inform the
     // synchronous input handler.
     if (input_delegate_)
@@ -1108,6 +1111,14 @@ bool LayerTreeHostImpl::PrepareTiles() {
   DCHECK(!settings_.trees_in_viz_in_viz_process);
 
 #if BUILDFLAG(IS_COBALT)
+  if (settings_.use_direct_picture_quads_when_static &&
+      settings_.direct_picture_quad_cache_holdoff.is_positive()) {
+    if (HasActiveVisibleVideoLayer(active_tree_.get())) {
+      CancelDirectTileCacheHoldoff(/*mark_tiles_dirty=*/true);
+    } else if (HasAnyActiveTreeAnimationForDirectMode(active_tree_.get())) {
+      RefreshDirectTileCacheHoldoff(/*schedule_prepare_tiles=*/false);
+    }
+  }
   PaintImageIdFlatSet direct_settled_checker_images;
   if (settings_.use_direct_picture_quads_when_static &&
       settings_.checker_images_without_async_hint &&
@@ -2292,6 +2303,208 @@ void LayerTreeHostImpl::DidUpdateDirectPictureImages() {
   }
 }
 
+bool LayerTreeHostImpl::HasActiveVisibleVideoLayer(
+    const LayerTreeImpl* tree) const {
+  if (!tree) {
+    return false;
+  }
+  for (const LayerImpl* layer : *tree) {
+    if (!layer->may_contain_video() || !layer->draws_content() ||
+        layer->visible_layer_rect().IsEmpty()) {
+      continue;
+    }
+    if (layer->is_surface_layer() &&
+        !static_cast<const SurfaceLayerImpl*>(layer)->range().IsValid()) {
+      continue;
+    }
+    if (layer->draw_properties()
+            .occlusion_in_content_space
+            .GetUnoccludedContentRect(layer->visible_layer_rect())
+            .IsEmpty()) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool LayerTreeHostImpl::HasAnyActiveTreeAnimationForDirectMode(
+    const LayerTreeImpl* tree) const {
+  if (!tree) {
+    return false;
+  }
+  if (page_scale_animation_active()) {
+    return true;
+  }
+  if (mutator_host_ && mutator_host_->HasImplOnlyScrollAnimatingElement()) {
+    return true;
+  }
+  const PropertyTrees* property_trees = tree->property_trees();
+  const TransformTree& transform_tree = property_trees->transform_tree();
+  const EffectTree& effect_tree = property_trees->effect_tree();
+  const int transform_tree_size = static_cast<int>(transform_tree.size());
+  const int effect_tree_size = static_cast<int>(effect_tree.size());
+  for (const LayerImpl* layer : *tree) {
+    if (!layer->draws_content()) {
+      continue;
+    }
+    if (layer->visible_layer_rect().IsEmpty()) {
+      if (layer->GetLayerType() != mojom::LayerType::kPicture ||
+          static_cast<const PictureLayerImpl*>(layer)
+              ->GetAnimatedTargetVisibleRectInLayerSpace()
+              .IsEmpty()) {
+        continue;
+      }
+    }
+    for (int node_id = layer->transform_tree_index();
+         node_id > kRootPropertyNodeId && node_id < transform_tree_size;) {
+      const TransformNode* node = transform_tree.Node(node_id);
+      if (!node) {
+        break;
+      }
+      if (node->has_potential_animation || node->is_currently_animating) {
+        return true;
+      }
+      node_id = node->parent_id;
+    }
+    for (int node_id = layer->effect_tree_index();
+         node_id > kRootPropertyNodeId && node_id < effect_tree_size;) {
+      const EffectNode* node = effect_tree.Node(node_id);
+      if (!node) {
+        break;
+      }
+      if (node->has_potential_opacity_animation ||
+          node->has_potential_filter_animation ||
+          node->has_potential_backdrop_filter_animation) {
+        return true;
+      }
+      node_id = node->parent_id;
+    }
+  }
+  return false;
+}
+
+bool LayerTreeHostImpl::ShouldHoldDirectPictureTilesInTexture(
+    const LayerTreeImpl* tree) const {
+  if (!settings_.use_direct_picture_quads_when_static ||
+       !settings_.direct_picture_quad_cache_holdoff.is_positive() || !tree) {
+    return false;
+  }
+  const LayerTreeImpl* target_tree = tree;
+  if (target_tree == active_tree_.get() &&
+      !active_tree_->lifecycle().AllowsLayerPropertyAccess() && pending_tree_ &&
+      pending_tree_->lifecycle().AllowsLayerPropertyAccess()) {
+    target_tree = pending_tree_.get();
+  }
+  if (HasActiveVisibleVideoLayer(target_tree)) {
+    return false;
+  }
+  if (HasAnyActiveTreeAnimationForDirectMode(target_tree)) {
+    return true;
+  }
+  return !direct_tile_cache_holdoff_until_.is_null() &&
+         direct_tile_cache_holdoff_tick_clock_->NowTicks() <
+             direct_tile_cache_holdoff_until_;
+}
+
+void LayerTreeHostImpl::ScheduleDirectTileCacheHoldoffTimer(
+    base::TimeDelta delay) {
+  base::SingleThreadTaskRunner* task_runner =
+      task_runner_provider_->HasImplThread()
+          ? task_runner_provider_->ImplThreadTaskRunner()
+          : task_runner_provider_->MainThreadTaskRunner();
+  if (!task_runner) {
+    return;
+  }
+  direct_tile_cache_holdoff_closure_.Reset(
+      base::BindOnce(&LayerTreeHostImpl::OnDirectTileCacheHoldoffTimerFired,
+                     weak_factory_.GetWeakPtr()));
+  direct_tile_cache_holdoff_timer_armed_ = true;
+  task_runner->PostDelayedTask(
+      FROM_HERE, direct_tile_cache_holdoff_closure_.callback(),
+      delay.is_positive() ? delay : base::TimeDelta());
+}
+
+void LayerTreeHostImpl::RefreshDirectTileCacheHoldoff(
+    bool schedule_prepare_tiles) {
+  if (!settings_.use_direct_picture_quads_when_static ||
+      !settings_.direct_picture_quad_cache_holdoff.is_positive() ||
+      HasActiveVisibleVideoLayer(active_tree_.get()) ||
+      !HasAnyActiveTreeAnimationForDirectMode(active_tree_.get())) {
+    return;
+  }
+  const base::TimeTicks now =
+      direct_tile_cache_holdoff_tick_clock_->NowTicks();
+  const bool was_holding = !direct_tile_cache_holdoff_until_.is_null() &&
+                           now < direct_tile_cache_holdoff_until_;
+  direct_tile_cache_holdoff_until_ =
+      now + settings_.direct_picture_quad_cache_holdoff;
+  if (!direct_tile_cache_holdoff_timer_armed_) {
+    ScheduleDirectTileCacheHoldoffTimer(
+        settings_.direct_picture_quad_cache_holdoff);
+  }
+  if (!was_holding && active_tree_) {
+    active_tree_->set_needs_update_tiles();
+    if (schedule_prepare_tiles) {
+      DidModifyTilePriorities(/*pending_update_tiles=*/true);
+    } else {
+      tile_priorities_dirty_ = true;
+    }
+  }
+}
+
+void LayerTreeHostImpl::CancelDirectTileCacheHoldoff(bool mark_tiles_dirty) {
+  const bool had_holdoff = !direct_tile_cache_holdoff_until_.is_null() ||
+                           direct_tile_cache_holdoff_timer_armed_;
+  direct_tile_cache_holdoff_closure_.Cancel();
+  direct_tile_cache_holdoff_timer_armed_ = false;
+  direct_tile_cache_holdoff_until_ = base::TimeTicks();
+  if (had_holdoff && mark_tiles_dirty) {
+    if (active_tree_) {
+      active_tree_->set_needs_update_tiles();
+    }
+    if (pending_tree_) {
+      pending_tree_->set_needs_update_tiles();
+    }
+    tile_priorities_dirty_ = true;
+  }
+}
+
+void LayerTreeHostImpl::OnDirectTileCacheHoldoffTimerFired() {
+  direct_tile_cache_holdoff_timer_armed_ = false;
+  if (!settings_.use_direct_picture_quads_when_static ||
+      !settings_.direct_picture_quad_cache_holdoff.is_positive()) {
+    direct_tile_cache_holdoff_until_ = base::TimeTicks();
+    return;
+  }
+  if (HasActiveVisibleVideoLayer(active_tree_.get())) {
+    direct_tile_cache_holdoff_until_ = base::TimeTicks();
+  } else if (HasAnyActiveTreeAnimationForDirectMode(active_tree_.get())) {
+    RefreshDirectTileCacheHoldoff(/*schedule_prepare_tiles=*/false);
+    return;
+  } else {
+    const base::TimeTicks now =
+        direct_tile_cache_holdoff_tick_clock_->NowTicks();
+    if (!direct_tile_cache_holdoff_until_.is_null() &&
+        now < direct_tile_cache_holdoff_until_) {
+      ScheduleDirectTileCacheHoldoffTimer(
+          direct_tile_cache_holdoff_until_ - now);
+      return;
+    }
+    direct_tile_cache_holdoff_until_ = base::TimeTicks();
+  }
+
+  if (active_tree_) {
+    active_tree_->set_needs_update_tiles();
+  }
+  if (pending_tree_) {
+    pending_tree_->set_needs_update_tiles();
+  }
+  tile_priorities_dirty_ = true;
+  PrepareTiles();
+  MaybeFlushCheckerImageInvalidationForDirectMode();
+}
+
 bool LayerTreeHostImpl::HasActiveAnimationForDirectCheckerInvalidation() const {
   const CheckerImageTracker& tracker = tile_manager_.checker_image_tracker();
   const PaintImageIdFlatSet& pending_images =
@@ -2305,22 +2518,32 @@ bool LayerTreeHostImpl::HasActiveAnimationForDirectCheckerInvalidation() const {
       (base::TimeTicks::Now() - oldest_pending) >= base::Milliseconds(500)) {
     return false;
   }
+  if (ShouldHoldDirectPictureTilesInTexture(active_tree_.get())) {
+    return true;
+  }
   if (mutator_host_ && mutator_host_->HasImplOnlyScrollAnimatingElement()) {
     return true;
   }
-  if (!active_tree_) {
+  const LayerTreeImpl* tree = active_tree_.get();
+  if (!tree) {
     return false;
   }
-  const PropertyTrees* property_trees = active_tree_->property_trees();
+  if (!active_tree_->lifecycle().AllowsLayerPropertyAccess() && pending_tree_ &&
+      pending_tree_->lifecycle().AllowsLayerPropertyAccess()) {
+    tree = pending_tree_.get();
+  }
+  const PropertyTrees* property_trees = tree->property_trees();
   const TransformTree& transform_tree = property_trees->transform_tree();
   const EffectTree& effect_tree = property_trees->effect_tree();
-  for (const PictureLayerImpl* layer : active_tree_->picture_layers()) {
+  const int transform_tree_size = static_cast<int>(transform_tree.size());
+  const int effect_tree_size = static_cast<int>(effect_tree.size());
+  for (const PictureLayerImpl* layer : tree->picture_layers()) {
     if (!layer->draws_content() ||
         !layer->ReferencesAnyDiscardableImage(pending_images)) {
       continue;
     }
     for (int node_id = layer->transform_tree_index();
-         node_id > kRootPropertyNodeId;) {
+         node_id > kRootPropertyNodeId && node_id < transform_tree_size;) {
       const TransformNode* node = transform_tree.Node(node_id);
       if (!node) {
         break;
@@ -2331,7 +2554,7 @@ bool LayerTreeHostImpl::HasActiveAnimationForDirectCheckerInvalidation() const {
       node_id = node->parent_id;
     }
     for (int node_id = layer->effect_tree_index();
-         node_id > kRootPropertyNodeId;) {
+         node_id > kRootPropertyNodeId && node_id < effect_tree_size;) {
       const EffectNode* node = effect_tree.Node(node_id);
       if (!node) {
         break;
@@ -4349,6 +4572,9 @@ ManagedMemoryPolicy LayerTreeHostImpl::ActualManagedMemoryPolicy() const {
 }
 
 void LayerTreeHostImpl::ReleaseTreeResources() {
+#if BUILDFLAG(IS_COBALT)
+  CancelDirectTileCacheHoldoff(/*mark_tiles_dirty=*/false);
+#endif
   active_tree_->ReleaseResources();
   if (pending_tree_)
     pending_tree_->ReleaseResources();
@@ -4362,6 +4588,9 @@ void LayerTreeHostImpl::ReleaseTileResources() {
   if (settings_.trees_in_viz_in_viz_process) {
     return;
   }
+#if BUILDFLAG(IS_COBALT)
+  CancelDirectTileCacheHoldoff(/*mark_tiles_dirty=*/false);
+#endif
 
   active_tree_->ReleaseTileResources();
   if (pending_tree_)
@@ -5336,6 +5565,9 @@ void LayerTreeHostImpl::UpdateAnimationState(bool start_ready_animations) {
       SetNeedsCommit();
   }
 #if BUILDFLAG(IS_COBALT)
+  if (has_active_animations) {
+    RefreshDirectTileCacheHoldoff(/*schedule_prepare_tiles=*/true);
+  }
   MaybeFlushCheckerImageInvalidationForDirectMode();
 #endif
 }
@@ -5344,6 +5576,9 @@ void LayerTreeHostImpl::ActivateAnimations() {
   const bool activated =
       mutator_host_->ActivateAnimations(mutator_events_.get());
   if (activated) {
+#if BUILDFLAG(IS_COBALT)
+    RefreshDirectTileCacheHoldoff(/*schedule_prepare_tiles=*/true);
+#endif
     // Activating an animation changes layer draw properties, such as
     // screen_space_transform_is_animating. So when we see a new animation get
     // activated, we need to update the draw properties on the active tree.

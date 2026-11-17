@@ -51,6 +51,7 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "cc/trees/layer_tree_host_impl.h"
 #include "cc/trees/mutator_host.h"
 #include "cc/trees/property_tree.h"
 #include "ui/gfx/geometry/outsets.h"
@@ -1327,8 +1328,9 @@ bool IsLayerImplAnimated(const LayerImpl* layer) {
   const PropertyTrees* property_trees =
       layer->layer_tree_impl()->property_trees();
   const TransformTree& transform_tree = property_trees->transform_tree();
+  const int transform_tree_size = static_cast<int>(transform_tree.size());
   for (int node_id = layer->transform_tree_index();
-       node_id > kRootPropertyNodeId;) {
+       node_id > kRootPropertyNodeId && node_id < transform_tree_size;) {
     const TransformNode* node = transform_tree.Node(node_id);
     if (!node) {
       break;
@@ -1344,8 +1346,9 @@ bool IsLayerImplAnimated(const LayerImpl* layer) {
   }
 
   const EffectTree& effect_tree = property_trees->effect_tree();
+  const int effect_tree_size = static_cast<int>(effect_tree.size());
   for (int node_id = layer->effect_tree_index();
-       node_id > kRootPropertyNodeId;) {
+       node_id > kRootPropertyNodeId && node_id < effect_tree_size;) {
     const EffectNode* node = effect_tree.Node(node_id);
     if (!node) {
       break;
@@ -1406,7 +1409,17 @@ bool PictureLayerImpl::ShouldCacheTileInTexture() const {
   if (!IsDirectPictureQuadModeEnabled() || is_backdrop_filter_mask_) {
     return true;
   }
-  return IsLayerImplAnimated(this);
+  if (!IsOnActiveOrPendingTree()) {
+    return false;
+  }
+  if (IsLayerImplAnimated(this)) {
+    return true;
+  }
+  if (!draws_content() || visible_layer_rect().IsEmpty()) {
+    return false;
+  }
+  return layer_tree_impl()->host_impl()->ShouldHoldDirectPictureTilesInTexture(
+      layer_tree_impl());
 }
 
 bool PictureLayerImpl::DidUpdateDirectPictureImages() {
@@ -1454,8 +1467,12 @@ gfx::Rect PictureLayerImpl::GetAnimatedTargetVisibleRectInLayerSpace() const {
     return gfx::Rect();
   }
   const TransformTree& transform_tree = GetTransformTree();
-  const TransformNode* leaf_node =
-      transform_tree.Node(transform_tree_index());
+  const int transform_index = transform_tree_index();
+  if (transform_index <= kInvalidPropertyNodeId ||
+      transform_index >= static_cast<int>(transform_tree.size())) {
+    return gfx::Rect();
+  }
+  const TransformNode* leaf_node = transform_tree.Node(transform_index);
   if (!leaf_node || !leaf_node->to_screen_is_potentially_animated) {
     return gfx::Rect();
   }

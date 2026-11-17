@@ -387,7 +387,10 @@ TileManager::TileManager(
           this,
           tile_manager_settings_.enable_checker_imaging,
           tile_manager_settings_.min_image_bytes_to_checker,
-          tile_manager_settings_.checker_images_without_async_hint),
+          tile_manager_settings_.checker_images_without_async_hint,
+          tile_manager_settings_.allow_parallel_image_worker_tasks
+              ? tile_manager_settings_.max_concurrent_image_decodes
+              : 1u),
 #else
       checker_image_tracker_(&image_controller_,
                              this,
@@ -413,7 +416,8 @@ TileManager::TileManager(
 #if BUILDFLAG(IS_COBALT)
   if (tile_manager_settings_.allow_parallel_image_worker_tasks) {
     image_controller_.set_max_concurrent_image_decodes(
-        CheckerImageTracker::kMaxConcurrentCobaltImageDecodes);
+        std::max<size_t>(1u,
+                         tile_manager_settings_.max_concurrent_image_decodes));
   }
 #endif
 }

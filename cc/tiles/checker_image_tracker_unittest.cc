@@ -107,12 +107,15 @@ class CheckerImageTrackerTest : public testing::Test,
   };
 
 #if BUILDFLAG(IS_COBALT)
-  void SetUpTracker(bool checker_images_enabled,
-                    bool checker_images_without_async_hint = false,
-                    size_t size_to_checker = 512 * 1024) {
+  void SetUpTracker(
+      bool checker_images_enabled,
+      bool checker_images_without_async_hint = false,
+      size_t size_to_checker = 512 * 1024,
+      size_t max_concurrent_decodes =
+          CheckerImageTracker::kMaxConcurrentCobaltImageDecodes) {
     checker_image_tracker_ = std::make_unique<CheckerImageTracker>(
         &image_controller_, this, checker_images_enabled, size_to_checker,
-        checker_images_without_async_hint);
+        checker_images_without_async_hint, max_concurrent_decodes);
     checker_image_tracker_->SetMaxDecodePriorityAllowed(
         CheckerImageTracker::DecodeType::kPreDecode);
   }
@@ -811,6 +814,75 @@ TEST_F(CheckerImageTrackerTest,
   PaintImageIdFlatSet settled =
       checker_image_tracker_->TakePendingInvalidationsForDirectPicture();
   EXPECT_EQ(settled.size(), 6u);
+  checker_image_tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
+}
+
+// Verifies the user experience on a 4-core TV device when navigating shelf rows
+// with a 128 kB checkering threshold and a 2-worker concurrent decode cap:
+// channel avatars up to 176x176 (121 kB RGBA) remain synchronous without
+// checkering, whereas 320x180 (225 kB) and 640x360 (900 kB) shelf video
+// thumbnails checker asynchronously with at most two background decodes active
+// at a time so main-thread input and GPU compositing retain CPU headroom.
+TEST_F(CheckerImageTrackerTest,
+       CapsConcurrentDecodesAndKeepsAvatarsSyncAt128KbThreshold) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/2);
+  EXPECT_EQ(checker_image_tracker_->max_concurrent_image_decodes_for_testing(),
+            2u);
+
+  auto make_sync_css_image = [&](int width, int height) {
+    auto generator = CreatePaintImageGenerator(gfx::Size(width, height));
+    const PaintImage::Id id = PaintImage::GetNextId();
+    checker_image_tracker_->UpdateImageDecodingHints(
+        {{id, PaintImage::DecodingMode::kSync}});
+    return DrawImage(
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(std::move(generator))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .set_decoding_mode(PaintImage::DecodingMode::kSync)
+            .TakePaintImage(),
+        false, SkIRect::MakeWH(width, height), PaintFlags::FilterQuality::kLow,
+        SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+  };
+
+  DrawImage small_avatar = make_sync_css_image(88, 88);
+  DrawImage large_avatar = make_sync_css_image(176, 176);
+  DrawImage compact_thumb = make_sync_css_image(320, 180);
+  DrawImage std_thumb_1 = make_sync_css_image(640, 360);
+  DrawImage std_thumb_2 = make_sync_css_image(640, 360);
+  DrawImage std_thumb_3 = make_sync_css_image(640, 360);
+
+  EXPECT_FALSE(ShouldCheckerImage(small_avatar, WhichTree::ACTIVE_TREE));
+  EXPECT_FALSE(ShouldCheckerImage(large_avatar, WhichTree::ACTIVE_TREE));
+  EXPECT_TRUE(ShouldCheckerImage(compact_thumb, WhichTree::ACTIVE_TREE));
+  EXPECT_TRUE(ShouldCheckerImage(std_thumb_1, WhichTree::ACTIVE_TREE));
+  EXPECT_TRUE(ShouldCheckerImage(std_thumb_2, WhichTree::ACTIVE_TREE));
+  EXPECT_TRUE(ShouldCheckerImage(std_thumb_3, WhichTree::ACTIVE_TREE));
+
+  CheckerImageTracker::ImageDecodeQueue queue = BuildImageDecodeQueue(
+      {compact_thumb, std_thumb_1, std_thumb_2, std_thumb_3},
+      WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(queue.size(), 4u);
+
+  checker_image_tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 2);
+  EXPECT_EQ(image_controller_.decodes_requested().size(), 2u);
+  EXPECT_TRUE(image_controller_.decodes_requested().contains(
+      compact_thumb.paint_image().stable_id()));
+  EXPECT_TRUE(image_controller_.decodes_requested().contains(
+      std_thumb_1.paint_image().stable_id()));
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(image_controller_.decodes_requested().size(), 4u);
+
+  PaintImageIdFlatSet settled =
+      checker_image_tracker_->TakePendingInvalidationsForDirectPicture();
+  EXPECT_EQ(settled.size(), 4u);
   checker_image_tracker_->ReleaseDirectPictureSettledDecodes(settled);
   EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
 }

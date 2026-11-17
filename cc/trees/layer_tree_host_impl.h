@@ -79,6 +79,12 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/cancelable_callback.h"
+#include "base/time/default_tick_clock.h"
+#include "base/time/tick_clock.h"
+#endif
+
 namespace gfx {
 class PointF;
 }
@@ -533,6 +539,12 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   void NotifyWhenWorkerRasterCommandsComplete(
       base::OnceClosure callback) override;
   void DidUpdateDirectPictureImages() override;
+  bool ShouldHoldDirectPictureTilesInTexture(const LayerTreeImpl* tree) const;
+  void SetDirectTileCacheHoldoffTickClockForTesting(
+      const base::TickClock* tick_clock) {
+    direct_tile_cache_holdoff_tick_clock_ =
+        tick_clock ? tick_clock : base::DefaultTickClock::GetInstance();
+  }
 #endif
 
   // ScrollbarAnimationControllerClient implementation.
@@ -1068,6 +1080,12 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   gfx::DisplayColorSpaces GetDisplayColorSpaces() const;
 
 #if BUILDFLAG(IS_COBALT)
+  bool HasActiveVisibleVideoLayer(const LayerTreeImpl* tree) const;
+  bool HasAnyActiveTreeAnimationForDirectMode(const LayerTreeImpl* tree) const;
+  void RefreshDirectTileCacheHoldoff(bool schedule_prepare_tiles);
+  void ScheduleDirectTileCacheHoldoffTimer(base::TimeDelta delay);
+  void CancelDirectTileCacheHoldoff(bool mark_tiles_dirty);
+  void OnDirectTileCacheHoldoffTimerFired();
   bool HasActiveAnimationForDirectCheckerInvalidation() const;
   bool AffectedActivePictureLayersUseDirectQuads() const;
   void MaybeFlushCheckerImageInvalidationForDirectMode();
@@ -1373,6 +1391,14 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   // if they cause no damage. This way their termination time can be properly
   // attributed to the end of frame production for the given VSync.
   const bool zero_scroll_metrics_update_enabled_;
+
+#if BUILDFLAG(IS_COBALT)
+  raw_ptr<const base::TickClock> direct_tile_cache_holdoff_tick_clock_ =
+      base::DefaultTickClock::GetInstance();
+  base::TimeTicks direct_tile_cache_holdoff_until_;
+  bool direct_tile_cache_holdoff_timer_armed_ = false;
+  base::CancelableOnceClosure direct_tile_cache_holdoff_closure_;
+#endif
 
   // Must be the last member to ensure this is destroyed first in the
   // destruction order and invalidates all weak pointers.

@@ -123,7 +123,9 @@ class CC_EXPORT LayerTreeSettings {
   bool single_tile_visible_only = false;
   bool checker_images_without_async_hint = false;
   bool allow_parallel_image_worker_tasks = false;
+  size_t max_concurrent_image_decodes = 4;
   bool use_direct_picture_quads_when_static = false;
+  base::TimeDelta direct_picture_quad_cache_holdoff;
 #endif
   int max_preraster_distance_in_screen_pixels = 1000;
   bool use_rgba_4444 = false;

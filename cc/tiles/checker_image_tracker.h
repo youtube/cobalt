@@ -63,11 +63,13 @@ class CC_EXPORT CheckerImageTracker {
 #if BUILDFLAG(IS_COBALT)
   static constexpr size_t kMaxConcurrentCobaltImageDecodes = 4;
 
-  CheckerImageTracker(ImageController* image_controller,
-                      CheckerImageTrackerClient* client,
-                      bool enable_checker_imaging,
-                      size_t min_image_bytes_to_checker,
-                      bool checker_images_without_async_hint = false);
+  CheckerImageTracker(
+      ImageController* image_controller,
+      CheckerImageTrackerClient* client,
+      bool enable_checker_imaging,
+      size_t min_image_bytes_to_checker,
+      bool checker_images_without_async_hint = false,
+      size_t max_concurrent_image_decodes = kMaxConcurrentCobaltImageDecodes);
 #else
   CheckerImageTracker(ImageController* image_controller,
                       CheckerImageTrackerClient* client,
@@ -117,6 +119,9 @@ class CC_EXPORT CheckerImageTracker {
   PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture();
   void ReleaseDirectPictureSettledDecodes(
       const PaintImageIdFlatSet& settled_images);
+  size_t max_concurrent_image_decodes_for_testing() const {
+    return max_concurrent_image_decodes_;
+  }
 #endif
 
   // Called to reset the tracker state on navigation. This will release all

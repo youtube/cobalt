@@ -130,15 +130,17 @@ CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
                                          CheckerImageTrackerClient* client,
                                          bool enable_checker_imaging,
                                          size_t min_image_bytes_to_checker,
-                                         bool checker_images_without_async_hint)
+                                         bool checker_images_without_async_hint,
+                                         size_t max_concurrent_image_decodes)
     : image_controller_(image_controller),
       client_(client),
       enable_checker_imaging_(enable_checker_imaging),
       min_image_bytes_to_checker_(min_image_bytes_to_checker),
       checker_images_without_async_hint_(checker_images_without_async_hint),
-      max_concurrent_image_decodes_(checker_images_without_async_hint
-                                        ? kMaxConcurrentCobaltImageDecodes
-                                        : 1u) {}
+      max_concurrent_image_decodes_(
+          checker_images_without_async_hint
+              ? std::max<size_t>(1u, max_concurrent_image_decodes)
+              : 1u) {}
 #else
 CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
                                          CheckerImageTrackerClient* client,

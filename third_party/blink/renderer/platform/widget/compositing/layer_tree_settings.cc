@@ -791,14 +791,19 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   }
 
   if (cobalt_direct_tiling_mode) {
-    // Checker images larger than 24 kB (such as >= 88x88 channel avatars and
-    // shelf video thumbnails, while keeping <= 72x72 UI icons synchronous)
-    // even when the web app omits decoding="async", so tile rasterization
-    // does not block waiting on cold or evicted image decodes.
-    settings.min_image_bytes_to_checker = 24 * 1024;
+    // Checker images >= 128 kB (such as >= 320x180 and 640x360 shelf video
+    // thumbnails, while keeping <= 176x176 channel avatars and UI icons
+    // synchronous) and cap concurrent image decode workers to half the CPU
+    // cores (clamped to [1, 4]). Hold visible layers in single-visible
+    // TileDrawQuad textures across active tree animations and 400 ms
+    // navigation bursts when no unoccluded video layer is visible.
+    settings.min_image_bytes_to_checker = 128 * 1024;
     settings.only_checker_images_with_gpu_raster = true;
     settings.checker_images_without_async_hint = true;
     settings.allow_parallel_image_worker_tasks = true;
+    settings.max_concurrent_image_decodes = static_cast<size_t>(
+        std::clamp(base::SysInfo::NumberOfProcessors() / 2, 1, 4));
+    settings.direct_picture_quad_cache_holdoff = base::Milliseconds(400);
     settings.single_tile_visible_interest_area = true;
     settings.single_tile_visible_only = true;
     settings.use_direct_picture_quads_when_static = true;

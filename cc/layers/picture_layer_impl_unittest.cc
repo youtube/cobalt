@@ -52,8 +52,12 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/test_mock_time_task_runner.h"
+#include "base/unguessable_token.h"
 #include "cc/animation/animation_id_provider.h"
 #include "cc/animation/animation_timeline.h"
+#include "cc/layers/solid_color_layer_impl.h"
+#include "cc/layers/surface_layer_impl.h"
 #include "cc/paint/image_transfer_cache_entry.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/paint/paint_op_writer.h"
@@ -62,6 +66,10 @@
 #include "cc/test/transfer_cache_test_helper.h"
 #include "cc/tiles/tiling_set_eviction_queue.h"
 #include "components/viz/common/quads/picture_draw_quad.h"
+#include "components/viz/common/surfaces/frame_sink_id.h"
+#include "components/viz/common/surfaces/local_surface_id.h"
+#include "components/viz/common/surfaces/surface_id.h"
+#include "components/viz/common/surfaces/surface_range.h"
 #include "components/viz/test/test_context_provider.h"
 #endif
 
@@ -8391,6 +8399,534 @@ TEST_F(CobaltSingleTileVisibleTest,
   if (PictureLayerTiling* far_tiling = far_offscreen_shelf->HighResTiling()) {
     EXPECT_TRUE(far_tiling->AllTilesForTesting().empty());
   }
+}
+
+class CobaltDirectPictureQuadHoldoffTest
+    : public CobaltDirectPictureQuadModeTest {
+ protected:
+  void TearDown() override {
+    ClearLayersAndHost();
+    holdoff_task_runner_provider_.reset();
+    holdoff_task_runner_.reset();
+    CobaltDirectPictureQuadModeTest::TearDown();
+  }
+
+  LayerTreeSettings CreateSettings() override {
+    LayerTreeSettings settings =
+        CobaltDirectPictureQuadModeTest::CreateSettings();
+    settings.use_occlusion_for_tile_prioritization = true;
+    settings.direct_picture_quad_cache_holdoff = base::Milliseconds(400);
+    return settings;
+  }
+
+  std::unique_ptr<FakeLayerTreeHostImpl> CreateHostImpl(
+      const LayerTreeSettings& settings,
+      TaskRunnerProvider* /*task_runner_provider*/,
+      TaskGraphRunner* task_graph_runner) override {
+    holdoff_task_runner_ = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+    holdoff_task_runner_provider_ =
+        std::make_unique<FakeImplTaskRunnerProvider>(holdoff_task_runner_);
+    auto host = std::make_unique<FakeLayerTreeHostImpl>(
+        settings, holdoff_task_runner_provider_.get(), task_graph_runner);
+    host->SetDirectTileCacheHoldoffTickClockForTesting(
+        holdoff_task_runner_->GetMockTickClock());
+    return host;
+  }
+
+  scoped_refptr<base::TestMockTimeTaskRunner> holdoff_task_runner_;
+  std::unique_ptr<FakeImplTaskRunnerProvider> holdoff_task_runner_provider_;
+};
+
+// Verifies the user experience during rapid horizontal tile-to-tile navigation
+// across a TV home screen when direct_picture_quad_cache_holdoff is 400 ms:
+// animating only the small focus ring caches visible sibling shelf layers in
+// TileDrawQuad textures (keeping offscreen shelves uncached at 0 B), retains
+// those textures across < 400 ms gaps between consecutive moves without
+// re-rasterizing, and automatically evicts all static TileDrawQuad textures
+// back to 0 B PictureDrawQuad via the impl-thread timer once 400 ms of idle
+// time elapses with no new BeginImplFrame.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       CachesVisibleSiblingShelvesAcrossInteractionBurstAndEvictsOnIdleTimer) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  FakePictureLayerImpl* pending_shelf = pending_layer();
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  pending_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+
+  FakePictureLayerImpl* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  FakePictureLayerImpl* pending_offscreen =
+      AddLayer<FakePictureLayerImpl>(pending_tree, shelf_raster);
+  pending_offscreen->SetBounds(kShelfSize);
+  pending_offscreen->SetDrawsContent(true);
+  pending_offscreen->set_gpu_raster_max_texture_size(kViewportSize);
+  const int offscreen_id = pending_offscreen->id();
+
+  CreateTransformNode(pending_shelf);
+  CreateEffectNode(pending_shelf);
+
+  CopyProperties(pending_shelf, pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  CopyProperties(pending_shelf, pending_offscreen);
+  TransformNode& offscreen_transform = CreateTransformNode(pending_offscreen);
+  offscreen_transform.local.Translate(0.f, 1400.f);
+  offscreen_transform.needs_local_transform_update = true;
+  CreateEffectNode(pending_offscreen);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  FakePictureLayerImpl* shelf_layer = active_layer();
+  auto* focus_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(focus_id));
+  auto* offscreen_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(offscreen_id));
+  shelf_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  offscreen_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(tree);
+
+  ManagedMemoryPolicy policy(64 * 1024 * 1024,
+                             gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING,
+                             64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // 1. Stationary home screen: zero texture memory across all layers.
+  host_impl()->PrepareTiles();
+  EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(focus_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(offscreen_layer->ShouldCacheTileInTexture());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 2. First TileToTile move: only focus_layer animates, yet visible
+  // shelf_layer also caches in a TileDrawQuad texture while offscreen_layer
+  // stays at 0 B.
+  TransformTree& transform_tree =
+      tree->property_trees()->transform_tree_mutable();
+  TransformNode* focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = true;
+  focus_transform->is_currently_animating = true;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+
+  EXPECT_TRUE(focus_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(offscreen_layer->ShouldCacheTileInTexture());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  const size_t burst_vram_bytes =
+      host_impl()->resource_pool()->memory_usage_bytes();
+  EXPECT_GT(burst_vram_bytes, 0u);
+
+  // 3. First TileToTile move finishes: during a 250 ms pause (< 400 ms
+  // holdoff), shelf_layer retains its TileDrawQuad texture without evicting.
+  focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = false;
+  focus_transform->is_currently_animating = false;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+  host_impl()->PrepareTiles();
+
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(250));
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_EQ(burst_vram_bytes,
+            host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 4. Second TileToTile move at t = 250 ms extends the 400 ms holdoff window.
+  focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = true;
+  focus_transform->is_currently_animating = true;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+  host_impl()->PrepareTiles();
+
+  focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = false;
+  focus_transform->is_currently_animating = false;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+  host_impl()->PrepareTiles();
+
+  // Advancing 250 ms after the second move (500 ms total since move 1 ended,
+  // 250 ms since move 2 ended) keeps the texture alive.
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(250));
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_EQ(burst_vram_bytes,
+            host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 5. Advancing the remaining 150 ms to 400 ms idle fires the impl-thread
+  // holdoff timer with no BeginImplFrame and evicts all static tile textures
+  // back to 0 B PictureDrawQuad.
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(150));
+  EXPECT_FALSE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(focus_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+}
+
+// Verifies the user experience when transitioning from Home Browse into Watch
+// video playback: an unoccluded video SurfaceLayerImpl immediately suppresses
+// the tree-wide TileDrawQuad holdoff so static UI layers stay at 0 B
+// PictureDrawQuad (even while a Watch buffering spinner animates), whereas a
+// singleton video layer occluded behind an opaque Browse background does not
+// disable Browse TileToTile caching.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       ActiveUnoccludedVideoLayerSuppressesHoldoffToMinimizeWatchPeakMemory) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kSpinnerSize(64, 64);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto spinner_raster = CreateNonSolidRasterSource(kSpinnerSize);
+
+  SetupPendingTree(nullptr);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  // Add a video SurfaceLayerImpl underneath an opaque Browse backdrop first.
+  SurfaceLayerImpl* pending_video = AddLayer<SurfaceLayerImpl>(pending_tree);
+  pending_video->SetBounds(kViewportSize);
+  pending_video->SetDrawsContent(true);
+  pending_video->SetMayContainVideo(true);
+  const viz::SurfaceId video_surface_id(
+      viz::FrameSinkId(1, 1),
+      viz::LocalSurfaceId(1, base::UnguessableToken::Create()));
+  pending_video->SetRange(viz::SurfaceRange(std::nullopt, video_surface_id),
+                          std::nullopt);
+  const int video_id = pending_video->id();
+
+  SolidColorLayerImpl* pending_backdrop =
+      AddLayer<SolidColorLayerImpl>(pending_tree);
+  pending_backdrop->SetBounds(kViewportSize);
+  pending_backdrop->SetDrawsContent(true);
+  pending_backdrop->SetContentsOpaque(true);
+  pending_backdrop->SetBackgroundColor(SkColors::kBlack);
+  const int backdrop_id = pending_backdrop->id();
+
+  // Move pending_shelf and pending_spinner above the opaque backdrop.
+  FakePictureLayerImpl* pending_shelf =
+      AddLayer<FakePictureLayerImpl>(pending_tree, shelf_raster);
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  pending_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+  const int shelf_id = pending_shelf->id();
+
+  FakePictureLayerImpl* pending_spinner =
+      AddLayer<FakePictureLayerImpl>(pending_tree, spinner_raster);
+  pending_spinner->SetBounds(kSpinnerSize);
+  pending_spinner->SetDrawsContent(true);
+  pending_spinner->set_gpu_raster_max_texture_size(kViewportSize);
+  const int spinner_id = pending_spinner->id();
+
+  pending_layer()->SetDrawsContent(false);
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+
+  CopyProperties(pending_layer(), pending_video);
+  CopyProperties(pending_layer(), pending_backdrop);
+  CopyProperties(pending_layer(), pending_shelf);
+  CopyProperties(pending_layer(), pending_spinner);
+  CreateTransformNode(pending_spinner);
+  CreateEffectNode(pending_spinner);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  auto* video_layer = static_cast<SurfaceLayerImpl*>(tree->LayerById(video_id));
+  auto* backdrop_layer =
+      static_cast<SolidColorLayerImpl*>(tree->LayerById(backdrop_id));
+  auto* shelf_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(shelf_id));
+  auto* spinner_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(spinner_id));
+  shelf_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  spinner_layer->set_gpu_raster_max_texture_size(kViewportSize);
+
+  ManagedMemoryPolicy policy(64 * 1024 * 1024,
+                             gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING,
+                             64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // 1. On Browse, video_layer is completely occluded behind opaque
+  // backdrop_layer, so animating spinner_layer caches shelf_layer in a texture.
+  TransformTree& transform_tree =
+      tree->property_trees()->transform_tree_mutable();
+  TransformNode* spinner_transform = GetTransformNode(spinner_layer);
+  spinner_transform->has_potential_animation = true;
+  spinner_transform->is_currently_animating = true;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+
+  ASSERT_NE(nullptr, video_layer);
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_TRUE(shelf_layer->HighResTiling()->is_caching_in_texture());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  EXPECT_GT(host_impl()->resource_pool()->memory_usage_bytes(), 0u);
+
+  // 2. Entering Watch hides the opaque Browse backdrop so video_layer becomes
+  // unoccluded: even while spinner_layer continues animating, static
+  // shelf_layer immediately drops out of texture caching to protect Watch peak
+  // memory.
+  backdrop_layer->SetDrawsContent(false);
+  backdrop_layer->SetContentsOpaque(false);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+  host_impl()->PrepareTiles();
+
+  EXPECT_FALSE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_TRUE(spinner_layer->ShouldCacheTileInTexture());
+}
+
+// Verifies the user experience when the TV web app tears down startup splash or
+// transient wrapper DOM nodes on a subsequent commit so TransformTree and
+// EffectTree shrink: activating the pending tree while direct_picture_quad
+// holdoff is enabled evaluates the consistent pending tree during
+// PushLayerProperties instead of crashing on sibling active layers that still
+// hold pre-push property tree indices past the shrunk tree size.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       ActivatingPendingTreeWithShrunkPropertyTreesDoesNotCrash) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  FakePictureLayerImpl* pending_shelf = pending_layer();
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  pending_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+
+  // Add a transient splash layer and a later focus sibling layer with higher
+  // TransformTree and EffectTree node indices than pending_shelf.
+  FakePictureLayerImpl* pending_splash =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_splash->SetBounds(kFocusSize);
+  pending_splash->SetDrawsContent(true);
+  pending_splash->set_gpu_raster_max_texture_size(kViewportSize);
+  const int splash_id = pending_splash->id();
+
+  FakePictureLayerImpl* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  CreateTransformNode(pending_shelf);
+  CreateEffectNode(pending_shelf);
+
+  CopyProperties(pending_shelf, pending_splash);
+  CreateTransformNode(pending_splash);
+  CreateEffectNode(pending_splash);
+
+  CopyProperties(pending_splash, pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* active = host_impl()->active_tree();
+  auto* active_focus =
+      static_cast<FakePictureLayerImpl*>(active->LayerById(focus_id));
+  ASSERT_NE(nullptr, active_focus);
+  const int old_focus_transform_index = active_focus->transform_tree_index();
+  const int old_focus_effect_index = active_focus->effect_tree_index();
+
+  // Commit 2 (all static): tear down the extra TransformTree and EffectTree
+  // nodes so pending_tree's property trees are strictly smaller than
+  // active_focus's stale pre-push indices during ActivateSyncTree().
+  SetupPendingTree(shelf_raster);
+  pending_tree = host_impl()->pending_tree();
+  pending_shelf = pending_layer();
+  pending_splash =
+      static_cast<FakePictureLayerImpl*>(pending_tree->LayerById(splash_id));
+  pending_focus =
+      static_cast<FakePictureLayerImpl*>(pending_tree->LayerById(focus_id));
+  ASSERT_NE(nullptr, pending_splash);
+  ASSERT_NE(nullptr, pending_focus);
+
+  pending_splash->SetDrawsContent(false);
+  CopyProperties(pending_shelf, pending_splash);
+  CopyProperties(pending_shelf, pending_focus);
+  pending_splash->SetNeedsPushProperties();
+  pending_focus->SetNeedsPushProperties();
+
+  pending_tree->property_trees()->transform_tree_mutable().RemoveNodes(3);
+  pending_tree->property_trees()->effect_tree_mutable().RemoveNodes(3);
+  ASSERT_LT(
+      static_cast<int>(pending_tree->property_trees()->transform_tree().size()),
+      old_focus_transform_index);
+  ASSERT_LT(
+      static_cast<int>(pending_tree->property_trees()->effect_tree().size()),
+      old_focus_effect_index);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  EXPECT_FALSE(active_layer()->ShouldCacheTileInTexture());
+
+  // Commit 3 (later sibling animating on shrunk property trees): give
+  // pending_focus two transform nodes, activate, then shrink one node while
+  // keeping pending_focus's remaining transform node animating so
+  // ActivateSyncTree() sees the incoming animation on pending_tree_.
+  SetupPendingTree(shelf_raster);
+  pending_tree = host_impl()->pending_tree();
+  pending_shelf = pending_layer();
+  pending_focus =
+      static_cast<FakePictureLayerImpl*>(pending_tree->LayerById(focus_id));
+  CreateTransformNode(pending_focus);
+  CreateTransformNode(pending_focus);
+  pending_focus->SetNeedsPushProperties();
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  active_focus = static_cast<FakePictureLayerImpl*>(
+      host_impl()->active_tree()->LayerById(focus_id));
+  const int pre_shrink_anim_index = active_focus->transform_tree_index();
+
+  SetupPendingTree(shelf_raster);
+  pending_tree = host_impl()->pending_tree();
+  pending_shelf = pending_layer();
+  pending_focus =
+      static_cast<FakePictureLayerImpl*>(pending_tree->LayerById(focus_id));
+  pending_tree->property_trees()->transform_tree_mutable().RemoveNodes(1);
+  const int shrunk_focus_index = pre_shrink_anim_index - 1;
+  ASSERT_LE(
+      static_cast<int>(pending_tree->property_trees()->transform_tree().size()),
+      pre_shrink_anim_index);
+  pending_focus->SetTransformTreeIndex(shrunk_focus_index);
+  TransformNode* anim_node =
+      pending_tree->property_trees()->transform_tree_mutable().Node(
+          shrunk_focus_index);
+  ASSERT_NE(nullptr, anim_node);
+  anim_node->has_potential_animation = true;
+  anim_node->is_currently_animating = true;
+  pending_tree->property_trees()->transform_tree_mutable().set_needs_update(
+      true);
+  pending_focus->SetNeedsPushProperties();
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  EXPECT_TRUE(active_layer()->ShouldCacheTileInTexture());
+  EXPECT_TRUE(active_layer()->HighResTiling()->is_caching_in_texture());
+}
+
+// Verifies the user experience on an idle TV home screen when an offscreen
+// below-the-fold spinner ticks a compositor animation: ticking MutatorHost
+// animations on a purely offscreen layer does not arm the tree-wide
+// TileDrawQuad holdoff or allocate tile VRAM for visible static shelves.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       OffscreenCompositorAnimationDoesNotArmHoldoffForVisibleShelves) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kSpinnerSize(64, 64);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto spinner_raster = CreateNonSolidRasterSource(kSpinnerSize);
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  FakePictureLayerImpl* pending_shelf = pending_layer();
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  pending_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+
+  FakePictureLayerImpl* pending_offscreen =
+      AddLayer<FakePictureLayerImpl>(pending_tree, spinner_raster);
+  pending_offscreen->SetBounds(kSpinnerSize);
+  pending_offscreen->SetDrawsContent(true);
+  pending_offscreen->set_gpu_raster_max_texture_size(kViewportSize);
+  const int offscreen_id = pending_offscreen->id();
+
+  CreateTransformNode(pending_shelf);
+  CreateEffectNode(pending_shelf);
+
+  CopyProperties(pending_shelf, pending_offscreen);
+  TransformNode& offscreen_transform = CreateTransformNode(pending_offscreen);
+  offscreen_transform.local.Translate(0.f, 1400.f);
+  offscreen_transform.needs_local_transform_update = true;
+  offscreen_transform.element_id = ElementId(9301);
+  CreateEffectNode(pending_offscreen);
+
+  scoped_refptr<AnimationTimeline> timeline =
+      AnimationTimeline::Create(AnimationIdProvider::NextTimelineId());
+  host_impl()->animation_host()->AddAnimationTimeline(timeline);
+  AddAnimatedTransformToElementWithAnimation(ElementId(9301), timeline, 1.0, 0,
+                                             100);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  FakePictureLayerImpl* shelf_layer = active_layer();
+  auto* offscreen_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(offscreen_id));
+  shelf_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  offscreen_layer->set_gpu_raster_max_texture_size(kViewportSize);
+
+  ManagedMemoryPolicy policy(64 * 1024 * 1024,
+                             gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING,
+                             64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  host_impl()->ActivateAnimations();
+  host_impl()->Animate();
+  host_impl()->UpdateAnimationState(/*start_ready_animations=*/true);
+  UpdateDrawProperties(tree);
+  host_impl()->PrepareTiles();
+
+  EXPECT_TRUE(host_impl()->mutator_host()->NeedsTickAnimations());
+  EXPECT_TRUE(offscreen_layer->visible_layer_rect().IsEmpty());
+  EXPECT_FALSE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
