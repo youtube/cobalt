@@ -24,6 +24,7 @@
 #include "starboard/extension/configuration.h"
 #include "starboard/gles.h"
 #include "starboard/system.h"
+#include "ui/gl/gl_surface_egl.h"
 #include "ui/ozone/common/egl_util.h"
 
 #if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
