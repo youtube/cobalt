@@ -1262,6 +1262,13 @@ gfx::Size Shell::GetShellDefaultSize() {
 }
 
 void Shell::Focus() {
+  if (splash_screen_web_contents_) {
+    // Keep focus on the splash screen while it overlays the main page so input
+    // does not reach the obscured main WebContents. SwitchToMainWebContents()
+    // transfers focus to web_contents_ once the splash screen dismisses.
+    splash_screen_web_contents_->Focus();
+    return;
+  }
   // Aura silently ignores focus requests for hidden windows. If the shell is
   // not yet visible (e.g. during a rapid Reveal -> Focus sequence), we defer
   // the focus until the WebContents signals it has become visible.
@@ -1394,12 +1401,12 @@ void Shell::SwitchToMainWebContents(
     if (web_contents_) {
       CHECK(GetPlatform());
       GetPlatform()->UpdateContents(this);
-      if (GetPlatform()->IsVisible() ||
-          HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
+      if (GetPlatform()->IsVisible()) {
         web_contents_->WasShown();
-      }
-      if (web_contents()->GetRenderWidgetHostView()) {
-        web_contents()->GetRenderWidgetHostView()->Focus();
+        if (!GetPlatform()->IsWaitingForRevealAck() &&
+            web_contents()->GetRenderWidgetHostView()) {
+          web_contents()->GetRenderWidgetHostView()->Focus();
+        }
       }
     }
     if (splash_screen_web_contents_) {
