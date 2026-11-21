@@ -238,6 +238,16 @@ inline constexpr ExperimentalFeatureKey<bool>
     kMediaIgnoreStaleRenderedFramesAfterSeek(
         "Media.IgnoreStaleRenderedFramesAfterSeek");
 
+// When enabled, MediaCodecVideoDecoder initializes `color_metadata_` from
+// `StreamConfig` before creating the initial codec in its constructor so
+// streams with non-identity color metadata (e.g., HDR or non-BT.709-limited
+// SDR) do not create a default SDR codec and immediately tear it down on the
+// first input buffer.
+// TODO: b/588129850 - Remove this flag once the experiment is complete.
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaInitializeVideoCodecWithColorMetadata(
+        "Media.InitializeVideoCodecWithColorMetadata");
+
 // Selects which NDK audio mode to use. The int value maps to `NdkAudioMode`.
 // TODO: b/565474970 - Remove this flag once the experiment is complete.
 inline constexpr ExperimentalFeatureKey<int> kMediaNdkAudioMode(

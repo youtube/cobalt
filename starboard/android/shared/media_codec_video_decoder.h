@@ -293,6 +293,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool skip_video_frames_over_60_fps_;
 
   const bool ignore_stale_rendered_frames_after_seek_;
+  const bool initialize_video_codec_with_color_metadata_;
   const bool start_preroll_deadline_at_codec_creation_;
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
@@ -336,7 +337,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   double playback_rate_ = 1.0;
 
-  // The last enqueued |SbMediaColorMetadata|.
+  // Non-identity color metadata for the active or pending codec, or
+  // std::nullopt for default/identity SDR.
   std::optional<SbMediaColorMetadata> color_metadata_;
 
   // media_codec_factory_ cannot be null.
