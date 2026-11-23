@@ -32,6 +32,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
+#include "build/build_config.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/browser/migrate_storage_record/storage.pb.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
@@ -684,6 +685,8 @@ TEST_F(MigrationManagerTest,
   }
 }
 
+#if !BUILDFLAG(IS_IOS)
+// SbStorageWriteRecord is stubbed on tvOS (starboard/shared/stub).
 TEST_F(MigrationManagerTest,
        OptimizationFlagsTruncatedHeaderAndMigratesDefaultFallbackRecord) {
   base::test::ScopedFeatureList feature_list;
@@ -753,6 +756,7 @@ TEST_F(MigrationManagerTest,
     EXPECT_TRUE(base::PathExists(user_data_sentinel));
   }
 }
+#endif  // !BUILDFLAG(IS_IOS)
 
 }  // namespace migrate_storage_record
 }  // namespace cobalt
