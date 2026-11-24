@@ -89,12 +89,8 @@ void AwFieldTrials::RegisterFeatureOverrides(base::FeatureList* feature_list) {
   aw_feature_overrides.DisableFeature(
       blink::features::kEnforceNoopenerOnBlobURLNavigation);
 
-<<<<<<< HEAD
   // DISABLED_TEMPORARY: https://crbug.com/40593023
-=======
-  // Disable the passthrough on WebView.
 #if BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   aw_feature_overrides.DisableFeature(
       ::features::kDefaultPassthroughCommandDecoder);
 #endif
