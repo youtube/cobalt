@@ -155,12 +155,11 @@ ParseResult BoxReader::StartTopLevelBox(base::span<const uint8_t> buf,
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
 // static
-ParseResult BoxReader::ReadTopLevelBoxHeader(const uint8_t* buf,
-                                             const size_t buf_size,
+ParseResult BoxReader::ReadTopLevelBoxHeader(base::span<const uint8_t> buf,
                                              MediaLog* media_log,
                                              FourCC* out_type,
                                              size_t* out_box_size) {
-  BufferReader reader(buf, buf_size);
+  BufferReader reader(buf);
   if (!reader.HasBytes(8)) {
     return ParseResult::kNeedMoreData;
   }
