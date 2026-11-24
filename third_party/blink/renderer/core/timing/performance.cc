@@ -581,18 +581,15 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
         entries = &long_animation_frame_buffer_;
       break;
 
-<<<<<<< HEAD
     // Conditional user timing entries are included in other relevant
     // Performance entries. They are not retrievable through Performance
     // interface.
     case PerformanceEntry::kMarkConditional:
       break;
-=======
 #if BUILDFLAG(IS_COBALT)
     case PerformanceEntry::kCobaltFrame:
       break;
 #endif
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
     case PerformanceEntry::kInvalid:
       break;
