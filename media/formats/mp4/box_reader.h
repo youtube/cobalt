@@ -132,11 +132,11 @@ class MEDIA_EXPORT BoxReader : public BufferReader {
   // Does NOT require the entire box payload to be present in |buf|.
   //
   // |buf| is not retained.
-  [[nodiscard]] static ParseResult ReadTopLevelBoxHeader(const uint8_t* buf,
-                                                         const size_t buf_size,
-                                                         MediaLog* media_log,
-                                                         FourCC* out_type,
-                                                         size_t* out_box_size);
+  [[nodiscard]] static ParseResult ReadTopLevelBoxHeader(
+      base::span<const uint8_t> buf,
+      MediaLog* media_log,
+      FourCC* out_type,
+      size_t* out_box_size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Create a BoxReader from a buffer. |buf| must be the complete buffer, as
