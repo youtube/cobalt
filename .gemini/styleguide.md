@@ -68,3 +68,13 @@ When reviewing pull requests that surgically remove, disable, or gate any web AP
 
 *   **Surgical Feature Gating**: For general gating of features, custom build flags, IWYU preprocessor rules, targets pruning, C++ integration gating, and exposed binders, follow the guidelines and check the PR audit checklist in **[Surgical Feature Gating Rules](/cobalt/tools/binary_size/surgical_feature_gating_rules.md)**.
 *   **Hybrid Feature Removal & Stubbing**: For Blink/Renderer-side component exclusions, Web IDL modularity (Partial IDL patterns), and centralized C++ & V8 stubbing, follow the guidelines and check the PR audit checklist in **[Hybrid Feature Removal Rules](/cobalt/tools/binary_size/hybrid_feature_removal_rules.md)**.
+
+# Web Test Expectations
+
+Cobalt-specific web test expectations belong in `third_party/blink/web_tests/CobaltTestExpectations`, not in the upstream `third_party/blink/web_tests/TestExpectations` file. `TestExpectations` changes on every Chromium roll, so Cobalt edits to it cause roll conflicts.
+
+When a pull request adds or modifies lines in `third_party/blink/web_tests/TestExpectations`:
+
+*   Flag the change and ask the author to move the entries to `CobaltTestExpectations`. This applies in particular to entries for Cobalt-specific tests (e.g. under `wpt_internal/cobalt/`) and entries that reference Cobalt bugs (`b/` bugs).
+*   If the author has a reason the entries cannot live in `CobaltTestExpectations`, ask for it to be stated in the pull request description.
+*   Do not flag the removal of Cobalt entries from `TestExpectations`, or changes in Chromium rolls and cherry-picks of upstream changes (see Review Scope Exclusion above).
