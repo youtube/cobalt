@@ -11,12 +11,9 @@
 #include <type_traits>
 #include <utility>  // for std::forward
 
-<<<<<<< HEAD
-#include "third_party/jni_zero/compiler_specific.h"
-=======
 #include "build/build_config.h"
 #include "build/buildflag.h"
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
+#include "third_party/jni_zero/compiler_specific.h"
 #include "third_party/jni_zero/default_conversions.h"
 #include "third_party/jni_zero/jni_export.h"
 #include "third_party/jni_zero/jni_zero.h"
