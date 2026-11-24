@@ -155,9 +155,6 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
     // tvOS supports multiple types of input events from the Remote, including
     // the clickpad (touch surface), the clickpad ring (directional control),
     // and various physical buttons.
-<<<<<<< HEAD
-    [self addSwipeAndPanGestureRecognizers];
-=======
 #if BUILDFLAG(IS_COBALT)
     _gameControllers = [[NSMutableSet alloc] init];
     NSNotificationCenter* notifications = [NSNotificationCenter defaultCenter];
@@ -177,7 +174,6 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
 #else
     [self addSwipeAndPanGestureRecognizers];
 #endif
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   }
   return self;
 }
@@ -269,8 +265,6 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
   }
 }
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
 - (void)removeSwipeAndPanGestureRecognizers {
   NSMutableArray<UIGestureRecognizer*>* toRemove = [NSMutableArray array];
@@ -285,8 +279,6 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
   }
 }
 #endif
-
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 // Helper method to add swipe gestures for `direction`.
 - (void)addSwipeGestureRecognizerWithDirection:
     (UISwipeGestureRecognizerDirection)direction {
