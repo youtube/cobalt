@@ -527,7 +527,8 @@ bool WebMClusterParser::OnBinary(int id,
   base::span<const uint8_t> contiguous_data =
       queue.PeekContiguousData(base::checked_cast<size_t>(offset));
   if (base::checked_cast<int>(contiguous_data.size()) >= size) {
-    return OnBinary(id, contiguous_data.data(), size);
+    return OnBinary(id,
+                    contiguous_data.first(base::checked_cast<size_t>(size)));
   }
 
   switch (id) {
