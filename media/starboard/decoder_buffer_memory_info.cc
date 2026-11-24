@@ -14,6 +14,7 @@
 
 #include "media/starboard/decoder_buffer_memory_info.h"
 
+#include "base/numerics/safe_conversions.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "media/base/video_codecs.h"
 #include "media/starboard/starboard_utils.h"
@@ -21,16 +22,18 @@
 
 namespace media {
 
-base::ByteCount GetAudioDecoderBufferLimitBytes() {
-  return base::ByteCount(GetSbMediaInterface()->GetAudioBufferBudget());
+base::ByteSize GetAudioDecoderBufferLimitBytes() {
+  return base::ByteSize(base::checked_cast<uint64_t>(
+      GetSbMediaInterface()->GetAudioBufferBudget()));
 }
 
-base::ByteCount GetVideoDecoderBufferLimitBytes(VideoCodec codec,
-                                                const gfx::Size& resolution,
-                                                int bits_per_pixel) {
-  return base::ByteCount(GetSbMediaInterface()->GetVideoBufferBudget(
-      MediaVideoCodecToSbMediaVideoCodec(codec), resolution.width(),
-      resolution.height(), bits_per_pixel));
+base::ByteSize GetVideoDecoderBufferLimitBytes(VideoCodec codec,
+                                               const gfx::Size& resolution,
+                                               int bits_per_pixel) {
+  return base::ByteSize(
+      base::checked_cast<uint64_t>(GetSbMediaInterface()->GetVideoBufferBudget(
+          MediaVideoCodecToSbMediaVideoCodec(codec), resolution.width(),
+          resolution.height(), bits_per_pixel)));
 }
 
 }  // namespace media
