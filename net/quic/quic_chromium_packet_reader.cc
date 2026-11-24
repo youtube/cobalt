@@ -61,26 +61,12 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
 
 QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
 
-<<<<<<< HEAD
-// Do not start a new read if the reader is already busy (either waiting
-// for a socket read to complete, or processing buffered packets from a
-// previous batch). During these states, `read_pending_` remains true to
-// protect `read_buffer_` from being overwritten and corrupting
-// unprocessed packets in `pending_datagrams_`.
-// We can safely return because when the pending read or processing
-// completes, the loop will automatically resume and call StartReading()
-// again.
-void QuicChromiumPacketReader::StartReading() {
-  if (read_pending_) {
-    return;
-  }
-=======
 #if BUILDFLAG(IS_COBALT)
 int QuicChromiumPacketReader::StartReadingMultiplePackets() {
   // Packets handled here reuse the time read for the yield check.
   quic::QuicChromiumClock::ScopedApproximateNow approximate_now_scope;
   for (;;) {
-if (read_pending_)
+    if (read_pending_)
       return OK;
 
     if (num_packets_read_ == 0)
@@ -186,6 +172,14 @@ void QuicChromiumPacketReader::OnReadMultiplePacketComplete(int result) {
 
 #endif
 
+// Do not start a new read if the reader is already busy (either waiting
+// for a socket read to complete, or processing buffered packets from a
+// previous batch). During these states, `read_pending_` remains true to
+// protect `read_buffer_` from being overwritten and corrupting
+// unprocessed packets in `pending_datagrams_`.
+// We can safely return because when the pending read or processing
+// completes, the loop will automatically resume and call StartReading()
+// again.
 void QuicChromiumPacketReader::StartReading() {
 #if BUILDFLAG(IS_COBALT)
   // Packets handled here reuse the time read for the yield check.
@@ -206,7 +200,9 @@ void QuicChromiumPacketReader::StartReading() {
     }
   }
 #endif
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
+  if (read_pending_) {
+    return;
+  }
 
   for (;;) {
 
