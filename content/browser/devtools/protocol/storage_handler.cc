@@ -424,18 +424,7 @@ void StorageHandler::SetRenderer(int process_host_id,
   RenderProcessHost* process = RenderProcessHost::FromID(process_host_id);
   StoragePartition* new_storage_partition =
       process ? process->GetStoragePartition() : nullptr;
-<<<<<<< HEAD
 
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  if (interest_group_tracking_enabled_) {
-    // Transfer observer registration from old frame's StoragePartition to new;
-    // SetInterestGroupTrackingInternal() will handle any nulls.
-    SetInterestGroupTrackingInternal(storage_partition_, false);
-    SetInterestGroupTrackingInternal(new_storage_partition, true);
-  }
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   storage_partition_ = new_storage_partition;
   frame_host_ = frame_host;
 }
@@ -444,14 +433,8 @@ Response StorageHandler::Disable() {
   cache_storage_observer_.reset();
   indexed_db_observer_.reset();
   quota_override_handle_.reset();
-<<<<<<< HEAD
 
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  SetInterestGroupTracking(false);
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   SetSharedStorageTracking(false);
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   quota_manager_observer_.reset();
   return Response::Success();
 }
@@ -913,32 +896,6 @@ StorageHandler::IndexedDBObserver* StorageHandler::GetIndexedDBObserver() {
   return indexed_db_observer_.get();
 }
 
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-SharedStorageRuntimeManager* StorageHandler::GetSharedStorageRuntimeManager() {
-  if (!storage_partition_) {
-    return nullptr;
-  }
-  return static_cast<StoragePartitionImpl*>(storage_partition_)
-      ->GetSharedStorageRuntimeManager();
-}
-
-std::variant<protocol::Response, storage::SharedStorageManager*>
-StorageHandler::GetSharedStorageManager() {
-  if (!storage_partition_) {
-    return Response::InternalError();
-  }
-
-  if (auto* manager = static_cast<StoragePartitionImpl*>(storage_partition_)
-                          ->GetSharedStorageManager()) {
-    return manager;
-  }
-  return Response::ServerError("Shared storage is disabled");
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 storage::QuotaManagerProxy* StorageHandler::GetQuotaManagerProxy() {
   DCHECK(storage_partition_);
 
@@ -1078,157 +1035,6 @@ void StorageHandler::ClearTrustTokens(
       base::BindOnce(&SendClearTrustTokensStatus, std::move(callback)));
 }
 
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-void StorageHandler::OnInterestGroupAccessed(
-    base::optional_ref<const std::string> auction_id,
-    base::Time access_time,
-    InterestGroupManagerImpl::InterestGroupObserver::AccessType type,
-    const url::Origin& owner_origin,
-    const std::string& name,
-    base::optional_ref<const url::Origin> component_seller_origin,
-    std::optional<double> bid,
-    base::optional_ref<const std::string> bid_currency) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  using AccessType =
-      InterestGroupManagerImpl::InterestGroupObserver::AccessType;
-  std::string type_enum;
-  switch (type) {
-    case AccessType::kJoin:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Join;
-      break;
-    case AccessType::kLeave:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Leave;
-      break;
-    case AccessType::kUpdate:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Update;
-      break;
-    case AccessType::kLoaded:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Loaded;
-      break;
-    case AccessType::kBid:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Bid;
-      break;
-    case AccessType::kAdditionalBid:
-      type_enum = Storage::InterestGroupAccessTypeEnum::AdditionalBid;
-      break;
-    case AccessType::kWin:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Win;
-      break;
-    case AccessType::kAdditionalBidWin:
-      type_enum = Storage::InterestGroupAccessTypeEnum::AdditionalBidWin;
-      break;
-    case AccessType::kClear:
-      type_enum = Storage::InterestGroupAccessTypeEnum::Clear;
-      break;
-    case AccessType::kTopLevelBid:
-      type_enum = Storage::InterestGroupAccessTypeEnum::TopLevelBid;
-      break;
-    case AccessType::kTopLevelAdditionalBid:
-      type_enum = Storage::InterestGroupAccessTypeEnum::TopLevelAdditionalBid;
-      break;
-  };
-  frontend_->InterestGroupAccessed(
-      access_time.InSecondsFSinceUnixEpoch(), type_enum,
-      owner_origin.Serialize(), name,
-      component_seller_origin.has_value()
-          ? std::optional<String>(component_seller_origin->Serialize())
-          : std::nullopt,
-      bid, bid_currency.CopyAsOptional(), auction_id.CopyAsOptional());
-}
-
-void StorageHandler::GetInterestGroupDetails(
-    const std::string& owner_origin_string,
-    const std::string& name,
-    std::unique_ptr<GetInterestGroupDetailsCallback> callback) {
-  // TODO(crbug.com/496189510): Remove this completely once the DevTools
-  // frontend usage is gone.
-  callback->sendSuccess(std::make_unique<base::DictValue>());
-}
-#else
-void StorageHandler::GetInterestGroupDetails(
-    const std::string& owner_origin_string,
-    const std::string& name,
-    std::unique_ptr<GetInterestGroupDetailsCallback> callback) {
-  callback->sendFailure(
-      Response::ServerError("Interest group storage is disabled."));
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
-Response StorageHandler::SetInterestGroupTracking(bool enable) {
-  // TODO(crbug.com/496189510): Remove this completely once the DevTools
-  // frontend usage is gone.
-  return Response::Success();
-}
-
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-Response StorageHandler::SetInterestGroupTrackingInternal(
-    StoragePartition* storage_partition,
-    bool enable) {
-  // TODO(crbug.com/496189510): Remove this completely once the DevTools
-  // frontend usage is gone.
-  return Response::Success();
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
-Response StorageHandler::SetInterestGroupAuctionTracking(bool enable) {
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  interest_group_auction_tracking_enabled_ = enable;
-  return Response::Success();
-#else
-  return Response::ServerError("Interest group storage is disabled.");
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-}
-
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-namespace {
-
-void SendSharedStorageMetadata(
-    std::unique_ptr<StorageHandler::GetSharedStorageMetadataCallback> callback,
-    storage::SharedStorageManager::MetadataResult metadata) {
-  if (metadata.time_result ==
-      storage::SharedStorageManager::OperationResult::kNotFound) {
-    callback->sendFailure(Response::ServerError("Origin not found."));
-    return;
-  }
-
-  std::string error_message;
-
-  if (metadata.length == -1) {
-    error_message += "Unable to retrieve `length`. ";
-  }
-
-  if (metadata.time_result !=
-      storage::SharedStorageManager::OperationResult::kSuccess) {
-    error_message += "Unable to retrieve `creationTime`. ";
-  }
-
-  if (metadata.budget_result !=
-      storage::SharedStorageManager::OperationResult::kSuccess) {
-    error_message += "Unable to retrieve `remainingBudget`. ";
-  }
-
-  if (metadata.bytes_used == -1) {
-    error_message += "Unable to retrieve `bytes_used`. ";
-  }
-
-  if (!error_message.empty()) {
-    callback->sendFailure(Response::ServerError(error_message));
-    return;
-  }
-
-  auto protocol_metadata =
-      protocol::Storage::SharedStorageMetadata::Create()
-          .SetLength(metadata.length)
-          .SetCreationTime(metadata.creation_time.InSecondsFSinceUnixEpoch())
-          .SetRemainingBudget(metadata.remaining_budget)
-          .SetBytesUsed(metadata.bytes_used)
-          .Build();
-
-  callback->sendSuccess(std::move(protocol_metadata));
-}
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 
 void StorageHandler::GetSharedStorageMetadata(
@@ -1242,39 +1048,7 @@ void StorageHandler::GetSharedStorageEntries(
     std::unique_ptr<GetSharedStorageEntriesCallback> callback) {
   callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-#else
-void StorageHandler::GetSharedStorageMetadata(
-    const std::string& owner_origin_string,
-    std::unique_ptr<GetSharedStorageMetadataCallback> callback) {
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-}
-void StorageHandler::GetSharedStorageEntries(
-    const std::string& owner_origin_string,
-    std::unique_ptr<GetSharedStorageEntriesCallback> callback) {
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-namespace {
-
-void DispatchSharedStorageSetCallback(
-    std::unique_ptr<Storage::Backend::SetSharedStorageEntryCallback> callback,
-    storage::SharedStorageManager::OperationResult result) {
-  if (result != storage::SharedStorageManager::OperationResult::kSet &&
-      result != storage::SharedStorageManager::OperationResult::kIgnored) {
-    callback->sendFailure(Response::ServerError("Database error"));
-    return;
-  }
-
-  callback->sendSuccess();
-}
-
-}  // namespace
-
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void StorageHandler::SetSharedStorageEntry(
     const std::string& owner_origin_string,
     const std::string& key,
@@ -1290,318 +1064,24 @@ void StorageHandler::DeleteSharedStorageEntry(
     std::unique_ptr<DeleteSharedStorageEntryCallback> callback) {
   callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-#else
-void StorageHandler::SetSharedStorageEntry(
-    const std::string& owner_origin_string,
-    const std::string& key,
-    const std::string& value,
-    std::optional<bool> ignore_if_present,
-    std::unique_ptr<SetSharedStorageEntryCallback> callback) {
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-}
-void StorageHandler::DeleteSharedStorageEntry(
-    const std::string& owner_origin_string,
-    const std::string& key,
-    std::unique_ptr<DeleteSharedStorageEntryCallback> callback) {
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::ClearSharedStorageEntries(
     const std::string& owner_origin_string,
     std::unique_ptr<ClearSharedStorageEntriesCallback> callback) {
   callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-#else
-void StorageHandler::ClearSharedStorageEntries(
-    const std::string& owner_origin_string,
-    std::unique_ptr<ClearSharedStorageEntriesCallback> callback) {
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
 Response StorageHandler::SetSharedStorageTracking(bool enable) {
-<<<<<<< HEAD
   return Response::ServerError("Shared storage is disabled.");
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  // FIXME: this should remember the state and restore it
-  // once the StorageRunTimeManager or the storage partition is available.
-  if (enable) {
-    auto* manager = GetSharedStorageRuntimeManager();
-    if (!manager) {
-      return Response::ServerError("Shared storage is disabled.");
-    }
-    // Only enable tracking if this handler is associated with a main render
-    // frame host, and if tracking isn't already enabled.
-    if (frame_host_ && frame_host_->IsOutermostMainFrame() &&
-        !shared_storage_observation_.IsObserving()) {
-      shared_storage_observation_.Observe(manager);
-    }
-  } else {
-    shared_storage_observation_.Reset();
-  }
-  return Response::Success();
-#else
-  return Response::ServerError("Shared storage is disabled.");
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-void StorageHandler::ResetSharedStorageBudget(
-    const std::string& owner_origin_string,
-    std::unique_ptr<ResetSharedStorageBudgetCallback> callback) {
-<<<<<<< HEAD
-  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
-=======
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  manager->ResetBudgetForDevTools(
-      owner_origin,
-      base::BindOnce(
-          &DispatchSharedStorageCallback<ResetSharedStorageBudgetCallback>,
-          std::move(callback)));
-}
-#else
 void StorageHandler::ResetSharedStorageBudget(
     const std::string& owner_origin_string,
     std::unique_ptr<ResetSharedStorageBudgetCallback> callback) {
   callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-GlobalRenderFrameHostId StorageHandler::AssociatedFrameHostId() const {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  return frame_host_ ? frame_host_->GetGlobalId() : GlobalRenderFrameHostId();
-}
-
-bool StorageHandler::ShouldReceiveAllSharedStorageReports() const {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  return false;
-}
-
-namespace {
-
-std::string GetFrameTokenFromGlobalRenderFrameHostId(
-    GlobalRenderFrameHostId frame_id) {
-  auto* rfh = frame_id ? RenderFrameHostImpl::FromID(frame_id) : nullptr;
-  return rfh ? rfh->devtools_frame_token().ToString() : std::string();
-}
-
-const char* GetSharedStorageAccessMethodEnum(
-    SharedStorageRuntimeManager::SharedStorageObserverInterface::AccessMethod
-        method) {
-  using AccessMethod =
-      SharedStorageRuntimeManager::SharedStorageObserverInterface::AccessMethod;
-  switch (method) {
-    case AccessMethod::kAddModule:
-      return Storage::SharedStorageAccessMethodEnum::AddModule;
-    case AccessMethod::kCreateWorklet:
-      return Storage::SharedStorageAccessMethodEnum::CreateWorklet;
-    case AccessMethod::kSelectURL:
-      return Storage::SharedStorageAccessMethodEnum::SelectURL;
-    case AccessMethod::kRun:
-      return Storage::SharedStorageAccessMethodEnum::Run;
-    case AccessMethod::kBatchUpdate:
-      return Storage::SharedStorageAccessMethodEnum::BatchUpdate;
-    case AccessMethod::kSet:
-      return Storage::SharedStorageAccessMethodEnum::Set;
-    case AccessMethod::kAppend:
-      return Storage::SharedStorageAccessMethodEnum::Append;
-    case AccessMethod::kDelete:
-      return Storage::SharedStorageAccessMethodEnum::Delete;
-    case AccessMethod::kClear:
-      return Storage::SharedStorageAccessMethodEnum::Clear;
-    case AccessMethod::kGet:
-      return Storage::SharedStorageAccessMethodEnum::Get;
-    case AccessMethod::kKeys:
-      return Storage::SharedStorageAccessMethodEnum::Keys;
-    case AccessMethod::kValues:
-      return Storage::SharedStorageAccessMethodEnum::Values;
-    case AccessMethod::kEntries:
-      return Storage::SharedStorageAccessMethodEnum::Entries;
-    case AccessMethod::kLength:
-      return Storage::SharedStorageAccessMethodEnum::Length;
-    case AccessMethod::kRemainingBudget:
-      return Storage::SharedStorageAccessMethodEnum::RemainingBudget;
-  };
-  NOTREACHED();
-}
-
-}  // namespace
-
-void StorageHandler::OnSharedStorageAccessed(
-    base::Time access_time,
-    blink::SharedStorageAccessScope scope,
-    SharedStorageRuntimeManager::SharedStorageObserverInterface::AccessMethod
-        method,
-    GlobalRenderFrameHostId main_frame_id,
-    const std::string& owner_origin,
-    const SharedStorageEventParams& params) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-
-  using AccessScope = blink::SharedStorageAccessScope;
-
-  std::string scope_enum;
-  switch (scope) {
-    case AccessScope::kWindow:
-      scope_enum = Storage::SharedStorageAccessScopeEnum::Window;
-      break;
-    case AccessScope::kSharedStorageWorklet:
-      scope_enum = Storage::SharedStorageAccessScopeEnum::SharedStorageWorklet;
-      break;
-    case AccessScope::kProtectedAudienceWorklet:
-      scope_enum =
-          Storage::SharedStorageAccessScopeEnum::ProtectedAudienceWorklet;
-      break;
-    case AccessScope::kHeader:
-      scope_enum = Storage::SharedStorageAccessScopeEnum::Header;
-      break;
-  };
-
-  auto protocol_params =
-      protocol::Storage::SharedStorageAccessParams::Create().Build();
-
-  if (params.script_source_url) {
-    protocol_params->SetScriptSourceUrl(*params.script_source_url);
-  }
-  if (params.data_origin) {
-    protocol_params->SetDataOrigin(*params.data_origin);
-  }
-  if (params.operation_name) {
-    protocol_params->SetOperationName(*params.operation_name);
-  }
-  if (params.operation_id) {
-    protocol_params->SetOperationId(base::NumberToString(*params.operation_id));
-  }
-  if (params.keep_alive) {
-    protocol_params->SetKeepAlive(*params.keep_alive);
-  }
-  if (params.serialized_data) {
-    protocol_params->SetSerializedData(*params.serialized_data);
-  }
-  if (params.urn_uuid) {
-    protocol_params->SetUrnUuid(*params.urn_uuid);
-  }
-  if (params.key) {
-    protocol_params->SetKey(*params.key);
-  }
-  if (params.value) {
-    protocol_params->SetValue(*params.value);
-  }
-  if (params.ignore_if_present) {
-    protocol_params->SetIgnoreIfPresent(*params.ignore_if_present);
-  }
-  if (params.worklet_ordinal) {
-    protocol_params->SetWorkletOrdinal(*params.worklet_ordinal);
-  }
-  if (!params.worklet_devtools_token.is_empty()) {
-    protocol_params->SetWorkletTargetId(
-        params.worklet_devtools_token.ToString());
-  }
-  if (params.with_lock) {
-    protocol_params->SetWithLock(*params.with_lock);
-  }
-  if (params.batch_update_id) {
-    protocol_params->SetBatchUpdateId(
-        base::NumberToString(*params.batch_update_id));
-  }
-  if (params.batch_size) {
-    protocol_params->SetBatchSize(*params.batch_size);
-  }
-
-  if (params.private_aggregation_config) {
-    auto protocol_private_aggregation_config =
-        protocol::Storage::SharedStoragePrivateAggregationConfig::Create()
-            .SetFilteringIdMaxBytes(params.private_aggregation_config->config
-                                        ->filtering_id_max_bytes)
-            .Build();
-    if (params.private_aggregation_config->config
-            ->aggregation_coordinator_origin) {
-      protocol_private_aggregation_config->SetAggregationCoordinatorOrigin(
-          params.private_aggregation_config->config
-              ->aggregation_coordinator_origin->Serialize());
-    }
-    if (params.private_aggregation_config->config->context_id) {
-      protocol_private_aggregation_config->SetContextId(
-          params.private_aggregation_config->config->context_id.value());
-    }
-    if (params.private_aggregation_config->config->max_contributions) {
-      protocol_private_aggregation_config->SetMaxContributions(
-          params.private_aggregation_config->config->max_contributions.value());
-    }
-
-    protocol_params->SetPrivateAggregationConfig(
-        std::move(protocol_private_aggregation_config));
-  }
-
-  if (params.urls_with_metadata) {
-    auto protocol_urls = std::make_unique<
-        protocol::Array<protocol::Storage::SharedStorageUrlWithMetadata>>();
-
-    for (const auto& url_with_metadata : *params.urls_with_metadata) {
-      auto reporting_metadata = std::make_unique<
-          protocol::Array<protocol::Storage::SharedStorageReportingMetadata>>();
-
-      for (const auto& metadata_pair : url_with_metadata.reporting_metadata) {
-        auto reporting_pair =
-            protocol::Storage::SharedStorageReportingMetadata::Create()
-                .SetEventType(metadata_pair.first)
-                .SetReportingUrl(metadata_pair.second)
-                .Build();
-        reporting_metadata->push_back(std::move(reporting_pair));
-      }
-
-      auto protocol_url =
-          protocol::Storage::SharedStorageUrlWithMetadata::Create()
-              .SetUrl(url_with_metadata.url)
-              .SetReportingMetadata(std::move(reporting_metadata))
-              .Build();
-      protocol_urls->push_back(std::move(protocol_url));
-    }
-
-    protocol_params->SetUrlsWithMetadata(std::move(protocol_urls));
-  }
-
-  frontend_->SharedStorageAccessed(
-      access_time.InSecondsFSinceUnixEpoch(), scope_enum,
-      GetSharedStorageAccessMethodEnum(method),
-      GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin,
-      net::SchemefulSite(GURL(owner_origin)).Serialize(),
-      std::move(protocol_params));
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
-}
 
 
-<<<<<<< HEAD
-=======
-  frontend_->SharedStorageWorkletOperationExecutionFinished(
-      finished_time.InSecondsFSinceUnixEpoch(), execution_time.InMicroseconds(),
-      GetSharedStorageAccessMethodEnum(method),
-      base::NumberToString(operation_id), worklet_devtools_token.ToString(),
-      GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin);
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 DispatchResponse StorageHandler::SetStorageBucketTracking(
     const std::string& serialized_storage_key,
@@ -1660,101 +1140,7 @@ void StorageHandler::NotifyDeleteBucket(
       base::NumberToString(bucket_locator.id.value()));
 }
 
-<<<<<<< HEAD
 
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-void StorageHandler::NotifyInterestGroupAuctionEventOccurred(
-    base::Time event_time,
-    content::InterestGroupAuctionEventType type,
-    const std::string& unique_auction_id,
-    base::optional_ref<const std::string> parent_auction_id,
-    const base::DictValue& auction_config) {
-  if (!interest_group_auction_tracking_enabled_) {
-    return;
-  }
-  std::string type_enum;
-  switch (type) {
-    case content::InterestGroupAuctionEventType::kStarted:
-      type_enum = Storage::InterestGroupAuctionEventTypeEnum::Started;
-      break;
-    case content::InterestGroupAuctionEventType::kConfigResolved:
-      type_enum = Storage::InterestGroupAuctionEventTypeEnum::ConfigResolved;
-      break;
-  };
-  frontend_->InterestGroupAuctionEventOccurred(
-      event_time.InSecondsFSinceUnixEpoch(), type_enum, unique_auction_id,
-      parent_auction_id.CopyAsOptional(),
-      std::make_unique<base::DictValue>(auction_config.Clone()));
-}
-
-void StorageHandler::NotifyInterestGroupAuctionNetworkRequestCreated(
-    content::InterestGroupAuctionFetchType type,
-    const std::string& request_id,
-    const std::vector<std::string>& devtools_auction_ids) {
-  if (!interest_group_auction_tracking_enabled_) {
-    return;
-  }
-  std::string type_enum;
-  switch (type) {
-    case content::InterestGroupAuctionFetchType::kBidderJs:
-      type_enum = Storage::InterestGroupAuctionFetchTypeEnum::BidderJs;
-      break;
-    case content::InterestGroupAuctionFetchType::kBidderWasm:
-      type_enum = Storage::InterestGroupAuctionFetchTypeEnum::BidderWasm;
-      break;
-    case content::InterestGroupAuctionFetchType::kSellerJs:
-      type_enum = Storage::InterestGroupAuctionFetchTypeEnum::SellerJs;
-      break;
-    case content::InterestGroupAuctionFetchType::kBidderTrustedSignals:
-      type_enum =
-          Storage::InterestGroupAuctionFetchTypeEnum::BidderTrustedSignals;
-      break;
-    case content::InterestGroupAuctionFetchType::kSellerTrustedSignals:
-      type_enum =
-          Storage::InterestGroupAuctionFetchTypeEnum::SellerTrustedSignals;
-      break;
-  };
-  frontend_->InterestGroupAuctionNetworkRequestCreated(
-      type_enum, request_id,
-      std::make_unique<std::vector<std::string>>(devtools_auction_ids));
-}
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
-Response StorageHandler::SetProtectedAudienceKAnonymity(
-    const std::string& in_owner_origin,
-    const std::string& in_group_name,
-    std::unique_ptr<std::vector<Binary>> in_hashes) {
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  url::Origin owner_origin = url::Origin::Create(GURL(in_owner_origin));
-
-  // Ensure we are in "test" mode.
-  // For now we just make sure the interest group owner is a .test domain.
-  if (!base::EndsWith(owner_origin.host(), ".test")) {
-    return Response::ServerError("owner origin must be on a .test domain");
-  }
-
-  std::vector<std::string> hashes;
-  for (const auto& in_hash : *in_hashes) {
-    hashes.emplace_back(base::as_string_view(in_hash));
-  }
-
-  InterestGroupManagerImpl* manager = static_cast<InterestGroupManagerImpl*>(
-      storage_partition_->GetInterestGroupManager());
-  if (!manager) {
-    return Response::ServerError("Protected Audience not enabled");
-  }
-  manager->UpdateKAnonymity(
-      blink::InterestGroupKey(std::move(owner_origin), in_group_name),
-      /*positive_hashed_keys=*/std::move(hashes),
-      /*update_time=*/base::Time::Now(),
-      /*replace_existing_values=*/true);
-  return Response::Success();
-#else
-  return Response::ServerError("Protected Audience not enabled");
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-}
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 }  // namespace protocol
 }  // namespace content
