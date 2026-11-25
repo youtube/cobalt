@@ -3367,7 +3367,6 @@ test("content_unittests") {
       "../browser/devtools/protocol/tracing_handler_unittest.cc",
       "../browser/devtools/protocol_unittest.cc",
       "../browser/devtools/request_body_collector_unittest.cc",
-      "../browser/devtools/shared_storage_worklet_devtools_agent_host_unittest.cc",
     ]
   }
 

@@ -62,8 +62,6 @@ static_library("cobalt_browsertests_test_runner") {
   }
 
   sources = [
-    "//content/browser/browsing_data/shared_storage_clear_site_data_tester.cc",
-    "//content/browser/browsing_data/shared_storage_clear_site_data_tester.h",
     "//content/browser/browsing_data/storage_bucket_clear_site_data_tester.cc",
     "//content/browser/browsing_data/storage_bucket_clear_site_data_tester.h",
     "browsing_data_browsertest_utils.cc",

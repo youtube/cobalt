@@ -30,14 +30,6 @@ void CreateReportingServiceProxyForSharedWorker(
 void CreateReportingServiceProxyForDedicatedWorker(
     DedicatedWorkerHost* dedicated_worker_host,
     mojo::PendingReceiver<blink::mojom::ReportingServiceProxy> receiver);
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-void CreateReportingServiceProxyForSharedStorageWorklet(
-    SharedStorageWorkletHost* shared_storage_worklet_host,
-    mojo::PendingReceiver<blink::mojom::ReportingServiceProxy> receiver);
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 }  // namespace content
 
