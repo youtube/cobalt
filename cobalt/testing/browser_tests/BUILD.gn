@@ -318,7 +318,6 @@ test("cobalt_browsertests") {
     "//cobalt/common/features",
     "//cobalt/shell:cobalt_shell_lib",
     "//cobalt/shell:pak",
-    "//components/attribution_reporting:mojom",
     "//components/discardable_memory/client",
     "//components/discardable_memory/common",
     "//components/discardable_memory/service",
