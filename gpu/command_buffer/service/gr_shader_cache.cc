@@ -99,8 +99,7 @@ sk_sp<SkData> GrShaderCache::load(const SkData& key) {
     // Refresh the disk-cache timestamp the first time a preloaded shader is
     // used, so the bounded cold-start preload keeps it. Android batches this
     // into FlushPendingDiskWrites() instead.
-    if (base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache) &&
-        !base::CommandLine::ForCurrentProcess()->HasSwitch("incognito")) {
+    if (base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache)) {
       client_->TouchShaderOnDisk(
           base::Base64Encode(MakeString(it->first.data.get())));
     }

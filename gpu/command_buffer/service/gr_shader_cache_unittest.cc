@@ -284,7 +284,6 @@ TEST_F(GrShaderCacheTest, MultipleThreadsUsingSameCache) {
 TEST_F(GrShaderCacheTest, CobaltTouchesUsedPreloadedEntriesWhenEnabled) {
   int32_t regular_client_id = 3;
   auto key_disabled = SkData::MakeWithCString("key_disabled");
-  auto key_incognito = SkData::MakeWithCString("key_incognito");
   auto key_unused = SkData::MakeWithCString("key_unused");
   auto key_used = SkData::MakeWithCString("key_used");
   auto key_new = SkData::MakeWithCString("key_new");
@@ -293,7 +292,7 @@ TEST_F(GrShaderCacheTest, CobaltTouchesUsedPreloadedEntriesWhenEnabled) {
     return base::Base64Encode(
         std::string(static_cast<const char*>(data.data()), data.size()));
   };
-  for (const auto& key : {key_disabled, key_incognito, key_unused, key_used}) {
+  for (const auto& key : {key_disabled, key_unused, key_used}) {
     cache_.PopulateCache(encode(*key), kShader);
   }
 
@@ -306,15 +305,6 @@ TEST_F(GrShaderCacheTest, CobaltTouchesUsedPreloadedEntriesWhenEnabled) {
 
   base::test::ScopedFeatureList feature_list(
       ::features::kCobaltGpuShaderDiskCache);
-  // Neither does incognito.
-  base::CommandLine::ForCurrentProcess()->AppendSwitch("incognito");
-  {
-    GrShaderCache::ScopedCacheUse cache_use(&cache_, regular_client_id);
-    EXPECT_NE(cache_.load(*key_incognito), nullptr);
-  }
-  base::CommandLine::ForCurrentProcess()->RemoveSwitch("incognito");
-  EXPECT_TRUE(cache_hits_.empty());
-
   // Only the first load() of a used preloaded entry is touched; unused and
   // newly stored entries aren't.
   {

@@ -121,14 +121,9 @@ BASE_FEATURE_PARAM(int,
                    "CobaltGpuShaderDiskCache_size_kb",
                    2048);
 
-// Maximum number of cached shader entries to preload from disk during
-// GpuDiskCacheReadHelper::LoadCache(). The preload iterates via
-// Backend::CreateMostRecentIterator(), which SimpleCache serves in
-// Most-Recently-Used order without changing CreateIterator() order, so
-// bounding the preload count caps cold-start eMMC reads and browser-to-GPU
-// Mojo IPCs while fetching active startup shaders first and keeping the full
-// 2 MB in-memory/on-disk cache for the session. Non-positive values disable
-// the count cap.
+// Maximum number of shader entries that GpuDiskCacheReadHelper::LoadCache()
+// preloads at startup, most recently used first. Non-positive values disable
+// the cap.
 BASE_FEATURE_PARAM(int,
                    kCobaltGpuShaderDiskCacheMaxPreloadEntries,
                    &kCobaltGpuShaderDiskCache,

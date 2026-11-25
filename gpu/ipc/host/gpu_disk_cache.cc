@@ -18,8 +18,6 @@
 #include "net/base/net_errors.h"
 
 #if BUILDFLAG(IS_COBALT)
-#include <limits>
-
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
@@ -317,7 +315,6 @@ void GpuDiskCacheReadHelper::LoadCache() {
   load_start_time_ = base::TimeTicks::Now();
   loaded_entries_count_ = 0;
   loaded_bytes_ = 0;
-  min_preload_last_used_time_ = base::Time();
   if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
     max_preload_entries_ =
         ::features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get();
@@ -326,8 +323,6 @@ void GpuDiskCacheReadHelper::LoadCache() {
     if (max_age.is_positive()) {
       min_preload_last_used_time_ = base::Time::Now() - max_age;
     }
-  } else {
-    max_preload_entries_ = 0;
   }
 #endif  // BUILDFLAG(IS_COBALT)
   OnOpComplete(net::OK);
@@ -380,9 +375,6 @@ int GpuDiskCacheReadHelper::OpenNextEntry() {
       iter_ = cache_->backend()->CreateMostRecentIterator(
           static_cast<size_t>(max_preload_entries_),
           min_preload_last_used_time_);
-    } else if (!min_preload_last_used_time_.is_null()) {
-      iter_ = cache_->backend()->CreateMostRecentIterator(
-          std::numeric_limits<size_t>::max(), min_preload_last_used_time_);
     } else {
       iter_ = cache_->backend()->CreateIterator();
     }
@@ -414,8 +406,9 @@ int GpuDiskCacheReadHelper::OpenNextEntryComplete(int rv) {
     return rv;
 
 #if BUILDFLAG(IS_COBALT)
+  // Only SimpleCache's CreateMostRecentIterator() filters by age itself.
   if (!min_preload_last_used_time_.is_null() &&
-      entry_->GetLastUsed() + base::Seconds(1) <= min_preload_last_used_time_) {
+      entry_->GetLastUsed() < min_preload_last_used_time_) {
     entry_->Close();
     entry_ = nullptr;
     op_type_ = OPEN_NEXT;
