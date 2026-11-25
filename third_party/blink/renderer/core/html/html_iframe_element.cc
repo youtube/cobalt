@@ -285,29 +285,6 @@ void HTMLIFrameElement::ParseAttribute(
       should_call_did_change_attributes = true;
       UseCounter::Count(GetDocument(), WebFeature::kIFrameCSPAttribute);
     }
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  } else if (name == html_names::kBrowsingtopicsAttr) {
-    if (GetExecutionContext() &&
-        RuntimeEnabledFeatures::TopicsAPIEnabled(GetExecutionContext()) &&
-        GetExecutionContext()->IsSecureContext()) {
-      bool old_browsing_topics = !params.old_value.IsNull();
-      bool new_browsing_topics = !params.new_value.IsNull();
-
-      if (new_browsing_topics) {
-        UseCounter::Count(GetDocument(),
-                          WebFeature::kIframeBrowsingTopicsAttribute);
-        Deprecation::CountDeprecation(GetExecutionContext(),
-                                      WebFeature::kTopicsAPIAll);
-      }
-
-      if (new_browsing_topics != old_browsing_topics) {
-        should_call_did_change_attributes = true;
-      }
-    }
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   } else if (name == html_names::kAdauctionheadersAttr &&
              GetExecutionContext()) {
     if (!GetExecutionContext()->IsSecureContext()) {
@@ -651,17 +628,6 @@ void HTMLIFrameElement::DidChangeAttributes() {
   attributes->parsed_csp_attribute = csp.empty() ? nullptr : std::move(csp[0]);
   attributes->credentialless = credentialless_;
 
-<<<<<<< HEAD
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  if (RuntimeEnabledFeatures::TopicsAPIEnabled(GetExecutionContext()) &&
-      GetExecutionContext()->IsSecureContext()) {
-    attributes->browsing_topics =
-        FastHasAttribute(html_names::kBrowsingtopicsAttr);
-  }
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   if (GetExecutionContext()->IsSecureContext()) {
     attributes->ad_auction_headers =
         FastHasAttribute(html_names::kAdauctionheadersAttr);
