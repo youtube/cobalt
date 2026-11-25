@@ -66,7 +66,7 @@ int GetBitsPerPixel(const VideoDecoderConfig& video_config) {
   return bits;
 }
 
-std::optional<base::ByteCount> GetTierBudgetBytes(
+std::optional<base::ByteSize> GetTierBudgetBytes(
     const base::Feature& feature,
     const base::FeatureParam<int>& budget_mb) {
   if (!base::FeatureList::IsEnabled(feature)) {
@@ -76,12 +76,12 @@ std::optional<base::ByteCount> GetTierBudgetBytes(
   const int mb = budget_mb.Get();
   CHECK_GT(mb, 0);
   CHECK_LT(mb, 512);
-  return base::MiB(mb);
+  return base::MiBU(base::saturated_cast<uint64_t>(mb));
 }
 
 // Resolution tiers mirror the non-area-based tiers in
 // starboard/android/shared/media_get_video_buffer_budget.cc.
-std::optional<base::ByteCount> GetVideoBufferBudgetOverride(
+std::optional<base::ByteSize> GetVideoBufferBudgetOverride(
     const VideoDecoderConfig* video_config,
     int bits_per_pixel) {
   const gfx::Size resolution = video_config
@@ -131,9 +131,9 @@ base::ByteSize GetDemuxerStreamVideoMemoryLimit(
                                             bits_per_pixel);
   }
 
-  if (const std::optional<base::ByteCount> override_bytes =
+  if (const std::optional<base::ByteSize> override_bytes =
           GetVideoBufferBudgetOverride(video_config, bits_per_pixel)) {
-    const base::ByteCount new_limit = std::min(limit, *override_bytes);
+    const base::ByteSize new_limit = std::min(limit, *override_bytes);
     LOG(INFO) << "Finch video buffer budget override of "
               << override_bytes->InBytes() << " bytes is active; budget "
               << limit.InBytes() << " -> " << new_limit.InBytes() << " bytes"
