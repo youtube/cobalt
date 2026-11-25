@@ -832,11 +832,6 @@ static_library("test_support") {
     ])
     sources = []
     sources = _filtered_sources
-
-    deps -= [
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
-    ]
   }
 
   if (is_android) {
@@ -2600,11 +2595,6 @@ test("content_browsertests") {
     ])
     sources = []
     sources = _filtered_sources
-
-    deps -= [
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
-    ]
   }
 }
 
@@ -3606,15 +3596,6 @@ test("content_unittests") {
     ]
   }
 
-<<<<<<< HEAD
-=======
-  # Platforms where sqlite_dev_shell is defined.
-  if ((is_win || is_mac || is_linux || is_chromeos) && enable_privacy_sandbox_apis) {
-    sources += [ "../browser/attribution_reporting/attribution_storage_sql_query_plans_unittest.cc" ]
-    deps += [ "../browser/attribution_reporting:sqlite_test_utils" ]
-  }
-
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   if (is_mac) {
     data_deps += [ "//device/fido/strings:fido_test_strings" ]
   }
@@ -3959,9 +3940,6 @@ test("content_unittests") {
     sources = _filtered_sources
 
     deps -= [
-      "//content/browser/attribution_reporting:attribution_reporting_proto",
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
       "//content/browser/interest_group:interest_group_proto",
       "//content/browser/private_aggregation:for_content_tests",
     ]
