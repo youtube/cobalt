@@ -16369,7 +16369,7 @@ TEST_P(QuicSessionPoolTest, CobaltBlackholeMarksSessionAndAliasesBroken) {
   EXPECT_FALSE(http_server_properties_->IsAlternativeServiceBroken(
       alias_alt, NetworkAnonymizationKey()));
 
-  factory_->OnBlackholeAfterHandshakeConfirmed(session);
+  pool_->OnBlackholeAfterHandshakeConfirmed(session);
   EXPECT_TRUE(http_server_properties_->IsAlternativeServiceBroken(
       primary_alt, NetworkAnonymizationKey()));
   EXPECT_TRUE(http_server_properties_->IsAlternativeServiceBroken(

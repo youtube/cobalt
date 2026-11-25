@@ -129,7 +129,7 @@ bool HasActive2dTranslationAnimation(const PictureLayerImpl* layer) {
   bool found_animating_node = false;
   for (int node_id = layer->transform_tree_index();
        node_id > kRootPropertyNodeId;) {
-    const TransformNode* node = transform_tree.Node(node_id);
+    const TransformNode* node = &transform_tree.Node(node_id);
     if (!node) {
       break;
     }

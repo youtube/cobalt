@@ -3184,7 +3184,8 @@ TEST_P(QuicChromiumClientSessionTest,
 
   std::unique_ptr<DatagramClientSocket> inner_socket =
       socket_factory_.CreateDatagramClientSocket(
-          DatagramSocket::DEFAULT_BIND, NetLog::Get(), NetLogSource());
+          DatagramSocket::DEFAULT_BIND, handles::kInvalidNetworkHandle,
+          NetLog::Get(), NetLogSource());
   ASSERT_THAT(inner_socket->Connect(kIpEndPoint), IsOk());
   auto batch_socket =
       std::make_unique<BatchingDatagramClientSocket>(std::move(inner_socket));
@@ -3243,7 +3244,8 @@ TEST_P(QuicChromiumClientSessionTest,
 
   std::unique_ptr<DatagramClientSocket> inner_socket =
       socket_factory_.CreateDatagramClientSocket(
-          DatagramSocket::DEFAULT_BIND, NetLog::Get(), NetLogSource());
+          DatagramSocket::DEFAULT_BIND, handles::kInvalidNetworkHandle,
+          NetLog::Get(), NetLogSource());
   ASSERT_THAT(inner_socket->Connect(kIpEndPoint), IsOk());
   auto batch_socket =
       std::make_unique<BatchingDatagramClientSocket>(std::move(inner_socket));
@@ -3380,7 +3382,8 @@ TEST_P(QuicChromiumClientSessionTest,
 
   std::unique_ptr<DatagramClientSocket> inner_socket =
       socket_factory_.CreateDatagramClientSocket(
-          DatagramSocket::DEFAULT_BIND, NetLog::Get(), NetLogSource());
+          DatagramSocket::DEFAULT_BIND, handles::kInvalidNetworkHandle,
+          NetLog::Get(), NetLogSource());
   ASSERT_THAT(inner_socket->Connect(kIpEndPoint), IsOk());
   auto batch_socket =
       std::make_unique<BatchingDatagramClientSocket>(std::move(inner_socket));

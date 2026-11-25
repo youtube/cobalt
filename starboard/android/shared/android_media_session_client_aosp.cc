@@ -237,3 +237,5 @@ void JNI_StarboardMediaSession_InvokeAction(JNIEnv* env,
 }
 
 }  // namespace starboard
+
+DEFINE_JNI(StarboardMediaSession)
