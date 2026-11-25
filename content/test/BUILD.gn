@@ -916,6 +916,9 @@ static_library("test_support") {
       "../public/test/embedded_worker_instance_test_harness.cc",
       "../public/test/embedded_worker_instance_test_harness.h",
     ]
+    deps -= [
+      "//content/services/devtools_media_encoding_service:for_content_tests",
+    ]
   }
 
   if (!enable_devtools_backend) {
@@ -3584,6 +3587,7 @@ test("content_unittests") {
 
   if (is_cobalt) {
     deps -= [
+      "//content/services/devtools_media_encoding_service:tests",
       "//device/bluetooth",
       "//device/bluetooth:mocks",
     ]
