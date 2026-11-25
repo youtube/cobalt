@@ -832,9 +832,7 @@ void GpuChannelManager::OnBackgroundCleanup() {
       program_cache_->Trim(0u);
     }
     if (shared_context_state_) {
-      shared_context_state_->PurgeMemory(
-          base::MemoryPressureListener::MemoryPressureLevel::
-              MEMORY_PRESSURE_LEVEL_CRITICAL);
+      shared_context_state_->PurgeMemory(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
     }
     SkGraphics::PurgeAllCaches();
     return;

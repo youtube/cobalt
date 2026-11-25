@@ -1078,7 +1078,7 @@ TEST_F(ServiceWorkerStorageTest,
       blink::StorageKey::CreateFirstParty(url::Origin::Create(kScope));
   const GURL kScript("https://www.example.com/sw.js");
   std::vector<ResourceRecord> resources;
-  resources.push_back(CreateResourceRecord(1, kScript, 5));
+  resources.push_back(CreateResourceRecord(1, kScript, base::ByteSize(5)));
   mojom::ServiceWorkerRegistrationDataPtr data =
       CreateRegistrationData(/*registration_id=*/1, /*version_id=*/1, kScope,
                              kKey, kScript, resources);
@@ -1114,7 +1114,7 @@ TEST_F(ServiceWorkerStorageTest,
       blink::StorageKey::CreateFirstParty(url::Origin::Create(kScope));
   const GURL kScript("https://www.example.com/sw.js");
   std::vector<ResourceRecord> resources;
-  resources.push_back(CreateResourceRecord(1, kScript, 5));
+  resources.push_back(CreateResourceRecord(1, kScript, base::ByteSize(5)));
   mojom::ServiceWorkerRegistrationDataPtr data =
       CreateRegistrationData(/*registration_id=*/1, /*version_id=*/1, kScope,
                              kKey, kScript, resources);
@@ -1177,7 +1177,7 @@ TEST_F(ServiceWorkerStorageTest,
 
   // Subsequent registration still works cleanly after cleanup.
   std::vector<ResourceRecord> resources2;
-  resources2.push_back(CreateResourceRecord(2, kScript, 5));
+  resources2.push_back(CreateResourceRecord(2, kScript, base::ByteSize(5)));
   mojom::ServiceWorkerRegistrationDataPtr data2 =
       CreateRegistrationData(/*registration_id=*/2, /*version_id=*/2, kScope,
                              kKey, kScript, resources2);
@@ -1198,7 +1198,7 @@ TEST_F(ServiceWorkerStorageTest,
       blink::StorageKey::CreateFirstParty(url::Origin::Create(kScope));
   const GURL kScript("https://www.example.com/sw.js");
   std::vector<ResourceRecord> resources;
-  resources.push_back(CreateResourceRecord(1, kScript, 5));
+  resources.push_back(CreateResourceRecord(1, kScript, base::ByteSize(5)));
   mojom::ServiceWorkerRegistrationDataPtr data =
       CreateRegistrationData(/*registration_id=*/1, /*version_id=*/1, kScope,
                              kKey, kScript, resources);
@@ -1263,7 +1263,8 @@ TEST_F(ServiceWorkerStorageTest,
   EXPECT_GE(next_reg_id, 2);
 
   std::vector<ResourceRecord> resources2;
-  resources2.push_back(CreateResourceRecord(next_reg_id, kScript, 5));
+  resources2.push_back(
+      CreateResourceRecord(next_reg_id, kScript, base::ByteSize(5)));
   mojom::ServiceWorkerRegistrationDataPtr data2 = CreateRegistrationData(
       next_reg_id, /*version_id=*/2, kScope, kKey, kScript, resources2);
   EXPECT_EQ(StoreRegistrationData(std::move(data2), std::move(resources2)),

@@ -5732,7 +5732,7 @@ TEST_F(HttpStreamFactoryJobControllerTest,
   // No Alt-Svc entry: the synthetic QUIC alternative is offered.
   AlternativeServiceInfo alt_svc_info =
       JobControllerPeer::GetAlternativeServiceInfoFor(
-          job_controller_, request_info, &request_delegate_,
+          job_controller_, request_info, request_delegate_.get(),
           HttpStreamRequest::HTTP_STREAM);
   EXPECT_EQ(NextProto::kProtoQUIC, alt_svc_info.protocol());
 
@@ -5744,7 +5744,7 @@ TEST_F(HttpStreamFactoryJobControllerTest,
 
   // Feature disabled: legacy synthetic QUIC entry is still offered.
   alt_svc_info = JobControllerPeer::GetAlternativeServiceInfoFor(
-      job_controller_, request_info, &request_delegate_,
+      job_controller_, request_info, request_delegate_.get(),
       HttpStreamRequest::HTTP_STREAM);
   EXPECT_EQ(NextProto::kProtoQUIC, alt_svc_info.protocol());
 
@@ -5754,7 +5754,7 @@ TEST_F(HttpStreamFactoryJobControllerTest,
     base::test::ScopedFeatureList scoped_feature_list(
         features::kCobaltEnableQuic);
     alt_svc_info = JobControllerPeer::GetAlternativeServiceInfoFor(
-        job_controller_, request_info, &request_delegate_,
+        job_controller_, request_info, request_delegate_.get(),
         HttpStreamRequest::HTTP_STREAM);
     EXPECT_EQ(NextProto::kProtoUnknown, alt_svc_info.protocol());
   }
@@ -5766,7 +5766,7 @@ TEST_F(HttpStreamFactoryJobControllerTest,
         features::kCobaltEnableQuic,
         {{"CobaltEnableQuic_mark_broken_on_blackhole", "false"}});
     alt_svc_info = JobControllerPeer::GetAlternativeServiceInfoFor(
-        job_controller_, request_info, &request_delegate_,
+        job_controller_, request_info, request_delegate_.get(),
         HttpStreamRequest::HTTP_STREAM);
     EXPECT_EQ(NextProto::kProtoQUIC, alt_svc_info.protocol());
   }
