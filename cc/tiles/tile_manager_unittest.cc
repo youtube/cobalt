@@ -4545,7 +4545,7 @@ TEST_F(CobaltTileManagerLookaheadTest,
   ASSERT_FALSE(active_sibling->contributes_to_drawn_render_surface());
 
   std::unique_ptr<EvictionTilePriorityQueue> eviction_queue =
-      host_impl()->BuildEvictionQueue(SAME_PRIORITY_FOR_BOTH_TREES);
+      host_impl()->BuildEvictionQueue();
   bool seen_visible_now = false;
   bool seen_non_drawing_visible_now = false;
   bool seen_lookahead_now = false;

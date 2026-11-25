@@ -3467,7 +3467,8 @@ void RunReadMultiplePacketsDscpAndEcnTest(const IPAddress& localhost,
   ASSERT_THAT(listen_rv, IsOk());
   ASSERT_THAT(server.GetLocalAddress(&server_address), IsOk());
 
-  UDPClientSocket client(DatagramSocket::DEFAULT_BIND, nullptr, NetLogSource());
+  UDPClientSocket client(DatagramSocket::DEFAULT_BIND, nullptr, NetLogSource(),
+                         handles::kInvalidNetworkHandle);
   ASSERT_THAT(client.Connect(server_address), IsOk());
   ASSERT_EQ(client.SetRecvTos(), OK);
   IPEndPoint client_address;
@@ -3525,7 +3526,8 @@ TEST_F(UDPSocketTest, ReadMultiplePacketsDefaultsTosWithoutSetRecvTos) {
   ASSERT_THAT(server.Listen(server_address), IsOk());
   ASSERT_THAT(server.GetLocalAddress(&server_address), IsOk());
 
-  UDPClientSocket client(DatagramSocket::DEFAULT_BIND, nullptr, NetLogSource());
+  UDPClientSocket client(DatagramSocket::DEFAULT_BIND, nullptr, NetLogSource(),
+                         handles::kInvalidNetworkHandle);
   ASSERT_THAT(client.Connect(server_address), IsOk());
   IPEndPoint client_address;
   ASSERT_THAT(client.GetLocalAddress(&client_address), IsOk());
