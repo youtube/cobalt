@@ -252,6 +252,7 @@ class QuicConnectionPeer {
 
   static bool CanReceiveAckFrequencyFrames(QuicConnection* connection);
 
+<<<<<<< HEAD
   static uint8_t GetNumPtosForRetransmittableOnWireTimeout(
       const QuicConnection* connection);
 
@@ -265,6 +266,12 @@ class QuicConnectionPeer {
 
   static QuicConnection::ReceivedPacketInfo& GetLastReceivedPacketInfo(
       QuicConnection* connection);
+=======
+#if BUILDFLAG(IS_COBALT)
+  static void SetAllowDeferringAckOnlyPackets(QuicConnection* connection,
+                                              bool allow);
+#endif  // BUILDFLAG(IS_COBALT)
+>>>>>>> c2f964fbdf5 (cobalt: Defer standalone QUIC ACKs until UDP receive batches finish (#14088))
 };
 
 }  // namespace test
