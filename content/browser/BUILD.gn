@@ -3802,7 +3802,6 @@ source_set("browser") {
       "//components/browsing_topics/common",
       "//content/browser/aggregation_service/proto:aggregatable_report_proto",
       "//content/browser/interest_group:interest_group_proto",
-      "//content/browser/private_aggregation/proto:private_aggregation_budgets_proto",
     ]
   }
 
