@@ -933,7 +933,6 @@ BASE_FEATURE_PARAM(int,
 
 BASE_FEATURE(kTlsGreaseSigalgs, base::FEATURE_ENABLED_BY_DEFAULT);
 
-<<<<<<< HEAD
 BASE_FEATURE(kEnableBackendCleanupTrackerOnHttpCache,
 #if BUILDFLAG(CRONET_BUILD)
              // Disable for Cronet because when a CronetContext is shut down,
@@ -949,7 +948,7 @@ BASE_FEATURE(kEnableBackendCleanupTrackerOnHttpCache,
 
 BASE_FEATURE(kPartitionWebSocketEndpointLocksByNetworkAnonymizationKey,
              base::FEATURE_ENABLED_BY_DEFAULT);
-=======
+
 #if BUILDFLAG(IS_COBALT)
 BASE_FEATURE(kCobaltHttpCacheFontAndPassThrough,
              "CobaltHttpCacheFontAndPassThrough",
@@ -981,6 +980,5 @@ const base::FeatureParam<int> kCobaltQuicBrokenMaxDelaySeconds{
 const base::FeatureParam<bool> kCobaltQuicMarkBrokenOnBlackhole{
     &kCobaltEnableQuic, "CobaltEnableQuic_mark_broken_on_blackhole", true};
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 }  // namespace net::features
