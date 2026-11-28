@@ -800,8 +800,17 @@ RasterImplementation::~RasterImplementation() {
   WaitForCmd();
 
 #if BUILDFLAG(IS_COBALT)
-  cc::ClientImageTransferCacheEntry::ClearInProcessRegistry();
-  InProcessRasterPayloadRegistry::GetInstance().Clear();
+  // Free the in-process payloads this context registered but the service
+  // never consumed (e.g. after a context loss). The registries are shared by
+  // all contexts in the process, so only this context's entries may be freed
+  // here: payloads of other live contexts (e.g. another WebContents'
+  // compositor or the shared raster worker context) may still be in flight,
+  // and freeing them makes their RasterCHROMIUM and transfer cache commands
+  // fail to deserialize on the service side.
+  cc::ClientImageTransferCacheEntry::ClearInProcessRegistry(
+      InProcessPayloadOwner());
+  InProcessRasterPayloadRegistry::GetInstance().ClearForOwner(
+      InProcessPayloadOwner());
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
@@ -1447,7 +1456,8 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
     }
     payload->image_to_transfer_cache_id = std::move(image_to_transfer_cache_id);
 
-    InProcessRasterPayloadRegistry::GetInstance().Register(payload);
+    InProcessRasterPayloadRegistry::GetInstance().Register(
+        payload, InProcessPayloadOwner());
     std::memcpy(mem, &payload, sizeof(payload));
     UnmapRasterCHROMIUM(sizeof(InProcessRasterPayload*),
                         sizeof(InProcessRasterPayload*));

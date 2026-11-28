@@ -20,8 +20,10 @@
 #include "base/check_op.h"
 #include "base/containers/contains.h"
 #include "base/containers/heap_array.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/notreached.h"
+#include "base/test/bind.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_op_writer.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -451,7 +453,44 @@ TEST(ImageTransferCacheEntryTestNoYUV, CPUImageAddMipsLater) {
   EXPECT_EQ(pre_mip_image, service_entry.image());
 }
 
+#if BUILDFLAG(IS_COBALT)
+// Regression test: the in-process image payload registry is shared by all
+// contexts in the process. Tearing down one context (e.g. a splash screen's
+// compositor) must only free the payloads that context registered, and must
+// keep the payloads that are still in flight for other contexts (e.g. the
+// raster worker context used by the main WebContents).
+TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
+  SkBitmap bitmap;
+  bitmap.allocPixels(SkImageInfo::MakeN32Premul(4, 4));
+  ClientImageTransferCacheEntry client_entry(
+      ClientImageTransferCacheEntry::Image(&bitmap.pixmap()),
+      /*needs_mips=*/false);
+  const uint32_t size = client_entry.SerializedSizeInProcess();
+  auto destroyed_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
+  auto live_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
 
+  int destroyed_context = 1;
+  int live_context = 2;
+  bool destroyed_payload_freed = false;
+  bool live_payload_freed = false;
+  ASSERT_TRUE(client_entry.SerializeInProcess(
+      base::span(destroyed_storage.get(), size), &destroyed_context,
+      base::ScopedClosureRunner(base::BindLambdaForTesting(
+          [&] { destroyed_payload_freed = true; }))));
+  ASSERT_TRUE(client_entry.SerializeInProcess(
+      base::span(live_storage.get(), size), &live_context,
+      base::ScopedClosureRunner(
+          base::BindLambdaForTesting([&] { live_payload_freed = true; }))));
+
+  ClientImageTransferCacheEntry::ClearInProcessRegistry(&destroyed_context);
+  EXPECT_TRUE(destroyed_payload_freed);
+  EXPECT_FALSE(live_payload_freed);
+
+  // The live context's payload is still registered until its own teardown.
+  ClientImageTransferCacheEntry::ClearInProcessRegistry(&live_context);
+  EXPECT_TRUE(live_payload_freed);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc
