@@ -64,7 +64,6 @@ bool InProcessRasterPayloadRegistry::Take(InProcessRasterPayload* payload) {
       entries_.begin(), entries_.end(),
       [payload](const Entry& entry) { return entry.payload.get() == payload; });
   if (it != entries_.end()) {
-    // Ownership is transferred to the caller.
     std::ignore = it->payload.release();
     entries_.erase(it);
     return true;
@@ -87,7 +86,7 @@ void InProcessRasterPayloadRegistry::ClearForOwner(const void* owner) {
     }
     entries_.swap(kept);
   }
-  // The payloads in |to_delete| are destroyed outside of the lock.
+  // |to_delete| is destroyed outside the lock.
 }
 
 }  // namespace raster

@@ -25,8 +25,7 @@ namespace gpu {
 namespace raster {
 namespace {
 
-// Returns a payload that keeps |list| alive for as long as it exists, so that
-// the tests can observe when the registry frees it.
+// The payload holds a ref to |list|, so tests can tell when it is freed.
 InProcessRasterPayload* CreatePayload(
     scoped_refptr<const cc::DisplayItemList> list) {
   auto* payload = new InProcessRasterPayload();
@@ -45,8 +44,7 @@ TEST(InProcessRasterPayloadRegistryTest, TakeTransfersOwnership) {
   std::unique_ptr<InProcessRasterPayload> taken(payload);
   EXPECT_EQ(taken->display_item_list, list);
 
-  // A payload can only be taken once, and taken payloads are no longer owned
-  // (or freed) by the registry.
+  // A taken payload is no longer owned or freed by the registry.
   EXPECT_FALSE(registry.Take(payload));
   registry.ClearForOwner(&owner);
   EXPECT_FALSE(list->HasOneRef());
@@ -63,11 +61,7 @@ TEST(InProcessRasterPayloadRegistryTest, ClearForOwnerFreesOwnPayloads) {
   EXPECT_TRUE(list->HasOneRef());
 }
 
-// Regression test: in single-process mode, the registry is shared by all
-// contexts (e.g. the raster worker context and the compositor contexts of a
-// splash screen and of the main WebContents). Tearing down one context must
-// not free payloads that are still in flight for another context, otherwise
-// the service fails to find them and their RasterCHROMIUM commands fail.
+// Tearing down one context must not free another context's in-flight payloads.
 TEST(InProcessRasterPayloadRegistryTest,
      ClearForOwnerKeepsOtherOwnersPayloads) {
   auto& registry = InProcessRasterPayloadRegistry::GetInstance();

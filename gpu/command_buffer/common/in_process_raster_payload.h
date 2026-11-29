@@ -69,14 +69,8 @@ struct GPU_EXPORT InProcessRasterPayload {
 
 // Thread-safe registry for in-process raster payloads. Validates ownership
 // before dereferencing on the GPU thread and safely cleans up in-flight
-// payloads during context teardown.
-//
-// The registry is process-wide, so it is shared by every client context in
-// the process (e.g. the compositor and raster worker contexts of all
-// WebContents in single-process mode). Each payload is therefore tagged with
-// the client context that registered it, so that tearing down one context
-// only frees the payloads that context left behind, and never payloads that
-// are still in flight for other, live contexts.
+// payloads during context teardown. Payloads are tagged with the context that
+// registered them, so tearing down one context only frees its own payloads.
 class GPU_EXPORT InProcessRasterPayloadRegistry {
  public:
   static InProcessRasterPayloadRegistry& GetInstance();
@@ -86,17 +80,14 @@ class GPU_EXPORT InProcessRasterPayloadRegistry {
   InProcessRasterPayloadRegistry& operator=(
       const InProcessRasterPayloadRegistry&) = delete;
 
-  // Takes ownership of |payload| on behalf of |owner|, an opaque key that
-  // identifies the client context that will issue the command referencing
-  // |payload|. |owner| is only compared, never dereferenced.
+  // Takes ownership of |payload|. |owner| identifies the registering context
+  // and is never dereferenced.
   void Register(InProcessRasterPayload* payload, const void* owner);
 
-  // Removes |payload| from the registry and transfers its ownership to the
-  // caller. Returns false if |payload| is not registered.
+  // Transfers ownership of |payload| to the caller; false if not registered.
   bool Take(InProcessRasterPayload* payload);
 
-  // Deletes the payloads registered by |owner| that were never taken. Called
-  // when the |owner| context is torn down. Payloads of other owners are kept.
+  // Deletes |owner|'s payloads that were never taken.
   void ClearForOwner(const void* owner);
 
  private:
@@ -109,7 +100,7 @@ class GPU_EXPORT InProcessRasterPayloadRegistry {
     ~Entry();
 
     std::unique_ptr<InProcessRasterPayload> payload;
-    // Opaque key of the registering client context. Never dereferenced.
+    // Opaque context key; never dereferenced.
     uintptr_t owner;
   };
 

@@ -2447,8 +2447,7 @@ void GpuImageDecodeCache::InsertTransferCacheEntry(
 #if BUILDFLAG(IS_COBALT)
     if (use_in_process_transfer) {
       RefImageDecode(image_data);
-      // The payload is owned by the context the entry is created on until the
-      // service consumes it, so only that context's teardown may free it.
+      // Owned by this context until the service consumes it.
       succeeded = image_entry.SerializeInProcess(
           UNSAFE_TODO(base::span(static_cast<uint8_t*>(data), size)),
           /*owner=*/context_->ContextSupport(),

@@ -800,13 +800,8 @@ RasterImplementation::~RasterImplementation() {
   WaitForCmd();
 
 #if BUILDFLAG(IS_COBALT)
-  // Free the in-process payloads this context registered but the service
-  // never consumed (e.g. after a context loss). The registries are shared by
-  // all contexts in the process, so only this context's entries may be freed
-  // here: payloads of other live contexts (e.g. another WebContents'
-  // compositor or the shared raster worker context) may still be in flight,
-  // and freeing them makes their RasterCHROMIUM and transfer cache commands
-  // fail to deserialize on the service side.
+  // Free only this context's unconsumed payloads; other live contexts may
+  // still have payloads in flight in these process-wide registries.
   cc::ClientImageTransferCacheEntry::ClearInProcessRegistry(
       InProcessPayloadOwner());
   InProcessRasterPayloadRegistry::GetInstance().ClearForOwner(

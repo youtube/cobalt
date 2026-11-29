@@ -457,11 +457,7 @@ TEST(ImageTransferCacheEntryTestNoYUV, CPUImageAddMipsLater) {
 }
 
 #if BUILDFLAG(IS_COBALT)
-// Regression test: the in-process image payload registry is shared by all
-// contexts in the process. Tearing down one context (e.g. a splash screen's
-// compositor) must only free the payloads that context registered, and must
-// keep the payloads that are still in flight for other contexts (e.g. the
-// raster worker context used by the main WebContents).
+// Clearing one owner's payloads must keep other owners' in-flight payloads.
 TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
   SkBitmap bitmap;
   bitmap.allocPixels(SkImageInfo::MakeN32Premul(4, 4));
@@ -489,7 +485,7 @@ TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
   EXPECT_TRUE(destroyed_payload_freed);
   EXPECT_FALSE(live_payload_freed);
 
-  // The live context's payload is still registered until its own teardown.
+  // Still registered until its own owner is cleared.
   ClientImageTransferCacheEntry::ClearInProcessRegistry(&live_context);
   EXPECT_TRUE(live_payload_freed);
 }

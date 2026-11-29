@@ -315,11 +315,8 @@ class RASTER_EXPORT RasterImplementation : public RasterInterface,
       bool requires_clear,
       const ScrollOffsetMap* raster_inducing_scroll_offsets);
 
-  // Key identifying this context as the owner of the in-process raster and
-  // image transfer cache payloads it registers in the process-wide registries.
-  // This is the ContextSupport of this context, which is also the owner used
-  // by cc::GpuImageDecodeCache (via ContextProvider::ContextSupport()) for the
-  // image payloads it registers on this context.
+  // Owner key for this context's in-process payloads. Matches the
+  // ContextSupport that cc::GpuImageDecodeCache uses for image payloads.
   const void* InProcessPayloadOwner() const {
     return static_cast<const ContextSupport*>(this);
   }

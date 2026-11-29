@@ -67,10 +67,8 @@ struct InProcessImageTransferCachePayload {
   base::ScopedClosureRunner unref_runner;
 };
 
-// Process-wide registry of in-process image payloads that are in flight from
-// the client to the service. It is shared by every client context in the
-// process, so each payload is tagged with the client context that registered
-// it, and tearing down a context only frees that context's leftovers.
+// Process-wide registry of in-flight in-process image payloads, tagged by the
+// context that registered them.
 class InProcessImageTransferCachePayloadRegistry {
  public:
   static InProcessImageTransferCachePayloadRegistry& GetInstance() {
@@ -92,8 +90,7 @@ class InProcessImageTransferCachePayloadRegistry {
         {base::WrapUnique(payload), reinterpret_cast<uintptr_t>(owner)});
   }
 
-  // Removes |payload| and transfers its ownership to the caller. Returns false
-  // if |payload| is not registered.
+  // Transfers ownership of |payload| to the caller; false if not registered.
   bool Take(InProcessImageTransferCachePayload* payload) {
     base::AutoLock lock(lock_);
     auto it = std::find_if(entries_.begin(), entries_.end(),
@@ -101,7 +98,6 @@ class InProcessImageTransferCachePayloadRegistry {
                              return entry.payload.get() == payload;
                            });
     if (it != entries_.end()) {
-      // Ownership is transferred to the caller.
       std::ignore = it->payload.release();
       entries_.erase(it);
       return true;
@@ -109,7 +105,7 @@ class InProcessImageTransferCachePayloadRegistry {
     return false;
   }
 
-  // Deletes the payloads registered by |owner| that were never taken.
+  // Deletes |owner|'s payloads that were never taken.
   void ClearForOwner(const void* owner) {
     const uintptr_t owner_key = reinterpret_cast<uintptr_t>(owner);
     std::vector<std::unique_ptr<InProcessImageTransferCachePayload>> to_delete;
@@ -125,8 +121,7 @@ class InProcessImageTransferCachePayloadRegistry {
       }
       entries_.swap(kept);
     }
-    // The payloads in |to_delete| are destroyed (running their unref_runner)
-    // outside of the lock.
+    // |to_delete| is destroyed (running unref_runner) outside the lock.
   }
 
  private:
@@ -134,7 +129,7 @@ class InProcessImageTransferCachePayloadRegistry {
 
   struct Entry {
     std::unique_ptr<InProcessImageTransferCachePayload> payload;
-    // Opaque key of the registering client context. Never dereferenced.
+    // Opaque context key; never dereferenced.
     uintptr_t owner;
   };
 

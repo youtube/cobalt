@@ -907,19 +907,15 @@ TEST_F(RasterImplementationTest, SetActiveURLCHROMIUM) {
 }
 
 #if BUILDFLAG(IS_COBALT)
-// Regression test: in single-process Cobalt, all contexts share the
-// process-wide in-process payload registries. Destroying one context (e.g. a
-// splash screen's compositor context) must free only the payloads it left
-// behind, and keep the raster and image payloads that another, live context
-// still has in flight.
+// Destroying one context must free only its own payloads and keep another
+// live context's in-flight raster and image payloads.
 TEST_F(RasterImplementationTest, DestroyingContextKeepsOtherContextsPayloads) {
   TestContext other;
   ASSERT_TRUE(other.Initialize(/*bind_generates_resource_client=*/true,
                                /*lose_context_when_out_of_memory=*/false,
                                /*transfer_buffer_initialize_fail=*/false,
                                /*sync_query=*/true));
-  // Image payloads are registered by cc::GpuImageDecodeCache on behalf of the
-  // context's ContextSupport, so use that as the owner here.
+  // GpuImageDecodeCache registers image payloads under the ContextSupport.
   gpu::ContextSupport* live_support = gl_.get();
   gpu::ContextSupport* destroyed_support = other.gl_.get();
 
