@@ -7,11 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <memory>
-#include <tuple>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "base/compiler_specific.h"
 #include "base/containers/circular_deque.h"
@@ -19,7 +16,6 @@
 #include "base/features.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
-#include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/numerics/checked_math.h"
@@ -42,6 +38,14 @@
 #include "third_party/skia/include/gpu/graphite/Recorder.h"
 #include "ui/gfx/hdr_metadata.h"
 #include "ui/gfx/mojom/hdr_metadata.mojom.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <memory>
+#include <tuple>
+#include <vector>
+
+#include "base/memory/ptr_util.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {

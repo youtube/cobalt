@@ -20,10 +20,8 @@
 #include "base/check_op.h"
 #include "base/containers/contains.h"
 #include "base/containers/heap_array.h"
-#include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/notreached.h"
-#include "base/test/bind.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_op_writer.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -53,6 +51,11 @@
 #include "ui/gl/gl_utils.h"
 #include "ui/gl/init/create_gr_gl_interface.h"
 #include "ui/gl/init/gl_factory.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/functional/callback_helpers.h"
+#include "base/test/bind.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {
@@ -491,6 +494,7 @@ TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
   EXPECT_TRUE(live_payload_freed);
 }
 #endif  // BUILDFLAG(IS_COBALT)
+
 
 }  // namespace
 }  // namespace cc
