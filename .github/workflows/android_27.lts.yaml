@@ -137,14 +137,23 @@ jobs:
           set -euo pipefail
           cd src
           git fetch --no-tags --depth=1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
-          git checkout FETCH_HEAD -- \
+          RESTORED=0
+          for asset in \
             cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
             cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png \
             cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png \
             cobalt/shell/android/java/res/mipmap-xhdpi/ic_app.png \
             cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png \
             cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png
-          echo "====> Restored TizenTube branding assets from ${{ github.sha }}"
+          do
+            if git cat-file -e "FETCH_HEAD:$asset" 2>/dev/null; then
+              git checkout FETCH_HEAD -- "$asset"
+              RESTORED=$((RESTORED + 1))
+            else
+              echo "====> Skipping missing branding asset: $asset"
+            fi
+          done
+          echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
 
       - name: Patch Cobalt Shell Resource List
         run: |
