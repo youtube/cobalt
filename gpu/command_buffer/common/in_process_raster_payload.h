@@ -103,7 +103,13 @@ class GPU_EXPORT InProcessRasterPayloadRegistry {
   friend class base::NoDestructor<InProcessRasterPayloadRegistry>;
 
   struct Entry {
+    Entry(std::unique_ptr<InProcessRasterPayload> payload, uintptr_t owner);
+    Entry(Entry&& other);
+    Entry& operator=(Entry&& other);
+    ~Entry();
+
     std::unique_ptr<InProcessRasterPayload> payload;
+    // Opaque key of the registering client context. Never dereferenced.
     uintptr_t owner;
   };
 

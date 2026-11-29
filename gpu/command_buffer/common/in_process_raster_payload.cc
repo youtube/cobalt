@@ -42,11 +42,20 @@ InProcessRasterPayloadRegistry& InProcessRasterPayloadRegistry::GetInstance() {
 InProcessRasterPayloadRegistry::InProcessRasterPayloadRegistry() = default;
 InProcessRasterPayloadRegistry::~InProcessRasterPayloadRegistry() = default;
 
+InProcessRasterPayloadRegistry::Entry::Entry(
+    std::unique_ptr<InProcessRasterPayload> payload,
+    uintptr_t owner)
+    : payload(std::move(payload)), owner(owner) {}
+InProcessRasterPayloadRegistry::Entry::Entry(Entry&& other) = default;
+InProcessRasterPayloadRegistry::Entry&
+InProcessRasterPayloadRegistry::Entry::operator=(Entry&& other) = default;
+InProcessRasterPayloadRegistry::Entry::~Entry() = default;
+
 void InProcessRasterPayloadRegistry::Register(InProcessRasterPayload* payload,
                                               const void* owner) {
   base::AutoLock lock(lock_);
-  entries_.push_back(
-      {base::WrapUnique(payload), reinterpret_cast<uintptr_t>(owner)});
+  entries_.emplace_back(base::WrapUnique(payload),
+                        reinterpret_cast<uintptr_t>(owner));
 }
 
 bool InProcessRasterPayloadRegistry::Take(InProcessRasterPayload* payload) {
