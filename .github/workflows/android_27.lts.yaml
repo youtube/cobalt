@@ -45,8 +45,14 @@ jobs:
     name: Build 27.lts.20 - ${{ inputs.platform }} (${{ inputs.build_type }}) [Iter ${{ inputs.run_iteration }}]
     runs-on: ubuntu-22.04
     timeout-minutes: 360
+    concurrency:
+      group: cobalt-27.lts.20-${{ inputs.platform }}-${{ inputs.build_type }}
+      cancel-in-progress: false
 
     steps:
+      - name: Record Start Time
+        run: echo "START_TIME=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Free Disk Space
         uses: jlumbroso/free-disk-space@main
         with:
@@ -371,7 +377,6 @@ jobs:
 
       - name: Generate GN Build Files & Compile Cobalt APK
         run: |
-          echo "START_TIME=$(date +%s)" >> $GITHUB_ENV
           export PATH=$PWD/depot_tools:$PATH
           cd src
           OUT_DIR="out/${{ inputs.platform }}_${{ inputs.build_type }}"
@@ -479,10 +484,12 @@ jobs:
           fi
 
       - name: Auto-Resume Workflow if Timed Out
-        if: always()
+        if: always() && job.status != 'cancelled'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          : "${START_TIME:=$(date +%s)}"
           END_TIME=$(date +%s)
           DURATION=$((END_TIME - START_TIME))
           echo "Total elapsed time: ${DURATION}s"
@@ -498,8 +505,8 @@ jobs:
             echo "::error::Maximum auto-resume limit (5 iterations) reached. Halting to prevent infinite loop."
             exit 1
           fi
-          if [ "${NINJA_EXIT_CODE}" = "124" ] || [ ${DURATION} -gt 14400 ]; then
-            echo "====> Time limit reached before completion. Re-triggering next run with warm compiler cache (iteration ${NEXT_ITERATION})..."
+          if [ "${NINJA_EXIT_CODE:-}" = "124" ]; then
+            echo "====> Ninja safety timeout reached. Re-triggering next run with warm compiler cache (iteration ${NEXT_ITERATION})..."
             gh workflow run "${{ github.workflow }}" \
               --repo "${{ github.repository }}" \
               -f platform="${{ inputs.platform }}" \
@@ -507,7 +514,7 @@ jobs:
               -f fast_build="${{ inputs.fast_build }}" \
               -f run_iteration="${NEXT_ITERATION}" \
               --ref "${{ github.ref_name }}"
-          else
-            echo "====> Early exit or non-timeout failure. Halting without auto-resume."
-            exit 1
+            exit 0
           fi
+          echo "====> No ninja timeout detected. Halting without auto-resume."
+          exit 1
