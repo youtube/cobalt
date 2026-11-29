@@ -315,6 +315,7 @@ void GpuDiskCacheReadHelper::LoadCache() {
   load_start_time_ = base::TimeTicks::Now();
   loaded_entries_count_ = 0;
   loaded_bytes_ = 0;
+#if BUILDFLAG(IS_ANDROID)
   if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
     max_preload_entries_ =
         ::features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get();
@@ -324,6 +325,7 @@ void GpuDiskCacheReadHelper::LoadCache() {
       min_preload_last_used_time_ = base::Time::Now() - max_age;
     }
   }
+#endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
   OnOpComplete(net::OK);
 }
@@ -780,14 +782,14 @@ void GpuDiskCache::Cache(const std::string& key, const std::string& blob) {
   if (!cache_available_)
     return;
 
-#if BUILDFLAG(IS_COBALT)
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   if (blob.empty()) {
     // Empty blob signals an in-memory GrShaderCache hit; update the disk-cache
     // index's last-used timestamp directly in RAM without opening disk files.
     backend_->OnExternalCacheHit(key);
     return;
   }
-#endif  // BUILDFLAG(IS_COBALT)
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   auto shim = std::make_unique<GpuDiskCacheEntry>(this, key, blob);
   shim->Cache();

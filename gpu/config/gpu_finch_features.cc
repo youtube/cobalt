@@ -100,7 +100,6 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltRemoveUiPlaneDuringFullscreenVideo,
                    "destroy_buffers_delay",
                    base::Seconds(5));
-#endif  // BUILDFLAG(IS_ANDROID)
 
 // When enabled, Cobalt persists Skia's compiled shaders (GrShaderCache) to the
 // GPU shader disk cache instead of disabling the disk cache. The other GPU disk
@@ -139,6 +138,7 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltGpuShaderDiskCache,
                    "CobaltGpuShaderDiskCache_max_preload_age",
                    base::Days(30));
+#endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
 
 // More aggressive behavior for the shader cache: increase size, and do not

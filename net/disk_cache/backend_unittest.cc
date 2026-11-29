@@ -1870,7 +1870,7 @@ TEST_F(DiskCacheBackendTest, ShaderCacheEnumerationReadData) {
 #if BUILDFLAG(IS_COBALT)
 // Verify that SimpleCache's CreateMostRecentIterator() bounds enumeration to
 // top-K MRU entries, skips ReadData() LRU refreshes in SHADER_CACHE mode, and
-// promotes entries on OnExternalCacheHit() without altering CreateIterator().
+// promotes entries on OnExternalCacheHit().
 TEST_F(DiskCacheBackendTest, SimpleShaderCacheEnumerationReadDataAndHitRank) {
   SetSimpleCacheMode();
   SetCacheType(net::SHADER_CACHE);

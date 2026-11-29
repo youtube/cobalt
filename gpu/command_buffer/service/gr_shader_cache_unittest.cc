@@ -39,17 +39,8 @@ class GrShaderCacheTest : public GrShaderCache::Client, public testing::Test {
     disk_cache_[key] = shader;
   }
 
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-  void TouchShaderOnDisk(const std::string& key) override {
-    cache_hits_.push_back(key);
-  }
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-
   GrShaderCache cache_;
   std::unordered_map<std::string, std::string> disk_cache_;
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-  std::vector<std::string> cache_hits_;
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 };
 
 TEST_F(GrShaderCacheTest, DoesNotCacheForIncognito) {
@@ -279,44 +270,6 @@ TEST_F(GrShaderCacheTest, MultipleThreadsUsingSameCache) {
   EXPECT_EQ(cache_.num_cache_entries(), 2u);
   EXPECT_EQ(cache_.curr_size_bytes_for_testing(), 2 * shader->size());
 }
-
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-TEST_F(GrShaderCacheTest, CobaltTouchesUsedPreloadedEntriesWhenEnabled) {
-  int32_t regular_client_id = 3;
-  auto key_disabled = SkData::MakeWithCString("key_disabled");
-  auto key_unused = SkData::MakeWithCString("key_unused");
-  auto key_used = SkData::MakeWithCString("key_used");
-  auto key_new = SkData::MakeWithCString("key_new");
-  auto shader = SkData::MakeWithCString(kShader);
-  auto encode = [](const SkData& data) {
-    return base::Base64Encode(
-        std::string(static_cast<const char*>(data.data()), data.size()));
-  };
-  for (const auto& key : {key_disabled, key_unused, key_used}) {
-    cache_.PopulateCache(encode(*key), kShader);
-  }
-
-  // The control arm (feature off) never touches.
-  {
-    GrShaderCache::ScopedCacheUse cache_use(&cache_, regular_client_id);
-    EXPECT_NE(cache_.load(*key_disabled), nullptr);
-  }
-  EXPECT_TRUE(cache_hits_.empty());
-
-  base::test::ScopedFeatureList feature_list(
-      ::features::kCobaltGpuShaderDiskCache);
-  // Only the first load() of a used preloaded entry is touched; unused and
-  // newly stored entries aren't.
-  {
-    GrShaderCache::ScopedCacheUse cache_use(&cache_, regular_client_id);
-    EXPECT_NE(cache_.load(*key_used), nullptr);
-    EXPECT_NE(cache_.load(*key_used), nullptr);
-    cache_.store(*key_new, *shader);
-    EXPECT_NE(cache_.load(*key_new), nullptr);
-  }
-  EXPECT_EQ(cache_hits_, std::vector<std::string>{encode(*key_used)});
-}
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 class GrShaderCacheDeferredWritesTest : public GrShaderCache::Client,
