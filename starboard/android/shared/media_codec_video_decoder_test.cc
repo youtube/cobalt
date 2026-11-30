@@ -1101,7 +1101,14 @@ TEST_F(MediaCodecVideoDecoderTest, PostResetCodecCreationFailureIsRetried) {
   ASSERT_TRUE(PumpJobQueueUntil(
       [this] { return fake_factory_->video_codec_create_count() == 3; },
       kRetryWaitTimeoutMs));
-  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  // The input that triggered the failed attempt reaches the new codec.
+  fake_codec->SimulateInputBufferAvailable(0);
+  ASSERT_TRUE(fake_codec->WaitForInputQueue(1, 1000));
+  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
   EXPECT_FALSE(error_called_);
 }
 
