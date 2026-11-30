@@ -156,6 +156,13 @@ Cookie.CommitProblem
 Cobalt.LocalStorage.DatabaseCommitError
 # Precondition: CobaltLocalStorageErrorRecovery (#13701).
 Cobalt.LocalStorage.RecoveryEvent
+# Both arms (#13701): OS error per failed open/read, DestroyDB() result,
+# failed-commit streak length when a commit succeeds again, and missing CURRENT.
+Cobalt.LocalStorage.DatabaseFileError.
+Cobalt.LocalStorage.DatabaseWipeResult
+Cobalt.LocalStorage.CommitErrorStreak
+Cobalt.LocalStorage.MissingCurrentFile
+LevelDBEnv.SyncResult
 
 # ==============================================================================
 # P2: Context (Covariates, Milestones, RAM Guardrails & Per-Op Details)
