@@ -8,24 +8,9 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
-
-<<<<<<< HEAD
-#include "base/byte_size.h"
-=======
-#include "base/functional/callback_helpers.h"
-#include "base/task/sequenced_task_runner.h"
-#include "base/task/thread_pool.h"
-#include "build/build_config.h"
-
-#if BUILDFLAG(IS_POSIX)
-#include <sys/resource.h>
-#endif
-
-#if BUILDFLAG(IS_COBALT)
 #include <optional>
-#endif  // BUILDFLAG(IS_COBALT)
 
->>>>>>> 042a1b7ad98 ([Storage] Bound GPU shader disk cache cold-start preload in MRU order (#13559))
+#include "base/byte_size.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -622,9 +607,6 @@ class SimpleBackendImpl::SimpleIterator final : public Iterator {
       return;
     }
     if (!hashes_to_enumerate_) {
-<<<<<<< HEAD
-      hashes_to_enumerate_ = backend_->index()->GetAllHashes();
-=======
 #if BUILDFLAG(IS_COBALT)
       if (max_entries_.has_value()) {
         hashes_to_enumerate_ = backend_->index()->GetMostRecentHashes(
@@ -635,7 +617,6 @@ class SimpleBackendImpl::SimpleIterator final : public Iterator {
 #else
       hashes_to_enumerate_ = backend_->index()->GetAllHashes();
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> 042a1b7ad98 ([Storage] Bound GPU shader disk cache cold-start preload in MRU order (#13559))
     }
 
     while (!hashes_to_enumerate_->empty()) {
