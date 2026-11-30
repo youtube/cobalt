@@ -630,6 +630,7 @@ void TestRenderFrameHost::SimulateCommitProcessed(
       same_document);
 }
 
+<<<<<<< ours
 void TestRenderFrameHost::SimulateOnSameDocumentCommitProcessed(
     const base::UnguessableToken& navigation_token,
     bool should_replace_current_entry,
@@ -643,12 +644,17 @@ void TestRenderFrameHost::SetPrefetchedSignedExchangeCacheForTesting(
   prefetched_signed_exchange_cache_ = std::move(cache);
 }
 
-#if !BUILDFLAG(IS_COBALT)
+=======
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 void TestRenderFrameHost::CreateHidServiceForTesting(
     mojo::PendingReceiver<blink::mojom::HidService> receiver) {
   RenderFrameHostImpl::GetHidService(std::move(receiver));
 }
-#endif  // !BUILDFLAG(IS_COBALT)
+<<<<<<< ours
+=======
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
 #if !BUILDFLAG(IS_COBALT)
 void TestRenderFrameHost::CreateWebUsbServiceForTesting(

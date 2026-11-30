@@ -153,11 +153,17 @@ class RenderFrameHostTester {
   virtual RenderFrameHost* AppendFencedFrame() = 0;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 
-#if !BUILDFLAG(IS_COBALT)
+<<<<<<< ours
   // Creates the HidService and binds `receiver`.
   virtual void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
-#endif  // !BUILDFLAG(IS_COBALT)
+=======
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+  // Creates the HidService and binds `receiver`.
+  virtual void CreateHidServiceForTesting(
+      mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
 #if !BUILDFLAG(IS_COBALT)
   // Creates the WebUsbService and binds `receiver`.

@@ -123,10 +123,15 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
 #endif
   void ResetLocalFrame() override;
 
-#if !BUILDFLAG(IS_COBALT)
+<<<<<<< ours
   void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiver) override;
-#endif  // !BUILDFLAG(IS_COBALT)
+=======
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+  void CreateHidServiceForTesting(
+      mojo::PendingReceiver<blink::mojom::HidService> receiver) override;
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
   void SendNavigate(int nav_entry_id,
                     bool did_create_new_entry,
