@@ -90,21 +90,28 @@ const int64_t kCurrentLocalStorageSchemaVersion = 1;
 const int kCommitErrorThreshold = 8;
 
 #if BUILDFLAG(IS_COBALT)
-// Cobalt stores sign-in state in Local Storage, so keep the database unless
-// the error can't heal by itself: corruption, an invalid database, or a file
-// that CURRENT or MANIFEST refers to is missing (reported as an IOError).
-bool ShouldKeepDatabaseOnError(const leveldb::Status& status) {
+// Cobalt stores sign-in state in Local Storage, so prefer keeping the database
+// over wiping it. After commit errors, keep it on any non-corruption error: a
+// reopen never deletes data. At open, keep it only for errors that heal by
+// themselves (lock contention, disk full, too many open files, out of memory);
+// on a persistent read error, keeping it would run every launch in memory.
+bool ShouldKeepDatabaseOnError(const leveldb::Status& status, bool opening) {
   if (!base::FeatureList::IsEnabled(
           base::features::kCobaltLocalStorageErrorRecovery) ||
       status.IsCorruption() || status.IsInvalidArgument() ||
       status.IsNotSupportedError()) {
     return false;
   }
+  if (!opening || leveldb_env::IndicatesDiskFull(status)) {
+    return true;
+  }
   leveldb_env::MethodID method = leveldb_env::kNumEntries;
   base::File::Error error = base::File::FILE_OK;
-  return leveldb_env::ParseMethodAndError(status, &method, &error) !=
-             leveldb_env::METHOD_AND_BFE ||
-         error != base::File::FILE_ERROR_NOT_FOUND;
+  leveldb_env::ParseMethodAndError(status, &method, &error);
+  return method == leveldb_env::kLockFile ||
+         error == base::File::FILE_ERROR_IN_USE ||
+         error == base::File::FILE_ERROR_TOO_MANY_OPENED ||
+         error == base::File::FILE_ERROR_NO_MEMORY;
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -706,13 +713,13 @@ void LocalStorageImpl::OnDatabaseOpened(leveldb::Status status) {
     // If we failed to open the database, try to delete and recreate the
     // database, or ultimately fallback to an in-memory database.
 #if BUILDFLAG(IS_COBALT)
-    if (!in_memory_ && ShouldKeepDatabaseOnError(status)) {
+    if (!in_memory_ && ShouldKeepDatabaseOnError(status, /*opening=*/true)) {
       // Keep the data on disk and run this session on an in-memory database.
       base::UmaHistogramEnumeration(
           "Cobalt.LocalStorage.RecoveryEvent",
           leveldb_env::IndicatesDiskFull(status)
               ? LocalStorageRecoveryEvent::kOpenFallbackToMemoryDiskFull
-              : LocalStorageRecoveryEvent::kOpenFallbackToMemoryIOError);
+              : LocalStorageRecoveryEvent::kOpenFallbackToMemoryTransientError);
       InitiateConnection(/*in_memory_only=*/true);
       return;
     }
@@ -768,7 +775,7 @@ void LocalStorageImpl::OnGotDatabaseVersion(leveldb::Status status,
   } else {
     // Other read error. Possibly database corruption.
 #if BUILDFLAG(IS_COBALT)
-    if (!in_memory_ && ShouldKeepDatabaseOnError(status)) {
+    if (!in_memory_ && ShouldKeepDatabaseOnError(status, /*opening=*/true)) {
       base::UmaHistogramEnumeration(
           "Cobalt.LocalStorage.RecoveryEvent",
           LocalStorageRecoveryEvent::kVersionReadFallbackToMemory);
@@ -1036,7 +1043,7 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
     // errors), but those commits won't reach OnCommitResult because the area
     // will have been deleted before the commit finishes.
 #if BUILDFLAG(IS_COBALT)
-    if (!in_memory_ && ShouldKeepDatabaseOnError(status)) {
+    if (!in_memory_ && ShouldKeepDatabaseOnError(status, /*opening=*/false)) {
       // Reopen instead: this clears LevelDB's latched write error while
       // keeping the data on disk and the StorageAreas bound to the renderer.
       database_->database()

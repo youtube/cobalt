@@ -1568,7 +1568,7 @@ TEST_F(LocalStorageImplTest, CobaltOpenIOErrorKeepsDiskDataAndRunsInMemory) {
   EXPECT_TRUE(DoTestGet(session_key, &result));
   histograms.ExpectUniqueSample(
       "Cobalt.LocalStorage.RecoveryEvent",
-      LocalStorageRecoveryEvent::kOpenFallbackToMemoryIOError, 1);
+      LocalStorageRecoveryEvent::kOpenFallbackToMemoryTransientError, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 0);
   ShutDownStorage();
 
@@ -1604,6 +1604,40 @@ TEST_F(LocalStorageImplTest, CobaltMissingManifestStillWipesWithRecovery) {
   EXPECT_FALSE(DoTestGet(key, &result));
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+}
+
+TEST_F(LocalStorageImplTest, CobaltPersistentOpenReadErrorStillWipes) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  DoTestPut(key, value);
+  ShutDownStorage();
+
+  // A MANIFEST that can't be read fails every launch, so keeping the database
+  // would run every launch in memory. It must be wiped like upstream.
+  base::FilePath db_path = storage_path()
+                               .Append(kLocalStoragePath)
+                               .AppendASCII(kLocalStorageLeveldbName);
+  base::FileEnumerator file_enum(db_path, false, base::FileEnumerator::FILES,
+                                 FILE_PATH_LITERAL("MANIFEST*"));
+  for (base::FilePath name = file_enum.Next(); !name.empty();
+       name = file_enum.Next()) {
+    ASSERT_TRUE(base::DeleteFile(name));
+    ASSERT_TRUE(base::CreateDirectory(name));
+  }
+
+  base::HistogramTester histograms;
+  InitializeStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_FALSE(DoTestGet(key, &result));
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+
+  // Data written after the wipe persists.
+  DoTestPut(key, value);
+  ResetStorage(storage_path());
+  EXPECT_TRUE(DoTestGet(key, &result));
 }
 
 TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {

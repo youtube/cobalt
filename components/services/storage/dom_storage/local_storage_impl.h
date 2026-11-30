@@ -45,7 +45,7 @@ namespace storage {
 // LINT.IfChange(LocalStorageRecoveryEvent)
 enum class LocalStorageRecoveryEvent {
   kOpenFallbackToMemoryDiskFull = 0,
-  kOpenFallbackToMemoryIOError = 1,
+  kOpenFallbackToMemoryTransientError = 1,
   kVersionReadFallbackToMemory = 2,
   kCommitErrorReopenSucceeded = 3,
   kCommitErrorReopenFailed = 4,
