@@ -273,7 +273,7 @@ export CCACHE_COMPILERCHECK=content
 export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro
 export CCACHE_BASEDIR=/work/src
 export CCACHE_NOHASHDIR=true
-export CCACHE_CPP2=no
+export CCACHE_NOCPP2=true
 ccache -M 10G
 ccache -s
 
