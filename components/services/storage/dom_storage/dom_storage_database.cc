@@ -100,7 +100,7 @@ leveldb_env::Options MakeOptions() {
 void RecordMissingCurrentFile(leveldb::Env* env, const std::string& db_path) {
   std::vector<std::string> children;
   bool missing_current = false;
-  if (env->GetChildren(db_path, &children).ok() &&
+  if (env && env->GetChildren(db_path, &children).ok() &&
       std::ranges::find(children, "CURRENT") == children.end()) {
     missing_current = std::ranges::any_of(children, [](const std::string& f) {
       return f.starts_with("MANIFEST-") || f.ends_with(".ldb") ||

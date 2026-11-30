@@ -97,9 +97,19 @@ void RecordDatabaseFileError(const char* stage, const leveldb::Status& status) {
   leveldb_env::MethodID method = leveldb_env::kNumEntries;
   base::File::Error error = base::File::FILE_OK;
   leveldb_env::ParseMethodAndError(status, &method, &error);
-  base::UmaHistogramExactLinear(
-      std::string("Cobalt.LocalStorage.DatabaseFileError.") + stage, -error,
-      -base::File::FILE_ERROR_MAX);
+
+  const int sample = -error;
+  const int boundary = -base::File::FILE_ERROR_MAX;
+  if (strcmp(stage, "Open") == 0) {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Open",
+                                  sample, boundary);
+  } else if (strcmp(stage, "Read") == 0) {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Read",
+                                  sample, boundary);
+  } else if (strcmp(stage, "Commit") == 0) {
+    base::UmaHistogramExactLinear(
+        "Cobalt.LocalStorage.DatabaseFileError.Commit", sample, boundary);
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
