@@ -376,8 +376,12 @@ fi
 
 APK="$(find "$OUT_DIR" -type f -name 'Cobalt.apk' | head -n 1)"
 if [ -z "$APK" ]; then
-  echo "ERROR: Cobalt.apk not found in $OUT_DIR"
+  APK="$(find "$OUT_DIR" -type f -name '*.apk' | head -n 1)"
+fi
+if [ -z "$APK" ]; then
+  echo "ERROR: no APK found in $OUT_DIR"
   exit 1
 fi
+echo "====> Using APK: $APK"
 cp "$APK" /out/Cobalt.apk
 echo "====> APK copied to /out/Cobalt.apk ($(stat -c %s /out/Cobalt.apk) bytes)"
