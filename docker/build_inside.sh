@@ -253,6 +253,37 @@ else
   echo "====> Userscript injection already present or target not found; skipping"
 fi
 
+# 7b. Clang 21 compiler-rt pragma workaround
+CRT_FILE=""
+for candidate in \
+  "third_party/compiler-rt/src/lib/builtins/atomic.c" \
+  "third_party/compiler-rt/lib/builtins/atomic.c"
+do
+  if [ -f "$candidate" ]; then
+    CRT_FILE="$candidate"
+    break
+  fi
+done
+if [ -z "$CRT_FILE" ]; then
+  echo "====> compiler-rt atomic.c not found; skipping pragma workaround"
+elif grep -qF 'TizenTube compiler-rt pragma workaround' "$CRT_FILE"; then
+  echo "====> compiler-rt pragma workaround already present; skipping"
+else
+  python3 - "$CRT_FILE" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+marker = (
+    "// TizenTube compiler-rt pragma workaround\n"
+    '#pragma clang diagnostic ignored "-Wignored-pragmas"\n'
+)
+path.write_text(marker + text, encoding="utf-8")
+PY
+  echo "====> Patched $CRT_FILE"
+fi
+
 # 8. Keystore
 mkdir -p ~/.android
 keytool -genkey -v -keystore ~/.android/debug.keystore \

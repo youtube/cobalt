@@ -361,6 +361,44 @@ jobs:
           PY
           git diff -- "$DOC_FILE" || true
 
+      - name: Patch compiler-rt pragma warning (Clang 21)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src
+          CRT_FILE=""
+          for candidate in \
+            "third_party/compiler-rt/src/lib/builtins/atomic.c" \
+            "third_party/compiler-rt/lib/builtins/atomic.c"
+          do
+            if [ -f "$candidate" ]; then
+              CRT_FILE="$candidate"
+              break
+            fi
+          done
+          if [ -z "$CRT_FILE" ]; then
+            echo "compiler-rt atomic.c not found; skipping."
+            exit 0
+          fi
+          if grep -qF 'TizenTube compiler-rt pragma workaround' "$CRT_FILE"; then
+            echo "compiler-rt pragma workaround already present; skipping."
+            exit 0
+          fi
+          python3 - "$CRT_FILE" <<'PY'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8")
+          marker = (
+              "// TizenTube compiler-rt pragma workaround\n"
+              '#pragma clang diagnostic ignored "-Wignored-pragmas"\n'
+          )
+          path.write_text(marker + text, encoding="utf-8")
+          PY
+          echo "====> Patched $CRT_FILE"
+          git diff -- "$CRT_FILE" || true
+
       - name: Generate Android Debug Keystore
         run: |
           set -euo pipefail
