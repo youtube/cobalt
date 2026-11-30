@@ -75,6 +75,15 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    "interval",
                    base::Minutes(1));
 
+// When enabled, background cleanup keeps all GL state, including the EGL
+// display, while a stateful (WebGL/WebGPU) context is alive, so the page can
+// keep rendering after the app is revealed again. Uses more GPU memory while
+// in the background with WebGL open. When disabled, every context is lost and
+// the EGL display is terminated on background cleanup.
+BASE_FEATURE(kCobaltKeepWebGLContextsOnBackground,
+             "CobaltKeepWebGLContextsOnBackground",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, uses Android SurfaceControl for the display compositor with
 // Starboard media, removes the primary UI plane, and releases VizBufferQueue UI
@@ -110,6 +119,25 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltGpuShaderDiskCache,
                    "CobaltGpuShaderDiskCache_size_kb",
                    2048);
+
+// Maximum number of shader entries that GpuDiskCacheReadHelper::LoadCache()
+// preloads at startup, most recently used first. Non-positive values disable
+// the cap.
+BASE_FEATURE_PARAM(int,
+                   kCobaltGpuShaderDiskCacheMaxPreloadEntries,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_entries",
+                   32);
+
+// Maximum age of cached shader entries to preload during cold start. Entries
+// older than `Now() - max_preload_age` are skipped during startup preloading so
+// stale shaders from old web UI versions do not consume preload slots.
+// Non-positive values disable the age cutoff.
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kCobaltGpuShaderDiskCacheMaxPreloadAge,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_age",
+                   base::Days(30));
 #endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
 
