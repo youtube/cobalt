@@ -49,8 +49,7 @@ enum class LocalStorageRecoveryEvent {
   kVersionReadFallbackToMemory = 2,
   kCommitErrorReopenSucceeded = 3,
   kCommitErrorReopenFailed = 4,
-  kCommitSucceededAfterErrors = 5,
-  kMaxValue = kCommitSucceededAfterErrors,
+  kMaxValue = kCommitErrorReopenFailed,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:LocalStorageRecoveryEvent)
 #endif  // BUILDFLAG(IS_COBALT)

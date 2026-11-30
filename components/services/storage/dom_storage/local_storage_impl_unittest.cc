@@ -1570,6 +1570,8 @@ TEST_F(LocalStorageImplTest, CobaltOpenIOErrorKeepsDiskDataAndRunsInMemory) {
       "Cobalt.LocalStorage.RecoveryEvent",
       LocalStorageRecoveryEvent::kOpenFallbackToMemoryTransientError, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 0);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseFileError.Open", 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 0);
   ShutDownStorage();
 
   lock_holder.reset();
@@ -1604,6 +1606,9 @@ TEST_F(LocalStorageImplTest, CobaltMissingManifestStillWipesWithRecovery) {
   EXPECT_FALSE(DoTestGet(key, &result));
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseFileError.Open", 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseWipeResult",
+                                leveldb_env::LEVELDB_STATUS_OK, 1);
 }
 
 TEST_F(LocalStorageImplTest, CobaltPersistentOpenReadErrorStillWipes) {
@@ -1633,6 +1638,8 @@ TEST_F(LocalStorageImplTest, CobaltPersistentOpenReadErrorStillWipes) {
   EXPECT_FALSE(DoTestGet(key, &result));
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseFileError.Open", 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 1);
 
   // Data written after the wipe persists.
   DoTestPut(key, value);
@@ -1658,7 +1665,10 @@ TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {
   context()->GetDatabaseForTesting().PostTaskWithThisObject(
       base::BindOnce([](DomStorageDatabase* db) {
         // Upstream's threshold is "more than 8" consecutive errors.
-        db->FailNextCommitsForTesting(9, leveldb::Status::IOError("EIO"));
+        db->FailNextCommitsForTesting(
+            9, leveldb_env::MakeIOError("000003.log", "EIO",
+                                        leveldb_env::kWritableFileAppend,
+                                        base::File::FILE_ERROR_IO));
       }));
   for (int i = 0; i < 9; ++i) {
     value[0]++;
@@ -1675,6 +1685,10 @@ TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {
       "Cobalt.LocalStorage.RecoveryEvent",
       LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseCommitError", 0);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                -base::File::FILE_ERROR_IO, 9);
+  // The reopen ends the streak, so it is not a recovered streak.
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
   area.FlushForTesting();
   EXPECT_TRUE(area.is_connected());
   area.reset();
@@ -1699,7 +1713,10 @@ TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
   context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
   context()->GetDatabaseForTesting().PostTaskWithThisObject(
       base::BindOnce([](DomStorageDatabase* db) {
-        db->FailNextCommitsForTesting(1, leveldb::Status::IOError("EACCES"));
+        db->FailNextCommitsForTesting(
+            1, leveldb_env::MakeIOError("000004.log", "EACCES",
+                                        leveldb_env::kNewWritableFile,
+                                        base::File::FILE_ERROR_ACCESS_DENIED));
       }));
   // One failed commit, far below the reopen threshold, and no later write to
   // the same key: the value must still reach disk.
@@ -1709,14 +1726,15 @@ TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
   EXPECT_TRUE(put_future.Take());
   context()->FlushStorageKeyForTesting(storage_key);
   RunUntilIdle();
-  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                -base::File::FILE_ERROR_ACCESS_DENIED, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
 
   // The next commit carries the retry and succeeds.
   context()->FlushStorageKeyForTesting(storage_key);
   RunUntilIdle();
-  histograms.ExpectUniqueSample(
-      "Cobalt.LocalStorage.RecoveryEvent",
-      LocalStorageRecoveryEvent::kCommitSucceededAfterErrors, 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.CommitErrorStreak", 1, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
 
   area.reset();
   ResetStorage(storage_path());
@@ -1754,6 +1772,57 @@ TEST_F(LocalStorageImplTest, CobaltCommitCorruptionStillWipesWithRecovery) {
       "Cobalt.LocalStorage.DatabaseCommitError",
       leveldb_env::LevelDBStatusValue::LEVELDB_STATUS_CORRUPTION, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+  // Corruption carries no OS error. DestroyDB() runs asynchronously.
+  RunUntilIdle();
+  EXPECT_EQ(9, histograms.GetBucketCount(
+                   "Cobalt.LocalStorage.DatabaseFileError.Commit", 0));
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 1);
+}
+
+TEST_F(LocalStorageImplTest, CobaltDiagnosticsRecordedWithFeatureDisabled) {
+  base::test::ScopedFeatureList features;
+  features.InitAndDisableFeature(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto key = StdStringToUint8Vector("key");
+  auto other_key = StdStringToUint8Vector("other_key");
+  auto value = StdStringToUint8Vector("value");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(
+            1, leveldb_env::MakeIOError("000004.log", "EACCES",
+                                        leveldb_env::kNewWritableFile,
+                                        base::File::FILE_ERROR_ACCESS_DENIED));
+      }));
+
+  base::HistogramTester histograms;
+  base::test::TestFuture<bool> put_future;
+  area->Put(key, value, std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+  base::test::TestFuture<bool> other_put_future;
+  area->Put(other_key, value, std::nullopt, "source",
+            other_put_future.GetCallback());
+  EXPECT_TRUE(other_put_future.Take());
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                -base::File::FILE_ERROR_ACCESS_DENIED, 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.CommitErrorStreak", 1, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+
+  // Upstream drops the failed batch: only the later write reaches disk.
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_FALSE(DoTestGet(key, &result));
+  EXPECT_TRUE(DoTestGet(other_key, &result));
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

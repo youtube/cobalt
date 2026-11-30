@@ -139,7 +139,6 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="2" label="Version read failed (transient error); ran in memory"/>
   <int value="3" label="Reopened database in place after commit errors"/>
   <int value="4" label="Failed to reopen database after commit errors"/>
-  <int value="5" label="Commit succeeded after earlier commit errors"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/services/storage/dom_storage/local_storage_impl.h:LocalStorageRecoveryEvent) -->

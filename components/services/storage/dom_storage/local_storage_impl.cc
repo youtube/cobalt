@@ -116,6 +116,18 @@ bool ShouldKeepDatabaseOnError(const leveldb::Status& status, bool opening) {
          error == base::File::FILE_ERROR_TOO_MANY_OPENED ||
          error == base::File::FILE_ERROR_NO_MEMORY;
 }
+
+// Records the OS error behind a failed open, VERSION read, or commit in both
+// arms, so fleet data shows which failures happen and how often. FILE_OK means
+// LevelDB reported no OS error (e.g. corruption).
+void RecordDatabaseFileError(const char* stage, const leveldb::Status& status) {
+  leveldb_env::MethodID method = leveldb_env::kNumEntries;
+  base::File::Error error = base::File::FILE_OK;
+  leveldb_env::ParseMethodAndError(status, &method, &error);
+  base::UmaHistogramExactLinear(
+      std::string("Cobalt.LocalStorage.DatabaseFileError.") + stage, -error,
+      -base::File::FILE_ERROR_MAX);
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Limits on the cache size and number of areas in memory, over which the areas
@@ -716,6 +728,9 @@ void LocalStorageImpl::OnDatabaseOpened(leveldb::Status status) {
     // If we failed to open the database, try to delete and recreate the
     // database, or ultimately fallback to an in-memory database.
 #if BUILDFLAG(IS_COBALT)
+    if (!in_memory_) {
+      RecordDatabaseFileError("Open", status);
+    }
     if (!in_memory_ && ShouldKeepDatabaseOnError(status, /*opening=*/true)) {
       // Keep the data on disk and run this session on an in-memory database.
       base::UmaHistogramEnumeration(
@@ -778,6 +793,9 @@ void LocalStorageImpl::OnGotDatabaseVersion(leveldb::Status status,
   } else {
     // Other read error. Possibly database corruption.
 #if BUILDFLAG(IS_COBALT)
+    if (!in_memory_) {
+      RecordDatabaseFileError("Read", status);
+    }
     if (!in_memory_ && ShouldKeepDatabaseOnError(status, /*opening=*/true)) {
       base::UmaHistogramEnumeration(
           "Cobalt.LocalStorage.RecoveryEvent",
@@ -867,6 +885,13 @@ void LocalStorageImpl::DeleteAndRecreateDatabase() {
 
 void LocalStorageImpl::OnDBDestroyed(bool recreate_in_memory,
                                      leveldb::Status status) {
+#if BUILDFLAG(IS_COBALT)
+  // DestroyDB() fails, for example, while another holder keeps the LOCK or the
+  // directory is read-only, so not every wipe attempt deletes data.
+  base::UmaHistogramEnumeration("Cobalt.LocalStorage.DatabaseWipeResult",
+                                leveldb_env::GetLevelDBStatusUMAValue(status),
+                                leveldb_env::LEVELDB_STATUS_MAX);
+#endif
   // We're essentially ignoring the status here. Even if destroying failed we
   // still want to go ahead and try to recreate.
   InitiateConnection(recreate_in_memory);
@@ -1028,16 +1053,14 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
       << connection_state_;
   if (status.ok()) {
 #if BUILDFLAG(IS_COBALT)
-    if (commit_error_count_ > 0 && !in_memory_ &&
-        base::FeatureList::IsEnabled(
-            base::features::kCobaltLocalStorageErrorRecovery)) {
-      base::UmaHistogramEnumeration(
-          "Cobalt.LocalStorage.RecoveryEvent",
-          LocalStorageRecoveryEvent::kCommitSucceededAfterErrors);
-      if (std::exchange(retries_stopped_, false)) {
-        for (const auto& it : areas_) {
-          it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
-        }
+    if (commit_error_count_ > 0 && !in_memory_) {
+      // Both arms: how many commits failed in a row before one succeeded.
+      base::UmaHistogramCounts100("Cobalt.LocalStorage.CommitErrorStreak",
+                                  commit_error_count_);
+    }
+    if (std::exchange(retries_stopped_, false)) {
+      for (const auto& it : areas_) {
+        it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
       }
     }
 #endif  // BUILDFLAG(IS_COBALT)
@@ -1047,6 +1070,9 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
 
   commit_error_count_++;
 #if BUILDFLAG(IS_COBALT)
+  if (!in_memory_) {
+    RecordDatabaseFileError("Commit", status);
+  }
   // The failed commit dropped its batch, so those changes would only reach
   // disk if the same keys were written again. Retry the full in-memory maps on
   // the next regular commit, until the reopen budget is spent.
