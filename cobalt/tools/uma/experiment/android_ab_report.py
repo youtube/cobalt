@@ -251,6 +251,7 @@ ENUM_BUCKET_NAMES = {
         2: 'VersionReadFallbackToMemory',
         3: 'CommitErrorReopenSucceeded',
         4: 'CommitErrorReopenFailed',
+        5: 'CommitSucceededAfterErrors',
     },
     'Gpu.GrShaderCacheLoadHitInCache': {
         0: 'ShaderCacheMiss',
