@@ -1366,14 +1366,9 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
     }
     payload->image_to_transfer_cache_id = std::move(image_to_transfer_cache_id);
 
-<<<<<<< HEAD
-    InProcessRasterPayloadRegistry::GetInstance().Register(payload);
-    mem.first<sizeof(payload)>().copy_from(base::byte_span_from_ref(payload));
-=======
     InProcessRasterPayloadRegistry::GetInstance().Register(
         payload, InProcessPayloadOwner());
-    std::memcpy(mem, &payload, sizeof(payload));
->>>>>>> efa469e4f1d (cobalt: Scope raster payloads to their context (#14340))
+    mem.first<sizeof(payload)>().copy_from(base::byte_span_from_ref(payload));
     UnmapRasterCHROMIUM(sizeof(InProcessRasterPayload*),
                         sizeof(InProcessRasterPayload*));
     return true;

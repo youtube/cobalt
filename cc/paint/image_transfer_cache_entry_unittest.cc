@@ -303,8 +303,6 @@ TEST(ImageTransferCacheEntryTestNoYUV, CPUImageAddMipsLater) {
   EXPECT_EQ(pre_mip_image, service_entry.image());
 }
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
 // Clearing one owner's payloads must keep other owners' in-flight payloads.
 TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
@@ -314,19 +312,19 @@ TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
       ClientImageTransferCacheEntry::Image(&bitmap.pixmap()),
       /*needs_mips=*/false);
   const uint32_t size = client_entry.SerializedSizeInProcess();
-  auto destroyed_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
-  auto live_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
+  auto destroyed_storage = PaintOpWriter::AllocateAlignedBuffer(size);
+  auto live_storage = PaintOpWriter::AllocateAlignedBuffer(size);
 
   int destroyed_context = 1;
   int live_context = 2;
   bool destroyed_payload_freed = false;
   bool live_payload_freed = false;
   ASSERT_TRUE(client_entry.SerializeInProcess(
-      base::span(destroyed_storage.get(), size), &destroyed_context,
+      destroyed_storage.as_span(), &destroyed_context,
       base::ScopedClosureRunner(base::BindLambdaForTesting(
           [&] { destroyed_payload_freed = true; }))));
   ASSERT_TRUE(client_entry.SerializeInProcess(
-      base::span(live_storage.get(), size), &live_context,
+      live_storage.as_span(), &live_context,
       base::ScopedClosureRunner(
           base::BindLambdaForTesting([&] { live_payload_freed = true; }))));
 
@@ -340,7 +338,5 @@ TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
-
->>>>>>> efa469e4f1d (cobalt: Scope raster payloads to their context (#14340))
 }  // namespace
 }  // namespace cc

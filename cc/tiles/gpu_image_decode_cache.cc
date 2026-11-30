@@ -1952,60 +1952,6 @@ bool GpuImageDecodeCache::ExceedsCacheLimits() const {
 #endif // BUILDFLAG(IS_COBALT)
 }
 
-<<<<<<< HEAD
-=======
-void GpuImageDecodeCache::InsertTransferCacheEntry(
-    const ClientImageTransferCacheEntry& image_entry,
-    ImageData* image_data) {
-  DCHECK(image_data);
-  uint32_t size = image_entry.SerializedSize();
-
-#if BUILDFLAG(IS_COBALT)
-  bool use_in_process_transfer = false;
-  if (base::FeatureList::IsEnabled(
-          base::features::kCobaltInProcessImageTransferCache) &&
-      task_runner_) {
-    use_in_process_transfer = true;
-    size = image_entry.SerializedSizeInProcess();
-  }
-#endif  // BUILDFLAG(IS_COBALT)
-
-  void* data = context_->ContextSupport()->MapTransferCacheEntry(size);
-  if (data) {
-    // TODO(crbug.com/40285824): Have MapTransferCacheEntry() return a span.
-    bool succeeded = false;
-#if BUILDFLAG(IS_COBALT)
-    if (use_in_process_transfer) {
-      RefImageDecode(image_data);
-      // Owned by this context until the service consumes it.
-      succeeded = image_entry.SerializeInProcess(
-          UNSAFE_TODO(base::span(static_cast<uint8_t*>(data), size)),
-          /*owner=*/context_->ContextSupport(),
-          base::ScopedClosureRunner(base::BindPostTask(
-              task_runner_,
-              base::BindOnce(
-                  &GpuImageDecodeCache::OnInProcessImageTransferCompleted,
-                  weak_ptr_, base::WrapRefCounted(image_data)))));
-    } else
-#endif  // BUILDFLAG(IS_COBALT)
-    {
-      succeeded = image_entry.Serialize(
-          UNSAFE_TODO(base::span(static_cast<uint8_t*>(data), size)));
-    }
-    DCHECK(succeeded);
-    context_->ContextSupport()->UnmapAndCreateTransferCacheEntry(
-        image_entry.UnsafeType(), image_entry.Id());
-    image_data->upload.SetTransferCacheId(image_entry.Id());
-  } else {
-    // Transfer cache entry can fail due to a lost gpu context or failure
-    // to allocate shared memory.  Handle this gracefully.  Mark this
-    // image as "decode failed" so that we do not try to handle it again.
-    // If this was a lost context, we'll recreate this image decode cache.
-    image_data->decode.decode_failure = true;
-  }
-}
-
->>>>>>> efa469e4f1d (cobalt: Scope raster payloads to their context (#14340))
 #if BUILDFLAG(IS_COBALT)
 void GpuImageDecodeCache::OnInProcessImageTransferCompleted(
     scoped_refptr<ImageData> image_data) {
@@ -2357,8 +2303,9 @@ void GpuImageDecodeCache::UploadImageIfNecessary(const DrawImage& draw_image,
 #if BUILDFLAG(IS_COBALT)
       if (use_in_process_transfer) {
         RefImageDecode(image_data);
+        // Owned by this context until the service consumes it.
         succeeded = image_entry.SerializeInProcess(
-            data,
+            data, /*owner=*/context_->ContextSupport(),
             base::ScopedClosureRunner(base::BindPostTask(
                 task_runner_,
                 base::BindOnce(
