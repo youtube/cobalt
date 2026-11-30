@@ -452,9 +452,9 @@ jobs:
           echo "====> Active args.gn configuration:"
           cat ${OUT_DIR}/args.gn
           NPROC=$(nproc)
-          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5.5h safety window)..."
+          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5.25h safety window)..."
           set +e
-          timeout 5.5h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
+          timeout 5.25h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
           NINJA_EXIT=$?
           set -e
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
@@ -463,7 +463,7 @@ jobs:
           if [ ${NINJA_EXIT} -eq 0 ]; then
             echo "====> cobalt_apk build completed successfully!"
           elif [ ${NINJA_EXIT} -eq 124 ]; then
-            echo "====> 5.5h safety timeout reached. Compiler cache saved for continuation run."
+            echo "====> 5.25h safety timeout reached. Compiler cache saved for continuation run."
           else
             echo "====> Compilation error occurred (exit code: ${NINJA_EXIT})."
             exit ${NINJA_EXIT}
@@ -512,7 +512,11 @@ jobs:
         run: |
           OUT_DIR="src/out/${{ inputs.platform }}_${{ inputs.build_type }}"
           APK_FILE=$(find "$OUT_DIR" -type f -name 'Cobalt.apk' | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            APK_FILE=$(find "$OUT_DIR" -type f -name '*.apk' | head -n 1)
+          fi
           if [ -n "$APK_FILE" ]; then
+            echo "====> Using APK: $APK_FILE"
             TAG_NAME="${{ env.COBALT_VERSION }}-${{ inputs.build_type }}"
             RELEASE_TITLE="Cobalt ${{ env.COBALT_VERSION }} (${{ inputs.build_type }})"
             RELEASE_ASSET="Cobalt-${{ env.COBALT_VERSION }}-${{ inputs.platform }}-${{ inputs.build_type }}.apk"
