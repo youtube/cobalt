@@ -217,6 +217,9 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // features::kCobaltFlushHttpServerPropertiesOnPause.
   void FlushHttpServerProperties(
       base::OnceCallback<void(bool flushed)> callback);
+  // Flushes any pending HTTP SimpleCache index write to disk when
+  // kCobaltSimpleCacheIndexBound is enabled.
+  void FlushHttpCacheIndex();
   void DispatchBlur();
   void DispatchFocus();
 

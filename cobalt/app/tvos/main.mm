@@ -30,6 +30,7 @@
 #include "base/time/time.h"
 #include "cobalt/app/cobalt_main_delegate.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
+#include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/h5vcc_runtime/deep_link_manager.h"
 #include "cobalt/browser/tvos/plist_info.h"
 #include "cobalt/shell/browser/shell.h"
@@ -253,6 +254,9 @@ static bool RouteHasHDMIOutput(AVAudioSessionRouteDescription* route) {
 
 - (void)sceneDidEnterBackground:(UIScene*)scene {
   [self freezePage];
+  if (auto* client = cobalt::CobaltContentBrowserClient::Get()) {
+    client->FlushHttpCacheIndex();
+  }
 }
 @end
 

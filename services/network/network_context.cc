@@ -77,6 +77,7 @@
 #include "net/cookies/cookie_monster.h"
 #include "net/cookies/cookie_setting_override.h"
 #include "net/device_bound_sessions/session_service.h"
+#include "net/disk_cache/disk_cache.h"
 #include "net/dns/host_cache.h"
 #include "net/dns/mapped_host_resolver.h"
 #include "net/extras/sqlite/cookie_crypto_delegate.h"
@@ -3557,6 +3558,19 @@ void NetworkContext::FlushHttpServerProperties(
     return;
   }
   http_server_properties->FlushWriteProperties(std::move(callback));
+}
+
+void NetworkContext::FlushHttpCacheIndex() {
+  if (!url_request_context_ ||
+      !url_request_context_->http_transaction_factory()) {
+    return;
+  }
+  if (net::HttpCache* http_cache =
+          url_request_context_->http_transaction_factory()->GetCache()) {
+    if (disk_cache::Backend* backend = http_cache->GetCurrentBackend()) {
+      backend->FlushPendingIndex();
+    }
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

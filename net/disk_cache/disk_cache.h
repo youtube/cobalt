@@ -300,6 +300,9 @@ class NET_EXPORT Backend {
   virtual std::unique_ptr<Iterator> CreateMostRecentIterator(
       size_t max_entries,
       base::Time min_last_used_time);
+
+  // Flushes any pending index writes to disk (for example on backgrounding).
+  virtual void FlushPendingIndex();
 #endif  // BUILDFLAG(IS_COBALT)
 
   // Return a list of cache statistics.

@@ -392,6 +392,7 @@ class TestNetworkContext : public mojom::NetworkContext {
 #if BUILDFLAG(IS_COBALT)
   void FlushHttpServerProperties(
       FlushHttpServerPropertiesCallback callback) override {}
+  void FlushHttpCacheIndex() override {}
 #endif  // BUILDFLAG(IS_COBALT)
 };
 
