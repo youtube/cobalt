@@ -22,13 +22,9 @@ class FeatureParserDelegate(java_cpp_utils.CppConstantParser.Delegate):
   # would parse as:
   #   ExtractConstantName() -> 'ConstantName'
   #   ExtractValue() -> '"StringNameOfTheFeature"' or '"ConstantName"'
-<<<<<<< ours
   # TODO(crbug.com/482451012): Support parsing `BASE_RUNTIME_MUTABLE_FEATURE`
   # macros with mutabilty support in the generated Java code.
-  _FEATURE_RE = re.compile(r'BASE_FEATURE\(\s*(k\w+),')
-=======
   _FEATURE_RE = re.compile(r'(?:BASE_FEATURE|STARBOARD_FEATURE)\(\s*(k\w+),')
->>>>>>> theirs
   _STRING_LITERAL_RE = re.compile(r'"(?:\\"|[^"])*"')
   _constant_name = None  # The name of the current macro.
   _comma_count = 0  # Number of commas seen in the current macro.
