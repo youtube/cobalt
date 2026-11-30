@@ -502,9 +502,9 @@ void LocalStorageImpl::OnDatabaseOpened(
     // If we failed to open the database, try to delete and recreate the
     // database, or ultimately fallback to an in-memory database.
 #if BUILDFLAG(IS_COBALT)
-    status.Log("Cobalt.LocalStorage.DatabaseOpenError",
-               in_memory_ ? DatabaseMetricsType::kInMemory
-                          : DatabaseMetricsType::kOnDisk);
+    outcome.open_status.Log("Cobalt.LocalStorage.DatabaseOpenError",
+                            in_memory_ ? DatabaseMetricsType::kInMemory
+                                       : DatabaseMetricsType::kOnDisk);
 #endif
     DeleteAndRecreateDatabase(DomStorageRecoveryReason::kOpenFailure);
     return;
