@@ -268,7 +268,7 @@ done
 export CCACHE_DIR=/ccache
 export CCACHE_MAXSIZE=10G
 export CCACHE_COMPRESS=true
-export CCACHE_COMPRESSLEVEL=6
+export CCACHE_COMPRESSLEVEL=1
 export CCACHE_COMPILERCHECK=content
 export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro
 export CCACHE_BASEDIR=/work/src
