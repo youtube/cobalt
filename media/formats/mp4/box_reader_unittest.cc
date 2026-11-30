@@ -309,15 +309,16 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderPartialData) {
 
   // ReadTopLevelBoxHeader succeeds because header itself is complete
   EXPECT_EQ(ParseResult::kOk, BoxReader::ReadTopLevelBoxHeader(
-                                  kMdatHeaderOnly, sizeof(kMdatHeaderOnly),
-                                  &media_log_, &type, &box_size));
+                                  kMdatHeaderOnly, &media_log_, &type,
+                                  &box_size));
   EXPECT_EQ(FOURCC_MDAT, type);
   EXPECT_EQ(1048576u, box_size);
 
   // Incomplete header (< 8 bytes) returns kNeedMoreData
   EXPECT_EQ(ParseResult::kNeedMoreData,
-            BoxReader::ReadTopLevelBoxHeader(kMdatHeaderOnly, 7, &media_log_,
-                                             &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(
+                base::span(kMdatHeaderOnly).first(7u), &media_log_, &type,
+                &box_size));
 }
 
 TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderLargeSize) {
@@ -332,14 +333,15 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderLargeSize) {
   size_t box_size = 0;
   for (size_t size = 8; size < sizeof(kHeader); ++size) {
     EXPECT_EQ(ParseResult::kNeedMoreData,
-              BoxReader::ReadTopLevelBoxHeader(kHeader, size, &media_log_,
-                                               &type, &box_size))
+              BoxReader::ReadTopLevelBoxHeader(
+                  base::span(kHeader).first(size), &media_log_, &type,
+                  &box_size))
         << "size " << size;
   }
 
   EXPECT_EQ(ParseResult::kOk,
-            BoxReader::ReadTopLevelBoxHeader(kHeader, sizeof(kHeader),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kHeader, &media_log_, &type,
+                                             &box_size));
   EXPECT_EQ(FOURCC_MDAT, type);
   EXPECT_EQ(1048576u, box_size);
 }
@@ -351,8 +353,8 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderSizeZeroIsError) {
   FourCC type;
   size_t box_size = 0;
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kHeader, sizeof(kHeader),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kHeader, &media_log_, &type,
+                                             &box_size));
 }
 
 TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderSizeSmallerThanHeaderIsError) {
@@ -365,11 +367,11 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderSizeSmallerThanHeaderIsError) {
   FourCC type;
   size_t box_size = 0;
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kShort, sizeof(kShort),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kShort, &media_log_, &type,
+                                             &box_size));
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kShortLarge, sizeof(kShortLarge),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kShortLarge, &media_log_, &type,
+                                             &box_size));
 }
 
 TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderSizeAboveInt32MaxIsError) {
@@ -382,11 +384,11 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderSizeAboveInt32MaxIsError) {
   FourCC type;
   size_t box_size = 0;
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kHuge, sizeof(kHuge), &media_log_,
-                                             &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kHuge, &media_log_, &type,
+                                             &box_size));
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kHugeLarge, sizeof(kHugeLarge),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kHugeLarge, &media_log_, &type,
+                                             &box_size));
 }
 
 TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderInvalidTypeIsError) {
@@ -396,8 +398,8 @@ TEST_F(BoxReaderTest, ReadTopLevelBoxHeaderInvalidTypeIsError) {
   FourCC type;
   size_t box_size = 0;
   EXPECT_EQ(ParseResult::kError,
-            BoxReader::ReadTopLevelBoxHeader(kHeader, sizeof(kHeader),
-                                             &media_log_, &type, &box_size));
+            BoxReader::ReadTopLevelBoxHeader(kHeader, &media_log_, &type,
+                                             &box_size));
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
