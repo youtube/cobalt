@@ -384,7 +384,7 @@ jobs:
           export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro
           export CCACHE_BASEDIR=$PWD
           export CCACHE_NOHASHDIR=true
-          export CCACHE_CPP2=yes
+          export CCACHE_CPP2=no
           ccache -M 9G
           ccache -s
           echo "====> Generating GN build configuration for Cobalt ${COBALT_VERSION}..."
@@ -406,9 +406,9 @@ jobs:
           echo "====> Active args.gn configuration:"
           cat ${OUT_DIR}/args.gn
           NPROC=$(nproc)
-          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (4.2h safety window)..."
+          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5h safety window)..."
           set +e
-          timeout 4.2h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
+          timeout 5h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
           NINJA_EXIT=$?
           set -e
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
@@ -417,7 +417,7 @@ jobs:
           if [ ${NINJA_EXIT} -eq 0 ]; then
             echo "====> cobalt_apk build completed successfully!"
           elif [ ${NINJA_EXIT} -eq 124 ]; then
-            echo "====> 4.2h safety timeout reached. Compiler cache saved for continuation run."
+            echo "====> 5h safety timeout reached. Compiler cache saved for continuation run."
           else
             echo "====> Compilation error occurred (exit code: ${NINJA_EXIT})."
             exit ${NINJA_EXIT}
