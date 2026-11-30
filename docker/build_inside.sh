@@ -284,6 +284,44 @@ PY
   echo "====> Patched $CRT_FILE"
 fi
 
+# 7c. Clang 21 AImageReader availability pragma workaround
+IMAGE_READER_FILE="gpu/command_buffer/service/image_reader_gl_owner.cc"
+if [ ! -f "$IMAGE_READER_FILE" ]; then
+  echo "====> image_reader_gl_owner.cc not found; skipping pragma workaround"
+elif grep -qF 'TizenTube image_reader pragma workaround' "$IMAGE_READER_FILE"; then
+  echo "====> image_reader pragma workaround already present; skipping"
+else
+  python3 - "$IMAGE_READER_FILE" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+push = "#pragma clang attribute push DEFAULT_REQUIRES_ANDROID_API(26)\n"
+pop = "#pragma clang attribute pop\n"
+push_count = text.count(push)
+pop_count = text.count(pop)
+if push_count == 0:
+    print("No availability pragma found; nothing to patch.")
+    sys.exit(0)
+if push_count != 1 or pop_count != 1:
+    sys.exit(
+        f"ERROR: unexpected pragma counts in {path}: "
+        f"push={push_count} pop={pop_count}"
+    )
+marker = (
+    "// TizenTube image_reader pragma workaround\n"
+    "// This availability pragma fails to expand under some Clang 21\n"
+    "// toolchain builds; the resulting -Wunguarded-availability warnings\n"
+    "// are non-fatal because fast builds disable -Werror.\n"
+)
+text = text.replace(push, marker)
+text = text.replace(pop, "")
+path.write_text(text, encoding="utf-8")
+PY
+  echo "====> Removed AImageReader availability pragmas"
+fi
+
 # 8. Keystore
 mkdir -p ~/.android
 keytool -genkey -v -keystore ~/.android/debug.keystore \
