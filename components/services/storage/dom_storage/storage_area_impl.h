@@ -172,9 +172,10 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   void ScheduleImmediateCommit();
 
 #if BUILDFLAG(IS_COBALT)
-  // Rewrites the whole loaded KEYS_AND_VALUES map after the database was
-  // reopened, because failed commits already dropped their batches.
-  void ScheduleRewriteAfterDatabaseReopen();
+  // Queues a rewrite of the whole loaded KEYS_AND_VALUES map, because a failed
+  // commit already dropped its batch. Commits right away if |immediate|,
+  // otherwise on the regular commit timer.
+  void ScheduleRewrite(bool immediate);
 #endif
 
   // Clears the in-memory cache if currently no changes are pending. If there

@@ -90,6 +90,9 @@ const int64_t kCurrentLocalStorageSchemaVersion = 1;
 const int kCommitErrorThreshold = 8;
 
 #if BUILDFLAG(IS_COBALT)
+// How many times one session may reopen the database after commit errors.
+constexpr int kMaxReopensPerSession = 3;
+
 // Cobalt stores sign-in state in Local Storage, so prefer keeping the database
 // over wiping it. After commit errors, keep it on any non-corruption error: a
 // reopen never deletes data. At open, keep it only for errors that heal by
@@ -1029,6 +1032,17 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
   }
 
   commit_error_count_++;
+#if BUILDFLAG(IS_COBALT)
+  // The failed commit dropped its batch, so those changes would only reach
+  // disk if the same keys were written again. Retry the full in-memory maps on
+  // the next regular commit.
+  if (!in_memory_ && connection_state_ != CONNECTION_SHUTDOWN &&
+      ShouldKeepDatabaseOnError(status, /*opening=*/false)) {
+    for (const auto& it : areas_) {
+      it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   if (commit_error_count_ > kCommitErrorThreshold &&
       connection_state_ != CONNECTION_SHUTDOWN) {
     if (tried_to_recover_from_commit_errors_) {
@@ -1069,13 +1083,19 @@ void LocalStorageImpl::OnDatabaseReopened(leveldb::Status status) {
       "Cobalt.LocalStorage.RecoveryEvent",
       status.ok() ? LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded
                   : LocalStorageRecoveryEvent::kCommitErrorReopenFailed);
+  // Allow a few reopens per session, each after another run of errors, so a
+  // reopen during the outage itself doesn't end recovery for the session.
+  commit_error_count_ = 0;
+  if (++reopen_count_ < kMaxReopensPerSession) {
+    tried_to_recover_from_commit_errors_ = false;
+  }
   if (!status.ok()) {
     // Like a failed RewriteDB(): the session continues from memory and the
     // data on disk is left as it was.
     return;
   }
   for (const auto& it : areas_) {
-    it.second->storage_area()->ScheduleRewriteAfterDatabaseReopen();
+    it.second->storage_area()->ScheduleRewrite(/*immediate=*/true);
   }
 }
 #endif  // BUILDFLAG(IS_COBALT)

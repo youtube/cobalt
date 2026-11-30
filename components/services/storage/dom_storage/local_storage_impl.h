@@ -202,6 +202,9 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
   // whole database is thrown away.
   int commit_error_count_ = 0;
   bool tried_to_recover_from_commit_errors_ = false;
+#if BUILDFLAG(IS_COBALT)
+  int reopen_count_ = 0;
+#endif
 
   // The set of Origins which should be cleared on shutdown.
   // this is used by ApplyPolicyUpdates to store which origin

@@ -1685,6 +1685,38 @@ TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {
   EXPECT_EQ(value, result);
 }
 
+TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto old_key = StdStringToUint8Vector("old_key");
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  DoTestPut(old_key, value);
+
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(1, leveldb::Status::IOError("EACCES"));
+      }));
+  // One failed commit, far below the reopen threshold, and no later write to
+  // the same key: the value must still reach disk.
+  base::test::TestFuture<bool> put_future;
+  area->Put(key, value, std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(old_key, &result));
+  EXPECT_TRUE(DoTestGet(key, &result));
+  EXPECT_EQ(value, result);
+}
+
 TEST_F(LocalStorageImplTest, CobaltCommitCorruptionStillWipesWithRecovery) {
   base::test::ScopedFeatureList features(
       base::features::kCobaltLocalStorageErrorRecovery);

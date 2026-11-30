@@ -169,7 +169,7 @@ void StorageAreaImpl::ScheduleImmediateCommit() {
 }
 
 #if BUILDFLAG(IS_COBALT)
-void StorageAreaImpl::ScheduleRewriteAfterDatabaseReopen() {
+void StorageAreaImpl::ScheduleRewrite(bool immediate) {
   if (!database_ || map_state_ != MapState::LOADED_KEYS_AND_VALUES) {
     return;
   }
@@ -178,7 +178,9 @@ void StorageAreaImpl::ScheduleRewriteAfterDatabaseReopen() {
   for (const auto& [key, value] : keys_values_map_) {
     commit_batch_->changed_keys.insert(key);
   }
-  ScheduleImmediateCommit();
+  if (immediate) {
+    ScheduleImmediateCommit();
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
