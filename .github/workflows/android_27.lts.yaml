@@ -88,8 +88,9 @@ jobs:
         with:
           path: |
             ~/.cache/ccache
-          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-${{ github.run_id }}
+          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
           restore-keys: |
+            build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-
             build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-
             build-cobalt-27lts20-${{ inputs.platform }}-
 
@@ -235,7 +236,7 @@ jobs:
           )
           MISSING=0
           for d in "${DOMAINS[@]}"; do
-            if ! grep -qF "$d" "$CSP_FILE"; then
+            if ! grep -qF "\"$d\"" "$CSP_FILE"; then
               MISSING=1
               break
             fi
@@ -371,6 +372,7 @@ jobs:
 
       - name: Generate GN Build Files & Compile Cobalt APK
         run: |
+          set -euo pipefail
           export PATH=$PWD/depot_tools:$PATH
           cd src
           OUT_DIR="out/${{ inputs.platform }}_${{ inputs.build_type }}"
@@ -433,7 +435,7 @@ jobs:
         with:
           path: |
             ~/.cache/ccache
-          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-${{ github.run_id }}
+          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
 
       - name: Inspect generated APKs
         if: always()
@@ -474,7 +476,7 @@ jobs:
               gh release upload "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" --clobber || \
               gh release create "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" \
                 --title "$RELEASE_TITLE" \
-                --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}." || true
+                --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}."
           fi
 
       - name: Auto-Resume Workflow if Timed Out

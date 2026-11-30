@@ -144,7 +144,7 @@ if [ -n "$CSP_FILE" ]; then
   )
   MISSING=0
   for d in "${DOMAINS[@]}"; do
-    if ! grep -qF "$d" "$CSP_FILE"; then MISSING=1; break; fi
+    if ! grep -qF "\"$d\"" "$CSP_FILE"; then MISSING=1; break; fi
   done
   if [ "$MISSING" -ne 0 ]; then
     python3 - "$CSP_FILE" "${DOMAINS[@]}" <<'PY'
