@@ -4,12 +4,8 @@
 
 #include "net/quic/quic_context.h"
 
-<<<<<<< HEAD
-#include "net/base/features.h"
-=======
-#include "base/containers/contains.h"
 #include "build/build_config.h"
->>>>>>> c2f964fbdf5 (cobalt: Defer standalone QUIC ACKs until UDP receive batches finish (#14088))
+#include "net/base/features.h"
 #include "net/quic/platform/impl/quic_chromium_clock.h"
 #include "net/quic/quic_chromium_connection_helper.h"
 #include "net/ssl/cert_compression.h"

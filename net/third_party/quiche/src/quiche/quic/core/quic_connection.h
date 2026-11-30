@@ -2623,23 +2623,18 @@ class QUICHE_EXPORT QuicConnection
 
   const bool quic_test_peer_addr_change_after_normalize_ : 1 =
       GetQuicReloadableFlag(quic_test_peer_addr_change_after_normalize);
-<<<<<<< HEAD
   const bool quic_fix_timeouts_ : 1 = GetQuicReloadableFlag(quic_fix_timeouts);
   bool quic_close_on_idle_timeout_ : 1 =
       GetQuicReloadableFlag(quic_close_on_idle_timeout);
   // True if spin bit is enabled for this connection.
   bool spin_bit_enabled_ : 1 = ShouldEnableSpinBit();
   bool fix_mtu_discovery_ : 1 = GetQuicReloadableFlag(quic_fix_mtu_discovery);
-=======
-
-  const bool quic_fix_timeouts_ = GetQuicReloadableFlag(quic_fix_timeouts);
 
 #if BUILDFLAG(IS_COBALT)
   // Set by the client-only DAOP connection option.
   bool allow_deferring_ack_only_packets_ : 1 = false;
   bool defer_ack_only_packets_ : 1 = false;
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> c2f964fbdf5 (cobalt: Defer standalone QUIC ACKs until UDP receive batches finish (#14088))
 };
 
 }  // namespace quic

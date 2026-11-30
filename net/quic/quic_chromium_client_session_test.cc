@@ -3000,102 +3000,6 @@ TEST_P(QuicChromiumClientSessionTest, SendPeriodicPings) {
   CHECK_EQ(1, keep_alive_timeouts_);
 }
 
-<<<<<<< HEAD
-// Tests that allow_extended_connect() returns false initially (before server
-// sends SETTINGS_ENABLE_CONNECT_PROTOCOL=1), and returns true after receiving
-// the setting. Extended CONNECT is required for WebTransport and WebSocket
-// support over HTTP/3.
-TEST_P(QuicChromiumClientSessionTest, AllowExtendedConnect) {
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-  Initialize();
-  CompleteCryptoHandshake();
-
-  // Initially, allow_extended_connect() should return false because the server
-  // hasn't sent SETTINGS_ENABLE_CONNECT_PROTOCOL=1 yet.
-  EXPECT_FALSE(session_->allow_extended_connect());
-
-  // Simulate receiving SETTINGS_ENABLE_CONNECT_PROTOCOL=1 from the server.
-  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
-
-  // Now allow_extended_connect() should return true.
-  EXPECT_TRUE(session_->allow_extended_connect());
-}
-
-#if BUILDFLAG(ENABLE_WEBSOCKETS)
-// Mixed-stream case where GOAWAY visits both a regular HTTP stream and a
-// WebSocket stream.
-TEST_P(QuicChromiumClientSessionTest,
-       OnHttp3GoAwayWithWebSocketStreamDoesNotCrash) {
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-  Initialize();
-  CompleteCryptoHandshake();
-
-  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
-  ASSERT_TRUE(session_->allow_extended_connect());
-
-  QuicChromiumClientStream* http_stream =
-      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get());
-  ASSERT_TRUE(http_stream);
-  quic::QuicStreamId http_stream_id = http_stream->id();
-  quic::QuicStreamId websocket_stream_id =
-      ActivateWebSocketStream(session_.get());
-
-  EXPECT_NE(nullptr, quic::test::QuicSessionPeer::GetStream(session_.get(),
-                                                            http_stream_id));
-  EXPECT_NE(nullptr, quic::test::QuicSessionPeer::GetStream(
-                         session_.get(), websocket_stream_id));
-
-  // Use the smallest valid client-initiated bidirectional stream ID so GOAWAY
-  // reaches both the HTTP stream and the WebSocket stream.
-  session_->OnHttp3GoAway(/*id=*/0);
-
-  // If the GOAWAY path did not crash, the session should now reject new
-  // outgoing streams.
-  EXPECT_TRUE(session_->goaway_received());
-  EXPECT_EQ(nullptr, QuicChromiumClientSessionPeer::CreateOutgoingStream(
-                         session_.get()));
-}
-
-// Covers the same mixed-stream setup for CloseSessionOnError(), which walks
-// all active streams during session shutdown.
-TEST_P(QuicChromiumClientSessionTest,
-       CloseSessionOnErrorWithWebSocketStreamDoesNotCrash) {
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-  Initialize();
-  CompleteCryptoHandshake();
-
-  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
-
-  ASSERT_TRUE(
-      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get()));
-  ActivateWebSocketStream(session_.get());
-
-  session_->CloseSessionOnError(ERR_ABORTED, quic::QUIC_INTERNAL_ERROR,
-                                quic::ConnectionCloseBehavior::SILENT_CLOSE);
-}
-#endif  // BUILDFLAG(ENABLE_WEBSOCKETS)
-
-TEST_P(QuicChromiumClientSessionTest,
-       OnNetworkMadeDefault_Redundant_FeatureDisabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(
-      features::kQuicIgnoreRedundantOnNetworkMadeDefault);
-
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-=======
 #if BUILDFLAG(IS_COBALT)
 class BatchingDatagramClientSocket : public DatagramClientSocket {
  public:
@@ -3202,6 +3106,15 @@ class BatchingDatagramClientSocket : public DatagramClientSocket {
   }
   handles::NetworkHandle GetBoundNetwork() const override {
     return inner_->GetBoundNetwork();
+  }
+  base::expected<DatagramsMetadata, Error> ReadMultiple(
+      IOBuffer* buf,
+      size_t buf_len,
+      size_t max_message_size,
+      base::OnceCallback<void(base::expected<DatagramsMetadata, Error>)>
+          callback) override {
+    return inner_->ReadMultiple(buf, buf_len, max_message_size,
+                                std::move(callback));
   }
   void ApplySocketTag(const SocketTag& tag) override {
     inner_->ApplySocketTag(tag);
@@ -3312,151 +3225,10 @@ TEST_P(QuicChromiumClientSessionTest,
   quic_data.AddWrite(SYNCHRONOUS, client_maker_.Packet(write_packet_num++)
                                       .AddAckFrame(1, 8, 1)
                                       .Build());
->>>>>>> c2f964fbdf5 (cobalt: Defer standalone QUIC ACKs until UDP receive batches finish (#14088))
   quic_data.AddRead(ASYNC, ERR_IO_PENDING);
   quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
   quic_data.AddSocketDataToFactory(&socket_factory_);
 
-<<<<<<< HEAD
-  // Initialize session with WiFi (kDefaultNetworkForTests) as default.
-  default_network_ = kDefaultNetworkForTests;
-  Initialize(/*migrate_session_on_network_change_v2=*/true);
-  CompleteCryptoHandshake();
-
-  base::HistogramTester histogram_tester;
-
-  // Simulate redundant OnNetworkMadeDefault with the SAME network.
-  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
-
-  // Verify that ALREADY_MIGRATED IS logged because feature is disabled by
-  // default.
-  histogram_tester.ExpectBucketCount(
-      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
-      MIGRATION_STATUS_ALREADY_MIGRATED, 1);
-}
-
-TEST_P(QuicChromiumClientSessionTest,
-       OnNetworkMadeDefault_Redundant_FeatureEnabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
-      features::kQuicIgnoreRedundantOnNetworkMadeDefault);
-
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-
-  // Initialize session with WiFi (kDefaultNetworkForTests) as default.
-  default_network_ = kDefaultNetworkForTests;
-  Initialize(/*migrate_session_on_network_change_v2=*/true);
-  CompleteCryptoHandshake();
-
-  base::HistogramTester histogram_tester;
-
-  // Simulate redundant OnNetworkMadeDefault with the SAME network.
-  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
-
-  // Verify that ALREADY_MIGRATED is NOT logged because feature is enabled.
-  histogram_tester.ExpectBucketCount(
-      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
-      MIGRATION_STATUS_ALREADY_MIGRATED, 0);
-
-  // Reset default network in session to invalid using Peer.
-  // This simulates that the default network was disconnected, but the session
-  // is still running on it.
-  QuicChromiumClientSessionPeer::SetDefaultNetwork(
-      session_.get(), handles::kInvalidNetworkHandle);
-
-  // Call OnNetworkMadeDefault with WiFi again.
-  // Since default_network_ is now invalid, it should NOT return early.
-  // Since GetCurrentNetwork() is WiFi, and new_network is WiFi,
-  // it should detect we are already on WiFi and log ALREADY_MIGRATED.
-  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
-
-  // Verify that ALREADY_MIGRATED IS logged now.
-  histogram_tester.ExpectBucketCount(
-      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
-      MIGRATION_STATUS_ALREADY_MIGRATED, 1);
-}
-
-TEST_P(QuicChromiumClientSessionTest, NoMigrationForProxiedSessionOnHandshake) {
-  ProxyChain proxy_chain(ProxyServer::SCHEME_HTTPS,
-                         HostPortPair("proxy.example.com", 443));
-  session_key_ = QuicSessionKey(
-      kServerHostname, kServerPort, PRIVACY_MODE_DISABLED, proxy_chain,
-      SessionUsage::kDestination, SocketTag(), NetworkAnonymizationKey(),
-      SecureDnsPolicy::kAllow, /*require_dns_https_alpn=*/false,
-      /*disable_cert_verification_network_fetches=*/false,
-      handles::kInvalidNetworkHandle);
-
-  // Initialize with kInvalidNetworkHandle so the test socket gets bound to it
-  // (simulating QuicProxyDatagramClientSocket's behavior).
-  default_network_ = handles::kInvalidNetworkHandle;
-  Initialize(/*migrate_session_on_network_change_v2=*/true);
-
-  // Now set the session's default_network_ to a valid handle, simulating the
-  // physical user's network. This creates the exact mismatch condition for the
-  // bug.
-  QuicChromiumClientSessionPeer::SetDefaultNetwork(
-      session_.get(), handles::kInvalidNetworkHandle + 1);
-
-  QuicChromiumClientSessionPeer::OnCryptoHandshakeComplete(session_.get());
-
-  // The timer MUST NOT be running for a proxied session.
-  EXPECT_FALSE(
-      QuicChromiumClientSessionPeer::IsMigrateBackToDefaultNetworkTimerRunning(
-          session_.get()));
-}
-
-TEST_P(QuicChromiumClientSessionTest, GoingAwaySessionDoesNotKeepAlive) {
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-  Initialize();
-  CompleteCryptoHandshake();
-
-  // Enable periodic ping.
-  session_->SetPeriodicConnectionKeepAlive(true);
-  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
-
-  // Mark session as going away.
-  session_->SetGoingAwayForTesting(true);
-
-  // If there are no active streams, it should NOT keep connection alive.
-  EXPECT_EQ(0u, session_->GetNumActiveStreams());
-  EXPECT_FALSE(session_->ShouldKeepConnectionAlive());
-}
-
-TEST_P(QuicChromiumClientSessionTest,
-       GoingAwaySessionWithActiveStreamsKeepsAlive) {
-  MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-  Initialize();
-  CompleteCryptoHandshake();
-
-  // Enable periodic ping.
-  session_->SetPeriodicConnectionKeepAlive(true);
-  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
-
-  // Create an active stream.
-  QuicChromiumClientStream* stream =
-      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get());
-  EXPECT_TRUE(stream);
-  EXPECT_EQ(1u, session_->GetNumActiveStreams());
-
-  // Mark session as going away.
-  session_->SetGoingAwayForTesting(true);
-
-  // If there are active streams, it should STILL keep connection alive.
-  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
-}
-=======
   MockQuicData batch_backing_data(version_);
   batch_backing_data.AddRead(ASYNC, ERR_IO_PENDING);
   batch_backing_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
@@ -3630,7 +3402,243 @@ TEST_P(QuicChromiumClientSessionTest,
   EXPECT_TRUE(quic_data.AllWriteDataConsumed());
 }
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> c2f964fbdf5 (cobalt: Defer standalone QUIC ACKs until UDP receive batches finish (#14088))
+
+// Tests that allow_extended_connect() returns false initially (before server
+// sends SETTINGS_ENABLE_CONNECT_PROTOCOL=1), and returns true after receiving
+// the setting. Extended CONNECT is required for WebTransport and WebSocket
+// support over HTTP/3.
+TEST_P(QuicChromiumClientSessionTest, AllowExtendedConnect) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  // Initially, allow_extended_connect() should return false because the server
+  // hasn't sent SETTINGS_ENABLE_CONNECT_PROTOCOL=1 yet.
+  EXPECT_FALSE(session_->allow_extended_connect());
+
+  // Simulate receiving SETTINGS_ENABLE_CONNECT_PROTOCOL=1 from the server.
+  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+
+  // Now allow_extended_connect() should return true.
+  EXPECT_TRUE(session_->allow_extended_connect());
+}
+
+#if BUILDFLAG(ENABLE_WEBSOCKETS)
+// Mixed-stream case where GOAWAY visits both a regular HTTP stream and a
+// WebSocket stream.
+TEST_P(QuicChromiumClientSessionTest,
+       OnHttp3GoAwayWithWebSocketStreamDoesNotCrash) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+  ASSERT_TRUE(session_->allow_extended_connect());
+
+  QuicChromiumClientStream* http_stream =
+      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get());
+  ASSERT_TRUE(http_stream);
+  quic::QuicStreamId http_stream_id = http_stream->id();
+  quic::QuicStreamId websocket_stream_id =
+      ActivateWebSocketStream(session_.get());
+
+  EXPECT_NE(nullptr, quic::test::QuicSessionPeer::GetStream(session_.get(),
+                                                            http_stream_id));
+  EXPECT_NE(nullptr, quic::test::QuicSessionPeer::GetStream(
+                         session_.get(), websocket_stream_id));
+
+  // Use the smallest valid client-initiated bidirectional stream ID so GOAWAY
+  // reaches both the HTTP stream and the WebSocket stream.
+  session_->OnHttp3GoAway(/*id=*/0);
+
+  // If the GOAWAY path did not crash, the session should now reject new
+  // outgoing streams.
+  EXPECT_TRUE(session_->goaway_received());
+  EXPECT_EQ(nullptr, QuicChromiumClientSessionPeer::CreateOutgoingStream(
+                         session_.get()));
+}
+
+// Covers the same mixed-stream setup for CloseSessionOnError(), which walks
+// all active streams during session shutdown.
+TEST_P(QuicChromiumClientSessionTest,
+       CloseSessionOnErrorWithWebSocketStreamDoesNotCrash) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+
+  ASSERT_TRUE(
+      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get()));
+  ActivateWebSocketStream(session_.get());
+
+  session_->CloseSessionOnError(ERR_ABORTED, quic::QUIC_INTERNAL_ERROR,
+                                quic::ConnectionCloseBehavior::SILENT_CLOSE);
+}
+#endif  // BUILDFLAG(ENABLE_WEBSOCKETS)
+
+TEST_P(QuicChromiumClientSessionTest,
+       OnNetworkMadeDefault_Redundant_FeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kQuicIgnoreRedundantOnNetworkMadeDefault);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  // Initialize session with WiFi (kDefaultNetworkForTests) as default.
+  default_network_ = kDefaultNetworkForTests;
+  Initialize(/*migrate_session_on_network_change_v2=*/true);
+  CompleteCryptoHandshake();
+
+  base::HistogramTester histogram_tester;
+
+  // Simulate redundant OnNetworkMadeDefault with the SAME network.
+  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
+
+  // Verify that ALREADY_MIGRATED IS logged because feature is disabled by
+  // default.
+  histogram_tester.ExpectBucketCount(
+      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
+      MIGRATION_STATUS_ALREADY_MIGRATED, 1);
+}
+
+TEST_P(QuicChromiumClientSessionTest,
+       OnNetworkMadeDefault_Redundant_FeatureEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kQuicIgnoreRedundantOnNetworkMadeDefault);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  // Initialize session with WiFi (kDefaultNetworkForTests) as default.
+  default_network_ = kDefaultNetworkForTests;
+  Initialize(/*migrate_session_on_network_change_v2=*/true);
+  CompleteCryptoHandshake();
+
+  base::HistogramTester histogram_tester;
+
+  // Simulate redundant OnNetworkMadeDefault with the SAME network.
+  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
+
+  // Verify that ALREADY_MIGRATED is NOT logged because feature is enabled.
+  histogram_tester.ExpectBucketCount(
+      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
+      MIGRATION_STATUS_ALREADY_MIGRATED, 0);
+
+  // Reset default network in session to invalid using Peer.
+  // This simulates that the default network was disconnected, but the session
+  // is still running on it.
+  QuicChromiumClientSessionPeer::SetDefaultNetwork(
+      session_.get(), handles::kInvalidNetworkHandle);
+
+  // Call OnNetworkMadeDefault with WiFi again.
+  // Since default_network_ is now invalid, it should NOT return early.
+  // Since GetCurrentNetwork() is WiFi, and new_network is WiFi,
+  // it should detect we are already on WiFi and log ALREADY_MIGRATED.
+  session_->OnNetworkMadeDefault(kDefaultNetworkForTests);
+
+  // Verify that ALREADY_MIGRATED IS logged now.
+  histogram_tester.ExpectBucketCount(
+      "Net.QuicSession.ConnectionMigration.OnNetworkMadeDefault",
+      MIGRATION_STATUS_ALREADY_MIGRATED, 1);
+}
+
+TEST_P(QuicChromiumClientSessionTest, NoMigrationForProxiedSessionOnHandshake) {
+  ProxyChain proxy_chain(ProxyServer::SCHEME_HTTPS,
+                         HostPortPair("proxy.example.com", 443));
+  session_key_ = QuicSessionKey(
+      kServerHostname, kServerPort, PRIVACY_MODE_DISABLED, proxy_chain,
+      SessionUsage::kDestination, SocketTag(), NetworkAnonymizationKey(),
+      SecureDnsPolicy::kAllow, /*require_dns_https_alpn=*/false,
+      /*disable_cert_verification_network_fetches=*/false,
+      handles::kInvalidNetworkHandle);
+
+  // Initialize with kInvalidNetworkHandle so the test socket gets bound to it
+  // (simulating QuicProxyDatagramClientSocket's behavior).
+  default_network_ = handles::kInvalidNetworkHandle;
+  Initialize(/*migrate_session_on_network_change_v2=*/true);
+
+  // Now set the session's default_network_ to a valid handle, simulating the
+  // physical user's network. This creates the exact mismatch condition for the
+  // bug.
+  QuicChromiumClientSessionPeer::SetDefaultNetwork(
+      session_.get(), handles::kInvalidNetworkHandle + 1);
+
+  QuicChromiumClientSessionPeer::OnCryptoHandshakeComplete(session_.get());
+
+  // The timer MUST NOT be running for a proxied session.
+  EXPECT_FALSE(
+      QuicChromiumClientSessionPeer::IsMigrateBackToDefaultNetworkTimerRunning(
+          session_.get()));
+}
+
+TEST_P(QuicChromiumClientSessionTest, GoingAwaySessionDoesNotKeepAlive) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  // Enable periodic ping.
+  session_->SetPeriodicConnectionKeepAlive(true);
+  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
+
+  // Mark session as going away.
+  session_->SetGoingAwayForTesting(true);
+
+  // If there are no active streams, it should NOT keep connection alive.
+  EXPECT_EQ(0u, session_->GetNumActiveStreams());
+  EXPECT_FALSE(session_->ShouldKeepConnectionAlive());
+}
+
+TEST_P(QuicChromiumClientSessionTest,
+       GoingAwaySessionWithActiveStreamsKeepsAlive) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  // Enable periodic ping.
+  session_->SetPeriodicConnectionKeepAlive(true);
+  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
+
+  // Create an active stream.
+  QuicChromiumClientStream* stream =
+      QuicChromiumClientSessionPeer::CreateOutgoingStream(session_.get());
+  EXPECT_TRUE(stream);
+  EXPECT_EQ(1u, session_->GetNumActiveStreams());
+
+  // Mark session as going away.
+  session_->SetGoingAwayForTesting(true);
+
+  // If there are active streams, it should STILL keep connection alive.
+  EXPECT_TRUE(session_->ShouldKeepConnectionAlive());
+}
 
 }  // namespace
 

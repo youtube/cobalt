@@ -643,7 +643,7 @@ void QuicConnection::SetFromConfig(const QuicConfig& config) {
   }
 
 #if BUILDFLAG(IS_COBALT)
-  if (perspective_ == Perspective::IS_CLIENT && version().HasIetfQuicFrames() &&
+  if (perspective_ == Perspective::IS_CLIENT && version().IsIetfQuic() &&
       (config.HasClientRequestedIndependentOption(kDAOP, perspective_) ||
        config.HasClientSentConnectionOption(kDAOP, perspective_))) {
     allow_deferring_ack_only_packets_ = true;
@@ -2998,11 +2998,7 @@ void QuicConnection::OnCanWrite() {
     // Send an ACK now because either 1) we were write blocked when we last
     // tried to send an ACK, or 2) both ack alarm and send alarm were set to
     // go off together.
-    if (SupportsMultiplePacketNumberSpaces()) {
-      SendAllPendingAcks();
-    } else {
-      SendAck();
-    }
+    SendAllPendingAcks();
   }
 #else
   if (ack_timeout.IsInitialized() && ack_timeout <= clock_->ApproximateNow()) {
@@ -5155,10 +5151,8 @@ QuicConnection::ScopedPacketFlusher::~ScopedPacketFlusher() {
                 connection_->clock_->ApproximateNow()) {
           // If send alarm will go off soon, let send alarm send the ACK.
           connection_->ack_alarm().Cancel();
-        } else if (connection_->SupportsMultiplePacketNumberSpaces()) {
-          connection_->SendAllPendingAcks();
         } else {
-          connection_->SendAck();
+          connection_->SendAllPendingAcks();
         }
       }
     }
