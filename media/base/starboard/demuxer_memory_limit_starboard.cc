@@ -111,12 +111,12 @@ void SetVideoBufferSizeReductionPercent(int reduction_pct) {
   g_video_buffer_size_reduction_percent = reduction_pct;
 }
 
-base::ByteCount GetDemuxerStreamAudioMemoryLimit(
+base::ByteSize GetDemuxerStreamAudioMemoryLimit(
     const AudioDecoderConfig* /*audio_config*/) {
-  return GetAudioDecoderBufferLimitBytes();
+  return base::ByteSize(GetAudioDecoderBufferLimitBytes().InBytesUnsigned());
 }
 
-base::ByteCount GetDemuxerStreamVideoMemoryLimit(
+base::ByteSize GetDemuxerStreamVideoMemoryLimit(
     DemuxerType /*demuxer_type*/,
     const VideoDecoderConfig* video_config) {
   base::ByteCount limit;
@@ -140,13 +140,13 @@ base::ByteCount GetDemuxerStreamVideoMemoryLimit(
               << (g_video_buffer_size_reduction_percent.load().has_value()
                       ? "; H5vcc reduction percent ignored."
                       : ".");
-    return new_limit;
+    return base::ByteSize(new_limit.InBytesUnsigned());
   }
 
   std::optional<int> reduction_pct =
       g_video_buffer_size_reduction_percent.load();
   if (!reduction_pct.has_value()) {
-    return limit;
+    return base::ByteSize(limit.InBytesUnsigned());
   }
 
   // Multiplying limit by uint64_t remaining_pct preserves full precision and
@@ -154,11 +154,10 @@ base::ByteCount GetDemuxerStreamVideoMemoryLimit(
   // overflow.
   const uint64_t remaining_pct = 100 - reduction_pct.value();
 
-  return base::ByteCount::FromUnsigned(
-      (limit.InBytesUnsigned() * remaining_pct) / 100);
+  return base::ByteSize((limit.InBytesUnsigned() * remaining_pct) / 100);
 }
 
-base::ByteCount GetDemuxerMemoryLimit(DemuxerType demuxer_type) {
+base::ByteSize GetDemuxerMemoryLimit(DemuxerType demuxer_type) {
   return GetDemuxerStreamAudioMemoryLimit(nullptr) +
          GetDemuxerStreamVideoMemoryLimit(demuxer_type, nullptr);
 }
