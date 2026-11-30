@@ -12,13 +12,6 @@
 namespace base {
 
 size_t GetDefaultThreadStackSize(const pthread_attr_t& attributes) {
-<<<<<<< HEAD
-#ifdef THREAD_SANITIZER
-  // ThreadSanitizer bloats the stack heavily. Evidence has been that the
-  // default stack size isn't enough for some browser tests.
-  return 2 * (1 << 23);  // 2 times 8192K (the default stack size on Linux).
-#elifdef __GLIBC__
-=======
 #if !defined(THREAD_SANITIZER) && !defined(ADDRESS_SANITIZER) && \
     BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD) &&           \
     defined(ARCH_CPU_32_BITS)
@@ -30,8 +23,11 @@ size_t GetDefaultThreadStackSize(const pthread_attr_t& attributes) {
     return 256 * 1024;
   }
 #endif
-#if !defined(THREAD_SANITIZER) && defined(__GLIBC__)
->>>>>>> 8f84360ef58 (starboard: Reduce default helper thread stack size to 256KB (#14102))
+#ifdef THREAD_SANITIZER
+  // ThreadSanitizer bloats the stack heavily. Evidence has been that the
+  // default stack size isn't enough for some browser tests.
+  return 2 * (1 << 23);  // 2 times 8192K (the default stack size on Linux).
+#elifdef __GLIBC__
   // Generally glibc sets ample default stack sizes, so use the default there.
   return 0;
 #else

@@ -9,11 +9,8 @@
 #include <array>
 
 #include "base/compiler_specific.h"
-<<<<<<< HEAD
-#include "base/message_loop/message_pump_type.h"
-=======
 #include "base/features.h"
->>>>>>> 8f84360ef58 (starboard: Reduce default helper thread stack size to 256KB (#14102))
+#include "base/message_loop/message_pump_type.h"
 #include "base/process/process.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/task/thread_type.h"
