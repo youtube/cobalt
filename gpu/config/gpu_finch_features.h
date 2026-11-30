@@ -33,11 +33,24 @@ GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltKeepWebGLContextsOnBackground);
 
 #if BUILDFLAG(IS_ANDROID)
+<<<<<<< HEAD
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                              kCobaltRemoveUiPlaneDestroyBuffersDelay);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuShaderDiskCache);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltGpuShaderDiskCacheSizeKb);
+=======
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                                      kCobaltRemoveUiPlaneDestroyBuffersDelay);
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuShaderDiskCache);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltGpuShaderDiskCacheSizeKb);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltGpuShaderDiskCacheMaxPreloadEntries);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                                      kCobaltGpuShaderDiskCacheMaxPreloadAge);
+>>>>>>> 042a1b7ad98 ([Storage] Bound GPU shader disk cache cold-start preload in MRU order (#13559))
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #endif  // BUILDFLAG(IS_COBALT)

@@ -1199,4 +1199,24 @@ void GpuChannelManager::StoreShader(const std::string& key,
   delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, shader);
 }
 
+<<<<<<< HEAD
+=======
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+void GpuChannelManager::TouchShaderOnDisk(const std::string& key) {
+  // Reuse `StoreBlobToDisk` with an empty blob so `GpuDiskCache::Cache()`
+  // refreshes the entry's LRU timestamp via `backend_->OnExternalCacheHit(key)`
+  // without rewriting shader bytes or adding a separate `GpuHost` Mojo IPC.
+  delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, std::string());
+}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
+void GpuChannelManager::SetImageDecodeAcceleratorWorkerForTesting(
+    ImageDecodeAcceleratorWorker* worker) {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+
+  DCHECK(gpu_channels_.empty());
+  image_decode_accelerator_worker_ = worker;
+}
+
+>>>>>>> 042a1b7ad98 ([Storage] Bound GPU shader disk cache cold-start preload in MRU order (#13559))
 }  // namespace gpu

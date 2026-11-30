@@ -184,6 +184,25 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltGpuShaderDiskCache,
                    "CobaltGpuShaderDiskCache_size_kb",
                    2048);
+
+// Maximum number of shader entries that GpuDiskCacheReadHelper::LoadCache()
+// preloads at startup, most recently used first. Non-positive values disable
+// the cap.
+BASE_FEATURE_PARAM(int,
+                   kCobaltGpuShaderDiskCacheMaxPreloadEntries,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_entries",
+                   32);
+
+// Maximum age of cached shader entries to preload during cold start. Entries
+// older than `Now() - max_preload_age` are skipped during startup preloading so
+// stale shaders from old web UI versions do not consume preload slots.
+// Non-positive values disable the age cutoff.
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kCobaltGpuShaderDiskCacheMaxPreloadAge,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_age",
+                   base::Days(30));
 #endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
 
