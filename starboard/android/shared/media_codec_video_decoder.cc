@@ -397,6 +397,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
       has_new_texture_available_(false),
+      stream_info_(stream_config.video_stream_info),
       initial_number_of_preroll_frames_(
           pipeline_config.experimental_features
               .Get(kMediaVideoDecoderInitialPrerollCount)
@@ -441,7 +442,6 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     SB_DCHECK_EQ(output_mode_, kSbPlayerOutputModeDecodeToTexture);
   }
 
-  stream_info_ = stream_config.video_stream_info;
   if (!needs_fps_to_initialize_codec_) {
     auto result = InitializeCodec(stream_config.video_stream_info);
     if (!result) {
