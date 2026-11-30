@@ -61,6 +61,7 @@ jobs:
 
       - name: Install System Dependencies, 32-bit Arch & ccache
         run: |
+          set -euo pipefail
           dpkg --add-architecture i386
           apt-get update
           apt-get install -y --no-install-recommends \
@@ -96,6 +97,7 @@ jobs:
 
       - name: Set up Depot Tools & Sync Dependencies
         run: |
+          set -euo pipefail
           git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
           export PATH=$PWD/depot_tools:$PATH
           echo "$PWD/depot_tools" >> $GITHUB_PATH
@@ -157,7 +159,9 @@ jobs:
           echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
 
       - name: Patch Cobalt Shell Resource List
+        shell: bash
         run: |
+          set -euo pipefail
           cd src
           python3 - <<'PY'
           from pathlib import Path
@@ -359,6 +363,7 @@ jobs:
 
       - name: Generate Android Debug Keystore
         run: |
+          set -euo pipefail
           OUT_DIR="out/${{ inputs.platform }}_${{ inputs.build_type }}"
           mkdir -p ~/.android
           keytool -genkey -v -keystore ~/.android/debug.keystore \
@@ -406,9 +411,9 @@ jobs:
           echo "====> Active args.gn configuration:"
           cat ${OUT_DIR}/args.gn
           NPROC=$(nproc)
-          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5h safety window)..."
+          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5.5h safety window)..."
           set +e
-          timeout 5h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
+          timeout 5.5h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
           NINJA_EXIT=$?
           set -e
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
@@ -417,7 +422,7 @@ jobs:
           if [ ${NINJA_EXIT} -eq 0 ]; then
             echo "====> cobalt_apk build completed successfully!"
           elif [ ${NINJA_EXIT} -eq 124 ]; then
-            echo "====> 5h safety timeout reached. Compiler cache saved for continuation run."
+            echo "====> 5.5h safety timeout reached. Compiler cache saved for continuation run."
           else
             echo "====> Compilation error occurred (exit code: ${NINJA_EXIT})."
             exit ${NINJA_EXIT}
