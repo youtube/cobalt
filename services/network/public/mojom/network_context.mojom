@@ -657,7 +657,6 @@ struct NetworkContextParams {
   // embedders like Android WebView to respect the system's ECH policy.
   bool use_platform_ech_policy = false;
 
-<<<<<<< ours
   // Used to notify clients about authentication and certificate events for
   // background requests related to Device Bound Sessions that originate
   // directly from the Network Service. Reuses the
@@ -666,7 +665,7 @@ struct NetworkContextParams {
   // do not have an associated `URLLoaderFactory`.
   pending_remote<URLLoaderNetworkServiceObserver>?
       device_bound_sessions_network_observer;
-=======
+
   // Extra request headers (e.g. Cobalt's Sec-CH-UA-Co-* client hints) that the
   // network service adds to URLLoader requests targeting potentially
   // trustworthy URLs (and strips on untrustworthy redirect hops). This avoids
@@ -674,7 +673,6 @@ struct NetworkContextParams {
   // would need. The headers are fixed for the lifetime of the context.
   [EnableIf=is_cobalt]
   map<string, string> cobalt_extra_request_headers;
->>>>>>> theirs
 };
 
 struct NetworkConditions {
