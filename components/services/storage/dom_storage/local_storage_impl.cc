@@ -1027,6 +1027,20 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
          connection_state_ == CONNECTION_SHUTDOWN)
       << connection_state_;
   if (status.ok()) {
+#if BUILDFLAG(IS_COBALT)
+    if (commit_error_count_ > 0 && !in_memory_ &&
+        base::FeatureList::IsEnabled(
+            base::features::kCobaltLocalStorageErrorRecovery)) {
+      base::UmaHistogramEnumeration(
+          "Cobalt.LocalStorage.RecoveryEvent",
+          LocalStorageRecoveryEvent::kCommitSucceededAfterErrors);
+      if (std::exchange(retries_stopped_, false)) {
+        for (const auto& it : areas_) {
+          it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+        }
+      }
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     commit_error_count_ = 0;
     return;
   }
@@ -1035,11 +1049,16 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
 #if BUILDFLAG(IS_COBALT)
   // The failed commit dropped its batch, so those changes would only reach
   // disk if the same keys were written again. Retry the full in-memory maps on
-  // the next regular commit.
+  // the next regular commit, until the reopen budget is spent.
   if (!in_memory_ && connection_state_ != CONNECTION_SHUTDOWN &&
       ShouldKeepDatabaseOnError(status, /*opening=*/false)) {
-    for (const auto& it : areas_) {
-      it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+    if (reopen_count_ < kMaxReopensPerSession ||
+        commit_error_count_ <= kCommitErrorThreshold) {
+      for (const auto& it : areas_) {
+        it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+      }
+    } else {
+      retries_stopped_ = true;
     }
   }
 #endif  // BUILDFLAG(IS_COBALT)

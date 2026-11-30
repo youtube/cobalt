@@ -411,9 +411,10 @@ DomStorageDatabase::Status DomStorageDatabase::Commit(
   }
   base::ElapsedTimer commit_timer;
   Status status = db_->Write(CreateSyncWriteOptions(), batch);
-  // Only record commit latency for persistent on-disk LocalStorage LevelDB
-  // databases (excluding both in-memory DBs and on-disk SessionStorage DBs).
-  if (!env_ && is_local_storage_) {
+  // Only record commit latency for successful commits to persistent on-disk
+  // LocalStorage LevelDB databases (excluding failed commits, in-memory DBs,
+  // and on-disk SessionStorage DBs).
+  if (status.ok() && !env_ && is_local_storage_) {
     base::UmaHistogramTimes("Cobalt.Storage.LocalStorage.CommitDuration",
                             commit_timer.Elapsed());
   }

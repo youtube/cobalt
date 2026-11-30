@@ -382,9 +382,12 @@ Always run the pretty print utility on this file after editing:
   <summary>
     Records when CobaltLocalStorageErrorRecovery keeps the Local Storage
     database instead of wiping it: a failed open or version read that runs the
-    session in memory, or an in-place reopen after repeated commit errors. In
-    those cases Cobalt.LocalStorage.Database{Open,Read,Commit}Error is not
-    recorded, so those histograms count actual wipes.
+    session in memory, an in-place reopen after repeated commit errors, or a
+    commit that succeeded after earlier commit errors (the failed changes are
+    retried from memory). In those cases
+    Cobalt.LocalStorage.Database{Open,Read,Commit}Error is not recorded, so
+    those histograms count actual wipes. Recorded only when the feature is
+    enabled.
   </summary>
 </histogram>
 

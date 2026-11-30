@@ -49,7 +49,8 @@ enum class LocalStorageRecoveryEvent {
   kVersionReadFallbackToMemory = 2,
   kCommitErrorReopenSucceeded = 3,
   kCommitErrorReopenFailed = 4,
-  kMaxValue = kCommitErrorReopenFailed,
+  kCommitSucceededAfterErrors = 5,
+  kMaxValue = kCommitSucceededAfterErrors,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:LocalStorageRecoveryEvent)
 #endif  // BUILDFLAG(IS_COBALT)
@@ -204,6 +205,9 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
   bool tried_to_recover_from_commit_errors_ = false;
 #if BUILDFLAG(IS_COBALT)
   int reopen_count_ = 0;
+  // Set when timed retries stop after the reopen budget is spent, so the next
+  // successful commit rewrites what the failed ones dropped.
+  bool retries_stopped_ = false;
 #endif
 
   // The set of Origins which should be cleared on shutdown.

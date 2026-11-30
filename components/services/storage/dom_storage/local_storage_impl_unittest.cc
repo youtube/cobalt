@@ -1703,11 +1703,20 @@ TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
       }));
   // One failed commit, far below the reopen threshold, and no later write to
   // the same key: the value must still reach disk.
+  base::HistogramTester histograms;
   base::test::TestFuture<bool> put_future;
   area->Put(key, value, std::nullopt, "source", put_future.GetCallback());
   EXPECT_TRUE(put_future.Take());
   context()->FlushStorageKeyForTesting(storage_key);
   RunUntilIdle();
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+
+  // The next commit carries the retry and succeeds.
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+  histograms.ExpectUniqueSample(
+      "Cobalt.LocalStorage.RecoveryEvent",
+      LocalStorageRecoveryEvent::kCommitSucceededAfterErrors, 1);
 
   area.reset();
   ResetStorage(storage_path());
