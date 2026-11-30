@@ -278,8 +278,9 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
         });
   }
 
-  // Experimental features with the H5VCC codec creation retry |setting|, which
-  // is the retry count when it fits in the low byte (default base delay).
+  // Experimental features with the packed H5VCC codec creation retry
+  // |setting|: the retry count in bits 0-7 and the base delay in milliseconds
+  // in bits 8-15.
   static ExperimentalFeatures CodecCreationRetryFeatures(int setting) {
     return ExperimentalFeatures(ExperimentalFeatures::Map{
         {std::string(kMediaVideoCodecCreationRetry.key()),
@@ -287,14 +288,16 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
   }
 
   // Creates a decoder with a retry budget of |codec_creation_retry_count| (at
-  // most 255, so that it is not read as a packed setting) and the default base
-  // delay, whose first |codec_creation_failures| MediaCodec creations fail.
+  // most 255) and a 10ms base delay, whose first |codec_creation_failures|
+  // MediaCodec creations fail.
   void CreateDecoderWithCodecCreationRetries(int codec_creation_retry_count,
                                              int codec_creation_failures) {
-    CreateDecoder(/*max_video_capabilities=*/"",
-                  /*initial_stream_info=*/nullptr,
-                  CodecCreationRetryFeatures(codec_creation_retry_count),
-                  /*enable_flush_during_seek=*/false, codec_creation_failures);
+    ASSERT_LE(codec_creation_retry_count, 0xFF);
+    CreateDecoder(
+        /*max_video_capabilities=*/"",
+        /*initial_stream_info=*/nullptr,
+        CodecCreationRetryFeatures((10 << 8) | codec_creation_retry_count),
+        /*enable_flush_during_seek=*/false, codec_creation_failures);
   }
 
   // The test thread owns |job_queue_|, so delayed jobs (e.g. codec creation
@@ -678,8 +681,8 @@ TEST_F(MediaCodecVideoDecoderTest, EndOfStreamWithoutInput) {
   }
 }
 
-// Codec creation retry tests. Retries are scheduled on the job queue with a
-// 10ms base delay and linear backoff, so the tests pump the queue with a
+// Codec creation retry tests. Retries are scheduled on the job queue with
+// linear backoff (mostly a 10ms base delay), so the tests pump the queue with a
 // generous timeout.
 constexpr int kRetryWaitTimeoutMs = 2000;
 
@@ -793,6 +796,25 @@ TEST_F(MediaCodecVideoDecoderTest,
     // kRetryWaitTimeoutMs bound above.
     EXPECT_GE(elapsed, std::chrono::milliseconds(30 + 60));
   }
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CodecCreationRetrySettingWithoutBaseDelayRetriesWithoutWaiting) {
+  // 0x02: 2 retries with no base delay.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures(0x02),
+                /*enable_flush_during_seek=*/false,
+                /*codec_creation_failures=*/10);
+  InitializeDecoder();
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  // The retries are due immediately, so running the jobs that are due
+  // performs them all.
+  job_queue_.RunUntilIdle();
+  // Initial attempt + 2 retries.
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 3);
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
 }
 
 TEST_F(MediaCodecVideoDecoderTest,

@@ -125,12 +125,6 @@ constexpr int kVideoFrameTrackerCapacity = kMaxPendingInputsSize + 100;
 
 const int kFpsGuesstimateRequiredInputBufferCount = 3;
 
-// Default base delay before re-attempting MediaCodec creation after a
-// transient failure, used when the `Media.VideoCodecCreationRetry` setting
-// doesn't specify one. Attempt n waits n * base delay (linear backoff), giving
-// the vendor HAL time to release the previous codec instance.
-constexpr int64_t kDefaultCodecCreationRetryBaseDelayUsec = 10'000;  // 10ms
-
 void StubDrmSessionUpdateRequestFunc(SbDrmSystem drm_system,
                                      void* context,
                                      int ticket,
@@ -199,7 +193,7 @@ int GuesstimateVideoFps(
 // Decodes the `Media.VideoCodecCreationRetry` H5VCC setting, see
 // kMediaVideoCodecCreationRetry. Non-positive values (including the 0 "unset"
 // sentinel) disable retries. Otherwise, bits 0-7 hold the retry count and bits
-// 8-15 the base delay in milliseconds, where 0 selects the default.
+// 8-15 the base delay in milliseconds.
 int GetMaxCodecCreationRetries(const ExperimentalFeatures& features) {
   const int setting = features.Get(kMediaVideoCodecCreationRetry).value_or(0);
   return setting > 0 ? setting & 0xFF : 0;
@@ -208,9 +202,7 @@ int GetMaxCodecCreationRetries(const ExperimentalFeatures& features) {
 int64_t GetCodecCreationRetryBaseDelayUsec(
     const ExperimentalFeatures& features) {
   const int setting = features.Get(kMediaVideoCodecCreationRetry).value_or(0);
-  const int base_delay_ms = setting > 0 ? (setting >> 8) & 0xFF : 0;
-  return base_delay_ms > 0 ? base_delay_ms * int64_t{1'000}
-                           : kDefaultCodecCreationRetryBaseDelayUsec;
+  return setting > 0 ? ((setting >> 8) & 0xFF) * int64_t{1'000} : 0;
 }
 
 }  // namespace
