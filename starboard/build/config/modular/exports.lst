@@ -1,4 +1,4 @@
-# Copyright 2021 The Cobalt Authors. All Rights Reserved.
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,13 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import("//build/config/clang/clang.gni")
-import("//build/toolchain/gcc_toolchain.gni")
+# Version script that exports only what the loader of a modular library looks
+# up.
 
-clang_toolchain("native_target") {
-  toolchain_args = {
-    is_starboard = false
-    current_os = "linux"
-    current_cpu = "x64"
-  }
-}
+{
+  global:
+    SbEventHandle;
+  local:
+    *;
+};
