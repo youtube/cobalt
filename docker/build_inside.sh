@@ -39,6 +39,11 @@ solutions = [
 target_os = ['android']
 EOF_GCLIENT
 
+# managed: False olduğu için src checkout'unu gclient oluşturmaz; biz hazırlıyoruz.
+if [ ! -d /work/src/.git ]; then
+  git clone --depth=1 --branch "$BRANCH" "https://github.com/${REPO}.git" /work/src
+fi
+
 cd /work
 gclient sync --no-history
 
@@ -259,7 +264,7 @@ done
 
 # 9. GN + Ninja
 export CCACHE_DIR=/ccache
-export CCACHE_MAXSIZE=15G
+export CCACHE_MAXSIZE=10G
 export CCACHE_COMPRESS=true
 export CCACHE_COMPRESSLEVEL=6
 export CCACHE_COMPILERCHECK=content
@@ -267,7 +272,7 @@ export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_
 export CCACHE_BASEDIR=/work/src
 export CCACHE_NOHASHDIR=true
 export CCACHE_CPP2=yes
-ccache -M 15G
+ccache -M 10G
 ccache -s
 
 python3 cobalt/build/gn.py -p "$PLATFORM" -c "$BUILD_TYPE" --no-rbe
