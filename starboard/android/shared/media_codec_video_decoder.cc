@@ -190,10 +190,8 @@ int GuesstimateVideoFps(
          kFpsMinDifference;
 }
 
-// Decodes the `Media.VideoCodecCreationRetry` H5VCC setting, see
-// kMediaVideoCodecCreationRetry. Non-positive values (including the 0 "unset"
-// sentinel) disable retries. Otherwise, bits 0-7 hold the retry count and bits
-// 8-15 the base delay in milliseconds.
+// Decodes `kMediaVideoCodecCreationRetry` (see experimental_features.h for the
+// packed bit layout).
 int GetMaxCodecCreationRetries(const ExperimentalFeatures& features) {
   const int setting = features.Get(kMediaVideoCodecCreationRetry).value_or(0);
   return setting > 0 ? setting & 0xFF : 0;
@@ -407,7 +405,6 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
           GetMaxCodecCreationRetries(pipeline_config.experimental_features)),
       codec_creation_retry_base_delay_usec_(GetCodecCreationRetryBaseDelayUsec(
           pipeline_config.experimental_features)),
-      codec_creation_retries_left_(max_codec_creation_retries_),
       surface_texture_bridge_(
           output_mode_ == kSbPlayerOutputModeDecodeToTexture
               ? std::make_unique<VideoSurfaceTextureBridge>(this)
@@ -620,7 +617,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
       SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
       // While a codec creation retry is pending there is no codec to rebuild;
-      // keep the surface kept for the retry, which picks up |color_metadata_|.
+      // keep the prepared surface for the retry, which picks up
+      // |color_metadata_|.
       if (!codec_creation_retry_job_) {
         TeardownCodec();
       }
@@ -678,7 +676,9 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       ReportError(kSbPlayerErrorDecode, error_message);
       return;
     }
-    if (codec_creation_retry_job_) {
+    if (codec_creation_retry_job_ &&
+        pending_input_buffers_.size() <
+            static_cast<size_t>(kMaxPendingInputsSize)) {
       // Keep requesting inputs while the retry is pending, as is done above
       // for later inputs.
       decoder_status_cb_(kNeedMoreInput, /*frame=*/nullptr);
@@ -905,12 +905,12 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   }
   auto result = CreateMediaDecoder(video_stream_info, *j_output_surface);
   if (result) {
-    codec_creation_retries_left_ = max_codec_creation_retries_;
+    codec_creation_retry_attempts_ = 0;
     // The codec now holds the surface; drop the reference kept for a retry.
     j_acquired_video_surface_.Reset();
     return result;
   }
-  if (codec_creation_retries_left_ == 0) {
+  if (codec_creation_retry_attempts_ >= max_codec_creation_retries_) {
     return result;
   }
 
@@ -918,16 +918,18 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   // retry: this decoder stays the holder of the global video surface, so
   // another player can't take it in the meantime and OnSurfaceDestroyed()
   // still cancels the retry on suspend.
-  if (output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_) {
+  if (output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
+      !j_acquired_video_surface_) {
     j_acquired_video_surface_.Reset(*j_output_surface);
   }
-  --codec_creation_retries_left_;
-  const int attempt =
-      max_codec_creation_retries_ - codec_creation_retries_left_;
-  const int64_t delay_usec = attempt * codec_creation_retry_base_delay_usec_;
+  ++codec_creation_retry_attempts_;
+  const int64_t delay_usec =
+      codec_creation_retry_attempts_ * codec_creation_retry_base_delay_usec_;
   SB_LOG(WARNING) << "MediaCodec creation failed (" << result.error()
                   << "), retrying in " << delay_usec / 1000 << "ms, "
-                  << codec_creation_retries_left_ << " retries left.";
+                  << (max_codec_creation_retries_ -
+                      codec_creation_retry_attempts_)
+                  << " retries left.";
   codec_creation_retry_job_ =
       Schedule([this] { RetryCodecCreation(); }, delay_usec);
   return Success();
@@ -1079,16 +1081,15 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
   SB_CHECK(codec_creation_retry_job_);
   SB_CHECK(!media_decoder_);
 
-  codec_creation_retry_job_.reset();
+  codec_creation_retry_job_ = JobQueue::JobToken::kUnscheduled;
 
-  // Includes this retry.
-  const int attempts_made =
-      max_codec_creation_retries_ - codec_creation_retries_left_;
   auto result = InitializeCodec(stream_info_);
   if (!result) {
-    std::string error_message = "Failed to create MediaCodec after " +
-                                std::to_string(attempts_made) +
-                                " retries: " + result.error();
+    std::string error_message =
+        "Failed to create MediaCodec after " +
+        std::to_string(codec_creation_retry_attempts_) +
+        (codec_creation_retry_attempts_ == 1 ? " retry: " : " retries: ") +
+        result.error();
     SB_LOG(ERROR) << error_message;
     TeardownCodec();
     pending_input_buffers_.clear();
@@ -1110,8 +1111,8 @@ void MediaCodecVideoDecoder::CancelPendingCodecCreationRetry() {
     return;
   }
   SB_LOG(INFO) << "Cancelling pending MediaCodec creation retry.";
-  RemoveJobByToken(&*codec_creation_retry_job_);
-  codec_creation_retry_job_.reset();
+  RemoveJobByToken(&codec_creation_retry_job_);
+  codec_creation_retry_attempts_ = 0;
   pending_input_buffers_.clear();
   // Release the output surface kept for the retry, so that it's available to
   // other players.
@@ -1456,8 +1457,8 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   // CancelPendingJobs() above dropped any scheduled codec creation retry. The
   // next WriteInputBuffers() starts a new initialization episode with a full
   // retry budget.
-  codec_creation_retry_job_.reset();
-  codec_creation_retries_left_ = max_codec_creation_retries_;
+  codec_creation_retry_job_ = JobQueue::JobToken::kUnscheduled;
+  codec_creation_retry_attempts_ = 0;
 
   // TODO(b/291959069): After flush |media_decoder_|, the output buffers
   // may have invalid frames. Reset |output_format_| to null here to skip max

@@ -332,7 +332,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   std::vector<scoped_refptr<InputBuffer>> pending_input_buffers_;
   // Stream info that the codec is created for: that of the constructor, then
-  // of the first input after each Reset().
+  // of the first input after each codec teardown/reset.
   VideoStreamInfo stream_info_;
   int video_fps_ = 0;
 
@@ -351,11 +351,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const int max_codec_creation_retries_;
   // Attempt n waits n * |codec_creation_retry_base_delay_usec_|.
   const int64_t codec_creation_retry_base_delay_usec_;
-  // Refilled on every successful codec creation and on Reset(), i.e. the
-  // budget applies per codec initialization episode.
-  int codec_creation_retries_left_;
+  // Retries scheduled in the current codec initialization episode; reset on
+  // successful codec creation, cancellation, and Reset().
+  int codec_creation_retry_attempts_ = 0;
   // The scheduled codec creation retry job, if any.
-  std::optional<JobQueue::JobToken> codec_creation_retry_job_;
+  JobQueue::JobToken codec_creation_retry_job_ =
+      JobQueue::JobToken::kUnscheduled;
 
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,

@@ -227,7 +227,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
       const VideoStreamInfo* initial_stream_info = nullptr,
       ExperimentalFeatures experimental_features = {},
       bool enable_flush_during_seek = false,
-      int codec_creation_failures = 0) {
+      int codec_creation_failures = 0,
+      bool use_global_surface = false) {
     auto factory = std::make_unique<FakeMediaCodecFactory>();
     fake_factory_ = factory.get();  // Save raw pointer before moving!
     fake_factory_->set_video_codec_creation_failures_remaining(
@@ -238,7 +239,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
         /*drm_system=*/kSbDrmSystemInvalid, kSbPlayerOutputModePunchOut,
         /*decode_target_graphics_context_provider=*/
         &fake_graphics_context_provider_,
-        /*surface_view=*/dummy_surface_.obj(), max_video_capabilities};
+        /*surface_view=*/use_global_surface ? nullptr : dummy_surface_.obj(),
+        max_video_capabilities};
 
     MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
     MediaCodecVideoDecoder::PipelineConfig pipeline_config;
@@ -256,11 +258,12 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
                      const VideoStreamInfo* initial_stream_info = nullptr,
                      ExperimentalFeatures experimental_features = {},
                      bool enable_flush_during_seek = false,
-                     int codec_creation_failures = 0) {
-    auto result =
-        TryCreateDecoder(max_video_capabilities, initial_stream_info,
-                         std::move(experimental_features),
-                         enable_flush_during_seek, codec_creation_failures);
+                     int codec_creation_failures = 0,
+                     bool use_global_surface = false) {
+    auto result = TryCreateDecoder(max_video_capabilities, initial_stream_info,
+                                   std::move(experimental_features),
+                                   enable_flush_during_seek,
+                                   codec_creation_failures, use_global_surface);
 
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
@@ -278,9 +281,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
         });
   }
 
-  // Experimental features with the packed H5VCC codec creation retry
-  // |setting|: the retry count in bits 0-7 and the base delay in milliseconds
-  // in bits 8-15.
+  // Experimental features with `kMediaVideoCodecCreationRetry` set to
+  // |setting| (see experimental_features.h for the packed bit layout).
   static ExperimentalFeatures CodecCreationRetryFeatures(int setting) {
     return ExperimentalFeatures(ExperimentalFeatures::Map{
         {std::string(kMediaVideoCodecCreationRetry.key()),
@@ -353,13 +355,60 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
   }
 
   void InitializeDecoder() {
-    decoder_->Initialize([](VideoDecoder::Status status,
-                            const scoped_refptr<VideoFrame>& frame) {},
-                         [this](SbPlayerError error, const std::string& msg) {
-                           error_called_ = true;
-                           error_count_++;
-                           last_error_ = error;
-                         });
+    decoder_->Initialize(
+        [this](VideoDecoder::Status status,
+               const scoped_refptr<VideoFrame>& frame) {
+          std::lock_guard lock(callback_mutex_);
+          if (status == VideoDecoder::kNeedMoreInput) {
+            need_more_input_count_++;
+          }
+          if (frame && frame->is_end_of_stream()) {
+            eos_frame_count_++;
+          }
+        },
+        [this](SbPlayerError error, const std::string& msg) {
+          error_called_ = true;
+          error_count_++;
+          last_error_ = error;
+        });
+  }
+
+  int need_more_input_count() {
+    std::lock_guard lock(callback_mutex_);
+    return need_more_input_count_;
+  }
+
+  int eos_frame_count() {
+    std::lock_guard lock(callback_mutex_);
+    return eos_frame_count_;
+  }
+
+  // Makes |expected_count| input slots available on |fake_codec|, waits for
+  // them to be filled, and returns the queued inputs.
+  static std::vector<FakeMediaCodec::QueuedInput> DrainQueuedInputs(
+      FakeMediaCodec* fake_codec,
+      size_t expected_count) {
+    for (size_t i = 0; i < expected_count; ++i) {
+      fake_codec->SimulateInputBufferAvailable(static_cast<int>(i));
+    }
+    EXPECT_TRUE(fake_codec->WaitForInputQueue(expected_count, 1000));
+    return fake_codec->ConsumeQueuedInputs();
+  }
+
+  // Verifies that |fake_codec| receives one data buffer followed by a single
+  // end-of-stream buffer, with no extra end-of-stream queued afterwards.
+  static void ExpectSingleInputAndSingleEndOfStream(
+      FakeMediaCodec* fake_codec) {
+    for (int i = 0; i < 3; ++i) {
+      fake_codec->SimulateInputBufferAvailable(i);
+    }
+    ASSERT_TRUE(fake_codec->WaitForInputQueue(2, 1000));
+    // No second end of stream follows.
+    EXPECT_FALSE(fake_codec->WaitForInputQueue(3, 200));
+    auto queued_inputs = fake_codec->ConsumeQueuedInputs();
+    ASSERT_EQ(queued_inputs.size(), 2U);
+    EXPECT_EQ(queued_inputs[0].flags & MediaCodec::kBufferFlagEndOfStream, 0);
+    EXPECT_NE(queued_inputs[1].flags & MediaCodec::kBufferFlagEndOfStream, 0);
   }
 
   std::atomic<bool> error_called_{false};
@@ -368,6 +417,7 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
 
   std::mutex callback_mutex_;
   int need_more_input_count_ = 0;
+  int eos_frame_count_ = 0;
   int render_count_ = 0;
   std::function<void()> on_render_cb_;
   JobQueue job_queue_;
@@ -714,22 +764,13 @@ TEST_F(MediaCodecVideoDecoderTest,
   ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
   ASSERT_EQ(GetFakeVideoCodec(), nullptr);
 
-  int need_more_input_count = 0;
-  decoder_->Initialize(
-      [&](VideoDecoder::Status status, const scoped_refptr<VideoFrame>& frame) {
-        if (status == VideoDecoder::kNeedMoreInput) {
-          need_more_input_count++;
-        }
-      },
-      [this](SbPlayerError error, const std::string& msg) {
-        error_called_ = true;
-      });
+  InitializeDecoder();
 
   // Inputs written while the retry is pending are buffered, and the decoder
   // keeps asking for more input.
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(33'000, 1024)});
-  EXPECT_EQ(need_more_input_count, 2);
+  EXPECT_EQ(need_more_input_count(), 2);
   EXPECT_EQ(GetFakeVideoCodec(), nullptr);
 
   ASSERT_TRUE(PumpJobQueueUntil(
@@ -739,10 +780,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   ASSERT_NE(fake_codec, nullptr);
 
   // The buffered inputs are handed to the newly created codec.
-  fake_codec->SimulateInputBufferAvailable(0);
-  fake_codec->SimulateInputBufferAvailable(1);
-  ASSERT_TRUE(fake_codec->WaitForInputQueue(2, 1000));
-  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
+  auto queued_inputs = DrainQueuedInputs(fake_codec, 2);
   ASSERT_EQ(queued_inputs.size(), 2U);
   EXPECT_EQ(queued_inputs[0].pts, 0);
   EXPECT_EQ(queued_inputs[1].pts, 33'000);
@@ -771,12 +809,13 @@ TEST_F(MediaCodecVideoDecoderTest,
 
 TEST_F(MediaCodecVideoDecoderTest,
        PackedCodecCreationRetrySettingSetsCountAndBaseDelay) {
-  // 2 retries with a 30ms base delay, i.e. after 30 and 60ms. Bits 16-31 are
+  // 2 retries with a 30ms base delay, i.e. after 30 and 60ms. Bits 16-30 are
   // ignored.
   for (int setting : {0x1E02, 0x11E02}) {
     SCOPED_TRACE(::testing::Message() << "setting=" << setting);
     decoder_.reset();
     error_called_ = false;
+    last_error_ = kSbPlayerErrorMax;
     const auto start = std::chrono::steady_clock::now();
     CreateDecoder(/*max_video_capabilities=*/"",
                   /*initial_stream_info=*/nullptr,
@@ -852,15 +891,7 @@ TEST_F(MediaCodecVideoDecoderTest,
       kRetryWaitTimeoutMs));
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
-
-  fake_codec->SimulateInputBufferAvailable(0);
-  fake_codec->SimulateInputBufferAvailable(1);
-  ASSERT_TRUE(fake_codec->WaitForInputQueue(2, 1000));
-  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
-  ASSERT_EQ(queued_inputs.size(), 2U);
-  EXPECT_EQ(queued_inputs[0].flags & MediaCodec::kBufferFlagEndOfStream, 0);
-  EXPECT_NE(queued_inputs[1].flags & MediaCodec::kBufferFlagEndOfStream, 0);
-
+  ExpectSingleInputAndSingleEndOfStream(fake_codec);
   EXPECT_FALSE(error_called_);
 }
 
@@ -875,16 +906,7 @@ TEST_F(MediaCodecVideoDecoderTest,
                 /*codec_creation_failures=*/1);
   ASSERT_EQ(fake_factory_->video_codec_create_count(), 0);
 
-  int need_more_input_count = 0;
-  decoder_->Initialize(
-      [&](VideoDecoder::Status status, const scoped_refptr<VideoFrame>& frame) {
-        if (status == VideoDecoder::kNeedMoreInput) {
-          need_more_input_count++;
-        }
-      },
-      [this](SbPlayerError error, const std::string& msg) {
-        error_called_ = true;
-      });
+  InitializeDecoder();
 
   // The third input triggers codec creation, which fails and schedules a
   // retry. The decoder keeps requesting input while the retry is pending.
@@ -894,11 +916,10 @@ TEST_F(MediaCodecVideoDecoderTest,
   }
   EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
   EXPECT_EQ(GetFakeVideoCodec(), nullptr);
-  EXPECT_EQ(need_more_input_count, 3);
+  EXPECT_EQ(need_more_input_count(), 3);
 
-  ASSERT_TRUE(PumpJobQueueUntil(
-      [this] { return fake_factory_->video_codec_create_count() == 2; },
-      kRetryWaitTimeoutMs));
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
   EXPECT_NE(GetFakeVideoCodec(), nullptr);
   EXPECT_FALSE(error_called_);
 }
@@ -916,17 +937,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   decoder_->WriteEndOfStream();
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
-
-  for (int i = 0; i < 3; ++i) {
-    fake_codec->SimulateInputBufferAvailable(i);
-  }
-  ASSERT_TRUE(fake_codec->WaitForInputQueue(2, 1000));
-  // No second end of stream follows.
-  EXPECT_FALSE(fake_codec->WaitForInputQueue(3, 200));
-  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
-  ASSERT_EQ(queued_inputs.size(), 2U);
-  EXPECT_EQ(queued_inputs[0].flags & MediaCodec::kBufferFlagEndOfStream, 0);
-  EXPECT_NE(queued_inputs[1].flags & MediaCodec::kBufferFlagEndOfStream, 0);
+  ExpectSingleInputAndSingleEndOfStream(fake_codec);
   EXPECT_FALSE(error_called_);
 }
 
@@ -948,22 +959,11 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
   EXPECT_EQ(GetFakeVideoCodec(), nullptr);
 
-  ASSERT_TRUE(PumpJobQueueUntil(
-      [this] { return fake_factory_->video_codec_create_count() == 2; },
-      kRetryWaitTimeoutMs));
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
-
-  for (int i = 0; i < 3; ++i) {
-    fake_codec->SimulateInputBufferAvailable(i);
-  }
-  ASSERT_TRUE(fake_codec->WaitForInputQueue(2, 1000));
-  // No second end of stream follows.
-  EXPECT_FALSE(fake_codec->WaitForInputQueue(3, 200));
-  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
-  ASSERT_EQ(queued_inputs.size(), 2U);
-  EXPECT_EQ(queued_inputs[0].flags & MediaCodec::kBufferFlagEndOfStream, 0);
-  EXPECT_NE(queued_inputs[1].flags & MediaCodec::kBufferFlagEndOfStream, 0);
+  ExpectSingleInputAndSingleEndOfStream(fake_codec);
   EXPECT_FALSE(error_called_);
 }
 
@@ -994,20 +994,11 @@ TEST_F(MediaCodecVideoDecoderTest,
   CreateDecoderWithCodecCreationRetries(/*codec_creation_retry_count=*/3,
                                         /*codec_creation_failures=*/1);
 
-  int eos_frame_count = 0;
-  decoder_->Initialize(
-      [&](VideoDecoder::Status status, const scoped_refptr<VideoFrame>& frame) {
-        if (frame && frame->is_end_of_stream()) {
-          eos_frame_count++;
-        }
-      },
-      [this](SbPlayerError error, const std::string& msg) {
-        error_called_ = true;
-      });
+  InitializeDecoder();
 
   // EOS before any input ends the stream directly; no codec is needed.
   decoder_->WriteEndOfStream();
-  EXPECT_EQ(eos_frame_count, 1);
+  EXPECT_EQ(eos_frame_count(), 1);
 
   PumpJobQueueFor(300);
   EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
@@ -1034,7 +1025,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_EQ(last_error_, kSbPlayerErrorCapabilityChanged);
 
   // The errored decoder must not create a codec afterwards.
-  PumpJobQueueFor(300);
+  job_queue_.RunUntilIdle();
   EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
   EXPECT_EQ(GetFakeVideoCodec(), nullptr);
 }
@@ -1104,12 +1095,100 @@ TEST_F(MediaCodecVideoDecoderTest, PostResetCodecCreationFailureIsRetried) {
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
   // The input that triggered the failed attempt reaches the new codec.
-  fake_codec->SimulateInputBufferAvailable(0);
-  ASSERT_TRUE(fake_codec->WaitForInputQueue(1, 1000));
-  auto queued_inputs = fake_codec->ConsumeQueuedInputs();
+  auto queued_inputs = DrainQueuedInputs(fake_codec, 1);
   ASSERT_EQ(queued_inputs.size(), 1U);
   EXPECT_EQ(queued_inputs[0].pts, 0);
   EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       GlobalSurfaceIsRetainedAcrossCodecCreationRetries) {
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures((10 << 8) | 3),
+                /*enable_flush_during_seek=*/false,
+                /*codec_creation_failures=*/2,
+                /*use_global_surface=*/true);
+  InitializeDecoder();
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  // The decoder remains the global surface holder while retries are pending so
+  // another player cannot take it during backoff.
+  EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return fake_factory_->video_codec_create_count() == 3; },
+      kRetryWaitTimeoutMs));
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+  EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  decoder_.reset();
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
+
+TEST_F(
+    MediaCodecVideoDecoderTest,
+    SurfaceDestroyedDuringCodecCreationRetryCancelsSilentlyAndRefillsBudget) {
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  // Case 1: surface destroyed while a retry with buffered input is pending
+  // cancels silently, releases the buffered input, and releases the surface.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures((10 << 8) | 3),
+                /*enable_flush_during_seek=*/false,
+                /*codec_creation_failures=*/1,
+                /*use_global_surface=*/true);
+  InitializeDecoder();
+  scoped_refptr<InputBuffer> input_buffer =
+      CreateDummyVideoInputBuffer(0, 1024);
+  decoder_->WriteInputBuffers({input_buffer});
+  EXPECT_FALSE(input_buffer->HasOneRef());
+  EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  scoped_surface.ReplaceSurface();
+  EXPECT_TRUE(input_buffer->HasOneRef());
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  PumpJobQueueFor(200);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+  decoder_.reset();
+
+  // Case 2: surface destroyed before the first input cancels the constructor
+  // retry and refills the retry budget for the subsequent initialization.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures(1),
+                /*enable_flush_during_seek=*/false,
+                /*codec_creation_failures=*/1,
+                /*use_global_surface=*/true);
+  InitializeDecoder();
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  scoped_surface.ReplaceSurface();
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+
+  // The first input starts a fresh initialization episode with the full retry
+  // budget of 1.
+  fake_factory_->set_video_codec_creation_failures_remaining(1);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 3);
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+  decoder_.reset();
 }
 
 TEST_F(MediaCodecVideoDecoderTest,
