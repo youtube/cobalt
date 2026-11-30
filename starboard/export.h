@@ -27,10 +27,13 @@
 // EXPORT/IMPORT.
 
 // BUILDFLAG(IS_STARBOARD) is set when Starboard is the OS layer, and in every
-// toolchain that builds Starboard separately from its clients. In those
-// builds, the Starboard implementation exports the Starboard API.
+// toolchain that builds Starboard separately from its clients. Outside of
+// Evergreen, those builds link Starboard as a shared library, which exports the
+// Starboard API. Evergreen links Starboard into the loader, which resolves the
+// application's Starboard symbols itself.
 
-#if defined(COMPONENT_BUILD) || BUILDFLAG(IS_STARBOARD)
+#if defined(COMPONENT_BUILD) || \
+    (BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(USE_EVERGREEN))
 
 // STARBOARD_IMPLEMENTATION is defined when building the Starboard library
 // sources, and shouldn't be defined when building sources that are clients of
@@ -55,11 +58,13 @@
 #define SB_EXPORT_PRIVATE SB_IMPORT_PLATFORM
 #define SB_IMPORT SB_EXPORT_PLATFORM
 #endif
-#else  // defined(COMPONENT_BUILD) || BUILDFLAG(IS_STARBOARD)
+#else  // defined(COMPONENT_BUILD) || \
+       // (BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(USE_EVERGREEN))
 #define SB_EXPORT
 #define SB_EXPORT_PRIVATE
 #define SB_IMPORT
-#endif  // defined(COMPONENT_BUILD) || BUILDFLAG(IS_STARBOARD)
+#endif  // defined(COMPONENT_BUILD) || \
+        // (BUILDFLAG(IS_STARBOARD) && !BUILDFLAG(USE_EVERGREEN))
 
 // Specification for an Android-specific symbol that should be exported for
 // use at layers above Starboard. Only needed for component builds.
