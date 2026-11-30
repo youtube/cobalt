@@ -157,6 +157,13 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kCobaltAnimationTileLookaheadMaxViewportFraction);
 
+// When enabled, LocalStorage only wipes its LevelDB on corruption. On other
+// open or VERSION read errors it keeps the disk data and runs this session in
+// memory. On repeated commit errors it reopens the DB in place and rewrites
+// the cached areas instead of DestroyDB(). Disabled by default for Finch A/B
+// (--enable-features=CobaltLocalStorageErrorRecovery).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltLocalStorageErrorRecovery);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.

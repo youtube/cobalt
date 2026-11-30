@@ -37,6 +37,23 @@ class StorageKey;
 
 namespace storage {
 
+#if BUILDFLAG(IS_COBALT)
+// Recorded instead of Cobalt.LocalStorage.Database*Error when
+// kCobaltLocalStorageErrorRecovery keeps the database rather than wiping it.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(LocalStorageRecoveryEvent)
+enum class LocalStorageRecoveryEvent {
+  kOpenFallbackToMemoryDiskFull = 0,
+  kOpenFallbackToMemoryIOError = 1,
+  kVersionReadFallbackToMemory = 2,
+  kCommitErrorReopenSucceeded = 3,
+  kCommitErrorReopenFailed = 4,
+  kMaxValue = kCommitErrorReopenFailed,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:LocalStorageRecoveryEvent)
+#endif  // BUILDFLAG(IS_COBALT)
+
 // The Local Storage implementation. An instance of this class exists for each
 // storage partition using Local Storage, managing storage for all StorageKeys
 // within the partition.
@@ -145,6 +162,9 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
 
   void GetStatistics(size_t* total_cache_size, size_t* unused_area_count);
   void OnCommitResult(leveldb::Status status);
+#if BUILDFLAG(IS_COBALT)
+  void OnDatabaseReopened(leveldb::Status status);
+#endif
 
   // These clear stale storage areas (not read/written to within 400 days) from
   // the database. See crbug.com/40281870 for more info.

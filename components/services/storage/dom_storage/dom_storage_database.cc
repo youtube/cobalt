@@ -397,6 +397,10 @@ DomStorageDatabase::Status DomStorageDatabase::Commit(
   if (fail_commits_for_testing_)
     return Status::IOError("Simulated I/O Error");
 #if BUILDFLAG(IS_COBALT)
+  if (commits_to_fail_for_testing_ > 0) {
+    --commits_to_fail_for_testing_;
+    return commit_failure_for_testing_;
+  }
   static const size_t kEmptyWriteBatchSize =
       leveldb::WriteBatch().ApproximateSize();
   if (is_local_storage_ &&
@@ -428,6 +432,17 @@ DomStorageDatabase::Status DomStorageDatabase::RewriteDB() {
     db_.reset();
   return status;
 }
+
+#if BUILDFLAG(IS_COBALT)
+DomStorageDatabase::Status DomStorageDatabase::Reopen() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  db_.reset();
+  // The failed write left the log tail indeterminate, so don't append to it.
+  leveldb_env::Options options = options_;
+  options.reuse_logs = false;
+  return leveldb_env::OpenDB(options, name_, &db_);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 bool DomStorageDatabase::OnMemoryDump(
     const base::trace_event::MemoryDumpArgs& args,

@@ -171,6 +171,12 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   // commit is fully completed.
   void ScheduleImmediateCommit();
 
+#if BUILDFLAG(IS_COBALT)
+  // Rewrites the whole loaded KEYS_AND_VALUES map after the database was
+  // reopened, because failed commits already dropped their batches.
+  void ScheduleRewriteAfterDatabaseReopen();
+#endif
+
   // Clears the in-memory cache if currently no changes are pending. If there
   // are uncommitted changes this method does nothing.
   void PurgeMemory();

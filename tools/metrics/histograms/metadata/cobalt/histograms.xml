@@ -375,6 +375,19 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.LocalStorage.RecoveryEvent"
+    enum="LocalStorageRecoveryEvent" expires_after="never">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records when CobaltLocalStorageErrorRecovery keeps the Local Storage
+    database instead of wiping it: a failed open or version read that runs the
+    session in memory, or an in-place reopen after repeated commit errors. In
+    those cases Cobalt.LocalStorage.Database{Open,Read,Commit}Error is not
+    recorded, so those histograms count actual wipes.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.Android.DecoderFramework"
     enum="AndroidDecoderFramework" expires_after="never">
   <owner>kjyoun@google.com</owner>

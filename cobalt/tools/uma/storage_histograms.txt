@@ -111,6 +111,7 @@ Cobalt.LocalStorage.DatabaseOpenError
 Cobalt.LocalStorage.DatabaseReadError
 Cobalt.LocalStorage.DatabaseCommitError
 Cobalt.LocalStorage.DatabaseVersionMismatch
+Cobalt.LocalStorage.RecoveryEvent
 LocalStorage.DatabaseOpen
 Cookie.LoadProblem
 Cookie.CommitProblem

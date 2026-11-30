@@ -168,6 +168,20 @@ void StorageAreaImpl::ScheduleImmediateCommit() {
   CommitChanges();
 }
 
+#if BUILDFLAG(IS_COBALT)
+void StorageAreaImpl::ScheduleRewriteAfterDatabaseReopen() {
+  if (!database_ || map_state_ != MapState::LOADED_KEYS_AND_VALUES) {
+    return;
+  }
+  CreateCommitBatchIfNeeded();
+  commit_batch_->clear_all_first = true;
+  for (const auto& [key, value] : keys_values_map_) {
+    commit_batch_->changed_keys.insert(key);
+  }
+  ScheduleImmediateCommit();
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 void StorageAreaImpl::OnMemoryDump(const std::string& name,
                                    base::trace_event::ProcessMemoryDump* pmd) {
   if (!IsMapLoaded())
