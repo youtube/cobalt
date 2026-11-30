@@ -2447,8 +2447,10 @@ void GpuImageDecodeCache::InsertTransferCacheEntry(
 #if BUILDFLAG(IS_COBALT)
     if (use_in_process_transfer) {
       RefImageDecode(image_data);
+      // Owned by this context until the service consumes it.
       succeeded = image_entry.SerializeInProcess(
           UNSAFE_TODO(base::span(static_cast<uint8_t*>(data), size)),
+          /*owner=*/context_->ContextSupport(),
           base::ScopedClosureRunner(base::BindPostTask(
               task_runner_,
               base::BindOnce(
