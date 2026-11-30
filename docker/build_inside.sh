@@ -10,6 +10,9 @@ FAST_BUILD="${FAST_BUILD:-true}"
 NINJA_TIMEOUT="${NINJA_TIMEOUT:-10h}"
 OUT_DIR="out/${PLATFORM}_${BUILD_TYPE}"
 
+export DEPOT_TOOLS_UPDATE=0
+export DEPOT_TOOLS_BOOTSTRAP_PYTHON3=0
+
 git config --global --add safe.directory '*'
 
 # 1. Fork kaynağı (branding asset'leri buradan alınacak)
