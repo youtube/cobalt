@@ -264,8 +264,8 @@ jobs:
                   out.append(line)
                   if (
                       not inserted
-                      and "AllowList" in line
-                      and ("{" in line or "[" in line)
+                      and "kAllowList" in line
+                      and "{" in line
                   ):
                       indent = line[: len(line) - len(line.lstrip(" "))] + "    "
                       for d in missing:

@@ -161,7 +161,7 @@ if "kAllowList" in text:
     out, inserted = [], False
     for line in text.splitlines(keepends=True):
         out.append(line)
-        if not inserted and "AllowList" in line and ("{" in line or "[" in line):
+        if not inserted and "kAllowList" in line and "{" in line:
             indent = line[: len(line) - len(line.lstrip(" "))] + "    "
             for d in missing:
                 out.append(f'{indent}"{d}",\n')
