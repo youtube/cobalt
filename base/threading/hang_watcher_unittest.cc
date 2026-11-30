@@ -1199,19 +1199,12 @@ TEST_F(HangWatcherSnapshotTest, TimeSinceLastSystemPowerResumeCrashKey) {
   }
 }
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
 // Verifies that HangWatcher suspends hang capture while concealed, resumes
 // cleanly on reveal without poisoning deadline_ignore_threshold_ with Max(),
 // ignores redundant Resume() calls, and skips stale pre-suspend deadlines.
 TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
-  hang_watcher_.SetOnHangClosureForTesting(
-      base::BindLambdaForTesting([this] { ++hang_capture_count_; }));
-  hang_watcher_.SetAfterMonitorClosureForTesting(
-      base::BindLambdaForTesting([this] { monitor_event_.Signal(); }));
-
-  hang_watcher_.Start();
+  ManualHangWatcher hang_watcher(HangWatcher::ProcessType::kBrowserProcess);
 
   auto unregister_thread_closure =
       HangWatcher::RegisterThread(base::HangWatcher::ThreadType::kMainThread);
@@ -1220,8 +1213,8 @@ TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
   {
     WatchHangsInScope expires_instantly(base::TimeDelta{});
     task_environment_.AdvanceClock(kSmallCPUQuantum);
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(1, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(1, hang_watcher.GetHangCount());
   }
 
   // 2. Suspend (app concealed): an expired scope during suspend MUST NOT be
@@ -1231,9 +1224,9 @@ TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
   {
     WatchHangsInScope expires_instantly(base::TimeDelta{});
     task_environment_.AdvanceClock(kSmallCPUQuantum);
-    TriggerMonitorAndWaitForCompletion();
+    hang_watcher.TriggerSynchronousMonitoring();
     // Hang count should remain 1 (no hang captured while suspended).
-    EXPECT_EQ(1, hang_capture_count_);
+    EXPECT_EQ(1, hang_watcher.GetHangCount());
   }
 
   // 3. Resume (app revealed): HangWatcher resumes. A subsequent foreground
@@ -1244,8 +1237,8 @@ TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
   {
     WatchHangsInScope expires_instantly(base::TimeDelta{});
     task_environment_.AdvanceClock(kSmallCPUQuantum);
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(2, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(2, hang_watcher.GetHangCount());
   }
 
   // 4. Redundant Resume() while already enabled MUST NOT advance
@@ -1255,8 +1248,8 @@ TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
     WatchHangsInScope expires_instantly(base::TimeDelta{});
     task_environment_.AdvanceClock(kSmallCPUQuantum);
     HangWatcher::Resume();
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(3, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(3, hang_watcher.GetHangCount());
   }
 
   // 5. A scope started BEFORE Suspend() that stays alive across Suspend() ->
@@ -1268,20 +1261,20 @@ TEST_F(HangWatcherSnapshotTest, CobaltConcealSuspendAndResume) {
     WatchHangsInScope pre_suspend_scope(base::Seconds(5));
     HangWatcher::Suspend();
     task_environment_.AdvanceClock(base::Seconds(10));
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(3, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(3, hang_watcher.GetHangCount());
 
     HangWatcher::Resume();
     task_environment_.AdvanceClock(kSmallCPUQuantum);
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(3, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(3, hang_watcher.GetHangCount());
   }
   task_environment_.AdvanceClock(kSmallCPUQuantum);
   {
     WatchHangsInScope fresh_foreground_scope(base::TimeDelta{});
     task_environment_.AdvanceClock(kSmallCPUQuantum);
-    TriggerMonitorAndWaitForCompletion();
-    EXPECT_EQ(4, hang_capture_count_);
+    hang_watcher.TriggerSynchronousMonitoring();
+    EXPECT_EQ(4, hang_watcher.GetHangCount());
   }
 }
 
@@ -1302,9 +1295,6 @@ TEST(HangWatcherDisabledTest, CobaltResumeIsNoOpWithoutInstance) {
 }
 #endif
 
-namespace {
-
->>>>>>> 46bd20c16a2 (cobalt: Suspend HangWatcher while hidden in the background (#14000))
 // Determines how long the HangWatcher will wait between calls to
 // Monitor(). Choose a low value so that that successive invocations happens
 // fast. This makes tests that wait for monitoring run fast and makes tests that
@@ -1468,15 +1458,14 @@ TEST_F(HangWatcherPeriodicMonitoringTest, NoMonitorOnOverSleep) {
   // enough that this happens rarely.
 }
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
 // Fixture for testing Cobalt's Wait() oversleep path with UI-thread dumps
 // enabled and deterministic thread join before teardown.
 class HangWatcherCobaltOverSleepTest : public testing::Test {
  public:
   HangWatcherCobaltOverSleepTest() {
-    feature_list_.InitWithFeaturesAndParameters(kFeatureAndParams, {});
+    feature_list_.InitWithFeaturesAndParameters(
+        {{kEnableHangWatcher, {{"ui_thread_log_level", "2"}}}}, {});
     HangWatcher::InitializeOnMainThread(
         HangWatcher::ProcessType::kBrowserProcess, /*emit_crashes=*/true);
     hang_watcher_ = std::make_unique<HangWatcher>();
@@ -1532,8 +1521,6 @@ TEST_F(HangWatcherCobaltOverSleepTest,
 }
 #endif
 
-namespace {
->>>>>>> 46bd20c16a2 (cobalt: Suspend HangWatcher while hidden in the background (#14000))
 class WatchHangsInScopeBlockingTest : public testing::Test {
  public:
   WatchHangsInScopeBlockingTest() {

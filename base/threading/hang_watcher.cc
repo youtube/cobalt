@@ -1460,15 +1460,11 @@ void HangWatcher::DoDumpWithoutCrashing(
   capture_in_progress_.store(true, std::memory_order_relaxed);
   base::AutoLock scope_lock(capture_lock_);
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
   LOG(INFO) << "Freeze detection: Triggering DumpWithoutCrashing. Actionable: "
             << watch_state_snapshot.IsActionable();
 #endif
 
-#if !BUILDFLAG(IS_NACL)
->>>>>>> 46bd20c16a2 (cobalt: Suspend HangWatcher while hidden in the background (#14000))
   const std::string list_of_hung_thread_ids =
       watch_state_snapshot.PrepareHungThreadListCrashKey();
 
