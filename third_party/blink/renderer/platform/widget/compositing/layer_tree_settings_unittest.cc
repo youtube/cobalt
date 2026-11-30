@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "base/base_switches.h"
+#include "base/byte_size.h"
 #include "base/features.h"
 #include "base/test/scoped_amount_of_physical_memory_override.h"
 #include "base/test/scoped_command_line.h"
@@ -142,12 +143,13 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitInvalidInputs) {
 #if defined(ARCH_CPU_32_BITS)
 // Verifies that 32-bit devices with 2 GB of RAM still get the 256 MB 4K tile
 // budget when Cobalt runs with --enable-low-end-device-mode, which caps
-// base::SysInfo::AmountOfPhysicalMemoryMB() at 512 MB.
+// base::SysInfo::AmountOfTotalPhysicalMemory() at 512 MB.
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicyOn32Bit) {
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitch(
       ::switches::kEnableLowEndDeviceMode);
-  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(2048);
+  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
+      base::MiBU(2048));
   auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                    gfx::Size(1920, 1080), 1.f);
   EXPECT_EQ(64u * 1024u * 1024u, policy.bytes_limit_when_visible);

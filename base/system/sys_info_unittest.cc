@@ -106,14 +106,14 @@ TEST_F(SysInfoTest, AmountOfMem) {
 
 #if BUILDFLAG(IS_COBALT)
 // Verifies that AmountOfActualPhysicalMemoryMB() returns the physical memory
-// size even when --enable-low-end-device-mode caps AmountOfPhysicalMemoryMB()
-// at 512 MB.
+// size even when --enable-low-end-device-mode caps
+// AmountOfTotalPhysicalMemory() at 512 MB.
 TEST_F(SysInfoTest, AmountOfActualPhysicalMemoryMB) {
   test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitch(
       switches::kEnableLowEndDeviceMode);
-  test::ScopedAmountOfPhysicalMemoryOverride memory_override(2048);
-  EXPECT_LE(SysInfo::AmountOfPhysicalMemoryMB(), 512);
+  test::ScopedAmountOfPhysicalMemoryOverride memory_override(MiBU(2048));
+  EXPECT_LE(SysInfo::AmountOfTotalPhysicalMemory(), MiBU(512));
   EXPECT_EQ(2048, SysInfo::AmountOfActualPhysicalMemoryMB());
 }
 #endif  // BUILDFLAG(IS_COBALT)
