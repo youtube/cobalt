@@ -45,6 +45,12 @@ jobs:
     name: Build 27.lts.20 - ${{ inputs.platform }} (${{ inputs.build_type }}) [Iter ${{ inputs.run_iteration }}]
     runs-on: ubuntu-22.04
     timeout-minutes: 360
+    container:
+      image: ubuntu:22.04
+      options: --privileged
+    defaults:
+      run:
+        shell: bash
     concurrency:
       group: cobalt-27.lts.20-${{ inputs.platform }}-${{ inputs.build_type }}
       cancel-in-progress: false
@@ -53,21 +59,19 @@ jobs:
       - name: Record Start Time
         run: echo "START_TIME=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Free Disk Space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          preinstalled-runtimes: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: false
-
-      - name: Set up Swap Space (12 GB)
-        uses: pierotofy/set-swap-space@master
-        with:
-          swap-size-gb: 12
+      - name: Install System Dependencies, 32-bit Arch & ccache
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git gnupg python3 python3-setuptools \
+            unzip zip wget xz-utils pkg-config build-essential \
+            gperf bison flex \
+            gcc-multilib g++-multilib \
+            libc6:i386 libstdc++6:i386 libgcc-s1:i386 \
+            ninja-build openjdk-17-jdk ccache
+          curl -sSL https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
+            | tar -xz -C /usr/local --strip-components=1
 
       - name: Checkout Source Code (Full History)
         uses: actions/checkout@v4
@@ -78,16 +82,6 @@ jobs:
       - name: Configure Git Safe Directory
         run: |
           git config --global --add safe.directory "*"
-
-      - name: Install System Dependencies, 32-bit Arch & ccache
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y \
-            gperf bison flex python3-setuptools \
-            gcc-multilib g++-multilib \
-            libc6:i386 libstdc++6:i386 libgcc-s1:i386 \
-            ninja-build openjdk-17-jdk ccache
 
       - name: Restore Compiler & Build Cache
         uses: actions/cache/restore@v4
@@ -476,9 +470,9 @@ jobs:
             RELEASE_ASSET="Cobalt-${{ env.COBALT_VERSION }}-${{ inputs.platform }}-${{ inputs.build_type }}.apk"
             cp "$APK_FILE" "./$RELEASE_ASSET"
             echo "Publishing GitHub Release: $TAG_NAME with asset: $RELEASE_ASSET"
-            gh release view "$TAG_NAME" >/dev/null 2>&1 && \
-              gh release upload "$TAG_NAME" "./$RELEASE_ASSET" --clobber || \
-              gh release create "$TAG_NAME" "./$RELEASE_ASSET" \
+            gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1 && \
+              gh release upload "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" --clobber || \
+              gh release create "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" \
                 --title "$RELEASE_TITLE" \
                 --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}." || true
           fi
