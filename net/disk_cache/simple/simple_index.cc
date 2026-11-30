@@ -667,8 +667,7 @@ void SimpleIndex::PostponeWritingToDisk() {
     const base::TimeTicks desired_run_time =
         std::min(now + delay, write_to_disk_deadline_);
     if (write_to_disk_timer_.IsRunning() &&
-        desired_run_time == write_to_disk_deadline_ &&
-        write_to_disk_timer_.desired_run_time() >= write_to_disk_deadline_) {
+        write_to_disk_timer_.desired_run_time() == desired_run_time) {
       return;
     }
     write_to_disk_timer_.Start(FROM_HERE, desired_run_time - now,
