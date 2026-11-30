@@ -164,11 +164,13 @@ size_t GetDefaultMemoryMB() {
 size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
                                         float device_scale_factor,
                                         int physical_memory_mb) {
-  // 64 MB was chosen for a 1080p UI (b/424591313). Larger UIs need
-  // proportionally more tile memory (b/585308137), so step the budget up by
-  // UI resolution: 64 MB up to 1080p, 128 MB up to 1440p, 256 MB above that
-  // (matching the budget used for 4K UI Android TV devices).
-  constexpr size_t kMemoryMB1080p = 64;
+  // Step the budget up by UI resolution: 96 MB up to 1080p, 128 MB up to
+  // 1440p, 256 MB above that (matching the budget used for 4K UI Android TV
+  // devices). Larger UIs need proportionally more tile memory (b/585308137).
+  // 96 MB at 1080p leaves room for re-rastering the UI during transitions such
+  // as squeezeback, which ran out of tile memory and flickered at 64 MB
+  // (b/568684747).
+  constexpr size_t kMemoryMB1080p = 96;
   constexpr size_t kMemoryMB1440p = 128;
   constexpr size_t kMemoryMB4K = 256;
   constexpr double kPixels1080p = 1920.0 * 1080.0;
@@ -239,7 +241,7 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   } else {
     // On 32-bit devices (e.g. arm), where the address space is constrained,
     // cap the GPU tile memory by default. The cap steps up with the UI
-    // resolution and is bounded by device memory: 64 MB up to 1080p, 128 MB up
+    // resolution and is bounded by device memory: 96 MB up to 1080p, 128 MB up
     // to 1440p, 256 MB above.
     // 64-bit devices are excluded to avoid capping high-end devices that
     // require higher memory budgets for 4K UI rendering. The
