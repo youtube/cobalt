@@ -6,7 +6,7 @@ ENV PATH=/opt/depot_tools:$PATH
 
 RUN dpkg --add-architecture i386 \
     && apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git gnupg python3 python3-setuptools \
+      ca-certificates curl git gnupg python3 python3-setuptools python-is-python3 \
       unzip zip wget xz-utils pkg-config build-essential \
       gperf bison flex \
       gcc-multilib g++-multilib \
