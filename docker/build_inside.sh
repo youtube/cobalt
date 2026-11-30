@@ -317,6 +317,9 @@ if [ "$FAST_BUILD" = "true" ]; then
   grep -q 'use_thin_lto' "${OUT_DIR}/args.gn" && \
     sed -i -E 's/use_thin_lto = (true|false)/use_thin_lto = false/g' "${OUT_DIR}/args.gn" || \
     echo 'use_thin_lto = false' >> "${OUT_DIR}/args.gn"
+  grep -q 'treat_warnings_as_errors' "${OUT_DIR}/args.gn" && \
+    sed -i -E 's/treat_warnings_as_errors = (true|false)/treat_warnings_as_errors = false/g' "${OUT_DIR}/args.gn" || \
+    echo 'treat_warnings_as_errors = false' >> "${OUT_DIR}/args.gn"
 fi
 sed -i '/cc_wrapper/d' "${OUT_DIR}/args.gn"
 echo 'cc_wrapper = "ccache"' >> "${OUT_DIR}/args.gn"
