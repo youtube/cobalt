@@ -40,7 +40,9 @@ target_os = ['android']
 EOF_GCLIENT
 
 # managed: False olduğu için src checkout'unu gclient oluşturmaz; biz hazırlıyoruz.
-if [ ! -d /work/src/.git ]; then
+# gclient boş bir .git bırakabiliyor; HEAD doğrulayıp gerekiyorsa sıfırdan klonlayalım.
+if ! git -C /work/src rev-parse --verify HEAD >/dev/null 2>&1; then
+  rm -rf /work/src
   git clone --depth=1 --branch "$BRANCH" "https://github.com/${REPO}.git" /work/src
 fi
 
