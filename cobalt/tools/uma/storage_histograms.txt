@@ -115,6 +115,7 @@ Cobalt.LocalStorage.RecoveryEvent
 Cobalt.LocalStorage.DatabaseFileError.
 Cobalt.LocalStorage.DatabaseWipeResult
 Cobalt.LocalStorage.CommitErrorStreak
+Cobalt.LocalStorage.MissingCurrentFile
 LocalStorage.DatabaseOpen
 LevelDBEnv.SyncResult
 Cookie.LoadProblem

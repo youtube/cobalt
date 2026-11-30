@@ -1539,7 +1539,7 @@ TEST_F(LocalStorageImplStaleDeletionTest,
   }
 }
 
-TEST_F(LocalStorageImplTest, CobaltOpenIOErrorKeepsDiskDataAndRunsInMemory) {
+TEST_F(LocalStorageImplTest, CobaltOpenLockErrorWipeDeletesNothing) {
   base::test::ScopedFeatureList features(
       base::features::kCobaltLocalStorageErrorRecovery);
   auto key = StdStringToUint8Vector("key");
@@ -1560,25 +1560,58 @@ TEST_F(LocalStorageImplTest, CobaltOpenIOErrorKeepsDiskDataAndRunsInMemory) {
                     .ok());
   }
 
+  // The open fails and takes the upstream wipe path, but DestroyDB() needs the
+  // same LOCK, so the wipe deletes nothing.
   base::HistogramTester histograms;
   InitializeStorage(storage_path());
-  auto session_key = StdStringToUint8Vector("session_key");
-  DoTestPut(session_key, value);
-  std::vector<uint8_t> result;
-  EXPECT_TRUE(DoTestGet(session_key, &result));
-  histograms.ExpectUniqueSample(
-      "Cobalt.LocalStorage.RecoveryEvent",
-      LocalStorageRecoveryEvent::kOpenFallbackToMemoryTransientError, 1);
-  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 0);
-  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseFileError.Open", 1);
-  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 0);
+  WaitForDatabaseOpen();
+  EXPECT_FALSE(histograms.GetAllSamples("Cobalt.LocalStorage.DatabaseOpenError")
+                   .empty());
+  EXPECT_FALSE(
+      histograms.GetAllSamples("Cobalt.LocalStorage.DatabaseFileError.Open")
+          .empty());
+  EXPECT_FALSE(
+      histograms.GetAllSamples("Cobalt.LocalStorage.DatabaseWipeResult")
+          .empty());
+  histograms.ExpectBucketCount("Cobalt.LocalStorage.DatabaseWipeResult",
+                               leveldb_env::LEVELDB_STATUS_OK, 0);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
   ShutDownStorage();
 
   lock_holder.reset();
   InitializeStorage(storage_path());
+  std::vector<uint8_t> result;
   EXPECT_TRUE(DoTestGet(key, &result));
   EXPECT_EQ(value, result);
-  EXPECT_FALSE(DoTestGet(session_key, &result));
+}
+
+TEST_F(LocalStorageImplTest, CobaltMissingCurrentFileIsRecorded) {
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  DoTestPut(key, value);
+  ShutDownStorage();
+
+  {
+    base::HistogramTester histograms;
+    InitializeStorage(storage_path());
+    WaitForDatabaseOpen();
+    histograms.ExpectUniqueSample("Cobalt.LocalStorage.MissingCurrentFile",
+                                  false, 1);
+    ShutDownStorage();
+  }
+
+  ASSERT_TRUE(base::DeleteFile(storage_path()
+                                   .Append(kLocalStoragePath)
+                                   .AppendASCII(kLocalStorageLeveldbName)
+                                   .AppendASCII("CURRENT")));
+  // LevelDB silently starts a new database without an open error. It replays
+  // the .log files, so only data already compacted into .ldb files is lost.
+  base::HistogramTester histograms;
+  InitializeStorage(storage_path());
+  WaitForDatabaseOpen();
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.MissingCurrentFile", true,
+                                1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseOpenError", 0);
 }
 
 TEST_F(LocalStorageImplTest, CobaltMissingManifestStillWipesWithRecovery) {
@@ -1685,8 +1718,6 @@ TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {
       "Cobalt.LocalStorage.RecoveryEvent",
       LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseCommitError", 0);
-  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
-                                -base::File::FILE_ERROR_IO, 9);
   // The reopen ends the streak, so it is not a recovered streak.
   histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
   area.FlushForTesting();
@@ -1726,8 +1757,6 @@ TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
   EXPECT_TRUE(put_future.Take());
   context()->FlushStorageKeyForTesting(storage_key);
   RunUntilIdle();
-  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
-                                -base::File::FILE_ERROR_ACCESS_DENIED, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
 
   // The next commit carries the retry and succeeds.
@@ -1772,11 +1801,10 @@ TEST_F(LocalStorageImplTest, CobaltCommitCorruptionStillWipesWithRecovery) {
       "Cobalt.LocalStorage.DatabaseCommitError",
       leveldb_env::LevelDBStatusValue::LEVELDB_STATUS_CORRUPTION, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
-  // Corruption carries no OS error. DestroyDB() runs asynchronously.
+  // DestroyDB() runs asynchronously.
   RunUntilIdle();
-  EXPECT_EQ(9, histograms.GetBucketCount(
-                   "Cobalt.LocalStorage.DatabaseFileError.Commit", 0));
-  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseWipeResult",
+                                leveldb_env::LEVELDB_STATUS_OK, 1);
 }
 
 TEST_F(LocalStorageImplTest, CobaltDiagnosticsRecordedWithFeatureDisabled) {
@@ -1812,8 +1840,6 @@ TEST_F(LocalStorageImplTest, CobaltDiagnosticsRecordedWithFeatureDisabled) {
   context()->FlushStorageKeyForTesting(storage_key);
   RunUntilIdle();
 
-  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
-                                -base::File::FILE_ERROR_ACCESS_DENIED, 1);
   histograms.ExpectUniqueSample("Cobalt.LocalStorage.CommitErrorStreak", 1, 1);
   histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
 

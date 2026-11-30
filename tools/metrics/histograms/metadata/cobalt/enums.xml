@@ -134,11 +134,8 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
 <!-- LINT.IfChange(LocalStorageRecoveryEvent) -->
 
 <enum name="LocalStorageRecoveryEvent">
-  <int value="0" label="Open failed (disk full); ran in memory"/>
-  <int value="1" label="Open failed (lock or transient error); ran in memory"/>
-  <int value="2" label="Version read failed (transient error); ran in memory"/>
-  <int value="3" label="Reopened database in place after commit errors"/>
-  <int value="4" label="Failed to reopen database after commit errors"/>
+  <int value="0" label="Reopened database in place after commit errors"/>
+  <int value="1" label="Failed to reopen database after commit errors"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/services/storage/dom_storage/local_storage_impl.h:LocalStorageRecoveryEvent) -->

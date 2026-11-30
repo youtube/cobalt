@@ -38,17 +38,14 @@ class StorageKey;
 namespace storage {
 
 #if BUILDFLAG(IS_COBALT)
-// Recorded instead of Cobalt.LocalStorage.Database*Error when
-// kCobaltLocalStorageErrorRecovery keeps the database rather than wiping it.
+// Recorded instead of Cobalt.LocalStorage.DatabaseCommitError when
+// kCobaltLocalStorageErrorRecovery reopens the database rather than wiping it.
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
 // LINT.IfChange(LocalStorageRecoveryEvent)
 enum class LocalStorageRecoveryEvent {
-  kOpenFallbackToMemoryDiskFull = 0,
-  kOpenFallbackToMemoryTransientError = 1,
-  kVersionReadFallbackToMemory = 2,
-  kCommitErrorReopenSucceeded = 3,
-  kCommitErrorReopenFailed = 4,
+  kCommitErrorReopenSucceeded = 0,
+  kCommitErrorReopenFailed = 1,
   kMaxValue = kCommitErrorReopenFailed,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:LocalStorageRecoveryEvent)
