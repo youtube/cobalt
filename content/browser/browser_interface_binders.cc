@@ -1271,16 +1271,16 @@ void PopulateBinderMapWithContext(
       &BindRenderFrameHostImpl<&RenderFrameHostImpl::BindNFCReceiver>);
 #endif  // !BUILDFLAG(IS_COBALT)
 #else
-#if !BUILDFLAG(IS_COBALT)
-  map->Add<blink::mojom::HidService>(
-      &BindRenderFrameHostImpl<&RenderFrameHostImpl::GetHidService>);
-#endif  // !BUILDFLAG(IS_COBALT)
-
   map->Add<blink::mojom::InstalledAppProvider>(
       &BindRenderFrameHostImpl<
           &RenderFrameHostImpl::CreateInstalledAppProvider>);
 #endif  // BUILDFLAG(IS_ANDROID) || (BUILDFLAG(IS_IOS) &&
         // !BUILDFLAG(IS_IOS_TVOS))
+
+#if !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_COBALT)
+  map->Add<blink::mojom::HidService>(
+      &BindRenderFrameHostImpl<&RenderFrameHostImpl::GetHidService>);
+#endif  // !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_COBALT)
 
 #if !BUILDFLAG(IS_COBALT)
   map->Add<blink::mojom::SerialService>(
@@ -1423,9 +1423,6 @@ void PopulateBinderMapWithContext(
   map->Add<blink::mojom::DigitalIdentityRequest>(
       &BindRenderFrameHostImpl<
           &RenderFrameHostImpl::BindDigitalIdentityRequestReceiver>);
-  map->Add<blink::mojom::FederatedAuthRequest>(
-      &BindRenderFrameHostImpl<
-          &RenderFrameHostImpl::BindFederatedAuthRequestReceiver>);
   map->Add<blink::mojom::FederatedRequestService>(
       &BindRenderFrameHostImpl<
           &RenderFrameHostImpl::BindFederatedRequestServiceReceiver>);
