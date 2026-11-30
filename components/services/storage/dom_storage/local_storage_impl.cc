@@ -93,20 +93,21 @@ const int kCommitErrorThreshold = 8;
 // Records the OS error behind a failed open, a failed VERSION read, or the
 // first failed commit of a run of failures, so fleet data shows which failures
 // happen. FILE_OK means LevelDB reported no OS error (e.g. corruption).
-void RecordDatabaseFileError(const char* stage, const leveldb::Status& status) {
+void RecordDatabaseFileError(std::string_view stage,
+                             const leveldb::Status& status) {
   leveldb_env::MethodID method = leveldb_env::kNumEntries;
   base::File::Error error = base::File::FILE_OK;
   leveldb_env::ParseMethodAndError(status, &method, &error);
 
   const int sample = -error;
   const int boundary = -base::File::FILE_ERROR_MAX;
-  if (strcmp(stage, "Open") == 0) {
+  if (stage == "Open") {
     base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Open",
                                   sample, boundary);
-  } else if (strcmp(stage, "Read") == 0) {
+  } else if (stage == "Read") {
     base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Read",
                                   sample, boundary);
-  } else if (strcmp(stage, "Commit") == 0) {
+  } else if (stage == "Commit") {
     base::UmaHistogramExactLinear(
         "Cobalt.LocalStorage.DatabaseFileError.Commit", sample, boundary);
   }
