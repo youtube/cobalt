@@ -265,6 +265,11 @@ class QuicConnectionPeer {
 
   static QuicConnection::ReceivedPacketInfo& GetLastReceivedPacketInfo(
       QuicConnection* connection);
+
+#if BUILDFLAG(IS_COBALT)
+  static void SetAllowDeferringAckOnlyPackets(QuicConnection* connection,
+                                              bool allow);
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace test
