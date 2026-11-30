@@ -29,7 +29,6 @@
 #include "base/run_loop.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_command_line.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
 #include "build/build_config.h"
@@ -571,6 +570,8 @@ TEST_F(MigrationManagerTest, LocalStorageTaskFailureTest) {
   EXPECT_EQ(InjectionResult::kError, state->local_storage_result.load());
 }
 
+#if BUILDFLAG(IS_ANDROIDTV)
+// The optimized migration is Android TV only (see kOptimizeMigration).
 namespace {
 
 size_t CountStarboardStorageFiles(const base::FilePath& dir) {
@@ -588,9 +589,6 @@ size_t CountStarboardStorageFiles(const base::FilePath& dir) {
 
 TEST_F(MigrationManagerTest,
        OptimizationSkipsMissingRecordAndPersistsSentinelInUserData) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kCobaltStorageMigrationOptimization);
-
   MockStoragePartition partition;
   partition.set_path(user_data_dir());
   base::HistogramTester histograms;
@@ -632,9 +630,6 @@ TEST_F(MigrationManagerTest,
 
 TEST_F(MigrationManagerTest,
        OptimizationBackfillsLegacyCacheSentinelOnceAndSurvivesCacheClear) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kCobaltStorageMigrationOptimization);
-
   const base::FilePath legacy_sentinel =
       base::PathService::CheckedGet(base::DIR_CACHE)
           .AppendASCII("migration_completed.txt");
@@ -685,13 +680,8 @@ TEST_F(MigrationManagerTest,
   }
 }
 
-#if !BUILDFLAG(IS_IOS)
-// SbStorageWriteRecord is stubbed on tvOS (starboard/shared/stub).
 TEST_F(MigrationManagerTest,
        OptimizationFlagsTruncatedHeaderAndMigratesDefaultFallbackRecord) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kCobaltStorageMigrationOptimization);
-
   MockStoragePartition partition;
   partition.set_path(user_data_dir());
   const base::FilePath user_data_sentinel =
@@ -756,7 +746,7 @@ TEST_F(MigrationManagerTest,
     EXPECT_TRUE(base::PathExists(user_data_sentinel));
   }
 }
-#endif  // !BUILDFLAG(IS_IOS)
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 
 }  // namespace migrate_storage_record
 }  // namespace cobalt

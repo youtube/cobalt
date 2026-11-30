@@ -38,6 +38,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "build/build_config.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
@@ -64,10 +65,6 @@
 
 namespace cobalt {
 namespace migrate_storage_record {
-
-BASE_FEATURE(kCobaltStorageMigrationOptimization,
-             "CobaltStorageMigrationOptimization",
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 using StorageAreaRemote = mojo::Remote<blink::mojom::StorageArea>;
 
@@ -116,6 +113,16 @@ constexpr char kSentinelWriteResultHistogram[] =
 constexpr base::FilePath::CharType kSentinelFileName[] =
     FILE_PATH_LITERAL("migration_completed.txt");
 
+// Keeps `migration_completed.txt` in `StoragePartition::GetPath()` (`UserData`,
+// with a one-time copy of an existing `DIR_CACHE` sentinel), treats 0-byte
+// `SbStorageRecord`s as missing, and deletes legacy records with
+// `SbStorageDeleteRecord`. Not a Finch flag: migration runs before Kabuki can
+// fetch experiments, and clearing `DIR_CACHE` also clears `Experiment Config`,
+// so a flag would read its default on every launch where this matters.
+// TODO(b/586960811): Verify persistent storage quota on 3P (`IS_STARBOARD`)
+// before enabling outside Android TV.
+constexpr bool kOptimizeMigration = BUILDFLAG(IS_ANDROIDTV);
+
 // ============================================================================
 // General File / Cache Utilities
 // ============================================================================
@@ -142,7 +149,7 @@ base::FilePath GetCacheMigrationSentinelPath() {
 
 base::FilePath GetTargetMigrationSentinelPath(
     const base::FilePath& partition_path) {
-  if (base::FeatureList::IsEnabled(kCobaltStorageMigrationOptimization)) {
+  if (kOptimizeMigration) {
     if (partition_path.empty()) {
       LOG(ERROR) << "Storage partition path is empty for migration sentinel.";
       return base::FilePath();
@@ -214,7 +221,7 @@ void DeleteLegacyStorageFilesAsync() {
   GURL initial_url(
       switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
 
-  if (base::FeatureList::IsEnabled(kCobaltStorageMigrationOptimization)) {
+  if (kOptimizeMigration) {
     if (initial_url.is_valid()) {
       std::string partition_key = GetApplicationKey(initial_url);
       SbStorageDeleteRecord(partition_key.c_str());
@@ -367,10 +374,8 @@ ReadAndParseLegacyStorageRecord() {
     }
 
     std::string partition_key = GetApplicationKey(initial_url);
-    const bool optimize_migration =
-        base::FeatureList::IsEnabled(kCobaltStorageMigrationOptimization);
     auto delete_if_empty = [&](starboard::StorageRecord* rec) {
-      if (optimize_migration && rec->IsValid() && rec->GetSize() == 0) {
+      if (kOptimizeMigration && rec->IsValid() && rec->GetSize() == 0) {
         rec->Delete();
         return true;
       }
@@ -546,8 +551,7 @@ void MigrationManager::RunMigration(content::StoragePartition* partition,
       GetTargetMigrationSentinelPath(partition_path);
   bool sentinel_exists =
       !target_sentinel_path.empty() && base::PathExists(target_sentinel_path);
-  if (!sentinel_exists &&
-      base::FeatureList::IsEnabled(kCobaltStorageMigrationOptimization)) {
+  if (!sentinel_exists && kOptimizeMigration) {
     const base::FilePath legacy_cache_sentinel =
         GetCacheMigrationSentinelPath();
     if (!legacy_cache_sentinel.empty() &&
