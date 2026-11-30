@@ -18,6 +18,8 @@ source_set("webaudio") {
     "cobalt_audio_device_factory.h",
     "cobalt_audio_renderer_sink.cc",
     "cobalt_audio_renderer_sink.h",
+    "sb_audio_sink_interface.cc",
+    "sb_audio_sink_interface.h",
   ]
   deps = [
     "//base",
@@ -32,4 +34,24 @@ source_set("audio_decoder") {
     "audio_decoder.h",
   ]
   deps = [ "//third_party/blink/public:blink_headers" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [
+    "cobalt_audio_renderer_sink_unittest.cc",
+    "fake_sb_audio_sink_interface.cc",
+    "fake_sb_audio_sink_interface.h",
+  ]
+
+  deps = [
+    ":webaudio",
+    "//base",
+    "//base/test:test_support",
+    "//media",
+    "//media:test_support",
+    "//starboard:starboard_headers_only",
+    "//testing/gtest",
+  ]
 }
