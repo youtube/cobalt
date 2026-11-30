@@ -530,7 +530,8 @@ class MediaCodecBridge {
       mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
     }
 
-    if (maxWidth > 0 && maxHeight > 0) {
+    boolean hasExplicitMaxSize = maxWidth > 0 && maxHeight > 0;
+    if (hasExplicitMaxSize) {
       Log.i(TAG, "Evaluate maxWidth and maxHeight (%d, %d) passed in", maxWidth, maxHeight);
     } else {
       maxWidth = videoCapabilities.getSupportedWidths().getUpper();
@@ -541,21 +542,6 @@ class MediaCodecBridge {
               + " (%d, %d)",
           maxWidth,
           maxHeight);
-
-      // TODO(b/568493652): Remove the feature once the experiment is complete.
-      if (MimeTypes.VIDEO_H264.equals(mime)
-          && StarboardFeatureList.isEnabled(StarboardFeatures.LIMIT_H264_MAX_VIDEO_SIZE_TO1080P)) {
-        Size limitedSize = limitMaxVideoSizeTo1080p(maxWidth, maxHeight, widthHint, heightHint);
-        maxWidth = limitedSize.getWidth();
-        maxHeight = limitedSize.getHeight();
-        Log.i(
-            TAG,
-            "Limited H264 maxWidth and maxHeight to (%d, %d) for size hint (%d, %d)",
-            maxWidth,
-            maxHeight,
-            widthHint,
-            heightHint);
-      }
     }
 
     if (fps > 0) {
@@ -625,6 +611,24 @@ class MediaCodecBridge {
             maxWidth,
             maxHeight);
       }
+    }
+
+    // TODO(b/568493652): Remove the feature once the experiment is complete.
+    if (!hasExplicitMaxSize
+        && MimeTypes.VIDEO_H264.equals(mime)
+        && StarboardFeatureList.isEnabled(StarboardFeatures.LIMIT_H264_MAX_VIDEO_SIZE_TO1080P)) {
+      Size limitedSize =
+          limitMaxVideoSizeTo1080p(
+              maxWidth, maxHeight, widthHint, heightHint, fps, videoCapabilities);
+      maxWidth = limitedSize.getWidth();
+      maxHeight = limitedSize.getHeight();
+      Log.i(
+          TAG,
+          "Limited H264 maxWidth and maxHeight to (%d, %d) for size hint (%d, %d)",
+          maxWidth,
+          maxHeight,
+          widthHint,
+          heightHint);
     }
 
     if (maxVideoInputSize > 0) {
@@ -1029,22 +1033,42 @@ class MediaCodecBridge {
   }
 
   /**
-   * Returns the minimum of the decoder's max size and 1080p in the stream's orientation (1920x1080
-   * for landscape, 1080x1920 for portrait), but never smaller than the initial stream size.
-   *
-   * @param maxWidth The decoder's max supported width.
-   * @param maxHeight The decoder's max supported height.
-   * @param widthHint The initial stream width.
-   * @param heightHint The initial stream height.
-   * @return The limited max video size.
+   * Returns an aligned 1080p cap in the stream's orientation (1920x1080 for landscape, 1080x1920
+   * for portrait), bounded by the decoder's max size and never smaller than the aligned initial
+   * stream size. For portrait streams rejected by {@code videoCapabilities}, tries an aligned
+   * 1920x1920 square ceiling before keeping the capped portrait size.
    */
   private static Size limitMaxVideoSizeTo1080p(
-      int maxWidth, int maxHeight, int widthHint, int heightHint) {
+      int maxWidth,
+      int maxHeight,
+      int widthHint,
+      int heightHint,
+      int fps,
+      VideoCapabilities videoCapabilities) {
+    int widthAlign = Math.max(1, videoCapabilities.getWidthAlignment());
+    int heightAlign = Math.max(1, videoCapabilities.getHeightAlignment());
     boolean isPortrait = heightHint > widthHint;
-    int targetWidth = Math.max(widthHint, isPortrait ? 1080 : 1920);
-    int targetHeight = Math.max(heightHint, isPortrait ? 1920 : 1080);
-    int limitedWidth = Math.min(maxWidth, targetWidth);
-    int limitedHeight = Math.min(maxHeight, targetHeight);
+    int limitedWidth =
+        Math.min(
+            maxWidth, alignDimension(Math.max(widthHint, isPortrait ? 1080 : 1920), widthAlign));
+    int limitedHeight =
+        Math.min(
+            maxHeight, alignDimension(Math.max(heightHint, isPortrait ? 1920 : 1080), heightAlign));
+    if (fps > 0
+        ? videoCapabilities.areSizeAndRateSupported(limitedWidth, limitedHeight, fps)
+        : videoCapabilities.isSizeSupported(limitedWidth, limitedHeight)) {
+      return new Size(limitedWidth, limitedHeight);
+    }
+    if (isPortrait) {
+      int squareWidth = Math.min(maxWidth, alignDimension(Math.max(widthHint, 1920), widthAlign));
+      int squareHeight =
+          Math.min(maxHeight, alignDimension(Math.max(heightHint, 1920), heightAlign));
+      if (fps > 0
+          ? videoCapabilities.areSizeAndRateSupported(squareWidth, squareHeight, fps)
+          : videoCapabilities.isSizeSupported(squareWidth, squareHeight)) {
+        return new Size(squareWidth, squareHeight);
+      }
+    }
     return new Size(limitedWidth, limitedHeight);
   }
 
