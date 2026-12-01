@@ -130,11 +130,11 @@ interface MyIFaceMissingAttribute {
  */
 interface MyIFaceContainsUnresolvedConflictDiff {
     DOMString foo();
-<<<<<< ours
+<<<<<< HEAD
     DOMString bar();
     iterable<long>;
 ======
->>>>>> theirs
+>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 };
 
 /** TREE

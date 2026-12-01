@@ -153,7 +153,7 @@ class RenderFrameHostTester {
   virtual RenderFrameHost* AppendFencedFrame() = 0;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 
-<<<<<<< ours
+<<<<<<< HEAD
   // Creates the HidService and binds `receiver`.
   virtual void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
@@ -163,7 +163,7 @@ class RenderFrameHostTester {
   virtual void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiever) = 0;
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 #if !BUILDFLAG(IS_COBALT)
   // Creates the WebUsbService and binds `receiver`.

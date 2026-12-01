@@ -61,7 +61,7 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
 
 QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
 
-<<<<<<< ours
+<<<<<<< HEAD
 // Do not start a new read if the reader is already busy (either waiting
 // for a socket read to complete, or processing buffered packets from a
 // previous batch). During these states, `read_pending_` remains true to
@@ -206,7 +206,7 @@ void QuicChromiumPacketReader::StartReading() {
     }
   }
 #endif
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   for (;;) {
 

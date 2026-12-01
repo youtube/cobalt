@@ -86,13 +86,13 @@ class CORE_EXPORT PerformanceEntry : public ScriptWrappable {
     kContainer = 1 << 17,
     kInteractionContentfulPaint = 1 << 18,
     kScroll = 1 << 19,
-<<<<<<< ours
+<<<<<<< HEAD
     kMarkConditional = 1 << 20,
 =======
 #if BUILDFLAG(IS_COBALT)
     kCobaltFrame = 1 << 20,
 #endif
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   };
 
   const AtomicString& name() const { return name_; }

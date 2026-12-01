@@ -630,7 +630,7 @@ void TestRenderFrameHost::SimulateCommitProcessed(
       same_document);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 void TestRenderFrameHost::SimulateOnSameDocumentCommitProcessed(
     const base::UnguessableToken& navigation_token,
     bool should_replace_current_entry,
@@ -646,15 +646,15 @@ void TestRenderFrameHost::SetPrefetchedSignedExchangeCacheForTesting(
 
 =======
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void TestRenderFrameHost::CreateHidServiceForTesting(
     mojo::PendingReceiver<blink::mojom::HidService> receiver) {
   RenderFrameHostImpl::GetHidService(std::move(receiver));
 }
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 #if !BUILDFLAG(IS_COBALT)
 void TestRenderFrameHost::CreateWebUsbServiceForTesting(

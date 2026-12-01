@@ -123,7 +123,7 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
 #endif
   void ResetLocalFrame() override;
 
-<<<<<<< ours
+<<<<<<< HEAD
   void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiver) override;
 =======
@@ -131,7 +131,7 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
   void CreateHidServiceForTesting(
       mojo::PendingReceiver<blink::mojom::HidService> receiver) override;
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   void SendNavigate(int nav_entry_id,
                     bool did_create_new_entry,

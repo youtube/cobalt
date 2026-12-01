@@ -793,7 +793,7 @@ void FencedFrameReporter::RemoveObserverForTesting(
   observers_.RemoveObserver(observer);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 void FencedFrameReporter::OnForEventPrivateAggregationRequestsReceived(
     std::map<std::string, FinalizedPrivateAggregationRequests>
@@ -859,7 +859,7 @@ void FencedFrameReporter::SendPrivateAggregationRequestsForEventInternal(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
 
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 const std::vector<blink::FencedFrame::ReportingDestination>
 FencedFrameReporter::ReportingDestinations() {
   std::vector<blink::FencedFrame::ReportingDestination> out;

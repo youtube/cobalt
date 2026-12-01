@@ -594,7 +594,7 @@ class VIZ_SERVICE_EXPORT SkiaRenderer : public DirectRenderer {
   base::circular_deque<base::flat_set<AggregatedRenderPassId>>
       pending_render_pass_buffer_queue_swaps_;
 
-<<<<<<< ours
+<<<<<<< HEAD
   // Single-entry reuse pool for scanout backings.
   std::optional<RenderPassBacking> scanout_backing_for_reuse_;
 =======
@@ -602,7 +602,7 @@ class VIZ_SERVICE_EXPORT SkiaRenderer : public DirectRenderer {
   void DestroyPrimaryPlaneBuffers();
   base::OneShotTimer destroy_buffers_timer_;
 #endif
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 #if BUILDFLAG(ENABLE_VULKAN) && BUILDFLAG(IS_CHROMEOS) && \
     BUILDFLAG(USE_V4L2_CODEC)

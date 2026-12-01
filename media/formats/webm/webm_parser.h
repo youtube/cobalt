@@ -44,7 +44,7 @@ class MEDIA_EXPORT WebMParserClient {
   virtual bool OnListEnd(int id);
   virtual bool OnUInt(int id, int64_t val);
   virtual bool OnFloat(int id, double val);
-<<<<<<< ours
+<<<<<<< HEAD
   virtual bool OnBinary(int id, base::span<const uint8_t> data);
 =======
   virtual bool OnBinary(int id, const uint8_t* data, int size);
@@ -55,7 +55,7 @@ class MEDIA_EXPORT WebMParserClient {
                         int offset,
                         int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // Note that |str| is not necessarily a valid WebM string-value; various EBML
   // "s" or "8" string elements are specified as either ASCII-printable (0x20 -

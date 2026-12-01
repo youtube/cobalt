@@ -391,7 +391,7 @@ bool WebMClusterParser::ParseBlock(bool is_simple_block,
                  additional, discard_padding, is_keyframe);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 bool WebMClusterParser::OnBinary(int id, base::span<const uint8_t> data) {
 =======
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
@@ -462,7 +462,7 @@ bool WebMClusterParser::OnBinary(int id, const uint8_t* data_ptr, int size) {
       // TODO(crbug.com/40284755): This function should receive a span, not a
       // pointer/size pair.
       UNSAFE_TODO(base::span(data_ptr, base::checked_cast<size_t>(size)));
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   switch (id) {
     case kWebMIdSimpleBlock:
       return ParseBlock(true, data, {}, -1, 0, false);

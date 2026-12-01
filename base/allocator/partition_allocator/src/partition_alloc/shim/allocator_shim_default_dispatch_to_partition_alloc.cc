@@ -1123,7 +1123,7 @@ void ConfigurePartitions(
           ? partition_alloc::PartitionOptions::kEnabled
           : partition_alloc::PartitionOptions::kDisabled;
 
-<<<<<<< ours
+<<<<<<< HEAD
   static std::array<partition_alloc::internal::base::NoDestructor<
                         partition_alloc::PartitionAllocator>,
                     kNumPartitions>
@@ -1175,7 +1175,7 @@ void ConfigurePartitions(
             opts.thread_cache_index = 0;
             return opts;
           }())
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #if PA_BUILDFLAG(ENABLE_AUTO_PARTITIONING)
                                  ,
                              partition_alloc::internal::base::NoDestructor<

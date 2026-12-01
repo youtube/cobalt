@@ -4195,7 +4195,7 @@ Extensions Context::generateSupportedExtensions() const
         }
     }
 
-<<<<<<< ours
+<<<<<<< HEAD
 // Disable the explicit context extension if the entry points are not compiled.
 #if !defined(ANGLE_ENABLE_EXPLICIT_CONTEXT)
     supportedExtensions.explicitContextANGLE = false;
@@ -4204,7 +4204,7 @@ Extensions Context::generateSupportedExtensions() const
 #if defined(ENABLE_BUILDFLAG_IS_COBALT) && defined(__ANDROID__)
     supportedExtensions.EGLImageExternalOES = true;
 #endif  // defined(ENABLE_BUILDFLAG_IS_COBALT) && defined(__ANDROID__)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
     return supportedExtensions;
 }
