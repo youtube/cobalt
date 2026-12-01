@@ -14,7 +14,6 @@
 
 import("//starboard/build/config/base_configuration.gni")
 
-final_executable_type = "shared_library"
 starboard_level_final_executable_type = "shared_library"
 starboard_level_gtest_target_type = "shared_library"
 
@@ -26,5 +25,3 @@ platform_tests_path = "//starboard/android/shared:starboard_platform_tests"
 cobalt_platform_dependencies = []
 
 cobalt_font_package = "android_system"
-
-v8_enable_webassembly = true

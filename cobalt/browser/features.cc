@@ -156,10 +156,6 @@ BASE_FEATURE(kEnablePictureInPicture,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
-BASE_FEATURE(kDisableNetworkDialogDismissButton,
-             "DisableNetworkDialogDismissButton",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kCobaltNativeMemoryAblation,
              "CobaltNativeMemoryAblation",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -237,7 +233,7 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
              "CobaltStabilityMetricsDeduplication",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCobaltStartupPreconnect,
              "CobaltStartupPreconnect",
@@ -251,11 +247,17 @@ BASE_FEATURE(kCobaltHttpCacheQuota,
              "CobaltHttpCacheQuota",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_ANDROID)
+constexpr int kDefaultMaxHttpCacheSizeBytes = 12582912;  // 12 MiB
+#else
+constexpr int kDefaultMaxHttpCacheSizeBytes = 9437184;  // 9 MiB
+#endif
+
 BASE_FEATURE_PARAM(int,
                    kCobaltMaxHttpCacheSizeBytes,
                    &kCobaltHttpCacheQuota,
                    "cobalt_http_cache_size_bytes",
-                   12582912);
+                   kDefaultMaxHttpCacheSizeBytes);
 
 BASE_FEATURE(kCobaltCodeCacheOptimization,
              "CobaltCodeCacheOptimization",
@@ -274,6 +276,16 @@ BASE_FEATURE_PARAM(bool,
                    &kCobaltCodeCacheOptimization,
                    "CobaltCodeCacheOptimization_bypass_heat_check",
                    true);
+
+BASE_FEATURE(kCobaltDeferAfterStartupTasks,
+             "CobaltDeferAfterStartupTasks",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kCobaltDeferAfterStartupTasksFailsafeDelay,
+                   &kCobaltDeferAfterStartupTasks,
+                   "CobaltDeferAfterStartupTasks_failsafe_delay",
+                   base::Milliseconds(8500));
 
 }  // namespace features
 }  // namespace cobalt

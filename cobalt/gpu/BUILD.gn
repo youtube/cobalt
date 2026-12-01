@@ -29,9 +29,23 @@ source_set("gpu") {
     "//components/viz/service",
     "//content/public/child",
     "//content/public/gpu",
+    "//ui/gl",
   ]
 
   if (use_starboard_media && is_android) {
     deps += [ "//cobalt/wasm/starboard" ]
   }
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "cobalt_content_gpu_client_unittest.cc" ]
+
+  deps = [
+    ":gpu",
+    "//base",
+    "//testing/gtest",
+    "//ui/gl",
+  ]
 }
