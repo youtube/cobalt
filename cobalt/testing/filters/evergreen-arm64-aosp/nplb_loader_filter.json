@@ -5,7 +5,6 @@
     "*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*",
     "*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*",
     "MultiplePlayerTest.SunnyDay",
-    "PosixAuxvGetauxvalRequiredTests/PosixAuxvGetauxvalRequiredTest.RequiredValuesAreValid/1",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
     "SbTimeZoneGetNameTest.IsIANAFormat"
