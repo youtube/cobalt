@@ -479,6 +479,8 @@ jobs:
           export CCACHE_BASEDIR=$PWD
           export CCACHE_NOHASHDIR=true
           export CCACHE_NOCPP2=true
+          export CCACHE_DIRECT=true
+          export CCACHE_NOSTATS=true
           ccache -M 9G
           ccache -s
           echo "====> Generating GN build configuration for Cobalt ${COBALT_VERSION}..."

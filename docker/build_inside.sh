@@ -347,6 +347,8 @@ export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_
 export CCACHE_BASEDIR=/work/src
 export CCACHE_NOHASHDIR=true
 export CCACHE_NOCPP2=true
+export CCACHE_DIRECT=true
+export CCACHE_NOSTATS=true
 ccache -M 10G
 ccache -s
 
