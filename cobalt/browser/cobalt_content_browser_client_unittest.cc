@@ -14,13 +14,8 @@
 
 #include "cobalt/browser/cobalt_content_browser_client.h"
 
-<<<<<<< ours
-=======
-#include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <limits>
->>>>>>> theirs
 #include <optional>
 #include <string>
 #include <variant>
@@ -31,6 +26,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/path_service.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
@@ -40,16 +36,13 @@
 #include "cobalt/browser/cobalt_browser_main_parts.h"
 #include "cobalt/browser/features.h"
 #include "cobalt/browser/global_features.h"
+#include "cobalt/browser/switches.h"
+#include "cobalt/shell/browser/shell_test_support.h"
 #include "cobalt/shell/common/shell_paths.h"
 #include "components/services/storage/public/cpp/constants.h"
 #include "content/public/browser/overlay_window.h"
 #include "gpu/config/gpu_finch_features.h"
-<<<<<<< ours
-=======
 #include "gpu/config/gpu_switches.h"
-#include "mojo/public/cpp/bindings/binder_map.h"
-#include "mojo/public/cpp/bindings/generic_pending_receiver.h"
->>>>>>> theirs
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/isolation_info.h"
 #include "net/ssl/ssl_cipher_suite_names.h"
@@ -202,10 +195,6 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.outcome, Outcome::kUnsupportedPlatformBudget);
   }
 
-<<<<<<< ours
-  // 3. Zero / unconfigured budget:
-  EXPECT_EQ(CobaltContentBrowserClient::ComputeDefaultHttpCacheSize(0), 0u);
-=======
   // 3. Budget > 24 MiB (32 MiB): excess goes to HTTP cache.
   {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
@@ -267,8 +256,7 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
   }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
-  // 7. Invalid / zero CLI switches log warning and fall back to
-  // configured/default.
+  // 7. Invalid / zero CLI switches log warning and fall back to default.
   {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII(switches::kMaxHttpCacheSize, "0");
@@ -306,161 +294,11 @@ TEST_F(CobaltContentBrowserClientTest, GetGeneratedCodeCacheSettings) {
                                     /*deep_link=*/"",
                                     /*is_visible=*/true);
 
-  // 1. Feature disabled (default): 5242880 bytes (5 MiB).
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(features::kCobaltCodeCacheOptimization);
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_TRUE(settings.enabled());
-    EXPECT_EQ(settings.size_in_bytes(), 5242880u);
-    EXPECT_EQ(settings.path(), cache_dir);
-  }
-
-#if BUILDFLAG(IS_ANDROID)
-  // 2. Feature enabled (default parameter): 10485760 bytes (10 MiB).
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltCodeCacheOptimization);
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_TRUE(settings.enabled());
-    EXPECT_EQ(settings.size_in_bytes(), 10485760u);
-    EXPECT_EQ(settings.path(), cache_dir);
-  }
-
-  // 3. Custom byte parameter & [1048576, 1073741824] clamping.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltGeneratedCodeCacheSizeBytes.name, "8388608"}});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 8388608u);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltGeneratedCodeCacheSizeBytes.name, "0"}});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 1048576u);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltGeneratedCodeCacheSizeBytes.name, "2147483647"}});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 1073741824u);
-  }
-#else
-  // 2. Enabling kCobaltCodeCacheOptimization (10 MiB) alone overflows budgets
-  // below 29 MiB on Starboard (27 MiB on non-Starboard, where no preload GPU
-  // shader cache is reserved) and resets JS to 5 MiB; larger budgets keep
-  // 10 MiB.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltCodeCacheOptimization);
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-#if BUILDFLAG(IS_STARBOARD)
-    constexpr uint32_t kNeededForDefault10MiBJs = 29u * 1024 * 1024;
-#else
-    constexpr uint32_t kNeededForDefault10MiBJs = 27u * 1024 * 1024;
-#endif
-    const int64_t expected_bytes =
-        kSbMaxSystemPathCacheDirectorySize >= kNeededForDefault10MiBJs
-            ? 10u * 1024 * 1024
-            : 5u * 1024 * 1024;
-    EXPECT_EQ(settings.size_in_bytes(), expected_bytes);
-  }
-
-  // 3. Combined with kCobaltHttpCacheQuota lowering HTTP to 4 MiB fits in
-  // 24 MiB, so JS stays 10 MiB.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitWithFeaturesAndParameters(
-        {{features::kCobaltCodeCacheOptimization, {}},
-         {features::kCobaltHttpCacheQuota,
-          {{"cobalt_http_cache_size_bytes", "4194304"}}}},
-        {});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 10485760u);
-  }
-
-  // 4. Lower clamping (0 -> 1 MiB fits in 24 MiB) and overflow clamping
-  // (2147483647 -> 1024 MiB exceeds 24 MiB -> resets to 5 MiB).
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltGeneratedCodeCacheSizeBytes.name, "0"}});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 1048576u);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltGeneratedCodeCacheSizeBytes.name, "2147483647"}});
-    content::GeneratedCodeCacheSettings settings =
-        client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
-    EXPECT_EQ(settings.size_in_bytes(), 5242880u);
-  }
-#endif  // BUILDFLAG(IS_ANDROID)
-}
-
-class CobaltWebPrefsTest : public content::ShellTestBase {};
-
-TEST_F(CobaltWebPrefsTest, OverrideWebPreferencesV8CacheOptions) {
-  content::WebContents::CreateParams create_params(browser_context());
-  std::unique_ptr<content::WebContents> web_contents(
-      content::TestWebContents::Create(create_params));
-  ASSERT_NE(web_contents->GetSiteInstance(), nullptr);
-
-  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
-                                    /*deep_link=*/"",
-                                    /*is_visible=*/true);
-
-  // 1. Disabled by default: keeps upstream V8CacheOptions::kDefault.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(features::kCobaltCodeCacheOptimization);
-    blink::web_pref::WebPreferences prefs;
-    client.OverrideWebPreferences(web_contents.get(),
-                                  *web_contents->GetSiteInstance(), &prefs);
-    EXPECT_EQ(prefs.v8_cache_options, blink::mojom::V8CacheOptions::kDefault);
-  }
-
-  // 2. Enabled (default bypass_heat_check = true): sets kCodeWithoutHeatCheck.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltCodeCacheOptimization);
-    blink::web_pref::WebPreferences prefs;
-    client.OverrideWebPreferences(web_contents.get(),
-                                  *web_contents->GetSiteInstance(), &prefs);
-    EXPECT_EQ(prefs.v8_cache_options,
-              blink::mojom::V8CacheOptions::kCodeWithoutHeatCheck);
-  }
-
-  // 3. Enabled with CobaltCodeCacheOptimization_bypass_heat_check = false:
-  // keeps kDefault.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltCodeCacheOptimization,
-        {{features::kCobaltV8CodeCacheBypassHeatCheck.name, "false"}});
-    blink::web_pref::WebPreferences prefs;
-    client.OverrideWebPreferences(web_contents.get(),
-                                  *web_contents->GetSiteInstance(), &prefs);
-    EXPECT_EQ(prefs.v8_cache_options, blink::mojom::V8CacheOptions::kDefault);
-  }
+  content::GeneratedCodeCacheSettings settings =
+      client.GetGeneratedCodeCacheSettings(/*context=*/nullptr);
+  EXPECT_TRUE(settings.enabled());
+  EXPECT_EQ(settings.size_in_bytes(), 5 * 1024 * 1024);
+  EXPECT_EQ(settings.path(), cache_dir);
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -469,88 +307,29 @@ TEST_F(CobaltContentBrowserClientTest,
   constexpr uint32_t kBudget24MiB = 24u * 1024 * 1024;
   constexpr uint32_t kBudget32MiB = 32u * 1024 * 1024;
 #if BUILDFLAG(IS_STARBOARD)
-  constexpr int kExpectedDefaultHttp = 9 * 1024 * 1024;      // 9437184
-  constexpr int kExpectedHttpWith10MiBJs = 4 * 1024 * 1024;  // 4194304
+  constexpr int kExpectedDefaultHttp = 9 * 1024 * 1024;  // 9437184
 #else
-  constexpr int kExpectedDefaultHttp = 11 * 1024 * 1024;     // 11534336
-  constexpr int kExpectedHttpWith10MiBJs = 6 * 1024 * 1024;  // 6291456
+  constexpr int kExpectedDefaultHttp = 11 * 1024 * 1024;  // 11534336
 #endif
 
   // 1. Default 24 MiB platform: 9 MiB HTTP on Starboard (11 MiB without GPU).
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(features::kCobaltHttpCacheQuota);
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kBudget24MiB, params.get());
-    EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, kBudget24MiB, params.get());
     EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
   }
 
-  // 2. Combined kCobaltCodeCacheOptimization (10 MiB JS) + default HTTP (9 MiB)
-  // overflows 24 MiB -> resets to defaults (9 MiB HTTP).
+  // 2. Unsupported budget (0) assumes 24 MiB is available.
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitWithFeatures({features::kCobaltCodeCacheOptimization,
-                                   features::kCobaltHttpCacheQuota},
-                                  {});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kBudget24MiB, params.get());
-    EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
-  }
-
-  // 3. Combined kCobaltCodeCacheOptimization (10 MiB JS) +
-  // kCobaltHttpCacheQuota configured to 4 MiB fits in 24 MiB -> 4 MiB HTTP (6
-  // MiB without GPU).
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitWithFeaturesAndParameters(
-        {{features::kCobaltCodeCacheOptimization, {}},
-         {features::kCobaltHttpCacheQuota,
-          {{"cobalt_http_cache_size_bytes", "4194304"}}}},
-        {});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kBudget24MiB, params.get());
-    EXPECT_EQ(params->http_cache_max_size, kExpectedHttpWith10MiBJs);
-  }
-
-  // 4. Configuring HTTP smaller (8 MiB or clamped 1 MiB) adds excess to HTTP.
-  for (const char* param_val : {"8388608", "0"}) {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltHttpCacheQuota,
-        {{"cobalt_http_cache_size_bytes", param_val}});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kBudget24MiB, params.get());
-    EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
-  }
-
-  // 5. Unsupported budget (0) assumes 24 MiB is available.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(features::kCobaltHttpCacheQuota);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, /*total_dir_budget_bytes=*/0, params.get());
     EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
   }
 
-  // 6. Larger budget (32 MiB) adds excess 8 MiB to HTTP.
+  // 3. Larger budget (32 MiB) adds excess 8 MiB to HTTP.
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltHttpCacheQuota,
-        {{"cobalt_http_cache_size_bytes", "10485760"}});
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, kBudget32MiB, params.get());
@@ -558,11 +337,9 @@ TEST_F(CobaltContentBrowserClientTest,
               kExpectedDefaultHttp + 8 * 1024 * 1024);
   }
 
-  // 7. In-memory profile stays 0; oversized --max-http-cache-size resets to
-  // default; within-budget --max-http-cache-size on 32 MiB + excess fits.
+  // 4. In-memory profile stays 0; oversized --max-http-cache-size resets to
+  // default; smaller --max-http-cache-size adds excess back to HTTP.
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/true, kBudget24MiB, params.get());
@@ -572,15 +349,22 @@ TEST_F(CobaltContentBrowserClientTest,
     base::test::ScopedCommandLine scoped_command_line;
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
         switches::kMaxHttpCacheSize, "16777216");
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
+    auto params = network::mojom::NetworkContextParams::New();
+    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
+        /*in_memory=*/false, kBudget24MiB, params.get());
+    EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
+  }
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kMaxHttpCacheSize, "4194304");
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, kBudget24MiB, params.get());
     EXPECT_EQ(params->http_cache_max_size, kExpectedDefaultHttp);
   }
 
-  // 8. Very large platform budgets (> INT_MAX) saturate rather than crashing.
+  // 5. Very large platform budgets (> INT_MAX) saturate rather than crashing.
   {
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
@@ -603,14 +387,12 @@ class CobaltStartupCacheQuotasTest : public content::ShellTestBase {};
 TEST_F(CobaltStartupCacheQuotasTest,
        StartupCacheQuotasSurvivePreloadSwitchRewrite) {
   base::ScopedPathOverride cache_override(base::DIR_CACHE);
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kCobaltCodeCacheOptimization);
 
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
       ::switches::kGpuDiskCacheSizeKB, "8192");
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-      switches::kMaxHttpCacheSize, "4194304");
+      switches::kMaxHttpCacheSize, "8388608");
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/std::nullopt,
                                     /*deep_link=*/"",
@@ -620,19 +402,22 @@ TEST_F(CobaltStartupCacheQuotasTest,
       *scoped_command_line.GetProcessCommandLine()));
 
   // Simulate ApplyPreloadGpuShaderDiskCache() rewriting the switch to 2048 KB.
-  // Without cached startup quotas, re-resolving would fit in 24 MiB (4 MiB
-  // HTTP + 10 MiB JS + 2 MiB GPU + 8 MiB fixed).
+  // Without cached startup quotas, re-resolving would fit in 24 MiB (8 MiB
+  // HTTP + 5 MiB JS + 2 MiB GPU + 8 MiB fixed = 23 MiB, under budget with
+  // 1 MiB excess).
   scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
       ::switches::kGpuDiskCacheSizeKB);
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
       ::switches::kGpuDiskCacheSizeKB, "2048");
 
-  EXPECT_EQ(client.GetResolvedCacheQuotas().outcome,
+  const auto resolved = client.GetResolvedCacheQuotas();
+  EXPECT_EQ(resolved.outcome,
             CobaltContentBrowserClient::CacheQuotaAllocationOutcome::
                 kOverBudgetResetToDefaults);
+  EXPECT_EQ(resolved.excess_bytes, 0u);
   EXPECT_EQ(
       client.GetGeneratedCodeCacheSettings(/*context=*/nullptr).size_in_bytes(),
-      5u * 1024 * 1024);
+      5 * 1024 * 1024);
 
   auto params = network::mojom::NetworkContextParams::New();
   client.ConfigureNetworkContextParams(
@@ -644,62 +429,22 @@ TEST_F(CobaltStartupCacheQuotasTest,
 
 #if BUILDFLAG(IS_ANDROID)
 TEST_F(CobaltContentBrowserClientTest, ConfigureHttpCacheMaxSizeAndroidQuota) {
-  // 1. Disabled by default: Android baseline is 26214400 bytes (25 MiB).
+  // 1. Baseline default on Android is 26214400 bytes (25 MiB).
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(features::kCobaltHttpCacheQuota);
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
+        switches::kMaxHttpCacheSize);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
     EXPECT_EQ(params->http_cache_max_size, 26214400);
   }
 
-  // 2. Enabling kCobaltHttpCacheQuota configures 12582912 bytes (12 MiB).
+  // 2. In-memory profile stays 0; explicit --max-http-cache-size overrides.
   {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
-    EXPECT_EQ(params->http_cache_max_size, 12582912);
-  }
-
-  // 3. Custom cobalt_http_cache_size_bytes & [1048576, 1073741824] clamping.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltHttpCacheQuota,
-        {{"cobalt_http_cache_size_bytes", "10485760"}});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
-    EXPECT_EQ(params->http_cache_max_size, 10485760);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltHttpCacheQuota,
-        {{"cobalt_http_cache_size_bytes", "0"}});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
-    EXPECT_EQ(params->http_cache_max_size, 1048576);
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltHttpCacheQuota,
-        {{"cobalt_http_cache_size_bytes", "2147483647"}});
-    auto params = network::mojom::NetworkContextParams::New();
-    CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
-        /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
-    EXPECT_EQ(params->http_cache_max_size, 1073741824);
-  }
-
-  // 4. In-memory profile and explicit --max-http-cache-size CLI override.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
+        switches::kMaxHttpCacheSize);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/true, kSbMaxSystemPathCacheDirectorySize, params.get());
@@ -709,15 +454,13 @@ TEST_F(CobaltContentBrowserClientTest, ConfigureHttpCacheMaxSizeAndroidQuota) {
     base::test::ScopedCommandLine scoped_command_line;
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
         switches::kMaxHttpCacheSize, "16777216");
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(features::kCobaltHttpCacheQuota);
     auto params = network::mojom::NetworkContextParams::New();
     CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         /*in_memory=*/false, kSbMaxSystemPathCacheDirectorySize, params.get());
     EXPECT_EQ(params->http_cache_max_size, 16777216);
   }
->>>>>>> theirs
 }
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_ANDROID)
 TEST_F(CobaltContentBrowserClientTest, ShaderDiskCacheDirectoriesUseDirCache) {

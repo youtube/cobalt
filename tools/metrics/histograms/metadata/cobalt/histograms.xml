@@ -725,68 +725,6 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
-<<<<<<< ours
-=======
-<histogram name="Cobalt.Startup.TimeToMilestone.{Milestone}" units="ms"
-    expires_after="never">
-  <owner>charleykim@google.com</owner>
-  <owner>avvall@google.com</owner>
-  <summary>
-    Time from the start of the Android process
-    (android.os.Process.getStartElapsedRealtime()) to the first time the
-    StartupGuard startup milestone {Milestone} is reached. Recorded at most once
-    per milestone per process, and only for the first Activity created in the
-    process: recording stops once a second Activity is created. Every milestone
-    shares the same origin, so samples are comparable across milestones even
-    though the concurrent startup sequences (Activity lifecycle, native
-    initialization, main and splash WebContents, navigation observers) reach
-    them in a nondeterministic order; the difference between two milestones'
-    averages is the average span between them. Samples of 3 minutes or more land
-    in the overflow bucket. Android only. Replaces
-    Cobalt.Startup.MilestoneDuration.{Milestone}, which measured the time since
-    whichever milestone happened to be recorded last.
-  </summary>
-  <token key="Milestone">
-    <variant name="ActivityWindowConfigured"/>
-    <variant name="ApplicationAndroidInitialize"/>
-    <variant name="DidFinishNavigation"/>
-    <variant name="DidStartNavigation"/>
-    <variant name="JavaActivityCreated"/>
-    <variant name="MainDelegateBasicStartupComplete"/>
-    <variant name="MainDelegatePostEarlyInitialization"/>
-    <variant name="MainDelegatePreSandboxStartup"/>
-    <variant name="PlatformErrorRaised"/>
-    <variant name="PostActivityOnCreate"/>
-    <variant name="PostActivityOnResume"/>
-    <variant name="PostActivityOnStart"/>
-    <variant name="PostLibraryLoaderInit"/>
-    <variant name="PostStarboardBridgeInit"/>
-    <variant name="PreActivityOnResume"/>
-    <variant name="PreActivityOnStart"/>
-    <variant name="PreCreateThreads"/>
-    <variant name="PreLibraryLoaderInit"/>
-    <variant name="PreStarboardBridgeInit"/>
-    <variant name="ShellCreateWindowNoSplash"/>
-    <variant name="ShellCreateWindowWithSplash"/>
-    <variant name="ShellDidFinishLoad"/>
-    <variant name="ShellDidFinishNavigationNonSplash"/>
-    <variant name="ShellDidStartLoading"/>
-    <variant name="ShellDidStartNavigationNonSplash"/>
-    <variant name="ShellDocumentElementAvailable"/>
-    <variant name="ShellRenderFrameCreated"/>
-    <variant name="SplashObserverDidFailLoad"/>
-    <variant name="SplashObserverDidFinishNavigation"/>
-    <variant name="SplashObserverDidStartLoading"/>
-    <variant name="SplashObserverDidStartNavigation"/>
-    <variant name="StarboardBridgeNativeInit"/>
-    <variant name="StartupGuardObserverDidFailLoad"/>
-    <variant name="StartupGuardObserverDidFinishNavigation"/>
-    <variant name="StartupGuardObserverDidRedirectNavigation"/>
-    <variant name="StartupGuardObserverDidStartLoading"/>
-    <variant name="StartupGuardObserverDidStartNavigation"/>
-  </token>
-</histogram>
-
 <histogram name="Cobalt.Storage.CacheQuota.AllocationOutcome"
     enum="CobaltCacheQuotaAllocationOutcome" expires_after="never">
   <owner>seancuff@google.com</owner>
@@ -846,7 +784,6 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
->>>>>>> theirs
 <histogram name="Cobalt.Storage.Cookie.CommitDuration" units="ms"
     expires_after="never">
   <owner>haozheng@google.com</owner>

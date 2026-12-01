@@ -141,14 +141,9 @@ void RunPeriodicWriteRateSample() {
       kPeriodicWriteRateSampleInterval);
 }
 
-<<<<<<< ours
-void RunPostStartupStorageMetricsTask() {
-  // 1. Sample /proc/self/io FIRST before any directory walk so that
-=======
 void RunPostStartupStorageMetricsTask(
     std::optional<CobaltContentBrowserClient::CacheQuotas> cache_quotas) {
-  // 1. Sample the block I/O counters FIRST, before any directory walk, so that
->>>>>>> theirs
+  // 1. Sample /proc/self/io FIRST before any directory walk so that
   // StartupReadKB is never polluted by stat()/readdir() metadata reads.
   ProcessIoCounters io_counters;
   const bool has_io_counters = ReadCurrentProcessIoCounters(&io_counters);

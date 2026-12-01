@@ -140,48 +140,18 @@ constexpr base::FilePath::CharType kNetworkPersistentStateFilename[] =
 constexpr base::FilePath::CharType kTransportSecurityPersisterFilename[] =
     FILE_PATH_LITERAL("TransportSecurity");
 
-<<<<<<< ours
-// Budgets for non-HTTP-cache consumers of kSbSystemPathCacheDirectory. The
-// HTTP cache is sized to the remainder (see ComputeDefaultHttpCacheSize).
-// V8 JS code cache (see GetGeneratedCodeCacheSettings) and Wasm code cache
-// (see GeneratedCodeCacheContext::InitializeOnThread).
-constexpr uint32_t kGeneratedCodeCacheBytes = 5 * 1024 * 1024;
-// Directory headroom for index files, persistent metrics, and metadata
-// (matching Cobalt 25's 1 << 20 reserve).
-constexpr uint32_t kCacheDirectoryHeadroomBytes = 1 * 1024 * 1024;
-// Total of 13 MB for non-HTTP caches sharing kSbSystemPathCacheDirectory:
-constexpr uint32_t kNonHttpReserveBytes =
-    kGeneratedCodeCacheBytes + content::kGeneratedWasmCodeCacheBytes +
-    CobaltContentBrowserClient::kCacheStorageQuotaBytes +
-    kCacheDirectoryHeadroomBytes;
-constexpr uint32_t kMinHttpCacheBytes = 1 * 1024 * 1024;
-=======
 constexpr int kMiB = 1024 * 1024;
 
 // Default DIR_CACHE quota budgets on non-Android platforms (summing to 24 MiB:
 // 9 MiB HTTP + 5 MiB JS + 1 MiB Wasm + 6 MiB CacheStorage + 2 MiB GPU + 1 MiB
 // headroom). See ResolveCacheQuotas().
 constexpr uint32_t kDefaultHttpCacheBytes = 9u * kMiB;
-constexpr int kMinHttpCacheQuotaBytes = 1 * kMiB;
-constexpr int kMaxHttpCacheQuotaBytes = 1024 * kMiB;
 constexpr uint32_t kGeneratedCodeCacheBytes = 5u * kMiB;
-constexpr int kMinCodeCacheQuotaBytes = 1 * kMiB;
-constexpr int kMaxCodeCacheQuotaBytes = 1024 * kMiB;
 constexpr uint32_t kPreloadGrShaderDiskCacheBytes = 2u * kMiB;
 // Directory headroom for index files, persistent metrics, and metadata
 // (matching Cobalt 25's 1 << 20 reserve).
 constexpr uint32_t kCacheDirectoryHeadroomBytes = 1u * kMiB;
 constexpr uint32_t kMinPlatformCacheBudgetBytes = 24u * kMiB;
-
-uint32_t GetConfiguredGeneratedCodeCacheBytes() {
-  if (base::FeatureList::IsEnabled(features::kCobaltCodeCacheOptimization)) {
-    return static_cast<uint32_t>(
-        std::clamp(features::kCobaltGeneratedCodeCacheSizeBytes.Get(),
-                   kMinCodeCacheQuotaBytes, kMaxCodeCacheQuotaBytes));
-  }
-  return kGeneratedCodeCacheBytes;
-}
->>>>>>> theirs
 
 bool IsPreloadGpuShaderDiskCacheEnabled(const base::CommandLine& command_line) {
 #if BUILDFLAG(IS_STARBOARD)
@@ -201,11 +171,6 @@ bool IsPreloadGpuShaderDiskCacheEnabled(const base::CommandLine& command_line) {
 uint32_t GetConfiguredHttpCacheBytes(const base::CommandLine& command_line,
                                      bool log_warnings_and_errors) {
   uint32_t http_bytes = kDefaultHttpCacheBytes;
-  if (base::FeatureList::IsEnabled(features::kCobaltHttpCacheQuota)) {
-    http_bytes = static_cast<uint32_t>(
-        std::clamp(features::kCobaltMaxHttpCacheSizeBytes.Get(),
-                   kMinHttpCacheQuotaBytes, kMaxHttpCacheQuotaBytes));
-  }
   if (command_line.HasSwitch(switches::kMaxHttpCacheSize)) {
     const std::string size_str =
         command_line.GetSwitchValueASCII(switches::kMaxHttpCacheSize);
@@ -455,15 +420,9 @@ std::optional<storage::QuotaSettings> CalculateCobaltCacheQuotaSettings(
   // `should_remain_available`. Chromium's default (10% of the volume, capped
   // at 2 GiB) is 2.4 MiB on a 24 MiB cache partition, more than the
   // kCacheDirectoryHeadroomBytes left free by the cache directory budget (see
-<<<<<<< ours
-  // kNonHttpReserveBytes). With the default, a full but within-budget cache
-  // directory would evict YouTube's only bucket, deleting CacheStorage and
-  // unregistering the Service Worker.
-=======
   // ResolveCacheQuotas()). With the default, a full but within-budget
   // cache directory would evict YouTube's only bucket, deleting CacheStorage
   // and unregistering the Service Worker.
->>>>>>> theirs
   settings.should_remain_available = 0;
   settings.must_remain_available =
       std::min(kMustRemainAvailableFixed,
@@ -587,23 +546,14 @@ CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
 #if BUILDFLAG(IS_ANDROID)
   // Default compiled javascript quota in Cobalt 25 was 3 MB:
   // https://github.com/youtube/cobalt/blob/3ccdb04a5e36c2597fe7066039037eabf4906ba5/cobalt/network/disk_cache/resource_type.cc#L72
-<<<<<<< ours
   // Increased to 5 MB for Cobalt 27+.
-  size_t size = kGeneratedCodeCacheBytes;
-=======
-  // Increased to 5 MB for Cobalt 27+, and configurable (default 10 MB) when
-  // kCobaltCodeCacheOptimization is enabled so cold-start JS bytecode writes do
-  // not cross SimpleCache's 90% eviction watermark (Wasm is capped separately
-  // at 1 MB in GeneratedCodeCacheContext::InitializeOnThread).
-  const size_t size = GetConfiguredGeneratedCodeCacheBytes();
+  const size_t size = kGeneratedCodeCacheBytes;
 #else
-  // On non-Android platforms, the JS code cache quota (5 MiB default, or
-  // configured via kCobaltCodeCacheOptimization) is validated additively
-  // against kSbMaxSystemPathCacheDirectorySize alongside the other DIR_CACHE
-  // consumers and resets to 5 MiB if the combined sum exceeds the budget.
+  // On non-Android platforms, the JS code cache quota (5 MiB default) is
+  // validated additively against kSbMaxSystemPathCacheDirectorySize alongside
+  // the other DIR_CACHE consumers.
   const size_t size = GetResolvedCacheQuotas().js_code_cache_bytes;
 #endif
->>>>>>> theirs
   base::FilePath cache_path;
   CHECK(base::PathService::Get(base::DIR_CACHE, &cache_path));
   return content::GeneratedCodeCacheSettings(/*enabled=*/true, size,
@@ -611,16 +561,6 @@ CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
 }
 
 // static
-<<<<<<< ours
-uint32_t CobaltContentBrowserClient::ComputeDefaultHttpCacheSize(
-    uint32_t total_dir_budget_bytes) {
-  if (total_dir_budget_bytes <= kNonHttpReserveBytes + kMinHttpCacheBytes) {
-    // For small platform budgets, ensure we do not return 0 or negative.
-    return std::min(total_dir_budget_bytes, kMinHttpCacheBytes);
-  }
-
-  return total_dir_budget_bytes - kNonHttpReserveBytes;
-=======
 CobaltContentBrowserClient::CacheQuotas
 CobaltContentBrowserClient::ResolveCacheQuotas(
     uint32_t total_dir_budget_bytes,
@@ -649,7 +589,7 @@ CobaltContentBrowserClient::ResolveCacheQuotas(
 
   quotas.http_cache_bytes =
       GetConfiguredHttpCacheBytes(command_line, log_warnings_and_errors);
-  quotas.js_code_cache_bytes = GetConfiguredGeneratedCodeCacheBytes();
+  quotas.js_code_cache_bytes = kGeneratedCodeCacheBytes;
   quotas.gpu_shader_cache_bytes = GetConfiguredGpuShaderCacheBytes(
       gpu_preload_enabled, is_visible, command_line, log_warnings_and_errors);
 
@@ -682,19 +622,13 @@ void CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
 #if BUILDFLAG(IS_ANDROID)
   if (!in_memory) {
     // Baseline default on Android is 25 MiB (26214400 bytes).
-    // When kCobaltHttpCacheQuota is enabled, Finch configures it (default:
-    // 12582912 bytes / 12 MiB).
     constexpr int kDefaultAndroidHttpCacheSizeBytes = 25 * kMiB;
-    int http_cache_bytes = kDefaultAndroidHttpCacheSizeBytes;
-    if (base::FeatureList::IsEnabled(features::kCobaltHttpCacheQuota)) {
-      http_cache_bytes =
-          std::clamp(features::kCobaltMaxHttpCacheSizeBytes.Get(),
-                     kMinHttpCacheQuotaBytes, kMaxHttpCacheQuotaBytes);
-    }
-    network_context_params->http_cache_max_size = http_cache_bytes;
+    network_context_params->http_cache_max_size =
+        kDefaultAndroidHttpCacheSizeBytes;
   }
 
-  // Developer command-line override (only applies if explicitly passed).
+  // Developer command-line override (also set to 25 MiB by default in
+  // cobalt_switch_defaults_android.cc on 27.lts).
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kMaxHttpCacheSize)) {
     std::string size_str =
@@ -714,7 +648,6 @@ void CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
         base::saturated_cast<int>(quotas.http_cache_bytes);
   }
 #endif
->>>>>>> theirs
 }
 
 std::string CobaltContentBrowserClient::GetApplicationLocale() {
@@ -822,25 +755,8 @@ void CobaltContentBrowserClient::ConfigureNetworkContextParams(
           ->sct_auditing_pending_reports_file_name =
           base::FilePath(kSCTAuditingPendingReportsFileName);
     }
-
-    network_context_params->http_cache_max_size = base::checked_cast<int>(
-        ComputeDefaultHttpCacheSize(kSbMaxSystemPathCacheDirectorySize));
   }
 
-<<<<<<< ours
-#if BUILDFLAG(IS_ANDROID)
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kMaxHttpCacheSize)) {
-    std::string size_str =
-        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-            switches::kMaxHttpCacheSize);
-    int parsed_size = 0;
-    if (base::StringToInt(size_str, &parsed_size)) {
-      network_context_params->http_cache_max_size = parsed_size;
-    }
-  }
-#endif  // BUILDFLAG(IS_ANDROID)
-=======
   if (startup_cache_quotas_.has_value()) {
     if (!in_memory) {
       network_context_params->http_cache_max_size =
@@ -850,7 +766,6 @@ void CobaltContentBrowserClient::ConfigureNetworkContextParams(
     ConfigureHttpCacheMaxSize(in_memory, kSbMaxSystemPathCacheDirectorySize,
                               network_context_params, is_visible_);
   }
->>>>>>> theirs
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   cobalt::browser::ConfigureProxyFromCommandLineIfNeeded(

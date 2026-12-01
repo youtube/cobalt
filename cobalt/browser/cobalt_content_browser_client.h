@@ -15,11 +15,7 @@
 #ifndef COBALT_BROWSER_COBALT_CONTENT_BROWSER_CLIENT_H_
 #define COBALT_BROWSER_COBALT_CONTENT_BROWSER_CLIENT_H_
 
-<<<<<<< ours
-=======
-#include <atomic>
 #include <cstdint>
->>>>>>> theirs
 #include <optional>
 #include <string_view>
 
@@ -258,18 +254,13 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   void SetStartupCacheQuotas(const CacheQuotas& quotas);
   CacheQuotas GetResolvedCacheQuotas() const;
 
-<<<<<<< ours
-=======
   // Populates `network_context_params->http_cache_max_size` using the platform
-  // default, `kCobaltHttpCacheQuota` Finch configuration, and any explicit
-  // `--max-http-cache-size` command-line override.
+  // budget and any explicit `--max-http-cache-size` command-line override.
   static void ConfigureHttpCacheMaxSize(
       bool in_memory,
       uint32_t total_dir_budget_bytes,
       network::mojom::NetworkContextParams* network_context_params,
       bool is_visible = false);
-
->>>>>>> theirs
   // Populates `network_context_params->initial_ssl_config` with Cobalt's
   // disabled TLS cipher suites.
   static void ConfigureSSLConfig(
