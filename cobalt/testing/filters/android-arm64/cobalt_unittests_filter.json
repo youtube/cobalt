@@ -1,11 +1,6 @@
 {
   "failing_tests": [
-<<<<<<< HEAD
-    "CobaltMetricsServiceClientBaseTest.StabilityMetricsDeduplicationEnabledSkipsFileMetricsProvider",
-=======
     "CobaltMetricsServiceClientBaseTest.StabilityMetricsDeduplicationDisabledRegistersFileMetricsProvider",
-    "CobaltMetricsServiceClientTest.IdleTimerIsRepeatingAndKeepsFiring",
->>>>>>> c086c913c3f (cobalt: Enable kCobaltStabilityMetricsDeduplication by default (#14187))
     "HistogramFetcherTest.FetchHistograms_CalculatesDeltaCorrectly"
   ]
 }
