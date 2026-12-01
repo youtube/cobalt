@@ -451,8 +451,6 @@ std::unique_ptr<Backend::Iterator> Backend::CreateMostRecentIterator(
     base::Time min_last_used_time) {
   return CreateIterator();
 }
-
-void Backend::FlushPendingIndex() {}
 #endif  // BUILDFLAG(IS_COBALT)
 
 uint8_t Backend::GetEntryInMemoryData(const std::string& key) {

@@ -5783,27 +5783,3 @@ TEST_F(DiskCacheBackendTest, SimpleNoCloseFromWithinCreate) {
   }
   RunUntilIdle();
 }
-
-#if BUILDFLAG(IS_COBALT)
-TEST_F(DiskCacheBackendTest, SimpleCacheFlushIndexWritesPendingIndex) {
-  SetSimpleCacheMode();
-  InitCache();
-
-  disk_cache::Entry* entry = nullptr;
-  ASSERT_THAT(CreateEntry("flush_key", &entry), IsOk());
-  entry->Close();
-  RunUntilIdle();
-
-  auto* simple_backend =
-      static_cast<disk_cache::SimpleBackendImpl*>(cache_.get());
-  ASSERT_TRUE(simple_backend->index()->HasPendingWrite());
-
-  cache_->FlushPendingIndex();
-  disk_cache::FlushCacheThreadForTesting();
-  RunUntilIdle();
-
-  EXPECT_FALSE(simple_backend->index()->HasPendingWrite());
-  EXPECT_TRUE(base::PathExists(
-      cache_path_.AppendASCII("index-dir").AppendASCII("the-real-index")));
-}
-#endif  // BUILDFLAG(IS_COBALT)

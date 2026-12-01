@@ -1796,9 +1796,4 @@ interface NetworkContext {
   // pending (that is, it would otherwise have waited for the timer).
   [EnableIf=is_cobalt]
   FlushHttpServerProperties() => (bool flushed);
-
-  // Flushes any pending HTTP disk cache index write to disk now instead of
-  // waiting for its write-coalescing timer.
-  [EnableIf=is_cobalt]
-  FlushHttpCacheIndex();
 };

@@ -246,9 +246,6 @@ class AppEventRunnerImpl : public AppEventRunner,
   void DoConceal() override {
     content::Shell::OnConceal();
     WaitForAck(PendingAck::kConceal);
-    if (auto* client = cobalt::CobaltContentBrowserClient::Get()) {
-      client->FlushHttpCacheIndex();
-    }
 
     // Run memory pressure notification and partition alloc reclamation in a
     // posted task. This prevents slowing down the synchronous conceal step.
@@ -289,9 +286,6 @@ class AppEventRunnerImpl : public AppEventRunner,
   void DoFreeze(base::OnceClosure callback) override {
     content::Shell::OnFreeze();
     WaitForAck(PendingAck::kFreeze);
-    if (auto* client = cobalt::CobaltContentBrowserClient::Get()) {
-      client->FlushHttpCacheIndex();
-    }
     WaitForAck(PendingAck::kCookieFlush);
     std::move(callback).Run();
 #if BUILDFLAG(USE_EVERGREEN)

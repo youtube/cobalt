@@ -127,7 +127,6 @@ class NET_EXPORT_PRIVATE SimpleBackendImpl final : public Backend,
   std::unique_ptr<Iterator> CreateMostRecentIterator(
       size_t max_entries,
       base::Time min_last_used_time) override;
-  void FlushPendingIndex() override;
 #endif  // BUILDFLAG(IS_COBALT)
   void GetStats(base::StringPairs* stats) override;
   void OnExternalCacheHit(const std::string& key) override;

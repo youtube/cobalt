@@ -668,12 +668,6 @@ std::unique_ptr<Backend::Iterator> SimpleBackendImpl::CreateMostRecentIterator(
   return std::make_unique<SimpleIterator>(weak_ptr_factory_.GetWeakPtr(),
                                           max_entries, min_last_used_time);
 }
-
-void SimpleBackendImpl::FlushPendingIndex() {
-  if (index_ && index_->HasPendingWrite()) {
-    index_->WriteToDisk(SimpleIndex::INDEX_WRITE_REASON_IDLE);
-  }
-}
 #endif  // BUILDFLAG(IS_COBALT)
 
 void SimpleBackendImpl::GetStats(base::StringPairs* stats) {

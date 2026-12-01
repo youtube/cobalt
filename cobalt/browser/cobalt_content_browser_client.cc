@@ -89,7 +89,6 @@
 #include "content/public/common/content_switch_dependent_feature_overrides.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
-#include "net/base/features.h"
 #include "net/ssl/ssl_cipher_suite_names.h"
 #include "services/network/public/cpp/features.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -1213,21 +1212,6 @@ void CobaltContentBrowserClient::FlushHttpServerProperties(
     return;
   }
   network_context->FlushHttpServerProperties(std::move(callback));
-}
-
-void CobaltContentBrowserClient::FlushHttpCacheIndex() {
-  if (!base::FeatureList::IsEnabled(
-          net::features::kCobaltSimpleCacheIndexBound)) {
-    return;
-  }
-  content::StoragePartition* storage_partition = GetPrimaryStoragePartition();
-  if (!storage_partition) {
-    return;
-  }
-  if (network::mojom::NetworkContext* network_context =
-          storage_partition->GetNetworkContext()) {
-    network_context->FlushHttpCacheIndex();
-  }
 }
 
 void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
