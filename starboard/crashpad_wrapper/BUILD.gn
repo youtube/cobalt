@@ -54,10 +54,8 @@ if (use_evergreen && current_toolchain == starboard_toolchain) {
       "certificates_cache.h",
     ]
 
-    deps = [
-      "//base",
-      "//starboard:starboard_headers_only",
-    ]
+    public_deps = [ "//base" ]
+    deps = [ "//starboard:starboard_headers_only" ]
   }
 
   source_set("certificates_cache_test") {
@@ -82,6 +80,7 @@ if (use_evergreen && current_toolchain == starboard_toolchain) {
 
     deps = [
       ":native_stability_reader",
+      "//base",
       "//starboard:starboard_headers_only",
       "//starboard/elf_loader:evergreen_info",
       "//third_party/crashpad/crashpad/client",
@@ -90,10 +89,7 @@ if (use_evergreen && current_toolchain == starboard_toolchain) {
       "//third_party/crashpad/crashpad/util",
     ]
     if (is_android) {
-      deps += [
-        ":certificates_cache",
-        "//base",
-      ]
+      deps += [ ":certificates_cache" ]
     }
 
     data_deps = [ "//third_party/crashpad/crashpad/handler:crashpad_handler($native_toolchain)" ]

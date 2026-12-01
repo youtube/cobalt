@@ -29,7 +29,8 @@ namespace crashpad {
 // the Evergreen package they ship in, or the certificate names change.
 // `install_stamp` identifies the installed app and changes when the app is
 // installed or updated. With neither an install stamp nor a manifest.json, the
-// certificates are copied every time. Returns std::nullopt if the copy fails.
+// certificates are copied every time. Returns std::nullopt if either path is
+// empty or syncing the cache fails.
 std::optional<base::FilePath> SyncCACertificatesCache(
     const std::string& ca_certificates_path,
     const std::string& cache_directory_path,

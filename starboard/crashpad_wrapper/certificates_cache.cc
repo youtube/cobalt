@@ -38,7 +38,9 @@ namespace {
 
 // Files are opened with the 3-arg open() because, unlike fopen() and the 2-arg
 // open(), it goes through Starboard's POSIX wrapper for open(), which can read
-// APK files on AOSP (starboard/android/shared/posix_emu/file.cc).
+// APK files on AOSP (starboard/android/shared/posix_emu/file.cc). The 2-arg
+// open() misses it since _FORTIFY_SOURCE rewrites it to __open_2, which
+// bypasses -Wl,--wrap=open.
 
 bool CopyFile(const std::string& src_path, const std::string& dst_path) {
   const int src = open(src_path.c_str(), O_RDONLY, 0);

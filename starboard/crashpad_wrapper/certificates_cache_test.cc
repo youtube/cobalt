@@ -17,17 +17,18 @@
 #include <optional>
 #include <string>
 
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace crashpad {
 namespace {
 
-// Sets up an Evergreen package with a manifest.json and two certificates in
-// content/ssl/certs, an empty cache directory to copy them to, and an install
-// stamp.
+// Sets up an empty Evergreen package directory with a content/ssl/certs
+// directory, and an empty cache directory to copy the certificates to.
 class SyncCACertificatesCacheTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -37,9 +38,6 @@ class SyncCACertificatesCacheTest : public ::testing::Test {
         package_dir_.GetPath().Append("content").Append("ssl").Append("certs");
     copy_path_ = cache_dir_.GetPath().Append("certs");
     ASSERT_TRUE(base::CreateDirectory(certs_path_));
-    WriteManifest("1.0");
-    WriteCertificate("a.0", "certificate a");
-    WriteCertificate("b.0", "certificate b");
   }
 
   void WriteManifest(const std::string& version) {
@@ -51,15 +49,22 @@ class SyncCACertificatesCacheTest : public ::testing::Test {
     ASSERT_TRUE(base::WriteFile(certs_path_.Append(name), contents));
   }
 
-  std::optional<base::FilePath> Sync() {
-    return SyncCACertificatesCache(
-        certs_path_.value(), cache_dir_.GetPath().value(), install_stamp_);
+  std::optional<base::FilePath> Sync(const std::string& install_stamp) {
+    return SyncCACertificatesCache(certs_path_.value(),
+                                   cache_dir_.GetPath().value(), install_stamp);
   }
 
-  // Changes the copy of `name`, so that a test can tell whether the next
-  // Sync() copies it again.
+  // Sets the modification time of the copy of `name` to a time in the past,
+  // so that WasCopiedAgain() can tell whether the next Sync() copies it again.
   void MarkCopy(const std::string& name) {
-    ASSERT_TRUE(base::WriteFile(copy_path_.Append(name), "marked"));
+    ASSERT_TRUE(
+        base::TouchFile(copy_path_.Append(name), MarkTime(), MarkTime()));
+  }
+
+  bool WasCopiedAgain(const std::string& name) {
+    base::File::Info info;
+    EXPECT_TRUE(base::GetFileInfo(copy_path_.Append(name), &info));
+    return info.last_modified != MarkTime();
   }
 
   std::string ReadCopy(const std::string& name) {
@@ -68,116 +73,140 @@ class SyncCACertificatesCacheTest : public ::testing::Test {
     return contents;
   }
 
+  // A day after the epoch, since GetFileInfo() reports an mtime of 0 as a null
+  // base::Time, so WasCopiedAgain() would always return true.
+  static base::Time MarkTime() {
+    return base::Time::UnixEpoch() + base::Days(1);
+  }
+
   base::ScopedTempDir package_dir_;
   base::ScopedTempDir cache_dir_;
   base::FilePath certs_path_;
   base::FilePath copy_path_;
-  std::string install_stamp_ = "install 1";
 };
 
 TEST_F(SyncCACertificatesCacheTest, CopiesCertificates) {
-  EXPECT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  WriteCertificate("b.0", "certificate b");
+
+  EXPECT_EQ(Sync("install 1"), copy_path_);
   EXPECT_EQ(ReadCopy("a.0"), "certificate a");
   EXPECT_EQ(ReadCopy("b.0"), "certificate b");
 }
 
 TEST_F(SyncCACertificatesCacheTest, ReusesCopyWhenUnchanged) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "marked");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_FALSE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesAgainWhenManifestChanges) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
   WriteManifest("2.0");
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesAgainWhenInstallStampChanges) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
-  install_stamp_ = "install 2";
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync("install 2"), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesAgainWhenCertificateNamesChange) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  WriteCertificate("b.0", "certificate b");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
   ASSERT_TRUE(base::DeleteFile(certs_path_.Append("b.0")));
   WriteCertificate("c.0", "certificate c");
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
   EXPECT_FALSE(base::PathExists(copy_path_.Append("b.0")));
   EXPECT_EQ(ReadCopy("c.0"), "certificate c");
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesAgainWhenCopiedFileIsMissing) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  WriteCertificate("b.0", "certificate b");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
   ASSERT_TRUE(base::DeleteFile(copy_path_.Append("b.0")));
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
   EXPECT_EQ(ReadCopy("b.0"), "certificate b");
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesAgainWhenStampIsMissing) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
   ASSERT_TRUE(base::DeleteFile(cache_dir_.GetPath().Append("certs.stamp")));
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
   EXPECT_TRUE(base::PathExists(cache_dir_.GetPath().Append("certs.stamp")));
 }
 
 TEST_F(SyncCACertificatesCacheTest, RemovesUnexpectedFilesInCopy) {
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteManifest("1.0");
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
   ASSERT_TRUE(base::WriteFile(copy_path_.Append("stale.0"), "stale"));
 
-  EXPECT_EQ(Sync(), copy_path_);
+  EXPECT_EQ(Sync("install 1"), copy_path_);
   EXPECT_FALSE(base::PathExists(copy_path_.Append("stale.0")));
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, ReusesCopyWithoutManifest) {
-  ASSERT_TRUE(base::DeleteFile(package_dir_.GetPath().Append("manifest.json")));
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync("install 1"), copy_path_);
   MarkCopy("a.0");
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "marked");
+  EXPECT_EQ(Sync("install 1"), copy_path_);
+  EXPECT_FALSE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, CopiesEveryTimeWithoutManifestOrStamp) {
-  ASSERT_TRUE(base::DeleteFile(package_dir_.GetPath().Append("manifest.json")));
-  install_stamp_.clear();
-  ASSERT_EQ(Sync(), copy_path_);
+  WriteCertificate("a.0", "certificate a");
+  ASSERT_EQ(Sync(""), copy_path_);
   MarkCopy("a.0");
 
-  EXPECT_EQ(Sync(), copy_path_);
-  EXPECT_EQ(ReadCopy("a.0"), "certificate a");
+  EXPECT_EQ(Sync(""), copy_path_);
+  EXPECT_TRUE(WasCopiedAgain("a.0"));
 }
 
 TEST_F(SyncCACertificatesCacheTest, FailsWithoutCertificates) {
   ASSERT_TRUE(base::DeletePathRecursively(certs_path_));
-  EXPECT_EQ(Sync(), std::nullopt);
+  EXPECT_EQ(Sync("install 1"), std::nullopt);
 }
 
 TEST_F(SyncCACertificatesCacheTest, FailsWithEmptyPaths) {
+  WriteCertificate("a.0", "certificate a");
   EXPECT_EQ(
-      SyncCACertificatesCache("", cache_dir_.GetPath().value(), install_stamp_),
+      SyncCACertificatesCache("", cache_dir_.GetPath().value(), "install 1"),
       std::nullopt);
-  EXPECT_EQ(SyncCACertificatesCache(certs_path_.value(), "", install_stamp_),
+  EXPECT_EQ(SyncCACertificatesCache(certs_path_.value(), "", "install 1"),
             std::nullopt);
 }
 
