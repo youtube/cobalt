@@ -308,12 +308,43 @@ Always run the pretty print utility on this file after editing:
   <summary>Status of slot selection by the Loader App.</summary>
 </histogram>
 
+<histogram name="Cobalt.LocalStorage.CommitErrorStreak" units="commits"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records how many Local Storage commits failed in a row when a commit
+    succeeds again. The batches of the failed commits were dropped, so their
+    changes are lost unless the same keys were written again. Not recorded when
+    the run ends in a wipe (Cobalt.LocalStorage.DatabaseCommitError), at
+    shutdown, or when the process is killed; compare with the count of
+    Cobalt.LocalStorage.DatabaseFileError.Commit, which records every run.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.LocalStorage.DatabaseCommitError" enum="LevelDBStatus"
     expires_after="never">
   <owner>colinliang@google.com</owner>
   <summary>
     Records the leveldb error when a commit fails in Local Storage.
   </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.DatabaseFileError.{Stage}"
+    enum="PlatformFileError" expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records the OS file error behind a failed on-disk Local Storage database
+    {Stage}. FILE_OK means LevelDB reported no OS error (for example,
+    corruption).
+  </summary>
+  <token key="Stage">
+    <variant name="Commit"
+        summary="commit; recorded once per run of consecutive failed commits"/>
+    <variant name="Open" summary="open"/>
+    <variant name="Read" summary="VERSION read during open"/>
+  </token>
 </histogram>
 
 <histogram name="Cobalt.LocalStorage.DatabaseOpenError" enum="LevelDBStatus"
@@ -346,6 +377,31 @@ Always run the pretty print utility on this file after editing:
   <summary>
     Records the leveldb status when a version mismatch is detected in Local
     Storage.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.DatabaseWipeResult" enum="LevelDBStatus"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records the result of DestroyDB() each time Local Storage wipes its database
+    after an open, read, version, or commit error. OK means the database files
+    were deleted. An error means nothing was deleted (for example, another
+    holder keeps the LOCK) or only some files were. One failure can record two
+    samples when recreating the database on disk also fails.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.MissingCurrentFile" enum="Boolean"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records, each time the on-disk Local Storage database is opened, whether its
+    CURRENT file is missing while older database files remain. LevelDB then
+    silently creates a new database: it replays the .log files, but data already
+    compacted into .ldb files is lost and no open error is recorded.
   </summary>
 </histogram>
 
