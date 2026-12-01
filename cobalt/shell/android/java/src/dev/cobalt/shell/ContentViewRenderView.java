@@ -44,8 +44,10 @@ public class ContentViewRenderView extends FrameLayout {
   private final WindowSurfaceBridge mSurfaceBridge = new WindowSurfaceBridge();
   protected WebContents mWebContents;
 
+  // Viewport size in physical pixels, seeded from window/display bounds before the first layout.
   private int mWidth;
   private int mHeight;
+  // Active Window surface size in physical pixels; reset to 0 on surfaceDestroyed.
   private int mSurfaceWidth;
   private int mSurfaceHeight;
 
@@ -210,7 +212,7 @@ public class ContentViewRenderView extends FrameLayout {
     if (mWindowAndroid == null) {
       return;
     }
-    Window window = WindowSurfaceBridge.getWindow(mWindowAndroid);
+    Window window = mWindowAndroid.getWindow();
     if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       Rect bounds = window.getWindowManager().getCurrentWindowMetrics().getBounds();
       if (bounds.width() > 0 && bounds.height() > 0) {
@@ -219,6 +221,7 @@ public class ContentViewRenderView extends FrameLayout {
         return;
       }
     }
+    // Fall back to display bounds on Android < R or if window bounds are unavailable.
     DisplayAndroid display = mWindowAndroid.getDisplay();
     if (display != null && display.getDisplayWidth() > 0 && display.getDisplayHeight() > 0) {
       mWidth = display.getDisplayWidth();
