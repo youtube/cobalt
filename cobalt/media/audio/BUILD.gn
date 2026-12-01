@@ -18,8 +18,8 @@ source_set("webaudio") {
     "cobalt_audio_device_factory.h",
     "cobalt_audio_renderer_sink.cc",
     "cobalt_audio_renderer_sink.h",
-    "sb_audio_sink_interface.cc",
-    "sb_audio_sink_interface.h",
+    "starboard_audio_sink_api.cc",
+    "starboard_audio_sink_api.h",
   ]
   deps = [
     "//base",
@@ -41,8 +41,8 @@ source_set("unit_tests") {
 
   sources = [
     "cobalt_audio_renderer_sink_unittest.cc",
-    "fake_sb_audio_sink_interface.cc",
-    "fake_sb_audio_sink_interface.h",
+    "fake_starboard_audio_sink_api.cc",
+    "fake_starboard_audio_sink_api.h",
   ]
 
   deps = [

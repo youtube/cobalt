@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cobalt/media/audio/sb_audio_sink_interface.h"
+#include "cobalt/media/audio/starboard_audio_sink_api.h"
 
 #include <atomic>
 
@@ -23,12 +23,12 @@ namespace media {
 
 namespace {
 
-std::atomic<SbAudioSinkInterface*> g_sb_audio_sink_interface_for_testing{
+std::atomic<StarboardAudioSinkApi*> g_starboard_audio_sink_api_for_testing{
     nullptr};
 
 // Forwards every call to Starboard. It has no state, so one instance is shared
 // by all threads.
-class DefaultSbAudioSinkInterface final : public SbAudioSinkInterface {
+class DefaultStarboardAudioSinkApi final : public StarboardAudioSinkApi {
  public:
   SbAudioSink Create(
       int channels,
@@ -60,28 +60,29 @@ class DefaultSbAudioSinkInterface final : public SbAudioSinkInterface {
 
 }  // namespace
 
-SbAudioSinkInterface* GetSbAudioSinkInterface() {
-  SbAudioSinkInterface* interface_for_testing =
-      g_sb_audio_sink_interface_for_testing.load(std::memory_order_acquire);
-  if (interface_for_testing) {
-    return interface_for_testing;
+StarboardAudioSinkApi* GetStarboardAudioSinkApi() {
+  StarboardAudioSinkApi* api_for_testing =
+      g_starboard_audio_sink_api_for_testing.load(std::memory_order_acquire);
+  if (api_for_testing) {
+    return api_for_testing;
   }
-  static base::NoDestructor<DefaultSbAudioSinkInterface> default_interface;
-  return default_interface.get();
+  static base::NoDestructor<DefaultStarboardAudioSinkApi> default_api;
+  return default_api.get();
 }
 
-ScopedSbAudioSinkInterfaceForTesting::ScopedSbAudioSinkInterfaceForTesting(
-    SbAudioSinkInterface* interface)
-    : previous_interface_(g_sb_audio_sink_interface_for_testing.exchange(
-          interface,
+ScopedStarboardAudioSinkApiForTesting::ScopedStarboardAudioSinkApiForTesting(
+    StarboardAudioSinkApi* api)
+    : previous_api_(g_starboard_audio_sink_api_for_testing.exchange(
+          api,
           std::memory_order_acq_rel)) {
-  // A null |interface| would make the test call Starboard.
-  CHECK(interface);
+  // A null |api| would make the test call Starboard.
+  CHECK(api);
 }
 
-ScopedSbAudioSinkInterfaceForTesting::~ScopedSbAudioSinkInterfaceForTesting() {
-  g_sb_audio_sink_interface_for_testing.store(previous_interface_,
-                                              std::memory_order_release);
+ScopedStarboardAudioSinkApiForTesting::
+    ~ScopedStarboardAudioSinkApiForTesting() {
+  g_starboard_audio_sink_api_for_testing.store(previous_api_,
+                                               std::memory_order_release);
 }
 
 }  // namespace media

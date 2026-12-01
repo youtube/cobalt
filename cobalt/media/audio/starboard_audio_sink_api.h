@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef COBALT_MEDIA_AUDIO_SB_AUDIO_SINK_INTERFACE_H_
-#define COBALT_MEDIA_AUDIO_SB_AUDIO_SINK_INTERFACE_H_
+#ifndef COBALT_MEDIA_AUDIO_STARBOARD_AUDIO_SINK_API_H_
+#define COBALT_MEDIA_AUDIO_STARBOARD_AUDIO_SINK_API_H_
 
 #include "starboard/audio_sink.h"
 #include "starboard/media.h"
@@ -24,17 +24,17 @@ namespace media {
 // running Starboard audio implementation. They are behind an interface so that
 // unit tests, where there is none, can replace them.
 //
-// Lifetime and ownership: GetSbAudioSinkInterface() returns the instance to
+// Lifetime and ownership: GetStarboardAudioSinkApi() returns the instance to
 // use. The default one, which forwards to Starboard, is created on first use
 // and never destroyed. A test owns its own implementation and installs it with
-// ScopedSbAudioSinkInterfaceForTesting.
+// ScopedStarboardAudioSinkApiForTesting.
 //
 // Threading model: The methods are called on whichever thread
 // CobaltAudioRendererSink creates and destroys its Starboard audio sink on, so
 // implementations must be callable from any thread.
-class SbAudioSinkInterface {
+class StarboardAudioSinkApi {
  public:
-  virtual ~SbAudioSinkInterface() = default;
+  virtual ~StarboardAudioSinkApi() = default;
 
   // See SbAudioSinkCreate().
   virtual SbAudioSink Create(
@@ -57,36 +57,35 @@ class SbAudioSinkInterface {
                                        int sampling_frequency_hz) = 0;
 };
 
-// Returns the interface set by ScopedSbAudioSinkInterfaceForTesting if there
-// is one, and otherwise one that forwards every call to Starboard. Can be
+// Returns the implementation set by ScopedStarboardAudioSinkApiForTesting if
+// there is one, and otherwise one that forwards every call to Starboard. Can be
 // called on any thread.
-SbAudioSinkInterface* GetSbAudioSinkInterface();
+StarboardAudioSinkApi* GetStarboardAudioSinkApi();
 
-// Makes GetSbAudioSinkInterface() return |interface| for as long as this
-// object exists, and restores the previous interface afterwards.
+// Makes GetStarboardAudioSinkApi() return |api| for as long as this object
+// exists, and restores the previous implementation afterwards.
 //
 // Lifetime and ownership: Typically a member of a test fixture. It does not
-// own |interface|, which must outlive it. Every Starboard audio sink created
-// through |interface| must be destroyed before this object is, as a sink must
-// be destroyed by the interface that created it.
+// own |api|, which must outlive it. Every Starboard audio sink created through
+// |api| must be destroyed before this object is, as a sink must be destroyed by
+// the implementation that created it.
 //
 // Threading model: Create and destroy it on the test's main thread, while no
-// other thread is calling GetSbAudioSinkInterface().
-class ScopedSbAudioSinkInterfaceForTesting {
+// other thread is calling GetStarboardAudioSinkApi().
+class ScopedStarboardAudioSinkApiForTesting {
  public:
-  explicit ScopedSbAudioSinkInterfaceForTesting(
-      SbAudioSinkInterface* interface);
-  ~ScopedSbAudioSinkInterfaceForTesting();
+  explicit ScopedStarboardAudioSinkApiForTesting(StarboardAudioSinkApi* api);
+  ~ScopedStarboardAudioSinkApiForTesting();
 
-  ScopedSbAudioSinkInterfaceForTesting(
-      const ScopedSbAudioSinkInterfaceForTesting&) = delete;
-  ScopedSbAudioSinkInterfaceForTesting& operator=(
-      const ScopedSbAudioSinkInterfaceForTesting&) = delete;
+  ScopedStarboardAudioSinkApiForTesting(
+      const ScopedStarboardAudioSinkApiForTesting&) = delete;
+  ScopedStarboardAudioSinkApiForTesting& operator=(
+      const ScopedStarboardAudioSinkApiForTesting&) = delete;
 
  private:
-  SbAudioSinkInterface* const previous_interface_;
+  StarboardAudioSinkApi* const previous_api_;
 };
 
 }  // namespace media
 
-#endif  // COBALT_MEDIA_AUDIO_SB_AUDIO_SINK_INTERFACE_H_
+#endif  // COBALT_MEDIA_AUDIO_STARBOARD_AUDIO_SINK_API_H_

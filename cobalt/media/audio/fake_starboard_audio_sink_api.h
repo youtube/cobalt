@@ -12,39 +12,40 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef COBALT_MEDIA_AUDIO_FAKE_SB_AUDIO_SINK_INTERFACE_H_
-#define COBALT_MEDIA_AUDIO_FAKE_SB_AUDIO_SINK_INTERFACE_H_
+#ifndef COBALT_MEDIA_AUDIO_FAKE_STARBOARD_AUDIO_SINK_API_H_
+#define COBALT_MEDIA_AUDIO_FAKE_STARBOARD_AUDIO_SINK_API_H_
 
 #include <set>
 
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
-#include "cobalt/media/audio/sb_audio_sink_interface.h"
+#include "cobalt/media/audio/starboard_audio_sink_api.h"
 
 namespace media {
 
-// SbAudioSinkInterface for unit tests. It hands out sink handles that are not
+// StarboardAudioSinkApi for unit tests. It hands out sink handles that are not
 // backed by a Starboard audio sink, never invokes the callbacks passed to
 // Create(), and counts the calls made to it.
 //
 // Lifetime and ownership: Typically a member of a test fixture, installed with
-// ScopedSbAudioSinkInterfaceForTesting. Every sink it creates must be passed to
-// Destroy() before it is destroyed.
+// ScopedStarboardAudioSinkApiForTesting. Every sink it creates must be passed
+// to Destroy() before it is destroyed.
 //
 // Threading model: Can be called on any thread; its state is guarded by
 // |lock_|.
-class FakeSbAudioSinkInterface final : public SbAudioSinkInterface {
+class FakeStarboardAudioSinkApi final : public StarboardAudioSinkApi {
  public:
   // The value GetMinBufferSizeInFrames() returns.
   static constexpr int kMinBufferSizeInFrames = 2048;
 
-  FakeSbAudioSinkInterface();
-  ~FakeSbAudioSinkInterface() override;
+  FakeStarboardAudioSinkApi();
+  ~FakeStarboardAudioSinkApi() override;
 
-  FakeSbAudioSinkInterface(const FakeSbAudioSinkInterface&) = delete;
-  FakeSbAudioSinkInterface& operator=(const FakeSbAudioSinkInterface&) = delete;
+  FakeStarboardAudioSinkApi(const FakeStarboardAudioSinkApi&) = delete;
+  FakeStarboardAudioSinkApi& operator=(const FakeStarboardAudioSinkApi&) =
+      delete;
 
-  // SbAudioSinkInterface implementation.
+  // StarboardAudioSinkApi implementation.
   SbAudioSink Create(
       int channels,
       int sampling_frequency_hz,
@@ -76,4 +77,4 @@ class FakeSbAudioSinkInterface final : public SbAudioSinkInterface {
 
 }  // namespace media
 
-#endif  // COBALT_MEDIA_AUDIO_FAKE_SB_AUDIO_SINK_INTERFACE_H_
+#endif  // COBALT_MEDIA_AUDIO_FAKE_STARBOARD_AUDIO_SINK_API_H_

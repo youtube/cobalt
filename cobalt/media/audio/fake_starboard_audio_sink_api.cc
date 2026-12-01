@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cobalt/media/audio/fake_sb_audio_sink_interface.h"
+#include "cobalt/media/audio/fake_starboard_audio_sink_api.h"
 
 #include "base/check.h"
 
@@ -20,20 +20,20 @@ namespace media {
 
 namespace {
 
-// What a handle returned by FakeSbAudioSinkInterface::Create() points to. It
+// What a handle returned by FakeStarboardAudioSinkApi::Create() points to. It
 // only makes every live handle distinct; it is never read.
 struct FakeSbAudioSink {};
 
 }  // namespace
 
-FakeSbAudioSinkInterface::FakeSbAudioSinkInterface() = default;
+FakeStarboardAudioSinkApi::FakeStarboardAudioSinkApi() = default;
 
-FakeSbAudioSinkInterface::~FakeSbAudioSinkInterface() {
+FakeStarboardAudioSinkApi::~FakeStarboardAudioSinkApi() {
   base::AutoLock lock(lock_);
   CHECK(live_sinks_.empty());
 }
 
-SbAudioSink FakeSbAudioSinkInterface::Create(
+SbAudioSink FakeStarboardAudioSinkApi::Create(
     int channels,
     int sampling_frequency_hz,
     SbMediaAudioSampleType audio_sample_type,
@@ -50,17 +50,17 @@ SbAudioSink FakeSbAudioSinkInterface::Create(
   return audio_sink;
 }
 
-void FakeSbAudioSinkInterface::Destroy(SbAudioSink audio_sink) {
+void FakeStarboardAudioSinkApi::Destroy(SbAudioSink audio_sink) {
   {
     base::AutoLock lock(lock_);
-    // Fails for a sink this interface did not create, or already destroyed.
+    // Fails for a sink this object did not create, or already destroyed.
     CHECK_EQ(live_sinks_.erase(audio_sink), 1u);
     ++destroy_count_;
   }
   delete reinterpret_cast<FakeSbAudioSink*>(audio_sink);
 }
 
-int FakeSbAudioSinkInterface::GetMinBufferSizeInFrames(
+int FakeStarboardAudioSinkApi::GetMinBufferSizeInFrames(
     int channels,
     SbMediaAudioSampleType sample_type,
     int sampling_frequency_hz) {
@@ -69,22 +69,22 @@ int FakeSbAudioSinkInterface::GetMinBufferSizeInFrames(
   return kMinBufferSizeInFrames;
 }
 
-int FakeSbAudioSinkInterface::create_count() const {
+int FakeStarboardAudioSinkApi::create_count() const {
   base::AutoLock lock(lock_);
   return create_count_;
 }
 
-int FakeSbAudioSinkInterface::destroy_count() const {
+int FakeStarboardAudioSinkApi::destroy_count() const {
   base::AutoLock lock(lock_);
   return destroy_count_;
 }
 
-int FakeSbAudioSinkInterface::get_min_buffer_size_in_frames_count() const {
+int FakeStarboardAudioSinkApi::get_min_buffer_size_in_frames_count() const {
   base::AutoLock lock(lock_);
   return get_min_buffer_size_in_frames_count_;
 }
 
-int FakeSbAudioSinkInterface::live_sink_count() const {
+int FakeStarboardAudioSinkApi::live_sink_count() const {
   base::AutoLock lock(lock_);
   return static_cast<int>(live_sinks_.size());
 }

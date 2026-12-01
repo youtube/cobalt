@@ -20,8 +20,8 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "cobalt/media/audio/audio_helpers.h"
-#include "cobalt/media/audio/fake_sb_audio_sink_interface.h"
-#include "cobalt/media/audio/sb_audio_sink_interface.h"
+#include "cobalt/media/audio/fake_starboard_audio_sink_api.h"
+#include "cobalt/media/audio/starboard_audio_sink_api.h"
 #include "media/base/fake_audio_render_callback.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -45,7 +45,7 @@ size_t GetTotalCount(const base::HistogramTester& histogram_tester,
 class CobaltAudioRendererSinkTest : public ::testing::Test {
  protected:
   void TearDown() override {
-    EXPECT_EQ(fake_sb_audio_sink_interface_.live_sink_count(), 0);
+    EXPECT_EQ(fake_starboard_audio_sink_api_.live_sink_count(), 0);
   }
 
   scoped_refptr<CobaltAudioRendererSink> CreateInitializedSink() {
@@ -56,10 +56,10 @@ class CobaltAudioRendererSinkTest : public ::testing::Test {
     return sink;
   }
 
-  FakeSbAudioSinkInterface fake_sb_audio_sink_interface_;
-  ScopedSbAudioSinkInterfaceForTesting scoped_sb_audio_sink_interface_{
-      &fake_sb_audio_sink_interface_};
-  // Never asked to render, as FakeSbAudioSinkInterface doesn't invoke the
+  FakeStarboardAudioSinkApi fake_starboard_audio_sink_api_;
+  ScopedStarboardAudioSinkApiForTesting scoped_starboard_audio_sink_api_{
+      &fake_starboard_audio_sink_api_};
+  // Never asked to render, as FakeStarboardAudioSinkApi doesn't invoke the
   // sink's callbacks.
   FakeAudioRenderCallback render_callback_{/*step=*/0.1,
                                            kStandardOutputSampleRate};
@@ -70,9 +70,9 @@ TEST_F(CobaltAudioRendererSinkTest, RecordsSbAudioSinkCreateLatency) {
   scoped_refptr<CobaltAudioRendererSink> sink = CreateInitializedSink();
 
   sink->Start();
-  EXPECT_EQ(fake_sb_audio_sink_interface_.get_min_buffer_size_in_frames_count(),
-            1);
-  EXPECT_EQ(fake_sb_audio_sink_interface_.create_count(), 1);
+  EXPECT_EQ(
+      fake_starboard_audio_sink_api_.get_min_buffer_size_in_frames_count(), 1);
+  EXPECT_EQ(fake_starboard_audio_sink_api_.create_count(), 1);
   // Which of the two histograms the sample lands in depends on whether an
   // earlier test in the same process already created a sink.
   EXPECT_EQ(GetTotalCount(histogram_tester_, kSbAudioSinkCreateHistogram) +
@@ -81,7 +81,7 @@ TEST_F(CobaltAudioRendererSinkTest, RecordsSbAudioSinkCreateLatency) {
             1u);
 
   sink->Stop();
-  EXPECT_EQ(fake_sb_audio_sink_interface_.destroy_count(), 1);
+  EXPECT_EQ(fake_starboard_audio_sink_api_.destroy_count(), 1);
 }
 
 // Only the first sink creation in the process is recorded in the base
@@ -93,7 +93,7 @@ TEST_F(CobaltAudioRendererSinkTest, RecordsLaterCreationsAsSubsequent) {
   sink->Start();
   // Destroys the sink and creates another one.
   sink->Flush();
-  EXPECT_EQ(fake_sb_audio_sink_interface_.create_count(),
+  EXPECT_EQ(fake_starboard_audio_sink_api_.create_count(),
             static_cast<int>(kCreateCount));
 
   // At most one creation can be the first in the process, so all the others
