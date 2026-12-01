@@ -76,7 +76,7 @@ jobs:
           curl -sSL https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
             | tar -xz -C /usr/local --strip-components=1
 
-      - name: Configure Git Safe Directory
+      - name: Configure Git
         run: |
           git config --global --add safe.directory "*"
           git config --global core.fsync none
@@ -127,7 +127,7 @@ jobs:
           echo "====> src checked out at $(git -C src rev-parse HEAD) for ${COBALT_VERSION}"
           gclient sync --no-history
 
-      - name: Restore TizenTube branding assets
+      - name: Restore TizenTube Branding Assets
         run: |
           set -euo pipefail
           cd src
@@ -161,184 +161,141 @@ jobs:
           echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
 
       - name: Patch Cobalt Shell Resource List
-        shell: bash
         run: |
           set -euo pipefail
           cd src
           python3 - <<'PY'
           from pathlib import Path
-
           path = Path("cobalt/shell/android/BUILD.gn")
           text = path.read_text(encoding="utf-8")
           anchor_branding = '    "java/res/values/colors.xml",\n'
-          anchor_locales = '    "java/res/values/styles.xml",\n'
+          anchor_locales  = '    "java/res/values/styles.xml",\n'
           locales = [
-              "java/res/values-de/strings.xml",
-              "java/res/values-es/strings.xml",
-              "java/res/values-fr/strings.xml",
-              "java/res/values-it/strings.xml",
-              "java/res/values-pl-rSP/strings.xml",
-              "java/res/values-pl/strings.xml",
-              "java/res/values-szl/strings.xml",
+            "java/res/values-de/strings.xml",
+            "java/res/values-es/strings.xml",
+            "java/res/values-fr/strings.xml",
+            "java/res/values-it/strings.xml",
+            "java/res/values-pl-rSP/strings.xml",
+            "java/res/values-pl/strings.xml",
+            "java/res/values-szl/strings.xml",
           ]
           branding = [
-              "java/res/drawable-xhdpi/app_banner.png",
-              "java/res/mipmap-hdpi/ic_app.png",
-              "java/res/mipmap-mdpi/ic_app.png",
-              "java/res/mipmap-xhdpi/ic_app.png",
-              "java/res/mipmap-xxhdpi/ic_app.png",
-              "java/res/mipmap-xxxhdpi/ic_app.png",
+            "java/res/drawable-xhdpi/app_banner.png",
+            "java/res/mipmap-hdpi/ic_app.png",
+            "java/res/mipmap-mdpi/ic_app.png",
+            "java/res/mipmap-xhdpi/ic_app.png",
+            "java/res/mipmap-xxhdpi/ic_app.png",
+            "java/res/mipmap-xxxhdpi/ic_app.png",
           ]
           if text.count(anchor_branding) != 1 or text.count(anchor_locales) != 1:
-              raise SystemExit("ERROR: expected exactly one insertion anchor in BUILD.gn")
-          missing_locales = [
-              entry
-              for entry in locales
-              if (path.parent / entry).is_file() and f'"{entry}"' not in text
-          ]
-          missing_branding = [
-              entry
-              for entry in branding
-              if (path.parent / entry).is_file() and f'"{entry}"' not in text
-          ]
+            raise SystemExit("ERROR: expected exactly one insertion anchor in BUILD.gn")
+          missing_branding = [e for e in branding if (path.parent / e).is_file() and f'"{e}"' not in text]
+          missing_locales  = [e for e in locales  if (path.parent / e).is_file() and f'"{e}"' not in text]
           if not missing_locales and not missing_branding:
-              print("====> No undeclared existing resources found; skipping patch.")
+            print("====> No undeclared existing resources found; skipping patch.")
           else:
-              if missing_branding:
-                  additions = "".join(f'    "{entry}",\n' for entry in missing_branding)
-                  text = text.replace(anchor_branding, additions + anchor_branding)
-              if missing_locales:
-                  additions = "".join(f'    "{entry}",\n' for entry in missing_locales)
-                  text = text.replace(anchor_locales, anchor_locales + additions)
-              path.write_text(text, encoding="utf-8")
-              print(f"====> Added {len(missing_locales) + len(missing_branding)} resource(s) to cobalt_shell_java_resources.")
+            if missing_branding:
+              text = text.replace(anchor_branding, "".join(f'    "{e}",\n' for e in missing_branding) + anchor_branding)
+            if missing_locales:
+              text = text.replace(anchor_locales, anchor_locales + "".join(f'    "{e}",\n' for e in missing_locales))
+            path.write_text(text, encoding="utf-8")
+            print(f"====> Added {len(missing_locales) + len(missing_branding)} resource(s) to cobalt_shell_java_resources.")
           PY
           git diff --stat -- cobalt/shell/android/BUILD.gn
 
       - name: Patch Cobalt CSP Allowlist
-        shell: bash
         run: |
           set -euo pipefail
           cd src
           CSP_FILE=""
-          for candidate in \
+          for f in \
             "third_party/blink/renderer/core/frame/csp/content_security_policy.cc" \
-            "cobalt/csp/directive_list.cc"
-          do
-            if [ -f "$candidate" ]; then
-              CSP_FILE="$candidate"
-              break
-            fi
+            "cobalt/csp/directive_list.cc"; do
+            [ -f "$f" ] && CSP_FILE="$f" && break
           done
-          if [ -z "$CSP_FILE" ]; then
-            echo "CSP target file not found, skipping allowlist patch."
-            exit 0
-          fi
-          DOMAINS=(
-            "sponsorblock.inf.re"
-            "sponsor.ajay.app"
-            "dearrow-thumb.ajay.app"
-            "cdn.jsdelivr.net"
-          )
+          if [ -z "$CSP_FILE" ]; then echo "CSP file not found; skipping."; exit 0; fi
+          DOMAINS=("sponsorblock.inf.re" "sponsor.ajay.app" "dearrow-thumb.ajay.app" "cdn.jsdelivr.net")
           python3 - "$CSP_FILE" "${DOMAINS[@]}" <<'PY'
           import sys
           from pathlib import Path
-
           path = Path(sys.argv[1])
           domains = sys.argv[2:]
           text = path.read_text(encoding="utf-8")
           missing = [d for d in domains if f'"{d}"' not in text]
           if not missing:
-              print("====> All CSP allowlist domains already present; skipping.")
-              sys.exit(0)
-
+            print("====> All CSP allowlist domains already present; skipping.")
+            sys.exit(0)
           if "kAllowList" in text:
-              lines = text.splitlines(keepends=True)
-              out = []
-              inserted = False
-              for line in lines:
-                  out.append(line)
-                  if (
-                      not inserted
-                      and "kAllowList" in line
-                      and "{" in line
-                  ):
-                      indent = line[: len(line) - len(line.lstrip(" "))] + "    "
-                      for d in missing:
-                          out.append(f'{indent}"{d}",\n')
-                      inserted = True
-              if not inserted:
-                  sys.exit(f"ERROR: kAllowList opening line not found in {path}")
-              text = "".join(out)
+            lines = text.splitlines(keepends=True)
+            out, inserted = [], False
+            for line in lines:
+              out.append(line)
+              if not inserted and "kAllowList" in line and "{" in line:
+                indent = line[: len(line) - len(line.lstrip(" "))] + "    "
+                for d in missing:
+                  out.append(f'{indent}"{d}",\n')
+                inserted = True
+            if not inserted:
+              sys.exit(f"ERROR: kAllowList opening brace not found in {path}")
+            text = "".join(out)
           elif "AllowFromSource(" in text:
-              entries = "\n".join(f'    "{d}",' for d in missing)
-              block = (
-                  "\n  static const char* const kAllowList[] = {\n"
-                  f"{entries}\n"
-                  "  };\n"
-                  "  for (const char* host : kAllowList) {\n"
-                  "    if (url.Host() == host)\n"
-                  "      return true;\n"
-                  "  }\n"
-              )
-              anchor_pos = text.find("ContentSecurityPolicy::AllowFromSource(")
-              if anchor_pos == -1:
-                  anchor_pos = text.find("AllowFromSource(")
-              idx = text.find("{", anchor_pos)
-              if idx != -1:
-                  text = text[: idx + 1] + block + text[idx + 1 :]
+            entries = "\n".join(f'    "{d}",' for d in missing)
+            block = (
+              "\n  static const char* const kAllowList[] = {\n"
+              f"{entries}\n"
+              "  };\n"
+              "  for (const char* host : kAllowList) {\n"
+              "    if (url.Host() == host)\n"
+              "      return true;\n"
+              "  }\n"
+            )
+            anchor = text.find("ContentSecurityPolicy::AllowFromSource(")
+            if anchor == -1:
+              anchor = text.find("AllowFromSource(")
+            idx = text.find("{", anchor)
+            if idx != -1:
+              text = text[: idx + 1] + block + text[idx + 1 :]
           path.write_text(text, encoding="utf-8")
+          print(f"====> Patched CSP allowlist with {len(missing)} domain(s).")
           PY
           git diff --stat -- "$CSP_FILE" || true
 
       - name: Patch Document Load Event Userscript Injection
-        shell: bash
         run: |
           set -euo pipefail
           cd src
           DOC_FILE=""
-          for candidate in \
+          for f in \
             "third_party/blink/renderer/core/dom/document.cc" \
-            "cobalt/dom/document.cc"
-          do
-            if [ -f "$candidate" ]; then
-              DOC_FILE="$candidate"
-              break
-            fi
+            "cobalt/dom/document.cc"; do
+            [ -f "$f" ] && DOC_FILE="$f" && break
           done
-          if [ -z "$DOC_FILE" ]; then
-            echo "Document target file not found, skipping userscript patch."
-            exit 0
-          fi
+          if [ -z "$DOC_FILE" ]; then echo "document.cc not found; skipping."; exit 0; fi
           SCRIPT_URL="https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js"
           if grep -qF -e "$SCRIPT_URL" -e "tizentube-userscript" "$DOC_FILE"; then
-            echo "Userscript injection already present in $DOC_FILE; skipping."
+            echo "Userscript injection already present; skipping."
             exit 0
           fi
           python3 - "$DOC_FILE" "$SCRIPT_URL" <<'PY'
           import sys
           from pathlib import Path
-
-          path = Path(sys.argv[1])
-          url = sys.argv[2]
+          path, url = Path(sys.argv[1]), sys.argv[2]
           text = path.read_text(encoding="utf-8")
           anchor = None
-          for candidate_anchor in ("Document::ImplicitClose()", "DispatchOnLoadEvent()"):
-              pos = text.find(candidate_anchor)
-              if pos != -1:
-                  brace_pos = text.find("{", pos)
-                  if brace_pos != -1:
-                      anchor = brace_pos + 1
-                      break
+          for candidate in ("Document::ImplicitClose()", "DispatchOnLoadEvent()"):
+            pos = text.find(candidate)
+            if pos != -1:
+              bp = text.find("{", pos)
+              if bp != -1:
+                anchor = bp + 1
+                break
           if anchor is None:
-              print("Target anchor not found in document.cc; skipping.", file=sys.stderr)
-              sys.exit(0)
+            print("Anchor not found in document.cc; skipping.", file=sys.stderr)
+            sys.exit(0)
           snippet = f"""
-            // TizenTube userscript injection
             if (!getElementById(AtomicString("tizentube-userscript"))) {{
               Element* script_el = CreateRawElement(html_names::kScriptTag);
-              script_el->setAttribute(html_names::kIdAttr,
-                                      AtomicString("tizentube-userscript"));
+              script_el->setAttribute(html_names::kIdAttr, AtomicString("tizentube-userscript"));
               script_el->setAttribute(html_names::kAsyncAttr, AtomicString("true"));
               script_el->setAttribute(html_names::kSrcAttr, AtomicString("{url}"));
               if (head()) {{
@@ -348,51 +305,35 @@ jobs:
               }}
             }}
           """
-          updated = text[:anchor] + snippet + text[anchor:]
-          path.write_text(updated, encoding="utf-8")
+          path.write_text(text[:anchor] + snippet + text[anchor:], encoding="utf-8")
           PY
           git diff --stat -- "$DOC_FILE" || true
 
       - name: Patch compiler-rt pragma warning (Clang 21)
-        shell: bash
         run: |
           set -euo pipefail
           cd src
           CRT_FILE=""
-          for candidate in \
+          for f in \
             "third_party/compiler-rt/src/lib/builtins/atomic.c" \
-            "third_party/compiler-rt/lib/builtins/atomic.c"
-          do
-            if [ -f "$candidate" ]; then
-              CRT_FILE="$candidate"
-              break
-            fi
+            "third_party/compiler-rt/lib/builtins/atomic.c"; do
+            [ -f "$f" ] && CRT_FILE="$f" && break
           done
-          if [ -z "$CRT_FILE" ]; then
-            echo "compiler-rt atomic.c not found; skipping."
-            exit 0
-          fi
+          if [ -z "$CRT_FILE" ]; then echo "compiler-rt atomic.c not found; skipping."; exit 0; fi
           if grep -qF 'TizenTube compiler-rt pragma workaround' "$CRT_FILE"; then
-            echo "compiler-rt pragma workaround already present; skipping."
+            echo "Workaround already present; skipping."
             exit 0
           fi
           python3 - "$CRT_FILE" <<'PY'
-          import sys
-          from pathlib import Path
-
+          import sys; from pathlib import Path
           path = Path(sys.argv[1])
-          text = path.read_text(encoding="utf-8")
-          marker = (
-              "// TizenTube compiler-rt pragma workaround\n"
-              '#pragma clang diagnostic ignored "-Wignored-pragmas"\n'
-          )
-          path.write_text(marker + text, encoding="utf-8")
+          marker = "// TizenTube compiler-rt pragma workaround\n#pragma clang diagnostic ignored \"-Wignored-pragmas\"\n"
+          path.write_text(marker + path.read_text(encoding="utf-8"), encoding="utf-8")
           PY
           echo "====> Patched $CRT_FILE"
           git diff --stat -- "$CRT_FILE" || true
 
       - name: Patch Clang 21 availability pragmas
-        shell: bash
         run: |
           set -euo pipefail
           cd src
@@ -402,47 +343,30 @@ jobs:
             media/gpu/android/ndk_audio_encoder.cc \
             media/gpu/android/ndk_media_codec_wrapper_unittest.cc \
             media/gpu/android/ndk_video_encode_accelerator.cc \
-            media/gpu/android/ndk_video_encode_accelerator_tests.cc
-          do
-            if [ ! -f "$TARGET_FILE" ]; then
-              echo "$TARGET_FILE not found; skipping."
-              continue
-            fi
-            if grep -qF "$MARKER" "$TARGET_FILE"; then
-              echo "Availability pragma workaround already present in $TARGET_FILE; skipping."
-              continue
-            fi
+            media/gpu/android/ndk_video_encode_accelerator_tests.cc; do
+            if [ ! -f "$TARGET_FILE" ]; then echo "$TARGET_FILE not found; skipping."; continue; fi
+            if grep -qF "$MARKER" "$TARGET_FILE"; then echo "Already patched $TARGET_FILE; skipping."; continue; fi
             python3 - "$TARGET_FILE" <<'PY'
-          import re
-          import sys
+          import re, sys
           from pathlib import Path
-
           path = Path(sys.argv[1])
           text = path.read_text(encoding="utf-8")
           marker = (
-              "// TizenTube Clang 21 availability pragma workaround\n"
-              "// DEFAULT_REQUIRES_ANDROID_API does not expand in #pragma clang\n"
-              "// attribute push with Clang 21. Removing the pair leaves only\n"
-              "// non-fatal -Wunguarded-availability warnings in fast builds.\n"
+            "// TizenTube Clang 21 availability pragma workaround\n"
+            "// DEFAULT_REQUIRES_ANDROID_API does not expand in #pragma clang\n"
+            "// attribute push with Clang 21. Removing the pair leaves only\n"
+            "// non-fatal -Wunguarded-availability warnings in fast builds.\n"
           )
           push_re = re.compile(
-              r"^[ \t]*#pragma clang attribute push DEFAULT_REQUIRES_ANDROID_API"
-              r"\([^\n]*?(?:\n[ \t]+[^\n]*)?\)[ \t]*\r?\n",
-              re.MULTILINE,
-          )
+            r"^[ \t]*#pragma clang attribute push DEFAULT_REQUIRES_ANDROID_API"
+            r"\([^\n]*?(?:\n[ \t]+[^\n]*)?\)[ \t]*\r?\n", re.MULTILINE)
           pop_re = re.compile(r"^[ \t]*#pragma clang attribute pop[ \t]*\r?\n", re.MULTILINE)
-          pushes = push_re.findall(text)
-          pops = pop_re.findall(text)
+          pushes, pops = push_re.findall(text), pop_re.findall(text)
           if not pushes:
-              print(f"No availability pragma found in {path}; nothing to patch.")
-              sys.exit(0)
+            print(f"No availability pragma in {path}; nothing to patch."); sys.exit(0)
           if len(pushes) != 1 or len(pops) != 1:
-              sys.exit(
-                  f"ERROR: unexpected pragma counts in {path}: "
-                  f"push={len(pushes)} pop={len(pops)}"
-              )
-          text = push_re.sub(marker, text, count=1)
-          text = pop_re.sub("", text, count=1)
+            sys.exit(f"ERROR: unexpected pragma counts push={len(pushes)} pop={len(pops)} in {path}")
+          text = pop_re.sub("", push_re.sub(marker, text, count=1), count=1)
           path.write_text(text, encoding="utf-8")
           PY
             echo "====> Removed availability pragmas in $TARGET_FILE"
@@ -458,7 +382,8 @@ jobs:
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "C=US, O=Android, CN=Android Debug"
-          for d in "$HOME" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE/../.." "$GITHUB_WORKSPACE/src" "$GITHUB_WORKSPACE/src/out" "$GITHUB_WORKSPACE/src/$OUT_DIR"; do
+          for d in "$HOME" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE/../.." \
+                   "$GITHUB_WORKSPACE/src" "$GITHUB_WORKSPACE/src/out" "$GITHUB_WORKSPACE/src/$OUT_DIR"; do
             mkdir -p "$d/.android" 2>/dev/null || true
             cp ~/.android/debug.keystore "$d/.android/debug.keystore" 2>/dev/null || true
           done
@@ -469,71 +394,66 @@ jobs:
           export PATH=$PWD/depot_tools:$PATH
           cd src
           OUT_DIR="out/${{ inputs.platform }}_${{ inputs.build_type }}"
+
+          # --- ccache setup ---
           export CCACHE_DIR=~/.cache/ccache
-          export CCACHE_MAXSIZE=9G
-          export CCACHE_COMPRESS=true
-          export CCACHE_COMPRESSLEVEL=1
-          export CCACHE_COMPILERCHECK=content
+          export CCACHE_MAXSIZE=9G CCACHE_COMPRESS=true CCACHE_COMPRESSLEVEL=1
+          export CCACHE_COMPILERCHECK=content CCACHE_BASEDIR=$PWD
           export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro
-          export CCACHE_BASEDIR=$PWD
-          export CCACHE_NOHASHDIR=true
-          export CCACHE_NOCPP2=true
-          export CCACHE_DIRECT=true
-          export CCACHE_NOSTATS=true
-          ccache -M 9G
-          ccache -s
-          echo "====> Generating GN build configuration for Cobalt ${COBALT_VERSION}..."
+          export CCACHE_NOHASHDIR=true CCACHE_NOCPP2=true CCACHE_DIRECT=true CCACHE_NOSTATS=true
+          ccache -M 9G && ccache -s
+
+          # --- GN config ---
+          echo "====> Generating GN config for Cobalt ${COBALT_VERSION}..."
           python3 cobalt/build/gn.py -p ${{ inputs.platform }} -c ${{ inputs.build_type }} --no-rbe
+
           if [ "${{ inputs.fast_build }}" = "true" ]; then
-            echo "====> Fast build enabled: symbol_level = 0, blink_symbol_level = 0, use_thin_lto = false, treat_warnings_as_errors = false"
+            echo "====> Fast build: symbol_level=0, blink_symbol_level=0, use_thin_lto=false, treat_warnings_as_errors=false"
             sed -i -E 's/symbol_level = [0-9]+/symbol_level = 0/g' ${OUT_DIR}/args.gn
-            grep -q 'blink_symbol_level' ${OUT_DIR}/args.gn && \
-              sed -i -E 's/blink_symbol_level = [0-9]+/blink_symbol_level = 0/g' ${OUT_DIR}/args.gn || \
-              echo 'blink_symbol_level = 0' >> ${OUT_DIR}/args.gn
-            grep -q 'use_thin_lto' ${OUT_DIR}/args.gn && \
-              sed -i -E 's/use_thin_lto = (true|false)/use_thin_lto = false/g' ${OUT_DIR}/args.gn || \
-              echo 'use_thin_lto = false' >> ${OUT_DIR}/args.gn
-            grep -q 'treat_warnings_as_errors' ${OUT_DIR}/args.gn && \
-              sed -i -E 's/treat_warnings_as_errors = (true|false)/treat_warnings_as_errors = false/g' ${OUT_DIR}/args.gn || \
-              echo 'treat_warnings_as_errors = false' >> ${OUT_DIR}/args.gn
+            grep -q 'blink_symbol_level'       ${OUT_DIR}/args.gn \
+              && sed -i -E 's/blink_symbol_level = [0-9]+/blink_symbol_level = 0/g' ${OUT_DIR}/args.gn \
+              || echo 'blink_symbol_level = 0' >> ${OUT_DIR}/args.gn
+            grep -q 'use_thin_lto'             ${OUT_DIR}/args.gn \
+              && sed -i -E 's/use_thin_lto = (true|false)/use_thin_lto = false/g' ${OUT_DIR}/args.gn \
+              || echo 'use_thin_lto = false' >> ${OUT_DIR}/args.gn
+            grep -q 'treat_warnings_as_errors' ${OUT_DIR}/args.gn \
+              && sed -i -E 's/treat_warnings_as_errors = (true|false)/treat_warnings_as_errors = false/g' ${OUT_DIR}/args.gn \
+              || echo 'treat_warnings_as_errors = false' >> ${OUT_DIR}/args.gn
           fi
+
           sed -i '/cc_wrapper/d' ${OUT_DIR}/args.gn
           echo 'cc_wrapper = "ccache"' >> ${OUT_DIR}/args.gn
-          echo "====> Re-running gn gen with optimizations..."
+
+          echo "====> Re-running gn gen..."
           gn gen ${OUT_DIR}
+
           if [ "${{ inputs.fast_build }}" = "true" ]; then
-            echo "====> Suppressing compiler warnings via -w in generated ninja files..."
-            for NINJA_FILE in ${OUT_DIR}/toolchain.ninja ${OUT_DIR}/build.ninja; do
-              if [ -f "$NINJA_FILE" ]; then
-                sed -i -E '/^  cflags = / { s/(^|[[:space:]])-w([[:space:]]|$)/\1\2/g; s/$/ -w/; }' "$NINJA_FILE"
-              fi
+            echo "====> Suppressing warnings via -w in ninja files..."
+            for NF in ${OUT_DIR}/toolchain.ninja ${OUT_DIR}/build.ninja; do
+              [ -f "$NF" ] && sed -i -E '/^  cflags = / { s/(^|[[:space:]])-w([[:space:]]|$)/\1\2/g; s/$/ -w/; }' "$NF"
             done
           fi
-          echo "====> Active args.gn configuration:"
-          cat ${OUT_DIR}/args.gn
+
+          echo "====> Active args.gn:"; cat ${OUT_DIR}/args.gn
+
+          # --- Compile ---
           NPROC=$(nproc)
-          echo "====> Compiling cobalt_apk with Ninja using ${NPROC} workers (5.25h safety window)..."
+          echo "====> Compiling cobalt_apk with ${NPROC} workers (5.25h safety window)..."
           set +e
           timeout 5.25h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
           NINJA_EXIT=$?
           set -e
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
-          echo "Ninja exited with code: ${NINJA_EXIT}"
           ccache -s
-          if [ ${NINJA_EXIT} -eq 0 ]; then
-            echo "====> cobalt_apk build completed successfully!"
-          elif [ ${NINJA_EXIT} -eq 124 ]; then
-            echo "====> 5.25h safety timeout reached. Compiler cache saved for continuation run."
-          else
-            echo "====> Compilation error occurred (exit code: ${NINJA_EXIT})."
-            exit ${NINJA_EXIT}
+
+          if   [ ${NINJA_EXIT} -eq 0   ]; then echo "====> Build completed successfully!"
+          elif [ ${NINJA_EXIT} -eq 124 ]; then echo "====> 5.25h timeout reached. Cache saved for continuation."
+          else echo "====> Build error (exit ${NINJA_EXIT})."; exit ${NINJA_EXIT}
           fi
 
       - name: Cleanup Compiler Processes
         if: always()
-        run: |
-          killall -9 ninja clang clang++ python3 2>/dev/null || true
-          sleep 1
+        run: killall -9 ninja clang clang++ python3 2>/dev/null || true; sleep 1
 
       - name: Save Compiler & Build Cache
         uses: actions/cache/save@v4
@@ -544,11 +464,10 @@ jobs:
             depot_tools
           key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
 
-      - name: Inspect generated APKs
+      - name: Inspect Generated APKs
         if: always()
         run: |
           OUT_DIR="src/out/${{ inputs.platform }}_${{ inputs.build_type }}"
-          echo "Searching for APK files in: ${OUT_DIR}"
           APK_LIST="$(mktemp)"
           find "$OUT_DIR" -type f -name '*.apk' -print > "$APK_LIST" 2>/dev/null || true
           cat "$APK_LIST"
@@ -557,7 +476,7 @@ jobs:
           rm -f "$APK_LIST"
           echo "Found ${APK_COUNT} APK(s)"
           if [ "$APK_COUNT" -gt 0 ]; then
-            echo "HAS_APK=true" >> $GITHUB_ENV
+            echo "HAS_APK=true"  >> $GITHUB_ENV
             echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
           else
             echo "HAS_APK=false" >> $GITHUB_ENV
@@ -577,19 +496,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK_FILE="${{ env.APK_FILE }}"
-          if [ -n "$APK_FILE" ]; then
-            echo "====> Using APK: $APK_FILE"
-            TAG_NAME="${{ env.COBALT_VERSION }}-${{ inputs.build_type }}"
-            RELEASE_TITLE="Cobalt ${{ env.COBALT_VERSION }} (${{ inputs.build_type }})"
-            RELEASE_ASSET="Cobalt-${{ env.COBALT_VERSION }}-${{ inputs.platform }}-${{ inputs.build_type }}.apk"
-            cp "$APK_FILE" "./$RELEASE_ASSET"
-            echo "Publishing GitHub Release: $TAG_NAME with asset: $RELEASE_ASSET"
-            gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1 && \
-              gh release upload "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" --clobber || \
-              gh release create "$TAG_NAME" "./$RELEASE_ASSET" --repo "${{ github.repository }}" \
-                --title "$RELEASE_TITLE" \
-                --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}."
-          fi
+          [ -z "$APK_FILE" ] && exit 0
+          TAG_NAME="${{ env.COBALT_VERSION }}-${{ inputs.build_type }}"
+          RELEASE_TITLE="Cobalt ${{ env.COBALT_VERSION }} (${{ inputs.build_type }})"
+          ASSET="Cobalt-${{ env.COBALT_VERSION }}-${{ inputs.platform }}-${{ inputs.build_type }}.apk"
+          cp "$APK_FILE" "./$ASSET"
+          echo "====> Publishing release $TAG_NAME with $ASSET"
+          gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1 \
+            && gh release upload "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" --clobber \
+            || gh release create "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" \
+                 --title "$RELEASE_TITLE" \
+                 --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}."
 
       - name: Auto-Resume Workflow if Timed Out
         if: always() && job.status != 'cancelled'
@@ -598,30 +515,32 @@ jobs:
         run: |
           set -euo pipefail
           : "${START_TIME:=$(date +%s)}"
-          END_TIME=$(date +%s)
-          DURATION=$((END_TIME - START_TIME))
-          echo "Total elapsed time: ${DURATION}s"
+          DURATION=$(( $(date +%s) - START_TIME ))
+          echo "Total elapsed: ${DURATION}s"
+
           if [ "${HAS_APK:-false}" = "true" ]; then
-            echo "====> SUCCESS: APK was created! No continuation needed."
-            exit 0
+            echo "====> SUCCESS: APK created. No continuation needed."; exit 0
           fi
+
           ITERATION="${{ inputs.run_iteration || '1' }}"
-          NEXT_ITERATION=$((ITERATION + 1))
-          echo "Current iteration: ${ITERATION}, Next iteration: ${NEXT_ITERATION}"
-          if [ ${ITERATION} -ge 5 ]; then
-            echo "::error::Maximum auto-resume limit (5 iterations) reached. Halting to prevent infinite loop."
+          NEXT=$((ITERATION + 1))
+          echo "Iteration ${ITERATION} → next ${NEXT}"
+
+          if [ "${ITERATION}" -ge 5 ]; then
+            echo "::error::Max auto-resume limit (5) reached. Halting."
             exit 1
           fi
+
           if [ "${NINJA_EXIT_CODE:-}" = "124" ]; then
-            echo "====> Ninja safety timeout reached. Re-triggering next run with warm compiler cache (iteration ${NEXT_ITERATION})..."
+            echo "====> Timeout detected. Re-triggering iteration ${NEXT}..."
             gh workflow run .github/workflows/android_27.lts.yaml \
               --repo "${{ github.repository }}" \
               -f platform="${{ inputs.platform }}" \
               -f build_type="${{ inputs.build_type }}" \
               -f fast_build="${{ inputs.fast_build }}" \
-              -f run_iteration="${NEXT_ITERATION}" \
+              -f run_iteration="${NEXT}" \
               --ref "${{ github.ref_name }}"
             exit 0
           fi
-          echo "====> No ninja timeout detected. Halting without auto-resume."
-          exit 1
+
+          echo "====> No timeout detected. Halting without auto-resume."
