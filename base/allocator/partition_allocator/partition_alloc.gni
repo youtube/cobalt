@@ -636,7 +636,6 @@ declare_args() {
 # `base::unchecked` on all those spans (shutting them out entirely).
 use_checked_span = !(is_asan || is_ubsan || is_tsan) && use_partition_alloc &&
                    has_64_bit_pointers
-<<<<<<< HEAD
 
 # Enables additional features, e.g. slack space zapping.
 #
@@ -646,6 +645,4 @@ use_checked_span = !(is_asan || is_ubsan || is_tsan) && use_partition_alloc &&
 # support.
 checked_span_has_metadata_support =
     use_checked_span && enable_backup_ref_ptr_support && false
-=======
 }
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
