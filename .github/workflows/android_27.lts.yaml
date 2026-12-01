@@ -74,11 +74,11 @@ jobs:
           curl -sSL https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
             | tar -xz -C /usr/local --strip-components=1
 
-      - name: Checkout Source Code (Full History)
+      - name: Checkout Source Code
         uses: actions/checkout@v4
         with:
           path: src
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Configure Git Safe Directory
         run: |
@@ -507,6 +507,17 @@ jobs:
           echo 'cc_wrapper = "ccache"' >> ${OUT_DIR}/args.gn
           echo "====> Re-running gn gen with optimizations..."
           gn gen ${OUT_DIR}
+          if [ "${{ inputs.fast_build }}" = "true" ]; then
+            echo "====> Suppressing noisy Clang 21 warnings in generated ninja files..."
+            for NINJA_FILE in ${OUT_DIR}/toolchain.ninja ${OUT_DIR}/build.ninja; do
+              if [ -f "$NINJA_FILE" ]; then
+                sed -i \
+                  -e 's/-Wunreachable-code-aggressive/-Wno-unreachable-code-aggressive/g' \
+                  -e 's/-Wunguarded-availability/-Wno-unguarded-availability/g' \
+                  "$NINJA_FILE"
+              fi
+            done
+          fi
           echo "====> Active args.gn configuration:"
           cat ${OUT_DIR}/args.gn
           NPROC=$(nproc)

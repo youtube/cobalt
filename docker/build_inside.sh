@@ -377,6 +377,17 @@ fi
 sed -i '/cc_wrapper/d' "${OUT_DIR}/args.gn"
 echo 'cc_wrapper = "ccache"' >> "${OUT_DIR}/args.gn"
 gn gen "$OUT_DIR"
+if [ "$FAST_BUILD" = "true" ]; then
+  echo "====> Suppressing noisy Clang 21 warnings in generated ninja files..."
+  for NINJA_FILE in "${OUT_DIR}/toolchain.ninja" "${OUT_DIR}/build.ninja"; do
+    if [ -f "$NINJA_FILE" ]; then
+      sed -i \
+        -e 's/-Wunreachable-code-aggressive/-Wno-unreachable-code-aggressive/g' \
+        -e 's/-Wunguarded-availability/-Wno-unguarded-availability/g' \
+        "$NINJA_FILE"
+    fi
+  done
+fi
 cat "${OUT_DIR}/args.gn"
 
 set +e
