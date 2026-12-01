@@ -128,17 +128,19 @@ std::pair<int, int> GetTilingInterestAreaSizes() {
 size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
                                         float device_scale_factor,
                                         int physical_memory_mb) {
-  // 64 MB was chosen for a 1080p UI (b/424591313). Larger UIs need
-  // proportionally more tile memory (b/585308137), so step the budget up by
-  // UI resolution: 64 MB up to 1080p, 128 MB up to 1440p, 256 MB above that
-  // (matching the budget used for 4K UI Android TV devices).
-  constexpr size_t kMemoryMB1080p = 64;
+  // Larger UIs need proportionally more tile memory (b/585308137), so step
+  // the budget up by UI resolution: 96 MB up to 1080p, 128 MB up to 1440p,
+  // 256 MB above that (matching the budget used for 4K UI Android TV devices).
+  // The 1080p budget is 96 MB because the earlier 64 MB (b/424591313) is too
+  // small for some 1080p content (b/568684747). 96 MB is also Chromium's
+  // low-end Android budget, which 64-bit Android TV used before this cap.
+  constexpr size_t kMemoryMB1080p = 96;
   constexpr size_t kMemoryMB1440p = 128;
   constexpr size_t kMemoryMB4K = 256;
   constexpr double kPixels1080p = 1920.0 * 1080.0;
   constexpr double kPixels1440p = 2560.0 * 1440.0;
-  // Never spend more than 1/8 of the physical memory on tiles: 128 MB on a
-  // 1 GB device, 256 MB on a 2 GB device.
+  // Never spend more than 1/8 of the physical memory on tiles, but at least
+  // the 1080p budget: 128 MB on a 1 GB device, 256 MB on a 2 GB device.
   constexpr int kPhysicalMemoryDivisor = 8;
 
   // Fall back to the 1080p budget if the screen size or scale is unknown or
@@ -165,6 +167,28 @@ size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
   }
   return std::max(limit_mb, kMemoryMB1080p);
 }
+
+namespace {
+
+// Whether Cobalt caps the GPU tile memory with
+// GetCobaltDefaultGpuMemoryLimitMB() when neither the command line nor the
+// CobaltForceGpuMemAvailable feature sets a limit.
+constexpr bool kCobaltCapsGpuMemoryByDefault =
+#if BUILDFLAG(IS_ANDROIDTV)
+    // Android TV, 32- and 64-bit. Without the cap, Cobalt's low-end device
+    // mode gets Chromium's 96 MB Android budget at every UI resolution, which
+    // is too small for a 4K UI until a server config raises it (b/579558515).
+    true;
+#elif defined(ARCH_CPU_32_BITS)
+    // Other 32-bit platforms, where the address space is constrained.
+    true;
+#else
+    // Other 64-bit platforms keep Chromium's defaults, so that high-end
+    // devices are not capped.
+    false;
+#endif
+
+}  // namespace
 #endif  // BUILDFLAG(IS_COBALT)
 
 // static
@@ -199,19 +223,10 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltForceGpuMemAvailable)) {
     force_gpu_mem_mb = base::features::kCobaltForceGpuMemAvailableMb.Get();
-#if defined(ARCH_CPU_32_BITS)
-  } else {
-    // On 32-bit devices (e.g. arm), where the address space is constrained,
-    // cap the GPU tile memory by default. The cap steps up with the UI
-    // resolution and is bounded by device memory: 64 MB up to 1080p, 128 MB up
-    // to 1440p, 256 MB above.
-    // 64-bit devices are excluded to avoid capping high-end devices that
-    // require higher memory budgets for 4K UI rendering. The
-    // CobaltForceGpuMemAvailable Finch feature above overrides this default.
+  } else if (kCobaltCapsGpuMemoryByDefault) {
     force_gpu_mem_mb = base::checked_cast<int>(GetCobaltDefaultGpuMemoryLimitMB(
         initial_screen_size, initial_device_scale_factor,
         base::SysInfo::AmountOfActualPhysicalMemoryMB()));
-#endif  // defined(ARCH_CPU_32_BITS)
   }
   if (force_gpu_mem_mb > 0) {
     actual.bytes_limit_when_visible =

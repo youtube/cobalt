@@ -77,12 +77,12 @@ TEST(LayerTreeSettings, CobaltForceGpuMemAvailableFeature) {
 
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitStepsWithResolution) {
   constexpr int kPhysicalMemoryMB = 2048;
-  // Unknown screens and screens up to 1080p get 64 MB.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(), 1.f,
+  // Unknown screens and screens up to 1080p get 96 MB.
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(), 1.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1280, 720), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1280, 720), 1.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1920, 1080), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1920, 1080), 1.f,
                                                   kPhysicalMemoryMB));
   // Above 1080p and up to 1440p get 128 MB.
   EXPECT_EQ(128u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1921, 1080), 1.f,
@@ -113,8 +113,10 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitCappedByDeviceMemory) {
             GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                              /*physical_memory_mb=*/1536));
   // The 1080p baseline is kept even on devices with very little memory.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                                   /*physical_memory_mb=*/256));
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1920, 1080), 1.f,
+                                                  /*physical_memory_mb=*/512));
   // Unknown device memory does not cap the budget.
   EXPECT_EQ(256u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                                    /*physical_memory_mb=*/0));
@@ -123,23 +125,24 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitCappedByDeviceMemory) {
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitInvalidInputs) {
   constexpr int kPhysicalMemoryMB = 2048;
   // Invalid device scale factors fall back to the 1080p budget.
-  EXPECT_EQ(64u,
+  EXPECT_EQ(96u,
             GetCobaltDefaultGpuMemoryLimitMB(
                 gfx::Size(3840, 2160), std::numeric_limits<float>::quiet_NaN(),
                 kPhysicalMemoryMB));
-  EXPECT_EQ(64u,
+  EXPECT_EQ(96u,
             GetCobaltDefaultGpuMemoryLimitMB(
                 gfx::Size(3840, 2160), std::numeric_limits<float>::infinity(),
                 kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 0.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 0.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), -1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), -1.f,
                                                   kPhysicalMemoryMB));
   // So does an empty screen in either dimension.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 0), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 0), 1.f,
                                                   kPhysicalMemoryMB));
 }
 
+<<<<<<< ours
 #if defined(ARCH_CPU_32_BITS)
 // Verifies that 32-bit devices with 2 GB of RAM still get the 256 MB 4K tile
 // budget when Cobalt runs with --enable-low-end-device-mode, which caps
@@ -150,23 +153,76 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicyOn32Bit) {
       ::switches::kEnableLowEndDeviceMode);
   base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
       base::MiBU(2048));
+=======
+// NVIDIA SHIELD devices with a 4K UI, using the RAM they report (b/579558515).
+TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitShield4k) {
+  // darcy_nova: 4 GB.
+  EXPECT_EQ(256u,
+            GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
+                                             /*physical_memory_mb=*/3808));
+  // foster: 3 GB.
+  EXPECT_EQ(256u,
+            GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
+                                             /*physical_memory_mb=*/2910));
+}
+
+// A 4K UI on a 2 GB device (1,984,872 KB reported) gets 1/8 of its RAM.
+TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimit2Gb4k) {
+  EXPECT_EQ(242u,
+            GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
+                                             /*physical_memory_mb=*/1938));
+}
+
+#if BUILDFLAG(IS_ANDROIDTV) || defined(ARCH_CPU_32_BITS)
+// Verifies that Android TV and other 32-bit platforms use the resolution-based
+// default when Cobalt runs with --enable-low-end-device-mode. That switch caps
+// base::SysInfo::AmountOfPhysicalMemoryMB() at 512 MB and, on Android, selects
+// Chromium's 96 MB low-end budget.
+TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicy) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitch(
+      ::switches::kEnableLowEndDeviceMode);
+  {
+    // darcy_nova: 4 GB, 4K UI.
+    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(3808);
+    auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
+                                     gfx::Size(3840, 2160), 1.f);
+    EXPECT_EQ(256u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  }
+  {
+    // 2 GB, 4K UI: capped at 1/8 of RAM, well above Chromium's 96 MB.
+    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(1938);
+    auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
+                                     gfx::Size(3840, 2160), 1.f);
+    EXPECT_EQ(242u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  }
+  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(2910);
+  // foster: 3 GB, 4K UI.
+>>>>>>> theirs
   auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
-                                   gfx::Size(1920, 1080), 1.f);
-  EXPECT_EQ(64u * 1024u * 1024u, policy.bytes_limit_when_visible);
-  policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
-                              gfx::Size(3840, 2160), 1.f);
+                                   gfx::Size(3840, 2160), 1.f);
   EXPECT_EQ(256u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  // 1440p gets 128 MB.
+  policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
+                              gfx::Size(2560, 1440), 1.f);
+  EXPECT_EQ(128u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  // 1080p and unknown screens get 96 MB.
+  policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
+                              gfx::Size(1920, 1080), 1.f);
+  EXPECT_EQ(96u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+  EXPECT_EQ(96u * 1024u * 1024u, policy.bytes_limit_when_visible);
 
   // The Finch feature overrides the resolution-based default.
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
       base::features::kCobaltForceGpuMemAvailable,
-      {{"force_gpu_mem_available_mb", "96"}});
+      {{"force_gpu_mem_available_mb", "128"}});
   policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                               gfx::Size(3840, 2160), 1.f);
-  EXPECT_EQ(96u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  EXPECT_EQ(128u * 1024u * 1024u, policy.bytes_limit_when_visible);
 }
-#endif  // defined(ARCH_CPU_32_BITS)
+#endif  // BUILDFLAG(IS_ANDROIDTV) || defined(ARCH_CPU_32_BITS)
 
 TEST(LayerTreeSettings, CobaltAnimationTileLookaheadSettings) {
   {
