@@ -831,7 +831,7 @@ class RasterDecoderImpl final : public RasterDecoder,
                         GLuint font_shm_offset,
                         GLuint font_shm_size);
 #if BUILDFLAG(IS_COBALT)
-  error::Error DoRasterCHROMIUMInProcess(
+  void DoRasterCHROMIUMInProcess(
       std::unique_ptr<InProcessRasterPayload> payload);
 #endif  // BUILDFLAG(IS_COBALT)
   void DoEndRasterCHROMIUM();
@@ -3084,8 +3084,8 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
     if (in_process_payload &&
         InProcessRasterPayloadRegistry::GetInstance().Take(
             in_process_payload)) {
-      return DoRasterCHROMIUMInProcess(
-          base::WrapUnique(in_process_payload));
+      DoRasterCHROMIUMInProcess(base::WrapUnique(in_process_payload));
+      return;
     }
   }
 #endif  // BUILDFLAG(IS_COBALT)
@@ -3157,7 +3157,7 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 }
 
 #if BUILDFLAG(IS_COBALT)
-error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
+void RasterDecoderImpl::DoRasterCHROMIUMInProcess(
     std::unique_ptr<InProcessRasterPayload> payload) {
   // |scoped_shared_image_raster_write_| is only used by RawDraw, which is not
   // used in Cobalt. Skip the handling for it in DoRasterCHROMIUMInProcess.
@@ -3168,7 +3168,7 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
     if (!payload->playback_rect.IsEmpty() &&
         !raster_bounds.intersect(
             gfx::RectToSkIRect(payload->playback_rect))) {
-      return error::kNoError;
+      return;
     }
 
     int save_count = raster_canvas_->getSaveCount();
@@ -3234,26 +3234,8 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
 
     raster_canvas_->restoreToCount(save_count);
   }
-
-  return error::kNoError;
 }
 #endif  // BUILDFLAG(IS_COBALT)
-
-error::Error RasterDecoderImpl::HandleRasterCHROMIUM(
-    uint32_t immediate_data_size,
-    const volatile void* cmd_data) {
-  const volatile raster::cmds::RasterCHROMIUM& c =
-      *static_cast<const volatile raster::cmds::RasterCHROMIUM*>(cmd_data);
-  GLuint raster_shm_id = static_cast<GLuint>(c.raster_shm_id);
-  GLuint raster_shm_offset = static_cast<GLuint>(c.raster_shm_offset);
-  GLuint raster_shm_size = static_cast<GLuint>(c.raster_shm_size);
-  GLuint font_shm_id = static_cast<GLuint>(c.font_shm_id);
-  GLuint font_shm_offset = static_cast<GLuint>(c.font_shm_offset);
-  GLuint font_shm_size = static_cast<GLuint>(c.font_shm_size);
-  DoRasterCHROMIUM(raster_shm_id, raster_shm_offset, raster_shm_size,
-                   font_shm_id, font_shm_offset, font_shm_size);
-  return error::kNoError;
-}
 
 void RasterDecoderImpl::DoEndRasterCHROMIUM() {
   TRACE_EVENT0("gpu", "RasterDecoderImpl::DoEndRasterCHROMIUM");
