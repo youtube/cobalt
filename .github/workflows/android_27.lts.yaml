@@ -213,7 +213,7 @@ jobs:
               path.write_text(text, encoding="utf-8")
               print(f"====> Added {len(missing_locales) + len(missing_branding)} resource(s) to cobalt_shell_java_resources.")
           PY
-          git diff -- cobalt/shell/android/BUILD.gn
+          git diff --stat -- cobalt/shell/android/BUILD.gn
 
       - name: Patch Cobalt CSP Allowlist
         shell: bash
@@ -289,7 +289,7 @@ jobs:
                   text = text[: idx + 1] + block + text[idx + 1 :]
           path.write_text(text, encoding="utf-8")
           PY
-          git diff -- "$CSP_FILE" || true
+          git diff --stat -- "$CSP_FILE" || true
 
       - name: Patch Document Load Event Userscript Injection
         shell: bash
@@ -351,7 +351,7 @@ jobs:
           updated = text[:anchor] + snippet + text[anchor:]
           path.write_text(updated, encoding="utf-8")
           PY
-          git diff -- "$DOC_FILE" || true
+          git diff --stat -- "$DOC_FILE" || true
 
       - name: Patch compiler-rt pragma warning (Clang 21)
         shell: bash
@@ -389,7 +389,7 @@ jobs:
           path.write_text(marker + text, encoding="utf-8")
           PY
           echo "====> Patched $CRT_FILE"
-          git diff -- "$CRT_FILE" || true
+          git diff --stat -- "$CRT_FILE" || true
 
       - name: Patch Clang 21 availability pragmas
         shell: bash
@@ -446,7 +446,7 @@ jobs:
           path.write_text(text, encoding="utf-8")
           PY
             echo "====> Removed availability pragmas in $TARGET_FILE"
-            git diff -- "$TARGET_FILE" || true
+            git diff --stat -- "$TARGET_FILE" || true
           done
 
       - name: Generate Android Debug Keystore
