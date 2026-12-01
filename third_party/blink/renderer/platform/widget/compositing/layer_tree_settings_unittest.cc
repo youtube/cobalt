@@ -76,12 +76,12 @@ TEST(LayerTreeSettings, CobaltForceGpuMemAvailableFeature) {
 
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitStepsWithResolution) {
   constexpr int kPhysicalMemoryMB = 2048;
-  // Unknown screens and screens up to 1080p get 64 MB.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(), 1.f,
+  // Unknown screens and screens up to 1080p get 96 MB.
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(), 1.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1280, 720), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1280, 720), 1.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1920, 1080), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1920, 1080), 1.f,
                                                   kPhysicalMemoryMB));
   // Above 1080p and up to 1440p get 128 MB.
   EXPECT_EQ(128u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(1921, 1080), 1.f,
@@ -112,7 +112,7 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitCappedByDeviceMemory) {
             GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                              /*physical_memory_mb=*/1536));
   // The 1080p baseline is kept even on devices with very little memory.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                                   /*physical_memory_mb=*/256));
   // Unknown device memory does not cap the budget.
   EXPECT_EQ(256u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
@@ -122,20 +122,20 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitCappedByDeviceMemory) {
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitInvalidInputs) {
   constexpr int kPhysicalMemoryMB = 2048;
   // Invalid device scale factors fall back to the 1080p budget.
-  EXPECT_EQ(64u,
+  EXPECT_EQ(96u,
             GetCobaltDefaultGpuMemoryLimitMB(
                 gfx::Size(3840, 2160), std::numeric_limits<float>::quiet_NaN(),
                 kPhysicalMemoryMB));
-  EXPECT_EQ(64u,
+  EXPECT_EQ(96u,
             GetCobaltDefaultGpuMemoryLimitMB(
                 gfx::Size(3840, 2160), std::numeric_limits<float>::infinity(),
                 kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 0.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 0.f,
                                                   kPhysicalMemoryMB));
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), -1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), -1.f,
                                                   kPhysicalMemoryMB));
   // So does an empty screen in either dimension.
-  EXPECT_EQ(64u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 0), 1.f,
+  EXPECT_EQ(96u, GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 0), 1.f,
                                                   kPhysicalMemoryMB));
 }
 
@@ -150,7 +150,7 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicyOn32Bit) {
   base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(2048);
   auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                    gfx::Size(1920, 1080), 1.f);
-  EXPECT_EQ(64u * 1024u * 1024u, policy.bytes_limit_when_visible);
+  EXPECT_EQ(96u * 1024u * 1024u, policy.bytes_limit_when_visible);
   policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                               gfx::Size(3840, 2160), 1.f);
   EXPECT_EQ(256u * 1024u * 1024u, policy.bytes_limit_when_visible);
