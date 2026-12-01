@@ -343,7 +343,9 @@ bool IsCriticalAllowedInForeground() {
   return base::FeatureList::IsEnabled(
              features::kCobaltAllowCriticalMemoryPressureHandlingInForeground) ||
          base::CommandLine::ForCurrentProcess()->HasSwitch(
-             "allow-critical-memory-pressure-handling-in-foreground");
+             "allow-critical-memory-pressure-handling-in-foreground") ||
+         base::FeatureList::IsEnabled(
+             base::features::kCobaltV8FlushCodeOnCriticalMemoryPressure);
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

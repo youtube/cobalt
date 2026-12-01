@@ -163,6 +163,33 @@ bool IsFrameSizeExceedingCapabilities(const Size& frame_size,
          frame_size.height > max_video_size.height;
 }
 
+// Guesstimates the video fps from the timestamps of the first (up to three)
+// |input_buffers|.
+int GuesstimateVideoFps(
+    const std::vector<scoped_refptr<InputBuffer>>& input_buffers) {
+  SB_DCHECK_GT(input_buffers.size(), 0u);
+
+  if (input_buffers.size() == 1) {
+    return 30;
+  }
+  int64_t first_timestamp = input_buffers[0]->timestamp();
+  int64_t second_timestamp = input_buffers[1]->timestamp();
+  if (input_buffers.size() > 2) {
+    second_timestamp =
+        std::min(second_timestamp, input_buffers[2]->timestamp());
+  }
+  int64_t frame_duration = second_timestamp - first_timestamp;
+  if (frame_duration <= 0) {
+    return 30;
+  }
+  // To avoid problems caused by deviation of fps calculation, we use the
+  // nearest multiple of 5 to check codec capability. So, the fps like 61, 62
+  // will be capped to 60, and 24 will be increased to 25.
+  const double kFpsMinDifference = 5;
+  return std::round(1'000'000LL / frame_duration / kFpsMinDifference) *
+         kFpsMinDifference;
+}
+
 }  // namespace
 
 // TODO: Merge this with VideoFrameTracker, maybe?
@@ -348,6 +375,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
               kMediaEnableCodecThreadImprovements)),
       enable_ndk_video_(
           pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
+      decoder_improvements_flags_(GetAndroidVideoDecoderImprovementsFlags(
+          pipeline_config.experimental_features)),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
@@ -413,17 +442,32 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ", is_video_frame_tracker_enabled="
                << ToString(is_video_frame_tracker_enabled_)
                << ", ignore_stale_rendered_frames_after_seek="
-               << ToString(ignore_stale_rendered_frames_after_seek_);
+               << ToString(ignore_stale_rendered_frames_after_seek_)
+               << ", decoder_improvements_flags="
+               << decoder_improvements_flags_;
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
   TeardownCodec();
-  // The video surface must be reset after tunnel mode playbacks. This prevents
-  // video distortion on some platforms. For details, see http://b/182610842.
-  if (tunnel_mode_audio_session_id_.has_value()) {
-    ResetVideoSurface();
-  } else if (output_mode_ == kSbPlayerOutputModePunchOut) {
-    CleanUpVideoSurface(decode_target_graphics_context_provider_);
+
+  const bool guard_surface_reset_and_cleanup =
+      IsAndroidVideoDecoderImprovementEnabled(
+          decoder_improvements_flags_,
+          android_video_decoder_improvements::
+              kGuardSurfaceResetAndCleanupByOwnership);
+  const bool should_reset_or_clean_up_surface =
+      !guard_surface_reset_and_cleanup ||
+      (needs_surface_reset_or_cleanup_ &&
+       (surface_view_ || IsVideoSurfaceAvailable()));
+  if (should_reset_or_clean_up_surface) {
+    // The video surface must be reset after tunnel mode playbacks. This
+    // prevents video distortion on some platforms. For details, see
+    // http://b/182610842.
+    if (tunnel_mode_audio_session_id_.has_value()) {
+      ResetVideoSurface();
+    } else if (output_mode_ == kSbPlayerOutputModePunchOut) {
+      CleanUpVideoSurface(decode_target_graphics_context_provider_);
+    }
   }
 }
 
@@ -782,35 +826,19 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   SB_CHECK(BelongsToCurrentThread());
 
   if (needs_fps_to_initialize_codec_) {
-    SB_DCHECK_GT(pending_input_buffers_.size(), 0u);
-
-    // Guesstimate the video fps.
-    if (pending_input_buffers_.size() == 1) {
-      video_fps_ = 30;
-    } else {
-      int64_t first_timestamp = pending_input_buffers_[0]->timestamp();
-      int64_t second_timestamp = pending_input_buffers_[1]->timestamp();
-      if (pending_input_buffers_.size() > 2) {
-        second_timestamp =
-            std::min(second_timestamp, pending_input_buffers_[2]->timestamp());
-      }
-      int64_t frame_duration = second_timestamp - first_timestamp;
-      if (frame_duration > 0) {
-        // To avoid problems caused by deviation of fps calculation, we use the
-        // nearest multiple of 5 to check codec capability. So, the fps like 61,
-        // 62 will be capped to 60, and 24 will be increased to 25.
-        const double kFpsMinDifference = 5;
-        video_fps_ =
-            std::round(1'000'000LL / (second_timestamp - first_timestamp) /
-                       kFpsMinDifference) *
-            kFpsMinDifference;
-      } else {
-        video_fps_ = 30;
-      }
-    }
+    video_fps_ = GuesstimateVideoFps(pending_input_buffers_);
     SB_DCHECK_GT(video_fps_, 0);
   }
 
+  auto j_output_surface = PrepareOutputSurface();
+  if (!j_output_surface) {
+    return Unexpected(std::move(j_output_surface).error());
+  }
+  return CreateMediaDecoder(video_stream_info, *j_output_surface);
+}
+
+Result<jni_zero::ScopedJavaLocalRef<jobject>>
+MediaCodecVideoDecoder::PrepareOutputSurface() {
   // Setup the output surface object.  If we are in punch-out mode, target
   // the passed in Android video surface.  If we are in decode-to-texture
   // mode, create a surface from a new texture target and use that as the
@@ -826,6 +854,7 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
       }
       if (j_output_surface) {
         owns_video_surface_ = true;
+        needs_surface_reset_or_cleanup_ = true;
       }
     } break;
     case kSbPlayerOutputModeDecodeToTexture: {
@@ -866,7 +895,12 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   if (!j_output_surface) {
     return Failure("Video surface does not exist.");
   }
+  return j_output_surface;
+}
 
+Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
+    const VideoStreamInfo& video_stream_info,
+    const jni_zero::JavaRef<jobject>& j_output_surface) {
   if (needs_fps_to_initialize_codec_) {
     SB_DCHECK_GT(video_fps_, 0);
   } else {
@@ -1209,6 +1243,7 @@ void MediaCodecVideoDecoder::OnSurfaceDestroyed() {
   }
   // When this function is called, the decoder no longer owns the surface.
   owns_video_surface_ = false;
+  needs_surface_reset_or_cleanup_ = false;
   TeardownCodec();
   {
     std::lock_guard lock(surface_destroy_mutex_);
