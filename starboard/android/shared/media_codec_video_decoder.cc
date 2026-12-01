@@ -644,6 +644,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
   input_buffer_written_ += input_buffers.size();
 
+  // A retry may already have been pending (e.g. from the constructor) or just
+  // scheduled by InitializeCodec() above. Buffer the inputs until it succeeds.
   if (codec_creation_retry_job_) {
     SB_CHECK(!media_decoder_);
     pending_input_buffers_.insert(pending_input_buffers_.end(),
@@ -679,8 +681,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     if (codec_creation_retry_job_ &&
         pending_input_buffers_.size() <
             static_cast<size_t>(kMaxPendingInputsSize)) {
-      // Keep requesting inputs while the retry is pending, as is done above
-      // for later inputs.
+      // InitializeCodec() above may have scheduled a retry; keep requesting
+      // inputs while it is pending, as is done above for later inputs.
       decoder_status_cb_(kNeedMoreInput, /*frame=*/nullptr);
     }
     return;
@@ -741,8 +743,8 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
       return;
     }
     if (codec_creation_retry_job_) {
-      // RetryCodecCreation() forwards the end of stream once it creates the
-      // codec.
+      // InitializeCodec() above scheduled a retry; RetryCodecCreation()
+      // forwards the end of stream once it creates the codec.
       return;
     }
   }
