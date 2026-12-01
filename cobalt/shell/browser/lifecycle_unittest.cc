@@ -12,9 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <memory>
+
+#include "base/run_loop.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/test/test_simple_task_runner.h"
+#include "base/threading/hang_watcher.h"
+#include "base/threading/threading_features.h"
+#include "base/time/time.h"
+#include "base/unguessable_token.h"
+#include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
 #include "cobalt/shell/browser/shell.h"
 #include "cobalt/shell/browser/shell_test_support.h"
 #include "content/test/test_web_contents.h"
+#include "media/base/media_util.h"
+#include "media/base/mock_filters.h"
+#include "media/starboard/starboard_renderer.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -22,9 +35,91 @@ using testing::_;
 
 namespace content {
 
+namespace {
+
+// Scoped test helper that registers a real media::StarboardRenderer on a
+// manual base::TestSimpleTaskRunner so unit tests can deterministically step
+// the media conceal barrier and verify conceal/reveal state without test hooks
+// in StarboardRenderer.
+class FakeStarboardRendererBarrier {
+ public:
+  FakeStarboardRendererBarrier() : renderer_(CreateRenderer()) {}
+
+  ~FakeStarboardRendererBarrier() {
+    renderer_.reset();
+    media_task_runner_->ClearPendingTasks();
+    media::StarboardRenderer::ResumeActiveRenderers();
+  }
+
+  bool suspend_called() const { return media_task_runner_->HasPendingTask(); }
+
+  bool IsConcealed() const {
+    std::unique_ptr<media::StarboardRenderer> probe = CreateRenderer();
+    testing::NiceMock<media::MockMediaResource> media_resource;
+    testing::NiceMock<media::MockRendererClient> renderer_client;
+    media::PipelineStatus status = media::PIPELINE_OK;
+    probe->Initialize(&media_resource, &renderer_client,
+                      base::BindOnce([](media::PipelineStatus* out,
+                                        media::PipelineStatus s) { *out = s; },
+                                     &status));
+    return status == media::PIPELINE_ERROR_ABORT;
+  }
+
+  void CompleteSuspend() { media_task_runner_->RunPendingTasks(); }
+
+  base::OnceClosure TakePendingCallback() {
+    auto tasks = media_task_runner_->TakePendingTasks();
+    if (tasks.empty()) {
+      return {};
+    }
+    return std::move(tasks.back().task);
+  }
+
+ private:
+  std::unique_ptr<media::StarboardRenderer> CreateRenderer() const {
+    return std::make_unique<media::StarboardRenderer>(
+        media_task_runner_, std::make_unique<media::NullMediaLog>(),
+        /*overlay_plane_id=*/base::UnguessableToken::Create(),
+        /*audio_write_duration_local=*/base::Seconds(1),
+        /*audio_write_duration_remote=*/base::Seconds(1),
+        /*max_video_capabilities=*/"",
+        /*max_video_resolution=*/"",
+        media::StarboardRendererConfig::ExperimentalFeatures{},
+        /*viewport_size=*/gfx::Size()
+#if BUILDFLAG(IS_ANDROID)
+            ,
+        media::AndroidOverlayMojoFactoryCB()
+#endif  // BUILDFLAG(IS_ANDROID)
+    );
+  }
+
+  scoped_refptr<base::TestSimpleTaskRunner> media_task_runner_ =
+      base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  std::unique_ptr<media::StarboardRenderer> renderer_;
+};
+
+}  // namespace
+
 class LifecycleTest : public ShellTestBase {
  public:
   LifecycleTest() = default;
+
+  void SetUp() override {
+    ShellTestBase::SetUp();
+    // Mirror CobaltMainDelegate + ContentMainRunnerImpl startup: initialize and
+    // start HangWatcher in the enabled state before Shell::Initialize() runs.
+    // Disable ThreadPool registration (matching CobaltHangWatcherDelegate) so
+    // ShellTestBase's longer-lived ThreadPool workers do not outlive
+    // hang_watcher_ and UAF in UnregisterThread() during ~ShellTestBase().
+    hang_watcher_feature_list_.InitAndEnableFeatureWithParameters(
+        base::kEnableHangWatcher, {{"threadpool_log_level", "0"}});
+    base::HangWatcher::InitializeOnMainThread(
+        base::HangWatcher::ProcessType::kBrowserProcess,
+        /*emit_crashes=*/false);
+    hang_watcher_ = std::make_unique<base::HangWatcher>();
+    hang_watcher_->SetMonitoringPeriodForTesting(base::Hours(10));
+    hang_watcher_->Start();
+  }
 
   void CreateTestShell(bool is_visible) {
     InitializeShell(is_visible);
@@ -52,6 +147,10 @@ class LifecycleTest : public ShellTestBase {
   }
 
   void TearDown() override {
+    media::StarboardRenderer::ResumeActiveRenderers();
+    if (platform_) {
+      cobalt::CobaltLifecycleManager::GetInstance()->RemoveObserver(platform_);
+    }
     if (shell_) {
       EXPECT_CALL(*platform_, DestroyShell(shell_));
       EXPECT_CALL(*platform_, CleanUp(shell_));
@@ -59,22 +158,32 @@ class LifecycleTest : public ShellTestBase {
       task_environment()->RunUntilIdle();
       shell_ = nullptr;
     }
+    hang_watcher_.reset();
+    base::HangWatcher::UninitializeOnMainThreadForTesting();
     ShellTestBase::TearDown();
   }
 
+  base::test::ScopedFeatureList hang_watcher_feature_list_;
+  std::unique_ptr<base::HangWatcher> hang_watcher_;
   Shell* shell_ = nullptr;
 };
 
 TEST_F(LifecycleTest, StartupVisible) {
+  ASSERT_TRUE(base::HangWatcher::IsEnabled());
   CreateTestShell(true /* is_visible */);
   EXPECT_TRUE(platform_->IsVisible());
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 }
 
+// When Cobalt starts hidden (preload), hang watching must start suspended until
+// the shell is revealed.
 TEST_F(LifecycleTest, StartupHidden) {
+  ASSERT_TRUE(base::HangWatcher::IsEnabled());
   CreateTestShell(false /* is_visible */);
   EXPECT_FALSE(platform_->IsVisible());
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::HIDDEN);
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
 }
 
 #if BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_STARBOARD)
@@ -99,6 +208,7 @@ TEST_F(LifecycleTest, Reveal) {
   CreateTestShell(false /* is_visible */);
   EXPECT_FALSE(platform_->IsVisible());
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::HIDDEN);
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
 
   // Simulate that the frame was visible before conceal, so OnReveal will
   // trigger WasShown().
@@ -117,6 +227,8 @@ TEST_F(LifecycleTest, Reveal) {
   // Visibility should now be VISIBLE because we called WasShown() in OnReveal
   // to unblock the renderer.
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  // HangWatcher must be resumed when revealed.
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 
   // Simulate Reveal ACK.
   platform_->OnPageVisibilityVisible(shell_);
@@ -144,6 +256,7 @@ TEST_F(LifecycleTest, Conceal) {
   CreateTestShell(true /* is_visible */);
   EXPECT_TRUE(platform_->IsVisible());
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::VISIBLE);
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 
   // Trigger conceal.
   EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
@@ -161,12 +274,15 @@ TEST_F(LifecycleTest, Conceal) {
 
   EXPECT_FALSE(platform_->IsVisible());
   EXPECT_EQ(shell_->web_contents()->GetVisibility(), Visibility::HIDDEN);
+  // HangWatcher must be suspended when concealed.
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
 }
 
 TEST_F(LifecycleTest, FreezeUnfreeze) {
   CreateTestShell(false /* is_visible */);
   TestWebContents* test_web_contents =
       static_cast<TestWebContents*>(shell_->web_contents());
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
 
   // Trigger freeze.
   EXPECT_CALL(*platform_, OnFreeze()).WillOnce([this]() {
@@ -174,6 +290,7 @@ TEST_F(LifecycleTest, FreezeUnfreeze) {
   });
   Shell::OnFreeze();
   EXPECT_TRUE(test_web_contents->IsPageFrozen());
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
 
   // Trigger unfreeze.
   EXPECT_CALL(*platform_, OnUnfreeze()).WillOnce([this]() {
@@ -181,18 +298,255 @@ TEST_F(LifecycleTest, FreezeUnfreeze) {
   });
   Shell::OnUnfreeze();
   EXPECT_FALSE(test_web_contents->IsPageFrozen());
+  // HangWatcher must NOT be prematurely resumed while still concealed.
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+}
+
+// Verifies HangWatcher suspends on conceal, stays suspended across background
+// freeze/unfreeze, and resumes once revealed.
+TEST_F(LifecycleTest, HangWatcherLifecycleSymmetry) {
+  CreateTestShell(true /* is_visible */);
+  EXPECT_TRUE(platform_->IsVisible());
+
+  // 1. Initial foreground state: HangWatcher starts active.
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
+
+  // 2. Conceal (Home button pressed): HangWatcher suspends.
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnConceal();
+  });
+  EXPECT_CALL(*platform_, ConcealShell(shell_));
+  Shell::OnConceal();
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesConcealed(shell_->web_contents());
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(platform_->IsVisible());
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+
+  // 3. Freeze: HangWatcher remains suspended.
+  EXPECT_CALL(*platform_, OnFreeze()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnFreeze();
+  });
+  Shell::OnFreeze();
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+
+  // 4. Unfreeze: HangWatcher remains suspended (no premature resume while
+  // concealed).
+  EXPECT_CALL(*platform_, OnUnfreeze()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnUnfreeze();
+  });
+  Shell::OnUnfreeze();
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+
+  // 5. Reveal (App foregrounded): HangWatcher resumes.
+  platform_->AddWebContentsToRevealForTesting(shell_->web_contents());
+  EXPECT_CALL(*platform_, OnReveal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnReveal();
+  });
+  EXPECT_CALL(*platform_, RevealShell(shell_))
+      .WillOnce(
+          [](content::Shell* shell) { shell->web_contents()->WasShown(); });
+  Shell::OnReveal();
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesVisible(shell_->web_contents());
+
+  EXPECT_TRUE(platform_->IsVisible());
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
+}
+
+// When a preloaded hidden shell goes through freeze/unfreeze cycles in the
+// background, HangWatcher must stay suspended until the first reveal.
+TEST_F(LifecycleTest, PreloadFreezeUnfreezeCyclesStaySuspendedUntilReveal) {
+  ASSERT_TRUE(base::HangWatcher::IsEnabled());
+  CreateTestShell(false /* is_visible */);
+  EXPECT_FALSE(platform_->IsVisible());
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+
+  for (int i = 0; i < 2; ++i) {
+    Shell::OnFreeze();
+    EXPECT_FALSE(base::HangWatcher::IsEnabled());
+    Shell::OnUnfreeze();
+    EXPECT_FALSE(base::HangWatcher::IsEnabled());
+  }
+
+  platform_->AddWebContentsToRevealForTesting(shell_->web_contents());
+  EXPECT_CALL(*platform_, RevealShell(shell_))
+      .WillOnce(
+          [](content::Shell* shell) { shell->web_contents()->WasShown(); });
+  Shell::OnReveal();
+  platform_->OnPageVisibilityVisible(shell_);
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesVisible(shell_->web_contents());
+  EXPECT_TRUE(platform_->IsVisible());
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
+}
+
+// When the user backgrounds the app and immediately returns to the foreground
+// before the renderer's conceal ACK arrives, hang watching must resume even
+// though ShellPlatformDelegate still reports visible.
+TEST_F(LifecycleTest, RevealBeforeConcealAckResumesHangWatcher) {
+  CreateTestShell(/*is_visible=*/true);
+  ASSERT_TRUE(base::HangWatcher::IsEnabled());
+
+  Shell::OnConceal();
+  // Conceal ACK has not arrived yet, so platform_->IsVisible() is still true,
+  // while HangWatcher is already suspended.
+  ASSERT_TRUE(platform_->IsVisible());
+  EXPECT_FALSE(base::HangWatcher::IsEnabled());
+
+  Shell::OnReveal();
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 }
 
 TEST_F(LifecycleTest, BlurFocus) {
   CreateTestShell(true /* is_visible */);
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 
   // Trigger blur.
   EXPECT_CALL(*platform_, OnBlur());
   Shell::OnBlur();
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
 
   // Trigger focus.
   EXPECT_CALL(*platform_, OnFocus());
   Shell::OnFocus();
+  EXPECT_TRUE(base::HangWatcher::IsEnabled());
+}
+
+// When the user presses HOME or switches apps, the platform window must not be
+// destroyed via ConcealShell() until all renderer frames have acknowledged
+// conceal and OnConcealCompleted is ready to fire.
+TEST_F(LifecycleTest, ConcealSequencesConcealShellBeforeOnConcealCompleted) {
+  CreateTestShell(true /* is_visible */);
+
+  class MockLifecycleObserver : public cobalt::CobaltLifecycleManagerObserver {
+   public:
+    MockLifecycleObserver() {
+      cobalt::CobaltLifecycleManager::GetInstance()->AddObserver(this);
+    }
+    ~MockLifecycleObserver() override {
+      cobalt::CobaltLifecycleManager::GetInstance()->RemoveObserver(this);
+    }
+    MOCK_METHOD(void,
+                OnAllFramesVisible,
+                (content::WebContents * web_contents),
+                (override));
+    MOCK_METHOD(void,
+                OnConcealCompleted,
+                (content::WebContents * web_contents),
+                (override));
+  };
+
+  testing::StrictMock<MockLifecycleObserver> observer;
+
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnConceal();
+  });
+  EXPECT_CALL(*platform_, ConcealShell(shell_)).Times(0);
+  Shell::OnConceal();
+  testing::Mock::VerifyAndClearExpectations(platform_);
+
+  testing::InSequence seq;
+  EXPECT_CALL(*platform_, ConcealShell(shell_));
+  EXPECT_CALL(observer, OnConcealCompleted(shell_->web_contents()));
+
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesConcealed(shell_->web_contents());
+  base::RunLoop().RunUntilIdle();
+}
+
+// When the user backgrounds the app while video is playing, ConcealShell()
+// must wait for the StarboardRenderer media barrier to finish destroying
+// active SbPlayer instances before destroying the native SbWindow.
+TEST_F(LifecycleTest, ConcealWaitsForMediaServiceBarrierBeforeConcealShell) {
+  CreateTestShell(true /* is_visible */);
+
+  FakeStarboardRendererBarrier fake_barrier;
+
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnConceal();
+  });
+  Shell::OnConceal();
+
+  // Before the StarboardRenderer barrier replies, ConcealShell must not be
+  // called.
+  EXPECT_CALL(*platform_, ConcealShell(shell_)).Times(0);
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesConcealed(shell_->web_contents());
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(fake_barrier.suspend_called());
+  EXPECT_TRUE(fake_barrier.IsConcealed());
+  testing::Mock::VerifyAndClearExpectations(platform_);
+
+  // Once the StarboardRenderer barrier replies, ConcealShell runs.
+  EXPECT_CALL(*platform_, ConcealShell(shell_)).Times(1);
+  fake_barrier.CompleteSuspend();
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(platform_->IsVisible());
+
+  // OnReveal clears the StarboardRenderer concealed state.
+  EXPECT_CALL(*platform_, OnReveal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnReveal();
+  });
+  EXPECT_CALL(*platform_, RevealShell(shell_));
+  Shell::OnReveal();
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(fake_barrier.IsConcealed());
+}
+
+// When the user rapidly backgrounds, foregrounds, and backgrounds the app
+// again, a late media barrier callback from the first conceal must not tear
+// down the shell window early while the second conceal is still tearing down
+// media.
+TEST_F(LifecycleTest, RapidRevealAndConcealIgnoresStaleMediaBarrierCallback) {
+  CreateTestShell(true /* is_visible */);
+
+  FakeStarboardRendererBarrier fake_barrier;
+
+  // First Conceal: enter media barrier and capture its pending callback.
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnConceal();
+  });
+  Shell::OnConceal();
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesConcealed(shell_->web_contents());
+  task_environment()->RunUntilIdle();
+  base::OnceClosure stale_barrier_cb = fake_barrier.TakePendingCallback();
+  ASSERT_FALSE(stale_barrier_cb.is_null());
+
+  // Rapid Reveal before the first media barrier finishes.
+  EXPECT_CALL(*platform_, OnReveal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnReveal();
+  });
+  EXPECT_CALL(*platform_, RevealShell(shell_));
+  Shell::OnReveal();
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(platform_->IsVisible());
+
+  // Second Conceal: enter media barrier again and capture the new callback.
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce([this]() {
+    platform_->ShellPlatformDelegate::OnConceal();
+  });
+  Shell::OnConceal();
+  static_cast<cobalt::CobaltLifecycleManagerObserver*>(platform_)
+      ->OnAllFramesConcealed(shell_->web_contents());
+  task_environment()->RunUntilIdle();
+  base::OnceClosure active_barrier_cb = fake_barrier.TakePendingCallback();
+  ASSERT_FALSE(active_barrier_cb.is_null());
+  testing::Mock::VerifyAndClearExpectations(platform_);
+
+  // Running the stale callback from the first conceal must be ignored and must
+  // not trigger ConcealShell prematurely while the second barrier is pending.
+  EXPECT_CALL(*platform_, ConcealShell(shell_)).Times(0);
+  std::move(stale_barrier_cb).Run();
+  task_environment()->RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(platform_);
+
+  // Running the active callback from the second conceal completes ConcealShell.
+  EXPECT_CALL(*platform_, ConcealShell(shell_)).Times(1);
+  std::move(active_barrier_cb).Run();
+  task_environment()->RunUntilIdle();
 }
 
 }  // namespace content

@@ -163,6 +163,15 @@ int GetDefaultAudioFramesPerBuffer(AudioCodec codec) {
       return 1;
   }
 }
+
+#if BUILDFLAG(IS_IOS_TVOS)
+TimeDelta MapUrlPlayerDuration(TimeDelta duration) {
+  if (duration == kNoTimestamp || duration <= TimeDelta()) {
+    return kInfiniteDuration;
+  }
+  return duration;
+}
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 }  // namespace
 
 StarboardRenderer::StarboardRenderer(
@@ -678,6 +687,29 @@ void StarboardRenderer::UpdateUrlPlayerVideoResolution() {
   client_->OnVideoNaturalSizeChange(size);
   if (player_bridge_->GetSbPlayerOutputMode() == kSbPlayerOutputModePunchOut) {
     paint_video_hole_frame_cb_.Run(size);
+  }
+}
+
+void StarboardRenderer::OnUrlPlayerInitialized() {
+  DCHECK(task_runner_->RunsTasksInCurrentSequence());
+  if (!player_bridge_) {
+    return;
+  }
+
+  const TimeDelta duration = player_bridge_->GetInfo().duration;
+  int width = 0, height = 0;
+  player_bridge_->GetVideoResolution(&width, &height);
+
+  // Keep the raw value so that GetMediaTime() doesn't push it again.
+  last_duration_ = duration;
+  // |url_player_video_size_| is left unset so that the first
+  // UpdateUrlPlayerVideoResolution() call still paints the video hole.
+  gfx::Size natural_size;
+  if (width > 0 && height > 0) {
+    natural_size = gfx::Size(width, height);
+  }
+  if (url_player_metadata_cb_) {
+    url_player_metadata_cb_.Run(MapUrlPlayerDuration(duration), natural_size);
   }
 }
 
@@ -1257,6 +1289,11 @@ void StarboardRenderer::OnPlayerStatus(SbPlayerState state) {
   switch (state) {
     case kSbPlayerStateInitialized:
       CHECK(init_cb_);
+#if BUILDFLAG(IS_IOS_TVOS)
+      if (IsUrlPlayer()) {
+        OnUrlPlayerInitialized();
+      }
+#endif  // BUILDFLAG(IS_IOS_TVOS)
       std::move(init_cb_).Run(PipelineStatus(PIPELINE_OK));
       break;
     case kSbPlayerStatePrerolling:

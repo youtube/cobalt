@@ -314,6 +314,12 @@ class RASTER_EXPORT RasterImplementation : public RasterInterface,
       const gfx::Vector2dF& post_scale,
       bool requires_clear,
       const ScrollOffsetMap* raster_inducing_scroll_offsets);
+
+  // Owner key for this context's in-process payloads. Matches the
+  // ContextSupport that cc::GpuImageDecodeCache uses for image payloads.
+  const void* InProcessPayloadOwner() const {
+    return static_cast<const ContextSupport*>(this);
+  }
 #endif  // BUILDFLAG(IS_COBALT)
 
   // Returns the last error and clears it. Useful for debugging.
