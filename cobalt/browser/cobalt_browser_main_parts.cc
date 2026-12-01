@@ -644,7 +644,8 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // go/chrobalt-pre-initialization-storage-migration-pipeline
 #if BUILDFLAG(IS_ANDROID)
   // Warm up the connection to the startup URL origin while WebContents
-  // creation is still deferred.
+  // creation is still deferred so DNS resolution and TCP/TLS handshakes
+  // overlap with browser/UI initialization, reducing cold-start latency.
   PreconnectToStartupOrigin(browser_context());
 #else
   ShellBrowserMainParts::InitializeMessageLoopContext();
