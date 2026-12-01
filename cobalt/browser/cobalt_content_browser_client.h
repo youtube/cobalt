@@ -43,14 +43,11 @@
 #include "ui/ozone/platform/starboard/platform_window_starboard.h"
 #endif  // BUILDFLAG(IS_STARBOARD)
 
-<<<<<<< HEAD
-class CookieEncryptionProviderImpl;
-=======
 namespace base {
 class CommandLine;
 }  // namespace base
 
->>>>>>> a05e9edc93b (cobalt: Validate DIR_CACHE quotas additively against platform budget (#14052))
+class CookieEncryptionProviderImpl;
 class PrefService;
 
 namespace os_crypt_async {
