@@ -26,11 +26,8 @@
 #include "base/memory/raw_span.h"
 #include "base/notimplemented.h"
 #include "base/numerics/safe_conversions.h"
-<<<<<<< HEAD
 #include "base/strings/string_view_util.h"
-=======
 #include "build/build_config.h"
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "media/formats/webm/webm_constants.h"
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
