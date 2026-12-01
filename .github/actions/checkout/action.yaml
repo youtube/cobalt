@@ -26,6 +26,7 @@ runs:
         REF: ${{ inputs.ref }}
         DEST_PATH: ${{ inputs.path }}
         FETCH_DEPTH: ${{ inputs.fetch_depth }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
       shell: bash
       run: |
         set -exo pipefail
@@ -61,4 +62,25 @@ runs:
         fi
 
         retry git -C "${DEST_PATH}" fetch --no-tags --filter=blob:none "${depth_arg[@]}" origin "${REF}"
-        git -C "${DEST_PATH}" checkout --detach FETCH_HEAD
+        if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && \
+           git -C "${DEST_PATH}" rev-parse -q --verify FETCH_HEAD^2 >/dev/null 2>&1; then
+          commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" FETCH_HEAD^2)
+          author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" FETCH_HEAD^2)
+          author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" FETCH_HEAD^2)
+          author_name="${author_name:-github-actions[bot]}"
+          author_email="${author_email:-41898282+github-actions[bot]@users.noreply.github.com}"
+
+          linear_sha=$(
+            GIT_AUTHOR_NAME="${author_name}" \
+            GIT_AUTHOR_EMAIL="${author_email}" \
+            GIT_AUTHOR_DATE="${commit_date}" \
+            GIT_COMMITTER_NAME="${author_name}" \
+            GIT_COMMITTER_EMAIL="${author_email}" \
+            GIT_COMMITTER_DATE="${commit_date}" \
+            git -C "${DEST_PATH}" commit-tree "FETCH_HEAD^{tree}" -p "FETCH_HEAD^1" \
+              -m "Squash merge $(git -C "${DEST_PATH}" rev-parse FETCH_HEAD^2) onto $(git -C "${DEST_PATH}" rev-parse FETCH_HEAD^1)"
+          )
+          git -C "${DEST_PATH}" checkout --detach "${linear_sha}"
+        else
+          git -C "${DEST_PATH}" checkout --detach FETCH_HEAD
+        fi
