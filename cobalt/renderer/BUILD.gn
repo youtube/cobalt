@@ -41,6 +41,7 @@ source_set("renderer") {
     "//media",
     "//media/mojo:buildflags",
     "//starboard:starboard_headers_only",
+    "//starboard/common",
     "//v8",
   ]
 

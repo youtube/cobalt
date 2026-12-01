@@ -32,6 +32,7 @@
 #include "starboard/android/shared/video_render_algorithm_android.h"
 #include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/common/check_op.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
 #include "starboard/common/no_destructor.h"
@@ -397,10 +398,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     SB_DCHECK(tunnel_mode_audio_session_id_);
     SB_DCHECK(!drm_system_);
     // To create secure pipeline for tunnel mode, we need use
-    // L1("com.widevine.alpha").
+    // L1(`kWidevineKeySystem`).
 
     auto tunnel_mode_drm_system = DrmSystem::Create(
-        "com.widevine.alpha", /*context=*/nullptr, kStubDrmSystemCallbacks);
+        kWidevineKeySystem, /*context=*/nullptr, kStubDrmSystemCallbacks);
     if (!tunnel_mode_drm_system) {
       *error_message =
           "Failed to create DrmSystem for tunnel mode enforcement.";

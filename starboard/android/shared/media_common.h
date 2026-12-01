@@ -22,6 +22,7 @@
 #include <optional>
 
 #include "starboard/common/check_op.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/log.h"
 #include "starboard/configuration.h"
 #include "starboard/media.h"
@@ -49,12 +50,11 @@ constexpr jint COLOR_TRANSFER_ST2084 = 6;
 constexpr jint COLOR_VALUE_UNKNOWN = -1;
 
 inline bool IsWidevineL1(const char* key_system) {
-  return strcmp(key_system, "com.widevine") == 0 ||
-         strcmp(key_system, "com.widevine.alpha") == 0;
+  return IsWidevineDefaultKeySystem(key_system);
 }
 
 inline bool IsWidevineL3(const char* key_system) {
-  return strcmp(key_system, "com.youtube.widevine.l3") == 0;
+  return IsWidevineL3KeySystem(key_system);
 }
 
 // Map a supported |SbMediaAudioCodec| into its corresponding mime type
