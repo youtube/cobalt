@@ -138,6 +138,15 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="4" label="Unknown"/>
 </enum>
 
+<!-- LINT.IfChange(LocalStorageRecoveryEvent) -->
+
+<enum name="LocalStorageRecoveryEvent">
+  <int value="0" label="Reopened database in place after commit errors"/>
+  <int value="1" label="Failed to reopen database after commit errors"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/services/storage/dom_storage/local_storage_impl.h:LocalStorageRecoveryEvent) -->
+
 <enum name="MigrationOutcome">
   <int value="0" label="FastPath"/>
   <int value="1" label="Skipped"/>

@@ -93,6 +93,24 @@ leveldb_env::Options MakeOptions() {
 }
 
 #if BUILDFLAG(IS_COBALT)
+// With CURRENT missing, LevelDB silently creates a new database: it replays
+// the .log files but drops data already compacted into .ldb files, with no
+// error. Records, for each open of the on-disk Local Storage database, whether
+// CURRENT is missing while older database files remain.
+void RecordMissingCurrentFile(leveldb::Env* env, const std::string& db_path) {
+  std::vector<std::string> children;
+  bool missing_current = false;
+  if (env->GetChildren(db_path, &children).ok() &&
+      std::ranges::find(children, "CURRENT") == children.end()) {
+    missing_current = std::ranges::any_of(children, [](const std::string& f) {
+      return f.starts_with("MANIFEST-") || f.ends_with(".ldb") ||
+             f.ends_with(".log");
+    });
+  }
+  base::UmaHistogramBoolean("Cobalt.LocalStorage.MissingCurrentFile",
+                            missing_current);
+}
+
 leveldb::WriteOptions CreateSyncWriteOptions() {
   leveldb::WriteOptions options;
   options.sync = true;
@@ -194,6 +212,11 @@ DomStorageDatabase::DomStorageDatabase(
       is_local_storage_(name == "leveldb")
 #endif  // BUILDFLAG(IS_COBALT)
 {
+#if BUILDFLAG(IS_COBALT)
+  if (is_local_storage_) {
+    RecordMissingCurrentFile(options_.env, name_);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   Init(std::move(callback_task_runner), std::move(callback));
 }
 
@@ -397,6 +420,10 @@ DomStorageDatabase::Status DomStorageDatabase::Commit(
   if (fail_commits_for_testing_)
     return Status::IOError("Simulated I/O Error");
 #if BUILDFLAG(IS_COBALT)
+  if (commits_to_fail_for_testing_ > 0) {
+    --commits_to_fail_for_testing_;
+    return commit_failure_for_testing_;
+  }
   static const size_t kEmptyWriteBatchSize =
       leveldb::WriteBatch().ApproximateSize();
   if (is_local_storage_ &&
@@ -407,9 +434,10 @@ DomStorageDatabase::Status DomStorageDatabase::Commit(
   }
   base::ElapsedTimer commit_timer;
   Status status = db_->Write(CreateSyncWriteOptions(), batch);
-  // Only record commit latency for persistent on-disk LocalStorage LevelDB
-  // databases (excluding both in-memory DBs and on-disk SessionStorage DBs).
-  if (!env_ && is_local_storage_) {
+  // Only record commit latency for successful commits to persistent on-disk
+  // LocalStorage LevelDB databases (excluding failed commits, in-memory DBs,
+  // and on-disk SessionStorage DBs).
+  if (status.ok() && !env_ && is_local_storage_) {
     base::UmaHistogramTimes("Cobalt.Storage.LocalStorage.CommitDuration",
                             commit_timer.Elapsed());
   }
@@ -428,6 +456,17 @@ DomStorageDatabase::Status DomStorageDatabase::RewriteDB() {
     db_.reset();
   return status;
 }
+
+#if BUILDFLAG(IS_COBALT)
+DomStorageDatabase::Status DomStorageDatabase::Reopen() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  db_.reset();
+  // The failed write left the log tail indeterminate, so don't append to it.
+  leveldb_env::Options options = options_;
+  options.reuse_logs = false;
+  return leveldb_env::OpenDB(options, name_, &db_);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 bool DomStorageDatabase::OnMemoryDump(
     const base::trace_event::MemoryDumpArgs& args,
