@@ -549,11 +549,16 @@ jobs:
         run: |
           OUT_DIR="src/out/${{ inputs.platform }}_${{ inputs.build_type }}"
           echo "Searching for APK files in: ${OUT_DIR}"
-          find "$OUT_DIR" -type f -name '*.apk' -print 2>/dev/null || true
-          APK_COUNT=$(find "$OUT_DIR" -type f -name '*.apk' 2>/dev/null | wc -l)
+          APK_LIST="$(mktemp)"
+          find "$OUT_DIR" -type f -name '*.apk' -print > "$APK_LIST" 2>/dev/null || true
+          cat "$APK_LIST"
+          APK_COUNT=$(wc -l < "$APK_LIST")
+          APK_FILE=$(grep -m1 . "$APK_LIST" || true)
+          rm -f "$APK_LIST"
           echo "Found ${APK_COUNT} APK(s)"
           if [ "$APK_COUNT" -gt 0 ]; then
             echo "HAS_APK=true" >> $GITHUB_ENV
+            echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
           else
             echo "HAS_APK=false" >> $GITHUB_ENV
           fi
@@ -571,11 +576,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OUT_DIR="src/out/${{ inputs.platform }}_${{ inputs.build_type }}"
-          APK_FILE=$(find "$OUT_DIR" -type f -name 'Cobalt.apk' | head -n 1)
-          if [ -z "$APK_FILE" ]; then
-            APK_FILE=$(find "$OUT_DIR" -type f -name '*.apk' | head -n 1)
-          fi
+          APK_FILE="${{ env.APK_FILE }}"
           if [ -n "$APK_FILE" ]; then
             echo "====> Using APK: $APK_FILE"
             TAG_NAME="${{ env.COBALT_VERSION }}-${{ inputs.build_type }}"
@@ -600,8 +601,7 @@ jobs:
           END_TIME=$(date +%s)
           DURATION=$((END_TIME - START_TIME))
           echo "Total elapsed time: ${DURATION}s"
-          APK_COUNT=$(find src/out/${{ inputs.platform }}_${{ inputs.build_type }} -name "*.apk" 2>/dev/null | wc -l)
-          if [ ${APK_COUNT} -gt 0 ]; then
+          if [ "${HAS_APK:-false}" = "true" ]; then
             echo "====> SUCCESS: APK was created! No continuation needed."
             exit 0
           fi
