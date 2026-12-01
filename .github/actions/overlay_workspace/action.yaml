@@ -109,14 +109,21 @@ runs:
 
         EXPECTED=$(git log -1 --format=%s "${REF}" || true)
 
-        # If cache exists on SSD, check its version, that no git lock was left
-        # behind, and that its digest is authenticated in the ref history.
+        # Discard a snapshot on SSD that is from an older CACHE_VERSION, has no
+        # .digest, or still holds a git lock: it may have been extracted into a
+        # reused, dirty staging dir and cannot be trusted.
         if [ -d "${LOWER_DIR}" ]; then
-          LOCAL_DIGEST=""
-          if [ "$(cat "${LOWER_DIR}/.cache_version" 2>/dev/null)" = "${CACHE_VERSION}" ] \
-            && [ ! -e "${LOWER_DIR}/src/.git/index.lock" ]; then
-            LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest" 2>/dev/null || true)
+          if [ "$(cat "${LOWER_DIR}/.cache_version" 2>/dev/null)" != "${CACHE_VERSION}" ] \
+            || [ ! -f "${LOWER_DIR}/.digest" ] \
+            || [ -e "${LOWER_DIR}/src/.git/index.lock" ]; then
+            echo "Notice: Golden workspace on SSD is outdated or incomplete; re-hydrating..."
+            discard_lower
           fi
+        fi
+
+        # If cache exists on SSD, check if its digest is authenticated in the ref history
+        if [ -f "${LOWER_DIR}/.digest" ]; then
+          LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest")
           if [ -n "${LOCAL_DIGEST}" ] && git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" | grep -Fxq "${LOCAL_DIGEST}"; then
             echo "Golden workspace for ${PLATFORM} on SSD is valid (${LOCAL_DIGEST:0:12})."
             # Only replace a valid snapshot if DEPS changed and a newer one exists.
