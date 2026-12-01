@@ -35,6 +35,8 @@ on:
 
 env:
   COBALT_VERSION: '27.lts.20'
+  DEPOT_TOOLS_UPDATE: '0'
+  DEPOT_TOOLS_BOOTSTRAP_PYTHON3: '0'
 
 permissions:
   actions: write
