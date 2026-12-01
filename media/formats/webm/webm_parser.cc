@@ -573,8 +573,9 @@ int WebMParseElementHeader(SegmentedByteQueue& queue,
     return 0;
   }
 
-  int result = WebMParseElementHeader(contiguous_data.data(), contiguous_size,
-                                      id, element_size);
+  int result = WebMParseElementHeader(
+      contiguous_data.first(base::checked_cast<size_t>(contiguous_size)), id,
+      element_size);
 
   // A zero only means that the header is incomplete within this segment, so
   // gather the rest of it from the following ones.
@@ -591,9 +592,7 @@ int WebMParseElementHeader(SegmentedByteQueue& queue,
     return -1;
   }
 
-  return WebMParseElementHeader(header->data(),
-                                base::checked_cast<int>(header->size()), id,
-                                element_size);
+  return WebMParseElementHeader(*header, id, element_size);
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
@@ -1174,8 +1173,7 @@ int WebMListParser::ParseListElement(int header_size,
       }
       data = *linearized;
     }
-    bytes_parsed = ParseNonListElement(id_type, id, element_size, data.data(),
-                                       base::checked_cast<int>(data.size()),
+    bytes_parsed = ParseNonListElement(id_type, id, element_size, data,
                                        list_state.client_);
   }
   DCHECK_LE(bytes_parsed, size);
