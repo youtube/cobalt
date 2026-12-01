@@ -66,6 +66,7 @@ void RecordDatabaseOnDiskSizeKB(StorageType storage_type,
       base::ByteSize(base::checked_cast<uint64_t>(size_bytes)));
 }
 
+<<<<<<< HEAD
 // Records all open-time telemetry for a database open attempt:
 //   * `Storage.{LocalStorage,SessionStorage}.OpenDatabase` status.
 //   * `Storage.{LocalStorage,SessionStorage}.Duration.OpenDatabase2` duration.
@@ -95,6 +96,74 @@ void RecordOpenDatabaseHistograms(StorageType storage_type,
         FROM_HERE, {base::MayBlock()},
         base::BindOnce(&RecordDatabaseOnDiskSizeKB, storage_type, database_path,
                        is_sqlite, metrics_type));
+=======
+#if BUILDFLAG(IS_COBALT)
+// With CURRENT missing, LevelDB silently creates a new database: it replays
+// the .log files but drops data already compacted into .ldb files, with no
+// error. Records, for each open of the on-disk Local Storage database, whether
+// CURRENT is missing while older database files remain.
+void RecordMissingCurrentFile(leveldb::Env* env, const std::string& db_path) {
+  std::vector<std::string> children;
+  bool missing_current = false;
+  if (env && env->GetChildren(db_path, &children).ok() &&
+      std::ranges::find(children, "CURRENT") == children.end()) {
+    missing_current = std::ranges::any_of(children, [](const std::string& f) {
+      return f.starts_with("MANIFEST-") || f.ends_with(".ldb") ||
+             f.ends_with(".log");
+    });
+  }
+  base::UmaHistogramBoolean("Cobalt.LocalStorage.MissingCurrentFile",
+                            missing_current);
+}
+
+leveldb::WriteOptions CreateSyncWriteOptions() {
+  leveldb::WriteOptions options;
+  options.sync = true;
+  return options;
+}
+#endif
+
+std::unique_ptr<leveldb::DB> TryOpenDB(
+    const leveldb_env::Options& options,
+    const std::string& name,
+    scoped_refptr<base::SequencedTaskRunner> callback_task_runner,
+    DomStorageDatabase::StatusCallback callback) {
+  std::unique_ptr<leveldb::DB> db;
+  leveldb::Status status = leveldb_env::OpenDB(options, name, &db);
+  callback_task_runner->PostTask(FROM_HERE,
+                                 base::BindOnce(std::move(callback), status));
+  return db;
+}
+
+leveldb::Slice MakeSlice(base::span<const uint8_t> data) {
+  if (data.empty())
+    return leveldb::Slice();
+  return leveldb::Slice(reinterpret_cast<const char*>(data.data()),
+                        data.size());
+}
+
+DomStorageDatabase::KeyValuePair MakeKeyValuePair(const leveldb::Slice& key,
+                                                  const leveldb::Slice& value) {
+  base::span key_span(key);
+  base::span value_span(value);
+  return DomStorageDatabase::KeyValuePair(
+      DomStorageDatabase::Key(key_span.begin(), key_span.end()),
+      DomStorageDatabase::Value(value_span.begin(), value_span.end()));
+}
+
+template <typename Func>
+DomStorageDatabase::Status ForEachWithPrefix(leveldb::DB* db,
+                                             DomStorageDatabase::KeyView prefix,
+                                             Func function) {
+  std::unique_ptr<leveldb::Iterator> iter(
+      db->NewIterator(leveldb::ReadOptions()));
+  const leveldb::Slice prefix_slice(MakeSlice(prefix));
+  iter->Seek(prefix_slice);
+  for (; iter->Valid(); iter->Next()) {
+    if (!iter->key().starts_with(prefix_slice))
+      break;
+    function(iter->key(), iter->value());
+>>>>>>> f2e318dc7c5 (Storage: Record LocalStorage failure diagnostics (#14342))
   }
 }
 
@@ -122,6 +191,7 @@ bool DomStorageDatabase::KeyValuePair::operator==(
   return std::tie(key, value) == std::tie(rhs.key, rhs.value);
 }
 
+<<<<<<< HEAD
 DomStorageDatabase::MapLocator::MapLocator(blink::StorageKey storage_key)
     : storage_key_(storage_key) {}
 
@@ -133,6 +203,40 @@ DomStorageDatabase::MapLocator::MapLocator(std::string session_id,
                                            blink::StorageKey storage_key)
     : storage_key_(storage_key) {
   session_ids_.push_back(std::move(session_id));
+=======
+DomStorageDatabase::DomStorageDatabase(
+    PassKey,
+    const base::FilePath& directory,
+    const std::string& name,
+    const std::optional<base::trace_event::MemoryAllocatorDumpGuid>&
+        memory_dump_id,
+    scoped_refptr<base::SequencedTaskRunner> callback_task_runner,
+    StatusCallback callback)
+    : name_(MakeFullPersistentDBName(directory, name)),
+#if BUILDFLAG(IS_COBALT)
+      // `DomStorageDatabase` backs both persistent `Local Storage`
+      // (`name == "leveldb"`, see `kLocalStorageLeveldbName` in
+      // `local_storage_impl.cc`) and persistent `Session Storage`
+      // (`name == "Session Storage"`, see `kSessionStorageDirectory` in
+      // `session_storage_impl.cc`). Only `Local Storage` should enable
+      // `reuse_logs = true` and `LocalStorage.CommitDuration` telemetry.
+      options_(MakeOptions(name == "leveldb")),
+#else
+      options_(MakeOptions()),
+#endif
+      memory_dump_id_(memory_dump_id)
+#if BUILDFLAG(IS_COBALT)
+      ,
+      is_local_storage_(name == "leveldb")
+#endif  // BUILDFLAG(IS_COBALT)
+{
+#if BUILDFLAG(IS_COBALT)
+  if (is_local_storage_) {
+    RecordMissingCurrentFile(options_.env, name_);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+  Init(std::move(callback_task_runner), std::move(callback));
+>>>>>>> f2e318dc7c5 (Storage: Record LocalStorage failure diagnostics (#14342))
 }
 
 DomStorageDatabase::MapLocator::MapLocator(std::string session_id,
@@ -538,6 +642,7 @@ scoped_refptr<base::SequencedTaskRunner> GetTaskRunnerForDb(
       database_path);
 }
 
+<<<<<<< HEAD
 void ReportDatabaseMemoryUsage(
     sql::Database* database,
     const std::optional<base::trace_event::MemoryAllocatorDumpGuid>&
@@ -546,6 +651,26 @@ void ReportDatabaseMemoryUsage(
     std::string dump_name) {
   if (!database || !memory_dump_id) {
     return;
+=======
+DomStorageDatabase::Status DomStorageDatabase::Commit(
+    leveldb::WriteBatch* batch) const {
+  if (!db_)
+    return Status::IOError(kInvalidDatabaseMessage);
+  if (fail_commits_for_testing_)
+    return Status::IOError("Simulated I/O Error");
+#if BUILDFLAG(IS_COBALT)
+  if (commits_to_fail_for_testing_ > 0) {
+    --commits_to_fail_for_testing_;
+    return commit_failure_for_testing_;
+  }
+  static const size_t kEmptyWriteBatchSize =
+      leveldb::WriteBatch().ApproximateSize();
+  if (is_local_storage_ &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltLocalStorageReuseLogsAndSkipEmptyCommits) &&
+      batch->ApproximateSize() <= kEmptyWriteBatchSize) {
+    return Status::OK();
+>>>>>>> f2e318dc7c5 (Storage: Record LocalStorage failure diagnostics (#14342))
   }
 
   int memory_usage = database->GetMemoryUsage();
