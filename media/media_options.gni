@@ -13,8 +13,10 @@ import("//third_party/libaom/options.gni")
 
 if (is_cobalt) {
   import("//starboard/build/buildflags.gni")
+  _cobalt_enable_av2 = cobalt_media_enable_av2_support
 } else {
   use_starboard_media = false
+  _cobalt_enable_av2 = false
 }
 
 # This flag sets defaults for the current generation of cast devices.
@@ -117,7 +119,11 @@ declare_args() {
   enable_dav1d_decoder = use_blink
 
   # set to `use_blink` when feature experimentation is ready.
-  enable_dav2d_decoder = false
+  # Cobalt: follows `cobalt_media_enable_av2_support` (off by default), which
+  # enables AV2 parsing only, as the dav2d decoder isn't in this tree.
+  # TODO(b/505744317): Revisit when rebasing onto a Chromium that includes the
+  # dav2d decoder, which would then also build when the switch is on.
+  enable_dav2d_decoder = _cobalt_enable_av2
 
   # Enable browser managed persistent metadata storage for EME persistent
   # session and persistent usage record session.
