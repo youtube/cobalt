@@ -150,12 +150,7 @@ if [ -n "$CSP_FILE" ]; then
     dearrow-thumb.ajay.app
     cdn.jsdelivr.net
   )
-  MISSING=0
-  for d in "${DOMAINS[@]}"; do
-    if ! grep -qF "\"$d\"" "$CSP_FILE"; then MISSING=1; break; fi
-  done
-  if [ "$MISSING" -ne 0 ]; then
-    python3 - "$CSP_FILE" "${DOMAINS[@]}" <<'PY'
+  python3 - "$CSP_FILE" "${DOMAINS[@]}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -164,6 +159,7 @@ domains = sys.argv[2:]
 text = path.read_text(encoding="utf-8")
 missing = [d for d in domains if f'"{d}"' not in text]
 if not missing:
+    print("====> CSP allowlist already present; skipping")
     sys.exit(0)
 if "kAllowList" in text:
     out, inserted = [], False
@@ -196,10 +192,7 @@ elif "AllowFromSource(" in text:
         text = text[: idx + 1] + block + text[idx + 1 :]
 path.write_text(text, encoding="utf-8")
 PY
-    echo "====> CSP allowlist patched in $CSP_FILE"
-  else
-    echo "====> CSP allowlist already present"
-  fi
+  echo "====> CSP allowlist check complete in $CSP_FILE"
 else
   echo "====> CSP target file not found; skipping"
 fi

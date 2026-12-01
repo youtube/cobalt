@@ -240,17 +240,6 @@ jobs:
             "dearrow-thumb.ajay.app"
             "cdn.jsdelivr.net"
           )
-          MISSING=0
-          for d in "${DOMAINS[@]}"; do
-            if ! grep -qF "\"$d\"" "$CSP_FILE"; then
-              MISSING=1
-              break
-            fi
-          done
-          if [ "$MISSING" -eq 0 ]; then
-            echo "All CSP allowlist domains already present in $CSP_FILE; skipping."
-            exit 0
-          fi
           python3 - "$CSP_FILE" "${DOMAINS[@]}" <<'PY'
           import sys
           from pathlib import Path
@@ -260,6 +249,7 @@ jobs:
           text = path.read_text(encoding="utf-8")
           missing = [d for d in domains if f'"{d}"' not in text]
           if not missing:
+              print("====> All CSP allowlist domains already present; skipping.")
               sys.exit(0)
 
           if "kAllowList" in text:
