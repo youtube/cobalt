@@ -206,7 +206,7 @@ do
   if [ -f "$candidate" ]; then DOC_FILE="$candidate"; break; fi
 done
 SCRIPT_URL="https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js"
-if [ -n "$DOC_FILE" ] && ! grep -qF "$SCRIPT_URL" "$DOC_FILE" && ! grep -qF "tizentube-userscript" "$DOC_FILE"; then
+if [ -n "$DOC_FILE" ] && ! grep -qF -e "$SCRIPT_URL" -e "tizentube-userscript" "$DOC_FILE"; then
   python3 - "$DOC_FILE" "$SCRIPT_URL" <<'PY'
 import sys
 from pathlib import Path

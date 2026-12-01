@@ -311,7 +311,7 @@ jobs:
             exit 0
           fi
           SCRIPT_URL="https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js"
-          if grep -qF "$SCRIPT_URL" "$DOC_FILE" || grep -qF "tizentube-userscript" "$DOC_FILE"; then
+          if grep -qF -e "$SCRIPT_URL" -e "tizentube-userscript" "$DOC_FILE"; then
             echo "Userscript injection already present in $DOC_FILE; skipping."
             exit 0
           fi
