@@ -30,7 +30,7 @@ cat > /work/.gclient <<EOF_GCLIENT
 solutions = [
   {
     "name": "src",
-    "url": "https://github.com/${REPO}.git",
+    "url": "https://github.com/youtube/cobalt.git",
     "deps_file": "DEPS",
     "managed": False,
     "custom_deps": {},
@@ -43,35 +43,14 @@ EOF_GCLIENT
 # gclient boş bir .git bırakabiliyor; HEAD doğrulayıp gerekiyorsa sıfırdan klonlayalım.
 if ! git -C /work/src rev-parse --verify HEAD >/dev/null 2>&1; then
   rm -rf /work/src
-  git clone --depth=1 --branch "$BRANCH" "https://github.com/${REPO}.git" /work/src
+  git clone --depth=1 --branch "$COBALT_VERSION" https://github.com/youtube/cobalt.git /work/src
 fi
 
 cd /work
 gclient sync --no-history
-
-# 3. src'i upstream 27.lts.20 tag'ine sabitle
-cd /work/src
-git remote remove cobalt-upstream 2>/dev/null || true
-git remote add cobalt-upstream https://github.com/youtube/cobalt.git
-if git ls-remote --exit-code --heads cobalt-upstream "${COBALT_VERSION}" >/dev/null 2>&1; then
-  git fetch --no-tags --depth=1 cobalt-upstream \
-    "+refs/heads/${COBALT_VERSION}:refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-else
-  git fetch --no-tags --depth=1 cobalt-upstream \
-    "+refs/tags/${COBALT_VERSION}:refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-fi
-git checkout -f --detach "refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-cd /work
-if git -C /work/src diff --quiet "$FORK_SHA" HEAD -- DEPS; then
-  echo "====> DEPS unchanged from fork; skipping second gclient sync"
-else
-  echo "====> DEPS changed; re-syncing dependencies"
-  gclient sync --no-history
-fi
 cd /work/src
 
 # 4. TizenTube branding asset'leri
-git fetch --no-tags --depth=1 "https://github.com/${REPO}.git" "$FORK_SHA"
 RESTORED=0
 for asset in \
   cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
@@ -81,8 +60,9 @@ for asset in \
   cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png \
   cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png
 do
-  if git cat-file -e "FETCH_HEAD:$asset" 2>/dev/null; then
-    git checkout FETCH_HEAD -- "$asset"
+  if git -C /work/cobalt cat-file -e "$FORK_SHA:$asset" 2>/dev/null; then
+    mkdir -p "$(dirname "$asset")"
+    git -C /work/cobalt show "$FORK_SHA:$asset" > "$asset"
     RESTORED=$((RESTORED + 1))
   else
     echo "====> Skipping missing branding asset: $asset"

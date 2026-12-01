@@ -74,12 +74,6 @@ jobs:
           curl -sSL https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
             | tar -xz -C /usr/local --strip-components=1
 
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-        with:
-          path: src
-          fetch-depth: 1
-
       - name: Configure Git Safe Directory
         run: |
           git config --global --add safe.directory "*"
@@ -110,7 +104,7 @@ jobs:
           solutions = [
             {
               "name": "src",
-              "url": "https://github.com/${{ github.repository }}.git",
+              "url": "https://github.com/youtube/cobalt.git",
               "deps_file": "DEPS",
               "managed": False,
               "custom_deps": {},
@@ -118,38 +112,19 @@ jobs:
           ]
           target_os = ['android']
           GCLIENT_EOF
+          if [ ! -d "$PWD/src/.git" ]; then
+            git clone --depth=1 --branch "${COBALT_VERSION}" \
+              https://github.com/youtube/cobalt.git src
+          else
+            echo "====> Reusing cached src checkout"
+          fi
+          echo "====> src checked out at $(git -C src rev-parse HEAD) for ${COBALT_VERSION}"
           gclient sync --no-history
-
-      - name: Switch src to upstream Cobalt 27.lts.20
-        run: |
-          set -euo pipefail
-          cd src
-          FORK_SHA="$(git rev-parse HEAD)"
-          git remote remove cobalt-upstream 2>/dev/null || true
-          git remote add cobalt-upstream https://github.com/youtube/cobalt.git
-          if git ls-remote --exit-code --heads cobalt-upstream "${COBALT_VERSION}" >/dev/null 2>&1; then
-            git fetch --no-tags --depth=1 cobalt-upstream \
-              "+refs/heads/${COBALT_VERSION}:refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-          else
-            git fetch --no-tags --depth=1 cobalt-upstream \
-              "+refs/tags/${COBALT_VERSION}:refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-          fi
-          git checkout -f --detach "refs/remotes/cobalt-upstream/${COBALT_VERSION}"
-          echo "====> src checked out at $(git rev-parse HEAD) for ${COBALT_VERSION}"
-          cd ..
-          if git -C src diff --quiet "$FORK_SHA" HEAD -- DEPS; then
-            echo "====> DEPS unchanged from fork; skipping second gclient sync"
-          else
-            echo "====> DEPS changed; re-syncing dependencies"
-            export PATH=$PWD/depot_tools:$PATH
-            gclient sync --no-history
-          fi
 
       - name: Restore TizenTube branding assets
         run: |
           set -euo pipefail
           cd src
-          git fetch --no-tags --depth=1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
           RESTORED=0
           for asset in \
             cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
@@ -159,11 +134,13 @@ jobs:
             cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png \
             cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png
           do
-            if git cat-file -e "FETCH_HEAD:$asset" 2>/dev/null; then
-              git checkout FETCH_HEAD -- "$asset"
+            mkdir -p "$(dirname "$asset")"
+            URL="${{ github.server_url }}/${{ github.repository }}/raw/${{ github.sha }}/$asset"
+            if curl -fsSL "$URL" -o "$asset"; then
               RESTORED=$((RESTORED + 1))
             else
               echo "====> Skipping missing branding asset: $asset"
+              rm -f "$asset"
             fi
           done
           echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
