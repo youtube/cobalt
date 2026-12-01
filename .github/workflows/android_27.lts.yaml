@@ -89,6 +89,7 @@ jobs:
         with:
           path: |
             ~/.cache/ccache
+            depot_tools
           key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
           restore-keys: |
             build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-
@@ -98,7 +99,11 @@ jobs:
       - name: Set up Depot Tools & Sync Dependencies
         run: |
           set -euo pipefail
-          git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          if [ ! -d "$PWD/depot_tools/.git" ]; then
+            git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          else
+            echo "====> Reusing cached depot_tools"
+          fi
           export PATH=$PWD/depot_tools:$PATH
           echo "$PWD/depot_tools" >> $GITHUB_PATH
           cat << 'GCLIENT_EOF' > .gclient
@@ -119,6 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           cd src
+          FORK_SHA="$(git rev-parse HEAD)"
           git remote remove cobalt-upstream 2>/dev/null || true
           git remote add cobalt-upstream https://github.com/youtube/cobalt.git
           if git ls-remote --exit-code --heads cobalt-upstream "${COBALT_VERSION}" >/dev/null 2>&1; then
@@ -131,9 +137,13 @@ jobs:
           git checkout -f --detach "refs/remotes/cobalt-upstream/${COBALT_VERSION}"
           echo "====> src checked out at $(git rev-parse HEAD) for ${COBALT_VERSION}"
           cd ..
-          export PATH=$PWD/depot_tools:$PATH
-          gclient sync --no-history
-          echo "====> Dependencies re-synced against upstream ${COBALT_VERSION} DEPS"
+          if git -C src diff --quiet "$FORK_SHA" HEAD -- DEPS; then
+            echo "====> DEPS unchanged from fork; skipping second gclient sync"
+          else
+            echo "====> DEPS changed; re-syncing dependencies"
+            export PATH=$PWD/depot_tools:$PATH
+            gclient sync --no-history
+          fi
 
       - name: Restore TizenTube branding assets
         run: |
@@ -550,6 +560,7 @@ jobs:
         with:
           path: |
             ~/.cache/ccache
+            depot_tools
           key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
 
       - name: Inspect generated APKs

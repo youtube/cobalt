@@ -62,7 +62,12 @@ else
 fi
 git checkout -f --detach "refs/remotes/cobalt-upstream/${COBALT_VERSION}"
 cd /work
-gclient sync --no-history
+if git -C /work/src diff --quiet "$FORK_SHA" HEAD -- DEPS; then
+  echo "====> DEPS unchanged from fork; skipping second gclient sync"
+else
+  echo "====> DEPS changed; re-syncing dependencies"
+  gclient sync --no-history
+fi
 cd /work/src
 
 # 4. TizenTube branding asset'leri
