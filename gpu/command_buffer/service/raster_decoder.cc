@@ -151,8 +151,6 @@ namespace {
 
 base::AtomicSequenceNumber g_raster_decoder_id;
 
-<<<<<<< HEAD
-=======
 #if BUILDFLAG(IS_COBALT)
 // An ImageProvider that resolves cc::PaintImages directly from the GPU
 // ServiceTransferCache using the transfer cache IDs collected during
@@ -198,17 +196,6 @@ class GpuTransferCacheImageProvider : public cc::ImageProvider {
   const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map_;
 };
 #endif  // BUILDFLAG(IS_COBALT)
-
-// Controls whether we may yield during rasterization.
-BASE_FEATURE(kGpuYieldRasterization, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Controls how many ops are rastered before checking if we should yield.
-const base::FeatureParam<int> kGpuYieldRasterizationOpCount(
-    &kGpuYieldRasterization,
-    "gpu_yield_rasterization_op_count",
-    500);
-
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 // This class prevents any GL errors that occur when it is in scope from
 // being reported to the client.
 class ScopedGLErrorSuppressor {
@@ -837,25 +824,16 @@ class RasterDecoderImpl final : public RasterDecoder,
                              GLboolean visible,
                              GLfloat hdr_headroom,
                              const volatile GLbyte* key);
-<<<<<<< HEAD
   void DoRasterCHROMIUM(GLuint raster_shm_id,
                         GLuint raster_shm_offset,
                         GLuint raster_shm_size,
                         GLuint font_shm_id,
                         GLuint font_shm_offset,
                         GLuint font_shm_size);
-=======
-  error::Error DoRasterCHROMIUM(GLuint raster_shm_id,
-                                GLuint raster_shm_offset,
-                                GLuint raster_shm_size,
-                                GLuint font_shm_id,
-                                GLuint font_shm_offset,
-                                GLuint font_shm_size);
 #if BUILDFLAG(IS_COBALT)
   error::Error DoRasterCHROMIUMInProcess(
       std::unique_ptr<InProcessRasterPayload> payload);
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   void DoEndRasterCHROMIUM();
   void DoFlushTileRasterGraphiteCommandsCHROMIUM();
   void DoCreateTransferCacheEntryINTERNAL(GLuint entry_type,
@@ -3176,10 +3154,6 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 
     paint_buffer = paint_buffer.subspan(skip);
   }
-<<<<<<< HEAD
-=======
-
-  return error::kNoError;
 }
 
 #if BUILDFLAG(IS_COBALT)
@@ -3276,9 +3250,9 @@ error::Error RasterDecoderImpl::HandleRasterCHROMIUM(
   GLuint font_shm_id = static_cast<GLuint>(c.font_shm_id);
   GLuint font_shm_offset = static_cast<GLuint>(c.font_shm_offset);
   GLuint font_shm_size = static_cast<GLuint>(c.font_shm_size);
-  return DoRasterCHROMIUM(raster_shm_id, raster_shm_offset, raster_shm_size,
-                          font_shm_id, font_shm_offset, font_shm_size);
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
+  DoRasterCHROMIUM(raster_shm_id, raster_shm_offset, raster_shm_size,
+                   font_shm_id, font_shm_offset, font_shm_size);
+  return error::kNoError;
 }
 
 void RasterDecoderImpl::DoEndRasterCHROMIUM() {
