@@ -643,11 +643,9 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // On Linux, we might need the base behavior.
   // go/chrobalt-pre-initialization-storage-migration-pipeline
 #if BUILDFLAG(IS_ANDROID)
-  // Experiment (b/576795062): warm up the connection to the startup URL origin
-  // while WebContents creation is still deferred.
-  if (base::FeatureList::IsEnabled(features::kCobaltStartupPreconnect)) {
-    PreconnectToStartupOrigin(browser_context());
-  }
+  // Warm up the connection to the startup URL origin while WebContents
+  // creation is still deferred.
+  PreconnectToStartupOrigin(browser_context());
 #else
   ShellBrowserMainParts::InitializeMessageLoopContext();
 #endif
