@@ -215,8 +215,6 @@ static_library("web_test_browser") {
     sources -= [
       "browser/web_test_fedcm_manager.cc",
       "browser/web_test_fedcm_manager.h",
-      "browser/web_test_privacy_sandbox.cc",
-      "browser/web_test_privacy_sandbox.h",
     ]
   }
 
