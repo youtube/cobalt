@@ -548,7 +548,12 @@ class MediaCodecBridge {
           && StarboardFeatureList.isEnabled(StarboardFeatures.LIMIT_H264_MAX_VIDEO_SIZE_TO1080P)) {
         Size limitedSize =
             limitMaxVideoSizeTo1080p(
-                maxWidth, maxHeight, widthHint, heightHint, videoCapabilities);
+                maxWidth,
+                maxHeight,
+                widthHint,
+                heightHint,
+                videoCapabilities.getWidthAlignment(),
+                videoCapabilities.getHeightAlignment());
         maxWidth = limitedSize.getWidth();
         maxHeight = limitedSize.getHeight();
         limitH264To1080p = true;
@@ -1038,14 +1043,16 @@ class MediaCodecBridge {
    * for portrait), bounded by the decoder's max size and never smaller than the aligned initial
    * stream size.
    */
-  private static Size limitMaxVideoSizeTo1080p(
+  @VisibleForTesting
+  static Size limitMaxVideoSizeTo1080p(
       int maxWidth,
       int maxHeight,
       int widthHint,
       int heightHint,
-      VideoCapabilities videoCapabilities) {
-    int widthAlign = Math.max(1, videoCapabilities.getWidthAlignment());
-    int heightAlign = Math.max(1, videoCapabilities.getHeightAlignment());
+      int widthAlignment,
+      int heightAlignment) {
+    int widthAlign = Math.max(1, widthAlignment);
+    int heightAlign = Math.max(1, heightAlignment);
     boolean isPortrait = heightHint > widthHint;
     int targetWidth = alignDimension(Math.max(widthHint, isPortrait ? 1080 : 1920), widthAlign);
     int targetHeight = alignDimension(Math.max(heightHint, isPortrait ? 1920 : 1080), heightAlign);
