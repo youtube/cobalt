@@ -15,7 +15,6 @@
 #ifndef COBALT_MEDIA_AUDIO_SB_AUDIO_SINK_INTERFACE_H_
 #define COBALT_MEDIA_AUDIO_SB_AUDIO_SINK_INTERFACE_H_
 
-#include "media/base/media_export.h"
 #include "starboard/audio_sink.h"
 #include "starboard/media.h"
 
@@ -33,7 +32,7 @@ namespace media {
 // Threading model: The methods are called on whichever thread
 // CobaltAudioRendererSink creates and destroys its Starboard audio sink on, so
 // implementations must be callable from any thread.
-class MEDIA_EXPORT SbAudioSinkInterface {
+class SbAudioSinkInterface {
  public:
   virtual ~SbAudioSinkInterface() = default;
 
@@ -61,7 +60,7 @@ class MEDIA_EXPORT SbAudioSinkInterface {
 // Returns the interface set by ScopedSbAudioSinkInterfaceForTesting if there
 // is one, and otherwise one that forwards every call to Starboard. Can be
 // called on any thread.
-MEDIA_EXPORT SbAudioSinkInterface* GetSbAudioSinkInterface();
+SbAudioSinkInterface* GetSbAudioSinkInterface();
 
 // Makes GetSbAudioSinkInterface() return |interface| for as long as this
 // object exists, and restores the previous interface afterwards.
@@ -73,7 +72,7 @@ MEDIA_EXPORT SbAudioSinkInterface* GetSbAudioSinkInterface();
 //
 // Threading model: Create and destroy it on the test's main thread, while no
 // other thread is calling GetSbAudioSinkInterface().
-class MEDIA_EXPORT ScopedSbAudioSinkInterfaceForTesting {
+class ScopedSbAudioSinkInterfaceForTesting {
  public:
   explicit ScopedSbAudioSinkInterfaceForTesting(
       SbAudioSinkInterface* interface);
