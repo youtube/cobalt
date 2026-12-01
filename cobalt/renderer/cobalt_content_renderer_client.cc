@@ -40,7 +40,6 @@
 #include "media/mojo/clients/starboard/starboard_renderer_client_factory.h"
 #include "media/starboard/starboard_media_external_memory_allocator.h"
 #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
-#include "starboard/common/drm.h"
 #include "starboard/player.h"
 #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
@@ -69,6 +68,8 @@ namespace cobalt {
 
 namespace {
 using ::media::ExperimentalFeatures;
+
+const char kWidevineL3KeySystem[] = "com.youtube.widevine.l3";
 
 ExperimentalFeatures ParseH5vccSettings(mojom::SettingsPtr settings) {
   ExperimentalFeatures::Map h5vcc_settings;
@@ -148,11 +149,11 @@ class CobaltWidevineL3KeySystemInfo : public cdm::WidevineKeySystemInfo {
   using cdm::WidevineKeySystemInfo::WidevineKeySystemInfo;
 
   std::string GetBaseKeySystemName() const override {
-    return starboard::kWidevineL3KeySystem;
+    return kWidevineL3KeySystem;
   }
 
   bool IsSupportedKeySystem(const std::string& key_system) const override {
-    return starboard::IsWidevineL3KeySystem(key_system);
+    return key_system == kWidevineL3KeySystem;
   }
 };
 
