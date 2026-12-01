@@ -242,6 +242,29 @@ BASE_FEATURE(kCobaltStartupPreconnect,
              "CobaltStartupPreconnect",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+<<<<<<< HEAD
+=======
+BASE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause,
+             "CobaltFlushHttpServerPropertiesOnPause",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltHttpCacheQuota,
+             "CobaltHttpCacheQuota",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+constexpr int kDefaultMaxHttpCacheSizeBytes = 12582912;  // 12 MiB
+#else
+constexpr int kDefaultMaxHttpCacheSizeBytes = 9437184;  // 9 MiB
+#endif
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMaxHttpCacheSizeBytes,
+                   &kCobaltHttpCacheQuota,
+                   "cobalt_http_cache_size_bytes",
+                   kDefaultMaxHttpCacheSizeBytes);
+
+>>>>>>> a05e9edc93b (cobalt: Validate DIR_CACHE quotas additively against platform budget (#14052))
 BASE_FEATURE(kCobaltCodeCacheOptimization,
              "CobaltCodeCacheOptimization",
              base::FEATURE_DISABLED_BY_DEFAULT);

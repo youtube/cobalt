@@ -234,13 +234,32 @@ BASE_DECLARE_FEATURE(kCobaltStabilityMetricsDeduplication);
 // first navigation starts.
 BASE_DECLARE_FEATURE(kCobaltStartupPreconnect);
 
+<<<<<<< HEAD
+=======
+// Also writes HttpServerProperties to disk when the app is paused, instead of
+// leaving it to its 60 s write-coalescing timer, which a background kill does
+// not honor.
+BASE_DECLARE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause);
+
+// Gates independent Finch/Mendel experimentation on Cobalt's on-disk HTTP cache
+// capacity (DIR_CACHE/Cache), decoupled from V8 code-cache optimizations. When
+// enabled, `cobalt_http_cache_size_bytes` (default: 12 MiB on Android, 9 MiB
+// on non-Android, clamped to [1048576, 1073741824]) overrides Android's 25 MiB
+// default and sets the non-Android configured HTTP quota for additive
+// validation against `kSbMaxSystemPathCacheDirectorySize` in
+// `ResolveCacheQuotas()`.
+BASE_DECLARE_FEATURE(kCobaltHttpCacheQuota);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltMaxHttpCacheSizeBytes);
+
+>>>>>>> a05e9edc93b (cobalt: Validate DIR_CACHE quotas additively against platform budget (#14052))
 // Gates V8 JavaScript generated code cache optimizations:
 // 1. Raises `Code Cache/js` capacity via
 //    `CobaltCodeCacheOptimization_size_bytes` (default: 10485760 bytes /
 //    10 MiB, clamped to [1048576, 1073741824], while `Code Cache/wasm` stays
 //    capped at 1 MiB) so cold-start bytecode writes do not cross SimpleCache's
-//    90% eviction watermark, and updates Starboard's dynamic non-HTTP cache
-//    reserve in `ComputeDefaultHttpCacheSize()` accordingly.
+//    90% eviction watermark. On non-Android platforms, this value is validated
+//    additively against `kSbMaxSystemPathCacheDirectorySize` in
+//    `ResolveCacheQuotas()`.
 // 2. When `CobaltCodeCacheOptimization_bypass_heat_check` is true (default),
 //    sets `WebPreferences::v8_cache_options` to `kCodeWithoutHeatCheck` instead
 //    of `kDefault` so Launch #1 after install, cache clear, or weekly JS
