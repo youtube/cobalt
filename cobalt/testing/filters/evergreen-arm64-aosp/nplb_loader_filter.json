@@ -7,8 +7,7 @@
     "MultiplePlayerTest.SunnyDay",
     "PosixAuxvGetauxvalRequiredTests/PosixAuxvGetauxvalRequiredTest.RequiredValuesAreValid/1",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
-    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
-    "SbTimeZoneGetNameTest.IsIANAFormat"
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
   ],
   "_reasons": {
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
