@@ -18,11 +18,8 @@
 #include <memory>
 #include <string_view>
 
-<<<<<<< HEAD
-#include "base/logging.h"
-=======
 #include "base/compiler_specific.h"
->>>>>>> 8a1fe03e74a (cobalt: Disable CFI icall checks for Starboard frame pacing calls (#14338))
+#include "base/logging.h"
 #include "base/strings/string_split.h"
 #include "starboard/egl.h"
 #include "starboard/extension/configuration.h"
