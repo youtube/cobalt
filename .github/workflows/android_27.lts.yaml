@@ -614,7 +614,7 @@ jobs:
           fi
           if [ "${NINJA_EXIT_CODE:-}" = "124" ]; then
             echo "====> Ninja safety timeout reached. Re-triggering next run with warm compiler cache (iteration ${NEXT_ITERATION})..."
-            gh workflow run "${{ github.workflow }}" \
+            gh workflow run .github/workflows/android_27.lts.yaml \
               --repo "${{ github.repository }}" \
               -f platform="${{ inputs.platform }}" \
               -f build_type="${{ inputs.build_type }}" \
