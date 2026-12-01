@@ -152,9 +152,8 @@ class SimpleIndexTest : public net::TestWithTaskEnvironment,
   // From SimpleIndexDelegate:
   void DoomEntries(std::vector<uint64_t>* entry_hashes,
                    net::CompletionOnceCallback callback) override {
-    for (const uint64_t& entry_hash : *entry_hashes) {
+    for (const uint64_t& entry_hash : *entry_hashes)
       index_->Remove(entry_hash);
-    }
     last_doom_entry_hashes_ = *entry_hashes;
     ++doom_entries_calls_;
   }
@@ -162,9 +161,8 @@ class SimpleIndexTest : public net::TestWithTaskEnvironment,
   // Redirect to allow single "friend" declaration in base class.
   bool GetEntryForTesting(uint64_t key, EntryMetadata* metadata) {
     auto it = index_->entries_set_.find(key);
-    if (index_->entries_set_.end() == it) {
+    if (index_->entries_set_.end() == it)
       return false;
-    }
     *metadata = it->second;
     return true;
   }

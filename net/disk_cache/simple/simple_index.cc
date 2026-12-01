@@ -647,9 +647,8 @@ void SimpleIndex::InsertEntryForTesting(uint64_t entry_hash,
 void SimpleIndex::PostponeWritingToDisk() {
   if (!initialized_)
     return;
-  const base::TimeDelta delay =
-      base::Milliseconds(app_on_background_ ? kWriteToDiskOnBackgroundDelayMSecs
-                                            : kWriteToDiskDelayMSecs);
+  const int delay = app_on_background_ ? kWriteToDiskOnBackgroundDelayMSecs
+                                       : kWriteToDiskDelayMSecs;
 #if BUILDFLAG(IS_COBALT)
   if (base::FeatureList::IsEnabled(
           net::features::kCobaltSimpleCacheIndexBound)) {
@@ -665,7 +664,7 @@ void SimpleIndex::PostponeWritingToDisk() {
       return;
     }
     const base::TimeTicks desired_run_time =
-        std::min(now + delay, write_to_disk_deadline_);
+        std::min(now + base::Milliseconds(delay), write_to_disk_deadline_);
     if (write_to_disk_timer_.IsRunning() &&
         write_to_disk_timer_.desired_run_time() == desired_run_time) {
       return;
@@ -676,7 +675,8 @@ void SimpleIndex::PostponeWritingToDisk() {
   }
 #endif  // BUILDFLAG(IS_COBALT)
   // If the timer is already active, Start() will just Reset it, postponing it.
-  write_to_disk_timer_.Start(FROM_HERE, delay, write_to_disk_cb_);
+  write_to_disk_timer_.Start(FROM_HERE, base::Milliseconds(delay),
+                             write_to_disk_cb_);
 }
 
 bool SimpleIndex::UpdateEntryIteratorSize(
