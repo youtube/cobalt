@@ -22,7 +22,6 @@
 #include <optional>
 
 #include "starboard/common/check_op.h"
-#include "starboard/common/drm.h"
 #include "starboard/common/log.h"
 #include "starboard/configuration.h"
 #include "starboard/media.h"
@@ -48,14 +47,6 @@ constexpr jint COLOR_TRANSFER_ST2084 = 6;
 // metadata value and Android HDR metadata value is possible.  This value
 // implies that HDR playback should not be attempted.
 constexpr jint COLOR_VALUE_UNKNOWN = -1;
-
-inline bool IsWidevineL1(const char* key_system) {
-  return IsWidevineDefaultKeySystem(key_system);
-}
-
-inline bool IsWidevineL3(const char* key_system) {
-  return IsWidevineL3KeySystem(key_system);
-}
 
 // Map a supported |SbMediaAudioCodec| into its corresponding mime type
 // string.  Returns |nullptr| if |audio_codec| is not supported.
