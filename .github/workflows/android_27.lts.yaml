@@ -131,24 +131,33 @@ jobs:
         run: |
           set -euo pipefail
           cd src
-          RESTORED=0
-          for asset in \
-            cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
-            cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png \
-            cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png \
-            cobalt/shell/android/java/res/mipmap-xhdpi/ic_app.png \
-            cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png \
+          ASSETS=(
+            cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png
+            cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png
+            cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png
+            cobalt/shell/android/java/res/mipmap-xhdpi/ic_app.png
+            cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png
             cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png
-          do
-            mkdir -p "$(dirname "$asset")"
-            URL="${{ github.server_url }}/${{ github.repository }}/raw/${{ github.sha }}/$asset"
-            if curl -fsSL "$URL" -o "$asset"; then
-              RESTORED=$((RESTORED + 1))
-            else
-              echo "====> Skipping missing branding asset: $asset"
-              rm -f "$asset"
-            fi
+          )
+          RESULT_DIR="$(mktemp -d)"
+          IDX=0
+          for asset in "${ASSETS[@]}"; do
+            (
+              mkdir -p "$(dirname "$asset")"
+              URL="${{ github.server_url }}/${{ github.repository }}/raw/${{ github.sha }}/$asset"
+              if curl -fsSL "$URL" -o "$asset"; then
+                echo 1 > "$RESULT_DIR/$IDX"
+              else
+                echo "====> Skipping missing branding asset: $asset"
+                rm -f "$asset"
+                echo 0 > "$RESULT_DIR/$IDX"
+              fi
+            ) &
+            IDX=$((IDX + 1))
           done
+          wait
+          RESTORED=$(awk '{s+=$1} END{print s+0}' "$RESULT_DIR"/*)
+          rm -rf "$RESULT_DIR"
           echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
 
       - name: Patch Cobalt Shell Resource List

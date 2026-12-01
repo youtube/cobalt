@@ -54,24 +54,33 @@ cd /work
 gclient sync --no-history
 cd /work/src
 
-# 4. TizenTube branding asset'leri
-RESTORED=0
-for asset in \
-  cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png \
-  cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png \
-  cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png \
-  cobalt/shell/android/java/res/mipmap-xhdpi/ic_app.png \
-  cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png \
+# 4. TizenTube branding asset'leri (paralel)
+ASSETS=(
+  cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png
+  cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png
+  cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png
+  cobalt/shell/android/java/res/mipmap-xhdpi/ic_app.png
+  cobalt/shell/android/java/res/mipmap-xxhdpi/ic_app.png
   cobalt/shell/android/java/res/mipmap-xxxhdpi/ic_app.png
-do
-  if git -C /work/cobalt cat-file -e "$FORK_SHA:$asset" 2>/dev/null; then
-    mkdir -p "$(dirname "$asset")"
-    git -C /work/cobalt show "$FORK_SHA:$asset" > "$asset"
-    RESTORED=$((RESTORED + 1))
-  else
-    echo "====> Skipping missing branding asset: $asset"
-  fi
+)
+RESULT_DIR="$(mktemp -d)"
+IDX=0
+for asset in "${ASSETS[@]}"; do
+  (
+    if git -C /work/cobalt cat-file -e "$FORK_SHA:$asset" 2>/dev/null; then
+      mkdir -p "$(dirname "$asset")"
+      git -C /work/cobalt show "$FORK_SHA:$asset" > "$asset"
+      echo 1 > "$RESULT_DIR/$IDX"
+    else
+      echo "====> Skipping missing branding asset: $asset"
+      echo 0 > "$RESULT_DIR/$IDX"
+    fi
+  ) &
+  IDX=$((IDX + 1))
 done
+wait
+RESTORED=$(awk '{s+=$1} END{print s+0}' "$RESULT_DIR"/*)
+rm -rf "$RESULT_DIR"
 echo "====> Restored ${RESTORED} branding asset(s)"
 
 # 5. BUILD.gn resource list
