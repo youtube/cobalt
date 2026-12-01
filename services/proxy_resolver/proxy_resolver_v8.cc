@@ -383,39 +383,51 @@ class SharedIsolateFactory {
     base::AutoLock lock(lock_);
 
     if (!holder_) {
-      // Do one-time initialization for V8.
+      // Do one-time initialization for V8 if it has not already been
+      // initialized in this process (e.g., when running in-process alongside
+      // Blink in --single-process mode, where V8 flags are already frozen and
+      // must not be modified or re-initialized).
       if (!has_initialized_v8_) {
+        if (!gin::IsolateHolder::Initialized()) {
 #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
 #if BUILDFLAG(USE_V8_CONTEXT_SNAPSHOT)
-        gin::V8Initializer::LoadV8Snapshot(
-            gin::V8SnapshotFileType::kWithAdditionalContext);
+          gin::V8Initializer::LoadV8Snapshot(
+              gin::V8SnapshotFileType::kWithAdditionalContext);
 #else
-        gin::V8Initializer::LoadV8Snapshot();
+          gin::V8Initializer::LoadV8Snapshot();
 #endif
 #endif
 
-        // The performance of the proxy resolver is limited by DNS resolution,
-        // and not V8, so tune down V8 to use as little memory as possible.
-        static const char kOptimizeForSize[] = "--optimize_for_size";
-        v8::V8::SetFlagsFromString(kOptimizeForSize, strlen(kOptimizeForSize));
+          // The performance of the proxy resolver is limited by DNS resolution,
+          // and not V8, so tune down V8 to use as little memory as possible.
+          static const char kOptimizeForSize[] = "--optimize_for_size";
+          v8::V8::SetFlagsFromString(kOptimizeForSize,
+                                     strlen(kOptimizeForSize));
 
-        // Running v8 in jitless mode allows dynamic code to be disabled in the
-        // process. Note that this also disables WebAssembly, further reducing
-        // the potential attack surface.
-        static const char kJitless[] = "--jitless";
-        v8::V8::SetFlagsFromString(kJitless, strlen(kJitless));
+          // Running v8 in jitless mode allows dynamic code to be disabled in
+          // the process. Note that this also disables WebAssembly, further
+          // reducing the potential attack surface.
+          static const char kJitless[] = "--jitless";
+          v8::V8::SetFlagsFromString(kJitless, strlen(kJitless));
 
-        gin::IsolateHolder::Initialize(
-            gin::IsolateHolder::kNonStrictMode,
-            gin::ArrayBufferAllocator::SharedInstance());
+          gin::IsolateHolder::Initialize(
+              gin::IsolateHolder::kNonStrictMode,
+              gin::ArrayBufferAllocator::SharedInstance());
+        }
 
         has_initialized_v8_ = true;
       }
 
+      // Explicitly use gin's shared ArrayBufferAllocator so PAC evaluation
+      // does not depend on Blink's ArrayBuffer partition when sharing a
+      // process with the renderer.
+      auto params = gin::IsolateHolder::getDefaultIsolateParams();
+      params->array_buffer_allocator =
+          gin::ArrayBufferAllocator::SharedInstance();
       holder_ = std::make_unique<gin::IsolateHolder>(
           base::SingleThreadTaskRunner::GetCurrentDefault(),
           gin::IsolateHolder::kUseLocker,
-          gin::IsolateHolder::IsolateType::kUtility);
+          gin::IsolateHolder::IsolateType::kUtility, std::move(params));
     }
 
     return holder_->isolate();
