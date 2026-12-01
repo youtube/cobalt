@@ -14,6 +14,10 @@ export DEPOT_TOOLS_UPDATE=0
 export DEPOT_TOOLS_BOOTSTRAP_PYTHON3=0
 
 git config --global --add safe.directory '*'
+git config --global core.fsync none
+git config --global core.preloadIndex true
+git config --global core.untrackedCache true
+git config --global gc.auto 0
 
 # 1. Fork kaynağı (branding asset'leri buradan alınacak)
 mkdir -p /work/cobalt

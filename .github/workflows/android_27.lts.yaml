@@ -79,6 +79,10 @@ jobs:
       - name: Configure Git Safe Directory
         run: |
           git config --global --add safe.directory "*"
+          git config --global core.fsync none
+          git config --global core.preloadIndex true
+          git config --global core.untrackedCache true
+          git config --global gc.auto 0
 
       - name: Restore Compiler & Build Cache
         uses: actions/cache/restore@v4
