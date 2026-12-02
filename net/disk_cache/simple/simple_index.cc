@@ -10,11 +10,7 @@
 #include <utility>
 
 #include "base/check_op.h"
-<<<<<<< HEAD
-=======
 #include "base/feature_list.h"
-#include "base/files/file_util.h"
->>>>>>> a674a231a43 (net: Bound SimpleIndex write postponement (#14349))
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/numerics/safe_conversions.h"
