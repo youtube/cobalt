@@ -44,8 +44,11 @@
 #include "third_party/leveldatabase/src/include/leveldb/status.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "base/metrics/histogram_functions.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace storage {
@@ -98,6 +101,24 @@ leveldb_env::Options MakeOnDiskOptions() {
 }
 
 #if BUILDFLAG(IS_COBALT)
+// With CURRENT missing, LevelDB silently creates a new database: it replays
+// the .log files but drops data already compacted into .ldb files, with no
+// error. Records, for each open of the on-disk Local Storage database, whether
+// CURRENT is missing while older database files remain.
+void RecordMissingCurrentFile(leveldb::Env* env, const std::string& db_path) {
+  std::vector<std::string> children;
+  bool missing_current = false;
+  if (env && env->GetChildren(db_path, &children).ok() &&
+      std::ranges::find(children, "CURRENT") == children.end()) {
+    missing_current = std::ranges::any_of(children, [](const std::string& f) {
+      return f.starts_with("MANIFEST-") || f.ends_with(".ldb") ||
+             f.ends_with(".log");
+    });
+  }
+  base::UmaHistogramBoolean("Cobalt.LocalStorage.MissingCurrentFile",
+                            missing_current);
+}
+
 leveldb::WriteOptions CreateSyncWriteOptions() {
   leveldb::WriteOptions options;
   options.sync = true;
@@ -156,6 +177,11 @@ DomStorageDatabaseLevelDB::DomStorageDatabaseLevelDB(
 }
 
 DbStatus DomStorageDatabaseLevelDB::InitializeLevelDB() {
+#if BUILDFLAG(IS_COBALT)
+  if (is_local_storage_) {
+    RecordMissingCurrentFile(options_.env, name_);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   leveldb::Status status = leveldb_env::OpenDB(options_, name_, &db_);
   return FromLevelDBStatus(status);
 }
@@ -197,6 +223,9 @@ DomStorageDatabaseLevelDB::Open(
       status.Log("Cobalt.LocalStorage.DatabaseVersionMismatch", metrics_type);
     } else {
       status.Log("Cobalt.LocalStorage.DatabaseReadError", metrics_type);
+      if (instance->is_local_storage_) {
+        RecordCobaltLocalStorageDatabaseFileError("Read", status);
+      }
     }
 #endif
     return base::unexpected(std::move(status));

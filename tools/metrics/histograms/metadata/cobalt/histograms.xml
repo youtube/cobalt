@@ -344,8 +344,6 @@ Always run the pretty print utility on this file after editing:
   <summary>Status of slot selection by the Loader App.</summary>
 </histogram>
 
-<<<<<<< HEAD
-=======
 <histogram name="Cobalt.LocalStorage.CommitErrorStreak" units="commits"
     expires_after="2027-06-30">
   <owner>haozheng@google.com</owner>
@@ -357,14 +355,6 @@ Always run the pretty print utility on this file after editing:
     the run ends in a wipe (Cobalt.LocalStorage.DatabaseCommitError), at
     shutdown, or when the process is killed; compare with the count of
     Cobalt.LocalStorage.DatabaseFileError.Commit, which records every run.
-  </summary>
-</histogram>
-
-<histogram name="Cobalt.LocalStorage.DatabaseCommitError" enum="LevelDBStatus"
-    expires_after="never">
-  <owner>colinliang@google.com</owner>
-  <summary>
-    Records the leveldb error when a commit fails in Local Storage.
   </summary>
 </histogram>
 
@@ -380,55 +370,27 @@ Always run the pretty print utility on this file after editing:
   <token key="Stage">
     <variant name="Commit"
         summary="commit; recorded once per run of consecutive failed commits"/>
-    <variant name="Open" summary="open"/>
+    <variant name="Open"
+        summary="open; includes VERSION read failures during open"/>
     <variant name="Read" summary="VERSION read during open"/>
   </token>
 </histogram>
 
-<histogram name="Cobalt.LocalStorage.DatabaseOpenError" enum="LevelDBStatus"
-    expires_after="never">
-  <owner>colinliang@google.com</owner>
-  <summary>
-    Records the leveldb error when opening the Local Storage database fails.
-  </summary>
-</histogram>
-
-<histogram name="Cobalt.LocalStorage.DatabaseReadError" enum="LevelDBStatus"
-    expires_after="never">
-  <owner>colinliang@google.com</owner>
-  <summary>
-    Records the leveldb error when a read fails in Local Storage.
-  </summary>
-</histogram>
-
-<histogram name="Cobalt.LocalStorage.DatabaseResetReason"
-    enum="LocalStorageDatabaseResetReason" expires_after="never">
-  <owner>charleykim@google.com</owner>
-  <summary>
-    Records the reason why the Local Storage database was reset.
-  </summary>
-</histogram>
-
-<histogram name="Cobalt.LocalStorage.DatabaseVersionMismatch"
-    enum="LevelDBStatus" expires_after="never">
-  <owner>colinliang@google.com</owner>
-  <summary>
-    Records the leveldb status when a version mismatch is detected in Local
-    Storage.
-  </summary>
-</histogram>
-
-<histogram name="Cobalt.LocalStorage.DatabaseWipeResult" enum="LevelDBStatus"
-    expires_after="2027-06-30">
+<histogram name="Cobalt.LocalStorage.DatabaseWipeResult.{Lifetime}"
+    enum="DomStorageDbStatusType" expires_after="2027-06-30">
   <owner>haozheng@google.com</owner>
   <owner>charleykim@google.com</owner>
   <summary>
-    Records the result of DestroyDB() each time Local Storage wipes its database
-    after an open, read, version, or commit error. OK means the database files
-    were deleted. An error means nothing was deleted (for example, another
-    holder keeps the LOCK) or only some files were. One failure can record two
-    samples when recreating the database on disk also fails.
+    Records the result of destroying the {Lifetime} database each time Local
+    Storage wipes it after an open, read, version, or commit error. OK means the
+    database files were deleted. An error means nothing was deleted (for
+    example, another holder keeps the LOCK) or only some files were. One failure
+    can record two samples when recreating the database on disk also fails.
   </summary>
+  <token key="Lifetime">
+    <variant name="OnDisk" summary="on-disk"/>
+    <variant name="OnDiskExperimental" summary="experimental on-disk"/>
+  </token>
 </histogram>
 
 <histogram name="Cobalt.LocalStorage.MissingCurrentFile" enum="Boolean"
@@ -443,7 +405,6 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
->>>>>>> f2e318dc7c5 (Storage: Record LocalStorage failure diagnostics (#14342))
 <histogram name="Cobalt.Media.Android.DecoderFramework"
     enum="AndroidDecoderFramework" expires_after="never">
   <owner>kjyoun@google.com</owner>
