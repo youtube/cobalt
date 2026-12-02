@@ -65,6 +65,17 @@ changing a public Starboard header.
 
 ## Things reviewers check
 
+- **Flag gating.** Check that every change in runtime behavior is behind a
+  feature flag, so it can be ramped with Finch and turned off remotely without
+  a new release. Flag it when a behavior change isn't gated, or when the old
+  behavior isn't kept intact while the flag is off. Use a `base::Feature`
+  (`BASE_FEATURE`, e.g. in `cobalt/browser/features.h`) for browser code and a
+  `STARBOARD_FEATURE` in `starboard/extension/feature_config.h` for code in
+  Starboard. Changes that can't alter runtime behavior (tests, docs, CI,
+  pure refactors) don't need a flag; for refactors, check that they really
+  don't change behavior. A pull request that removes a flag after launch
+  should say so.
+
 - **Tests.** New features and bug fixes should come with unit tests
   (`CONTRIBUTING.md`). When a non-trivial change has none, ask why rather than
   demanding one. A disabled or failing test goes in the JSON filter for each
