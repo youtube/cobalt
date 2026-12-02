@@ -12,11 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-<<<<<<< ours
 import("//build/config/compiler/compiler.gni")
-=======
 import("//build/config/sanitizers/sanitizers.gni")
->>>>>>> theirs
 import("//starboard/build/config/sanitizers.gni")
 
 config("compiler_flags") {
