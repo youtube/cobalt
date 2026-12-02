@@ -140,18 +140,6 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitInvalidInputs) {
                                                   kPhysicalMemoryMB));
 }
 
-<<<<<<< HEAD
-#if defined(ARCH_CPU_32_BITS)
-// Verifies that 32-bit devices with 2 GB of RAM still get the 256 MB 4K tile
-// budget when Cobalt runs with --enable-low-end-device-mode, which caps
-// base::SysInfo::AmountOfTotalPhysicalMemory() at 512 MB.
-TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicyOn32Bit) {
-  base::test::ScopedCommandLine scoped_command_line;
-  scoped_command_line.GetProcessCommandLine()->AppendSwitch(
-      ::switches::kEnableLowEndDeviceMode);
-  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
-      base::MiBU(2048));
-=======
 // NVIDIA SHIELD devices with a 4K UI, using the RAM they report (b/586564688).
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitShield4k) {
   // darcy_nova: 4 GB.
@@ -174,29 +162,31 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimit2Gb4k) {
 #if BUILDFLAG(IS_ANDROIDTV) || defined(ARCH_CPU_32_BITS)
 // Verifies that Android TV and other 32-bit platforms use the resolution-based
 // default when Cobalt runs with --enable-low-end-device-mode. That switch caps
-// base::SysInfo::AmountOfPhysicalMemoryMB() at 512 MB and, on Android, selects
-// Chromium's 96 MB low-end budget.
+// base::SysInfo::AmountOfTotalPhysicalMemory() at 512 MB and, on Android,
+// selects Chromium's 96 MB low-end budget.
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicy) {
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitch(
       ::switches::kEnableLowEndDeviceMode);
   {
     // darcy_nova: 4 GB, 4K UI.
-    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(3808);
+    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
+        base::MiBU(3808));
     auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                      gfx::Size(3840, 2160), 1.f);
     EXPECT_EQ(256u * 1024u * 1024u, policy.bytes_limit_when_visible);
   }
   {
     // 2 GB, 4K UI: capped at 1/8 of RAM, well above Chromium's 96 MB.
-    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(1938);
+    base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
+        base::MiBU(1938));
     auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                      gfx::Size(3840, 2160), 1.f);
     EXPECT_EQ(242u * 1024u * 1024u, policy.bytes_limit_when_visible);
   }
-  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(2910);
+  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(
+      base::MiBU(2910));
   // foster: 3 GB, 4K UI.
->>>>>>> f51274537c7 (cobalt: Use resolution-based GPU memory default on 64-bit Android TV (#14379))
   auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                    gfx::Size(3840, 2160), 1.f);
   EXPECT_EQ(256u * 1024u * 1024u, policy.bytes_limit_when_visible);
