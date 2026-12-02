@@ -392,21 +392,10 @@ DomStorageDatabase::Status DomStorageDatabase::Commit(
   if (fail_commits_for_testing_)
     return Status::IOError("Simulated I/O Error");
 #if BUILDFLAG(IS_COBALT)
-<<<<<<< ours
-=======
   if (commits_to_fail_for_testing_ > 0) {
     --commits_to_fail_for_testing_;
     return commit_failure_for_testing_;
   }
-  static const size_t kEmptyWriteBatchSize =
-      leveldb::WriteBatch().ApproximateSize();
-  if (is_local_storage_ &&
-      base::FeatureList::IsEnabled(
-          base::features::kCobaltLocalStorageReuseLogsAndSkipEmptyCommits) &&
-      batch->ApproximateSize() <= kEmptyWriteBatchSize) {
-    return Status::OK();
-  }
->>>>>>> theirs
   base::ElapsedTimer commit_timer;
   Status status = db_->Write(CreateSyncWriteOptions(), batch);
   // Only record commit latency for persistent on-disk LocalStorage LevelDB

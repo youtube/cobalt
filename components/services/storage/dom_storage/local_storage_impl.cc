@@ -44,14 +44,10 @@
 #include "storage/common/database/database_identifier.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 
-<<<<<<< ours
-=======
 #if BUILDFLAG(IS_COBALT)
-#include "base/features.h"
 #include "third_party/leveldatabase/env_chromium.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
->>>>>>> theirs
 namespace storage {
 
 // LevelDB database schema
