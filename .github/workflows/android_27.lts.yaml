@@ -64,16 +64,30 @@ jobs:
       - name: Install System Dependencies, 32-bit Arch & ccache
         run: |
           set -euo pipefail
+          cat > /usr/local/bin/retry <<'SH'
+          #!/usr/bin/env bash
+          set -u
+          attempts="${1:?attempts}"; delay="${2:?delay}"; shift 2
+          for i in $(seq 1 "$attempts"); do
+            "$@" && exit 0
+            rc=$?
+            if [ "$i" -eq "$attempts" ]; then exit "$rc"; fi
+            echo "retry ${i}/${attempts} failed (rc=${rc}); sleeping ${delay}s..." >&2
+            sleep "$delay"
+          done
+          SH
+          chmod +x /usr/local/bin/retry
           dpkg --add-architecture i386
-          apt-get update
-          apt-get install -qq -y --no-install-recommends \
-            ca-certificates curl git gnupg python3 python3-setuptools python-is-python3 \
+          retry 3 5 apt-get update
+          retry 3 5 apt-get install -qq -y --no-install-recommends \
+            ca-certificates curl git gnupg python3 python3-setuptools python3-pil python-is-python3 \
             unzip zip wget xz-utils pkg-config build-essential \
             gperf bison flex \
             gcc-multilib g++-multilib \
             libc6:i386 libstdc++6:i386 libgcc-s1:i386 \
             ninja-build openjdk-17-jdk ccache
-          curl -sSL https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
+          curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused \
+            https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_linux_amd64.tar.gz \
             | tar -xz -C /usr/local --strip-components=1
 
       - name: Configure Git
@@ -85,6 +99,7 @@ jobs:
           git config --global gc.auto 0
 
       - name: Restore Compiler & Build Cache
+        id: cache-restore
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -96,11 +111,25 @@ jobs:
             build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-
             build-cobalt-27lts20-${{ inputs.platform }}-
 
+      - name: Cache Restore Summary
+        if: always()
+        run: |
+          {
+            echo "### Cache restore"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Hit | \`${{ steps.cache-restore.outputs.cache-hit }}\` |"
+            echo "| Matched key | \`${{ steps.cache-restore.outputs.cache-matched-key }}\` |"
+            echo "| Primary key | \`${{ steps.cache-restore.outputs.cache-primary-key }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Depot Tools & Sync Dependencies
         run: |
           set -euo pipefail
           if [ ! -d "$PWD/depot_tools/.git" ]; then
-            git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+            rm -rf "$PWD/depot_tools"
+            retry 3 5 git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
           else
             echo "====> Reusing cached depot_tools"
           fi
@@ -119,13 +148,14 @@ jobs:
           target_os = ['android']
           GCLIENT_EOF
           if [ ! -d "$PWD/src/.git" ]; then
-            git clone --depth=1 --branch "${COBALT_VERSION}" \
+            rm -rf "$PWD/src"
+            retry 3 10 git clone --depth=1 --branch "${COBALT_VERSION}" \
               https://github.com/youtube/cobalt.git src
           else
             echo "====> Reusing cached src checkout"
           fi
           echo "====> src checked out at $(git -C src rev-parse HEAD) for ${COBALT_VERSION}"
-          gclient sync --no-history
+          retry 3 10 gclient sync --no-history
 
       - name: Restore TizenTube Branding Assets
         run: |
@@ -145,7 +175,7 @@ jobs:
             (
               mkdir -p "$(dirname "$asset")"
               URL="${{ github.server_url }}/${{ github.repository }}/raw/${{ github.sha }}/$asset"
-              if curl -fsSL "$URL" -o "$asset"; then
+              if curl -fsSL --retry 3 --retry-delay 2 --retry-connrefused "$URL" -o "$asset"; then
                 echo 1 > "$RESULT_DIR/$IDX"
               else
                 echo "====> Skipping missing branding asset: $asset"
@@ -159,6 +189,53 @@ jobs:
           RESTORED=$(awk '{s+=$1} END{print s+0}' "$RESULT_DIR"/*)
           rm -rf "$RESULT_DIR"
           echo "====> Restored ${RESTORED} TizenTube branding asset(s) from ${{ github.sha }}"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          root = Path("cobalt/shell/android/java/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          icons = {d: root / d / "ic_app.png" for d in sizes}
+          source = None
+          for d in ("mipmap-xxxhdpi", "mipmap-xxhdpi", "mipmap-xhdpi", "mipmap-hdpi", "mipmap-mdpi"):
+              p = icons[d]
+              if p.is_file() and p.stat().st_size > 0:
+                  try:
+                      with Image.open(p) as im:
+                          if im.width >= sizes[d] and im.height >= sizes[d]:
+                              source = p
+                              break
+                  except Exception:
+                      pass
+          if source is None:
+              for d in sizes:
+                  p = icons[d]
+                  if p.is_file() and p.stat().st_size > 0:
+                      source = p
+                      break
+          if source is None:
+              raise SystemExit("ERROR: no TizenTube icon available to complete icon sizes")
+          with Image.open(source) as im:
+              im = im.convert("RGBA")
+              for d, size in sizes.items():
+                  p = icons[d]
+                  if not p.is_file() or p.stat().st_size == 0:
+                      p.parent.mkdir(parents=True, exist_ok=True)
+                      im.resize((size, size), Image.LANCZOS).save(p, "PNG")
+                      print(f"====> Generated missing {p} ({size}x{size}) from {source}")
+          for d, size in sizes.items():
+              p = icons[d]
+              if not p.is_file() or p.stat().st_size == 0:
+                  raise SystemExit(f"ERROR: missing icon after generation: {p}")
+              with Image.open(p) as im:
+                  print(f"====> {p}: {im.size[0]}x{im.size[1]} ({p.stat().st_size} bytes)")
+          PY
 
       - name: Patch Cobalt Shell Resource List
         run: |
@@ -425,7 +502,7 @@ jobs:
           echo 'cc_wrapper = "ccache"' >> ${OUT_DIR}/args.gn
 
           echo "====> Re-running gn gen..."
-          gn gen ${OUT_DIR}
+          retry 3 5 gn gen ${OUT_DIR}
 
           if [ "${{ inputs.fast_build }}" = "true" ]; then
             echo "====> Suppressing warnings via -w in ninja files..."
@@ -439,12 +516,40 @@ jobs:
           # --- Compile ---
           NPROC=$(nproc)
           echo "====> Compiling cobalt_apk with ${NPROC} workers (5.25h safety window)..."
-          set +e
-          timeout 5.25h ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
-          NINJA_EXIT=$?
-          set -e
+          NINJA_EXIT=0
+          for ATTEMPT in 1 2; do
+            ATTEMPT_TIMEOUT="5.25h"
+            [ "$ATTEMPT" -eq 2 ] && ATTEMPT_TIMEOUT="1h"
+            set +e
+            timeout "$ATTEMPT_TIMEOUT" ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
+            NINJA_EXIT=$?
+            set -e
+            if [ "$NINJA_EXIT" -eq 0 ] || [ "$NINJA_EXIT" -eq 124 ]; then break; fi
+            if [ "$ATTEMPT" -eq 1 ] && { [ "$NINJA_EXIT" -eq 137 ] || [ "$NINJA_EXIT" -eq 143 ]; }; then
+              NPROC=$(( NPROC > 2 ? NPROC - 1 : 1 ))
+              echo "====> Transient ninja termination (exit ${NINJA_EXIT}); retrying with ${NPROC} workers..."
+              sleep 10
+            else
+              break
+            fi
+          done
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
           ccache -s
+          {
+            echo "### Compile"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Ninja exit | ${NINJA_EXIT} |"
+            echo "| Workers | ${NPROC} |"
+            echo ""
+            echo "<details><summary>ccache stats</summary>"
+            echo ""
+            echo '```'
+            ccache -s
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           if   [ ${NINJA_EXIT} -eq 0   ]; then echo "====> Build completed successfully!"
           elif [ ${NINJA_EXIT} -eq 124 ]; then echo "====> 5.25h timeout reached. Cache saved for continuation."
@@ -456,6 +561,7 @@ jobs:
         run: killall -9 ninja clang clang++ python3 2>/dev/null || true; sleep 1
 
       - name: Save Compiler & Build Cache
+        id: cache-save
         uses: actions/cache/save@v4
         if: always()
         with:
@@ -463,6 +569,18 @@ jobs:
             ~/.cache/ccache
             depot_tools
           key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
+
+      - name: Cache Save Summary
+        if: always()
+        run: |
+          {
+            echo "### Cache save"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Outcome | \`${{ steps.cache-save.outcome }}\` |"
+            echo "| Key | \`build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Inspect Generated APKs
         if: always()
@@ -478,6 +596,17 @@ jobs:
           if [ "$APK_COUNT" -gt 0 ]; then
             echo "HAS_APK=true"  >> $GITHUB_ENV
             echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
+            APK_SIZE=$(stat -c%s "$APK_FILE")
+            APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+            {
+              echo "### APK"
+              echo ""
+              echo "| Field | Value |"
+              echo "|---|---|"
+              echo "| File | \`$APK_FILE\` |"
+              echo "| Size | ${APK_SIZE} bytes |"
+              echo "| SHA-256 | \`${APK_SHA256}\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "HAS_APK=false" >> $GITHUB_ENV
           fi
