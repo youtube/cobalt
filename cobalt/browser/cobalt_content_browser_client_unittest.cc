@@ -14,11 +14,7 @@
 
 #include "cobalt/browser/cobalt_content_browser_client.h"
 
-<<<<<<< ours
-=======
 #include <algorithm>
-#include <cstring>
->>>>>>> theirs
 #include <optional>
 #include <string>
 #include <variant>
@@ -30,14 +26,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
-<<<<<<< ours
-=======
-#include "base/run_loop.h"
-#include "base/synchronization/waitable_event.h"
-#include "base/test/bind.h"
-#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_command_line.h"
->>>>>>> theirs
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
@@ -47,14 +36,7 @@
 #include "cobalt/browser/cobalt_browser_main_parts.h"
 #include "cobalt/browser/features.h"
 #include "cobalt/browser/global_features.h"
-<<<<<<< ours
-=======
-#include "cobalt/browser/h5vcc_platform_service/h5vcc_platform_service_manager_impl.h"
-#include "cobalt/browser/h5vcc_platform_service/platform_service_impl.h"
-#include "cobalt/browser/h5vcc_platform_service/public/mojom/h5vcc_platform_service.mojom.h"
 #include "cobalt/browser/switches.h"
-#include "cobalt/shell/browser/shell_test_support.h"
->>>>>>> theirs
 #include "cobalt/shell/common/shell_paths.h"
 #include "components/services/storage/public/cpp/constants.h"
 #include "content/public/browser/overlay_window.h"
