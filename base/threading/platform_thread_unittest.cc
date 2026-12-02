@@ -9,7 +9,6 @@
 #include <array>
 
 #include "base/compiler_specific.h"
-#include "base/features.h"
 #include "base/message_loop/message_pump_type.h"
 #include "base/process/process.h"
 #include "base/synchronization/waitable_event.h"
@@ -496,9 +495,7 @@ TEST(PlatformThreadTest, SetHugeThreadName) {
 
 TEST(PlatformThreadTest, GetDefaultThreadStackSize) {
   size_t stack_size = PlatformThread::GetDefaultThreadStackSize();
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-  EXPECT_EQ(256u * 1024u, stack_size);
-#elif BUILDFLAG(IS_IOS)
+#if BUILDFLAG(IS_IOS)
   EXPECT_EQ(1024u * 1024u, stack_size);
 #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA) ||                           \
     ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && defined(__GLIBC__) && \
@@ -510,49 +507,6 @@ TEST(PlatformThreadTest, GetDefaultThreadStackSize) {
   EXPECT_LT(stack_size, 20u * (1 << 20));
 #endif
 }
-
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD) && \
-    !defined(THREAD_SANITIZER) && !defined(ADDRESS_SANITIZER)
-TEST(PlatformThreadTest, CobaltReduceStarboardThreadStackSize) {
-#if defined(__GLIBC__)
-  constexpr size_t kPlatformDefaultStackSize = 0u;
-#else
-  constexpr size_t kPlatformDefaultStackSize = 2u * (1 << 20);
-#endif
-
-  // Disabled by default.
-  EXPECT_EQ(kPlatformDefaultStackSize,
-            PlatformThread::GetDefaultThreadStackSize());
-
-  {
-    test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeature(
-        features::kCobaltReduceStarboardThreadStackSize);
-#if defined(ARCH_CPU_32_BITS)
-    EXPECT_EQ(256u * 1024u, PlatformThread::GetDefaultThreadStackSize());
-#else
-    EXPECT_EQ(kPlatformDefaultStackSize,
-              PlatformThread::GetDefaultThreadStackSize());
-#endif
-  }
-
-  {
-    test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(
-        features::kCobaltReduceStarboardThreadStackSize);
-    EXPECT_EQ(kPlatformDefaultStackSize,
-              PlatformThread::GetDefaultThreadStackSize());
-  }
-
-  {
-    test::ScopedFeatureList feature_list;
-    feature_list.InitWithNullFeatureAndFieldTrialLists();
-    EXPECT_EQ(kPlatformDefaultStackSize,
-              PlatformThread::GetDefaultThreadStackSize());
-  }
-}
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD) &&
-        // !defined(THREAD_SANITIZER) && !defined(ADDRESS_SANITIZER)
 
 #if BUILDFLAG(IS_APPLE)
 
@@ -702,7 +656,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 #endif  // BUILDFLAG(IS_APPLE)
 
-#if BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 
 namespace {
 
@@ -773,7 +727,7 @@ TEST(PlatformThreadTidCacheTest, MainThreadSecond) {
 
 }  // namespace
 
-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_ANDROID)
 

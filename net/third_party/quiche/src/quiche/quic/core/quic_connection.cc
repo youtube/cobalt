@@ -642,14 +642,6 @@ void QuicConnection::SetFromConfig(const QuicConfig& config) {
     EnableBlackholeAvoidanceViaFlowLabel();
   }
 
-#if BUILDFLAG(IS_COBALT)
-  if (perspective_ == Perspective::IS_CLIENT && version().IsIetfQuic() &&
-      (config.HasClientRequestedIndependentOption(kDAOP, perspective_) ||
-       config.HasClientSentConnectionOption(kDAOP, perspective_))) {
-    allow_deferring_ack_only_packets_ = true;
-  }
-#endif  // BUILDFLAG(IS_COBALT)
-
   if (config.HasMinAckDelayDraft10ToSend()) {
     if (config.GetMinAckDelayDraft10ToSendMs() <=
         config.GetMaxAckDelayToSendMs()) {  // MinAckDelay is valid.
@@ -2991,23 +2983,12 @@ void QuicConnection::OnCanWrite() {
   WriteQueuedPackets();
   const QuicTime ack_timeout =
       uber_received_packet_manager_.GetEarliestAckTimeout();
-#if BUILDFLAG(IS_COBALT)
-  // ScopedAckDeferrer sends due ACKs when it goes out of scope.
-  if (!defer_ack_only_packets_ && ack_timeout.IsInitialized() &&
-      ack_timeout <= clock_->ApproximateNow()) {
-    // Send an ACK now because either 1) we were write blocked when we last
-    // tried to send an ACK, or 2) both ack alarm and send alarm were set to
-    // go off together.
-    SendAllPendingAcks();
-  }
-#else
   if (ack_timeout.IsInitialized() && ack_timeout <= clock_->ApproximateNow()) {
     // Send an ACK now because either 1) we were write blocked when we last
     // tried to send an ACK, or 2) both ack alarm and send alarm were set to
     // go off together.
     SendAllPendingAcks();
   }
-#endif  // BUILDFLAG(IS_COBALT)
 
   // Sending queued packets may have caused the socket to become write blocked,
   // or the congestion manager to prohibit sending.
@@ -3308,10 +3289,8 @@ bool QuicConnection::ValidateReceivedPacketNumber(
 
 void QuicConnection::WriteQueuedPackets() {
   QUICHE_DCHECK(!writer_->IsWriteBlocked());
-#if !BUILDFLAG(IS_COBALT)
   QUIC_CLIENT_HISTOGRAM_COUNTS("QuicSession.NumQueuedPacketsBeforeWrite",
                                buffered_packets_.size(), 1, 1000, 50, "");
-#endif
 
   while (!buffered_packets_.empty()) {
     if (HandleWriteBlocked()) {
@@ -3518,14 +3497,7 @@ bool QuicConnection::CanWrite(HasRetransmittableData retransmittable) {
     return false;
   }
 
-#if BUILDFLAG(IS_COBALT)
-  // Not reading the precise clock is a significant CPU usage reduction.
-  // Either this clock is accurate enough, or we are already throttling by more
-  // than the difference due to the reading task taking a long time.
-  QuicTime now = clock_->ApproximateNow();
-#else
   QuicTime now = clock_->Now();
-#endif
   QuicTime::Delta delay = sent_packet_manager_.TimeUntilSend(now);
   if (delay.IsInfinite()) {
     send_alarm().Cancel();
@@ -3549,14 +3521,7 @@ bool QuicConnection::CanWrite(HasRetransmittableData retransmittable) {
 }
 
 QuicTime QuicConnection::CalculatePacketSentTime() {
-#if BUILDFLAG(IS_COBALT)
-  // Not reading the precise clock is a significant CPU usage reduction.
-  // Either this clock is accurate enough, or we are already throttling by more
-  // than the difference due to the reading task taking a long time.
-  const QuicTime now = clock_->ApproximateNow();
-#else
   const QuicTime now = clock_->Now();
-#endif
   if (!supports_release_time_) {
     // Don't change the release delay.
     return now;
@@ -5124,39 +5089,6 @@ QuicConnection::ScopedPacketFlusher::~ScopedPacketFlusher() {
   }
 
   if (active_) {
-#if BUILDFLAG(IS_COBALT)
-    // ScopedAckDeferrer handles pending ACKs when it goes out of scope.
-    if (!connection_->defer_ack_only_packets_) {
-      const QuicTime ack_timeout =
-          connection_->uber_received_packet_manager_.GetEarliestAckTimeout();
-      if (ack_timeout.IsInitialized()) {
-        if (ack_timeout <= connection_->clock_->ApproximateNow() &&
-            !connection_->CanWrite(NO_RETRANSMITTABLE_DATA)) {
-          // Cancel ACK alarm if connection is write blocked, and ACK will be
-          // sent when connection gets unblocked.
-          connection_->ack_alarm().Cancel();
-        } else if (!connection_->ack_alarm().IsSet() ||
-                   connection_->ack_alarm().deadline() > ack_timeout) {
-          connection_->ack_alarm().Update(ack_timeout, QuicTime::Delta::Zero());
-        }
-      }
-      if (connection_->ack_alarm().IsSet() &&
-          connection_->ack_alarm().deadline() <=
-              connection_->clock_->ApproximateNow()) {
-        // An ACK needs to be sent right now. This ACK did not get bundled
-        // because either there was no data to write or packets were marked as
-        // received after frames were queued in the generator.
-        if (connection_->send_alarm().IsSet() &&
-            connection_->send_alarm().deadline() <=
-                connection_->clock_->ApproximateNow()) {
-          // If send alarm will go off soon, let send alarm send the ACK.
-          connection_->ack_alarm().Cancel();
-        } else {
-          connection_->SendAllPendingAcks();
-        }
-      }
-    }
-#else
     const QuicTime ack_timeout =
         connection_->uber_received_packet_manager_.GetEarliestAckTimeout();
     if (ack_timeout.IsInitialized()) {
@@ -5185,7 +5117,6 @@ QuicConnection::ScopedPacketFlusher::~ScopedPacketFlusher() {
         connection_->SendAllPendingAcks();
       }
     }
-#endif  // BUILDFLAG(IS_COBALT)
 
     // INITIAL or HANDSHAKE retransmission could cause peer to derive new
     // keys, such that the buffered undecryptable packets may be processed.
@@ -5245,37 +5176,6 @@ QuicConnection::ScopedPacketFlusher::~ScopedPacketFlusher() {
   QUICHE_DCHECK_EQ(active_,
                    !connection_->packet_creator_.PacketFlusherAttached());
 }
-
-#if BUILDFLAG(IS_COBALT)
-QuicConnection::ScopedAckDeferrer::ScopedAckDeferrer(QuicConnection* connection)
-    : connection_(connection), active_(false) {
-  if (connection_ == nullptr || !connection_->connected() ||
-      !connection_->SupportsMultiplePacketNumberSpaces() ||
-      !connection_->allow_deferring_ack_only_packets_) {
-    return;
-  }
-  if (!connection_->defer_ack_only_packets_) {
-    active_ = true;
-    connection_->defer_ack_only_packets_ = true;
-  }
-}
-
-QuicConnection::ScopedAckDeferrer::~ScopedAckDeferrer() {
-  if (!active_) {
-    return;
-  }
-  connection_->defer_ack_only_packets_ = false;
-  if (!connection_->connected() ||
-      connection_->packet_creator_.PacketFlusherAttached() ||
-      !connection_->uber_received_packet_manager_.GetEarliestAckTimeout()
-           .IsInitialized()) {
-    return;
-  }
-  // Now that deferral has ended, ~ScopedPacketFlusher() sends any due ACKs or
-  // updates the ACK alarm for the whole batch.
-  ScopedPacketFlusher flusher(connection_);
-}
-#endif  // BUILDFLAG(IS_COBALT)
 
 QuicConnection::ScopedEncryptionLevelContext::ScopedEncryptionLevelContext(
     QuicConnection* connection, EncryptionLevel encryption_level)
@@ -6558,14 +6458,6 @@ void QuicConnection::set_min_received_before_ack_decimation(size_t new_value) {
   uber_received_packet_manager_.set_min_received_before_ack_decimation(
       new_value);
 }
-
-#if BUILDFLAG(IS_COBALT)
-void QuicConnection::set_max_retransmittable_packets_before_ack(
-    size_t new_value) {
-  uber_received_packet_manager_.set_max_retransmittable_packets_before_ack(
-      new_value);
-}
-#endif
 
 const QuicAckFrame& QuicConnection::ack_frame() const {
   if (SupportsMultiplePacketNumberSpaces()) {
