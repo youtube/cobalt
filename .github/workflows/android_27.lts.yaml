@@ -162,6 +162,7 @@ jobs:
           set -euo pipefail
           cd src
           ASSETS=(
+            branding/tizentube-icon.png
             cobalt/shell/android/java/res/drawable-xhdpi/app_banner.png
             cobalt/shell/android/java/res/mipmap-hdpi/ic_app.png
             cobalt/shell/android/java/res/mipmap-mdpi/ic_app.png
@@ -193,6 +194,12 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           from PIL import Image
+          import hashlib
+
+          source = Path("branding/tizentube-icon.png")
+          if not source.is_file() or source.stat().st_size == 0:
+              raise SystemExit("ERROR: missing TizenTube source icon: branding/tizentube-icon.png")
+
           root = Path("cobalt/shell/android/java/res")
           sizes = {
               "mipmap-mdpi": 48,
@@ -201,40 +208,22 @@ jobs:
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-          icons = {d: root / d / "ic_app.png" for d in sizes}
-          source = None
-          for d in ("mipmap-xxxhdpi", "mipmap-xxhdpi", "mipmap-xhdpi", "mipmap-hdpi", "mipmap-mdpi"):
-              p = icons[d]
-              if p.is_file() and p.stat().st_size > 0:
-                  try:
-                      with Image.open(p) as im:
-                          if im.width >= sizes[d] and im.height >= sizes[d]:
-                              source = p
-                              break
-                  except Exception:
-                      pass
-          if source is None:
-              for d in sizes:
-                  p = icons[d]
-                  if p.is_file() and p.stat().st_size > 0:
-                      source = p
-                      break
-          if source is None:
-              raise SystemExit("ERROR: no TizenTube icon available to complete icon sizes")
-          with Image.open(source) as im:
-              im = im.convert("RGBA")
-              for d, size in sizes.items():
-                  p = icons[d]
-                  if not p.is_file() or p.stat().st_size == 0:
-                      p.parent.mkdir(parents=True, exist_ok=True)
-                      im.resize((size, size), Image.LANCZOS).save(p, "PNG")
-                      print(f"====> Generated missing {p} ({size}x{size}) from {source}")
+          with Image.open(source) as img:
+              icon = img.convert("RGBA")
+          if icon.width < 192 or icon.height < 192:
+              raise SystemExit(f"ERROR: source icon too small: {icon.size}")
+          print(f"====> TizenTube icon source: {source} {icon.size[0]}x{icon.size[1]} "
+                f"sha256={hashlib.sha256(source.read_bytes()).hexdigest()}")
+
           for d, size in sizes.items():
-              p = icons[d]
-              if not p.is_file() or p.stat().st_size == 0:
-                  raise SystemExit(f"ERROR: missing icon after generation: {p}")
-              with Image.open(p) as im:
-                  print(f"====> {p}: {im.size[0]}x{im.size[1]} ({p.stat().st_size} bytes)")
+              p = root / d / "ic_app.png"
+              p.parent.mkdir(parents=True, exist_ok=True)
+              icon.resize((size, size), Image.LANCZOS).save(p, "PNG", optimize=True)
+              with Image.open(p) as check:
+                  if check.size != (size, size):
+                      raise SystemExit(f"ERROR: bad generated size for {p}: {check.size}")
+              print(f"====> Generated {p}: {size}x{size} "
+                    f"sha256={hashlib.sha256(p.read_bytes()).hexdigest()}")
           PY
 
       - name: Patch Cobalt Shell Resource List
@@ -477,7 +466,7 @@ jobs:
           export CCACHE_MAXSIZE=9G CCACHE_COMPRESS=true CCACHE_COMPRESSLEVEL=1
           export CCACHE_COMPILERCHECK=content CCACHE_BASEDIR=$PWD
           export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro
-          export CCACHE_NOHASHDIR=true CCACHE_NOCPP2=true CCACHE_DIRECT=true CCACHE_NOSTATS=true
+          export CCACHE_NOHASHDIR=true CCACHE_NOCPP2=true CCACHE_DIRECT=true
           ccache -M 9G && ccache -s
 
           # --- GN config ---
@@ -534,7 +523,19 @@ jobs:
             fi
           done
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
-          ccache -s
+          CCACHE_STATS=$(ccache -s 2>/dev/null || true)
+          echo "$CCACHE_STATS"
+          CCACHE_HITS=$(echo "$CCACHE_STATS" | awk '/Hits:/ {gsub(",", ""); print $2; exit}')
+          CCACHE_MISSES=$(echo "$CCACHE_STATS" | awk '/Misses:/ {gsub(",", ""); print $2; exit}')
+          CCACHE_HITS=${CCACHE_HITS:-0}
+          CCACHE_MISSES=${CCACHE_MISSES:-0}
+          CCACHE_TOTAL=$((CCACHE_HITS + CCACHE_MISSES))
+          if [ "$CCACHE_TOTAL" -gt 0 ]; then
+            CCACHE_HIT_RATE=$(awk -v h="$CCACHE_HITS" -v t="$CCACHE_TOTAL" 'BEGIN {printf "%.1f", 100*h/t}')
+          else
+            CCACHE_HIT_RATE="0.0"
+          fi
+          echo "====> ccache hit rate: ${CCACHE_HIT_RATE}% (${CCACHE_HITS} hits / ${CCACHE_MISSES} misses)"
           {
             echo "### Compile"
             echo ""
@@ -542,6 +543,7 @@ jobs:
             echo "|---|---|"
             echo "| Ninja exit | ${NINJA_EXIT} |"
             echo "| Workers | ${NPROC} |"
+            echo "| ccache hit rate | ${CCACHE_HIT_RATE}% (${CCACHE_HITS} hits / ${CCACHE_MISSES} misses) |"
             echo ""
             echo "<details><summary>ccache stats</summary>"
             echo ""
