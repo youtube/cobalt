@@ -44,10 +44,10 @@ bool SbMediaCanChangeType(const char* current_mime, const char* new_mime) {
   // TODO: b/591856849 - Support changeType() with ExoPlayer.
   if (starboard::features::FeatureList::IsEnabled(
           starboard::features::kEnableExoPlayer)) {
-    SB_DLOG(INFO) << "changeType() is not supported with ExoPlayer.";
+    SB_LOG(INFO) << "changeType() is not supported with ExoPlayer.";
     return false;
   }
-#endif
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
   auto current_mime_info = starboard::ParsedMimeInfo::Create(current_mime);
   if (!current_mime_info) {
