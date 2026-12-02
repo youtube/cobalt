@@ -6,6 +6,7 @@
     "OzoneImageBackingFactoryTest.MarksContextLostOnContextLost*",
     "OzoneImageBackingFactoryTest.RemovesTextureHoldersOnContextDestroy",
     "OzoneImageBackingFactoryTest.RestoresContextOnAnotherContextDestroy",
+    "OzoneImageBackingFactoryTest.UploadAndReadback",
     "OzoneImageBackingFactoryTest.UsesCacheForTextureHolders*",
     "Service/EGLImageBackingFactoryThreadSafeTest.*",
     "TranslatorVariants/EXTBlendFuncExtendedES3DrawTest.ES3ConflictsArray/*",
