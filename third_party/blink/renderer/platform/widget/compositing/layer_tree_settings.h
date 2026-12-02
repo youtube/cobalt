@@ -18,11 +18,11 @@ PLATFORM_EXPORT cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     float initial_device_scale_factor);
 
 #if BUILDFLAG(IS_COBALT)
-// Returns Cobalt's default GPU tile memory budget, in MB, for devices where the
-// budget is capped by default (32-bit). The budget steps up with the UI
-// resolution in physical pixels and is capped at 1/8 of the device's physical
-// memory, but never below the 1080p budget. |physical_memory_mb| <= 0 means
-// unknown.
+// Returns Cobalt's default GPU tile memory budget, in MB, for platforms where
+// the budget is capped by default (Android TV, and other 32-bit platforms). The
+// budget steps up with the UI resolution in physical pixels and is capped at
+// 1/8 of the device's physical memory, but never below the 1080p budget.
+// |physical_memory_mb| <= 0 means unknown.
 PLATFORM_EXPORT size_t
 GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
                                  float device_scale_factor,
