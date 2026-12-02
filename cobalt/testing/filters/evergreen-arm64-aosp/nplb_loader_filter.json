@@ -1,10 +1,13 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
-    "*SbPlayerWriteSampleTest.SecondaryPlayerTest/*_dmp_output_*widevine*",
     "MultiplePlayerTest.SunnyDay",
     "PosixAuxvGetauxvalRequiredTests/PosixAuxvGetauxvalRequiredTest.RequiredValuesAreValid/1",
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
     "SbTimeZoneGetNameTest.IsIANAFormat"
-  ]
+  ],
+  "_reasons": {
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
+  }
 }
