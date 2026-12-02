@@ -87,7 +87,9 @@ CobaltAudioRendererSink::CobaltAudioRendererSink(
     scoped_refptr<base::SequencedTaskRunner> sink_task_runner,
     StarboardAudioSinkApi* starboard_audio_sink_api)
     : sink_task_runner_(std::move(sink_task_runner)),
-      starboard_audio_sink_api_(starboard_audio_sink_api) {}
+      starboard_audio_sink_api_(starboard_audio_sink_api) {
+  CHECK(starboard_audio_sink_api_);
+}
 
 CobaltAudioRendererSink::~CobaltAudioRendererSink() = default;
 
