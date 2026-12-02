@@ -50,15 +50,13 @@ class CobaltAudioRendererSinkTest : public ::testing::Test {
 
   scoped_refptr<CobaltAudioRendererSink> CreateInitializedSink() {
     auto sink = base::MakeRefCounted<CobaltAudioRendererSink>(
-        /*sink_task_runner=*/nullptr);
+        /*sink_task_runner=*/nullptr, &fake_starboard_audio_sink_api_);
     sink->Initialize(GetPreferredOutputParameters().output_params(),
                      &render_callback_);
     return sink;
   }
 
   FakeStarboardAudioSinkApi fake_starboard_audio_sink_api_;
-  ScopedStarboardAudioSinkApiForTesting scoped_starboard_audio_sink_api_{
-      &fake_starboard_audio_sink_api_};
   // Never asked to render, as FakeStarboardAudioSinkApi doesn't invoke the
   // sink's callbacks.
   FakeAudioRenderCallback render_callback_{/*step=*/0.1,

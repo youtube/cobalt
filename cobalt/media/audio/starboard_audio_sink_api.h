@@ -24,10 +24,11 @@ namespace media {
 // running Starboard audio implementation. They are behind an interface so that
 // unit tests, where there is none, can replace them.
 //
-// Lifetime and ownership: GetStarboardAudioSinkApi() returns the instance to
-// use. The default one, which forwards to Starboard, is created on first use
-// and never destroyed. A test owns its own implementation and installs it with
-// ScopedStarboardAudioSinkApiForTesting.
+// Lifetime and ownership: CobaltAudioRendererSink is given an implementation
+// when it is constructed and does not own it, so an implementation must outlive
+// every sink it is given. That includes sinks whose last reference is released
+// on the sink task runner. GetDefaultStarboardAudioSinkApi() returns one that
+// forwards to Starboard and is never destroyed; a test can pass its own.
 //
 // Threading model: The methods are called on whichever thread
 // CobaltAudioRendererSink creates and destroys its Starboard audio sink on, so
@@ -57,34 +58,10 @@ class StarboardAudioSinkApi {
                                        int sampling_frequency_hz) = 0;
 };
 
-// Returns the implementation set by ScopedStarboardAudioSinkApiForTesting if
-// there is one, and otherwise one that forwards every call to Starboard. Can be
-// called on any thread.
-StarboardAudioSinkApi* GetStarboardAudioSinkApi();
-
-// Makes GetStarboardAudioSinkApi() return |api| for as long as this object
-// exists, and restores the previous implementation afterwards.
-//
-// Lifetime and ownership: Typically a member of a test fixture. It does not
-// own |api|, which must outlive it. Every Starboard audio sink created through
-// |api| must be destroyed before this object is, as a sink must be destroyed by
-// the implementation that created it.
-//
-// Threading model: Create and destroy it on the test's main thread, while no
-// other thread is calling GetStarboardAudioSinkApi().
-class ScopedStarboardAudioSinkApiForTesting {
- public:
-  explicit ScopedStarboardAudioSinkApiForTesting(StarboardAudioSinkApi* api);
-  ~ScopedStarboardAudioSinkApiForTesting();
-
-  ScopedStarboardAudioSinkApiForTesting(
-      const ScopedStarboardAudioSinkApiForTesting&) = delete;
-  ScopedStarboardAudioSinkApiForTesting& operator=(
-      const ScopedStarboardAudioSinkApiForTesting&) = delete;
-
- private:
-  StarboardAudioSinkApi* const previous_api_;
-};
+// Returns the implementation that forwards every call to Starboard. It has no
+// state, so a single instance is shared by every caller; it is created on first
+// use and never destroyed. Can be called on any thread.
+StarboardAudioSinkApi* GetDefaultStarboardAudioSinkApi();
 
 }  // namespace media
 

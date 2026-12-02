@@ -14,17 +14,11 @@
 
 #include "cobalt/media/audio/starboard_audio_sink_api.h"
 
-#include <atomic>
-
-#include "base/check.h"
 #include "base/no_destructor.h"
 
 namespace media {
 
 namespace {
-
-std::atomic<StarboardAudioSinkApi*> g_starboard_audio_sink_api_for_testing{
-    nullptr};
 
 // Forwards every call to Starboard. It has no state, so one instance is shared
 // by all threads.
@@ -60,29 +54,9 @@ class DefaultStarboardAudioSinkApi final : public StarboardAudioSinkApi {
 
 }  // namespace
 
-StarboardAudioSinkApi* GetStarboardAudioSinkApi() {
-  StarboardAudioSinkApi* api_for_testing =
-      g_starboard_audio_sink_api_for_testing.load(std::memory_order_acquire);
-  if (api_for_testing) {
-    return api_for_testing;
-  }
+StarboardAudioSinkApi* GetDefaultStarboardAudioSinkApi() {
   static base::NoDestructor<DefaultStarboardAudioSinkApi> default_api;
   return default_api.get();
-}
-
-ScopedStarboardAudioSinkApiForTesting::ScopedStarboardAudioSinkApiForTesting(
-    StarboardAudioSinkApi* api)
-    : previous_api_(g_starboard_audio_sink_api_for_testing.exchange(
-          api,
-          std::memory_order_acq_rel)) {
-  // A null |api| would make the test call Starboard.
-  CHECK(api);
-}
-
-ScopedStarboardAudioSinkApiForTesting::
-    ~ScopedStarboardAudioSinkApiForTesting() {
-  g_starboard_audio_sink_api_for_testing.store(previous_api_,
-                                               std::memory_order_release);
 }
 
 }  // namespace media

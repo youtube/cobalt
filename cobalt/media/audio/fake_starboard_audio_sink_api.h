@@ -27,9 +27,9 @@ namespace media {
 // backed by a Starboard audio sink, never invokes the callbacks passed to
 // Create(), and counts the calls made to it.
 //
-// Lifetime and ownership: Typically a member of a test fixture, installed with
-// ScopedStarboardAudioSinkApiForTesting. Every sink it creates must be passed
-// to Destroy() before it is destroyed.
+// Lifetime and ownership: Typically a member of a test fixture, passed to the
+// CobaltAudioRendererSink under test, which it must outlive. Every sink it
+// creates must be passed to Destroy() before it is destroyed.
 //
 // Threading model: Can be called on any thread; its state is guarded by
 // |lock_|.

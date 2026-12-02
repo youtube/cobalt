@@ -19,6 +19,7 @@
 #include <memory>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
@@ -31,10 +32,15 @@
 
 namespace media {
 
-// Custom deleter for Starboard Audio Sink.
+class StarboardAudioSinkApi;
+
+// Custom deleter for Starboard Audio Sink. Destroys the sink with |api|, which
+// must be the StarboardAudioSinkApi that created it.
 struct SbAudioSinkDeleter {
   using pointer = SbAudioSink;
   void operator()(SbAudioSink sink) const;
+
+  raw_ptr<StarboardAudioSinkApi> api = nullptr;
 };
 
 // AudioRendererSink backed by a Starboard audio sink. Used for WebAudio.
@@ -51,9 +57,12 @@ struct SbAudioSinkDeleter {
 class MEDIA_EXPORT CobaltAudioRendererSink final : public AudioRendererSink {
  public:
   // |sink_task_runner| may be null to run all Starboard sink operations
-  // synchronously on the calling thread.
-  explicit CobaltAudioRendererSink(
-      scoped_refptr<base::SequencedTaskRunner> sink_task_runner);
+  // synchronously on the calling thread. The Starboard audio sink calls go
+  // through |starboard_audio_sink_api|, which must outlive this sink (see
+  // StarboardAudioSinkApi).
+  CobaltAudioRendererSink(
+      scoped_refptr<base::SequencedTaskRunner> sink_task_runner,
+      StarboardAudioSinkApi* starboard_audio_sink_api);
 
   CobaltAudioRendererSink(const CobaltAudioRendererSink&) = delete;
   CobaltAudioRendererSink& operator=(const CobaltAudioRendererSink&) = delete;
@@ -107,6 +116,7 @@ class MEDIA_EXPORT CobaltAudioRendererSink final : public AudioRendererSink {
   AudioSinkUniquePtr CreateAudioSink(int sampling_frequency_hz);
 
   const scoped_refptr<base::SequencedTaskRunner> sink_task_runner_;
+  const raw_ptr<StarboardAudioSinkApi> starboard_audio_sink_api_;
   THREAD_CHECKER(main_thread_checker_);
 
   SbMediaAudioSampleType output_sample_type_;

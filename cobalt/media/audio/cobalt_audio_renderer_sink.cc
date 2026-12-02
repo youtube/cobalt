@@ -59,6 +59,7 @@ void RecordSbAudioSinkCreateLatency(base::TimeDelta elapsed) {
 
 // Wraps SbAudioSinkCreate() and records its latency to UMA.
 SbAudioSink CreateSbAudioSinkWithUmaLatency(
+    StarboardAudioSinkApi* starboard_audio_sink_api,
     int channels,
     int sampling_frequency_hz,
     SbMediaAudioSampleType audio_sample_type,
@@ -69,7 +70,7 @@ SbAudioSink CreateSbAudioSinkWithUmaLatency(
     SbAudioSinkConsumeFramesFunc consume_frames_func,
     void* context) {
   base::ElapsedTimer timer;
-  SbAudioSink audio_sink = GetStarboardAudioSinkApi()->Create(
+  SbAudioSink audio_sink = starboard_audio_sink_api->Create(
       channels, sampling_frequency_hz, audio_sample_type,
       audio_frame_storage_type, frame_buffers, frames_per_channel,
       update_source_status_func, consume_frames_func, context);
@@ -79,12 +80,14 @@ SbAudioSink CreateSbAudioSinkWithUmaLatency(
 }  // namespace
 
 void SbAudioSinkDeleter::operator()(SbAudioSink sink) const {
-  GetStarboardAudioSinkApi()->Destroy(sink);
+  api->Destroy(sink);
 }
 
 CobaltAudioRendererSink::CobaltAudioRendererSink(
-    scoped_refptr<base::SequencedTaskRunner> sink_task_runner)
-    : sink_task_runner_(std::move(sink_task_runner)) {}
+    scoped_refptr<base::SequencedTaskRunner> sink_task_runner,
+    StarboardAudioSinkApi* starboard_audio_sink_api)
+    : sink_task_runner_(std::move(sink_task_runner)),
+      starboard_audio_sink_api_(starboard_audio_sink_api) {}
 
 CobaltAudioRendererSink::~CobaltAudioRendererSink() = default;
 
@@ -164,7 +167,7 @@ void CobaltAudioRendererSink::StartInternal() {
 
   frames_per_channel_ = std::max(
       AlignUp(
-          GetStarboardAudioSinkApi()->GetMinBufferSizeInFrames(
+          starboard_audio_sink_api_->GetMinBufferSizeInFrames(
               params_.channels(), output_sample_type_, params_.sample_rate()) +
               frames_per_render_buffer * kDefaultFramesPerRenderBufferPadding,
           frames_per_render_buffer),
@@ -222,11 +225,14 @@ void CobaltAudioRendererSink::FlushInternal() {
 
 CobaltAudioRendererSink::AudioSinkUniquePtr
 CobaltAudioRendererSink::CreateAudioSink(int sampling_frequency_hz) {
-  return AudioSinkUniquePtr(CreateSbAudioSinkWithUmaLatency(
-      params_.channels(), sampling_frequency_hz, output_sample_type_,
-      kSbMediaAudioFrameStorageTypeInterleaved, &output_frame_buffers_[0],
-      frames_per_channel_, &CobaltAudioRendererSink::UpdateSourceStatusFunc,
-      &CobaltAudioRendererSink::ConsumeFramesFunc, /*context=*/this));
+  return AudioSinkUniquePtr(
+      CreateSbAudioSinkWithUmaLatency(
+          starboard_audio_sink_api_, params_.channels(), sampling_frequency_hz,
+          output_sample_type_, kSbMediaAudioFrameStorageTypeInterleaved,
+          &output_frame_buffers_[0], frames_per_channel_,
+          &CobaltAudioRendererSink::UpdateSourceStatusFunc,
+          &CobaltAudioRendererSink::ConsumeFramesFunc, /*context=*/this),
+      SbAudioSinkDeleter{starboard_audio_sink_api_});
 }
 
 bool CobaltAudioRendererSink::SetVolume(double volume) {
