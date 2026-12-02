@@ -12,19 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-<<<<<<< ours
-=======
 #include <memory>
 
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/test_simple_task_runner.h"
 #include "base/threading/hang_watcher.h"
 #include "base/threading/threading_features.h"
 #include "base/time/time.h"
-#include "base/unguessable_token.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
->>>>>>> theirs
 #include "cobalt/shell/browser/shell.h"
 #include "cobalt/shell/browser/shell_test_support.h"
 #include "content/test/test_web_contents.h"
@@ -82,13 +77,9 @@ class LifecycleTest : public ShellTestBase {
   }
 
   void TearDown() override {
-<<<<<<< ours
-=======
-    media::StarboardRenderer::ResumeActiveRenderers();
     if (platform_) {
       cobalt::CobaltLifecycleManager::GetInstance()->RemoveObserver(platform_);
     }
->>>>>>> theirs
     if (shell_) {
       EXPECT_CALL(*platform_, DestroyShell(shell_));
       EXPECT_CALL(*platform_, CleanUp(shell_));
