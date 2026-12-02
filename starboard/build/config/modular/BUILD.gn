@@ -12,11 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/sanitizers/sanitizers.gni")
 import("//starboard/build/config/sanitizers.gni")
+
+# The runtimes of these sanitizers intercept some functions that the hermetic
+# libraries define themselves.
+intercepting_sanitizer = is_asan || is_msan || is_tsan
 
 # Export only what the loaders look up in a modular library.
 config("exports") {
-  if (!use_asan && !use_tsan) {
+  if (!intercepting_sanitizer) {
     inputs = [ "exports.lst" ]
     ldflags =
         [ "-Wl,--version-script=" + rebase_path(inputs[0], root_build_dir) ]
@@ -24,7 +29,7 @@ config("exports") {
 }
 
 config("evergreen_exports") {
-  if (!use_asan && !use_tsan) {
+  if (!intercepting_sanitizer) {
     inputs = [ "evergreen-exports.lst" ]
     ldflags =
         [ "-Wl,--version-script=" + rebase_path(inputs[0], root_build_dir) ]
@@ -34,9 +39,7 @@ config("evergreen_exports") {
 config("modular") {
   ldflags = [ "-nostdlib" ]
 
-  # The sanitizers intercept some functions that the hermetic libraries
-  # define themselves.
-  if (!use_asan && !use_tsan) {
+  if (!intercepting_sanitizer) {
     ldflags += [ "-Wl,-Bsymbolic" ]
   }
 
@@ -115,7 +118,7 @@ config("modular") {
     ]
   }
 
-  if (use_asan) {
+  if (is_asan) {
     cflags += [
       "-fsanitize=address",
       "-fno-omit-frame-pointer",
@@ -127,7 +130,7 @@ config("modular") {
       defines += [ "ASAN_SYMBOLIZER_PATH=\"" +
                    rebase_path(asan_symbolizer_path, "") + "\"" ]
     }
-  } else if (use_tsan) {
+  } else if (is_tsan) {
     cflags += [
       "-fsanitize=thread",
       "-fno-omit-frame-pointer",
