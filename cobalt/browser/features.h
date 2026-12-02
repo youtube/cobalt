@@ -228,11 +228,28 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // across sessions.
 BASE_DECLARE_FEATURE(kCobaltStabilityMetricsDeduplication);
 
+<<<<<<< ours
 // Preconnects to the initial launch URL origin during PreMainMessageLoopRun()
 // while WebContents creation is deferred to ShellManager.launchShell(), so DNS
 // resolution and TCP/TLS handshakes overlap with browser/UI startup before the
 // first navigation starts.
 BASE_DECLARE_FEATURE(kCobaltStartupPreconnect);
+=======
+// Also writes HttpServerProperties to disk when the app is paused, instead of
+// leaving it to its 60 s write-coalescing timer, which a background kill does
+// not honor.
+BASE_DECLARE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause);
+
+// Gates independent Finch/Mendel experimentation on Cobalt's on-disk HTTP cache
+// capacity (DIR_CACHE/Cache), decoupled from V8 code-cache optimizations. When
+// enabled, `cobalt_http_cache_size_bytes` (default: 12 MiB on Android, 9 MiB
+// on non-Android, clamped to [1048576, 1073741824]) overrides Android's 25 MiB
+// default and sets the non-Android configured HTTP quota for additive
+// validation against `kSbMaxSystemPathCacheDirectorySize` in
+// `ResolveCacheQuotas()`.
+BASE_DECLARE_FEATURE(kCobaltHttpCacheQuota);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltMaxHttpCacheSizeBytes);
+>>>>>>> theirs
 
 // Gates V8 JavaScript generated code cache optimizations:
 // 1. Raises `Code Cache/js` capacity via
