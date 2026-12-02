@@ -1940,7 +1940,7 @@ TEST_F(DiskCacheBackendTest, ShaderCacheEnumerationReadData) {
 // top-K MRU entries, skips ReadData() LRU refreshes in SHADER_CACHE mode, and
 // promotes entries on OnExternalCacheHit().
 TEST_F(DiskCacheBackendTest, SimpleShaderCacheEnumerationReadDataAndHitRank) {
-  SetSimpleCacheMode();
+  SetBackendToTest(BackendToTest::kSimple);
   SetCacheType(net::SHADER_CACHE);
   InitCache();
 
