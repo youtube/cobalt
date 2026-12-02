@@ -20,8 +20,13 @@ namespace media {
 
 namespace {
 
-// Forwards every call to Starboard. It has no state, so one instance is shared
-// by all threads.
+// Forwards every call to Starboard.
+//
+// Lifetime and ownership: Only created by GetDefaultStarboardAudioSinkApi(),
+// which keeps a single instance in a base::NoDestructor, so it is never
+// destroyed.
+//
+// Threading model: It has no state, so it can be called from any thread.
 class DefaultStarboardAudioSinkApi final : public StarboardAudioSinkApi {
  public:
   SbAudioSink Create(
