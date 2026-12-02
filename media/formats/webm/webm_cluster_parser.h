@@ -213,7 +213,7 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
   WebMParserClient* OnListStart(int id) override;
   bool OnListEnd(int id) override;
   bool OnUInt(int id, int64_t val) override;
-<<<<<<< ours
+<<<<<<< HEAD
   bool OnBinary(int id, base::span<const uint8_t> data) override;
 =======
   bool OnBinary(int id, const uint8_t* data, int size) override;
@@ -223,7 +223,7 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
                 int offset,
                 int size) override;
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   bool ParseBlock(bool is_simple_block,
                   base::span<const uint8_t> buf,

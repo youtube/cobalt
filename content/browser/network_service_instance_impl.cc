@@ -786,7 +786,7 @@ base::CallbackListSubscription RegisterNetworkServiceProcessGoneHandler(
   return GetProcessGoneHandlersList().Add(std::move(handler));
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 void AddNetworkServiceProcessObserver(NetworkServiceProcessObserver* observer) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   if (!g_observed_network_service) {
@@ -808,7 +808,7 @@ void RemoveNetworkServiceProcessObserver(
 #if BUILDFLAG(IS_CHROMEOS)
 =======
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 net::NetworkChangeNotifier* GetNetworkChangeNotifier() {
   return BrowserMainLoop::GetInstance()->network_change_notifier();
 }

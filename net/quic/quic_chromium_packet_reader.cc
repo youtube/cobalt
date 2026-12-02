@@ -60,7 +60,7 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
       yield_after_packets_(yield_after_packets),
       yield_after_duration_(yield_after_duration),
       yield_after_(quic::QuicTime::Infinite()),
-<<<<<<< ours
+<<<<<<< HEAD
       read_buffer_(base::MakeRefCounted<IOBufferWithSize>(
           use_read_multiple_ ? kNumPacketsToRead * kReadBufferSize
                              : kReadBufferSize)),
@@ -71,12 +71,12 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
 #else
       read_buffer_(base::MakeRefCounted<IOBufferWithSize>(kReadBufferSize)),
 #endif
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
       net_log_(net_log) {}
 
 QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
 
-<<<<<<< ours
+<<<<<<< HEAD
 // Do not start a new read if the reader is already busy (either waiting
 // for a socket read to complete, or processing buffered packets from a
 // previous batch). During these states, `read_pending_` remains true to
@@ -248,7 +248,7 @@ void QuicChromiumPacketReader::StartReading() {
     }
   }
 #endif
->>>>>>> theirs
+>>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   for (;;) {
 
