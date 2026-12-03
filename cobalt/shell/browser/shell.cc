@@ -266,6 +266,13 @@ bool CanSplashScreenPlayVideo(std::optional<bool> can_play_video_for_testing) {
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 }
 
+// Whether the main page is hidden while the video splash screen is shown.
+bool HidesMainPageDuringSplashScreen(bool is_video_splash_screen) {
+  return is_video_splash_screen &&
+         base::FeatureList::IsEnabled(
+             cobalt::features::kHideMainPageDuringVideoSplashScreen);
+}
+
 // Owning pointer. We can not use unique_ptr as a global. That introduces a
 // static constructor/destructor.
 // Acquired in Shell::Init(), released in Shell::Shutdown().
@@ -1341,7 +1348,7 @@ void Shell::ScheduleSwitchToMainWebContents() {
           << "ms, remaining delay: " << remaining_delay.InMilliseconds()
           << "ms.";
   if (web_contents_) {
-    if (is_video_splash_screen_) {
+    if (HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
       // Send hidden event to WebApp if it's video-based splash screen.
       web_contents_->WasHidden();
     }
@@ -1380,7 +1387,8 @@ void Shell::SwitchToMainWebContents(
     if (web_contents_) {
       CHECK(GetPlatform());
       GetPlatform()->UpdateContents(this);
-      if (GetPlatform()->IsVisible() || is_video_splash_screen_) {
+      if (GetPlatform()->IsVisible() ||
+          HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
         web_contents_->WasShown();
       }
       if (web_contents()->GetRenderWidgetHostView()) {
