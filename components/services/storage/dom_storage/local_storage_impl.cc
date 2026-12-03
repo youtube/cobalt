@@ -44,6 +44,10 @@
 #include "storage/common/database/database_identifier.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "third_party/leveldatabase/env_chromium.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace storage {
 
 // LevelDB database schema
@@ -83,6 +87,31 @@ const int64_t kCurrentLocalStorageSchemaVersion = 1;
 // After this many consecutive commit errors we'll throw away the entire
 // database.
 const int kCommitErrorThreshold = 8;
+
+#if BUILDFLAG(IS_COBALT)
+// Records the OS error behind a failed open, a failed VERSION read, or the
+// first failed commit of a run of failures, so fleet data shows which failures
+// happen. FILE_OK means LevelDB reported no OS error (e.g. corruption).
+void RecordDatabaseFileError(std::string_view stage,
+                             const leveldb::Status& status) {
+  leveldb_env::MethodID method = leveldb_env::kNumEntries;
+  base::File::Error error = base::File::FILE_OK;
+  leveldb_env::ParseMethodAndError(status, &method, &error);
+
+  const int sample = -error;
+  const int boundary = -base::File::FILE_ERROR_MAX;
+  if (stage == "Open") {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Open",
+                                  sample, boundary);
+  } else if (stage == "Read") {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Read",
+                                  sample, boundary);
+  } else if (stage == "Commit") {
+    base::UmaHistogramExactLinear(
+        "Cobalt.LocalStorage.DatabaseFileError.Commit", sample, boundary);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Limits on the cache size and number of areas in memory, over which the areas
 // are purged.
@@ -674,6 +703,9 @@ void LocalStorageImpl::OnDatabaseOpened(leveldb::Status status) {
     // If we failed to open the database, try to delete and recreate the
     // database, or ultimately fallback to an in-memory database.
 #if BUILDFLAG(IS_COBALT)
+    if (!in_memory_) {
+      RecordDatabaseFileError("Open", status);
+    }
     base::UmaHistogramEnumeration("Cobalt.LocalStorage.DatabaseOpenError",
                                   leveldb_env::GetLevelDBStatusUMAValue(status),
                                   leveldb_env::LEVELDB_STATUS_MAX);
@@ -726,6 +758,9 @@ void LocalStorageImpl::OnGotDatabaseVersion(leveldb::Status status,
   } else {
     // Other read error. Possibly database corruption.
 #if BUILDFLAG(IS_COBALT)
+    if (!in_memory_) {
+      RecordDatabaseFileError("Read", status);
+    }
     base::UmaHistogramEnumeration("Cobalt.LocalStorage.DatabaseReadError",
                                   leveldb_env::GetLevelDBStatusUMAValue(status),
                                   leveldb_env::LEVELDB_STATUS_MAX);
@@ -808,6 +843,13 @@ void LocalStorageImpl::DeleteAndRecreateDatabase() {
 
 void LocalStorageImpl::OnDBDestroyed(bool recreate_in_memory,
                                      leveldb::Status status) {
+#if BUILDFLAG(IS_COBALT)
+  // DestroyDB() deletes nothing while another holder keeps the LOCK, and only
+  // part of the files if some deletes fail, so not every wipe loses data.
+  base::UmaHistogramEnumeration("Cobalt.LocalStorage.DatabaseWipeResult",
+                                leveldb_env::GetLevelDBStatusUMAValue(status),
+                                leveldb_env::LEVELDB_STATUS_MAX);
+#endif  // BUILDFLAG(IS_COBALT)
   // We're essentially ignoring the status here. Even if destroying failed we
   // still want to go ahead and try to recreate.
   InitiateConnection(recreate_in_memory);
@@ -968,11 +1010,27 @@ void LocalStorageImpl::OnCommitResult(leveldb::Status status) {
          connection_state_ == CONNECTION_SHUTDOWN)
       << connection_state_;
   if (status.ok()) {
+#if BUILDFLAG(IS_COBALT)
+    if (commit_error_count_ > 0 && !in_memory_) {
+      // How many commits failed in a row before one succeeded. The failed
+      // batches were dropped, so their changes are lost unless the same keys
+      // were written again.
+      base::UmaHistogramCounts100("Cobalt.LocalStorage.CommitErrorStreak",
+                                  commit_error_count_);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     commit_error_count_ = 0;
     return;
   }
 
   commit_error_count_++;
+#if BUILDFLAG(IS_COBALT)
+  if (commit_error_count_ == 1 && !in_memory_) {
+    // Once per run of failures, including runs that end in shutdown or a kill
+    // and so never record CommitErrorStreak.
+    RecordDatabaseFileError("Commit", status);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   if (commit_error_count_ > kCommitErrorThreshold &&
       connection_state_ != CONNECTION_SHUTDOWN) {
     if (tried_to_recover_from_commit_errors_) {
