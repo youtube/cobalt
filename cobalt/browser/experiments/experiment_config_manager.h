@@ -31,14 +31,17 @@ enum class ExperimentConfigType {
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
+// LINT.IfChange(FinchConfigOutcome)
 enum class FinchConfigOutcome {
   kRegularConfig = 0,
   kSafeConfig = 1,
   kEmptyConfigCrashStreak = 2,
   kEmptyConfigExpired = 3,
   kEmptyConfigRollback = 4,
-  kMaxValue = kEmptyConfigRollback
+  kFieldTrialTestingConfig = 5,
+  kMaxValue = kFieldTrialTestingConfig
 };
+// LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:FinchConfigOutcome)
 
 // This class manages the content of the experiment config stored on disk.
 class ExperimentConfigManager {
@@ -68,9 +71,17 @@ class ExperimentConfigManager {
   // variations::prefs::kVariationsCrashStreak.
   void StoreSafeConfig();
 
+  // Records that the compiled-in FieldTrialTestingConfig was applied at
+  // startup instead of loading the persisted experiment config. Caches
+  // kEmptyConfig so subsequent calls to GetExperimentConfigType() or
+  // StoreSafeConfig() do not re-evaluate or promote the unused persisted
+  // config.
+  void RecordFieldTrialTestingConfigApplied();
+
   void ResetForTesting() {
     cached_config_type_.reset();
     called_store_safe_config_ = false;
+    is_crash_safe_mode_ = false;
   }
 
   // Public getter for testing.

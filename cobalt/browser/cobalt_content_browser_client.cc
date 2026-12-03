@@ -1435,11 +1435,15 @@ bool ShouldUseFieldTrialTestingConfig(const base::CommandLine& command_line) {
 
 void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
     base::FeatureList* feature_list) {
+  auto* global_features = GlobalFeatures::GetInstance();
+  auto* experiment_config_manager =
+      global_features->experiment_config_manager();
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
 #if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
   if (ShouldUseFieldTrialTestingConfig(command_line)) {
     LOG(INFO) << "Applying FieldTrialTestingConfig.";
+    experiment_config_manager->RecordFieldTrialTestingConfigApplied();
     variations::AssociateDefaultFieldTrialConfig(
         base::DoNothing(),
         variations::ClientFilterableState::GetCurrentPlatform(),
@@ -1456,10 +1460,6 @@ void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
                     "excluded from the build.";
   }
 #endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
-
-  auto* global_features = GlobalFeatures::GetInstance();
-  auto* experiment_config_manager =
-      global_features->experiment_config_manager();
 
   // All Cobalt features are associated with the same field trial. This is for
   // easier feature param lookup.
