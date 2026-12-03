@@ -20,6 +20,7 @@
 #include <string_view>
 
 #include "starboard/common/log.h"
+#include "starboard/common/media_buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -110,6 +111,7 @@ TEST_F(ParseVideoCodecTest, InvalidAv1) {
   EXPECT_FALSE(Parse("av01.0.04M.10.0.110.09.16.09.2"));
 }
 
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
 TEST_F(ParseVideoCodecTest, ShortFormAv2) {
   for (const char* codec :
        {"av02.0.08M.10", "av2E.0.08M.10", "av2e.0.08M.10", "av02.00.08M.10"}) {
@@ -164,6 +166,15 @@ TEST_F(ParseVideoCodecTest, InvalidAv2) {
   EXPECT_FALSE(Parse("av02.0.08M.10.3.22.09.16.09.2"));
   EXPECT_FALSE(Parse("av02.0.08M.10.3.22.09.16.09.0.0"));
 }
+#else   // BUILDFLAG(STARBOARD_ENABLE_AV2)
+TEST_F(ParseVideoCodecTest, Av2DisabledByBuildFlag) {
+  for (const char* codec : {"av02.0.08M.10", "av2E.0.08M.10", "av2e.0.08M.10",
+                            "av02.2.13H.12.3.22.09.16.09.1"}) {
+    SCOPED_TRACE(codec);
+    EXPECT_FALSE(Parse(codec));
+  }
+}
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 
 TEST_F(ParseVideoCodecTest, Avc) {
   ASSERT_TRUE(Parse("avc1.640028"));

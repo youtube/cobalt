@@ -15,6 +15,13 @@
 # The "common" target contains facilities provided by Starboard that are common
 # to all platforms.
 
+import("//build/buildflag_header.gni")
+
+buildflag_header("media_buildflags") {
+  header = "media_buildflags.h"
+  flags = [ "STARBOARD_ENABLE_AV2=$sb_enable_av2" ]
+}
+
 source_set("common_headers_only") {
   sources = [
     "log.h",
@@ -31,6 +38,7 @@ static_library("common") {
 
   public_deps = [
     ":common_headers_only",
+    ":media_buildflags",
     "//starboard:starboard_headers_only",
   ]
 

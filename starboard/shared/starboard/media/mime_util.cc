@@ -21,6 +21,7 @@
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
+#include "starboard/common/media_buildflags.h"
 #include "starboard/log.h"
 #include "starboard/shared/starboard/media/key_system_supportability_cache.h"
 #include "starboard/shared/starboard/media/media_support_internal.h"
@@ -145,11 +146,19 @@ bool IsSupportedVideoCodec(const ParsedMimeInfo& mime_info) {
       return false;  // No associated container in YT.
     case kSbMediaVideoCodecVc1:
     case kSbMediaVideoCodecAv1:
-    case kSbMediaVideoCodecAv2:
       if (mime_type.subtype() != "mp4") {
         return false;
       }
       break;
+    case kSbMediaVideoCodecAv2:
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+      if (mime_type.subtype() != "mp4") {
+        return false;
+      }
+      break;
+#else   // BUILDFLAG(STARBOARD_ENABLE_AV2)
+      return false;
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
     case kSbMediaVideoCodecVp8:
       if (mime_type.subtype() != "webm") {
         return false;

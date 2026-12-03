@@ -22,6 +22,7 @@
 #include <string_view>
 
 #include "starboard/common/log.h"
+#include "starboard/common/media_buildflags.h"
 #include "starboard/common/string.h"
 #include "starboard/common/string_util.h"
 
@@ -279,6 +280,7 @@ std::optional<ParsedVideoCodec> ParseAv1Info(std::string_view codec) {
   return info;
 }
 
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
 // This function parses an AV2 codec string as specified by
 // https://aomediacodec.github.io/av2-isobmff/main/#codecsparam:
 //
@@ -435,6 +437,7 @@ std::optional<ParsedVideoCodec> ParseAv2Info(std::string_view codec) {
 
   return info;
 }
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 
 // This function parses an h264 codec in the form of {avc1|avc3}.PPCCLL as
 // specified by https://tools.ietf.org/html/rfc6381#section-3.3.
@@ -1005,10 +1008,12 @@ std::optional<ParsedVideoCodec> ParseVideoCodec(std::string_view codec_string) {
   if (StartsWith(codec_string, "av01.")) {
     return ParseAv1Info(codec_string);
   }
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
   if (StartsWith(codec_string, "av02.") || StartsWith(codec_string, "av2E.") ||
       StartsWith(codec_string, "av2e.")) {
     return ParseAv2Info(codec_string);
   }
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
   if (StartsWith(codec_string, "avc1.") || StartsWith(codec_string, "avc3.")) {
     return ParseH264Info(codec_string);
   }
