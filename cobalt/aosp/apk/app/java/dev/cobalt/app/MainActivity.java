@@ -18,6 +18,8 @@ import static dev.cobalt.util.Log.TAG;
 
 import android.app.Activity;
 import android.app.Service;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,6 +42,9 @@ import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.chromium.base.metrics.UmaRecorderHolder;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
@@ -52,13 +57,16 @@ import org.jni_zero.NativeMethods;
  */
 @JNINamespace("starboard")
 public class MainActivity extends BaseCobaltActivity {
+  // Manifest meta-data holding the apk's loader arguments, written by modular_apk.gni.
+  private static final String META_DATA_LOADER_ARGS = "dev.cobalt.app.LoaderArgs";
+
   static {
     // Each aosp apk ships exactly one app loader under its natural name
     // via android_apk shared_libraries: libloader_app.so for the production
-    // app or libelf_loader_sandbox.so for everything else. Load whichever is
-    // present.
+    // app or libelf_loader_sandbox.so for everything else in Evergreen builds,
+    // and libstarboard.so in non-Evergreen builds. Load whichever is present.
     UnsatisfiedLinkError loadError = null;
-    for (String lib : new String[] {"loader_app", "elf_loader_sandbox"}) {
+    for (String lib : new String[] {"loader_app", "elf_loader_sandbox", "starboard"}) {
       try {
         System.loadLibrary(lib);
         loadError = null;
@@ -279,6 +287,39 @@ public class MainActivity extends BaseCobaltActivity {
 
   private void sendBackKey(int action) {
     MainActivityJni.get().nativeSendKeyEvent(KeyEvent.KEYCODE_BACK, action, 0, 0);
+  }
+
+  @Override
+  protected String[] getArgs() {
+    ArrayList<String> args = new ArrayList<>(Arrays.asList(super.getArgs()));
+    args.addAll(getLoaderArgs());
+    return args.toArray(new String[0]);
+  }
+
+  /**
+   * Returns the arguments the apk's loader needs, such as the module to load, which modular_apk.gni
+   * writes into the manifest meta-data.
+   */
+  protected List<String> getLoaderArgs() {
+    String loaderArgs = getApplicationMetaData().getString(META_DATA_LOADER_ARGS);
+    if (loaderArgs == null) {
+      return new ArrayList<>();
+    }
+    return Arrays.asList(loaderArgs.split(" "));
+  }
+
+  /** Returns the application meta-data, or an empty bundle if it cannot be read. */
+  private Bundle getApplicationMetaData() {
+    try {
+      ApplicationInfo info =
+          getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA);
+      if (info.metaData != null) {
+        return info.metaData;
+      }
+    } catch (PackageManager.NameNotFoundException e) {
+      Log.e(TAG, "Failed to read the application meta-data", e);
+    }
+    return new Bundle();
   }
 
   /**

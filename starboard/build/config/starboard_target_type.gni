@@ -22,6 +22,10 @@ declare_args() {
   }
 }
 
+if (is_android) {
+  import("//starboard/build/config/aosp_jni_library.gni")
+}
+
 if (starboard_target_type == "") {
   if (sb_is_modular && !use_evergreen) {
     starboard_target_type = "shared_library"
@@ -61,7 +65,16 @@ template("starboard_platform_target") {
     }
   }
 
-  target(starboard_target_type, target_name) {
+  # On Android, a Starboard shared library is the app's native library, which
+  # loads the Cobalt module, so it also holds the JNI glue.
+  _is_jni_library = is_android && starboard_target_type == "shared_library"
+  if (_is_jni_library) {
+    _target_type = "aosp_jni_library"
+  } else {
+    _target_type = starboard_target_type
+  }
+
+  target(_target_type, target_name) {
     forward_variables_from(invoker, [ "extra_configs" ])
     visibility = [
       ":*",
@@ -77,5 +90,15 @@ template("starboard_platform_target") {
     }
 
     public_deps = [ ":${target_name}_deps" ]
+
+    if (_is_jni_library) {
+      # The apk of every module packages it.
+      visibility += [ "*" ]
+
+      # Cobalt resolves the Starboard symbols from this library at load time.
+      configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
+
+      deps = [ "//starboard/aosp/shared:starboard_loader" ]
+    }
   }
 }
