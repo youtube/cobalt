@@ -495,6 +495,11 @@ jobs:
           sed -i '/cc_wrapper/d' ${OUT_DIR}/args.gn
           echo 'cc_wrapper = "ccache"' >> ${OUT_DIR}/args.gn
 
+          # gn.py already ran `gn gen --check` above. This second generation is
+          # not redundant: the args.gn edits made after gn.py (fast_build knobs
+          # and cc_wrapper) only take effect on a new `gn gen`. The first run's
+          # --check is the header-dependency gate; its generated files are then
+          # replaced here.
           echo "====> Re-running gn gen..."
           retry 3 5 gn gen ${OUT_DIR}
 
