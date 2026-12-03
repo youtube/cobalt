@@ -110,6 +110,10 @@ extern const base::Feature kDisableSplashScreen;
 // Forces the display of a video as the splash screen.
 extern const base::Feature kForceVideoSplashScreen;
 
+// Hides the main page from when it has loaded until the video splash screen
+// switches to it. Enabled by default.
+BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
+
 // Enables reading the splash screen assets that the WebApp cached with the
 // Cache API of the splash domain (splash.webm, splash.png). When disabled, the
 // splash screen uses its built-in assets without reading the cache. Disabled by
