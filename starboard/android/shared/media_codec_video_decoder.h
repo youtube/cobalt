@@ -191,6 +191,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // Cancels a pending codec creation retry, if any, releasing the buffered
   // inputs and the output surface kept for it.
   void CancelPendingCodecCreationRetry();
+  // Signals kNeedMoreInput while |pending_input_buffers_| has capacity during a
+  // pending codec creation retry.
+  void NotifyNeedMoreInputForPendingRetry();
   void TeardownCodec();
 
   void WriteInputBuffersInternal(const InputBuffers& input_buffers);
@@ -349,8 +352,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // Codec creation retries, from the `Media.VideoCodecCreationRetry` H5VCC
   // setting (see kMediaVideoCodecCreationRetry). 0 when retries are disabled.
   const int max_codec_creation_retries_;
-  // Attempt n waits n * |codec_creation_retry_base_delay_usec_|.
-  const int64_t codec_creation_retry_base_delay_usec_;
+  // Attempt n waits n * |codec_creation_retry_base_delay_us_|.
+  const int64_t codec_creation_retry_base_delay_us_;
   // Retries scheduled in the current codec initialization episode; reset on
   // successful codec creation, cancellation, and Reset().
   int codec_creation_retry_attempts_ = 0;

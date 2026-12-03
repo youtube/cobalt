@@ -197,8 +197,7 @@ int GetMaxCodecCreationRetries(const ExperimentalFeatures& features) {
   return setting > 0 ? setting & 0xFF : 0;
 }
 
-int64_t GetCodecCreationRetryBaseDelayUsec(
-    const ExperimentalFeatures& features) {
+int64_t GetCodecCreationRetryBaseDelayUs(const ExperimentalFeatures& features) {
   const int setting = features.Get(kMediaVideoCodecCreationRetry).value_or(0);
   return setting > 0 ? ((setting >> 8) & 0xFF) * int64_t{1'000} : 0;
 }
@@ -403,7 +402,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       number_of_preroll_frames_(initial_number_of_preroll_frames_),
       max_codec_creation_retries_(
           GetMaxCodecCreationRetries(pipeline_config.experimental_features)),
-      codec_creation_retry_base_delay_usec_(GetCodecCreationRetryBaseDelayUsec(
+      codec_creation_retry_base_delay_us_(GetCodecCreationRetryBaseDelayUs(
           pipeline_config.experimental_features)),
       surface_texture_bridge_(
           output_mode_ == kSbPlayerOutputModeDecodeToTexture
@@ -464,9 +463,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(ignore_stale_rendered_frames_after_seek_)
                << ", decoder_improvements_flags="
                << decoder_improvements_flags_;
-  SB_LOG_IF(INFO, max_codec_creation_retries_ > 0)
-      << "Video codec creation retries=" << max_codec_creation_retries_
-      << ", base delay(ms)=" << codec_creation_retry_base_delay_usec_ / 1000;
+  SB_LOG(INFO) << "Video codec creation retries=" << max_codec_creation_retries_
+               << ", base delay(ms)="
+               << codec_creation_retry_base_delay_us_ / 1000;
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
@@ -628,7 +627,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     // Re-initialize the codec now if it was torn down either in |Reset| or
     // because we need to change the color metadata. Skip this when a codec
     // creation retry is already pending; the retry job will create it.
-    if (!needs_fps_to_initialize_codec_ && media_decoder_ == NULL &&
+    if (!needs_fps_to_initialize_codec_ && media_decoder_ == nullptr &&
         !codec_creation_retry_job_) {
       auto result = InitializeCodec(input_buffers.front()->video_stream_info());
       if (!result) {
@@ -650,11 +649,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     SB_CHECK(!media_decoder_);
     pending_input_buffers_.insert(pending_input_buffers_.end(),
                                   input_buffers.begin(), input_buffers.end());
-    // Apply the same back-pressure as MediaCodecDecoder's input queue.
-    if (pending_input_buffers_.size() <
-        static_cast<size_t>(kMaxPendingInputsSize)) {
-      decoder_status_cb_(kNeedMoreInput, /*frame=*/nullptr);
-    }
+    NotifyNeedMoreInputForPendingRetry();
     return;
   }
 
@@ -678,12 +673,10 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       ReportError(kSbPlayerErrorDecode, error_message);
       return;
     }
-    if (codec_creation_retry_job_ &&
-        pending_input_buffers_.size() <
-            static_cast<size_t>(kMaxPendingInputsSize)) {
+    if (codec_creation_retry_job_) {
       // InitializeCodec() above may have scheduled a retry; keep requesting
       // inputs while it is pending, as is done above for later inputs.
-      decoder_status_cb_(kNeedMoreInput, /*frame=*/nullptr);
+      NotifyNeedMoreInputForPendingRetry();
     }
     return;
   }
@@ -925,15 +918,18 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
     j_acquired_video_surface_.Reset(*j_output_surface);
   }
   ++codec_creation_retry_attempts_;
-  const int64_t delay_usec =
-      codec_creation_retry_attempts_ * codec_creation_retry_base_delay_usec_;
+  const int64_t delay_us =
+      codec_creation_retry_attempts_ * codec_creation_retry_base_delay_us_;
   SB_LOG(WARNING) << "MediaCodec creation failed (" << result.error()
-                  << "), retrying in " << delay_usec / 1000 << "ms, "
+                  << "), retrying in " << delay_us / 1000 << "ms, "
                   << (max_codec_creation_retries_ -
                       codec_creation_retry_attempts_)
                   << " retries left.";
   codec_creation_retry_job_ =
-      Schedule([this] { RetryCodecCreation(); }, delay_usec);
+      Schedule([this] { RetryCodecCreation(); }, delay_us);
+  if (!codec_creation_retry_job_) {
+    return result;
+  }
   return Success();
 }
 
@@ -1098,12 +1094,15 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
     ReportError(kSbPlayerErrorDecode, error_message);
     return;
   }
-  if (media_decoder_) {
-    SB_LOG(INFO) << "MediaCodec created successfully after retry.";
-    // The end of stream may have been written while the retry was pending.
-    if (end_of_stream_written_) {
-      media_decoder_->WriteEndOfStream();
-    }
+  if (codec_creation_retry_job_) {
+    // InitializeCodec() failed and scheduled another retry.
+    return;
+  }
+  SB_CHECK(media_decoder_);
+  SB_LOG(INFO) << "MediaCodec created successfully after retry.";
+  // The end of stream may have been written while the retry was pending.
+  if (end_of_stream_written_) {
+    media_decoder_->WriteEndOfStream();
   }
 }
 
@@ -1120,6 +1119,16 @@ void MediaCodecVideoDecoder::CancelPendingCodecCreationRetry() {
   // other players.
   SB_CHECK(!media_decoder_);
   TeardownCodec();
+}
+
+void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingRetry() {
+  SB_CHECK(codec_creation_retry_job_);
+  SB_CHECK(!media_decoder_);
+  // Apply the same back-pressure as MediaCodecDecoder's input queue.
+  if (pending_input_buffers_.size() <
+      static_cast<size_t>(kMaxPendingInputsSize)) {
+    decoder_status_cb_(kNeedMoreInput, /*frame=*/nullptr);
+  }
 }
 
 void MediaCodecVideoDecoder::TeardownCodec() {
