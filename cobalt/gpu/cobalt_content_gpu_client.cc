@@ -31,7 +31,7 @@
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA) && BUILDFLAG(IS_ANDROID)
 #include "base/task/bind_post_task.h"
-#include "cobalt/wasm/starboard/wasm_player_host.h"
+#include "cobalt/wasm/starboard/wasm_player_host.h"  // nogncheck
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA) && BUILDFLAG(IS_ANDROID)
 
 namespace cobalt {

@@ -490,6 +490,7 @@ test("cobalt_unittests") {
     "//cobalt/common/libc:libc_test",
     "//cobalt/gpu:unit_tests",
     "//cobalt/memory:unit_tests",
+    "//cobalt/wasm/starboard:unit_tests",
     "//cobalt/renderer",
     "//cobalt/shell/browser/migrate_storage_record:unittest",
     "//components/metrics",
