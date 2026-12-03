@@ -154,6 +154,14 @@ class DomStorageDatabase : private base::trace_event::MemoryDumpProvider {
 
   void MakeAllCommitsFailForTesting() { fail_commits_for_testing_ = true; }
 
+#if BUILDFLAG(IS_COBALT)
+  // Makes the next |count| calls to |Commit()| return |status|.
+  void FailNextCommitsForTesting(int count, Status status) {
+    commits_to_fail_for_testing_ = count;
+    commit_failure_for_testing_ = status;
+  }
+#endif
+
   // Use the static factory functions above to construct this class. These
   // constructors are only public for the sake of `base::SequenceBound`.
   DomStorageDatabase(
@@ -202,6 +210,8 @@ class DomStorageDatabase : private base::trace_event::MemoryDumpProvider {
   // True for persistent LocalStorage databases ("leveldb") and false for
   // persistent SessionStorage databases ("Session Storage") or in-memory DBs.
   const bool is_local_storage_ = false;
+  mutable int commits_to_fail_for_testing_ = 0;
+  Status commit_failure_for_testing_;
 #endif  // BUILDFLAG(IS_COBALT)
 
   // Causes all calls to |Commit()| to fail with an IOError for simulated
