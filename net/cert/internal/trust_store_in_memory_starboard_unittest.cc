@@ -17,6 +17,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -93,7 +94,7 @@ class TrustStoreInMemoryStarboardTest : public testing::Test {
   // Writes |cert| in PEM format to |file_name| in the certificate directory.
   // Bundled root certificates are named "<8 hex digits>.0".
   void WriteCert(const std::shared_ptr<const bssl::ParsedCertificate>& cert,
-                 const std::string& file_name) {
+                 std::string_view file_name) {
     std::string pem;
     ASSERT_TRUE(X509Certificate::GetPEMEncodedFromDER(
         cert->der_cert().AsStringView(), &pem));
@@ -101,7 +102,7 @@ class TrustStoreInMemoryStarboardTest : public testing::Test {
   }
 
   std::unique_ptr<TrustStoreInMemoryStarboard> CreateTrustStore() {
-    return std::make_unique<TrustStoreInMemoryStarboard>(cert_dir_.GetPath());
+    return TrustStoreInMemoryStarboard::CreateForTesting(cert_dir_.GetPath());
   }
 
   bool BuildsValidPath(TrustStoreInMemoryStarboard* store,
@@ -134,6 +135,8 @@ class TrustStoreInMemoryStarboardTest : public testing::Test {
   bssl::SimplePathBuilderDelegate delegate_;
 };
 
+// Verifies that when the bundled CA directory contains no certificate files,
+// TLS trust lookups treat all certificates as having unspecified trust.
 TEST_F(TrustStoreInMemoryStarboardTest, EmptyDirectory) {
   auto store = CreateTrustStore();
 
@@ -141,6 +144,9 @@ TEST_F(TrustStoreInMemoryStarboardTest, EmptyDirectory) {
   EXPECT_FALSE(store->Contains(newroot_.get()));
 }
 
+// Verifies that every correctly named certificate file in the bundled CA
+// directory is loaded as a trust anchor, so servers chaining to any of them
+// pass TLS verification.
 TEST_F(TrustStoreInMemoryStarboardTest, LoadsCertificatesFromDirectory) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
   ASSERT_NO_FATAL_FAILURE(WriteCert(newintermediate_, "00000002.0"));
@@ -152,6 +158,9 @@ TEST_F(TrustStoreInMemoryStarboardTest, LoadsCertificatesFromDirectory) {
   EXPECT_TRUE(store->GetTrust(newintermediate_.get()).IsTrustAnchor());
 }
 
+// Verifies that files in the CA directory that do not follow the
+// "<8 hex digits>.0" naming scheme are skipped, so stray files cannot add
+// trust anchors used for TLS verification.
 TEST_F(TrustStoreInMemoryStarboardTest, IgnoresFilesWithUnexpectedNames) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "newroot.pem"));
   ASSERT_NO_FATAL_FAILURE(WriteCert(oldroot_, "0000001.0"));
@@ -161,6 +170,8 @@ TEST_F(TrustStoreInMemoryStarboardTest, IgnoresFilesWithUnexpectedNames) {
   EXPECT_FALSE(store->Contains(oldroot_.get()));
 }
 
+// Verifies that certificates a server presents which are not bundled on disk,
+// such as its leaf and intermediates, are not themselves trusted.
 TEST_F(TrustStoreInMemoryStarboardTest,
        CertificateNotInDirectoryHasUnspecifiedTrust) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
@@ -170,6 +181,9 @@ TEST_F(TrustStoreInMemoryStarboardTest,
   EXPECT_TRUE(store->GetTrust(newintermediate_.get()).HasUnspecifiedTrust());
 }
 
+// Verifies that trust is matched on the whole certificate, not just its
+// subject: a server-presented root that shares the bundled root's subject
+// ("CN=Root") but has a different key or signature is not trusted.
 TEST_F(TrustStoreInMemoryStarboardTest,
        DistinguishesCertificatesWithSameSubject) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
@@ -182,6 +196,9 @@ TEST_F(TrustStoreInMemoryStarboardTest,
   EXPECT_FALSE(store->Contains(newrootrollover_.get()));
 }
 
+// Verifies that the path builder can find a bundled root as the issuer of a
+// server-presented intermediate, and finds nothing for certificates whose
+// issuer is not bundled.
 TEST_F(TrustStoreInMemoryStarboardTest, SyncGetIssuersOf) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
   auto store = CreateTrustStore();
@@ -201,6 +218,9 @@ TEST_F(TrustStoreInMemoryStarboardTest, SyncGetIssuersOf) {
   EXPECT_TRUE(issuers.empty());
 }
 
+// Verifies TLS chain verification end to end: a server chain that terminates
+// at the bundled root builds a valid path, while a chain that only reaches a
+// server-supplied root with the same subject ("CN=Root") does not.
 TEST_F(TrustStoreInMemoryStarboardTest, BuildsPathsToCertificatesInDirectory) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
   auto store = CreateTrustStore();
@@ -209,6 +229,21 @@ TEST_F(TrustStoreInMemoryStarboardTest, BuildsPathsToCertificatesInDirectory) {
   EXPECT_FALSE(BuildsValidPath(store.get(), {oldintermediate_, oldroot_}));
 }
 
+// Verifies that during a CA key rollover where a device still has oldroot_
+// ("CN=Root") bundled on disk and a server presents newintermediate_ plus
+// cross-signed newrootrollover_ ("CN=Root"), path building treats
+// newrootrollover_ as an intermediate and succeeds by terminating at oldroot_.
+TEST_F(TrustStoreInMemoryStarboardTest,
+       CrossSignedRolloverPathToCertificateInDirectory) {
+  ASSERT_NO_FATAL_FAILURE(WriteCert(oldroot_, "00000001.0"));
+  auto store = CreateTrustStore();
+
+  EXPECT_TRUE(
+      BuildsValidPath(store.get(), {newintermediate_, newrootrollover_}));
+}
+
+// Verifies that Cobalt never reports user-added certificates, since all trust
+// anchors come from the CA certificates bundled with the application.
 TEST_F(TrustStoreInMemoryStarboardTest, HasNoUserAddedCerts) {
   ASSERT_NO_FATAL_FAILURE(WriteCert(newroot_, "00000001.0"));
   auto store = CreateTrustStore();
