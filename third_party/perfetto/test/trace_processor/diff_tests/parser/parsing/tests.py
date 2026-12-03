@@ -613,6 +613,37 @@ class Parsing(TestSuite):
         "trace_uuid","123e4567-e89b-12d3-a456-426655443322","[NULL]"
         """))
 
+  # TraceConfig.trace_attributes and TraceAttributes packets both become
+  # trace_attribute.* metadata rows; the last value wins on key collisions.
+  def test_config_trace_attributes(self):
+    return DiffTestBlueprint(
+        trace=TextProto(r"""
+        packet {
+          trace_config {
+            trace_attributes {
+              attribute { key: "myapp.build_id" string_value: "b123" }
+              attribute { key: "myapp.variant" string_value: "arm64" }
+            }
+          }
+        }
+        packet {
+          trace_attributes {
+            attribute { key: "myapp.variant" string_value: "arm64-override" }
+            attribute { key: "myapp.iterations" long_value: 10 }
+          }
+        }
+        """),
+        query="""
+        SELECT name, str_value, int_value FROM metadata
+        WHERE name GLOB 'trace_attribute.*' ORDER BY name;
+        """,
+        out=Csv("""
+        "name","str_value","int_value"
+        "trace_attribute.myapp.build_id","b123","[NULL]"
+        "trace_attribute.myapp.iterations","[NULL]",10
+        "trace_attribute.myapp.variant","arm64-override","[NULL]"
+        """))
+
   def test_triggers_packets_trigger_packet_trace(self):
     return DiffTestBlueprint(
         trace=TextProto(r"""
@@ -892,6 +923,41 @@ class Parsing(TestSuite):
         5,0,"AArch64 Processor rev 13 (aarch64)"
         6,1,"AArch64 Processor rev 13 (aarch64)"
         7,1,"AArch64 Processor rev 13 (aarch64)"
+        """))
+
+  def test_cpu_features(self):
+    return DiffTestBlueprint(
+        trace=Path('cpu_info.textproto'),
+        query="""
+        SELECT
+          cpu,
+          EXTRACT_ARG(arg_set_id, 'cpu_features.mte') AS mte,
+          EXTRACT_ARG(arg_set_id, 'cpu_features.mte3') AS mte3,
+          EXTRACT_ARG(arg_set_id, 'cpu_features.raw_bitmap') AS raw_bitmap,
+          EXTRACT_ARG(arg_set_id, 'arm_cpu_part') AS arm_cpu_part
+        FROM cpu;
+        """,
+        out=Csv("""
+        "cpu","mte","mte3","raw_bitmap","arm_cpu_part"
+        0,"[NULL]","[NULL]","[NULL]","[NULL]"
+        1,"[NULL]","[NULL]","[NULL]","[NULL]"
+        2,"[NULL]","[NULL]","[NULL]","[NULL]"
+        3,"[NULL]","[NULL]","[NULL]","[NULL]"
+        4,"[NULL]","[NULL]","[NULL]","[NULL]"
+        5,1,"[NULL]",1,"[NULL]"
+        6,1,1,3,"[NULL]"
+        7,1,1,4611686018427387907,3336
+        """))
+
+  def test_cpu_features_unknown_stat(self):
+    return DiffTestBlueprint(
+        trace=Path('cpu_info.textproto'),
+        query="""
+        SELECT value FROM stats WHERE name = 'cpu_info_unknown_cpu_features';
+        """,
+        out=Csv("""
+        "value"
+        1
         """))
 
   def test_cpu_freq(self):

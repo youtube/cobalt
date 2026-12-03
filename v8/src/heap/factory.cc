@@ -12,6 +12,7 @@
 
 #include "src/ast/ast-source-ranges.h"
 #include "src/base/bits.h"
+#include "src/base/strong-alias.h"
 #include "src/builtins/accessors.h"
 #include "src/builtins/builtins-promise.h"
 #include "src/builtins/constants-table-builder.h"
@@ -55,6 +56,7 @@
 #include "src/objects/fixed-primitive-array-inl.h"
 #include "src/objects/foreign-inl.h"
 #include "src/objects/hash-seed-wrapper.h"
+#include "src/objects/heap-object-field-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/heap-object.h"
 #include "src/objects/instance-type-inl.h"
@@ -64,6 +66,7 @@
 #include "src/objects/js-collection-inl.h"
 #include "src/objects/js-disposable-stack-inl.h"
 #include "src/objects/js-generator-inl.h"
+#include "src/objects/js-interceptor-map-inl.h"
 #include "src/objects/js-objects.h"
 #include "src/objects/js-proxy-inl.h"
 #include "src/objects/js-regexp-inl.h"
@@ -365,8 +368,7 @@ DirectHandle<HeapObject> Factory::NewFillerObject(int size,
       allocator()->AllocateRawWith<HeapAllocator::kRetryOrFail>(
           size, allocation, origin, alignment);
   heap->CreateFillerObjectAt(result.address(), size,
-                             ClearFreedMemoryMode::kDontClearFreedMemory,
-                             allocation);
+                             ClearFreedMemoryMode{false}, allocation);
   return DirectHandle<HeapObject>(result, isolate());
 }
 
@@ -893,6 +895,7 @@ MaybeHandle<String> NewStringFromBytes(Isolate* isolate, PeekBytes peek_bytes,
       return isolate->factory()->LookupSingleCharacterStringFromCode(codepoint);
     }
     // Allocate string.
+    SharedObjectConditionalSafePublishGuard publish_guard(allocation);
     Handle<SeqOneByteString> result;
     ASSIGN_RETURN_ON_EXCEPTION(
         isolate, result,
@@ -905,6 +908,7 @@ MaybeHandle<String> NewStringFromBytes(Isolate* isolate, PeekBytes peek_bytes,
   }
 
   // Allocate string.
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation);
   Handle<SeqTwoByteString> result;
   ASSIGN_RETURN_ON_EXCEPTION(isolate, result,
                              StringPolicy::AllocateTwoByteString(
@@ -1910,6 +1914,7 @@ DirectHandle<InterceptorInfo> Factory::NewInterceptorInfo(
 #undef INIT_CALLBACK_FIELD
 
   info->init_indexed_index_of();
+  info->init_indexed_iterable_to_list();
 
   return direct_handle(info, isolate());
 }
@@ -2040,8 +2045,7 @@ DirectHandle<WasmTrustedInstanceData> Factory::NewWasmTrustedInstanceData(
   Tagged<WasmTrustedInstanceData> result =
       TrustedCast<WasmTrustedInstanceData>(AllocateRawWithImmortalMap(
           WasmTrustedInstanceData::kSize,
-          shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                     : AllocationType::kTrusted,
+          shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted,
           read_only_roots().wasm_trusted_instance_data_map()));
   DisallowGarbageCollection no_gc;
   // Published after fields are initialized on the caller side.
@@ -2073,8 +2077,7 @@ DirectHandle<WasmDispatchTable> Factory::NewWasmDispatchTable(
   Tagged<WasmDispatchTable> result =
       UncheckedCast<WasmDispatchTable>(AllocateRawWithImmortalMap(
           bytes,
-          shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                     : AllocationType::kTrusted,
+          shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted,
           read_only_roots().wasm_dispatch_table_map()));
   DisallowGarbageCollection no_gc;
   result->WriteField<int>(WasmDispatchTable::kLengthOffset, length);
@@ -2113,8 +2116,7 @@ Factory::NewWasmDispatchTableForImports(int length, SharedFlag shared) {
   Tagged<WasmDispatchTableForImports> result =
       UncheckedCast<WasmDispatchTableForImports>(AllocateRawWithImmortalMap(
           bytes,
-          shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                     : AllocationType::kTrusted,
+          shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted,
           read_only_roots().wasm_dispatch_table_for_imports_map()));
   DisallowGarbageCollection no_gc;
   result->WriteField<int>(WasmDispatchTableForImports::kLengthOffset, length);
@@ -2146,9 +2148,7 @@ DirectHandle<WasmTypeInfo> Factory::NewWasmTypeInfo(
   Tagged<Map> map = *wasm_type_info_map();
   Tagged<WasmTypeInfo> result = Cast<WasmTypeInfo>(AllocateRawWithImmortalMap(
       WasmTypeInfo::SizeFor(actual_supertypes),
-      shared == SharedFlag::kYes ? AllocationType::kSharedOld
-                                 : AllocationType::kOld,
-      map));
+      shared ? AllocationType::kSharedOld : AllocationType::kOld, map));
   DisallowGarbageCollection no_gc;
   result->set_supertypes_length(actual_supertypes);
   int i = 0;
@@ -2176,9 +2176,7 @@ DirectHandle<WasmImportData> Factory::NewWasmImportData(
   Tagged<Map> map = *wasm_import_data_map();
   auto result = TrustedCast<WasmImportData>(AllocateRawWithImmortalMap(
       map->instance_size(),
-      shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                 : AllocationType::kTrusted,
-      map));
+      shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted, map));
   DisallowGarbageCollection no_gc;
   result->set_native_context(*isolate()->native_context());
   result->set_callable(Cast<UnionOf<Undefined, JSReceiver>>(*callable));
@@ -2235,8 +2233,7 @@ DirectHandle<WasmInternalFunction> Factory::NewWasmInternalFunction(
   Tagged<WasmInternalFunction> internal =
       TrustedCast<WasmInternalFunction>(AllocateRawWithImmortalMap(
           WasmInternalFunction::kSize,
-          shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                     : AllocationType::kTrusted,
+          shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted,
           *wasm_internal_function_map()));
 
   DisallowGarbageCollection no_gc;
@@ -2256,9 +2253,8 @@ DirectHandle<WasmFuncRef> Factory::NewWasmFuncRef(
     DirectHandle<WasmInternalFunction> internal_function, DirectHandle<Map> rtt,
     SharedFlag shared) {
   Tagged<HeapObject> raw =
-      AllocateRaw(WasmFuncRef::kSize, shared == SharedFlag::kYes
-                                          ? AllocationType::kSharedOld
-                                          : AllocationType::kOld);
+      AllocateRaw(WasmFuncRef::kSize,
+                  shared ? AllocationType::kSharedOld : AllocationType::kOld);
   DisallowGarbageCollection no_gc;
   DCHECK_EQ(WASM_FUNC_REF_TYPE, rtt->instance_type());
   DCHECK_EQ(WasmFuncRef::kSize, rtt->instance_size());
@@ -2380,14 +2376,14 @@ DirectHandle<WasmCapiFunctionData> Factory::NewWasmCapiFunctionData(
     const wasm::CanonicalSig* sig) {
   DirectHandle<WasmImportData> import_data = NewWasmImportData(
       undefined_value(), wasm::kNoSuspend,
-      DirectHandle<WasmTrustedInstanceData>(), sig, SharedFlag::kNo);
+      DirectHandle<WasmTrustedInstanceData>(), sig, SharedFlag{false});
   DirectHandle<WasmInternalFunction> internal = NewWasmInternalFunction(
-      import_data, -1, SharedFlag::kNo,
+      import_data, -1, SharedFlag{false},
       wasm::GetProcessWideWasmCodePointerTable()
           ->GetOrCreateHandleForNativeFunction(call_target),
       sig);
   DirectHandle<WasmFuncRef> func_ref =
-      NewWasmFuncRef(internal, rtt, SharedFlag::kNo);
+      NewWasmFuncRef(internal, rtt, SharedFlag{false});
   // We have no generic wrappers for C-API functions, so we don't need to
   // set any call origin on {import_data}.
   Tagged<Map> map = *wasm_capi_function_data_map();
@@ -2427,6 +2423,7 @@ DirectHandle<WasmArray> Factory::NewWasmArray(wasm::ValueType element_type,
                                               DirectHandle<Map> map,
                                               AllocationType allocation,
                                               WriteBarrierMode write_barrier) {
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation);
   Tagged<WasmArray> result = NewWasmArrayUninitialized(length, map, allocation);
   DisallowGarbageCollection no_gc;
   if (element_type.is_numeric()) {
@@ -2451,6 +2448,7 @@ DirectHandle<WasmArray> Factory::NewWasmArray(wasm::ValueType element_type,
 DirectHandle<WasmArray> Factory::NewWasmArrayFromElements(
     const wasm::ArrayType* type, base::Vector<wasm::WasmValue> elements,
     DirectHandle<Map> map, AllocationType allocation) {
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation);
   uint32_t length = static_cast<uint32_t>(elements.size());
   Tagged<WasmArray> result = NewWasmArrayUninitialized(length, map, allocation);
   DisallowGarbageCollection no_gc;
@@ -2473,6 +2471,7 @@ DirectHandle<WasmArray> Factory::NewWasmArrayFromMemory(
     uint32_t length, DirectHandle<Map> map, AllocationType allocation,
     wasm::CanonicalValueType element_type, base::Vector<const uint8_t> source) {
   DCHECK(element_type.is_numeric());
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation);
   Tagged<WasmArray> result = NewWasmArrayUninitialized(length, map, allocation);
   DisallowGarbageCollection no_gc;
 #if V8_TARGET_BIG_ENDIAN
@@ -2496,6 +2495,7 @@ DirectHandle<Object> Factory::NewWasmArrayFromElementSegment(
     DirectHandle<Map> map, AllocationType allocation,
     wasm::CanonicalValueType element_type) {
   DCHECK(element_type.is_ref());
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation);
 
   // If the element segment has not been initialized yet, lazily initialize it
   // now.
@@ -2526,10 +2526,9 @@ DirectHandle<Object> Factory::NewWasmArrayFromElementSegment(
 Handle<WasmStruct> Factory::NewWasmStructUninitialized(
     const wasm::StructType* type, DirectHandle<Map> map,
     AllocationType allocation) {
-  DCHECK_IMPLIES(type->is_shared() == SharedFlag::kYes,
-                 allocation == AllocationType::kSharedOld);
+  DCHECK_IMPLIES(type->is_shared(), allocation == AllocationType::kSharedOld);
   AllocationAlignment alignment =
-      type->is_shared() == SharedFlag::kYes ? kDoubleAligned : kTaggedAligned;
+      type->is_shared() ? kDoubleAligned : kTaggedAligned;
   Tagged<HeapObject> raw =
       AllocateRaw(WasmStruct::Size(type), allocation, alignment);
   raw->set_map_after_allocation(isolate(), *map);
@@ -2541,13 +2540,13 @@ Handle<WasmStruct> Factory::NewWasmStructUninitialized(
 DirectHandle<WasmStruct> Factory::NewWasmStruct(const wasm::StructType* type,
                                                 wasm::WasmValue* args,
                                                 DirectHandle<Map> map) {
+  SharedObjectConditionalSafePublishGuard publish_guard(type->is_shared());
   AllocationAlignment alignment =
-      type->is_shared() == SharedFlag::kYes ? kDoubleAligned : kTaggedAligned;
-  Tagged<HeapObject> raw = AllocateRaw(WasmStruct::Size(type),
-                                       HeapLayout::InAnySharedSpace(*map)
-                                           ? AllocationType::kSharedOld
-                                           : AllocationType::kYoung,
-                                       alignment);
+      type->is_shared() ? kDoubleAligned : kTaggedAligned;
+  Tagged<HeapObject> raw = AllocateRaw(
+      WasmStruct::Size(type),
+      type->is_shared() ? AllocationType::kSharedOld : AllocationType::kYoung,
+      alignment);
   raw->set_map_after_allocation(isolate(), *map);
   Tagged<WasmStruct> result = Cast<WasmStruct>(raw);
   result->set_raw_properties_or_hash(*empty_fixed_array(), kRelaxedStore);
@@ -2715,6 +2714,7 @@ Handle<Map> Factory::NewMapImpl(MetaMapProviderFunc&& meta_map_provider,
                                 int instance_size, ElementsKind elements_kind,
                                 int inobject_properties,
                                 AllocationType allocation_type) {
+  SharedObjectConditionalSafePublishGuard publish_guard(allocation_type);
   static_assert(LAST_JS_OBJECT_TYPE == LAST_TYPE);
   DCHECK(!InstanceTypeChecker::MayHaveMapCheckFastCase(type));
   DCHECK_IMPLIES(InstanceTypeChecker::IsJSObject(type) &&
@@ -2850,6 +2850,16 @@ DirectHandle<ExtendedMap> Factory::NewExtendedMapWithMetaMap(
                  elements_kind, inobject_properties, allocation_type));
   map->set_is_extended_map(true);
   map->set_map_kind_and_size(map_kind, map_size);
+
+  // Factory methods must initialize all tagged fields.
+  int fields_count =
+      (map_size - ExtendedMap::kStartOfStrongExtendedFieldsOffset) /
+      kTaggedSize;
+  if (fields_count > 0) {
+    MemsetTagged(map->RawField(ExtendedMap::kStartOfStrongExtendedFieldsOffset),
+                 read_only_roots().undefined_value(), fields_count);
+  }
+
   return map;
 }
 
@@ -2899,18 +2909,11 @@ DirectHandle<ExtendedMap> Factory::NewContextfulMap(
          InstanceTypeChecker::IsWasmStruct(type) ||
 #endif  // V8_ENABLE_WEBASSEMBLY
          InstanceTypeChecker::IsMap(type));
-  int map_size = ExtendedMapSizeForKind(map_kind);
-  DCHECK_GE(map_size, ExtendedMap::kMinimumSize);
-  auto meta_map_provider = [native_context] {
-    // Tie new map to given native context.
-    return native_context->meta_map();
-  };
-  DirectHandle<ExtendedMap> map = UncheckedCast<ExtendedMap>(
-      NewMapImpl(meta_map_provider, map_size, type, instance_size,
-                 elements_kind, inobject_properties, allocation_type));
-  map->set_is_extended_map(true);
-  map->set_map_kind_and_size(map_kind, map_size);
-  return map;
+
+  DirectHandle<Map> meta_map(native_context->meta_map(), isolate());
+  return NewExtendedMapWithMetaMap(meta_map, map_kind, type, instance_size,
+                                   elements_kind, inobject_properties,
+                                   allocation_type);
 }
 
 Handle<Map> Factory::NewContextfulMapForCurrentContext(
@@ -4037,14 +4040,14 @@ Handle<JSArrayBuffer> Factory::NewJSArrayBuffer(
   DirectHandle<Map> map(
       isolate()->native_context()->array_buffer_fun()->initial_map(),
       isolate());
-  ResizableFlag resizable_by_js = ResizableFlag::kNotResizable;
+  ResizableFlag resizable_by_js = ResizableFlag{false};
   if (backing_store->is_resizable_by_js()) {
-    resizable_by_js = ResizableFlag::kResizable;
+    resizable_by_js = ResizableFlag{true};
   }
   auto result = Cast<JSArrayBuffer>(
       NewJSObjectFromMap(map, allocation, DirectHandle<AllocationSite>::null(),
                          NewJSObjectType::kMaybeEmbedderFieldsAndApiWrapper));
-  result->Setup(SharedFlag::kNo, resizable_by_js, std::move(backing_store),
+  result->Setup(SharedFlag{false}, resizable_by_js, std::move(backing_store),
                 isolate());
   return result;
 }
@@ -4053,8 +4056,7 @@ MaybeHandle<JSArrayBuffer> Factory::NewJSArrayBufferAndBackingStore(
     size_t byte_length, InitializedFlag initialized,
     AllocationType allocation) {
   return NewJSArrayBufferAndBackingStore(byte_length, byte_length, initialized,
-                                         ResizableFlag::kNotResizable,
-                                         allocation);
+                                         ResizableFlag{false}, allocation);
 }
 
 MaybeHandle<JSArrayBuffer> Factory::NewJSArrayBufferAndBackingStore(
@@ -4063,7 +4065,7 @@ MaybeHandle<JSArrayBuffer> Factory::NewJSArrayBufferAndBackingStore(
   DCHECK_LE(byte_length, max_byte_length);
   std::unique_ptr<BackingStore> backing_store = nullptr;
 
-  if (resizable == ResizableFlag::kResizable) {
+  if (resizable) {
     size_t page_size, initial_pages, max_pages;
     if (JSArrayBuffer::GetResizableBackingStorePageConfiguration(
             isolate(), byte_length, max_byte_length, kDontThrow, &page_size,
@@ -4074,12 +4076,12 @@ MaybeHandle<JSArrayBuffer> Factory::NewJSArrayBufferAndBackingStore(
 
     backing_store = BackingStore::TryAllocateAndPartiallyCommitMemory(
         isolate(), byte_length, max_byte_length, page_size, initial_pages,
-        max_pages, WasmMemoryFlag::kNotWasm, SharedFlag::kNo);
+        max_pages, WasmMemoryFlag::kNotWasm, SharedFlag{false});
     if (!backing_store) return MaybeHandle<JSArrayBuffer>();
   } else {
     if (byte_length > 0) {
       backing_store = BackingStore::Allocate(isolate(), byte_length,
-                                             SharedFlag::kNo, initialized);
+                                             SharedFlag{false}, initialized);
       if (!backing_store) return MaybeHandle<JSArrayBuffer>();
     }
   }
@@ -4089,7 +4091,7 @@ MaybeHandle<JSArrayBuffer> Factory::NewJSArrayBufferAndBackingStore(
   auto array_buffer = Cast<JSArrayBuffer>(
       NewJSObjectFromMap(map, allocation, DirectHandle<AllocationSite>::null(),
                          NewJSObjectType::kMaybeEmbedderFieldsAndApiWrapper));
-  array_buffer->Setup(SharedFlag::kNo, resizable, std::move(backing_store),
+  array_buffer->Setup(SharedFlag{false}, resizable, std::move(backing_store),
                       isolate());
   return array_buffer;
 }
@@ -4103,9 +4105,9 @@ Handle<JSArrayBuffer> Factory::NewJSSharedArrayBuffer(
       map, AllocationType::kYoung, DirectHandle<AllocationSite>::null(),
       NewJSObjectType::kMaybeEmbedderFieldsAndApiWrapper));
   ResizableFlag resizable = backing_store->is_resizable_by_js()
-                                ? ResizableFlag::kResizable
-                                : ResizableFlag::kNotResizable;
-  result->Setup(SharedFlag::kYes, resizable, std::move(backing_store),
+                                ? ResizableFlag{true}
+                                : ResizableFlag{false};
+  result->Setup(SharedFlag{true}, resizable, std::move(backing_store),
                 isolate());
   return result;
 }
@@ -5377,8 +5379,7 @@ Handle<TrustedForeign> Factory::NewTrustedForeign(Address addr,
   Tagged<TrustedForeign> foreign =
       TrustedCast<TrustedForeign>(AllocateRawWithImmortalMap(
           map->instance_size(),
-          shared == SharedFlag::kYes ? AllocationType::kSharedTrusted
-                                     : AllocationType::kTrusted,
+          shared ? AllocationType::kSharedTrusted : AllocationType::kTrusted,
           map));
   DisallowGarbageCollection no_gc;
   foreign->set_foreign_address(addr);

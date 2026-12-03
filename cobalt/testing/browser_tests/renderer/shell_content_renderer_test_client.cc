@@ -27,6 +27,7 @@
 #include "cobalt/testing/browser_tests/common/shell_test_switches.h"
 #include "cobalt/testing/browser_tests/renderer/shell_render_frame_observer.h"
 #include "content/common/pseudonymization_salt.h"
+#include "content/common/skia_utils.h"
 #include "content/public/common/pseudonymization_util.h"
 #include "content/public/test/test_service.mojom.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
@@ -142,6 +143,10 @@ class TestRendererServiceImpl : public mojom::TestService {
   void IsPseudonymizationSaltInitialized(
       IsPseudonymizationSaltInitializedCallback callback) override {
     std::move(callback).Run(content::IsSaltInitialized());
+  }
+
+  void IsSkiaInitialized(IsSkiaInitializedCallback callback) override {
+    std::move(callback).Run(IsSkiaInitializedForTesting());
   }
 
   void PassWriteableFile(base::File file,

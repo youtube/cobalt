@@ -3,7 +3,7 @@
   "direct": [
     {
       "build_file": "//bazel/external/dawn:BUILD.bazel",
-      "commit": "7f4daf4eee47542b960e9bc76c7862a3cc73d9f1",
+      "commit": "b87a8b9b6489ef2a62094a75e0c10effdcdedb88",
       "name": "dawn",
       "remote": "https://dawn.googlesource.com/dawn.git"
     },
@@ -180,12 +180,12 @@
       "remote": "https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Cross"
     },
     {
-      "commit": "02c0394e57af6dfdda7f68973df6aa20fc3f5def",
+      "commit": "29981f65241605e08b0ede4cfeb999fe3b723c6a",
       "name": "spirv_headers",
       "remote": "https://skia.googlesource.com/external/github.com/KhronosGroup/SPIRV-Headers.git"
     },
     {
-      "commit": "a14486e06742ee09bc7db68d3afa94ffe2d3f20c",
+      "commit": "85f222ec591863853ea603ce190ea508c7255568",
       "name": "spirv_tools",
       "remote": "https://skia.googlesource.com/external/github.com/KhronosGroup/SPIRV-Tools.git"
     },
@@ -233,7 +233,7 @@
       "remote": "https://skia.googlesource.com/external/github.com/google/brotli.git"
     },
     {
-      "commit": "d8e483edd8b44da1845874ee84b42489589bb90f",
+      "commit": "88f6126f3dc8848ddf7901b6df3f741dc0a1f2c2",
       "name": "abseil_cpp",
       "remote": "https://chromium.googlesource.com/chromium/src/third_party/abseil-cpp"
     },

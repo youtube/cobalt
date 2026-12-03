@@ -45,8 +45,8 @@ rust_static_library("bridge_rust_side") {
   deps = [
     ":path_bridge",
     "//third_party/rust/font_types/v0_12:lib",
-    "//third_party/rust/read_fonts/v0_40:lib",
-    "//third_party/rust/skrifa/v0_43:lib",
+    "//third_party/rust/read_fonts/v0_41:lib",
+    "//third_party/rust/skrifa/v0_44:lib",
   ]
   configs -= [ "//build/config/compiler:chromium_code" ]
   configs += [
@@ -1277,6 +1277,8 @@ test("skia_unittests") {
     sources -= [ "ext/platform_canvas_unittest.cc" ]
   }
 
+  fuzztests = [ "ImageOperationsResize.ResizeFuzzTest" ]
+
   deps = [
     ":skcms",
     ":skia",
@@ -1285,6 +1287,7 @@ test("skia_unittests") {
     "//base/test:test_support",
     "//mojo/core/test:run_all_unittests",
     "//testing/gtest",
+    "//third_party/fuzztest",
     "//ui/gfx",
     "//ui/gfx/geometry",
   ]
@@ -1336,17 +1339,6 @@ if (!is_ios) {
       "//build/win:default_exe_manifest",
     ]
   }
-}
-
-fuzzer_test("image_operations_resize_fuzzer") {
-  sources = [ "ext/image_operations_resize_fuzzer.cc" ]
-
-  deps = [
-    ":skia",
-    "//base",
-  ]
-
-  libfuzzer_options = [ "max_len=48" ]
 }
 
 group("fuzzers") {

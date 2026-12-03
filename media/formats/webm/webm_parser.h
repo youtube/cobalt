@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "media/base/media_export.h"
@@ -43,7 +44,7 @@ class MEDIA_EXPORT WebMParserClient {
   virtual bool OnListEnd(int id);
   virtual bool OnUInt(int id, int64_t val);
   virtual bool OnFloat(int id, double val);
-  virtual bool OnBinary(int id, const uint8_t* data, int size);
+  virtual bool OnBinary(int id, base::span<const uint8_t> data);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   // Same as above, for the `size` bytes at `offset` in `queue`.
   virtual bool OnBinary(int id,

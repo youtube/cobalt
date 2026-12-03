@@ -615,7 +615,7 @@ RUNTIME_FUNCTION(Runtime_TierUpWasmToJSWrapper) {
   // We don't need to care about exactness of the import here, because that
   // has already been validated (hence no kLinkError can happen here).
   wasm::CanonicalValueType expected_type = wasm::CanonicalValueType::Ref(
-      sig->index(), SharedFlag::kNo, wasm::RefTypeKind::kFunction);
+      sig->index(), SharedFlag{false}, wasm::RefTypeKind::kFunction);
   wasm::ResolvedWasmImport resolved({}, -1, callable, expected_type, sig,
                                     wasm::WellKnownImport::kUninstantiated);
   wasm::ImportCallKind kind = resolved.kind();
@@ -1165,7 +1165,7 @@ RUNTIME_FUNCTION(Runtime_WasmArrayNewSegment) {
 
   Tagged<WasmTypeInfo> type_info = rtt->wasm_type_info();
   wasm::CanonicalValueType element_type = type_info->element_type();
-  AllocationType allocation = type_info->type().is_shared() == SharedFlag::kYes
+  AllocationType allocation = type_info->type().is_shared()
                                   ? AllocationType::kSharedOld
                                   : AllocationType::kYoung;
 
@@ -1380,11 +1380,11 @@ int GetWasmFrameCount(Isolate* isolate, Tagged<WasmSuspenderObject> suspender) {
     if (frame->is_wasm()) {
       WasmFrame* wasm_frame = WasmFrame::cast(frame);
       count += wasm_frame->Summarize().size();
-      DCHECK(suspender->stack()->Contains(frame->sp()));
+      DCHECK(suspender->stack()->Contains(frame->fp()));
     } else if (frame->is_javascript()) {
       // By construction, the first JS frame must be the JSPI entry point and is
       // outside of the captured stack. Stop the count.
-      DCHECK(!suspender->stack()->Contains(frame->sp()));
+      DCHECK(!suspender->stack()->Contains(frame->fp()));
       break;
     }
   }

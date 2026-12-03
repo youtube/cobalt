@@ -4,7 +4,9 @@
 
 #include "src/compiler/turboshaft/turbolev-frontend-pipeline.h"
 
+#include <algorithm>
 #include <iomanip>
+#include <sstream>
 
 #include "src/base/logging.h"
 #include "src/common/synchronization-point-support.h"
@@ -32,6 +34,7 @@
 #include "src/maglev/maglev-range-analysis.h"
 #include "src/maglev/maglev-range-verification.h"
 #include "src/maglev/maglev-truncation.h"
+#include "src/maglev/turbolev-escape-analysis.h"
 
 namespace v8::internal::compiler::turboshaft {
 
@@ -46,6 +49,35 @@ namespace v8::internal::compiler::turboshaft {
 
 #define DECL_TURBOLEV_PHASE_CONSTANTS(Name) \
   DECL_TURBOLEV_PHASE_CONSTANTS_IMPL(Name, Turbolev##Name)
+
+namespace {
+std::string NormalizePhaseName(std::string str) {
+  str.erase(std::remove_if(str.begin(), str.end(), [](char c) {
+    return c == '-' || c == ' ';
+  }), str.end());
+  std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c) {
+    return std::tolower(c);
+  });
+  return str;
+}
+}  // namespace
+
+bool TurbolevFrontendPipeline::TurbolevPhaseMatchesFilter(
+    maglev::MaglevPhase phase) {
+  if (v8_flags.turbolev_phase_filter.value() == nullptr) return true;
+  if (strcmp(v8_flags.turbolev_phase_filter.value(), "*") == 0) return true;
+
+  std::string phase_name = NormalizePhaseName(maglev::PhaseName(phase));
+  std::stringstream ss(v8_flags.turbolev_phase_filter.value());
+  std::string token;
+  while (std::getline(ss, token, ',')) {
+    if (phase_name.find(NormalizePhaseName(token)) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
 
 TurbolevFrontendPipeline::TurbolevFrontendPipeline(PipelineData* data,
                                                    Linkage* linkage)
@@ -225,6 +257,18 @@ struct PhiUntaggingPhase {
   }
 };
 
+struct EscapeAnalysisPhase {
+  DECL_TURBOLEV_PHASE_CONSTANTS(EscapeAnalysis)
+
+  bool Run(maglev::Graph* graph) {
+    maglev::MaglevCompilationInfo* compilation_info = graph->compilation_info();
+    // TODO(dmercadier): use a proper temporary zone.
+    Zone* temp_zone = graph->zone();
+    maglev::EscapeAnalysis::Run(graph, compilation_info, temp_zone);
+    return true;
+  }
+};
+
 struct RangeAnalysisPhase {
   DECL_TURBOLEV_PHASE_CONSTANTS(RangeAnalysis)
 
@@ -251,12 +295,44 @@ struct PostOptimizerPhase {
     maglev::RecomputeKnownNodeAspectsProcessor kna_processor(
         graph, exception_handler_tracker);
     maglev::MaglevGraphOptimizer optimizer(graph, kna_processor, ranges);
+    maglev::CommonSubexpressionEliminationProcessor<
+        maglev::RecomputeKnownNodeAspectsProcessor>
+        cse(kna_processor);
+    maglev::GraphMultiProcessor<
+        maglev::MaglevGraphOptimizer&,
+        maglev::CommonSubexpressionEliminationProcessor<
+            maglev::RecomputeKnownNodeAspectsProcessor>&,
+        maglev::ReachableExceptionHandlerTracker&,
+        maglev::RecomputeKnownNodeAspectsProcessor&>
+        optimization_pass(optimizer, cse, exception_handler_tracker,
+                          kna_processor);
+    optimization_pass.ProcessGraph(graph);
+
+    // Remove unreachable blocks if we have any.
+    if (graph->may_have_unreachable_blocks()) {
+      graph->RemoveUnreachableBlocks();
+    }
+    return true;
+  }
+};
+
+struct PrePhiUntaggingPhase {
+  DECL_TURBOLEV_PHASE_CONSTANTS(PrePhiUntagging)
+
+  bool Run(maglev::Graph* graph) {
+    maglev::ReachableExceptionHandlerTracker exception_handler_tracker(graph);
+    maglev::RecomputeKnownNodeAspectsProcessor kna_processor(
+        graph, exception_handler_tracker);
+    maglev::MaglevGraphOptimizer optimizer(graph, kna_processor,
+                                           /*ranges=*/nullptr);
     maglev::GraphMultiProcessor<maglev::MaglevGraphOptimizer&,
                                 maglev::ReachableExceptionHandlerTracker&,
                                 maglev::RecomputeKnownNodeAspectsProcessor&,
-                                maglev::RecomputePhiUseHintsProcessor>
+                                maglev::RecomputePhiUseHintsProcessor,
+                                maglev::BoundsCheckEliminationProcessor>
         optimization_pass(optimizer, exception_handler_tracker, kna_processor,
-                          maglev::RecomputePhiUseHintsProcessor{graph->zone()});
+                          maglev::RecomputePhiUseHintsProcessor{graph->zone()},
+                          maglev::BoundsCheckEliminationProcessor{graph});
     optimization_pass.ProcessGraph(graph);
 
     // Remove unreachable blocks if we have any.
@@ -271,12 +347,15 @@ struct PostHocPhase {
   DECL_TURBOLEV_PHASE_CONSTANTS(AnyUseMarking)
 
   bool Run(maglev::Graph* graph) {
-    // Unwrap deopt frames before escape analysis.
-    graph->UnwrapDeoptFrames();
+    if (!v8_flags.turbolev_escape_analysis) {
+      // Unwrap deopt frames before escape analysis.
+      graph->UnwrapDeoptFrames();
+    }
     // Escape analysis.
     maglev::GraphMultiProcessor<maglev::ReturnedValueRepresentationSelector,
                                 maglev::AnyUseMarkingProcessor>
-        processor;
+        processor(
+            maglev::AnyUseMarkingProcessor{!v8_flags.turbolev_escape_analysis});
     processor.ProcessGraph(graph);
     return true;
   }
@@ -288,7 +367,7 @@ struct DeadNodeSweepingPhase {
   bool Run(maglev::Graph* graph) {
     // Dead nodes elimination (which, amongst other things, cleans up the left
     // overs of escape analysis).
-    maglev::GraphMultiProcessor<maglev::DeadNodeSweepingProcessor> processor;
+    maglev::GraphProcessor<maglev::DeadNodeSweepingProcessor> processor;
     processor.ProcessGraph(graph);
     return true;
   }
@@ -307,7 +386,7 @@ auto TurbolevFrontendPipeline::Run(Args&&... args) {
   Phase phase;
   SYNCHRONIZATION_POINT(Phase::synchronization_point_name());
   bool result = phase.Run(graph_, std::forward<Args>(args)...);
-  if (V8_UNLIKELY(ShouldPrintMaglevGraph())) {
+  if (V8_UNLIKELY(ShouldPrintMaglevGraph(Phase::phase))) {
     PrintMaglevGraph(Phase::phase);
   }
   if (compilation_info_->trace_json_enabled()) {
@@ -339,12 +418,10 @@ std::optional<maglev::Graph*> TurbolevFrontendPipeline::Run() {
   if (v8_flags.maglev_truncation && graph_->may_have_truncation()) {
     Run<TruncationPhase>();
   }
-  if (graph_->compilation_info()->flags().enable_truncated_int32_phis) {
-    // This only needs to run unless we have accurate usage hints.
-    // TODO(turbolev): sort out perf problems blocking
-    // https://chromium-review.git.corp.google.com/c/v8/v8/+/7595239 from
-    // landing.
-    Run<PostOptimizerPhase>(nullptr);
+  // TODO(turbolev): sort out perf problems blocking
+  // https://chromium-review.git.corp.google.com/c/v8/v8/+/7595239 from landing.
+  if (v8_flags.turbolev_untagged_phis) {
+    Run<PrePhiUntaggingPhase>();
   }
   graph_->UnwrapDeoptFrames();
   if (v8_flags.turbolev_untagged_phis) {
@@ -354,6 +431,11 @@ std::optional<maglev::Graph*> TurbolevFrontendPipeline::Run() {
     maglev::NodeRanges ranges(graph_);
     Run<RangeAnalysisPhase>(ranges);
     Run<PostOptimizerPhase>(&ranges);
+  }
+  if (v8_flags.turbolev_escape_analysis) {
+    // TODO(dmercadier): it would make sense to run this before Phi untagging so
+    // that Phi untagging can untag the Phis created by Escape Analysis.
+    Run<EscapeAnalysisPhase>();
   }
   Run<PostHocPhase>();
   Run<DeadNodeSweepingPhase>();

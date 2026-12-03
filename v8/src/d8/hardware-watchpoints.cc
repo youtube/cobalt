@@ -135,6 +135,9 @@ void MutateRegister(reg_value_type* reg_ptr,
   // (https://crbug.com/361277236).
   uint64_t read_value = static_cast<uint64_t>(*reg_ptr);
   uint64_t new_value = read_value;
+  // This function only handles general-purpose registers, which are at most 8
+  // bytes on x64. Wider vector registers are handled in a separate code path.
+  CHECK_LE(access_info.access_width, 8);
   int bit_width = access_info.access_width * 8;
   switch (g_support.rng.NextInt(4)) {
     case 0:
@@ -156,11 +159,18 @@ void MutateRegister(reg_value_type* reg_ptr,
   uint64_t mutated_bits = new_value & mask;
 
   if (access_info.extension == MemoryAccessInformation::kSignExtend) {
+    // Sign-extend the source value up to the destination register width, then
+    // zero the bits above it: a movsx into a 32-bit register (movsxbl/movsxwl)
+    // sign-extends within 32 bits and zero-extends the upper half.
+    int dest_bit_width = access_info.dest_width * 8;
+    uint64_t dest_mask = (dest_bit_width == 64)
+                             ? ~uint64_t{0}
+                             : ((uint64_t{1} << dest_bit_width) - 1);
     uint64_t sign_bit = uint64_t{1} << (bit_width - 1);
     if ((mutated_bits & sign_bit) != 0) {
-      mutated_bits |= ~mask;
+      mutated_bits |= (~mask & dest_mask);
     }
-    new_value = mutated_bits;
+    new_value = mutated_bits & dest_mask;
   } else if (access_info.extension == MemoryAccessInformation::kZeroExtend) {
     new_value = mutated_bits;
   } else {
@@ -212,6 +222,12 @@ void DisassemblePreviousInstruction(struct user_regs_struct& regs,
     return;
   }
 
+  fprintf(stderr, "Bytes around rip (offset %zu):", rip_offset);
+  for (uint8_t b : bytes_around_rip) {
+    fprintf(stderr, " %02x", b);
+  }
+  fprintf(stderr, "\n");
+
   FATAL("Failed to disassemble instruction before 0x%" PRIx64,
         static_cast<uint64_t>(regs.rip));
 }
@@ -253,10 +269,14 @@ void MutateReadValue(struct user_regs_struct& regs,
     // completeness we support mutating them as well.
     // XMM registers are part of the extended state (AVX/YMM). We use the
     // newer PTRACE_GETREGSET API to support both.
-    // The XSAVE area size can vary depending on the processor features.
-    // 8KB is sufficient for most current processors (including Sapphire Rapids
-    // with AMX). We check the required size programmatically via cpuid.
-    alignas(64) uint8_t xsave_buffer[8192];
+    // Newer CPUs like Intel Sapphire Rapids (or Emerald Rapids) with AMX
+    // enabled require more than 8KB for the XSAVE state. AMX matrix tile
+    // registers (TMM0-TMM7) alone add 8KB of state. For such CPUs,
+    // `cpuid leaf 0xD` currently reports a required size of 11008 bytes.
+    // We allocate a 16KB buffer to provide some headroom for future extensions.
+    // If future CPUs require even more space, this buffer size can be
+    // increased accordingly.
+    alignas(64) uint8_t xsave_buffer[16384];
     struct iovec iov;
     iov.iov_base = xsave_buffer;
     iov.iov_len = sizeof(xsave_buffer);
@@ -281,8 +301,7 @@ void MutateReadValue(struct user_regs_struct& regs,
     // Note: We currently only mutate the lower 64 bits of the YMM/XMM register.
     // This is sufficient to trigger a value change that can be detected in
     // JavaScript, but does not provide full 256-bit mutation.
-    // TODO(clemensb): Implement better mutation for XMM/YMM registers in the
-    // future, e.g. by mutating all bits.
+    // TODO(clemensb): Mutate all bits and respect access_info.access_width.
     uint64_t* target_val_ptr = reinterpret_cast<uint64_t*>(
         xsave_buffer + kXmmRegistersOffset + reg_offset);
     uint64_t read_value_u64 = *target_val_ptr;

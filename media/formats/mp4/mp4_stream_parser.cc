@@ -146,8 +146,7 @@ ParseResult ReadTopLevelBoxHeaderAt(OffsetSegmentedByteQueue& queue,
     return ParseResult::kError;
   }
 
-  return BoxReader::ReadTopLevelBoxHeader(header->data(), header->size(),
-                                          media_log, type, box_size);
+    return BoxReader::ReadTopLevelBoxHeader(*header, media_log, type, box_size);
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 // Create a HdrMetadataTrack for attaching metadata to track samples. Returns

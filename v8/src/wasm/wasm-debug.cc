@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "src/base/logging.h"
+#include "src/codegen/safepoint-table.h"
 #include "src/common/assert-scope.h"
 #include "src/common/simd128.h"
 #include "src/compiler/wasm-compiler.h"
@@ -417,7 +418,21 @@ class DebugInfoImpl {
     wasm::WasmCode* code = frame->wasm_code();
     if (!code->is_liftoff()) return false;  // Cannot step in TurboFan code.
     if (IsAtReturn(frame)) return false;    // Will return after this step.
-    FloodWithBreakpoints(frame, kAfterBreakpoint);
+    ReturnLocation return_location = kAfterBreakpoint;
+    // Check if the frame above is a WasmDebugTrap builtin call.
+    StackFrameIterator it(frame->isolate());
+    Builtin last_builtin = Builtin::kNoBuiltinId;
+    while (!it.done()) {
+      if (it.frame()->id() == frame->id()) break;
+      last_builtin = it.frame()->is_wasm_debug_break()
+                         ? it.frame()->LookupCode()->builtin_id()
+                         : Builtin::kNoBuiltinId;
+      it.Advance();
+    }
+    if (last_builtin == Builtin::kWasmDebugTrap) {
+      return_location = kAfterWasmCall;
+    }
+    FloodWithBreakpoints(frame, return_location);
     return true;
   }
 
@@ -639,6 +654,7 @@ class DebugInfoImpl {
     }
 
     if (value->is_register()) {
+      if (debug_break_fp == kNullAddress) return {};
       auto reg = LiftoffRegister::from_liftoff_code(value->reg_code);
       auto gp_addr = [debug_break_fp](Register reg) {
         return debug_break_fp +
@@ -730,8 +746,11 @@ class DebugInfoImpl {
                              StackFrameId stepping_frame) {
     StackFrameIterator it(isolate);
     for (; !it.done(); it.Advance()) {
-      bool at_breakpoint = it.frame()->is_wasm_debug_break();
-      if (at_breakpoint) {
+      bool at_debug_break = it.frame()->is_wasm_debug_break();
+      bool at_trap = false;
+      if (at_debug_break) {
+        at_trap =
+            it.frame()->LookupCode()->builtin_id() == Builtin::kWasmDebugTrap;
         it.Advance();
         CHECK(!it.done());
       }
@@ -744,8 +763,9 @@ class DebugInfoImpl {
       WasmCode* code = frame->wasm_code();
       if (!code->is_liftoff() || code->index() != new_code->index()) continue;
       if (frame->id() == stepping_frame) continue;
-      UpdateReturnAddress(frame, new_code,
-                          at_breakpoint ? kAfterBreakpoint : kAfterWasmCall);
+      ReturnLocation return_location =
+          at_debug_break && !at_trap ? kAfterBreakpoint : kAfterWasmCall;
+      UpdateReturnAddress(frame, new_code, return_location);
     }
   }
 
@@ -771,6 +791,28 @@ class DebugInfoImpl {
         FindNewPC(frame, new_code, summary.code_offset(), return_location);
 #ifdef DEBUG
     int old_position = summary.SourcePosition();
+#if !defined(V8_TARGET_ARCH_X64)
+    // On non-x64 architectures, we patch the return address of the currently
+    // executing builtin (e.g. kWasmDebugBreak) to jump directly into the new
+    // code. If the new code has a different safepoint entry than the physical
+    // frame state, a GC could miss live references or cause type confusion. On
+    // x64, we return to the old code first, which then performs a cooperative
+    // transition to the new code, so the safepoint information does not need to
+    // match exactly at the OSR target PC.
+    {
+      SafepointTable old_table(frame->wasm_code());
+      SafepointTable new_table(new_code);
+      const SafepointEntry& old_entry = old_table.FindEntry(frame->pc());
+      const SafepointEntry& new_entry = new_table.FindEntry(new_pc);
+      DCHECK_EQ(old_entry.tagged_slots().size(),
+                new_entry.tagged_slots().size());
+      DCHECK_EQ(old_entry.tagged_register_indexes(),
+                new_entry.tagged_register_indexes());
+      for (size_t i = 0; i < old_entry.tagged_slots().size(); ++i) {
+        DCHECK_EQ(old_entry.tagged_slots()[i], new_entry.tagged_slots()[i]);
+      }
+    }
+#endif
 #endif
 #if V8_TARGET_ARCH_X64
     base::Memory<Address>(frame->fp() - kOSRTargetOffset) = new_pc;
@@ -964,7 +1006,7 @@ void SetBreakOnEntryFlag(Tagged<Script> script, bool enabled) {
 // static
 bool WasmScript::SetBreakPoint(DirectHandle<Script> script, int* position,
                                DirectHandle<BreakPoint> break_point) {
-  DCHECK_NE(kOnEntryBreakpointPosition, *position);
+  if (*position < 0) return false;
 
   // Find the function for this breakpoint.
   Managed<wasm::NativeModule>::Ptr native_module = script->wasm_native_module();

@@ -4,6 +4,7 @@
 
 #include "src/maglev/maglev-known-node-aspects.h"
 
+#include <algorithm>
 #include <iostream>
 
 #include "include/v8-internal.h"
@@ -183,7 +184,7 @@ bool LoopHeaderCompatibleWithBackEdge(const NodeInfo& loop_header,
     return false;
   }
   if (loop_header.possible_maps_are_known() &&
-      loop_header.any_map_or_node_type_is_unstable()) {
+      loop_header.any_map_is_unstable()) {
     if (!backedge.possible_maps_are_known()) {
       return false;
     }
@@ -301,24 +302,42 @@ void KnownNodeAspects::MergeForLoop(const KnownNodeAspects& backedge,
   if (effect_epoch_ != backedge.effect_epoch_) {
     effect_epoch_ = std::max(effect_epoch_, backedge.effect_epoch_) + 1;
   }
-  DestructivelyIntersect(
-      available_expressions_, backedge.available_expressions_,
-      [&](uint32_t hash, const AvailableExpression& lhs,
-          const AvailableExpression& rhs) {
-        DCHECK_IMPLIES(lhs.node == rhs.node,
-                       lhs.effect_epoch == rhs.effect_epoch);
-        DCHECK_NE(lhs.effect_epoch, kEffectEpochOverflow);
-        DCHECK_IMPLIES(
-            !lhs.node->Is<Identity>(),
-            Node::needs_epoch_check(lhs.node->opcode()) ==
-                (lhs.effect_epoch != kEffectEpochForPureInstructions));
-        ValueNode* rhs_value = rhs.node->TryCast<ValueNode>();
-        NodeBase* rhs_node =
-            rhs_value ? rhs_value->UnwrapIdentities() : rhs.node;
-        return !lhs.node->Is<Identity>() &&
-               lhs.node->IsStructurallyEqualTo(rhs_node) &&
-               lhs.effect_epoch >= effect_epoch_;
-      });
+  // Forward entries for pure (epoch-exempt) expressions are kept even without
+  // a backedge equivalent: the forward predecessor dominates the loop body and
+  // loop effects cannot invalidate a pure expression. Other entries need a
+  // structurally equal backedge entry with a still-valid epoch.
+  for (auto it = available_expressions_.begin();
+       it != available_expressions_.end();) {
+    const AvailableExpression& lhs = it->second;
+    DCHECK_NE(lhs.effect_epoch, kEffectEpochOverflow);
+    DCHECK_IMPLIES(!lhs.node->Is<Identity>(),
+                   Node::needs_epoch_check(lhs.node->opcode()) ==
+                       (lhs.effect_epoch != kEffectEpochForPureInstructions));
+    if (lhs.node->Is<Identity>()) {
+      it = available_expressions_.erase(it);
+      continue;
+    }
+    if (lhs.effect_epoch == kEffectEpochForPureInstructions) {
+      ++it;
+      continue;
+    }
+    bool keep = false;
+    auto rhs_it = backedge.available_expressions_.find(it->first);
+    if (rhs_it != backedge.available_expressions_.end()) {
+      const AvailableExpression& rhs = rhs_it->second;
+      DCHECK_IMPLIES(lhs.node == rhs.node,
+                     lhs.effect_epoch == rhs.effect_epoch);
+      ValueNode* rhs_value = rhs.node->TryCast<ValueNode>();
+      NodeBase* rhs_node = rhs_value ? rhs_value->UnwrapIdentities() : rhs.node;
+      keep = lhs.node->IsStructurallyEqualTo(rhs_node) &&
+             lhs.effect_epoch >= effect_epoch_;
+    }
+    if (keep) {
+      ++it;
+    } else {
+      it = available_expressions_.erase(it);
+    }
+  }
 
   const bool keep_invariant_loads =
       loop_effects != nullptr && !loop_effects->unstable_aspects_cleared;
@@ -500,7 +519,7 @@ void KnownNodeAspects::ClearUnstableNodeAspectsForStoreMap(
       };
       // Mark aliasing maps as stale.
       if (MarkMapsStaleIfAny(MaybeAliases)) {
-        if (V8_UNLIKELY(v8_flags.trace_maglev_kna)) {
+        if (V8_UNLIKELY(v8_flags.trace_maglev_kna && is_tracing_enabled)) {
           std::cout << kRed << "[KNA] StoreMap: Invalidate alias "
                     << Brief(*old_map.object()) << kReset << std::endl;
         }
@@ -511,8 +530,49 @@ void KnownNodeAspects::ClearUnstableNodeAspectsForStoreMap(
 
   // TODO(olivf): Only invalidate nodes with the same type.
   OnSideEffect();
-  if (V8_UNLIKELY(v8_flags.trace_maglev_kna)) {
+  if (V8_UNLIKELY(v8_flags.trace_maglev_kna && is_tracing_enabled)) {
     std::cout << kRed << "[KNA] StoreMap: Invalidate all unstable maps"
+              << kReset << std::endl;
+  }
+}
+
+void KnownNodeAspects::ClearUnstableNodeAspectsForElementsTransition(
+    const ZoneVector<compiler::MapRef>& transition_sources,
+    bool is_tracing_enabled) {
+  // The transition only fires on objects whose current map is one of the
+  // sources, so only facts about nodes that may hold such an object can go
+  // stale; everything else survives.
+  auto MaybeAliases = [&](compiler::MapRef map) -> bool {
+    for (compiler::MapRef source : transition_sources) {
+      if (source.equals(map)) return true;
+    }
+    return false;
+  };
+  if (MarkMapsStaleIfAny(MaybeAliases)) {
+    if (V8_UNLIKELY(v8_flags.trace_maglev_kna && is_tracing_enabled)) {
+      std::cout << kRed
+                << "[KNA] ElementsTransition: Invalidate source-map aliases"
+                << kReset << std::endl;
+    }
+  }
+  // A transitioning object's elements store may be reallocated; drop cached
+  // elements for any node that may alias a source-mapped object (including
+  // nodes whose map is unknown or already stale).
+  auto it = loaded_properties_.find(PropertyKey::Elements());
+  if (it == loaded_properties_.end()) return;
+  bool dropped_any =
+      std::erase_if(it->second, [&](const auto& entry) {
+        const NodeInfo* info = TryGetInfoFor(entry.first);
+        if (!info || !info->possible_maps_are_known() ||
+            info->maps_are_stale()) {
+          return true;
+        }
+        const auto& maps = info->possible_maps();
+        return std::any_of(maps.begin(), maps.end(), MaybeAliases);
+      }) > 0;
+  if (dropped_any &&
+      V8_UNLIKELY(v8_flags.trace_maglev_kna && is_tracing_enabled)) {
+    std::cout << kRed << "[KNA] ElementsTransition: Drop aliased [Elements]"
               << kReset << std::endl;
   }
 }
@@ -555,8 +615,7 @@ KnownNodeAspects::KnownNodeAspects(const KnownNodeAspects& other,
     node_infos_ = other.node_infos_;
 #ifdef DEBUG
     for (const auto& it : node_infos_) {
-      DCHECK(!it.second.any_map_or_node_type_is_unstable() ||
-             it.second.maps_are_stale());
+      DCHECK(!it.second.any_map_is_unstable() || it.second.maps_are_stale());
     }
 #endif
   } else if (optimistic_initial_state &&
@@ -817,7 +876,7 @@ void KnownNodeAspects::Print(std::ostream& os) const {
           os << " " << kRed << "[stale]" << kReset;
         }
       }
-      if (info.any_map_or_node_type_is_unstable()) {
+      if (info.any_map_is_unstable()) {
         os << " " << kRed << "[unstable]" << kReset;
       }
       if (!info.alternative().has_none()) {

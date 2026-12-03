@@ -6,6 +6,7 @@
 #ifndef NET_QUIC_QUIC_CHROMIUM_PACKET_READER_H_
 #define NET_QUIC_QUIC_CHROMIUM_PACKET_READER_H_
 
+#include "base/containers/circular_deque.h"
 #include "base/memory/advanced_memory_safety_checks.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -81,6 +82,14 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
   void OnReadComplete(int result);
   // Return true if reading should continue.
   bool ProcessReadResult(int result);
+  bool ShouldYield();
+
+  void OnReadMultipleComplete(base::expected<DatagramsMetadata, Error> result);
+  bool ProcessReadMultipleResult(
+      base::expected<DatagramsMetadata, Error> result);
+  bool ProcessPendingPackets();
+  void ResumeProcessingPendingPackets();
+  bool ProcessSingleDatagram(const DatagramMetadata& datagram);
 
   std::unique_ptr<DatagramClientSocket> socket_;
 
@@ -96,6 +105,7 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
 #endif
 
   raw_ptr<Visitor> visitor_;
+  const bool use_read_multiple_;
   bool read_pending_ = false;
   int num_packets_read_ = 0;
   raw_ptr<const quic::QuicClock> clock_;  // Not owned.
@@ -104,6 +114,8 @@ class NET_EXPORT_PRIVATE QuicChromiumPacketReader {
   quic::QuicTime yield_after_;
   scoped_refptr<IOBufferWithSize> read_buffer_;
   NetLogWithSource net_log_;
+
+  base::circular_deque<DatagramMetadata> pending_datagrams_;
 
 #if BUILDFLAG(IS_COBALT)
   // Static flag to remember when ReadMultiplePackets has ever returned

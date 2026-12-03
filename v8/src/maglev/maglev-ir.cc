@@ -180,6 +180,27 @@ void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
   DCHECK_IMPLIES(new_properties.needs_register_snapshot(),
                  properties().needs_register_snapshot());
   DCHECK_IMPLIES(new_properties.can_throw(), properties().can_throw());
+
+  size_t old_sizeof = -1;
+  switch (opcode()) {
+#define CASE(op)             \
+  case Opcode::k##op:        \
+    old_sizeof = sizeof(op); \
+    break;
+    NODE_BASE_LIST(CASE);
+#undef CASE
+  }
+
+  switch (new_opcode) {
+#define CASE(op)                                        \
+  case Opcode::k##op: {                                 \
+    DCHECK_LE(StaticInputCount<op>(), old_input_count); \
+    DCHECK_LE(sizeof(op), old_sizeof);                  \
+    break;                                              \
+  }
+    NODE_BASE_LIST(CASE)
+#undef CASE
+  }
 }
 
 #endif  // DEBUG
@@ -200,6 +221,8 @@ std::ostream& operator<<(std::ostream& os, UseRepresentation repr) {
       return os << "Float64";
     case UseRepresentation::kHoleyFloat64:
       return os << "HoleyFloat64";
+    case UseRepresentation::kNonTruncated:
+      return os << "NonTruncated";
   }
   UNREACHABLE();
 }
@@ -285,9 +308,6 @@ void Phi::RecordUseReprHint(UseRepresentationSet repr_mask,
     }
   }
 }
-
-InitialValue::InitialValue(uint64_t bitfield, interpreter::Register source)
-    : Base(bitfield), source_(source) {}
 
 namespace {
 
@@ -4292,21 +4312,6 @@ void CheckString::GenerateCode(MaglevAssembler* masm,
                      __ GetDeoptLabel(this, DeoptimizeReason::kNotAString));
 }
 
-void CheckSeqOneByteString::SetValueLocationConstraints() {
-  UseRegister(ReceiverInput());
-}
-void CheckSeqOneByteString::GenerateCode(MaglevAssembler* masm,
-                                         const ProcessingState& state) {
-  Register object = ToRegister(ReceiverInput());
-  if (check_type() == CheckType::kOmitHeapObjectCheck) {
-    __ AssertNotSmi(object);
-  } else {
-    __ EmitEagerDeoptIfSmi(this, object,
-                           DeoptimizeReason::kNotASeqOneByteString);
-  }
-  __ JumpIfNotSeqOneByteString(
-      object, __ GetDeoptLabel(this, DeoptimizeReason::kNotASeqOneByteString));
-}
 
 void CheckStringOrStringWrapper::SetValueLocationConstraints() {
   UseRegister(ReceiverInput());
@@ -5846,24 +5851,6 @@ void StringAt::GenerateCode(MaglevAssembler* masm,
                         MaglevAssembler::CharCodeMaskMode::kValueIsInRange);
 }
 
-void SeqOneByteStringAt::SetValueLocationConstraints() {
-  UseRegister(StringInput());
-  UseRegister(IndexInput());
-  DefineAsRegister(this);
-  set_temporaries_needed(1);
-}
-void SeqOneByteStringAt::GenerateCode(MaglevAssembler* masm,
-                                      const ProcessingState& state) {
-  MaglevAssembler::TemporaryRegisterScope temps(masm);
-  Register scratch = temps.Acquire();
-  Register result_string = ToRegister(result());
-  Register string = ToRegister(StringInput());
-  Register index = ToRegister(IndexInput());
-  Register char_code = result_string;
-
-  __ SeqOneByteStringCharCodeAt(char_code, string, index);
-  __ LoadSingleCharacterString(result_string, char_code, scratch);
-}
 
 int BuiltinStringPrototypeCharCodeOrCodePointAt::MaxCallStackArgs() const {
   DCHECK_EQ(Runtime::FunctionForId(Runtime::kStringCharCodeAt)->nargs, 2);
@@ -5897,17 +5884,6 @@ void BuiltinStringPrototypeCharCodeOrCodePointAt::GenerateCode(
   __ bind(*done);
 }
 
-void BuiltinSeqOneByteStringCharCodeAt::SetValueLocationConstraints() {
-  UseRegister(StringInput());
-  UseRegister(IndexInput());
-  DefineAsRegister(this);
-}
-void BuiltinSeqOneByteStringCharCodeAt::GenerateCode(
-    MaglevAssembler* masm, const ProcessingState& state) {
-  Register string = ToRegister(StringInput());
-  Register index = ToRegister(IndexInput());
-  __ SeqOneByteStringCharCodeAt(ToRegister(result()), string, index);
-}
 
 void StringLength::SetValueLocationConstraints() {
   UseRegister(StringInput());

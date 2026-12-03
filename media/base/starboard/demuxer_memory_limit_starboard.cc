@@ -66,7 +66,7 @@ int GetBitsPerPixel(const VideoDecoderConfig& video_config) {
   return bits;
 }
 
-std::optional<base::ByteCount> GetTierBudgetBytes(
+std::optional<base::ByteSize> GetTierBudgetBytes(
     const base::Feature& feature,
     const base::FeatureParam<int>& budget_mb) {
   if (!base::FeatureList::IsEnabled(feature)) {
@@ -76,12 +76,12 @@ std::optional<base::ByteCount> GetTierBudgetBytes(
   const int mb = budget_mb.Get();
   CHECK_GT(mb, 0);
   CHECK_LT(mb, 512);
-  return base::MiB(mb);
+  return base::MiBU(base::saturated_cast<uint64_t>(mb));
 }
 
 // Resolution tiers mirror the non-area-based tiers in
 // starboard/android/shared/media_get_video_buffer_budget.cc.
-std::optional<base::ByteCount> GetVideoBufferBudgetOverride(
+std::optional<base::ByteSize> GetVideoBufferBudgetOverride(
     const VideoDecoderConfig* video_config,
     int bits_per_pixel) {
   const gfx::Size resolution = video_config
@@ -111,15 +111,15 @@ void SetVideoBufferSizeReductionPercent(int reduction_pct) {
   g_video_buffer_size_reduction_percent = reduction_pct;
 }
 
-base::ByteCount GetDemuxerStreamAudioMemoryLimit(
+base::ByteSize GetDemuxerStreamAudioMemoryLimit(
     const AudioDecoderConfig* /*audio_config*/) {
   return GetAudioDecoderBufferLimitBytes();
 }
 
-base::ByteCount GetDemuxerStreamVideoMemoryLimit(
+base::ByteSize GetDemuxerStreamVideoMemoryLimit(
     DemuxerType /*demuxer_type*/,
     const VideoDecoderConfig* video_config) {
-  base::ByteCount limit;
+  base::ByteSize limit;
   int bits_per_pixel = 8;
   if (!video_config) {
     limit = GetVideoDecoderBufferLimitBytes(
@@ -131,9 +131,9 @@ base::ByteCount GetDemuxerStreamVideoMemoryLimit(
                                             bits_per_pixel);
   }
 
-  if (const std::optional<base::ByteCount> override_bytes =
+  if (const std::optional<base::ByteSize> override_bytes =
           GetVideoBufferBudgetOverride(video_config, bits_per_pixel)) {
-    const base::ByteCount new_limit = std::min(limit, *override_bytes);
+    const base::ByteSize new_limit = std::min(limit, *override_bytes);
     LOG(INFO) << "Finch video buffer budget override of "
               << override_bytes->InBytes() << " bytes is active; budget "
               << limit.InBytes() << " -> " << new_limit.InBytes() << " bytes"
@@ -154,11 +154,10 @@ base::ByteCount GetDemuxerStreamVideoMemoryLimit(
   // overflow.
   const uint64_t remaining_pct = 100 - reduction_pct.value();
 
-  return base::ByteCount::FromUnsigned(
-      (limit.InBytesUnsigned() * remaining_pct) / 100);
+  return base::ByteSize((limit.InBytes() * remaining_pct) / 100);
 }
 
-base::ByteCount GetDemuxerMemoryLimit(DemuxerType demuxer_type) {
+base::ByteSize GetDemuxerMemoryLimit(DemuxerType demuxer_type) {
   return GetDemuxerStreamAudioMemoryLimit(nullptr) +
          GetDemuxerStreamVideoMemoryLimit(demuxer_type, nullptr);
 }

@@ -14,6 +14,7 @@
 #include "src/builtins/builtins.h"
 #include "src/handles/global-handles-inl.h"
 #include "src/heap/heap-write-barrier.h"
+#include "src/objects/heap-object-field-inl.h"
 #include "src/snapshot/embedded/embedded-data-inl.h"
 #include "src/wasm/canonical-types.h"
 #include "src/wasm/decoder.h"
@@ -7420,7 +7421,7 @@ void WasmEHDataGenerator::RecordPotentialExceptionThrowingInstruction(
 }
 
 WasmBytecode::WasmBytecode(int func_index, const uint8_t* code_data,
-                           size_t code_length, uint32_t stack_frame_size,
+                           size_t code_length, size_t stack_frame_size,
                            const FunctionSig* signature,
                            const CanonicalSig* canonical_signature,
                            const InterpreterCode* interpreter_code,
@@ -8002,7 +8003,7 @@ uint32_t WasmBytecodeGenerator::ScanConstInstructions() {
   const FunctionSig* sig = wasm_code_->function->sig;
   WasmDecoder<Decoder::NoValidationTag> decoder(
       &zone, module_, WasmEnabledFeatures::All(), &detected, sig,
-      SharedFlag::kNo,  // is_shared
+      SharedFlag{false},  // is_shared
       wasm_code_->start, wasm_code_->end);
 
   const uint8_t* pc = wasm_code_->start + wasm_code_->locals.encoded_size;

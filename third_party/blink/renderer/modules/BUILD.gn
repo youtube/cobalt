@@ -53,7 +53,6 @@ component("modules") {
     "//third_party/blink/renderer:config",
     "//third_party/blink/renderer:non_test_config",
     "//third_party/blink/renderer:inside_blink",
-    "//third_party/blink/renderer:narrowing",
     "//third_party/blink/renderer/core:blink_core_pch",
     "//v8:external_startup_data",
   ]
@@ -364,7 +363,6 @@ source_set("modules_testing") {
   configs += [
     "//third_party/blink/renderer:config",
     "//third_party/blink/renderer:inside_blink",
-    "//third_party/blink/renderer:narrowing",
     "//third_party/blink/renderer/core:blink_core_pch",
   ]
 
@@ -825,7 +823,6 @@ source_set("unit_tests") {
   configs += [
     "//third_party/blink/renderer:config",
     "//third_party/blink/renderer:inside_blink",
-    "//third_party/blink/renderer:narrowing",
     "//third_party/blink/renderer/core:blink_core_pch",
   ]
 

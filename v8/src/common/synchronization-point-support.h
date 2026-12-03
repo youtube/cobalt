@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "include/v8config.h"
 #include "src/base/macros.h"
 #include "src/base/platform/condition-variable.h"
 #include "src/base/platform/mutex.h"
@@ -71,7 +72,8 @@ class V8_EXPORT_PRIVATE SynchronizationPointSupport {
     base::TimeDelta block_timeout;
   };
 
-  void BlockIfRequestedSlow(std::string_view synchronization_point);
+  V8_NOINLINE V8_PRESERVE_MOST void BlockIfRequestedSlow(
+      std::string_view synchronization_point);
 
   static SynchronizationPointSupport* instance_;
 
@@ -85,6 +87,16 @@ class V8_EXPORT_PRIVATE SynchronizationPointSupport {
 #define SYNCHRONIZATION_POINT(sync_point_name)                        \
   v8::internal::SynchronizationPointSupport::Get()->BlockIfRequested( \
       sync_point_name)
+
+// Similar to `SYNCHRONIZATION_POINT`, but is intended for being used on hot
+// paths. Unlike the former, it compiles to nop unless the
+// `v8_enable_test_only_sync_points` GN flag is true.
+#ifdef V8_ENABLE_TEST_ONLY_SYNC_POINTS
+#define SYNCHRONIZATION_POINT_TEST_ONLY(sync_point_name) \
+  SYNCHRONIZATION_POINT(sync_point_name)
+#else
+#define SYNCHRONIZATION_POINT_TEST_ONLY(sync_point_name) ((void)0)
+#endif
 
 }  // namespace internal
 }  // namespace v8

@@ -1119,9 +1119,6 @@ void EnumCache::EnumCachePrint(std::ostream& os) {
   os << "\n";
 }
 
-void StrongDescriptorArray::StrongDescriptorArrayPrint(std::ostream& os) {
-  DescriptorArrayPrint(os);
-}
 
 void DescriptorArray::DescriptorArrayPrint(std::ostream& os) {
   PrintHeader(os, "DescriptorArray");
@@ -1136,11 +1133,6 @@ void DescriptorArray::DescriptorArrayPrint(std::ostream& os) {
   }
   os << "\n - nof slack descriptors: " << number_of_slack_descriptors();
   os << "\n - nof descriptors: " << number_of_descriptors();
-  const auto raw = raw_gc_state(kRelaxedLoad);
-  os << "\n - raw gc state: mc epoch "
-     << DescriptorArrayMarkingState::Epoch::decode(raw) << ", marked "
-     << DescriptorArrayMarkingState::Marked::decode(raw) << ", delta "
-     << DescriptorArrayMarkingState::Delta::decode(raw);
   os << "\n - fast iterable state: ";
   switch (fast_iterable()) {
     case FastIterableState::kJsonFast:
@@ -4873,10 +4865,15 @@ void Map::MapPrint(std::ostream& os) {
       case ExtendedMapKind::kJSInterceptorMap: {
         Tagged<JSInterceptorMap> js_interceptor_map =
             UncheckedCast<JSInterceptorMap>(map_ex);
+        if (js_interceptor_map->supports_fast_iterable_to_list()) {
+          os << "\n - supports_fast_iterable_to_list";
+        }
         os << "\n - named_interceptor: "
            << Brief(js_interceptor_map->named_interceptor());
         os << "\n - indexed_interceptor: "
            << Brief(js_interceptor_map->indexed_interceptor());
+        os << "\n - fast_case_validity_cell: "
+           << Brief(js_interceptor_map->fast_case_validity_cell());
         break;
       }
     }

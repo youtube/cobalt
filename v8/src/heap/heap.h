@@ -143,15 +143,19 @@ class TrustedRange;
 class TrustedSpace;
 class WeakObjectRetainer;
 
-enum class ClearRecordedSlots { kYes, kNo };
+using ClearRecordedSlots =
+    base::StrongAlias<struct ClearRecordedSlotsTag, bool>;
 
 enum class SlotClearingMode { kCheckSweeping, kUnconditional };
 
-enum class InvalidateRecordedSlots { kYes, kNo };
+using InvalidateRecordedSlots =
+    base::StrongAlias<struct InvalidateRecordedSlotsTag, bool>;
 
-enum class InvalidateExternalPointerSlots { kYes, kNo };
+using InvalidateExternalPointerSlots =
+    base::StrongAlias<struct InvalidateExternalPointerSlotsTag, bool>;
 
-enum class ClearFreedMemoryMode { kClearFreedMemory, kDontClearFreedMemory };
+using ClearFreedMemoryMode =
+    base::StrongAlias<struct ClearFreedMemoryModeTag, bool>;
 
 enum class SkipRoot {
   kExternalStringTable,
@@ -347,15 +351,6 @@ class Heap final {
 
   static size_t HeapSizeToSemiSpaceRatio(uint64_t physical_memory);
 
-  // Calculates the maximum amount of filler that could be required by the
-  // given alignment.
-  V8_EXPORT_PRIVATE static int GetMaximumFillToAlign(
-      AllocationAlignment alignment);
-  // Calculates the actual amount of filler required for a given address at the
-  // given alignment.
-  V8_EXPORT_PRIVATE static int GetFillToAlign(Address address,
-                                              AllocationAlignment alignment);
-
   // Returns the size of the initial area of a code-range, which is marked
   // writable and reserved to contain unwind information.
   static size_t GetCodeRangeReservedAreaSize();
@@ -433,12 +428,6 @@ class Heap final {
   // should not happen during deserialization.
   void NotifyDeserializationComplete();
 
-  // Weakens StrongDescriptorArray objects into regular DescriptorArray objects.
-  //
-  // Thread-safe.
-  void WeakenDescriptorArrays(
-      GlobalHandleVector<DescriptorArray> strong_descriptor_arrays);
-
   void NotifyBootstrapComplete();
 
   enum class OldGenerationExpansionNotificationOrigin {
@@ -476,8 +465,7 @@ class Heap final {
   // are recorded in this free memory.
   V8_EXPORT_PRIVATE void CreateFillerObjectAt(
       Address addr, int size,
-      ClearFreedMemoryMode clear_memory_mode =
-          ClearFreedMemoryMode::kDontClearFreedMemory,
+      ClearFreedMemoryMode clear_memory_mode = ClearFreedMemoryMode{false},
       std::optional<AllocationType> allocation_type = {});
 
   // Initialize a filler object at a specific address. Unlike
@@ -982,16 +970,16 @@ class Heap final {
       AllocationSpace space, GarbageCollectionReason gc_reason,
       const GCCallbackFlags gc_callback_flags = kNoGCCallbackFlags,
       PerformHeapLimitCheck check_heap_limit_reached =
-          PerformHeapLimitCheck::kYes,
+          PerformHeapLimitCheck{true},
       PerformIneffectiveMarkCompactCheck check_ineffective_mark_compact =
-          PerformIneffectiveMarkCompactCheck::kYes);
+          PerformIneffectiveMarkCompactCheck{true});
 
   // Performs a full garbage collection.
   V8_EXPORT_PRIVATE void CollectAllGarbage(
       GCFlags gc_flags, GarbageCollectionReason gc_reason,
       const GCCallbackFlags gc_callback_flags = kNoGCCallbackFlags,
-      PerformHeapLimitCheck check_heap_limit_reached =
-          PerformHeapLimitCheck::kYes);
+      PerformHeapLimitCheck check_heap_limit_reached = PerformHeapLimitCheck{
+          true});
 
   // Last hope garbage collection. Will try to free as much memory as possible
   // with multiple rounds of garbage collection.
@@ -1143,7 +1131,7 @@ class Heap final {
   // The runtime uses this function to notify potentially unsafe object layout
   // changes that require special synchronization with the concurrent marker.
   // By default recorded slots in the object are invalidated. Pass
-  // InvalidateRecordedSlots::kNo if this is not necessary or to perform this
+  // InvalidateRecordedSlots{false} if this is not necessary or to perform this
   // manually.
   // If the object contains external pointer slots, then these need to be
   // invalidated as well if a GC marker may have observed them previously. To
@@ -1841,7 +1829,8 @@ class Heap final {
   void CreateInternalAccessorInfoObjects();
   void CreateInitialMutableObjects();
 
-  enum class VerifyNoSlotsRecorded { kYes, kNo };
+  using VerifyNoSlotsRecorded =
+      base::StrongAlias<struct VerifyNoSlotsRecordedTag, bool>;
 
   // Creates a filler object in the specified memory area. This method is the
   // internal method used by all CreateFillerObjectAtXXX-methods.
@@ -2603,6 +2592,7 @@ using TraceRingBuffer = char[Heap::kTraceRingBufferSize + 1];
   V(ByteSize, malloced_memory)              \
   V(ByteSize, malloced_peak_memory)         \
   V(size_t, isolate_count)                  \
+  V(size_t, native_context_count)           \
   V(size_t, last_os_error)                  \
   V(bool, is_main_isolate)                  \
   V(CageStats, main_cage)                   \

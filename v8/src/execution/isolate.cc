@@ -33,6 +33,7 @@
 #include "src/base/platform/mutex.h"
 #include "src/base/platform/platform.h"
 #include "src/base/platform/wrappers.h"
+#include "src/base/strong-alias.h"
 #include "src/base/utils/random-number-generator.h"
 #include "src/baseline/baseline-batch-compiler.h"
 #include "src/bigint/bigint.h"
@@ -918,13 +919,17 @@ bool IsBuiltinForwardingRejectHandler(Isolate* isolate,
 
 MaybeHandle<JSGeneratorObject> TryGetAsyncGenerator(
     Isolate* isolate, DirectHandle<PromiseReaction> reaction) {
+  DisallowGarbageCollection no_gc;
+  Tagged<HeapObject> fulfill_handler = reaction->fulfill_handler();
+  if (IsJSGeneratorObject(fulfill_handler)) {
+    return handle(Cast<JSGeneratorObject>(fulfill_handler), isolate);
+  }
   // Check if the {reaction} has one of the known async function or
   // async generator continuations as its fulfill handler.
-  if (IsBuiltinAsyncFulfillHandler(isolate, reaction->fulfill_handler())) {
+  if (IsBuiltinAsyncFulfillHandler(isolate, fulfill_handler)) {
     // Now peek into the handlers' AwaitContext to get to
     // the JSGeneratorObject for the async function.
-    DirectHandle<Context> context(
-        Cast<JSFunction>(reaction->fulfill_handler())->context(), isolate);
+    Tagged<Context> context = Cast<JSFunction>(fulfill_handler)->context();
     Handle<JSGeneratorObject> generator_object(
         Cast<JSGeneratorObject>(context->extension()), isolate);
     return generator_object;
@@ -1393,6 +1398,32 @@ void CaptureAsyncStackTrace(Isolate* isolate, DirectHandle<JSPromise> promise,
         DCHECK(IsUndefined(promise_or_undefined));
         return;
       }
+#if V8_ENABLE_WEBASSEMBLY
+    } else if (DirectHandle<WasmSuspenderObject> suspender;
+               TryGetWasmSuspender(isolate, reaction->fulfill_handler())
+                   .ToHandle(&suspender)) {
+      DCHECK_NOT_NULL(suspender->stack());
+      for (StackFrameIterator it(isolate, suspender->stack()); !it.done();
+           it.Advance()) {
+        StackFrame* frame = it.frame();
+        if (frame->is_wasm()) {
+          FrameSummaries summaries = CommonFrame::cast(frame)->Summarize();
+          for (auto& summary : base::Reversed(summaries.frames)) {
+            if (!summary.native_context()->HasSameSecurityTokenAs(
+                    isolate->raw_native_context())) {
+              continue;
+            }
+            if (!builder->Visit(summary)) return;
+          }
+        }
+      }
+      Tagged<Object> promise_obj = suspender->promise();
+      if (IsJSPromise(promise_obj)) {
+        promise = direct_handle(Cast<JSPromise>(promise_obj), isolate);
+      } else {
+        return;
+      }
+#endif  // V8_ENABLE_WEBASSEMBLY
     } else {
       // We have some generic promise chain here, so try to
       // continue with the chained promise on the reaction
@@ -1416,25 +1447,30 @@ void CaptureAsyncStackTrace(Isolate* isolate, DirectHandle<JSPromise> promise,
 }
 
 MaybeDirectHandle<JSPromise> TryGetCurrentTaskPromise(Isolate* isolate) {
+  DisallowGarbageCollection no_gc;
   Handle<Object> current_microtask = isolate->factory()->current_microtask();
   if (IsPromiseReactionJobTask(*current_microtask)) {
     auto promise_reaction_job_task =
         Cast<PromiseReactionJobTask>(current_microtask);
     // Check if the {reaction} has one of the known async function or
     // async generator continuations as its fulfill handler.
-    if (IsBuiltinAsyncFulfillHandler(isolate,
-                                     promise_reaction_job_task->handler()) ||
-        IsBuiltinAsyncRejectHandler(isolate,
-                                    promise_reaction_job_task->handler())) {
+    Tagged<JSGeneratorObject> generator_object;
+    if (IsJSGeneratorObject(promise_reaction_job_task->handler())) {
+      generator_object =
+          Cast<JSGeneratorObject>(promise_reaction_job_task->handler());
+    } else if (IsBuiltinAsyncFulfillHandler(
+                   isolate, promise_reaction_job_task->handler()) ||
+               IsBuiltinAsyncRejectHandler(
+                   isolate, promise_reaction_job_task->handler())) {
       // Now peek into the handlers' AwaitContext to get to
       // the JSGeneratorObject for the async function.
-      DirectHandle<Context> context(
-          Cast<JSFunction>(promise_reaction_job_task->handler())->context(),
-          isolate);
-      Handle<JSGeneratorObject> generator_object(
-          Cast<JSGeneratorObject>(context->extension()), isolate);
+      Tagged<Context> context =
+          Cast<JSFunction>(promise_reaction_job_task->handler())->context();
+      generator_object = Cast<JSGeneratorObject>(context->extension());
+    }
+    if (!generator_object.is_null()) {
       if (generator_object->is_executing()) {
-        if (IsJSAsyncFunctionObject(*generator_object)) {
+        if (IsJSAsyncFunctionObject(generator_object)) {
           auto async_function_object =
               Cast<JSAsyncFunctionObject>(generator_object);
           DirectHandle<JSPromise> promise(async_function_object->promise(),
@@ -1443,8 +1479,8 @@ MaybeDirectHandle<JSPromise> TryGetCurrentTaskPromise(Isolate* isolate) {
         } else {
           auto async_generator_object =
               Cast<JSAsyncGeneratorObject>(generator_object);
-          DirectHandle<Object> queue(async_generator_object->queue(), isolate);
-          if (!IsUndefined(*queue)) {
+          Tagged<Object> queue = async_generator_object->queue();
+          if (!IsUndefined(queue)) {
             auto async_generator_request = Cast<AsyncGeneratorRequest>(queue);
             DirectHandle<JSPromise> promise(
                 Cast<JSPromise>(async_generator_request->promise()), isolate);
@@ -1482,12 +1518,11 @@ MaybeDirectHandle<JSPromise> TryGetCurrentTaskPromise(Isolate* isolate) {
     return promise;
   } else if (IsAsyncResumeTask(*current_microtask)) {
     auto async_resume_task = Cast<AsyncResumeTask>(current_microtask);
-    Handle<JSGeneratorObject> generator_object(async_resume_task->generator(),
-                                               isolate);
+    Tagged<JSGeneratorObject> generator_object = async_resume_task->generator();
     if (generator_object->is_executing()) {
       int kind = async_resume_task->kind();
       if (kind == AsyncResumeTask::kAsyncFunctionAwait) {
-        DCHECK(IsJSAsyncFunctionObject(*generator_object));
+        DCHECK(IsJSAsyncFunctionObject(generator_object));
         auto async_function_object =
             Cast<JSAsyncFunctionObject>(generator_object);
         DirectHandle<JSPromise> promise(async_function_object->promise(),
@@ -1495,10 +1530,10 @@ MaybeDirectHandle<JSPromise> TryGetCurrentTaskPromise(Isolate* isolate) {
         return promise;
       } else {
         DCHECK_EQ(kind, AsyncResumeTask::kYield);
-        DCHECK(IsJSAsyncGeneratorObject(*generator_object));
+        DCHECK(IsJSAsyncGeneratorObject(generator_object));
         auto async_generator_object =
             Cast<JSAsyncGeneratorObject>(generator_object);
-        DirectHandle<Object> queue(async_generator_object->queue(), isolate);
+        Tagged<Object> queue = async_generator_object->queue();
         // The queue may legitimately be empty here. The kYield dispatch calls
         // AsyncGeneratorResolve (which pops the yield request) followed by
         // AsyncGeneratorResumeNext, which may immediately resume the generator
@@ -1507,7 +1542,7 @@ MaybeDirectHandle<JSPromise> TryGetCurrentTaskPromise(Isolate* isolate) {
         // triggers this stack capture. V8 has no separate ~draining-queue~
         // state (spec sec-asyncgeneratorstart), so is_executing() remains true
         // throughout; the empty queue is the tell that we're in that phase.
-        if (IsUndefined(*queue)) return MaybeDirectHandle<JSPromise>();
+        if (IsUndefined(queue)) return MaybeDirectHandle<JSPromise>();
         auto async_generator_request = Cast<AsyncGeneratorRequest>(queue);
         DirectHandle<JSPromise> promise(
             Cast<JSPromise>(async_generator_request->promise()), isolate);
@@ -1529,7 +1564,7 @@ void CaptureAsyncStackTrace(Isolate* isolate, CallSiteBuilder* builder) {
 template <typename Visitor>
 void VisitStack(Isolate* isolate, Visitor* visitor,
                 StackTrace::StackTraceOptions options = StackTrace::kDetailed,
-                AllowAllocation allow_allocation = AllowAllocation::kYes) {
+                AllowAllocation allow_allocation = AllowAllocation{true}) {
   DisallowJavascriptExecution no_js(isolate);
   for (StackFrameIterator it(isolate); !it.done(); it.Advance()) {
     StackFrame* frame = it.frame();
@@ -2149,7 +2184,7 @@ size_t Isolate::CurrentScriptData(
 
   CurrentScriptDataStackVisitor visitor(this, frame_data);
   // CurrentScriptData should only expose frames from the same origin.
-  VisitStack(this, &visitor, StackTrace::kDetailed, AllowAllocation::kNo);
+  VisitStack(this, &visitor, StackTrace::kDetailed, AllowAllocation{false});
   return visitor.FrameCount();
 }
 
@@ -2209,9 +2244,10 @@ void Isolate::PrintStack(FILE* out, PrintStackMode mode,
   }
 }
 
-static void PrintFrames(
-    Isolate* isolate, StringStream* accumulator, StackFrame::PrintMode mode,
-    AllowAllocation allow_allocation = AllowAllocation::kYes) {
+static void PrintFrames(Isolate* isolate, StringStream* accumulator,
+                        StackFrame::PrintMode mode,
+                        AllowAllocation allow_allocation = AllowAllocation{
+                            true}) {
   StackFrameIterator it(isolate);
   for (int i = 0; !it.done(); it.Advance()) {
     it.frame()->Print(accumulator, mode, i++, allow_allocation);
@@ -2350,7 +2386,7 @@ std::string Isolate::BuildMinimalStack(size_t max_length) {
           v8::StackTrace::kExposeFramesAcrossSecurityOrigins);
 
   MinimalStackPrinter printer(max_length);
-  VisitStack(this, &printer, stackTraceOptions, AllowAllocation::kNo);
+  VisitStack(this, &printer, stackTraceOptions, AllowAllocation{false});
   return printer.Build();
 }
 
@@ -2885,15 +2921,11 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
           reinterpret_cast<uintptr_t>(iter.wasm_stack()->jslimit());
       stack_guard()->SetStackLimitForStackSwitching(limit);
       iter.wasm_stack()->clear_stack_switch_info();
-#if V8_TARGET_OS_WIN
+#if V8_OS_WIN
       base::Stack::SetCurrentThreadStackBounds(iter.wasm_stack()->limit(),
                                                iter.wasm_stack()->base());
 #endif
     }
-    // Regardless of the stack that the handler belongs to, these fields should
-    // be cleared.
-    thread_local_top()->secondary_stack_limit_ = 0;
-    thread_local_top()->secondary_stack_sp_ = 0;
 #endif
 
     // Return and clear exception. The contract is that:
@@ -4416,7 +4448,7 @@ bool Isolate::IsBuiltinTableHandleLocation(Address* handle_location) {
 }
 
 void Isolate::RegisterManagedPtrDestructor(ManagedPtrDestructor* destructor) {
-  if (destructor->shared_ == SharedFlag::kYes && !is_shared_space_isolate()) {
+  if (destructor->shared_ && !is_shared_space_isolate()) {
     shared_space_isolate()->RegisterManagedPtrDestructor(destructor);
     return;
   }
@@ -4424,7 +4456,7 @@ void Isolate::RegisterManagedPtrDestructor(ManagedPtrDestructor* destructor) {
   base::MutexGuard lock(&managed_ptr_destructors_mutex_);
   DCHECK_NULL(destructor->prev_);
   DCHECK_NULL(destructor->next_);
-  ManagedPtrDestructor** list = destructor->shared_ == SharedFlag::kYes
+  ManagedPtrDestructor** list = destructor->shared_
                                     ? &shared_managed_ptr_destructors_head_
                                     : &managed_ptr_destructors_head_;
   if (*list) {
@@ -4435,7 +4467,7 @@ void Isolate::RegisterManagedPtrDestructor(ManagedPtrDestructor* destructor) {
 }
 
 void Isolate::UnregisterManagedPtrDestructor(ManagedPtrDestructor* destructor) {
-  if (destructor->shared_ == SharedFlag::kYes && !is_shared_space_isolate()) {
+  if (destructor->shared_ && !is_shared_space_isolate()) {
     shared_space_isolate()->UnregisterManagedPtrDestructor(destructor);
     return;
   }
@@ -4444,7 +4476,7 @@ void Isolate::UnregisterManagedPtrDestructor(ManagedPtrDestructor* destructor) {
   if (destructor->prev_) {
     destructor->prev_->next_ = destructor->next_;
   } else {
-    ManagedPtrDestructor** list = destructor->shared_ == SharedFlag::kYes
+    ManagedPtrDestructor** list = destructor->shared_
                                       ? &shared_managed_ptr_destructors_head_
                                       : &managed_ptr_destructors_head_;
     DCHECK_EQ(destructor, *list);
@@ -4467,6 +4499,14 @@ void Isolate::IterateRegistersAndStackOfSimulator(
 bool Isolate::IsOnCentralStack(Address addr) {
   auto stack = SimulatorStack::GetCentralStackView(this);
   Address stack_top = reinterpret_cast<Address>(stack.begin());
+#if !USE_SIMULATOR
+  // Try to use the stack limit reported by the system instead of V8's own
+  // conservative limit to avoid false positives.
+  Address real_stack_top = base::Stack::GetReservedStackLimit();
+  if (real_stack_top) {
+    stack_top = real_stack_top;
+  }
+#endif
   Address stack_base = reinterpret_cast<Address>(stack.end());
   return stack_top < addr && addr <= stack_base;
 }
@@ -5963,8 +6003,7 @@ class BigIntPlatform final : public bigint::Platform {
 #if V8_ENABLE_SANDBOX
   explicit BigIntPlatform(Isolate* isolate)
       : isolate_(isolate),
-        allocator_(
-            IsolateGroup::GetDefault()->GetSandboxedArrayBufferAllocator()) {}
+        allocator_(IsolateGroup::current()->GetInSandboxAllocator()) {}
 
   digit_t* Allocate(size_t count) final {
     DCHECK_LT(count, std::numeric_limits<size_t>::max() / sizeof(digit_t));
@@ -5987,7 +6026,7 @@ class BigIntPlatform final : public bigint::Platform {
  private:
   Isolate* isolate_;
 #if V8_ENABLE_SANDBOX
-  SandboxedArrayBufferAllocatorBase* allocator_;
+  v8::Allocator* allocator_;
 #endif  // V8_ENABLE_SANDBOX
 };
 }  // namespace
@@ -8138,11 +8177,20 @@ bool StackLimitCheck::JsHasOverflowed(uintptr_t gap) const {
   return GetCurrentStackPosition() - gap < stack_guard->real_climit();
 }
 
+#if V8_ENABLE_WEBASSEMBLY
 bool StackLimitCheck::WasmHasOverflowed(uintptr_t gap) const {
   StackGuard* stack_guard = isolate_->stack_guard();
-  auto sp = isolate_->thread_local_top()->secondary_stack_sp_;
-  auto limit = isolate_->thread_local_top()->secondary_stack_limit_;
-  if (sp == 0) {
+  wasm::StackMemory* active_stack = isolate_->isolate_data()->active_stack();
+  uintptr_t sp = 0;
+  uintptr_t limit = 0;
+  auto fp = isolate_->thread_local_top()->c_entry_fp_;
+  if (fp != 0 && active_stack->Contains(fp)) {
+    // If wasm was running on a secondary stack, we had to switch to the central
+    // stack to perform this check, and the current SP is not relevant in this
+    // case. Check whether the wasm SP overflowed the wasm stack limit instead.
+    sp = fp + ExitFrameConstants::kCallerSPDisplacement;
+    limit = reinterpret_cast<uintptr_t>(active_stack->jslimit());
+  } else {
 #ifdef USE_SIMULATOR
     // The simulator uses a separate JS stack.
     // Use it if code is executed on the central stack.
@@ -8155,6 +8203,7 @@ bool StackLimitCheck::WasmHasOverflowed(uintptr_t gap) const {
   }
   return sp - gap < limit;
 }
+#endif
 
 SaveContext::SaveContext(Isolate* isolate) : isolate_(isolate) {
   if (!isolate->context().is_null()) {

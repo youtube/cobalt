@@ -305,7 +305,8 @@ GetOrCreateInterpreterHandle(Isolate* isolate,
 // WasmDispatchTable::kInvalidFunctionIndex otherwise.
 class IndirectFunctionTableEntry {
  public:
-  inline IndirectFunctionTableEntry(DirectHandle<WasmInstanceObject>,
+  inline IndirectFunctionTableEntry(Isolate* isolate,
+                                    DirectHandle<WasmTrustedInstanceData>,
                                     int table_index, int entry_index);
 
   inline Tagged<Object> implicit_arg() const {
@@ -322,36 +323,82 @@ class IndirectFunctionTableEntry {
   int const index_;
 };
 
+namespace {
+// Reads the trusted (out-of-cage) WasmDispatchTable for {table_index} from
+// {trusted_data}, bounds-checking {table_index} first. {table_index} comes
+// from module metadata, but the dispatch tables live in trusted space, so a
+// table-count desync must not be able to drive an out-of-bounds read of the
+// trusted dispatch-table array. {trusted_data} is the current, validated
+// trusted data (see wasm_trusted_instance_data()), not a fresh load of the
+// in-cage WasmInstanceObject::trusted_data_ handle.
+DirectHandle<WasmDispatchTable> GetCheckedDispatchTable(
+    Isolate* isolate, DirectHandle<WasmTrustedInstanceData> trusted_data,
+    int table_index) {
+  SBXCHECK_GE(table_index, 0);
+  if (table_index == 0) {
+    return direct_handle(
+        TrustedCast<WasmDispatchTable>(trusted_data->dispatch_table0()),
+        isolate);
+  }
+  auto dispatch_tables = trusted_data->dispatch_tables();
+  SBXCHECK_LT(static_cast<uint32_t>(table_index),
+              dispatch_tables->length().value());
+  return direct_handle(
+      TrustedCast<WasmDispatchTable>(dispatch_tables->get(table_index)),
+      isolate);
+}
+}  // namespace
+
 IndirectFunctionTableEntry::IndirectFunctionTableEntry(
-    DirectHandle<WasmInstanceObject> instance, int table_index, int entry_index)
-    : table_(table_index != 0
-                 ? direct_handle(TrustedCast<WasmDispatchTable>(
-                                     instance->trusted_data(Isolate::Current())
-                                         ->dispatch_tables()
-                                         ->get(table_index)),
-                                 Isolate::Current())
-                 : direct_handle(TrustedCast<WasmDispatchTable>(
-                                     instance->trusted_data(Isolate::Current())
-                                         ->dispatch_table0()),
-                                 Isolate::Current())),
+    Isolate* isolate, DirectHandle<WasmTrustedInstanceData> trusted_data,
+    int table_index, int entry_index)
+    : table_(GetCheckedDispatchTable(isolate, trusted_data, table_index)),
       index_(entry_index) {
-  DCHECK_GE(entry_index, 0);
-  DCHECK_LT(entry_index, table_->length());
+  // Re-check the index against the trusted dispatch table length before reading
+  // from it. This prevents out-of-bounds access if cached and trusted table
+  // sizes ever diverge.
+  SBXCHECK_GE(entry_index, 0);
+  SBXCHECK_LT(entry_index, table_->length());
 }
 
 WasmInterpreterRuntime::InstanceScope::InstanceScope(
     WasmInterpreterRuntime* runtime, DirectHandle<WasmInstanceObject> instance)
-    : runtime_(runtime), previous_(runtime->current_instance_) {
+    : runtime_(runtime),
+      previous_(runtime->current_instance_),
+      previous_trusted_data_(runtime->current_trusted_data_) {
   DCHECK(!instance.is_null());
+  Isolate* isolate = runtime->isolate_;
   // Re-handlify into the current HandleScope so that GC keeps the instance
   // alive for the lifetime of this scope, independent of how the caller
   // obtained `instance`.
   runtime->current_instance_ =
-      IndirectHandle<WasmInstanceObject>(*instance, runtime->isolate_);
+      IndirectHandle<WasmInstanceObject>(*instance, isolate);
+
+  // Read the trusted data exactly once, here at scope entry, and serve every
+  // wasm_trusted_instance_data() access from this off-cage value instead of
+  // re-loading the in-cage WasmInstanceObject::trusted_data_ handle on each
+  // call. The trusted data is rooted in the caller's HandleScope, so it stays
+  // valid and consistent for the lifetime of this scope.
+  Tagged<WasmTrustedInstanceData> trusted_data =
+      instance->trusted_data(isolate);
+  // {runtime} is reached through the in-sandbox {interpreter_object} Tuple2,
+  // whose value2 slot (a Managed<InterpreterHandle>) can be swapped by an
+  // attacker with in-cage writes for another instance's handle -- it carries
+  // the same external-pointer tag, so the cast succeeds. Such a handle owns a
+  // different module, which would let the trusted-data accesses guarded by this
+  // scope run under a mismatched module (signature/type confusion, OOB). This
+  // is the single choke point that publishes an instance before any
+  // wasm_trusted_instance_data() access, so bind the two here: require the
+  // trusted_data's module to match this runtime's module, failing closed on any
+  // handle/instance desync.
+  SBXCHECK_EQ(trusted_data->module(), runtime->module_);
+  runtime->current_trusted_data_ =
+      IndirectHandle<WasmTrustedInstanceData>(trusted_data, isolate);
 }
 
 WasmInterpreterRuntime::InstanceScope::~InstanceScope() {
   runtime_->current_instance_ = previous_;
+  runtime_->current_trusted_data_ = previous_trusted_data_;
 }
 
 WasmInterpreterRuntime::WasmInterpreterRuntime(
@@ -397,8 +444,8 @@ WasmInterpreterRuntime::WasmInterpreterRuntime(
 
 // static
 void WasmInterpreterRuntime::UpdateMemoryAddress(
-    DirectHandle<WasmInstanceObject> instance, uint32_t memory_index) {
-  Isolate* isolate = Isolate::Current();
+    Isolate* isolate, DirectHandle<WasmInstanceObject> instance,
+    uint32_t memory_index) {
   DirectHandle<Tuple2> interpreter_object =
       WasmTrustedInstanceData::GetOrCreateInterpreterObject(instance);
   DirectHandle<Managed<InterpreterHandle>> handle =
@@ -488,7 +535,7 @@ void WasmInterpreterRuntime::TableInit(const uint8_t*& current_code,
 
   std::optional<MessageTemplate> msg_template =
       WasmTrustedInstanceData::InitTableEntries(
-          Isolate::Current(), trusted_data, trusted_data, table_index,
+          isolate_, trusted_data, trusted_data, table_index,
           element_segment_index, dst, src, size);
   // See WasmInstanceObject::InitTableEntries.
   if (msg_template == MessageTemplate::kWasmTrapTableOutOfBounds) {
@@ -888,16 +935,14 @@ WasmInterpreterRuntime::HandleException(uint32_t* sp,
 }
 
 bool WasmInterpreterRuntime::AllowsAtomicsWait() const {
-  return !module_->memories.empty() &&
-         module_->memories[0].is_shared == SharedFlag::kYes &&
+  return !module_->memories.empty() && module_->memories[0].is_shared &&
          isolate_->allow_atomics_wait();
 }
 
 int32_t WasmInterpreterRuntime::AtomicNotify(uint64_t buffer_offset,
                                              uint32_t memory_index,
                                              int32_t val) {
-  if (module_->memories.empty() ||
-      module_->memories[0].is_shared == SharedFlag::kNo) {
+  if (module_->memories.empty() || !module_->memories[0].is_shared) {
     return 0;
   } else {
     HandleScope handle_scope(isolate_);
@@ -1460,6 +1505,17 @@ void WasmInterpreterRuntime::ExecuteImportedFunction(
   // For tail calls, the caller's frame is being replaced, so its
   // caught_exceptions_ GlobalHandle must be freed now to avoid leaking it.
   if (is_tail_call) current_frame_.DisposeCaughtExceptionsArray(isolate_);
+
+  // The imported function may reenter the interpreter, which saves and restores
+  // the caller's frame through a non-owning bookmark that cannot carry
+  // caught_exceptions_ (see SetCurrentFrame). Hold the caller's caught
+  // exceptions on the C++ stack across the call and reattach them to the
+  // resumed frame afterwards, so a later rethrow still finds them. The handle
+  // is a global handle, so it stays valid across the call.
+  Handle<FixedArray> caller_caught_exceptions =
+      current_frame_.caught_exceptions_;
+  current_frame_.caught_exceptions_ = Handle<FixedArray>::null();
+
   thread->SetCurrentFrame(current_frame_);
   thread->SetCurrentActivationFrame(
       reinterpret_cast<uint32_t*>(current_frame_.current_sp_ + slot_offset),
@@ -1471,6 +1527,9 @@ void WasmInterpreterRuntime::ExecuteImportedFunction(
       code, func_index,
       reinterpret_cast<uint32_t*>(current_frame_.current_sp_ + slot_offset),
       current_stack_size, ref_stack_fp_offset, slot_offset);
+
+  // Reattach the caller's caught exceptions to the now-resumed current frame.
+  current_frame_.caught_exceptions_ = caller_caught_exceptions;
 
   if (result == ExternalCallResult::EXTERNAL_EXCEPTION) {
     if (is_tail_call) {
@@ -1857,11 +1916,11 @@ WasmInterpreterRuntime::CheckIndirectCallSignature(uint32_t table_index,
                                                    uint32_t entry_index,
                                                    uint32_t sig_index) const {
   const WasmTable& table = module_->tables[table_index];
-  bool needs_type_check =
-      !EquivalentTypes(table.type.AsNonNull(),
-                       ValueType::Ref(ModuleTypeIndex({sig_index}),
-                                      SharedFlag::kNo, RefTypeKind::kFunction),
-                       module_, module_);
+  bool needs_type_check = !EquivalentTypes(
+      table.type.AsNonNull(),
+      ValueType::Ref(ModuleTypeIndex({sig_index}), SharedFlag{false},
+                     RefTypeKind::kFunction),
+      module_, module_);
   bool needs_null_check = table.type.is_nullable();
 
   // Copied from Liftoff.
@@ -1927,8 +1986,8 @@ void WasmInterpreterRuntime::ExecuteIndirectCall(
   if (!table[entry_index]) {
     HandleScope handle_scope(isolate_);  // Avoid leaking handles.
 
-    IndirectFunctionTableEntry entry(current_instance_, table_index,
-                                     entry_index);
+    IndirectFunctionTableEntry entry(isolate_, wasm_trusted_instance_data(),
+                                     table_index, entry_index);
 
     DirectHandle<Object> object_implicit_arg(entry.implicit_arg(), isolate_);
     if (Is<WasmTrustedInstanceData>(*object_implicit_arg)) {
@@ -1995,6 +2054,13 @@ void WasmInterpreterRuntime::ExecuteIndirectCall(
     // For tail calls, the caller's frame is being replaced, so its
     // caught_exceptions_ GlobalHandle must be freed now to avoid leaking it.
     if (is_tail_call) current_frame_.DisposeCaughtExceptionsArray(isolate_);
+
+    // Preserve the caller's caught_exceptions_ across the reentrant call; see
+    // ExecuteImportedFunction for the rationale.
+    Handle<FixedArray> caller_caught_exceptions =
+        current_frame_.caught_exceptions_;
+    current_frame_.caught_exceptions_ = Handle<FixedArray>::null();
+
     thread->SetCurrentFrame(current_frame_);
     thread->SetCurrentActivationFrame(
         sp, slot_offset, stack_pos,
@@ -2002,8 +2068,8 @@ void WasmInterpreterRuntime::ExecuteIndirectCall(
         ref_stack_fp_offset);
 
     // TODO(paolosev@microsoft.com): Optimize this code.
-    IndirectFunctionTableEntry entry(current_instance_, table_index,
-                                     entry_index);
+    IndirectFunctionTableEntry entry(isolate_, wasm_trusted_instance_data(),
+                                     table_index, entry_index);
     DirectHandle<Object> object_implicit_arg(entry.implicit_arg(), isolate_);
 
     // The reference stack was populated according to the callsite signature,
@@ -2017,6 +2083,8 @@ void WasmInterpreterRuntime::ExecuteIndirectCall(
           entry.function_index(), object_implicit_arg, callsite_signature,
           sp + slot_offset / kSlotSize, return_slot_offset,
           ref_stack_fp_offset);
+      // Reattach the caller's caught exceptions to the now-resumed frame.
+      current_frame_.caught_exceptions_ = caller_caught_exceptions;
       if (result == ExternalCallResult::EXTERNAL_EXCEPTION) {
         thread->Stop();
         RedirectCodeToUnwindHandler(current_code);
@@ -2047,6 +2115,8 @@ void WasmInterpreterRuntime::ExecuteIndirectCall(
       ExternalCallResult result = CallExternalJSFunction(
           current_code, module_, object_implicit_arg, callsite_signature,
           sp + slot_offset / kSlotSize, slot_offset, callee_canonical_sig);
+      // Reattach the caller's caught exceptions to the now-resumed frame.
+      current_frame_.caught_exceptions_ = caller_caught_exceptions;
       if (result == ExternalCallResult::EXTERNAL_RETURNED) {
         StoreRefResultsIntoRefStack(fp, ref_stack_fp_offset,
                                     callsite_signature);
@@ -2081,6 +2151,12 @@ void WasmInterpreterRuntime::ExecuteCallRef(
     const uint8_t*& current_code, WasmRef func_ref, uint32_t sig_index,
     uint32_t stack_pos, uint32_t* sp, uint32_t ref_stack_fp_offset,
     uint32_t slot_offset, uint32_t return_slot_offset, bool is_tail_call) {
+  // {func_ref} is read from the in-cage reference stack and can be replaced by
+  // an attacker with any non-null in-cage object. The cast below is unchecked
+  // in release builds, so verify the type before dereferencing its (trusted-
+  // pointer) internal function. Null is already trapped by the s2s_CallRef /
+  // s2s_ReturnCallRef handlers before we get here.
+  SBXCHECK(Is<WasmFuncRef>(*func_ref));
   DirectHandle<WasmFuncRef> wasm_func_ref = Cast<WasmFuncRef>(func_ref);
   Tagged<WasmInternalFunction> internal = wasm_func_ref->internal(isolate_);
   DirectHandle<Object> object_implicit_arg{internal->implicit_arg(), isolate_};
@@ -2130,6 +2206,13 @@ void WasmInterpreterRuntime::ExecuteCallRef(
   // For tail calls, the caller's frame is being replaced, so its
   // caught_exceptions_ GlobalHandle must be freed now to avoid leaking it.
   if (is_tail_call) current_frame_.DisposeCaughtExceptionsArray(isolate_);
+
+  // Preserve the caller's caught_exceptions_ across the reentrant call; see
+  // ExecuteImportedFunction for the rationale.
+  Handle<FixedArray> caller_caught_exceptions =
+      current_frame_.caught_exceptions_;
+  current_frame_.caught_exceptions_ = Handle<FixedArray>::null();
+
   thread->SetCurrentFrame(current_frame_);
   thread->SetCurrentActivationFrame(
       sp, slot_offset, stack_pos,
@@ -2141,6 +2224,8 @@ void WasmInterpreterRuntime::ExecuteCallRef(
     ExternalCallResult result = CallExternalWasmFunction(
         function_index, object_implicit_arg, signature,
         sp + slot_offset / kSlotSize, return_slot_offset, ref_stack_fp_offset);
+    // Reattach the caller's caught exceptions to the now-resumed frame.
+    current_frame_.caught_exceptions_ = caller_caught_exceptions;
     if (result == ExternalCallResult::EXTERNAL_EXCEPTION) {
       thread->Stop();
       RedirectCodeToUnwindHandler(current_code);
@@ -2169,6 +2254,8 @@ void WasmInterpreterRuntime::ExecuteCallRef(
     ExternalCallResult result = CallExternalJSFunction(
         current_code, module_, func_ref, signature,
         sp + slot_offset / kSlotSize, return_slot_offset, callee_canonical_sig);
+    // Reattach the caller's caught exceptions to the now-resumed frame.
+    current_frame_.caught_exceptions_ = caller_caught_exceptions;
     if (result == ExternalCallResult::EXTERNAL_RETURNED) {
       StoreRefResultsIntoRefStack(fp, ref_stack_fp_offset, signature);
     } else {  // ExternalCallResult::EXTERNAL_EXCEPTION
@@ -2722,8 +2809,7 @@ ExternalCallResult WasmInterpreterRuntime::CallExternalWasmFunction(
 }
 
 DirectHandle<Map> WasmInterpreterRuntime::RttCanon(uint32_t type_index) const {
-  const bool type_is_shared =
-      module_->types[type_index].is_shared == SharedFlag::kYes;
+  const SharedFlag type_is_shared = module_->types[type_index].is_shared;
   DirectHandle<WasmTrustedInstanceData> data =
       type_is_shared
           ? direct_handle(wasm_trusted_instance_data()->shared_part(), isolate_)
@@ -2738,9 +2824,8 @@ WasmInterpreterRuntime::StructNewUninitialized(uint32_t index) const {
   const TypeDefinition& type = module_->types[index];
   const StructType* struct_type = module_->struct_type({index});
   DirectHandle<Map> rtt = RttCanon(index);
-  AllocationType allocation = type.is_shared == SharedFlag::kYes
-                                  ? AllocationType::kSharedOld
-                                  : AllocationType::kYoung;
+  AllocationType allocation =
+      type.is_shared ? AllocationType::kSharedOld : AllocationType::kYoung;
   const bool needs_write_barrier = allocation != AllocationType::kYoung;
   return {isolate_->factory()->NewWasmStructUninitialized(struct_type, rtt,
                                                           allocation),
@@ -2751,8 +2836,8 @@ WasmInterpreterRuntime::ArrayNewResult
 WasmInterpreterRuntime::ArrayNewUninitialized(uint32_t length,
                                               uint32_t array_index) const {
   const ArrayType* array_type = GetArrayType(array_index);
-  const bool is_shared =
-      module_->type(ModuleTypeIndex{array_index}).is_shared == SharedFlag::kYes;
+  const SharedFlag is_shared =
+      module_->type(ModuleTypeIndex{array_index}).is_shared;
   if (V8_UNLIKELY(static_cast<int>(length) < 0 ||
                   static_cast<int>(length) >
                       WasmArray::MaxLength(array_type))) {
@@ -3216,11 +3301,15 @@ void WasmInterpreterRuntime::Trace(const char* format, ...) {
 #endif  // V8_ENABLE_DRUMBRAKE_TRACING
 
 // static
-ModuleWireBytes InterpreterHandle::GetBytes(Tagged<Tuple2> interpreter_object) {
+ModuleWireBytes InterpreterHandle::GetBytes(Isolate* isolate,
+                                            Tagged<Tuple2> interpreter_object) {
   Tagged<WasmInstanceObject> wasm_instance =
       WasmInterpreterObject::get_wasm_instance(interpreter_object);
-  Managed<NativeModule>::Ptr native_module =
-      wasm_instance->module_object()->native_module();
+  Tagged<WasmTrustedInstanceData> trusted_data =
+      wasm_instance->trusted_data(isolate);
+  SBXCHECK(trusted_data->has_instance_object() &&
+           trusted_data->instance_object() == wasm_instance);
+  wasm::NativeModule* native_module = trusted_data->native_module();
   return ModuleWireBytes{native_module->wire_bytes()};
 }
 
@@ -3230,7 +3319,7 @@ InterpreterHandle::InterpreterHandle(Isolate* isolate,
       module_(WasmInterpreterObject::get_wasm_instance(*interpreter_object)
                   ->trusted_data(isolate)
                   ->module()),
-      interpreter_(isolate, module_, GetBytes(*interpreter_object),
+      interpreter_(isolate, module_, GetBytes(isolate, *interpreter_object),
                    direct_handle(WasmInterpreterObject::get_wasm_instance(
                                      *interpreter_object),
                                  isolate)) {}
@@ -3282,10 +3371,10 @@ V8_EXPORT_PRIVATE bool InterpreterHandle::Execute(
     WasmInterpreterThread* thread, Address frame_pointer, uint32_t func_index,
     const std::vector<WasmValue>& argument_values,
     std::vector<WasmValue>& return_values) {
-  DCHECK_GT(module()->functions.size(), func_index);
+  SBXCHECK_GT(module()->functions.size(), func_index);
   const FunctionSig* sig = module()->functions[func_index].sig;
-  DCHECK_EQ(sig->parameter_count(), argument_values.size());
-  DCHECK_EQ(sig->return_count(), return_values.size());
+  SBXCHECK_EQ(sig->parameter_count(), argument_values.size());
+  SBXCHECK_EQ(sig->return_count(), return_values.size());
 
   thread->StartExecutionTimer();
   interpreter_.BeginExecution(thread, func_index, frame_pointer,
@@ -3320,7 +3409,7 @@ V8_EXPORT_PRIVATE bool InterpreterHandle::Execute(
 bool InterpreterHandle::Execute(WasmInterpreterThread* thread,
                                 Address frame_pointer, uint32_t func_index,
                                 uint8_t* interpreter_fp) {
-  DCHECK_GT(module()->functions.size(), func_index);
+  SBXCHECK_GT(module()->functions.size(), func_index);
 
   interpreter_.BeginExecution(thread, func_index, frame_pointer,
                               interpreter_fp);

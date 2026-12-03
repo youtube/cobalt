@@ -353,6 +353,8 @@ constexpr bool CanTriggerGC(T... properties) {
   I(CopyDataPropertiesWithExcludedPropertiesOnStack, -1 /* >= 1 */, 1) \
   I(CreateDataProperty, 3, 1)                                          \
   I(CreateIterResultObject, 2, 1)                                      \
+  F(IterableToListWithInterceptor, 1, 1)                               \
+  F(CheckFastIterableToListPrototype, 1, 1)                            \
   F(CreatePrivateAccessors, 2, 1)                                      \
   F(DefineAccessorPropertyUnchecked, 5, 1)                             \
   F(DefineKeyedOwnPropertyInLiteral, 6, 1)                             \
@@ -360,6 +362,7 @@ constexpr bool CanTriggerGC(T... properties) {
   F(DefineSetterPropertyUnchecked, 4, 1)                               \
   F(DeleteProperty, 3, 1)                                              \
   F(DisposeDisposableStack, 5, 1)                                      \
+  I(GeneratorYieldResult, 2, 1)                                        \
   F(GetDerivedMap, 2, 1)                                               \
   F(GetFunctionName, 1, 1)                                             \
   F(GetOwnPropertyDescriptorObject, 2, 1)                              \
@@ -686,6 +689,7 @@ constexpr bool CanTriggerGC(T... properties) {
   F(TraceEnter, 0, 1)                                                    \
   F(TraceExit, 1, 1)                                                     \
   F(TurbofanStaticAssert, 1, 1)                                          \
+  F(AssertEscapeAnalysisElided, 1, 1)                                    \
   F(TypedArraySpeciesProtector, 0, 1)                                    \
   F(WaitForBackgroundOptimization, 0, 1)                                 \
   F(WaitUntilBlocked, 2, 1)                                              \

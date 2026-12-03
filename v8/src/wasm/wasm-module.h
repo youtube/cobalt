@@ -14,6 +14,7 @@
 #include <optional>
 
 #include "src/base/platform/mutex.h"
+#include "src/base/strong-alias.h"
 #include "src/base/vector.h"
 #include "src/common/globals.h"
 #include "src/handles/handles.h"
@@ -102,7 +103,7 @@ struct WasmGlobal {
     // `tagged_globals_buffer` or `untagged_globals_buffer`.
     uint32_t index_in_buffer;
   };
-  SharedFlag shared = SharedFlag::kNo;
+  SharedFlag shared = SharedFlag{false};
   bool imported = false;
   bool exported = false;
   bool initializer_ends_with_struct_new = false;
@@ -146,7 +147,7 @@ struct WasmMemory {
   // Maximum declared size of the memory in 64k pages. The actual memory size at
   // runtime is capped at {kV8MaxWasmMemory32Pages} / {kV8MaxWasmMemory64Pages}.
   uint64_t maximum_pages = 0;
-  SharedFlag is_shared = SharedFlag::kNo;
+  SharedFlag is_shared = SharedFlag{false};
   bool has_maximum_pages = false;
   AddressType address_type = AddressType::kI32;
   bool imported = false;
@@ -168,8 +169,7 @@ struct WasmMemory {
     // Memories that can't grow have no reason to move.
     // Trap handler enabled memories never move.
     // Shared memories can only be grown in-place.
-    return can_grow() && bounds_checks != kTrapHandler &&
-           is_shared == SharedFlag::kNo;
+    return can_grow() && bounds_checks != kTrapHandler && !is_shared;
   }
 };
 
@@ -194,11 +194,11 @@ struct WasmDataSegment {
         source(source) {}
 
   static WasmDataSegment PassiveForTesting() {
-    return WasmDataSegment{false, SharedFlag::kNo, 0, {}, {}};
+    return WasmDataSegment{false, SharedFlag{false}, 0, {}, {}};
   }
 
   bool active = true;     // true if copied automatically during instantiation.
-  SharedFlag shared = SharedFlag::kNo;
+  SharedFlag shared = SharedFlag{false};
   uint32_t memory_index;  // memory index (if active).
   ConstantExpression dest_addr;  // destination memory address (if active).
   WireBytesRef source;           // start offset in the module bytes.
@@ -244,7 +244,7 @@ struct WasmElemSegment {
   // Default constructor. Constucts an invalid segment.
   WasmElemSegment()
       : status(kStatusActive),
-        shared(SharedFlag::kNo),
+        shared(SharedFlag{false}),
         type(kWasmBottom),
         table_index(0),
         element_type(kFunctionIndexElements),
@@ -467,7 +467,7 @@ struct TypeDefinition {
   ModuleTypeIndex describes{kNoType};
   Kind kind = kFunction;
   bool is_final = false;
-  SharedFlag is_shared = SharedFlag::kNo;
+  SharedFlag is_shared = SharedFlag{false};
   uint8_t subtyping_depth = 0;
 };
 
@@ -653,7 +653,7 @@ struct WasmTable {
   uint64_t maximum_size = 0;
   bool has_maximum_size = false;
   AddressType address_type = AddressType::kI32;
-  SharedFlag shared = SharedFlag::kNo;
+  SharedFlag shared = SharedFlag{false};
   bool imported = false;
   bool exported = false;
   ConstantExpression initial_value = {};
@@ -708,20 +708,25 @@ class WasmModuleSignatureStorage {
 
   uint8_t* Allocate(size_t length, size_t align = 1) {
     DCHECK(base::bits::IsPowerOfTwo(align));
-    if (V8_UNLIKELY(storage_.empty())) AllocateMoreStorage(length + align - 1);
+    if (V8_UNLIKELY(storage_.empty())) {
+      return ExpandAndAllocate(length, align);
+    }
 
     std::vector<uint8_t>* last = &storage_.back();
     size_t last_size = last->size();
     uint8_t* ptr = last->data() + last_size;
     size_t padding = (-reinterpret_cast<intptr_t>(ptr)) & (align - 1);
     if (V8_UNLIKELY(last->capacity() - last_size < length + padding)) {
-      AllocateMoreStorage(length + align - 1);
-      // Redo calculations from before:
-      last = &storage_.back();
-      last_size = last->size();
-      ptr = last->data() + last_size;
-      padding = (-reinterpret_cast<intptr_t>(ptr)) & (align - 1);
+      return ExpandAndAllocate(length, align);
     }
+    return AllocateUnchecked(length, align);
+  }
+
+  V8_INLINE uint8_t* AllocateUnchecked(size_t length, size_t align) {
+    std::vector<uint8_t>* last = &storage_.back();
+    size_t last_size = last->size();
+    uint8_t* ptr = last->data() + last_size;
+    size_t padding = (-reinterpret_cast<intptr_t>(ptr)) & (align - 1);
     DCHECK_LE(last_size + length + padding, last->capacity());
     last->resize(last_size + length + padding);
     DCHECK_EQ(0, reinterpret_cast<intptr_t>(ptr + padding) & (align - 1));
@@ -749,6 +754,12 @@ class WasmModuleSignatureStorage {
   }
 
  private:
+  V8_NOINLINE V8_PRESERVE_MOST uint8_t* ExpandAndAllocate(size_t length,
+                                                          size_t align) {
+    AllocateMoreStorage(length + align - 1);
+    return AllocateUnchecked(length, align);
+  }
+
   V8_NOINLINE V8_PRESERVE_MOST void AllocateMoreStorage(size_t min_length) {
     size_t new_length =
         std::max(min_length, storage_.empty() ? 4 * (sizeof(FunctionSig) + 4)
@@ -1130,8 +1141,8 @@ DirectHandle<JSObject> GetTypeForTable(Isolate* isolate, ValueType type,
                                        uint32_t min_size,
                                        std::optional<uint64_t> max_size,
                                        AddressType address_type);
-DirectHandle<JSArray> GetImports(Isolate* isolate,
-                                 DirectHandle<WasmModuleObject> module);
+V8_EXPORT_PRIVATE DirectHandle<JSArray> GetImports(
+    Isolate* isolate, DirectHandle<WasmModuleObject> module);
 DirectHandle<JSArray> GetExports(Isolate* isolate,
                                  DirectHandle<WasmModuleObject> module);
 DirectHandle<JSArray> GetCustomSections(Isolate* isolate,

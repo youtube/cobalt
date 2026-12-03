@@ -279,7 +279,6 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
   }
 }
 #endif
-
 // Helper method to add swipe gestures for `direction`.
 - (void)addSwipeGestureRecognizerWithDirection:
     (UISwipeGestureRecognizerDirection)direction {

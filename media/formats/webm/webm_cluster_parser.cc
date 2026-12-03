@@ -454,11 +454,7 @@ bool WebMClusterParser::ParseBlock(bool is_simple_block,
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
-bool WebMClusterParser::OnBinary(int id, const uint8_t* data_ptr, int size) {
-  auto data =
-      // TODO(crbug.com/40284755): This function should receive a span, not a
-      // pointer/size pair.
-      UNSAFE_TODO(base::span(data_ptr, base::checked_cast<size_t>(size)));
+bool WebMClusterParser::OnBinary(int id, base::span<const uint8_t> data) {
   switch (id) {
     case kWebMIdSimpleBlock:
       return ParseBlock(true, data, {}, -1, 0, false);
@@ -531,7 +527,8 @@ bool WebMClusterParser::OnBinary(int id,
   base::span<const uint8_t> contiguous_data =
       queue.PeekContiguousData(base::checked_cast<size_t>(offset));
   if (base::checked_cast<int>(contiguous_data.size()) >= size) {
-    return OnBinary(id, contiguous_data.data(), size);
+    return OnBinary(id,
+                    contiguous_data.first(base::checked_cast<size_t>(size)));
   }
 
   switch (id) {

@@ -74,6 +74,7 @@
 #include "src/objects/embedder-data-array-inl.h"
 #include "src/objects/foreign.h"
 #include "src/objects/hash-table-inl.h"
+#include "src/objects/heap-object-field-inl.h"
 #include "src/objects/heap-object-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/instance-type.h"
@@ -3346,9 +3347,6 @@ void MarkCompactCollector::ClearNonLiveReferences() {
         // ClearFullMapTransitions must be called before weak references are
         // cleared.
         ClearFullMapTransitions();
-        // Weaken recorded strong DescriptorArray objects. This phase can
-        // potentially move everywhere after `ClearFullMapTransitions()`.
-        WeakenStrongDescriptorArrays();
       }).Enqueue(parallel_clearing_job);
 
   {
@@ -3971,6 +3969,9 @@ void MarkCompactCollector::ClearFullMapTransitions() {
           Tagged<Object> constructor_or_back_pointer =
               map->constructor_or_back_pointer();
           if (IsSmi(constructor_or_back_pointer)) {
+            // This map is still being deserialized. Skip transition clearing to
+            // prevent premature descriptor array trimming during
+            // deserialization.
             DCHECK(isolate->has_active_deserializer());
             DCHECK_EQ(constructor_or_back_pointer,
                       Smi::uninitialized_deserialization_value());
@@ -4000,7 +4001,8 @@ bool MarkCompactCollector::TransitionArrayNeedsCompaction(
   for (int i = 0; i < num_transitions; ++i) {
     Tagged<MaybeObject> raw_target = transitions->GetRawTarget(i);
     if (raw_target.IsSmi()) {
-      // This target is still being deserialized,
+      // This target is still being deserialized. Abort compaction to prevent
+      // premature descriptor array trimming during deserialization.
       DCHECK(heap_->isolate()->has_active_deserializer());
       DCHECK_EQ(raw_target.ToSmi(), Smi::uninitialized_deserialization_value());
 #ifdef DEBUG
@@ -4145,28 +4147,6 @@ void TrimEnumCache(Heap* heap, Tagged<Map> map,
 
 }  // namespace
 
-void MarkCompactCollector::RecordStrongDescriptorArraysForWeakening(
-    GlobalHandleVector<DescriptorArray> strong_descriptor_arrays) {
-  DCHECK(heap_->incremental_marking()->IsMajorMarking());
-  base::MutexGuard guard(&strong_descriptor_arrays_mutex_);
-  strong_descriptor_arrays_.push_back(std::move(strong_descriptor_arrays));
-}
-
-void MarkCompactCollector::WeakenStrongDescriptorArrays() {
-  Tagged<Map> descriptor_array_map =
-      ReadOnlyRoots(heap_->isolate()).descriptor_array_map();
-  for (auto& vec : strong_descriptor_arrays_) {
-    for (auto it = vec.begin(); it != vec.end(); ++it) {
-      Tagged<DescriptorArray> raw = it.raw();
-      DCHECK(IsStrongDescriptorArray(raw));
-      raw->set_map_safe_transition_no_write_barrier(heap_->isolate(),
-                                                    descriptor_array_map);
-      DCHECK_EQ(raw->raw_gc_state(kRelaxedLoad), 0);
-    }
-  }
-  strong_descriptor_arrays_.clear();
-}
-
 void MarkCompactCollector::TrimDescriptorArray(
     Tagged<Map> map, Tagged<DescriptorArray> descriptors) {
   int number_of_own_descriptors = map->NumberOfOwnDescriptors();
@@ -4175,10 +4155,9 @@ void MarkCompactCollector::TrimDescriptorArray(
     return;
   }
   const bool can_trim =
-      v8_flags.trim_descriptor_arrays_in_gc &&
-      (v8_flags.trim_descriptor_arrays_in_gc_with_stack ||
-       (!heap_->IsGCWithStack() && heap_->ShouldReduceMemory()));
-  int to_trim =
+      !heap_->IsGCWithStack() && (heap_->ShouldReduceMemory() ||
+                                  v8_flags.stress_descriptor_array_trimming);
+  const int to_trim =
       descriptors->number_of_all_descriptors() - number_of_own_descriptors;
   DCHECK_IMPLIES(to_trim == 0, descriptors->number_of_all_descriptors() ==
                                    number_of_own_descriptors);
@@ -4706,7 +4685,6 @@ void MarkCompactCollector::EvacuatePrologue() {
   // Large new space.
   if (NewLargeObjectSpace* new_lo_space = heap_->new_lo_space()) {
     new_lo_space->Flip();
-    new_lo_space->ResetPendingObject();
   }
 
   // Old space.

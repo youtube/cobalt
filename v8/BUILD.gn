@@ -160,6 +160,9 @@ declare_args() {
   # Sets -DV8_ENABLE_DEBUG_CODE
   v8_enable_debug_code = ""
 
+  # Enable generated code verifier.
+  v8_enable_generated_code_validator = ""
+
   # Enable native counters from the snapshot (impacts performance, sets
   # -DV8_SNAPSHOT_NATIVE_CODE_COUNTERS).
   # This option will generate extra code in the snapshot to increment counters,
@@ -261,6 +264,10 @@ declare_args() {
 
   # Enables various testing features.
   v8_enable_test_features = ""
+
+  # Enables testing-only synchronization points via the
+  # `SYNCHRONIZATION_POINT_TEST_ONLY` macro.
+  v8_enable_test_only_sync_points = ""
 
   # Enable short builtins call instruction sequences by un-embedding builtins.
   # Sets -DV8_SHORT_BUILTIN_CALLS
@@ -490,11 +497,11 @@ declare_args() {
   # Experimental testing mode where various limits are artificially set lower.
   v8_lower_limits_mode = false
 
-  # Enables the use of partition_alloc as the default allocator for standalone
-  # V8. This should be used for benchmarking and testing purposes to more
+  # Enables the use of PartitionAlloc as the default allocator for standalone
+  # d8. This should be used for benchmarking and testing purposes to more
   # closely mimic in-browser behavior.
   #
-  # Currently used in d8.
+  # Note that this has no effect on V8 when it is embedded elsewhere
   v8_enable_partition_alloc = ""
 
   # V8 uses Chrome's blink-gc clang plugin for checking V8's internal cppgc
@@ -552,6 +559,14 @@ if (v8_enable_object_print == "") {
 if (v8_always_enable_maglev_graph_labeller == "") {
   v8_always_enable_maglev_graph_labeller = v8_enable_debugging_features
 }
+if (v8_enable_generated_code_validator == "") {
+  v8_enable_generated_code_validator =
+      v8_enable_verification_features &&
+      (v8_current_cpu == "x64" || v8_current_cpu == "arm64")
+}
+assert(!v8_enable_generated_code_validator || v8_current_cpu == "x64" ||
+           v8_current_cpu == "arm64",
+       "Generated code verifier is only supported on x64 and arm64")
 if (v8_enable_disassembler == "") {
   v8_enable_disassembler = v8_enable_debugging_features
 }
@@ -564,6 +579,9 @@ if (v8_enable_regexp_diagnostics == "") {
 if (v8_enable_test_features == "") {
   v8_enable_test_features =
       v8_enable_verification_features || v8_dcheck_always_on
+}
+if (v8_enable_test_only_sync_points == "") {
+  v8_enable_test_only_sync_points = v8_enable_test_features
 }
 if (v8_enable_v8_checks == "") {
   v8_enable_v8_checks = v8_enable_verification_features
@@ -1358,6 +1376,9 @@ config("features") {
     # hash collisions all the time).
     defines += [ "V8_HASHES_COLLIDE" ]
   }
+  if (v8_enable_test_only_sync_points) {
+    defines += [ "V8_ENABLE_TEST_ONLY_SYNC_POINTS" ]
+  }
   if (v8_enable_i18n_support) {
     defines += [ "V8_INTL_SUPPORT" ]
   }
@@ -1472,6 +1493,9 @@ config("features") {
   if (v8_enable_turbofan) {
     defines += [ "V8_ENABLE_TURBOFAN" ]
   }
+  if (v8_enable_generated_code_validator) {
+    defines += [ "V8_ENABLE_GENERATED_CODE_VALIDATOR" ]
+  }
   if (v8_jitless) {
     defines += [ "V8_JITLESS" ]
   }
@@ -1538,9 +1562,6 @@ config("features") {
   }
   if (v8_use_zlib) {
     defines += [ "V8_USE_ZLIB" ]
-  }
-  if (v8_use_libm_trig_functions) {
-    defines += [ "V8_USE_LIBM_TRIG_FUNCTIONS" ]
   }
   if (v8_value_deserializer_hard_fail) {
     defines += [ "V8_VALUE_DESERIALIZER_HARD_FAIL" ]
@@ -1645,7 +1666,10 @@ config("toolchain") {
     defines += [ "_MIPS_TARGET_SIMULATOR" ]
   }
 
-  if (v8_current_cpu == "mips64el" || v8_current_cpu == "mips64") {
+  assert(v8_current_cpu != "mips64",
+         "Fatal: MIPS64 Big-Endian ('mips64')  has been explicitly disabled.")
+
+  if (v8_current_cpu == "mips64el") {
     defines += [ "V8_TARGET_ARCH_MIPS64" ]
     if (v8_can_use_fpu_instructions) {
       defines += [ "CAN_USE_FPU_INSTRUCTIONS" ]
@@ -1655,8 +1679,6 @@ config("toolchain") {
     }
     if (host_byteorder == "little") {
       defines += [ "V8_TARGET_ARCH_MIPS64_LE" ]
-    } else if (host_byteorder == "big") {
-      defines += [ "V8_TARGET_ARCH_MIPS64_BE" ]
     }
     if (v8_use_mips_abi_hardfloat) {
       defines += [
@@ -2027,6 +2049,7 @@ if (v8_postmortem_support) {
       "src/objects/heap-number-inl.h",
       "src/objects/heap-object.h",
       "src/objects/heap-object-inl.h",
+      "src/objects/heap-object-field-inl.h",
       "src/objects/heap-object-set-map-inl.h",
       "src/objects/instance-type.h",
       "src/objects/instance-type-checker.h",
@@ -3165,6 +3188,8 @@ action("v8_dump_build_config") {
     "wasm_random_fuzzers=$v8_wasm_random_fuzzers",
     "memory_corruption_api=$v8_enable_memory_corruption_api",
     "lower_limits_mode=$v8_lower_limits_mode",
+    "cppgc_microtask_queue=$v8_cppgc_microtask_queue",
+    "test_only_sync_points=$v8_enable_test_only_sync_points",
 
     # Please add new switches also in `build_config_content` in `bazel/defs.bzl`
     # so that the switches also work for tests triggered by bazel.
@@ -3960,6 +3985,8 @@ v8_header_set("v8_internal_headers") {
     "src/compiler/turboshaft/load-store-simplification-reducer.h",
     "src/compiler/turboshaft/load-store-verification-reducer.h",
     "src/compiler/turboshaft/loop-finder.h",
+    "src/compiler/turboshaft/loop-optimization-phase.h",
+    "src/compiler/turboshaft/loop-optimization-reducer.h",
     "src/compiler/turboshaft/loop-peeling-phase.h",
     "src/compiler/turboshaft/loop-peeling-reducer.h",
     "src/compiler/turboshaft/loop-unrolling-phase.h",
@@ -4365,6 +4392,7 @@ v8_header_set("v8_internal_headers") {
     "src/objects/hash-table.h",
     "src/objects/heap-number-inl.h",
     "src/objects/heap-number.h",
+    "src/objects/heap-object-field-inl.h",
     "src/objects/heap-object-inl.h",
     "src/objects/heap-object-set-map-inl.h",
     "src/objects/heap-object.h",
@@ -4791,6 +4819,7 @@ v8_header_set("v8_internal_headers") {
       "src/maglev/maglev-compilation-unit.h",
       "src/maglev/maglev-compiler.h",
       "src/maglev/maglev-concurrent-dispatcher.h",
+      "src/maglev/maglev-cse.h",
       "src/maglev/maglev-deopt-frame-visitor.h",
       "src/maglev/maglev-graph-builder.h",
       "src/maglev/maglev-graph-labeller.h",
@@ -4825,6 +4854,7 @@ v8_header_set("v8_internal_headers") {
       "src/maglev/maglev-tracer.h",
       "src/maglev/maglev-truncation.h",
       "src/maglev/maglev.h",
+      "src/maglev/turbolev-escape-analysis.h",
     ]
     if (v8_current_cpu == "arm") {
       sources += [ "src/maglev/arm/maglev-assembler-arm-inl.h" ]
@@ -5571,6 +5601,7 @@ v8_compiler_sources = [
   "src/compiler/turboshaft/late-load-elimination-reducer.cc",
   "src/compiler/turboshaft/load-elimination-phase.cc",
   "src/compiler/turboshaft/loop-finder.cc",
+  "src/compiler/turboshaft/loop-optimization-phase.cc",
   "src/compiler/turboshaft/loop-peeling-phase.cc",
   "src/compiler/turboshaft/loop-unrolling-phase.cc",
   "src/compiler/turboshaft/loop-unrolling-reducer.cc",
@@ -5623,6 +5654,8 @@ if (!v8_enable_maglev) {
     "src/maglev/maglev-phi-representation-selector.cc",
     "src/maglev/maglev-range-verification.cc",
     "src/maglev/maglev-truncation.cc",
+    "src/maglev/turbolev-escape-analysis.cc",
+    "src/maglev/turbolev-escape-analysis.h",
   ]
 }
 
@@ -6434,6 +6467,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
       "src/maglev/maglev-regalloc.cc",
       "src/maglev/maglev-truncation.cc",
       "src/maglev/maglev.cc",
+      "src/maglev/turbolev-escape-analysis.cc",
     ]
     if (v8_current_cpu == "arm") {
       sources += [
@@ -6876,6 +6910,18 @@ v8_cluster_source_set("v8_base_without_compiler") {
     "//third_party/fast_float",
     "//third_party/highway:libhwy",
   ]
+
+  if (v8_enable_generated_code_validator) {
+    sources += [
+      "src/sandbox/generated-code-validator.cc",
+      "src/sandbox/generated-code-validator.h",
+    ]
+    if (v8_current_cpu == "x64") {
+      deps += [ "//third_party/fadec" ]
+    } else if (v8_current_cpu == "arm64") {
+      deps += [ "//third_party/disarm" ]
+    }
+  }
 
   public_deps = [
     ":cppgc_base",
@@ -7452,35 +7498,9 @@ v8_component("v8_libbase") {
     }
   }
 
-  if (v8_use_libm_trig_functions) {
-    deps += [ ":libm" ]
-  }
-
   deps += [ "//third_party/llvm-libc:headers" ]
 
   # TODO(infra): Add support for qnx, freebsd, openbsd, netbsd, and solaris.
-}
-
-if (v8_use_libm_trig_functions) {
-  source_set("libm") {
-    sources = [
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/branred.c",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/branred.h",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/dla.h",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/endian.h",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/mydefs.h",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/s_sin.c",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/sincostab.c",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/trig.h",
-      "third_party/glibc/src/sysdeps/ieee754/dbl-64/usncs.h",
-    ]
-    configs += [ "//build/config/compiler:no_chromium_code" ]
-    configs -= [ "//build/config/compiler:chromium_code" ]
-    if (!is_debug) {
-      # Build code using -O3, see: crbug.com/1084371.
-      configs += [ "//build/config/compiler:optimize_speed" ]
-    }
-  }
 }
 
 v8_component("v8_libplatform") {

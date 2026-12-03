@@ -802,9 +802,11 @@ DEFINE_BOOL(maglev_non_eager_inlining, false,
             "enable Maglev non-eager inlining")
 DEFINE_BOOL(turbolev_non_eager_inlining, true,
             "enable Turbolev non-eager inlining")
+DEFINE_BOOL(turbolev_non_eager_loop_peeling, false,
+            "enable Turbolev non-eager loop peeling")
+DEFINE_BOOL(turbolev_eager_loop_peeling_osr, true,
+            "use eager loop peeling in Turbolev OSR compiles")
 DEFINE_WEAK_IMPLICATION(turbolev_future, turbolev_non_eager_loop_peeling)
-DEFINE_EXPERIMENTAL_FEATURE(turbolev_non_eager_loop_peeling,
-                            "enable Turbolev non-eager loop peeling")
 DEFINE_DEVELOPER_FLAG(turbolev_trace_loop_peeling,
                       "trace turbolev non-eager loop peeling decisions")
 
@@ -884,10 +886,6 @@ DEFINE_BOOL(maglev_function_context_specialization, true,
 DEFINE_WEAK_IMPLICATION(future, flush_baseline_code)
 #endif
 
-DEFINE_EXPERIMENTAL_FEATURE(
-    specialize_code_for_one_byte_seq_strings,
-    "Specialize maglev code for feedback with only one-byte sequential "
-    "strings.")
 
 #ifdef V8_TARGET_ARCH_64_BIT
 DEFINE_BOOL(additive_safe_int_feedback, true,
@@ -1720,7 +1718,7 @@ DEFINE_BOOL(turbo_stress_instruction_scheduling, false,
 DEFINE_BOOL(trace_turbo_instruction_scheduling, false,
             "trace TurboShaft's instruction scheduler")
 DEFINE_IMPLICATION(turbo_stress_instruction_scheduling,
-                   turbo_instruction_scheduling)
+                   experimental_turbo_instruction_scheduling)
 DEFINE_BOOL(turbo_store_elimination, true,
             "enable store-store elimination in TurboFan")
 DEFINE_DEVELOPER_FLAG(trace_store_elimination, "trace store elimination")
@@ -1814,6 +1812,8 @@ DEFINE_BOOL(turboshaft_load_elimination, true,
             "enable Turboshaft's low-level load elimination for JS")
 DEFINE_BOOL(turboshaft_loop_unrolling, true,
             "enable Turboshaft's loop unrolling")
+DEFINE_EXPERIMENTAL_FEATURE(turboshaft_loop_optimization,
+                            "enable Turboshaft's loop optimization phase")
 DEFINE_EXPERIMENTAL_FEATURE(turboshaft_random_rescheduling,
                             "enable Turboshaft's random rescheduling phase")
 DEFINE_BOOL(turboshaft_string_concat_escape_analysis, true,
@@ -1849,6 +1849,8 @@ DEFINE_BOOL(turbolev, false,
 
 DEFINE_DEVELOPER_FLAG(print_turbolev_frontend,
                       "print Turbolev frontend (Maglev graphs)")
+DEFINE_STRING(turbolev_phase_filter, "*",
+              "filter for turbolev phases (comma-separated list of phase names)")
 
 DEFINE_DEVELOPER_FLAG(print_turbolev_inline_functions,
                       "print Turbolev inline functions")
@@ -1857,6 +1859,19 @@ DEFINE_EXPERIMENTAL_FEATURE(
     turbolev_future,
     "enable Turbolev features that we want to ship in the not-too-far future")
 DEFINE_IMPLICATION(turbolev_future, turbolev)
+
+#if TAGGED_SIZE_8_BYTES
+// The FixedArray length padding is not aligned with the other fields, which is
+// a bit awkward to escape analysis to handle, so we just disable it for now.
+// TODO(dmercadier): support this.
+DEFINE_BOOL_READONLY(turbolev_escape_analysis, false,
+                     "enable escape analysis for Turbolev")
+#else
+DEFINE_EXPERIMENTAL_FEATURE(turbolev_escape_analysis,
+                            "enable escape analysis for Turbolev")
+#endif
+DEFINE_DEVELOPER_FLAG(trace_turbolev_escape_analysis,
+                      "enable tracing for Turbolev's escape analysis phase")
 
 DEFINE_BOOL(
     typed_array_length_loading, true,
@@ -2507,13 +2522,6 @@ DEFINE_INT(stress_sampling_allocation_profiler, 0,
 // Garbage collections flags.
 DEFINE_BOOL(lazy_new_space_shrinking, false,
             "Enables the lazy new space shrinking strategy")
-DEFINE_BOOL(trim_descriptor_arrays_in_gc, true,
-            "Shrink descriptor arrays during GCs")
-DEFINE_BOOL(trim_descriptor_arrays_in_gc_with_stack, false,
-            "Shrink descriptor arrays during GCs with stack")
-DEFINE_IMPLICATION(trim_descriptor_arrays_in_gc_with_stack,
-                   trim_descriptor_arrays_in_gc)
-DEFINE_NEG_IMPLICATION(future, trim_descriptor_arrays_in_gc_with_stack)
 DEFINE_SIZE_T(min_semi_space_size, 0,
               "min size of a semi-space (in MBytes), the new space consists of "
               "two semi-spaces")
@@ -2531,7 +2539,7 @@ DEFINE_SIZE_T(
     "All three flags cannot be specified at the same time.")
 DEFINE_SIZE_T(initial_heap_size, 0, "initial size of the heap (in Mbytes)")
 DEFINE_SIZE_T(initial_old_space_size, 0, "initial old space size (in Mbytes)")
-DEFINE_SIZE_T(preconfigured_old_space_size, 0,
+DEFINE_SIZE_T(preconfigured_old_space_size, 32,
               "preconfigured old space size (in Mbytes)")
 DEFINE_WEAK_VALUE_IMPLICATION(future, preconfigured_old_space_size, size_t{32})
 DEFINE_BOOL(gc_global, false, "always perform global GCs")
@@ -2544,8 +2552,9 @@ DEFINE_INT(random_gc_interval, 0,
            "Collect garbage after random(0, X) V8 allocations. It overrides "
            "gc_interval.")
 DEFINE_INT(gc_interval, -1, "garbage collect after <n> allocations")
-DEFINE_UINT(cppgc_random_gc_interval, 0,
+DEFINE_INT(cppgc_random_gc_interval, 0,
             "Collect garbage after random(0, X) cppgc allocations.")
+DEFINE_MIN_VALUE_IMPLICATION(cppgc_random_gc_interval, 0)
 
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
 DEFINE_INT(dispatch_table_gc_interval, -1,
@@ -2811,6 +2820,8 @@ DEFINE_BOOL(stress_compaction_random, false,
 DEFINE_IMPLICATION(stress_compaction, gc_global)
 DEFINE_NEG_IMPLICATION(stress_compaction, resize_large_object)
 DEFINE_VALUE_IMPLICATION(stress_compaction, max_semi_space_size, (size_t)1)
+DEFINE_BOOL(stress_descriptor_array_trimming, false,
+            "Stress descriptor array trimming on every stackless GC.")
 DEFINE_BOOL(flush_baseline_code, false,
             "flush of baseline code when it has not been executed recently")
 DEFINE_BOOL(flush_bytecode, true,
@@ -2868,9 +2879,13 @@ DEFINE_BOOL(fuzzer_gc_analysis, false,
 DEFINE_INT(stress_marking, 0,
            "force marking at random points between 0 and X (inclusive) percent "
            "of the regular marking start limit")
+DEFINE_REQUIREMENT(v8_flags.stress_marking >= 0)
+DEFINE_REQUIREMENT(v8_flags.stress_marking <= 100)
 DEFINE_INT(stress_scavenge, 0,
            "force scavenge at random points between 0 and X (inclusive) "
            "percent of the new space capacity")
+DEFINE_REQUIREMENT(v8_flags.stress_scavenge >= 0)
+DEFINE_REQUIREMENT(v8_flags.stress_scavenge <= 100)
 DEFINE_VALUE_IMPLICATION(fuzzer_gc_analysis, stress_marking, 99)
 DEFINE_VALUE_IMPLICATION(fuzzer_gc_analysis, stress_scavenge, 99)
 DEFINE_BOOL(
@@ -3100,6 +3115,8 @@ DEFINE_BOOL(test_small_max_function_context_stub_size, false,
             "by making the maximum size smaller")
 DEFINE_WEAK_IMPLICATION(future, fast_api_indexof)
 DEFINE_BOOL(fast_api_indexof, false, "enable using indexOf Api callbacks")
+DEFINE_BOOL(fast_api_iterable_to_list, false,
+            "enable fast path for IterableToList for indexed interceptors")
 
 DEFINE_BOOL(inline_new, true, "use fast inline allocation")
 DEFINE_NEG_NEG_IMPLICATION(inline_new, turbo_allocation_folding)
@@ -3380,9 +3397,14 @@ DEFINE_INT(stop_sim_at, 0, "Simulator stop after x number of instructions")
 DEFINE_INT(sim_stack_alignment, 16,
            "Stack alignment in bytes in simulator. This must be a power of two "
            "and it must be at least 16. 16 is default.")
+DEFINE_REQUIREMENT(
+    v8_flags.sim_stack_alignment >= 16 &&
+    base::bits::IsPowerOfTwo(v8_flags.sim_stack_alignment.value()))
 #else
 DEFINE_INT(sim_stack_alignment, 8,
            "Stack alingment in bytes in simulator (4 or 8, 8 is default)")
+DEFINE_REQUIREMENT(v8_flags.sim_stack_alignment == 4 ||
+                   v8_flags.sim_stack_alignment == 8)
 #endif
 DEFINE_INT(sim_stack_size, 2 * MB / KB,
            "Stack size of the ARM64, MIPS64 and PPC64 simulator "
@@ -3493,18 +3515,30 @@ DEFINE_BOOL(regexp_interpret_all, false, "interpret all regexp code")
 #else
 #define REGEXP_PEEPHOLE_OPTIMIZATION_BOOL true
 #endif
+// The regexp engine runs in one of three modes. The default is single-tier:
+// compile directly to native code on first use, expressed as tier-up with a
+// zero-tick threshold so that regexp_tier_up_ticks stays a usable knob. A
+// nonzero tick count selects the two-tier pipeline (interpret, then compile);
+// regexp_interpret_all never compiles to native code (and is implied by
+// jitless).
+//
+// regexp_jit_all is an explicit alias for the single-tier default. Its
+// implications are strong on purpose: layering a second, conflicting mode on
+// top of it (e.g. --regexp-jit-all --regexp-interpret-all) is then a flag
+// contradiction rather than silently resolving to one of them.
 DEFINE_BOOL(regexp_tier_up, true,
             "enable regexp interpreter and tier up to the compiler after the "
             "number of executions set by the tier up ticks flag")
 DEFINE_NEG_IMPLICATION(regexp_interpret_all, regexp_tier_up)
-DEFINE_SMI(regexp_tier_up_ticks, 1,
+DEFINE_SMI(regexp_tier_up_ticks, 0,
            "set the number of executions for the regexp interpreter before "
            "tiering-up to the compiler")
 DEFINE_REQUIREMENT(v8_flags.regexp_tier_up_ticks >= 0)
 DEFINE_BOOL(
     regexp_jit_all, false,
     "compile all regexp patterns directly to native code, skipping the "
-    "interpreter (equivalent to --regexp-tier-up --regexp-tier-up-ticks=0)")
+    "interpreter (equivalent to --regexp-tier-up --regexp-tier-up-ticks=0, "
+    "which is also the default)")
 DEFINE_NEG_IMPLICATION(jitless, regexp_jit_all)
 DEFINE_IMPLICATION(regexp_jit_all, regexp_tier_up)
 // clang-format off
@@ -3513,7 +3547,7 @@ DEFINE_VALUE_IMPLICATION(regexp_jit_all, regexp_tier_up_ticks, 0)
 DEFINE_BOOL(regexp_peephole_optimization, REGEXP_PEEPHOLE_OPTIMIZATION_BOOL,
             "enable peephole optimization for regexp bytecode")
 DEFINE_BOOL(regexp_results_cache, true, "enable the regexp results cache")
-DEFINE_BOOL(regexp_assemble_from_bytecode, true,
+DEFINE_BOOL(regexp_assemble_from_bytecode, false,
             "assemble regexp JIT-code from bytecode")
 DEFINE_NEG_NEG_IMPLICATION(regexp_tier_up, regexp_assemble_from_bytecode)
 DEFINE_BOOL(regexp_simd_in_rc, true,
@@ -3693,6 +3727,14 @@ DEFINE_BOOL_READONLY(
     "available) and enables the sandbox crash filter to terminate the process "
     "(with status zero) if a crash that does not represent a sandbox violation "
     "is detected.")
+#endif
+
+#ifdef V8_ENABLE_GENERATED_CODE_VALIDATOR
+DEFINE_EXPERIMENTAL_FEATURE(validate_generated_code,
+                            "Enable generated code verifier")
+#else
+DEFINE_BOOL_READONLY(validate_generated_code, false,
+                     "Enable generated code verifier")
 #endif
 
 #ifdef V8_ENABLE_MEMORY_CORRUPTION_API
@@ -4301,10 +4343,6 @@ DEFINE_EXPERIMENTAL_FEATURE(
     private_field_bytecodes,
     "Use specialized bytecodes for Get/Set Private Fields")
 
-#if defined(V8_USE_LIBM_TRIG_FUNCTIONS)
-DEFINE_BOOL(use_libm_trig_functions, false, "use libm trig functions")
-#endif
-
 DEFINE_BOOL(track_array_buffer_views, true,
             "Track TypedArrays and DataViews attached to array buffers and "
             "update them in-place when the buffer detaches")
@@ -4401,10 +4439,17 @@ DEFINE_NOT_EXPLICITLY_SET_IMPLICATION(disallow_unsafe_flags &&
                                           !sandbox_testing && !sandbox_fuzzing,
                                       expose_memory_corruption_api)
 
+// Flags which trigger a breakpoint on purpose.
+DEFINE_NEG_IMPLICATION(disallow_unsafe_flags, maglev_break_on_entry)
+#ifdef USE_SIMULATOR
+DEFINE_NOT_EXPLICITLY_SET_IMPLICATION(disallow_unsafe_flags, stop_sim_at)
+#endif
+
 // Runs a program as security POC. This mode is used to determine whether a bug
 // in a program is a security problem. V8 supports many different configurations
 // and modes that are sometimes incomplete or incompatible. The flag aims at
-// providing guidance on what is actually considered a security issue.
+// providing guidance on what is actually considered a security issue. The flag
+// must be passed as first argument.
 //
 // Note: The mode may be insufficient and/or incomplete. Passing this flag does
 // not guarantee a bug will be classified as a valid vulnerability. The V8 team
@@ -4429,7 +4474,8 @@ DEFINE_NEG_IMPLICATION(run_as_security_poc, experimental)
 // the memory corruption APIs and as such allows to directly modify untrusted V8
 // heap contents. V8 supports many different configurations and modes that are
 // sometimes incomplete or incompatible. The flag aims at providing guidance on
-// what is actually considered a security issue.
+// what is actually considered a security issue. The flag must be passed as
+// first argument.
 //
 // Note: The mode may be insufficient and/or incomplete. Passing this flag does
 // not guarantee a bug will be classified as a valid vulnerability. The V8 team

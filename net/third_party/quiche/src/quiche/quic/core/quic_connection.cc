@@ -236,7 +236,6 @@ QuicConnection::QuicConnection(
       perspective_(perspective),
       owns_writer_(owns_writer),
       can_truncate_connection_ids_(perspective == Perspective::IS_SERVER),
-      store_one_dcid_(GetQuicReloadableFlag(quic_one_dcid)),
       spin_bit_enabled_(false) {
   QUICHE_DCHECK(perspective_ == Perspective::IS_CLIENT ||
                 default_path_.self_address.IsInitialized());
@@ -519,10 +518,8 @@ void QuicConnection::SetFromConfig(const QuicConfig& config) {
     if (config.HasClientRequestedIndependentOption(kROWR, perspective_)) {
       retransmittable_on_wire_behavior_ = SEND_RANDOM_BYTES;
     }
-  }
 
-  // Set retransmittable-on-wire timeout to different PTO based values.
-  if (perspective_ == Perspective::IS_CLIENT && version().IsIetfQuic()) {
+    // Set retransmittable-on-wire timeout to different PTO based values.
     if (config.HasClientRequestedIndependentOption(kROW1, perspective_)) {
       ping_manager_.set_num_ptos_for_retransmittable_on_wire_timeout(1);
     }
@@ -1035,33 +1032,17 @@ bool QuicConnection::ValidateServerConnectionId(
 
 bool QuicConnection::OnUnauthenticatedPublicHeader(
     const QuicPacketHeader& header) {
-  if (store_one_dcid_) {
-    QUIC_RELOADABLE_FLAG_COUNT_N(quic_one_dcid, 2, 3);
+  last_received_packet_info_.header.destination_connection_id =
+      header.destination_connection_id;
+  // If last packet destination connection ID is the original server
+  // connection ID chosen by client, replaces it with the connection ID chosen
+  // by server.
+  if (perspective_ == Perspective::IS_SERVER &&
+      original_destination_connection_id_.has_value() &&
+      last_received_packet_info_.header.destination_connection_id ==
+          *original_destination_connection_id_) {
     last_received_packet_info_.header.destination_connection_id =
-        header.destination_connection_id;
-    // If last packet destination connection ID is the original server
-    // connection ID chosen by client, replaces it with the connection ID chosen
-    // by server.
-    if (perspective_ == Perspective::IS_SERVER &&
-        original_destination_connection_id_.has_value() &&
-        last_received_packet_info_.header.destination_connection_id ==
-            *original_destination_connection_id_) {
-      last_received_packet_info_.header.destination_connection_id =
-          original_destination_connection_id_replacement_;
-    }
-  } else {
-    last_received_packet_info_.destination_connection_id =
-        header.destination_connection_id;
-    // If last packet destination connection ID is the original server
-    // connection ID chosen by client, replaces it with the connection ID chosen
-    // by server.
-    if (perspective_ == Perspective::IS_SERVER &&
-        original_destination_connection_id_.has_value() &&
-        last_received_packet_info_.destination_connection_id ==
-            *original_destination_connection_id_) {
-      last_received_packet_info_.destination_connection_id =
-          original_destination_connection_id_replacement_;
-    }
+        original_destination_connection_id_replacement_;
   }
 
   // As soon as we receive an initial we start ignoring subsequent retries.
@@ -1338,12 +1319,11 @@ bool QuicConnection::OnPacketHeader(const QuicPacketHeader& header) {
     }
   }
 
-  if (store_one_dcid_) {
-    QUIC_RELOADABLE_FLAG_COUNT_N(quic_one_dcid, 3, 3);
-    // Save the stored destination connection ID, in case it was substituted.
-    QuicConnectionId destination_connection_id =
-        last_received_packet_info_.header.destination_connection_id;
-    last_received_packet_info_.header = header;
+  // Save the stored destination connection ID, in case it was substituted.
+  QuicConnectionId destination_connection_id =
+      last_received_packet_info_.header.destination_connection_id;
+  last_received_packet_info_.header = header;
+  if (!destination_connection_id.IsEmpty()) {
     last_received_packet_info_.header.destination_connection_id =
         destination_connection_id;
   }
@@ -1427,19 +1407,14 @@ bool QuicConnection::OnPacketHeader(const QuicPacketHeader& header) {
 
   --stats_.packets_dropped;
   QUIC_DVLOG(1) << ENDPOINT << "Received packet header: " << header;
-  if (store_one_dcid_) {
-    // last_received_packet_info_.header.destination_connection_id will often
-    // be different from header.destination_connection_id, so we can't simply
-    // compare the two headers.
-    QUIC_BUG_IF(
-        quic_bug_header_mismatch,
-        last_received_packet_info_.header.packet_number !=
-                header.packet_number ||
-            last_received_packet_info_.header.type_byte != header.type_byte)
-        << "last_received_packet_info.header not assigned";
-  } else {
-    last_received_packet_info_.header = header;
-  }
+  // last_received_packet_info_.header.destination_connection_id will often
+  // be different from header.destination_connection_id, so we can't simply
+  // compare the two headers.
+  QUIC_BUG_IF(
+      quic_bug_header_mismatch,
+      last_received_packet_info_.header.packet_number != header.packet_number ||
+          last_received_packet_info_.header.type_byte != header.type_byte)
+      << "last_received_packet_info.header not assigned";
   if (!stats_.first_decrypted_packet.IsInitialized()) {
     stats_.first_decrypted_packet =
         last_received_packet_info_.header.packet_number;
@@ -2436,7 +2411,8 @@ void QuicConnection::OnAuthenticatedIetfStatelessResetPacket() {
       QUIC_BUG_IF(quic_bug_12714_18, alternative_path_.validated)
           << "STATELESS_RESET received on alternate path after it's "
              "validated.";
-      path_validator_.CancelPathValidation();
+      path_validator_.CancelPathValidation(
+          PathValidationFailure::Reason::kStatelessReset);
       ++stats_.num_stateless_resets_on_alternate_path;
     } else {
       QUIC_BUG(quic_bug_10511_17)
@@ -4982,7 +4958,8 @@ void QuicConnection::TearDownLocalConnectionState(
   // Cancel the alarms so they don't trigger any action now that the
   // connection is closed.
   CancelAllAlarms();
-  CancelPathValidation();
+  CancelPathValidation(
+      PathValidationFailure{PathValidationFailure::Reason::kNotConnected});
 
   peer_issued_cid_manager_.reset();
   self_issued_cid_manager_.reset();
@@ -5741,7 +5718,8 @@ void QuicConnection::StartEffectivePeerMigration(AddressChangeType type) {
     QUIC_DVLOG(1) << "Cancel validation of previous peer address change to "
                   << previous_default_path.peer_address
                   << " upon peer migration to " << default_path_.peer_address;
-    path_validator_.CancelPathValidation();
+    path_validator_.CancelPathValidation(
+        PathValidationFailure::Reason::kNewerValidation);
     ++stats_.num_peer_migration_while_validating_default_path;
   }
 
@@ -7061,7 +7039,8 @@ void QuicConnection::ValidatePath(
           "an on-going server preferred address validation.");
     }
     // Cancel and fail any earlier validation.
-    path_validator_.CancelPathValidation();
+    path_validator_.CancelPathValidation(
+        PathValidationFailure::Reason::kNewerValidation);
   }
   if (perspective_ == Perspective::IS_CLIENT &&
       !IsDefaultPath(context->self_address(), context->peer_address())) {
@@ -7184,7 +7163,11 @@ QuicPathValidationContext* QuicConnection::GetPathValidationContext() const {
 }
 
 void QuicConnection::CancelPathValidation() {
-  path_validator_.CancelPathValidation();
+  path_validator_.CancelPathValidation(PathValidationFailure::Reason::kUnknown);
+}
+
+void QuicConnection::CancelPathValidation(PathValidationFailure failure) {
+  path_validator_.CancelPathValidation(failure.reason);
 }
 
 bool QuicConnection::UpdateConnectionIdsOnMigration(

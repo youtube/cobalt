@@ -213,7 +213,7 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
   WebMParserClient* OnListStart(int id) override;
   bool OnListEnd(int id) override;
   bool OnUInt(int id, int64_t val) override;
-  bool OnBinary(int id, const uint8_t* data, int size) override;
+  bool OnBinary(int id, base::span<const uint8_t> data) override;
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   bool OnBinary(int id,
                 SegmentedByteQueue& queue,

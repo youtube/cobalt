@@ -667,9 +667,6 @@ POLICY_EXEMPT_FIELD_TRIALS: FrozenSet[FieldTrial] = frozenset([
     FieldTrial('WebRTC-DecoderDataDumpDirectory',
                42224491,
                INDEFINITE),
-    FieldTrial('WebRTC-DefaultBitrateLimitsKillSwitch',
-               NO_BUG,
-               date(2024, 4, 1)),
     FieldTrial('WebRTC-DependencyDescriptorAdvertised',
                42220386,
                date(2024, 4, 1)),
@@ -808,9 +805,6 @@ POLICY_EXEMPT_FIELD_TRIALS: FrozenSet[FieldTrial] = frozenset([
     FieldTrial('WebRTC-RtcEventLogNewFormat',
                42233237,
                date(2024, 4, 1)),
-    FieldTrial('WebRTC-RtcpLossNotification',
-               42220379,
-               date(2024, 4, 1)),
     FieldTrial('WebRTC-SendBufferSizeBytes',
                42222026,
                date(2024, 4, 1)),
@@ -944,7 +938,7 @@ POLICY_EXEMPT_FIELD_TRIALS: FrozenSet[FieldTrial] = frozenset([
 ])  # yapf: disable
 
 POLICY_EXEMPT_FIELD_TRIALS_DIGEST: str = \
-    '20cad45453c8a63b501bd34503e1f616413f05a1'
+    'c340bc4d4c0dc58e274bfb8bdab2749a4b447139'
 
 REGISTERED_FIELD_TRIALS: FrozenSet[FieldTrial] = ACTIVE_FIELD_TRIALS.union(
     POLICY_EXEMPT_FIELD_TRIALS)

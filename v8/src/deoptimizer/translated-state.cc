@@ -25,6 +25,7 @@
 #include "src/objects/deoptimization-data.h"
 #include "src/objects/descriptor-array-inl.h"
 #include "src/objects/heap-number-inl.h"
+#include "src/objects/heap-object-field-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/heap-object.h"
 #include "src/objects/js-regexp-inl.h"
@@ -2543,8 +2544,8 @@ void TranslatedState::PrepareObjectForLayoutChange(
 
   // Notify the concurrent marker about the layout change.
   isolate()->heap()->NotifyObjectLayoutChange(
-      *object_storage, no_gc, InvalidateRecordedSlots::kNo,
-      InvalidateExternalPointerSlots::kNo);
+      *object_storage, no_gc, InvalidateRecordedSlots{false},
+      InvalidateExternalPointerSlots{false});
 
   // Finish any sweeping so that it becomes safe to overwrite the ByteArray
   // headers. See chromium:1228036.

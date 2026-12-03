@@ -748,14 +748,27 @@ class ChoiceNode : public Node {
   V8_WARN_UNUSED_RESULT std::optional<EmitResult>
   EmitSkipUntilOneOfMaskedSearch(Compiler* compiler, Trace* trace, Node* body,
                                  ActionNode* wrapper);
-  // Sibling of EmitOptimizedUnanchoredSearch for the SkipUntilBitInTable
-  // peephole pattern. `body` comes from MatchLazyStarLoopBody. If it is a
-  // TextNode whose first element is a non-negated character class, emits the
-  // scan as a straight-line prelude; the caller unconditionally falls through
-  // to EmitChoices afterwards (which emits the body at the candidate position),
-  // so there is no need to report back whether the prelude fired.
-  void EmitSkipUntilBitInTableSearch(Compiler* compiler, Trace* trace,
-                                     Node* body);
+  // Sibling of EmitOptimizedUnanchoredSearch: accelerates the implicit
+  // unanchored search to the first position where `body` (from
+  // MatchLazyStarLoopBody) can match, via the cheapest applicable SkipUntil*
+  // scan (Char / CharAnd / CharOrChar / BitInTable). Emits a straight-line
+  // prelude; the caller unconditionally falls through to EmitChoices afterwards
+  // (which emits the body at the candidate position), so there is no need to
+  // report back whether the prelude fired.
+  void EmitSkipUntilSearchPrelude(Compiler* compiler, Trace* trace, Node* body);
+  // Emitted from EmitOptimizedUnanchoredSearch (the Boyer-Moore seam). If the
+  // search body is Text(prefix) -> Choice(3 Texts) -- what a shared-prefix
+  // 3-way alternation factors into, e.g. /<script|<style|<link/ -- emits a
+  // SkipUntilOneOfMasked3 that fuses |bm|'s skip-table scan with a 3-way masked
+  // dispatch, routing every exit to one `cont`. Returns true if emitted, so the
+  // caller skips the bare table scan and falls through to EmitChoices.
+  bool EmitOneOfMasked3Search(Compiler* compiler, BoyerMooreLookahead* bm);
+  // For a greedy one-byte character-class body, emit a single SkipUntilChar /
+  // SkipUntilCharOrChar / SkipUntilCharAnd scan over its exit set in place of
+  // the per-iteration body + back-edge (landing on |exit|), and return true.
+  // The caller keeps the surrounding loop frame. False if not fusible.
+  bool MaybeEmitFixedLengthConsumeScan(Compiler* compiler, Label* exit,
+                                       int text_length);
   // Returns nullptr on failure.
   // TODO(jgruber): Consider wrapping the return value in EmitResult.
   V8_WARN_UNUSED_RESULT Trace* EmitFixedLengthLoop(

@@ -32,7 +32,7 @@ class MaglevGraphOptimizer {
   void PreProcessGraph(Graph* graph) {}
   void PostProcessGraph(Graph* graph) {}
   BlockProcessResult PreProcessBasicBlock(BasicBlock* block);
-  void PostProcessBasicBlock(BasicBlock* block);
+  BlockProcessResult PostProcessBasicBlock(BasicBlock* block);
   void PostPhiProcessing() {}
 
 #define DECLARE_PROCESS(NodeT)                                        \
@@ -73,6 +73,20 @@ class MaglevGraphOptimizer {
 
   void AttachExceptionHandlerInfo(NodeBase* node);
 
+  // Called by the reducer for every node emitted while lowering. Such nodes
+  // (e.g. the specific call a generic call is reduced to) bypass
+  // PostProcessNode, so mirror its allocation-folding barrier here: a
+  // side-effecting node must stop folding into the current allocation block.
+  template <typename NodeT>
+  void MarkPossibleSideEffect(NodeT* node) {
+    if constexpr (Node::opcode_of<NodeT> != Opcode::kAllocationBlock &&
+                  (NodeT::kProperties.can_allocate() ||
+                   NodeT::kProperties.can_deopt() ||
+                   NodeT::kProperties.can_throw())) {
+      reducer_.ClearCurrentAllocationBlock();
+    }
+  }
+
   ProcessResult DeoptAndTruncate(DeoptimizeReason reason) {
     ReduceResult result = reducer_.EmitUnconditionalDeopt(reason);
     CHECK(result.IsDoneWithAbort());
@@ -96,6 +110,11 @@ class MaglevGraphOptimizer {
   NodeRanges* ranges_;
   int loop_depth_ = 0;
 
+  // Range analysis doesn't support changing/updating a range in the middle of
+  // the block, it only records entry/exit block ranges. We use a separate map
+  // for refinements done in the middle of the block.
+  ZoneMap<ValueNode*, Range> block_range_refinements_;
+
   NodeBase* current_node_;
 
   NodeBase* current_node() const {
@@ -107,6 +126,7 @@ class MaglevGraphOptimizer {
 
   std::optional<Range> GetRange(ValueNode* node);
   bool IsRangeLessEqual(ValueNode* lhs, ValueNode* rhs);
+  void RecordBoundsCheckRefinement(ValueNode* index, ValueNode* length);
 
   void UnwrapInputs();
 

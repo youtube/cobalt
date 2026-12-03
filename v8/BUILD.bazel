@@ -165,6 +165,11 @@ v8_flag(name = "v8_enable_test_features")
 v8_flag(name = "v8_wasm_random_fuzzers")
 
 v8_flag(
+    name = "v8_enable_generated_code_validator",
+    default = False,
+)
+
+v8_flag(
     name = "v8_enable_maglev",
     default = True,
 )
@@ -499,6 +504,22 @@ selects.config_setting_group(
     ],
 )
 
+selects.config_setting_group(
+    name = "is_x64_and_generated_code_validator",
+    match_all = [
+        "@v8//bazel/config:v8_target_x64",
+        ":is_v8_enable_generated_code_validator",
+    ],
+)
+
+selects.config_setting_group(
+    name = "is_arm64_and_generated_code_validator",
+    match_all = [
+        "@v8//bazel/config:v8_target_arm64",
+        ":is_v8_enable_generated_code_validator",
+    ],
+)
+
 v8_custom_config(name = "default")
 
 v8_config(
@@ -510,6 +531,7 @@ v8_config(
         "v8_deprecation_warnings": "V8_DEPRECATION_WARNINGS",
         "v8_imminent_deprecation_warnings": "V8_IMMINENT_DEPRECATION_WARNINGS",
         "v8_enable_debug_code": "V8_ENABLE_DEBUG_CODE",
+        "v8_enable_generated_code_validator": "V8_ENABLE_GENERATED_CODE_VALIDATOR",
         "v8_enable_disassembler": "ENABLE_DISASSEMBLER",
         "v8_enable_global_handle_zapping": "ENABLE_GLOBAL_HANDLE_ZAPPING",
         "v8_enable_local_handle_zapping": "ENABLE_LOCAL_HANDLE_ZAPPING",
@@ -2190,6 +2212,7 @@ filegroup(
         "src/objects/heap-number-inl.h",
         "src/objects/heap-object.h",
         "src/objects/heap-object-inl.h",
+        "src/objects/heap-object-field-inl.h",
         "src/objects/heap-object-set-map-inl.h",
         "src/objects/instance-type.h",
         "src/objects/instance-type-checker.h",
@@ -2775,6 +2798,12 @@ filegroup(
         ":v8_bigint",
         ":v8_heap_base_files",
     ] + select({
+        ":is_v8_enable_generated_code_validator": [
+            "src/sandbox/generated-code-validator.cc",
+            "src/sandbox/generated-code-validator.h",
+        ],
+        "//conditions:default": [],
+    }) + select({
         "@v8//bazel/config:v8_target_ia32": [
             "src/baseline/ia32/baseline-assembler-ia32-inl.h",
             "src/baseline/ia32/baseline-compiler-ia32-inl.h",
@@ -3078,6 +3107,7 @@ filegroup(
             "src/maglev/maglev-graph-builder.cc",
             "src/maglev/maglev-known-node-aspects.cc",
             "src/maglev/maglev-known-node-aspects.h",
+            "src/maglev/maglev-cse.h",
             "src/maglev/maglev-graph-labeller.cc",
             "src/maglev/maglev-graph-optimizer.cc",
             "src/maglev/maglev-graph-printer.cc",
@@ -3095,6 +3125,8 @@ filegroup(
             "src/maglev/maglev-range-verification.cc",
             "src/maglev/maglev-regalloc.cc",
             "src/maglev/maglev.cc",
+            "src/maglev/turbolev-escape-analysis.cc",
+            "src/maglev/turbolev-escape-analysis.h",
         ],
         "//conditions:default": [],
     }) + select({
@@ -3650,6 +3682,9 @@ filegroup(
         "src/compiler/turboshaft/load-store-verification-reducer.h",
         "src/compiler/turboshaft/loop-finder.cc",
         "src/compiler/turboshaft/loop-finder.h",
+        "src/compiler/turboshaft/loop-optimization-phase.cc",
+        "src/compiler/turboshaft/loop-optimization-phase.h",
+        "src/compiler/turboshaft/loop-optimization-reducer.h",
         "src/compiler/turboshaft/loop-peeling-phase.cc",
         "src/compiler/turboshaft/loop-peeling-phase.h",
         "src/compiler/turboshaft/loop-peeling-reducer.h",
@@ -3871,6 +3906,7 @@ filegroup(
             "src/maglev/maglev-compilation-unit.h",
             "src/maglev/maglev-known-node-aspects.cc",
             "src/maglev/maglev-known-node-aspects.h",
+            "src/maglev/maglev-cse.h",
             "src/maglev/maglev-graph-builder.cc",
             "src/maglev/maglev-graph-builder.h",
             "src/maglev/maglev-graph-optimizer.cc",
@@ -3912,6 +3948,8 @@ filegroup(
             "src/maglev/maglev-truncation.h",
             "src/maglev/maglev-post-hoc-optimizations-processors.h",
             "src/maglev/maglev-pre-regalloc-codegen-processors.h",
+            "src/maglev/turbolev-escape-analysis.cc",
+            "src/maglev/turbolev-escape-analysis.h",
         ],
     }),
 )
@@ -4708,7 +4746,11 @@ v8_library(
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/functional:overload",
         "@highway//:hwy",
-    ],
+    ] + select({
+        ":is_x64_and_generated_code_validator": ["//third_party/fadec"],
+        ":is_arm64_and_generated_code_validator": ["//third_party/disarm"],
+        "//conditions:default": [],
+    }),
 )
 
 v8_library(
@@ -5012,4 +5054,3 @@ py_test(
         "nosan",
     ],
 )
-
