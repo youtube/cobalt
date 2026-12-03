@@ -33,6 +33,8 @@ import android.view.WindowManager;
 import androidx.annotation.RequiresApi;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Cobalt MediaSession glue, as well as collection of state and logic to switch on/off Android OS
@@ -117,6 +119,8 @@ public class CobaltMediaSession
   }
 
   private MediaMetadata metadata = new MediaMetadata();
+  // The fields of the metadata last sent to mediaSession, to skip sending identical metadata.
+  private List<Object> lastMetadataKey;
 
   public CobaltMediaSession(
       Context context,
@@ -212,6 +216,7 @@ public class CobaltMediaSession
     // |metadataBuilder| may still have no fields at this point, yielding empty metadata.
     MediaMetadataCompat.Builder metadataBuilder = new MediaMetadataCompat.Builder();
     mediaSession.setMetadata(metadataBuilder.build());
+    lastMetadataKey = null;
     // |playbackStateBuilder| may still have no fields at this point.
     updatePlaybackState();
   }
@@ -276,6 +281,7 @@ public class CobaltMediaSession
       }
       mediaSession.release();
       mediaSession = null;
+      lastMetadataKey = null;
     }
   }
 
@@ -562,21 +568,47 @@ public class CobaltMediaSession
       return;
     }
 
-    MediaMetadataCompat.Builder metadataBuilder = new MediaMetadataCompat.Builder();
-    // Reset the metadata to make sure the artwork update correctly.
-    if (resetMetadataWithEmptyBuilder) {
-      mediaSession.setMetadata(metadataBuilder.build());
+    // Every setMetadata() call copies the artwork bitmap into new ashmem mappings, so skip calls
+    // that would change nothing. Playback state updates call this too, with the same metadata.
+    List<Object> metadataKey =
+        Arrays.asList(
+            metadata.title, metadata.artist, metadata.album, metadata.artwork, metadata.duration);
+    if (!resetMetadataWithEmptyBuilder && metadataKey.equals(lastMetadataKey)) {
+      return;
     }
 
-    metadataBuilder
-        .putString(MediaMetadataCompat.METADATA_KEY_TITLE, metadata.title)
-        .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, metadata.artist)
-        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, metadata.album)
-        .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, metadata.artwork)
-        .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, metadata.duration);
+    // Reset the metadata to make sure the artwork update correctly.
+    if (resetMetadataWithEmptyBuilder) {
+      mediaSession.setMetadata(new MediaMetadataCompat.Builder().build());
+      lastMetadataKey = null;
+    }
 
-    // Set mediaSession's metadata to update the "Now Playing Card".
-    mediaSession.setMetadata(metadataBuilder.build());
+    try {
+      // Set mediaSession's metadata to update the "Now Playing Card".
+      mediaSession.setMetadata(buildMetadata(/* includeArtwork= */ true));
+    } catch (RuntimeException e) {
+      // Copying the artwork into an ashmem parcel blob fails when the process has no free address
+      // range that large. Showing no artwork is better than crashing.
+      if (metadata.artwork == null) {
+        throw e;
+      }
+      Log.e(TAG, "MediaSession setMetadata with artwork failed, retrying without artwork.", e);
+      mediaSession.setMetadata(buildMetadata(/* includeArtwork= */ false));
+    }
+    lastMetadataKey = metadataKey;
+  }
+
+  private MediaMetadataCompat buildMetadata(boolean includeArtwork) {
+    MediaMetadataCompat.Builder metadataBuilder =
+        new MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, metadata.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, metadata.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, metadata.album)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, metadata.duration);
+    if (includeArtwork) {
+      metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, metadata.artwork);
+    }
+    return metadataBuilder.build();
   }
 
   @Override
