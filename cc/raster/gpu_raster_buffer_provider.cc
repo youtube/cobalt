@@ -147,8 +147,7 @@ GpuRasterBufferProvider::GpuRasterBufferProvider(
       is_using_dmsaa_(
           base::FeatureList::IsEnabled(features::kUseDMSAAForTiles))
 #if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-      ,
-      eager_raster_flush_(
+      , eager_raster_flush_(
           base::FeatureList::IsEnabled(features::kCobaltEagerRasterFlush))
 #endif
   {
