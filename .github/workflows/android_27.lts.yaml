@@ -97,6 +97,11 @@ jobs:
 
       - name: Restore Compiler & Build Cache
         id: cache-restore
+        # Only ccache + depot_tools are cached. A synced Cobalt checkout plus
+        # out/ is larger than GitHub's 10 GB repository cache budget, so src/
+        # is intentionally left out; ccache plus the retry/resume logic below
+        # still gives incremental builds across iterations.
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -144,15 +149,21 @@ jobs:
           ]
           target_os = ['android']
           GCLIENT_EOF
-          if [ ! -d "$PWD/src/.git" ]; then
+          if [ ! -d "$PWD/src/.git" ] || [ -z "$(git -C src rev-parse HEAD 2>/dev/null || true)" ]; then
             rm -rf "$PWD/src"
             retry 3 10 git clone --depth=1 --branch "${COBALT_VERSION}" \
               https://github.com/youtube/cobalt.git src
           else
-            echo "====> Reusing cached src checkout"
+            echo "====> Reusing cached src checkout at $(git -C src rev-parse HEAD)"
           fi
           echo "====> src checked out at $(git -C src rev-parse HEAD) for ${COBALT_VERSION}"
-          retry 3 10 gclient sync --no-history
+          SYNC_STAMP="$PWD/src/.gclient-synced-${COBALT_VERSION}"
+          if [ -f "$SYNC_STAMP" ] && [ -d "$PWD/src/third_party" ]; then
+            echo "====> Reusing cached gclient dependencies (${SYNC_STAMP})"
+          else
+            retry 3 10 gclient sync --no-history
+            touch "$SYNC_STAMP"
+          fi
 
       - name: Restore TizenTube Branding Assets
         run: |
@@ -494,9 +505,9 @@ jobs:
           retry 3 5 gn gen ${OUT_DIR}
 
           if [ "${{ inputs.fast_build }}" = "true" ]; then
-            echo "====> Suppressing warnings via -w in ninja files..."
+            echo "====> Appending -w to cflags in ninja files (duplicate -w is harmless)..."
             for NF in ${OUT_DIR}/toolchain.ninja ${OUT_DIR}/build.ninja; do
-              [ -f "$NF" ] && sed -i -E '/^  cflags = / { s/(^|[[:space:]])-w([[:space:]]|$)/\1\2/g; s/$/ -w/; }' "$NF"
+              [ -f "$NF" ] && sed -i -E '/^[[:space:]]*cflags = /s/$/ -w/' "$NF"
             done
           fi
 
@@ -504,25 +515,46 @@ jobs:
 
           # --- Compile ---
           NPROC=$(nproc)
+          NINJA_RESUME_LOG="${OUT_DIR}/ninja-resume.log"
+          : > "$NINJA_RESUME_LOG"
           echo "====> Compiling cobalt_apk with ${NPROC} workers (5.25h safety window)..."
           NINJA_EXIT=0
+          NINJA_RESUMABLE=false
           for ATTEMPT in 1 2; do
             ATTEMPT_TIMEOUT="5.25h"
             [ "$ATTEMPT" -eq 2 ] && ATTEMPT_TIMEOUT="1h"
+            LOG_START=$(stat -c%s "$NINJA_RESUME_LOG" 2>/dev/null || echo 0)
             set +e
-            timeout "$ATTEMPT_TIMEOUT" ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk
-            NINJA_EXIT=$?
+            timeout "$ATTEMPT_TIMEOUT" ninja -C ${OUT_DIR} -j ${NPROC} cobalt_apk 2>&1 | tee -a "$NINJA_RESUME_LOG"
+            NINJA_EXIT=${PIPESTATUS[0]}
             set -e
             if [ "$NINJA_EXIT" -eq 0 ] || [ "$NINJA_EXIT" -eq 124 ]; then break; fi
-            if [ "$ATTEMPT" -eq 1 ] && { [ "$NINJA_EXIT" -eq 137 ] || [ "$NINJA_EXIT" -eq 143 ]; }; then
-              NPROC=$(( NPROC > 2 ? NPROC - 1 : 1 ))
-              echo "====> Transient ninja termination (exit ${NINJA_EXIT}); retrying with ${NPROC} workers..."
-              sleep 10
-            else
-              break
+
+            # Only genuine toolchain/resource failures are resumable. A normal
+            # compile error (exit 1 without one of these signatures) must fail
+            # the job instead of burning more 5h iterations. Inspect only this
+            # attempt's output so an earlier transient failure can't mask a
+            # later deterministic compile error.
+            TRANSIENT=false
+            case "$NINJA_EXIT" in
+              137|143) TRANSIENT=true ;;
+            esac
+            if tail -c +"$((LOG_START + 1))" "$NINJA_RESUME_LOG" | tail -n 300 | grep -qE 'internal compiler error|unable to execute command|Killed signal terminated program|fatal error: Killed|out of memory|Segmentation fault'; then
+              TRANSIENT=true
             fi
+
+            if [ "$TRANSIENT" = "true" ] && [ "$ATTEMPT" -eq 1 ]; then
+              NPROC=$(( NPROC > 2 ? NPROC - 1 : 1 ))
+              echo "====> Transient compiler/ninja failure (exit ${NINJA_EXIT}); retrying with ${NPROC} workers..."
+              sleep 10
+              continue
+            fi
+
+            NINJA_RESUMABLE=$TRANSIENT
+            break
           done
           echo "NINJA_EXIT_CODE=${NINJA_EXIT}" >> $GITHUB_ENV
+          echo "NINJA_RESUMABLE=${NINJA_RESUMABLE}" >> $GITHUB_ENV
           CCACHE_STATS=$(ccache -s 2>/dev/null || true)
           echo "$CCACHE_STATS"
           CCACHE_HITS=$(echo "$CCACHE_STATS" | awk '/Hits:/ {gsub(",", ""); print $2; exit}')
@@ -555,6 +587,7 @@ jobs:
 
           if   [ ${NINJA_EXIT} -eq 0   ]; then echo "====> Build completed successfully!"
           elif [ ${NINJA_EXIT} -eq 124 ]; then echo "====> 5.25h timeout reached. Cache saved for continuation."
+          elif [ "$NINJA_RESUMABLE" = "true" ]; then echo "====> Transient failure with forward progress. Cache saved for continuation."
           else echo "====> Build error (exit ${NINJA_EXIT})."; exit ${NINJA_EXIT}
           fi
 
@@ -564,6 +597,7 @@ jobs:
 
       - name: Save Compiler & Build Cache
         id: cache-save
+        continue-on-error: true
         uses: actions/cache/save@v4
         if: always()
         with:
@@ -583,6 +617,54 @@ jobs:
             echo "| Outcome | \`${{ steps.cache-save.outcome }}\` |"
             echo "| Key | \`build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune Stale Action Caches
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub enforces a 10 GB total cache budget per repository. Keep a
+          # safety margin and evict the oldest caches first so that the useful
+          # ccache entry is never silently pushed out by stale run-scoped keys.
+          set -uo pipefail
+          LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
+          CURRENT_KEY="build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}"
+          CACHE_LIST="$(mktemp)"
+          if ! gh api "repos/${{ github.repository }}/actions/caches" --paginate \
+               --jq '.actions_caches[] | [.id, .key, .size_in_bytes, .created_at] | @tsv' \
+               > "$CACHE_LIST" 2>/dev/null; then
+            echo "====> Could not list action caches; skipping prune."
+            rm -f "$CACHE_LIST"
+            exit 0
+          fi
+          total=$(awk -F '\t' '{s += $3} END {print s + 0}' "$CACHE_LIST")
+          echo "====> Total cache usage before prune: ${total} bytes"
+          sort -t $'\t' -k4,4 -o "$CACHE_LIST" "$CACHE_LIST"
+          # A sibling arm/arm64 job may still be writing/reading recent caches.
+          CUTOFF="$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          FAILED=0
+          while [ "$total" -gt "$LIMIT_BYTES" ]; do
+            victim=$(awk -F '\t' -v cur="$CURRENT_KEY" -v cutoff="$CUTOFF" \
+              '$2 != cur && $4 < cutoff {print; exit}' "$CACHE_LIST")
+            if [ -z "$victim" ]; then
+              echo "====> No stale cache older than 6h left to prune."
+              break
+            fi
+            id=$(printf '%s\n' "$victim" | cut -f1)
+            key=$(printf '%s\n' "$victim" | cut -f2)
+            size=$(printf '%s\n' "$victim" | cut -f3)
+            echo "====> Pruning stale cache ${key} (${size} bytes)"
+            if gh api -X DELETE "repos/${{ github.repository }}/actions/caches/${id}" >/dev/null 2>&1; then
+              total=$((total - size))
+            else
+              FAILED=$((FAILED + 1))
+              [ "$FAILED" -ge 5 ] && break
+            fi
+            awk -F '\t' -v id="$id" '$1 != id' "$CACHE_LIST" > "$CACHE_LIST.next" \
+              && mv "$CACHE_LIST.next" "$CACHE_LIST"
+          done
+          rm -f "$CACHE_LIST"
+          echo "====> Total cache usage after prune: ${total} bytes"
 
       - name: Inspect Generated APKs
         if: always()
@@ -652,7 +734,7 @@ jobs:
             sleep $((ATTEMPT * 3))
           done
 
-      - name: Auto-Resume Workflow if Timed Out
+      - name: Auto-Resume Workflow if Timed Out or Transient Failure
         if: always() && job.status != 'cancelled'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -675,8 +757,8 @@ jobs:
             exit 1
           fi
 
-          if [ "${NINJA_EXIT_CODE:-}" = "124" ]; then
-            echo "====> Timeout detected. Re-triggering iteration ${NEXT}..."
+          if [ "${NINJA_EXIT_CODE:-}" = "124" ] || [ "${NINJA_RESUMABLE:-false}" = "true" ]; then
+            echo "====> Timeout or transient failure detected. Re-triggering iteration ${NEXT}..."
             gh workflow run .github/workflows/android_27.lts.yaml \
               --repo "${{ github.repository }}" \
               -f platform="${{ inputs.platform }}" \
