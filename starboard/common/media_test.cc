@@ -110,6 +110,61 @@ TEST_F(ParseVideoCodecTest, InvalidAv1) {
   EXPECT_FALSE(Parse("av01.0.04M.10.0.110.09.16.09.2"));
 }
 
+TEST_F(ParseVideoCodecTest, ShortFormAv2) {
+  for (const char* codec :
+       {"av02.0.08M.10", "av2E.0.08M.10", "av2e.0.08M.10", "av02.00.08M.10"}) {
+    SCOPED_TRACE(codec);
+    ASSERT_TRUE(Parse(codec));
+    EXPECT_EQ(codec_, kSbMediaVideoCodecAv2);
+    EXPECT_EQ(profile_, 0);
+    EXPECT_EQ(level_, 40);
+    EXPECT_EQ(bit_depth_, 10);
+    EXPECT_EQ(color_primary_id_, kSbMediaPrimaryIdBt709);
+    EXPECT_EQ(transfer_id_, kSbMediaTransferIdBt709);
+    EXPECT_EQ(matrix_id_, kSbMediaMatrixIdBt709);
+  }
+}
+
+TEST_F(ParseVideoCodecTest, LongFormAv2) {
+  ASSERT_TRUE(Parse("av02.2.13H.12.3.22.09.16.09.1"));
+  EXPECT_EQ(codec_, kSbMediaVideoCodecAv2);
+  EXPECT_EQ(profile_, 2);
+  EXPECT_EQ(level_, 51);
+  EXPECT_EQ(bit_depth_, 12);
+  EXPECT_EQ(color_primary_id_, kSbMediaPrimaryIdBt2020);
+  EXPECT_EQ(transfer_id_, kSbMediaTransferIdSmpteSt2084);
+  EXPECT_EQ(matrix_id_, kSbMediaMatrixIdBt2020NonconstantLuminance);
+}
+
+TEST_F(ParseVideoCodecTest, PartialFormAv2) {
+  // Unlike AV1, optional AV2 fields can be omitted one at a time.
+  ASSERT_TRUE(Parse("av02.31.08M.08.1"));
+  EXPECT_EQ(profile_, 31);
+  ASSERT_TRUE(Parse("av02.0.08M.10.1.00"));
+  ASSERT_TRUE(Parse("av02.0.08M.10.3.20.09"));
+  EXPECT_EQ(color_primary_id_, kSbMediaPrimaryIdBt2020);
+  EXPECT_EQ(transfer_id_, kSbMediaTransferIdBt709);
+}
+
+TEST_F(ParseVideoCodecTest, InvalidAv2) {
+  EXPECT_FALSE(Parse("av02"));
+  EXPECT_FALSE(Parse("av02.0"));
+  EXPECT_FALSE(Parse("av02.0.08M"));
+  EXPECT_FALSE(Parse("av2x.0.08M.10"));
+  EXPECT_FALSE(Parse("av02.6.08M.10"));       // Invalid profile.
+  EXPECT_FALSE(Parse("av02.000.08M.10"));     // Profile is 1 or 2 digits.
+  EXPECT_FALSE(Parse("av02.0.32M.10"));       // Level > 31.
+  EXPECT_FALSE(Parse("av02.0.08X.10"));       // Invalid tier.
+  EXPECT_FALSE(Parse("av02.0.08M.09"));       // Invalid bit depth.
+  EXPECT_FALSE(Parse("av02.0.08M.10.5"));     // Channel count > 4.
+  EXPECT_FALSE(Parse("av02.0.08M.10.1.22"));  // Monochrome must be 00.
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.32"));  // Invalid subsampling type.
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.26"));  // Invalid sample location.
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.22.9"));
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.22.09.16.09.2"));
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.22.09.16.09.0.0"));
+}
+
 TEST_F(ParseVideoCodecTest, Avc) {
   ASSERT_TRUE(Parse("avc1.640028"));
   EXPECT_EQ(codec_, kSbMediaVideoCodecH264);

@@ -145,6 +145,7 @@ bool IsSupportedVideoCodec(const ParsedMimeInfo& mime_info) {
       return false;  // No associated container in YT.
     case kSbMediaVideoCodecVc1:
     case kSbMediaVideoCodecAv1:
+    case kSbMediaVideoCodecAv2:
       if (mime_type.subtype() != "mp4") {
         return false;
       }
@@ -159,8 +160,6 @@ bool IsSupportedVideoCodec(const ParsedMimeInfo& mime_info) {
         return false;
       }
       break;
-    case kSbMediaVideoCodecAv2:
-      return false;
   }
 
   std::string cryptoblockformat =
