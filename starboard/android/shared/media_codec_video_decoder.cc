@@ -928,6 +928,8 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   codec_creation_retry_job_ =
       Schedule([this] { RetryCodecCreation(); }, delay_us);
   if (!codec_creation_retry_job_) {
+    // Schedule() returns kUnscheduled if the job queue has stopped; propagate
+    // the creation failure instead of leaving no codec and no retry.
     return result;
   }
   return Success();
