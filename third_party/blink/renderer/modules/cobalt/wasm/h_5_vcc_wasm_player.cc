@@ -100,6 +100,20 @@ bool H5vccWasmPlayer::writeSamples(v8::Isolate* isolate,
   return host->WriteSamples(memory, player, sample_type, sample_infos, count);
 }
 
+bool H5vccWasmPlayer::writeSamplesInPlace(v8::Isolate* isolate,
+                                          uint32_t player,
+                                          int32_t sample_type,
+                                          uint32_t sample_infos,
+                                          uint32_t count) {
+  WasmPlayerHost* host = imports_->host();
+  if (!host) {
+    return false;
+  }
+  GuestMemory memory = imports_->Memory(isolate);
+  return host->WriteSamplesInPlace(memory, player, sample_type, sample_infos,
+                                   count);
+}
+
 bool H5vccWasmPlayer::writeEndOfStream(uint32_t player, int32_t stream_type) {
   WasmPlayerHost* host = imports_->host();
   return host && host->WriteEndOfStream(player, stream_type);

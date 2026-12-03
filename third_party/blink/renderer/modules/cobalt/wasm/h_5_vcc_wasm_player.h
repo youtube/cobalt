@@ -54,6 +54,11 @@ class H5vccWasmPlayer final : public ScriptWrappable {
                     int32_t sample_type,
                     uint32_t sample_infos,
                     uint32_t count);
+  bool writeSamplesInPlace(v8::Isolate* isolate,
+                           uint32_t player,
+                           int32_t sample_type,
+                           uint32_t sample_infos,
+                           uint32_t count);
   bool writeEndOfStream(uint32_t player, int32_t stream_type);
   void setBounds(uint32_t player,
                  int32_t z_index,

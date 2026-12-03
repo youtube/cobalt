@@ -108,16 +108,63 @@ TEST_F(EventQueueTest, DropsEventsOfOnePlayer) {
   EXPECT_EQ(events[0].player, 2u);
 }
 
-TEST_F(EventQueueTest, DropsBeyondMaxExceptDestroyed) {
+TEST_F(EventQueueTest, DropsBeyondMaxExceptDestroyedAndReleased) {
   for (size_t i = 0; i < EventQueue::kMaxEvents + 10; ++i) {
     queue_->Push(Event(1, static_cast<int32_t>(i)));
   }
+  queue_->Push({kWasmSbEventSampleReleased, 1, 0x4000, 0, 0});
   queue_->Push({kWasmSbEventPlayerDestroyed, 2, 0, 0, 0});
   const std::vector<WasmSbEvent> events = Poll(EventQueue::kMaxEvents + 100);
-  ASSERT_EQ(events.size(), EventQueue::kMaxEvents + 1);
+  ASSERT_EQ(events.size(), EventQueue::kMaxEvents + 2);
   EXPECT_EQ(events[EventQueue::kMaxEvents - 1].a,
             static_cast<int32_t>(EventQueue::kMaxEvents - 1));
   EXPECT_EQ(events[EventQueue::kMaxEvents].kind, kWasmSbEventPlayerDestroyed);
+  // Releases come after the other events.
+  EXPECT_EQ(events[EventQueue::kMaxEvents + 1].kind,
+            kWasmSbEventSampleReleased);
+  EXPECT_EQ(events[EventQueue::kMaxEvents + 1].a, 0x4000);
+}
+
+TEST_F(EventQueueTest, ReleasesDontCrowdOutOtherEvents) {
+  // A seek flushing more held samples than kMaxEvents.
+  for (int i = 0; i < 2000; ++i) {
+    queue_->Push({kWasmSbEventSampleReleased, 1, i, 0, 0});
+  }
+  queue_->Push(Event(1, 7));
+  // A guest polling 16 at a time sees the NeedsData/state event first.
+  const std::vector<WasmSbEvent> first = Poll(16);
+  ASSERT_EQ(first.size(), 16u);
+  EXPECT_EQ(first[0].kind, kWasmSbEventPlayerStatus);
+  EXPECT_EQ(first[0].a, 7);
+  EXPECT_EQ(Poll(4000).size(), 2000u - 15u);
+}
+
+TEST_F(EventQueueTest, DropPlayerDropsItsReleases) {
+  queue_->Push({kWasmSbEventSampleReleased, 1, 1, 0, 0});
+  queue_->Push({kWasmSbEventSampleReleased, 2, 2, 0, 0});
+  queue_->DropPlayer(1);
+  const std::vector<WasmSbEvent> events = Poll(8);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].player, 2u);
+}
+
+TEST_F(EventQueueTest, ReleasedSamplesDoNotWake) {
+  queue_->RequestWake();
+  queue_->Push({kWasmSbEventSampleReleased, 1, 0x4000, 0, 0});
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(wakes_, 0);
+  // Still armed: a queued release doesn't fire it either, a real event does.
+  queue_->RequestWake();
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(wakes_, 0);
+  queue_->Push(Event(1, 1));
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(wakes_, 1);
+  // Both are delivered, the release last.
+  const std::vector<WasmSbEvent> events = Poll(8);
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_EQ(events[0].kind, kWasmSbEventPlayerStatus);
+  EXPECT_EQ(events[1].kind, kWasmSbEventSampleReleased);
 }
 
 TEST_F(EventQueueTest, AcceptsPushesFromOtherThreads) {

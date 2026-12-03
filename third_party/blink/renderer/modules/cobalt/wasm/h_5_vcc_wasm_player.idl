@@ -87,6 +87,18 @@ interface H5vccWasmPlayer {
                        long sampleType,
                        unsigned long sampleInfos,
                        unsigned long count);
+  // writeSamples(), except that Starboard reads each sample's bytes in
+  // guest memory, where they lie, until it deallocates the sample: the guest
+  // must leave them unchanged until a kWasmSbEventSampleReleased for the
+  // sample's buffer offset, or the player's kWasmSbEventPlayerDestroyed. The
+  // host keeps the memory's backing store alive until then. If the memory can
+  // grow, or a sample has side data, its bytes are copied instead (and still
+  // reported as released). kWasmStarboardAbiVersion 2.
+  [CallWith=Isolate, NoAllocDirectCall]
+  boolean writeSamplesInPlace(unsigned long player,
+                              long sampleType,
+                              unsigned long sampleInfos,
+                              unsigned long count);
   [NoAllocDirectCall]
   boolean writeEndOfStream(unsigned long player, long streamType);
 
@@ -145,7 +157,8 @@ interface H5vccWasmPlayer {
 
   // Moves up to `count` queued WasmSbEvent records to `events`; returns how
   // many. Beyond 1024 queued events, new ones other than
-  // kWasmSbEventPlayerDestroyed are dropped.
+  // kWasmSbEventPlayerDestroyed are dropped. kWasmSbEventSampleReleased
+  // events queue apart: polled after the others, dropped only beyond 65536.
   [CallWith=Isolate, NoAllocDirectCall]
   unsigned long pollEvents(unsigned long events, unsigned long count);
 };

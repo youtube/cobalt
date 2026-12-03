@@ -143,7 +143,17 @@ struct WasmSbPlayerInfo {
 //   kind == kWasmSbEventPlayerError: a = SbPlayerError.
 //   kind == kWasmSbEventPlayerDestroyed: SbPlayerDestroy() has returned, so
 //       the platform resources the player held (such as a video surface) are
-//       free. This is the only event reported after destroy().
+//       free. This is the only event reported after destroy(). It also
+//       releases every sample of the player that writeSamplesInPlace() wrote
+//       and no kWasmSbEventSampleReleased reported yet.
+//   kind == kWasmSbEventSampleReleased: Starboard deallocated a sample that
+//       writeSamplesInPlace() wrote: a = its buffer (the guest offset as
+//       written). The guest may reuse the sample's bytes from now on.
+//       Reported once per write (the same bytes written twice are released
+//       twice), and never after the player's destroy(). Queued apart from
+//       the other events: polled after them, never firing a wake by itself,
+//       not counted against their limit, and dropped only beyond 65536
+//       queued releases (a guest that writes without polling).
 // Unused fields are 0.
 struct WasmSbEvent {
   uint32_t kind;
@@ -157,6 +167,13 @@ inline constexpr uint32_t kWasmSbEventDecoderStatus = 0;
 inline constexpr uint32_t kWasmSbEventPlayerStatus = 1;
 inline constexpr uint32_t kWasmSbEventPlayerError = 2;
 inline constexpr uint32_t kWasmSbEventPlayerDestroyed = 3;
+inline constexpr uint32_t kWasmSbEventSampleReleased = 4;
+
+// Versions of the binding above, for guests that adapt to the Cobalt they run
+// on. A guest detects 2 by the presence of writeSamplesInPlace().
+//   1: the records and events above, without in-place writes.
+//   2: writeSamplesInPlace() and kWasmSbEventSampleReleased.
+inline constexpr uint32_t kWasmStarboardAbiVersion = 2;
 
 // The layouts above are wasm32's: 4-byte pointers, natural alignment, 8-byte
 // aligned int64_t and double.

@@ -15,6 +15,7 @@
 #include "cobalt/wasm/starboard/guest_memory.h"
 
 #include <limits>
+#include <utility>
 
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-local-handle.h"
@@ -29,7 +30,18 @@ GuestMemory::GuestMemory(v8::Isolate* isolate,
 GuestMemory::GuestMemory(base::span<uint8_t> memory_for_testing)
     : loaded_(true),
       base_(memory_for_testing.data()),
-      size_(memory_for_testing.size()) {}
+      size_(memory_for_testing.size()),
+      pinned_(true) {}
+
+GuestMemory::GuestMemory(base::span<uint8_t> memory_for_testing,
+                         std::shared_ptr<void> owner,
+                         bool fixed)
+    : loaded_(true),
+      base_(memory_for_testing.data()),
+      size_(memory_for_testing.size()),
+      pinned_(true),
+      owner_(std::move(owner)),
+      fixed_(fixed) {}
 
 uint8_t* GuestMemory::Bytes(uint32_t ptr, uint32_t len) {
   return Resolve(ptr, len);
@@ -69,6 +81,38 @@ bool GuestMemory::ReadString(uint32_t ptr, uint32_t size, std::string* out) {
   }
   out->assign(reinterpret_cast<const char*>(bytes), size);
   return true;
+}
+
+base::span<uint8_t> GuestMemory::Whole() {
+  if (!Load()) {
+    return {};
+  }
+  return base::span<uint8_t>(base_, size_);
+}
+
+bool GuestMemory::IsFixedSize() {
+  return Pin() && fixed_;
+}
+
+std::shared_ptr<void> GuestMemory::Pin() {
+  if (pinned_) {
+    return owner_;
+  }
+  pinned_ = true;
+  if (!Load()) {
+    return nullptr;
+  }
+  v8::HandleScope handle_scope(isolate_);
+  std::shared_ptr<v8::BackingStore> store =
+      memory_->Get(isolate_)->Buffer()->GetBackingStore();
+  // The store Load() resolved against: a memory that grew since would have
+  // a new one.
+  if (!store || store->Data() != base_ || store->ByteLength() != size_) {
+    return nullptr;
+  }
+  fixed_ = !store->IsShared() && store->MaxByteLength() == store->ByteLength();
+  owner_ = std::move(store);
+  return owner_;
 }
 
 uint8_t* GuestMemory::Resolve(uint32_t ptr, uint64_t len) {

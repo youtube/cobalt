@@ -28,6 +28,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "cobalt/media/service/mojom/video_geometry_setter.mojom.h"
 #include "cobalt/wasm/starboard/wasm_starboard_abi.h"
@@ -119,6 +120,18 @@ class WasmPlayerHost : public cobalt::media::mojom::VideoGeometryChangeClient {
                     int32_t sample_type,
                     uint32_t sample_infos,
                     uint32_t count);
+  // WriteSamples(), except that Starboard reads each sample's bytes where
+  // they lie in guest memory until it deallocates the sample, which the
+  // guest learns from a kWasmSbEventSampleReleased (or the player's
+  // kWasmSbEventPlayerDestroyed). The host holds a reference to the memory's
+  // backing store until the player's SbPlayerDestroy() returns. Bytes of a
+  // memory that can grow, and samples with side data, are copied as by
+  // WriteSamples(), and still reported as released.
+  bool WriteSamplesInPlace(GuestMemory& memory,
+                           uint32_t player,
+                           int32_t sample_type,
+                           uint32_t sample_infos,
+                           uint32_t count);
   bool WriteEndOfStream(uint32_t player, int32_t stream_type);
   void SetBounds(uint32_t player,
                  int32_t z_index,
@@ -156,6 +169,8 @@ class WasmPlayerHost : public cobalt::media::mojom::VideoGeometryChangeClient {
                      uint32_t new_mime_size);
 
   size_t SampleCopiesForTesting(uint32_t player);
+  // Samples written in place that Starboard hasn't deallocated yet.
+  size_t InPlaceSamplesForTesting(uint32_t player);
 
   // cobalt::media::mojom::VideoGeometryChangeClient:
   void OnVideoGeometryChange(const gfx::RectF& rect,
@@ -173,6 +188,13 @@ class WasmPlayerHost : public cobalt::media::mojom::VideoGeometryChangeClient {
     std::optional<gfx::Rect> rect;
     int32_t z_index = 0;
   };
+
+  bool WriteSamplesImpl(GuestMemory& memory,
+                        uint32_t player,
+                        int32_t sample_type,
+                        uint32_t sample_infos,
+                        uint32_t count,
+                        bool in_place);
 
   Player* Find(uint32_t player);
   static bool NeedsData(Player& player, SbMediaType type);

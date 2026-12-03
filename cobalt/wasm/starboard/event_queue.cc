@@ -14,6 +14,7 @@
 
 #include "cobalt/wasm/starboard/event_queue.h"
 
+#include <algorithm>
 #include <bit>
 #include <utility>
 
@@ -31,6 +32,19 @@ EventQueue::~EventQueue() = default;
 
 void EventQueue::Push(const WasmSbEvent& event) {
   base::AutoLock lock(lock_);
+  // A guest waits for these to reuse memory, so they are never dropped. They
+  // are bounded anyway, by the samples Starboard holds. Kept apart so that
+  // they neither count against kMaxEvents nor fire a wake: they are no
+  // reason to run the guest, and come with the next poll.
+  if (event.kind == kWasmSbEventSampleReleased) {
+    if (released_.size() < kMaxReleased) {
+      released_.push_back(event);
+    } else if (std::has_single_bit(++dropped_)) {
+      LOG(WARNING) << "Dropped " << dropped_
+                   << " Wasm player events: pollEvents() isn't keeping up.";
+    }
+    return;
+  }
   if (events_.size() >= kMaxEvents &&
       event.kind != kWasmSbEventPlayerDestroyed) {
     if (std::has_single_bit(++dropped_)) {
@@ -47,19 +61,25 @@ void EventQueue::Push(const WasmSbEvent& event) {
 
 void EventQueue::DropPlayer(uint32_t player) {
   base::AutoLock lock(lock_);
-  base::EraseIf(events_, [player](const WasmSbEvent& event) {
+  const auto of_player = [player](const WasmSbEvent& event) {
     return event.player == player;
-  });
+  };
+  base::EraseIf(events_, of_player);
+  base::EraseIf(released_, of_player);
 }
 
 size_t EventQueue::Poll(base::span<uint8_t> out) {
   base::AutoLock lock(lock_);
   size_t n = 0;
-  while (out.size() >= sizeof(WasmSbEvent) && !events_.empty()) {
-    out.take_first<sizeof(WasmSbEvent)>().copy_from(
-        base::byte_span_from_ref(events_.front()));
-    events_.pop_front();
-    ++n;
+  // Other events first: a guest that polls a few at a time sees its
+  // NeedsData and state changes ahead of a burst of releases.
+  for (auto* queue : {&events_, &released_}) {
+    while (out.size() >= sizeof(WasmSbEvent) && !queue->empty()) {
+      out.take_first<sizeof(WasmSbEvent)>().copy_from(
+          base::byte_span_from_ref(queue->front()));
+      queue->pop_front();
+      ++n;
+    }
   }
   return n;
 }

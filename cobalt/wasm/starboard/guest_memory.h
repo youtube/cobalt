@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,8 @@ namespace cobalt {
 // bound with bindMemory(), for the duration of one import call. Memory can
 // grow between calls, so the backing store is looked up once per call, on
 // first use. Reads copy, so the guest can't change what was validated.
+// Pin() is the exception: it keeps the backing store, and so the host
+// pointers Bytes() returned, valid beyond the call (in-place sample writes).
 // Stack-allocated for one call, on the calling thread.
 class GuestMemory {
   STACK_ALLOCATED();
@@ -42,6 +45,11 @@ class GuestMemory {
   GuestMemory(v8::Isolate* isolate,
               const v8::Global<v8::WasmMemoryObject>& memory);
   explicit GuestMemory(base::span<uint8_t> memory_for_testing);
+  // `owner` keeps `memory_for_testing` alive (see Pin()); `fixed` is what
+  // IsFixedSize() returns.
+  GuestMemory(base::span<uint8_t> memory_for_testing,
+              std::shared_ptr<void> owner,
+              bool fixed);
   GuestMemory(const GuestMemory&) = delete;
   GuestMemory& operator=(const GuestMemory&) = delete;
 
@@ -63,6 +71,16 @@ class GuestMemory {
   bool ReadBytes(uint32_t ptr, uint32_t size, std::vector<uint8_t>* out);
   bool ReadString(uint32_t ptr, uint32_t size, std::string* out);
 
+  // Whether the memory can't change size, so that the host pointers Bytes()
+  // returns stay valid for as long as Pin()'s reference lives: a
+  // WebAssembly.Memory whose maximum is its current size, and not shared.
+  bool IsFixedSize();
+  // All of guest memory; empty if there is none.
+  base::span<uint8_t> Whole();
+  // Keeps the memory's backing store alive, including after the memory or
+  // its context goes away; null if there is none.
+  std::shared_ptr<void> Pin();
+
  private:
   uint8_t* Resolve(uint32_t ptr, uint64_t len);
   bool Load();
@@ -72,6 +90,10 @@ class GuestMemory {
   bool loaded_ = false;
   uint8_t* base_ = nullptr;
   size_t size_ = 0;
+  // Set by Pin() (or the testing constructor).
+  bool pinned_ = false;
+  std::shared_ptr<void> owner_;
+  bool fixed_ = false;
 };
 
 }  // namespace cobalt
