@@ -240,20 +240,18 @@ if (current_toolchain == starboard_toolchain) {
     }
   }
 
-  if (is_cobalt_hermetic_build) {
+  # Where Starboard is built in the default toolchain, on Android and tvOS,
+  # `test()` packages the tests for the device. Otherwise, the default
+  # toolchain defines a group of the same name below, which gives the
+  # executable a label that ninja can build.
+  if (is_starboard) {
     _starboard_unittests_target_type = "executable"
   } else {
-    _starboard_unittests_target_type = "source_set"
+    _starboard_unittests_target_type = "test"
   }
   target(_starboard_unittests_target_type, "starboard_unittests") {
     testonly = true
-    if (is_cobalt_hermetic_build) {
-      output_name = "starboard_unittests_wrapper"
-    }
     defines = [ "STARBOARD_IMPLEMENTATION_TEST" ]
-
-    write_runtime_deps =
-        "$root_build_dir/starboard_unittests_wrapper.runtime_deps"
 
     deps = [
       ":starboard_test_main",
@@ -277,6 +275,8 @@ if (current_toolchain == starboard_toolchain) {
       deps += [ "//starboard/crashpad_wrapper:native_stability_reader_test" ]
     }
     if (is_starboard) {
+      write_runtime_deps = "$root_build_dir/${target_name}.runtime_deps"
+
       deps += [
         "//starboard/elf_loader:elf_loader_test",
         "//starboard/extension:extension_test",
@@ -287,19 +287,15 @@ if (current_toolchain == starboard_toolchain) {
         "//starboard/loader_app:read_evergreen_version_test",
         "//starboard/loader_app:slot_management_test",
       ]
-    }
-    if (build_with_separate_cobalt_toolchain && use_contrib_cast) {
-      deps += [ "//starboard/contrib/cast/cast_starboard_api/samples:cast_starboard_api_test" ]
+
+      if (use_contrib_cast) {
+        deps += [ "//starboard/contrib/cast/cast_starboard_api/samples:cast_starboard_api_test" ]
+      }
     }
   }
-}
-
-if (is_cobalt_hermetic_build) {
-  _wrapper_target_type = "group"
 } else {
-  _wrapper_target_type = "test"
-}
-target(_wrapper_target_type, "starboard_unittests_wrapper") {
-  testonly = true
-  deps = [ ":starboard_unittests($starboard_toolchain)" ]
+  group("starboard_unittests") {
+    testonly = true
+    deps = [ ":starboard_unittests($starboard_toolchain)" ]
+  }
 }

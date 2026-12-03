@@ -53,7 +53,6 @@ public class JavaSwitchesTest {
   @After
   public void tearDown() {
     JavaSwitches.setOverrideForTesting(null);
-    DeviceUtil.resetForTesting();
     clearConfigFiles();
     // RobolectricTestRunner doesn't run ResettersForTesting, so reset static state here.
     FeatureOverrides.removeAllIncludingAnnotations();
@@ -216,7 +215,6 @@ public class JavaSwitchesTest {
 
   private static final String LOW_END = "--enable-low-end-device-mode";
   private static final String DEFAULT_SCALE = "--force-device-scale-factor=1";
-  private static final String UI_720P_SCALE = "--force-device-scale-factor=1.5";
 
   private static List<String> apply(Map<String, String> switches, boolean shouldApply) {
     List<String> args = new ArrayList<>();
@@ -351,40 +349,5 @@ public class JavaSwitchesTest {
         .asList()
         .containsExactly("EnableQUIC", "1")
         .inOrder();
-  }
-
-  private static List<String> applyForce720pUi(
-      boolean hasKey, boolean is1GbDevice, boolean isDisplayAtLeast1080p, boolean shouldApply) {
-    DeviceUtil.setIs1GbDeviceForTesting(is1GbDevice);
-    DeviceUtil.setIsDisplayAtLeast1080pForTesting(isDisplayAtLeast1080p);
-    Map<String, String> switches = new HashMap<>();
-    if (hasKey) {
-      switches.put(JavaSwitches.FORCE_720P_UI_ON_1GB_DEVICES, "");
-    }
-    return apply(switches, shouldApply);
-  }
-
-  @Test
-  public void testApply_Force720pUi_EligibleDevice() {
-    assertThat(applyForce720pUi(true, true, true, true))
-        .containsExactly(LOW_END, UI_720P_SCALE)
-        .inOrder();
-  }
-
-  @Test
-  public void testApply_Force720pUi_IneligibleDevices() {
-    assertThat(applyForce720pUi(true, true, false, true)).contains(DEFAULT_SCALE); // 720p display.
-    assertThat(applyForce720pUi(true, false, true, true)).contains(DEFAULT_SCALE); // > 1 GB RAM.
-    assertThat(applyForce720pUi(true, false, false, true)).contains(DEFAULT_SCALE); // Neither.
-  }
-
-  @Test
-  public void testApply_Force720pUi_NotInExperiment() {
-    assertThat(applyForce720pUi(false, true, true, true)).contains(DEFAULT_SCALE);
-  }
-
-  @Test
-  public void testApply_Force720pUi_SafeModeUsesDefault() {
-    assertThat(applyForce720pUi(true, true, true, false)).contains(DEFAULT_SCALE);
   }
 }
