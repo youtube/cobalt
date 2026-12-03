@@ -26,7 +26,6 @@
 #include "base/thread_annotations.h"
 #include "base/threading/thread_checker.h"
 #include "media/base/audio_renderer_sink.h"
-#include "media/base/media_export.h"
 #include "media/base/multi_channel_resampler.h"
 #include "starboard/audio_sink.h"
 
@@ -54,7 +53,7 @@ struct SbAudioSinkDeleter {
 // The buffers, frame counters and resampler are written on the sink sequence
 // before the Starboard sink is created and read on the Starboard thread only
 // while it exists, so sink creation/destruction orders those accesses.
-class MEDIA_EXPORT CobaltAudioRendererSink final : public AudioRendererSink {
+class CobaltAudioRendererSink final : public AudioRendererSink {
  public:
   // |sink_task_runner| may be null to run all Starboard sink operations
   // synchronously on the calling thread. The Starboard audio sink calls go

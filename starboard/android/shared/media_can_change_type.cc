@@ -16,8 +16,10 @@
 #include "starboard/media.h"
 // clang-format on
 
+#include "build/build_config.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
+#include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/parsed_mime_info.h"
 
 namespace {
@@ -37,6 +39,15 @@ bool SbMediaCanChangeType(const char* current_mime, const char* new_mime) {
     SB_LOG(ERROR) << "new_mime cannot be NULL.";
     return false;
   }
+
+#if !BUILDFLAG(IS_STARBOARD)
+  // TODO: b/591856849 - Support changeType() with ExoPlayer.
+  if (starboard::features::FeatureList::IsEnabled(
+          starboard::features::kEnableExoPlayer)) {
+    SB_LOG(INFO) << "changeType() is not supported with ExoPlayer.";
+    return false;
+  }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
   auto current_mime_info = starboard::ParsedMimeInfo::Create(current_mime);
   if (!current_mime_info) {

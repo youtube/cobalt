@@ -52,11 +52,10 @@ class VideoOverlayFactory;
 // StarboardRendererClient lives in Chrome_InProcRendererThread
 // (Media thread) talks to the StarboardRenderer living in the
 // Chrome_InProcGpuThread, using `mojo_renderer_` and `renderer_extension_`.
-class MEDIA_EXPORT StarboardRendererClient
-    : public MojoRendererWrapper,
-      public RendererClient,
-      public mojom::StarboardRendererClientExtension,
-      public VideoRendererSink::RenderCallback {
+class StarboardRendererClient : public MojoRendererWrapper,
+                                public RendererClient,
+                                public mojom::StarboardRendererClientExtension,
+                                public VideoRendererSink::RenderCallback {
  public:
   using RendererExtension = mojom::StarboardRendererExtension;
   using ClientExtension = media::mojom::StarboardRendererClientExtension;

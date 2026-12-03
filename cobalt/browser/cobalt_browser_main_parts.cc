@@ -20,6 +20,7 @@
 #include "base/base_paths.h"
 #include "base/check.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/features.h"
 #include "base/files/file_util.h"
@@ -466,6 +467,9 @@ void ApplyMinimumFrameInterval() {
 }  // namespace
 
 #if BUILDFLAG(IS_STARBOARD)
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 std::optional<base::TimeDelta> GetThrottledFrameInterval(
     const CobaltExtensionGraphicsApi* graphics_extension,
     base::TimeDelta refresh_interval) {
@@ -639,11 +643,10 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // On Linux, we might need the base behavior.
   // go/chrobalt-pre-initialization-storage-migration-pipeline
 #if BUILDFLAG(IS_ANDROID)
-  // Experiment (b/576795062): warm up the connection to the startup URL origin
-  // while WebContents creation is still deferred.
-  if (base::FeatureList::IsEnabled(features::kCobaltStartupPreconnect)) {
-    PreconnectToStartupOrigin(browser_context());
-  }
+  // Warm up the connection to the startup URL origin while WebContents
+  // creation is still deferred so DNS resolution and TCP/TLS handshakes
+  // overlap with browser/UI initialization, reducing cold-start latency.
+  PreconnectToStartupOrigin(browser_context());
 #else
   ShellBrowserMainParts::InitializeMessageLoopContext();
 #endif
