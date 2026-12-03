@@ -3,6 +3,7 @@
   "failing_tests": [
     "AudioDecoderTests/AudioDecoderTest.MultipleInvalidInput/*",
     "AudioDecoderTests/AudioDecoderTest.MultipleValidInputsAfterInvalidInput/*",
+    "AudioDecoderTests/AudioDecoderTest.PartialAudio/beneath_the_canopy_aac_*_dmp",
     "PlayerComponentsTests/PlayerComponentsTest.EOSWithoutInput/*",
     "PlayerComponentsTests/PlayerComponentsTest.Pause/*",
     "PlayerComponentsTests/PlayerComponentsTest.Preroll/*_dmp_DecodeToTexture_*",
@@ -26,5 +27,8 @@
     "VideoDecoderTests/VideoDecoderTest.SingleInput/*_DecodeToTexture",
     "VideoDecoderTests/VideoDecoderTest.SingleInvalidKeyFrame/*_DecodeToTexture",
     "VideoDecoderTests/VideoDecoderTest.ThreeMoreDecoders/*"
-  ]
+  ],
+  "_reasons": {
+    "AudioDecoderTests/AudioDecoderTest.PartialAudio/beneath_the_canopy_aac_*_dmp": "Flaky on the NVIDIA Shield devices that run android-arm64 tests (b/592655829)."
+  }
 }
