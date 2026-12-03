@@ -14,7 +14,6 @@
 
 #include "starboard/shared/linux/system_network_status.h"
 
-#include <asm/types.h>
 #include <errno.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>

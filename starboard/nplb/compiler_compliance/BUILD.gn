@@ -33,6 +33,9 @@ if (sb_enable_cpp17_audit) {
       ":cpp17_supported_config_shim",
       "//starboard:starboard_group",
     ]
+    # This target uses different -std= flags, which does not work with clang
+    # modules.
+    use_libcxx_modules = false
   }
 
   # We do this to ensure the -std=c++17 flag is added after any other -std flag
@@ -54,6 +57,9 @@ if (sb_enable_cpp20_audit) {
       ":cpp20_supported_config_shim",
       "//starboard:starboard_group",
     ]
+    # This target uses different -std= flags, which does not work with clang
+    # modules.
+    use_libcxx_modules = false
   }
 
   # We do this to ensure the -std=c++20 flag is added after any other -std flag
