@@ -17,11 +17,19 @@
 #include <sys/mman.h>  // For MADV_COLD
 
 #include <algorithm>
+#include <limits>
+#include <optional>
+#include <utility>
 
 #include "base/feature_list.h"
+#include "base/features.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/numerics/safe_conversions.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/trace_event/trace_event.h"
+#include "base/tracing_buildflags.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
@@ -138,6 +146,12 @@ DecoderBuffer::Allocator::Handle DecoderBufferAllocator::Allocate(
   base::AutoLock scoped_lock(mutex_);
 
   EnsureStrategyIsCreated();
+  if (periodic_release_loop_needed_ && !periodic_decommit_state_ &&
+      base::ThreadPoolInstance::Get()) {
+    periodic_decommit_state_ =
+        base::MakeRefCounted<PeriodicDecommitState>(this);
+    SchedulePeriodicDecommitTask_Locked();
+  }
 
   void* p = strategy_->Allocate(type, size);
   CHECK(p);
@@ -328,13 +342,28 @@ base::expected<void, std::string> DecoderBufferAllocator::SetSetting(
 // static
 void DecoderBufferAllocator::OnPeriodicDecommitTask(
     scoped_refptr<PeriodicDecommitState> state) {
-  state->RunIfValid([](DecoderBufferAllocator* allocator) {
+  std::optional<std::pair<size_t, size_t>> released_pool_stats;
+  state->RunIfValid([&released_pool_stats](DecoderBufferAllocator* allocator) {
     base::AutoLock scoped_lock(allocator->mutex_);
     if (allocator->strategy_) {
+      const size_t before_capacity = allocator->strategy_->GetCapacity();
       allocator->strategy_->TryToDecommitOneBlock();
+      const size_t after_capacity = allocator->strategy_->GetCapacity();
+      if (after_capacity != before_capacity) {
+        released_pool_stats.emplace(allocator->strategy_->GetAllocated(),
+                                    after_capacity);
+      }
     }
     allocator->SchedulePeriodicDecommitTask_Locked();
   });
+#if BUILDFLAG(ENABLE_BASE_TRACING)
+  if (released_pool_stats.has_value()) {
+    TRACE_COUNTER("media", "CobaltMse.PoolAllocatedBytes",
+                  base::saturated_cast<int64_t>(released_pool_stats->first));
+    TRACE_COUNTER("media", "CobaltMse.PoolCapacityBytes",
+                  base::saturated_cast<int64_t>(released_pool_stats->second));
+  }
+#endif  // BUILDFLAG(ENABLE_BASE_TRACING)
 }
 
 // static
@@ -409,6 +438,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
 
   is_strategy_switch_pending_ = false;
   is_decommit_on_pressure_strategy_ = false;
+  periodic_release_loop_needed_ = false;
 
   if (!experimental_strategy_create_cb_.is_null()) {
     strategy_ = experimental_strategy_create_cb_.Run(initial_capacity_,
@@ -425,12 +455,68 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
                     "strategy. Falling back to default.";
   }
 
+  size_t effective_initial_capacity = static_cast<size_t>(initial_capacity_);
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(base::features::kCobaltMseEviction)) {
+    const int initial_capacity_mb =
+        base::features::kCobaltMseEvictionInitialCapacityMb.Get();
+    if (initial_capacity_mb >= 0) {
+      constexpr size_t kBytesPerMiB = 1024 * 1024;
+      const size_t max_mb = std::numeric_limits<size_t>::max() / kBytesPerMiB;
+      effective_initial_capacity =
+          std::min(static_cast<size_t>(initial_capacity_mb), max_mb) *
+          kBytesPerMiB;
+    }
+    const int retain_blocks =
+        base::features::kCobaltMseEvictionReleaseRetainBlocks.Get();
+    if (retain_blocks >= 0) {
+      const int grace_ms =
+          std::max(0, base::features::kCobaltMseEvictionReleaseGraceMs.Get());
+      Strategy::ExperimentConfig strategy_config;
+      strategy_config.initial_capacity = effective_initial_capacity;
+      strategy_config.allocation_increment = allocation_unit_;
+      strategy_config.retain_blocks = static_cast<size_t>(retain_blocks);
+      strategy_config.aggressive_decommit_on_suspend = true;
+      strategy_config.allocate_with_page_alignment = true;
+      strategy_config.release_empty_fallback_blocks = true;
+      strategy_config.per_block_release_grace_us =
+          static_cast<int64_t>(grace_ms) * 1000;
+      strategy_ =
+          std::make_unique<DefaultReuseAllocatorStrategy>(strategy_config);
+      if (base::FeatureList::IsEnabled(
+              media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
+        is_decommit_on_pressure_strategy_ = true;
+      }
+      if (is_suspended_) {
+        strategy_->SetSuspended(true);
+      }
+      if (grace_ms > 0) {
+        periodic_release_loop_needed_ = true;
+        if (!periodic_decommit_state_ && base::ThreadPoolInstance::Get()) {
+          periodic_decommit_state_ =
+              base::MakeRefCounted<PeriodicDecommitState>(this);
+          SchedulePeriodicDecommitTask_Locked();
+        }
+      }
+      LOG(INFO)
+          << "DecoderBufferAllocator is using DefaultReuseAllocatorStrategy "
+             "with CobaltMseEviction per-block release. initial_capacity: "
+          << effective_initial_capacity
+          << ", allocation_increment: " << allocation_unit_
+          << ", retain_blocks: " << strategy_config.retain_blocks
+          << ", release_grace_ms: " << grace_ms;
+      return;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
     // Same allocator as the default strategy, but tracking idle blocks so they
-    // can be returned to the OS. Keeps the platform's pool sizing.
+    // can be returned to the OS. Keeps the platform's pool sizing unless
+    // overridden via CobaltMseEviction:initial_capacity_mb.
     Strategy::ExperimentConfig strategy_config;
-    strategy_config.initial_capacity = initial_capacity_;
+    strategy_config.initial_capacity = effective_initial_capacity;
     strategy_config.allocation_increment = allocation_unit_;
     // Idle blocks beyond the retain window are released immediately (no
     // conservative window), so RSS drops as soon as pressure is signaled.
@@ -445,19 +531,20 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
     LOG(INFO)
         << "DecoderBufferAllocator is using DefaultReuseAllocatorStrategy "
            "with decommit on memory pressure. initial_capacity: "
-        << initial_capacity_ << ", allocation_increment: " << allocation_unit_
+        << effective_initial_capacity
+        << ", allocation_increment: " << allocation_unit_
         << ", retain_blocks: " << strategy_config.retain_blocks
         << ", conservative_decommit_blocks: "
         << strategy_config.conservative_decommit_blocks;
     return;
   }
 
-  strategy_ = std::make_unique<DefaultReuseAllocatorStrategy>(initial_capacity_,
-                                                              allocation_unit_);
+  strategy_ = std::make_unique<DefaultReuseAllocatorStrategy>(
+      effective_initial_capacity, allocation_unit_);
   LOG(INFO) << "DecoderBufferAllocator is using "
                "DefaultReuseAllocatorStrategy.";
 
-  LOG(INFO) << "Allocated " << initial_capacity_
+  LOG(INFO) << "Allocated " << effective_initial_capacity
             << " bytes for decoder buffer pool.";
 }
 

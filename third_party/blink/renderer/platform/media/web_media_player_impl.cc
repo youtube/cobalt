@@ -3419,6 +3419,13 @@ bool WebMediaPlayerImpl::CouldPlayIfEnoughData() {
   return client_->CouldPlayIfEnoughData();
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool WebMediaPlayerImpl::HasMetadata() const {
+  DCHECK(main_task_runner_->BelongsToCurrentThread());
+  return ready_state_ != WebMediaPlayer::kReadyStateHaveNothing;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 void WebMediaPlayerImpl::ReportMemoryUsage() {
   DCHECK(main_task_runner_->BelongsToCurrentThread());
 

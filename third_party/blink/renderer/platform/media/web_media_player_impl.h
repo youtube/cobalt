@@ -449,6 +449,9 @@ class PLATFORM_EXPORT WebMediaPlayerImpl
   bool IsSecurityOriginCryptographic() const override;
   void UpdateLoadedUrl(const GURL& url) override;
   void DemuxerRequestsSeek(base::TimeDelta seek_time) override;
+#if BUILDFLAG(IS_COBALT)
+  bool HasMetadata() const override;
+#endif  // BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(ENABLE_FFMPEG) || BUILDFLAG(ENABLE_HLS_DEMUXER)
   void AddMediaTrack(const media::MediaTrack&) override;

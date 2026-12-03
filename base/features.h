@@ -176,6 +176,56 @@ BASE_EXPORT BASE_DECLARE_FEATURE(
 // (--enable-features=CobaltReduceStarboardThreadStackSize).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltReduceStarboardThreadStackSize);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+// When enabled, activates configurable MSE buffer eviction policies in
+// SourceBufferStream and per-block media pool release in
+// DecoderBufferAllocator. Disabled by default; when disabled, stock Chromium
+// MSE eviction and Starboard pool behavior apply verbatim. Enabling with zero
+// parameter overrides activates the recommended production configuration; every
+// parameter remains Finch-overridable under the "CobaltMseEviction:" prefix to
+// match RDKLabs / h5vcc.experiments featureParam keys.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMseEviction);
+// Optional fixed back-horizon override in ms: evict whole GOPs ending before
+// |playhead - back_ms|. Negative (default) uses the adaptive quantized
+// {31 s, 21 s, 11 s} ladder driven by back_budget_mb; non-negative overrides
+// with a fixed horizon.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionBackMs);
+// Byte budget in MiB for the adaptive quantized {31 s, 21 s, 11 s} video
+// back-horizon ladder when back_ms < 0. Non-positive disables adaptive
+// back-horizon eviction.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionBackBudgetMb);
+// When true, steps down video back-horizon under OS memory pressure (one rung
+// on MODERATE, instant 1 s rescue bypassing pool-slack gating on CRITICAL)
+// without wiping the forward buffer. Defaults to false (opt-in for platforms
+// with calibrated OS pressure signals rather than legacy cgroup thresholds).
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kCobaltMseEvictionPressureLadder);
+// Small-video retention floor in MiB: do not evict by horizon while the video
+// stream holds at most this many bytes.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionFloorMb);
+// When true, horizon eviction only triggers when the upcoming append would
+// otherwise exceed the media buffer pool's currently committed capacity.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kCobaltMseEvictionSlack);
+// Reachability horizon in ms: drop buffered ranges the playhead cannot reach
+// within this duration (including ranges ahead left by a backward seek).
+// Non-positive disables reachability eviction.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionReachMs);
+// Optional video hard-cap override in MiB (only lowers the platform cap, never
+// raises it). Non-positive uses the platform cap.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionCapMb);
+// Per-block media buffer pool release during playback: negative disables (stock
+// behavior); non-negative enables releasing empty fallback blocks back to the
+// OS while retaining up to this many empty blocks warm in the pool.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
+                                       kCobaltMseEvictionReleaseRetainBlocks);
+// Minimum delay in ms after a fallback block becomes empty before releasing it
+// back to the OS (only applies when release_retain_blocks >= 0). Non-positive
+// releases immediately.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionReleaseGraceMs);
+// Optional media buffer pool initial capacity override in MiB: negative keeps
+// the platform SbMediaGetInitialBufferCapacity(); non-negative overrides it
+// (e.g. 0 lets the pool grow/shrink purely in allocation_unit slabs).
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
+                                       kCobaltMseEvictionInitialCapacityMb);
 #endif  // BUILDFLAG(IS_COBALT)
 
 BASE_EXPORT BASE_DECLARE_FEATURE(kFeatureParamWithCache);
