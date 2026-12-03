@@ -121,7 +121,10 @@ class MockSimpleIndexFile final : public SimpleIndexFile {
 class SimpleIndexTest : public net::TestWithTaskEnvironment,
                         public SimpleIndexDelegate {
  protected:
-  SimpleIndexTest() : hashes_(base::BindRepeating(&HashesInitializer)) {}
+  explicit SimpleIndexTest(base::test::TaskEnvironment::TimeSource time_source =
+                               base::test::TaskEnvironment::TimeSource::DEFAULT)
+      : net::TestWithTaskEnvironment(time_source),
+        hashes_(base::BindRepeating(&HashesInitializer)) {}
 
   static uint64_t HashesInitializer(size_t hash_index) {
     return disk_cache::simple_util::GetEntryHashKey(
@@ -190,6 +193,9 @@ class SimpleIndexTest : public net::TestWithTaskEnvironment,
   // Non-const for timer manipulation.
   SimpleIndex* index() { return index_.get(); }
   const MockSimpleIndexFile* index_file() const { return index_file_.get(); }
+  base::TimeTicks WriteToDiskDesiredRunTime() const {
+    return index_->write_to_disk_timer_.desired_run_time();
+  }
 
   const std::vector<uint64_t>& last_doom_entry_hashes() const {
     return last_doom_entry_hashes_;
@@ -985,5 +991,96 @@ TEST_F(SimpleIndexAppCacheTest, DiskWriteQueued) {
   index()->Remove(kHash1);
   EXPECT_FALSE(index()->HasPendingWrite());
 }
+
+#if BUILDFLAG(IS_COBALT)
+class SimpleIndexBoundWriteTest : public SimpleIndexTest {
+ protected:
+  SimpleIndexBoundWriteTest()
+      : SimpleIndexTest(base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+};
+
+TEST_F(SimpleIndexBoundWriteTest, UnboundedWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      net::features::kCobaltSimpleCacheIndexBound);
+
+  index()->SetMaxSize(1000);
+  ReturnIndexFile();
+
+  const uint64_t kHash1 = hashes_.at<1>();
+  index()->Insert(kHash1);
+  index()->UpdateEntrySize(kHash1, 20u);
+  EXPECT_EQ(0, index_file_->disk_writes());
+
+  // Continuous hits every 10s postpone the 20s idle timer indefinitely.
+  for (int i = 0; i < 5; ++i) {
+    FastForwardBy(base::Seconds(10));
+    EXPECT_TRUE(index()->UseIfExists(kHash1));
+  }
+  EXPECT_EQ(0, index_file_->disk_writes());
+  EXPECT_TRUE(index()->HasPendingWrite());
+}
+
+TEST_F(SimpleIndexBoundWriteTest, BoundedUnderContinuousActivity) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      net::features::kCobaltSimpleCacheIndexBound);
+
+  index()->SetMaxSize(1000);
+  ReturnIndexFile();
+
+  const uint64_t kHash1 = hashes_.at<1>();
+  index()->Insert(kHash1);
+  index()->UpdateEntrySize(kHash1, 20u);
+  const base::TimeTicks start_time = base::TimeTicks::Now();
+  EXPECT_EQ(start_time + base::Seconds(20),
+            WriteToDiskDesiredRunTime());
+
+  // At t=10s, a hit postpones the timer to the 30s deadline.
+  FastForwardBy(base::Seconds(10));
+  EXPECT_TRUE(index()->UseIfExists(kHash1));
+  EXPECT_EQ(start_time + base::Seconds(30),
+            WriteToDiskDesiredRunTime());
+  EXPECT_EQ(0, index_file_->disk_writes());
+
+  // At t=15s, another hit does not push the timer past the 30s deadline.
+  FastForwardBy(base::Seconds(5));
+  EXPECT_TRUE(index()->UseIfExists(kHash1));
+  EXPECT_EQ(start_time + base::Seconds(30),
+            WriteToDiskDesiredRunTime());
+  EXPECT_EQ(0, index_file_->disk_writes());
+
+  // Advancing to t=30s triggers the disk write and resets the deadline.
+  FastForwardBy(base::Seconds(15));
+  EXPECT_EQ(1, index_file_->disk_writes());
+  EXPECT_FALSE(index()->HasPendingWrite());
+
+  // Subsequent continuous activity starts a fresh 30s window.
+  index()->Insert(hashes_.at<2>());
+  for (int i = 0; i < 3; ++i) {
+    FastForwardBy(base::Seconds(10));
+    EXPECT_TRUE(index()->UseIfExists(hashes_.at<2>()));
+  }
+  EXPECT_EQ(2, index_file_->disk_writes());
+}
+
+TEST_F(SimpleIndexBoundWriteTest, CustomMaxWriteDelayParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      net::features::kCobaltSimpleCacheIndexBound,
+      {{"CobaltSimpleCacheIndexBound_max_write_delay", "10s"}});
+
+  index()->SetMaxSize(1000);
+  ReturnIndexFile();
+
+  index()->Insert(hashes_.at<1>());
+  FastForwardBy(base::Seconds(5));
+  EXPECT_TRUE(index()->UseIfExists(hashes_.at<1>()));
+  EXPECT_EQ(0, index_file_->disk_writes());
+
+  FastForwardBy(base::Seconds(5));
+  EXPECT_EQ(1, index_file_->disk_writes());
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace disk_cache
