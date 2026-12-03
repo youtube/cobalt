@@ -16,10 +16,11 @@
 # to all platforms.
 
 import("//build/buildflag_header.gni")
+import("//starboard/build/buildflags.gni")
 
 buildflag_header("media_buildflags") {
   header = "media_buildflags.h"
-  flags = [ "STARBOARD_ENABLE_AV2=$sb_enable_av2" ]
+  flags = [ "STARBOARD_ENABLE_AV2=$cobalt_media_enable_av2_support" ]
 }
 
 source_set("common_headers_only") {

@@ -51,13 +51,6 @@ declare_args() {
   # Used to enable benchmarks.
   sb_enable_benchmark = false
 
-  # Enables Starboard support for the AV2 video codec (kSbMediaVideoCodecAv2),
-  # such as parsing AV2 codec strings and accepting AV2 MIME types. This is
-  # experimental and off by default; platforms must also report AV2 support
-  # for AV2 playback.
-  # TODO(b/505744317): Remove once AV2 support is finalized.
-  sb_enable_av2 = false
-
   # Where the Starboard ABI file for this platform can be found.
   sabi_path = "starboard/sabi/default/sabi.json"
 
