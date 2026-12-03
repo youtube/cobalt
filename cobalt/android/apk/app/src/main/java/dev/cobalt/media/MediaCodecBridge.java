@@ -530,6 +530,7 @@ class MediaCodecBridge {
       mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
     }
 
+    boolean limitH264To1080p = false;
     if (maxWidth > 0 && maxHeight > 0) {
       Log.i(TAG, "Evaluate maxWidth and maxHeight (%d, %d) passed in", maxWidth, maxHeight);
     } else {
@@ -545,20 +546,29 @@ class MediaCodecBridge {
       // TODO(b/568493652): Remove the feature once the experiment is complete.
       if (MimeTypes.VIDEO_H264.equals(mime)
           && StarboardFeatureList.isEnabled(StarboardFeatures.LIMIT_H264_MAX_VIDEO_SIZE_TO1080P)) {
-        Size limitedSize = limitMaxVideoSizeTo1080p(maxWidth, maxHeight, widthHint, heightHint);
+        Size limitedSize =
+            limitMaxVideoSizeTo1080p(
+                maxWidth,
+                maxHeight,
+                widthHint,
+                heightHint,
+                videoCapabilities.getWidthAlignment(),
+                videoCapabilities.getHeightAlignment());
         maxWidth = limitedSize.getWidth();
         maxHeight = limitedSize.getHeight();
-        Log.i(
-            TAG,
-            "Limited H264 maxWidth and maxHeight to (%d, %d) for size hint (%d, %d)",
-            maxWidth,
-            maxHeight,
-            widthHint,
-            heightHint);
+        limitH264To1080p = true;
       }
     }
 
-    if (fps > 0) {
+    if (limitH264To1080p) {
+      Log.i(
+          TAG,
+          "Limited H264 maxWidth and maxHeight to (%d, %d) for size hint (%d, %d)",
+          maxWidth,
+          maxHeight,
+          widthHint,
+          heightHint);
+    } else if (fps > 0) {
       if (videoCapabilities.areSizeAndRateSupported(maxWidth, maxHeight, fps)) {
         Log.i(
             TAG,
@@ -1029,23 +1039,24 @@ class MediaCodecBridge {
   }
 
   /**
-   * Returns the minimum of the decoder's max size and 1080p in the stream's orientation (1920x1080
-   * for landscape, 1080x1920 for portrait), but never smaller than the initial stream size.
-   *
-   * @param maxWidth The decoder's max supported width.
-   * @param maxHeight The decoder's max supported height.
-   * @param widthHint The initial stream width.
-   * @param heightHint The initial stream height.
-   * @return The limited max video size.
+   * Returns an aligned 1080p cap in the stream's orientation (1920x1080 for landscape, 1080x1920
+   * for portrait), bounded by the decoder's max size and never smaller than the aligned initial
+   * stream size.
    */
-  private static Size limitMaxVideoSizeTo1080p(
-      int maxWidth, int maxHeight, int widthHint, int heightHint) {
+  @VisibleForTesting
+  static Size limitMaxVideoSizeTo1080p(
+      int maxWidth,
+      int maxHeight,
+      int widthHint,
+      int heightHint,
+      int widthAlignment,
+      int heightAlignment) {
+    int widthAlign = Math.max(1, widthAlignment);
+    int heightAlign = Math.max(1, heightAlignment);
     boolean isPortrait = heightHint > widthHint;
-    int targetWidth = Math.max(widthHint, isPortrait ? 1080 : 1920);
-    int targetHeight = Math.max(heightHint, isPortrait ? 1920 : 1080);
-    int limitedWidth = Math.min(maxWidth, targetWidth);
-    int limitedHeight = Math.min(maxHeight, targetHeight);
-    return new Size(limitedWidth, limitedHeight);
+    int targetWidth = alignDimension(Math.max(widthHint, isPortrait ? 1080 : 1920), widthAlign);
+    int targetHeight = alignDimension(Math.max(heightHint, isPortrait ? 1920 : 1080), heightAlign);
+    return new Size(Math.min(maxWidth, targetWidth), Math.min(maxHeight, targetHeight));
   }
 
   // Use some heuristics to set KEY_MAX_INPUT_SIZE (the size of the input buffers).
