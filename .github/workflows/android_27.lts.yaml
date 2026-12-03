@@ -149,21 +149,15 @@ jobs:
           ]
           target_os = ['android']
           GCLIENT_EOF
-          if [ ! -d "$PWD/src/.git" ] || [ -z "$(git -C src rev-parse HEAD 2>/dev/null || true)" ]; then
+          if [ ! -d "$PWD/src/.git" ]; then
             rm -rf "$PWD/src"
             retry 3 10 git clone --depth=1 --branch "${COBALT_VERSION}" \
               https://github.com/youtube/cobalt.git src
           else
-            echo "====> Reusing cached src checkout at $(git -C src rev-parse HEAD)"
+            echo "====> Reusing existing src checkout at $(git -C src rev-parse HEAD)"
           fi
           echo "====> src checked out at $(git -C src rev-parse HEAD) for ${COBALT_VERSION}"
-          SYNC_STAMP="$PWD/src/.gclient-synced-${COBALT_VERSION}"
-          if [ -f "$SYNC_STAMP" ] && [ -d "$PWD/src/third_party" ]; then
-            echo "====> Reusing cached gclient dependencies (${SYNC_STAMP})"
-          else
-            retry 3 10 gclient sync --no-history
-            touch "$SYNC_STAMP"
-          fi
+          retry 3 10 gclient sync --no-history
 
       - name: Restore TizenTube Branding Assets
         run: |
@@ -624,30 +618,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # GitHub enforces a 10 GB total cache budget per repository. Keep a
-          # safety margin and evict the oldest caches first so that the useful
-          # ccache entry is never silently pushed out by stale run-scoped keys.
+          # safety margin, but never evict what a queued continuation run is
+          # about to restore: the newest cache of each platform/build_type pair
+          # and anything younger than a full job window (24 h) are protected.
           set -uo pipefail
+          if [ "${{ steps.cache-save.outcome }}" != "success" ]; then
+            echo "====> Cache save outcome was '${{ steps.cache-save.outcome }}'; skipping prune to preserve existing caches."
+            exit 0
+          fi
           LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
           CURRENT_KEY="build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}"
           CACHE_LIST="$(mktemp)"
+          NEWEST_FILE="$(mktemp)"
           if ! gh api "repos/${{ github.repository }}/actions/caches" --paginate \
                --jq '.actions_caches[] | [.id, .key, .size_in_bytes, .created_at] | @tsv' \
                > "$CACHE_LIST" 2>/dev/null; then
             echo "====> Could not list action caches; skipping prune."
-            rm -f "$CACHE_LIST"
+            rm -f "$CACHE_LIST" "$NEWEST_FILE"
             exit 0
           fi
           total=$(awk -F '\t' '{s += $3} END {print s + 0}' "$CACHE_LIST")
           echo "====> Total cache usage before prune: ${total} bytes"
           sort -t $'\t' -k4,4 -o "$CACHE_LIST" "$CACHE_LIST"
-          # A sibling arm/arm64 job may still be writing/reading recent caches.
-          CUTOFF="$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          awk -F '\t' '{combo=$2; sub(/-iter[0-9]+-[0-9]+$/, "", combo); newest[combo]=$1} END {for (c in newest) print newest[c]}' \
+            "$CACHE_LIST" > "$NEWEST_FILE"
+          CUTOFF="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
           FAILED=0
           while [ "$total" -gt "$LIMIT_BYTES" ]; do
-            victim=$(awk -F '\t' -v cur="$CURRENT_KEY" -v cutoff="$CUTOFF" \
-              '$2 != cur && $4 < cutoff {print; exit}' "$CACHE_LIST")
+            victim=$(awk -F '\t' -v cur="$CURRENT_KEY" -v cutoff="$CUTOFF" -v newest_file="$NEWEST_FILE" '
+              BEGIN { while ((getline line < newest_file) > 0) newest[line] = 1 }
+              $2 != cur && $4 < cutoff && !($1 in newest) {print; exit}' "$CACHE_LIST")
             if [ -z "$victim" ]; then
-              echo "====> No stale cache older than 6h left to prune."
+              echo "====> No evictable cache older than 24h left to prune."
               break
             fi
             id=$(printf '%s\n' "$victim" | cut -f1)
@@ -663,7 +665,7 @@ jobs:
             awk -F '\t' -v id="$id" '$1 != id' "$CACHE_LIST" > "$CACHE_LIST.next" \
               && mv "$CACHE_LIST.next" "$CACHE_LIST"
           done
-          rm -f "$CACHE_LIST"
+          rm -f "$CACHE_LIST" "$NEWEST_FILE"
           echo "====> Total cache usage after prune: ${total} bytes"
 
       - name: Inspect Generated APKs
@@ -757,7 +759,16 @@ jobs:
             exit 1
           fi
 
+          CACHE_SAVE_OUTCOME="${{ steps.cache-save.outcome }}"
+          if [ "${NINJA_EXIT_CODE:-}" = "124" ] && [ "$CACHE_SAVE_OUTCOME" != "success" ]; then
+            echo "::error::Build timed out but the compiler cache was not saved (cache-save outcome: ${CACHE_SAVE_OUTCOME:-none}). A cold continuation run would likely time out again; refusing to auto-resume."
+            exit 1
+          fi
+
           if [ "${NINJA_EXIT_CODE:-}" = "124" ] || [ "${NINJA_RESUMABLE:-false}" = "true" ]; then
+            if [ "$CACHE_SAVE_OUTCOME" != "success" ]; then
+              echo "::warning::Compiler cache was not saved (cache-save outcome: ${CACHE_SAVE_OUTCOME:-none}); iteration ${NEXT} will start with a cold cache."
+            fi
             echo "====> Timeout or transient failure detected. Re-triggering iteration ${NEXT}..."
             gh workflow run .github/workflows/android_27.lts.yaml \
               --repo "${{ github.repository }}" \
