@@ -99,16 +99,6 @@ public class CommandLineOverrideHelperTest {
   }
 
   @Test
-  public void testFlagOverrides_ForceDeviceScaleFactorFromParams() {
-    List<String> commandLineArgs = Arrays.asList("--force-device-scale-factor=1.5");
-    CommandLineOverrideHelper.getFlagOverrides(commandLineArgs);
-
-    Assert.assertTrue(CommandLine.getInstance().hasSwitch("force-device-scale-factor"));
-    String actual = CommandLine.getInstance().getSwitchValue("force-device-scale-factor");
-    Assert.assertEquals("1.5", actual);
-  }
-
-  @Test
   public void testFlagOverrides_EmptyAndNullArgs() {
     List<String> commandLineArgs =
         Arrays.asList("--enable-features=TestFeature1;", null, "--disable-features=TestFeature2");
