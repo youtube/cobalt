@@ -60,18 +60,14 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
       yield_after_packets_(yield_after_packets),
       yield_after_duration_(yield_after_duration),
       yield_after_(quic::QuicTime::Infinite()),
-<<<<<<< HEAD
-      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(
-          use_read_multiple_ ? kNumPacketsToRead * kReadBufferSize
-                             : kReadBufferSize)),
-=======
 #if BUILDFLAG(IS_COBALT)
       // Lazily allocated on single-packet fallback in StartReading().
       read_buffer_(nullptr),
 #else
-      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(kReadBufferSize)),
+      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(
+          use_read_multiple_ ? kNumPacketsToRead * kReadBufferSize
+                             : kReadBufferSize)),
 #endif
->>>>>>> parent of a17bb963ca6 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
       net_log_(net_log) {}
 
 QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
