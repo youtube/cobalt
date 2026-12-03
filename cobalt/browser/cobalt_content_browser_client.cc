@@ -1404,23 +1404,30 @@ void CobaltContentBrowserClient::FlushHttpServerProperties(
 #if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
 namespace {
 bool ShouldUseFieldTrialTestingConfig(const base::CommandLine& command_line) {
-  bool is_enable_switch_set =
+  // Explicit opt-in always wins, regardless of build type.
+  const bool explicitly_enabled =
       command_line.HasSwitch(
           variations::switches::kEnableFieldTrialTestingConfig) ||
       command_line.GetSwitchValueASCII(
           variations::switches::kEnableBenchmarking) ==
           variations::switches::kEnableFieldTrialTestingConfig;
+  if (explicitly_enabled) {
+    return true;
+  }
+
 #if defined(OFFICIAL_BUILD)
-  // Official (qa/gold) builds behave like production by default: they only
-  // apply the testing config when it is explicitly requested, so that on-device
-  // tests exercise the persisted Finch experiment config and the production
-  // User-Agent string.
-  return is_enable_switch_set;
+  // Official builds that compile the testing config in (qa) default to off,
+  // so on-device tests exercise the persisted Finch experiment config. Gold
+  // builds never reach this function: the testing config is compiled out.
+  return false;
 #else
-  return is_enable_switch_set ||
-         (!command_line.HasSwitch(
-              variations::switches::kDisableFieldTrialTestingConfig) &&
-          !command_line.HasSwitch(variations::switches::kVariationsServerURL));
+  // Non-official (debug/devel) builds default to on, unless explicitly
+  // disabled or pointed at a custom variations server.
+  const bool explicitly_disabled =
+      command_line.HasSwitch(
+          variations::switches::kDisableFieldTrialTestingConfig) ||
+      command_line.HasSwitch(variations::switches::kVariationsServerURL);
+  return !explicitly_disabled;
 #endif  // defined(OFFICIAL_BUILD)
 }
 }  // namespace
@@ -1440,6 +1447,8 @@ void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
     return;
   }
 #else
+  // The testing config is compiled out of this build (gold), so the switch
+  // cannot be honored. Warn and fall through to the persisted Finch config.
   if (command_line.HasSwitch(
           variations::switches::kEnableFieldTrialTestingConfig)) {
     LOG(WARNING) << "--" << variations::switches::kEnableFieldTrialTestingConfig

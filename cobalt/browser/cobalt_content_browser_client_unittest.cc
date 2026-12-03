@@ -1836,9 +1836,15 @@ TEST(CobaltAfterStartupTaskTest,
 class CobaltContentBrowserClientFieldTrialConfigTest
     : public CobaltContentBrowserClientTest {
  protected:
-  void SetUp() override { ResetGlobalState(); }
+  void SetUp() override {
+    CobaltContentBrowserClientTest::SetUp();
+    ResetGlobalState();
+  }
 
-  void TearDown() override { ResetGlobalState(); }
+  void TearDown() override {
+    ResetGlobalState();
+    CobaltContentBrowserClientTest::TearDown();
+  }
 
   void ResetGlobalState() {
     auto* global_features = GlobalFeatures::GetInstance();
