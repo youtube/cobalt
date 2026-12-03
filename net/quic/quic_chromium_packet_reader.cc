@@ -60,36 +60,18 @@ QuicChromiumPacketReader::QuicChromiumPacketReader(
       yield_after_packets_(yield_after_packets),
       yield_after_duration_(yield_after_duration),
       yield_after_(quic::QuicTime::Infinite()),
-<<<<<<< ours
-      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(
-          use_read_multiple_ ? kNumPacketsToRead * kReadBufferSize
-                             : kReadBufferSize)),
-=======
 #if BUILDFLAG(IS_COBALT)
       // Lazily allocated on single-packet fallback in StartReading().
       read_buffer_(nullptr),
 #else
-      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(kReadBufferSize)),
+      read_buffer_(base::MakeRefCounted<IOBufferWithSize>(
+          use_read_multiple_ ? kNumPacketsToRead * kReadBufferSize
+                             : kReadBufferSize)),
 #endif
->>>>>>> theirs
       net_log_(net_log) {}
 
 QuicChromiumPacketReader::~QuicChromiumPacketReader() = default;
 
-<<<<<<< ours
-// Do not start a new read if the reader is already busy (either waiting
-// for a socket read to complete, or processing buffered packets from a
-// previous batch). During these states, `read_pending_` remains true to
-// protect `read_buffer_` from being overwritten and corrupting
-// unprocessed packets in `pending_datagrams_`.
-// We can safely return because when the pending read or processing
-// completes, the loop will automatically resume and call StartReading()
-// again.
-void QuicChromiumPacketReader::StartReading() {
-  if (read_pending_) {
-    return;
-  }
-=======
 #if BUILDFLAG(IS_COBALT)
 int QuicChromiumPacketReader::StartReadingMultiplePackets() {
   // Packets handled here reuse the time read for the yield check.
@@ -97,7 +79,7 @@ int QuicChromiumPacketReader::StartReadingMultiplePackets() {
   quic::QuicConnection::ScopedAckDeferrer ack_deferrer(
       visitor_->GetConnection());
   for (;;) {
-if (read_pending_)
+    if (read_pending_)
       return OK;
 
     if (num_packets_read_ == 0)
@@ -222,6 +204,14 @@ void QuicChromiumPacketReader::OnReadMultiplePacketComplete(int result) {
 
 #endif
 
+// Do not start a new read if the reader is already busy (either waiting
+// for a socket read to complete, or processing buffered packets from a
+// previous batch). During these states, `read_pending_` remains true to
+// protect `read_buffer_` from being overwritten and corrupting
+// unprocessed packets in `pending_datagrams_`.
+// We can safely return because when the pending read or processing
+// completes, the loop will automatically resume and call StartReading()
+// again.
 void QuicChromiumPacketReader::StartReading() {
 #if BUILDFLAG(IS_COBALT)
   // Packets handled here reuse the time read for the yield check.
@@ -248,7 +238,9 @@ void QuicChromiumPacketReader::StartReading() {
     }
   }
 #endif
->>>>>>> theirs
+  if (read_pending_) {
+    return;
+  }
 
   for (;;) {
 

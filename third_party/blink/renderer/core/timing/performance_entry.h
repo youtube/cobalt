@@ -86,13 +86,10 @@ class CORE_EXPORT PerformanceEntry : public ScriptWrappable {
     kContainer = 1 << 17,
     kInteractionContentfulPaint = 1 << 18,
     kScroll = 1 << 19,
-<<<<<<< ours
     kMarkConditional = 1 << 20,
-=======
 #if BUILDFLAG(IS_COBALT)
-    kCobaltFrame = 1 << 20,
+    kCobaltFrame = 1 << 21,
 #endif
->>>>>>> theirs
   };
 
   const AtomicString& name() const { return name_; }

@@ -36,18 +36,16 @@
 #include "ui/native_theme/native_theme.h"
 #include "ui/native_theme/overlay_scrollbar_constants.h"
 
-<<<<<<< ours
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/device_info.h"
 #endif
-=======
+
 #if BUILDFLAG(IS_COBALT)
 #include <cmath>
 
 #include "base/numerics/safe_conversions.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
 
 namespace blink {
 

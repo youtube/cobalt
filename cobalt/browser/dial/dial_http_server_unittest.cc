@@ -24,6 +24,7 @@
 #include "cobalt/browser/dial/dial_device_description.h"
 #include "net/base/ip_endpoint.h"
 #include "net/base/net_errors.h"
+#include "net/base/network_handle.h"
 #include "net/http/http_status_code.h"
 #include "net/server/http_server_response_info.h"
 #include "net/url_request/url_request.h"
@@ -118,7 +119,8 @@ TEST_F(DialHttpServerTest, SendManifest) {
   const GURL url(base::StringPrintf("http://%s/dd.xml", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilComplete();
 
@@ -146,7 +148,8 @@ TEST_F(DialHttpServerTest, CurrentRunningAppRedirect) {
   const GURL url(base::StringPrintf("http://%s/apps/", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilRedirect();
 
@@ -161,14 +164,15 @@ TEST_F(DialHttpServerTest, CurrentRunningAppRedirect) {
 
   ASSERT_TRUE(request->response_headers());
   EXPECT_EQ(net::HTTP_OK, request->response_headers()->response_code());
-  EXPECT_EQ(0, request->response_headers()->GetContentLength()->InBytes());
+  EXPECT_EQ(0u, request->response_headers()->GetContentLength()->InBytes());
 }
 
 TEST_F(DialHttpServerTest, DdXmlWrongHttpMethod) {
   const GURL url(base::StringPrintf("http://%s/dd.xml", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->set_method("POST");
   request->Start();
   delegate.RunUntilComplete();
@@ -189,7 +193,8 @@ TEST_F(DialHttpServerTest, CallbackNormalTest) {
   const GURL url(base::StringPrintf("http://%s/apps/Foo/bar", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilComplete();
 
@@ -214,8 +219,9 @@ TEST_F(DialHttpServerTest, RequestPathNormalization) {
   {
     const GURL url(base::StringPrintf("http://%s/apps/Foo", server_address_));
     net::TestDelegate delegate;
-    auto request = context_->CreateRequest(
-        url, net::DEFAULT_PRIORITY, &delegate, kNetworkTrafficAnnotation);
+    auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY,
+                                           &delegate, kNetworkTrafficAnnotation,
+                                           net::handles::kInvalidNetworkHandle);
     request->Start();
     delegate.RunUntilComplete();
 
@@ -226,8 +232,9 @@ TEST_F(DialHttpServerTest, RequestPathNormalization) {
   {
     const GURL url(base::StringPrintf("http://%s/apps/Foo/", server_address_));
     net::TestDelegate delegate;
-    auto request = context_->CreateRequest(
-        url, net::DEFAULT_PRIORITY, &delegate, kNetworkTrafficAnnotation);
+    auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY,
+                                           &delegate, kNetworkTrafficAnnotation,
+                                           net::handles::kInvalidNetworkHandle);
     request->Start();
     delegate.RunUntilComplete();
 
@@ -246,7 +253,8 @@ TEST_F(DialHttpServerTest, NoRegisteredHandler) {
                                     server_->GetLocalAddress().ToString()));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilComplete();
 
@@ -264,7 +272,8 @@ TEST_F(DialHttpServerTest, HandlerReturnsNullopt) {
   const GURL url(base::StringPrintf("http://%s/apps/Foo/", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilComplete();
 
@@ -283,7 +292,8 @@ TEST_F(DialHttpServerTest, InvalidPathInHandler) {
       base::StringPrintf("http://%s/other-prefix/YouTube/", server_address_));
   net::TestDelegate delegate;
   auto request = context_->CreateRequest(url, net::DEFAULT_PRIORITY, &delegate,
-                                         kNetworkTrafficAnnotation);
+                                         kNetworkTrafficAnnotation,
+                                         net::handles::kInvalidNetworkHandle);
   request->Start();
   delegate.RunUntilComplete();
 

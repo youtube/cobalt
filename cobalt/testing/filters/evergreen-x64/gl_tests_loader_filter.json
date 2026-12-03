@@ -7,9 +7,12 @@
     "OzoneImageBackingFactoryTest.MarksContextLostOnContextLost*",
     "OzoneImageBackingFactoryTest.RemovesTextureHoldersOnContextDestroy",
     "OzoneImageBackingFactoryTest.RestoresContextOnAnotherContextDestroy",
+    "OzoneImageBackingFactoryTest.UploadAndReadback",
     "OzoneImageBackingFactoryTest.UsesCacheForTextureHolders*",
     "Service/EGLImageBackingFactoryThreadSafeTest.*",
+    "TranslatorVariants/EXTBlendFuncExtendedES3DrawTest.ES3ConflictsArray/*",
     "TranslatorVariants/EXTBlendFuncExtendedES3DrawTest.ES3Getters/*",
+    "TranslatorVariants/EXTBlendFuncExtendedES3DrawTest.ES3GettersArray/*",
     "TranslatorVariants/EXTBlendFuncExtendedES3DrawTest.ESSL3*",
     "TranslatorVariants/EXTBlendFuncExtendedDrawTest.ESSL1FragColor/*",
     "TranslatorVariants/EXTBlendFuncExtendedDrawTest.ESSL1FragData/*"

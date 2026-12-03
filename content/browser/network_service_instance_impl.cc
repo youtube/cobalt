@@ -786,7 +786,6 @@ base::CallbackListSubscription RegisterNetworkServiceProcessGoneHandler(
   return GetProcessGoneHandlersList().Add(std::move(handler));
 }
 
-<<<<<<< ours
 void AddNetworkServiceProcessObserver(NetworkServiceProcessObserver* observer) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   if (!g_observed_network_service) {
@@ -805,10 +804,7 @@ void RemoveNetworkServiceProcessObserver(
   g_observed_network_service->RemoveObserver(observer);
 }
 
-#if BUILDFLAG(IS_CHROMEOS)
-=======
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_COBALT)
->>>>>>> theirs
 net::NetworkChangeNotifier* GetNetworkChangeNotifier() {
   return BrowserMainLoop::GetInstance()->network_change_notifier();
 }
