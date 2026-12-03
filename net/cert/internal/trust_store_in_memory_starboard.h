@@ -15,11 +15,10 @@
 #ifndef NET_CERT_INTERNAL_TRUST_STORE_IN_MEMORY_STARBOARD_H_
 #define NET_CERT_INTERNAL_TRUST_STORE_IN_MEMORY_STARBOARD_H_
 
-#include <string_view>
-#include <unordered_set>
+#include <memory>
+#include <vector>
 
 #include "base/files/file_path.h"
-#include "base/synchronization/lock.h"
 #include "net/cert/internal/platform_trust_store.h"
 #include "third_party/boringssl/src/pki/trust_store_in_memory.h"
 
@@ -30,12 +29,15 @@ class NET_EXPORT TrustStoreInMemoryStarboard : public PlatformTrustStore {
  public:
   // Loads the root certificates bundled with the application.
   TrustStoreInMemoryStarboard();
-  // Loads the root certificates in |cert_dir_path|. Exposed for tests.
-  explicit TrustStoreInMemoryStarboard(const base::FilePath& cert_dir_path);
   ~TrustStoreInMemoryStarboard() override;
   TrustStoreInMemoryStarboard(const TrustStoreInMemoryStarboard&) = delete;
   TrustStoreInMemoryStarboard& operator=(const TrustStoreInMemoryStarboard&) =
       delete;
+
+  // Returns a trust store that loads the root certificates in |cert_dir_path|
+  // instead of the ones bundled with the application.
+  static std::unique_ptr<TrustStoreInMemoryStarboard> CreateForTesting(
+      const base::FilePath& cert_dir_path);
 
   // TrustStore implementation:
   void SyncGetIssuersOf(const bssl::ParsedCertificate* cert,
@@ -53,10 +55,11 @@ class NET_EXPORT TrustStoreInMemoryStarboard : public PlatformTrustStore {
   }
 
  private:
+  explicit TrustStoreInMemoryStarboard(const base::FilePath& cert_dir_path);
+
   bssl::TrustStoreInMemory underlying_trust_store_;
 };
 
 }  // namespace net
 
 #endif  // NET_CERT_INTERNAL_TRUST_STORE_IN_MEMORY_STARBOARD_H_
-

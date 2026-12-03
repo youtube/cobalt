@@ -19,6 +19,7 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
+#include "base/memory/ptr_util.h"
 #include "base/notreached.h"
 #include "base/time/time.h"
 #include "net/cert/x509_certificate.h"
@@ -50,7 +51,7 @@ std::vector<std::shared_ptr<const bssl::ParsedCertificate>> GetAllCertsOnDisk(
 #endif
     return {};
   }
-  
+
   std::vector<std::shared_ptr<const bssl::ParsedCertificate>> certs;
   std::vector<char> dir_entry(kSbFileMaxName);
 
@@ -109,6 +110,13 @@ TrustStoreInMemoryStarboard::TrustStoreInMemoryStarboard(
   for (const auto& cert : GetAllCertsOnDisk(cert_dir_path)) {
     underlying_trust_store_.AddTrustAnchor(cert);
   }
+}
+
+// static
+std::unique_ptr<TrustStoreInMemoryStarboard>
+TrustStoreInMemoryStarboard::CreateForTesting(
+    const base::FilePath& cert_dir_path) {
+  return base::WrapUnique(new TrustStoreInMemoryStarboard(cert_dir_path));
 }
 
 TrustStoreInMemoryStarboard::~TrustStoreInMemoryStarboard() = default;
