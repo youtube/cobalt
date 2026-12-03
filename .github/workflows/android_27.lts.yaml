@@ -25,9 +25,6 @@ on:
         required: true
         default: true
         type: boolean
-        options:
-          - true
-          - false
       run_iteration:
         description: 'Iteration count (internal guard against infinite loops, max 5)'
         required: false
@@ -175,8 +172,11 @@ jobs:
           for asset in "${ASSETS[@]}"; do
             (
               mkdir -p "$(dirname "$asset")"
-              URL="${{ github.server_url }}/${{ github.repository }}/raw/${{ github.sha }}/$asset"
-              if curl -fsSL --retry 3 --retry-delay 2 --retry-connrefused "$URL" -o "$asset"; then
+              URL="${{ github.api_url }}/repos/${{ github.repository }}/contents/$asset?ref=${{ github.sha }}"
+              if curl -fsSL --retry 3 --retry-delay 2 --retry-connrefused \
+                -H 'Accept: application/vnd.github.raw+json' \
+                -H "Authorization: Bearer ${{ github.token }}" \
+                "$URL" -o "$asset"; then
                 echo 1 > "$RESULT_DIR/$IDX"
               else
                 echo "====> Skipping missing branding asset: $asset"
@@ -633,11 +633,24 @@ jobs:
           ASSET="Cobalt-${{ env.COBALT_VERSION }}-${{ inputs.platform }}-${{ inputs.build_type }}.apk"
           cp "$APK_FILE" "./$ASSET"
           echo "====> Publishing release $TAG_NAME with $ASSET"
-          gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1 \
-            && gh release upload "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" --clobber \
-            || gh release create "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" \
-                 --title "$RELEASE_TITLE" \
-                 --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}."
+          for ATTEMPT in 1 2 3 4; do
+            if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              if gh release upload "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" --clobber; then
+                echo "====> Uploaded $ASSET to existing release $TAG_NAME"
+                break
+              fi
+            elif gh release create "$TAG_NAME" "./$ASSET" --repo "${{ github.repository }}" \
+                   --title "$RELEASE_TITLE" \
+                   --notes "Automated release of Cobalt ($RELEASE_TITLE) targeting ${{ inputs.platform }}."; then
+              echo "====> Created release $TAG_NAME with $ASSET"
+              break
+            fi
+            if [ "$ATTEMPT" -eq 4 ]; then
+              echo "::error::Failed to publish $ASSET to release $TAG_NAME after 4 attempts"
+              exit 1
+            fi
+            sleep $((ATTEMPT * 3))
+          done
 
       - name: Auto-Resume Workflow if Timed Out
         if: always() && job.status != 'cancelled'
