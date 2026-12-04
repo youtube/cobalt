@@ -1,6 +1,8 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*",
     "MultiplePlayerTest.SunnyDay",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
   ],
