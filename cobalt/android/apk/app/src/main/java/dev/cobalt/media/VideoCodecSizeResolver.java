@@ -144,30 +144,16 @@ final class VideoCodecSizeResolver {
         && requestedMaxSize.getWidth() > 0
         && requestedMaxSize.getHeight() > 0) {
       maxSize = requestedMaxSize;
-      Log.i(
-          TAG,
-          "Evaluate maxWidth and maxHeight (%d, %d) passed in",
-          maxSize.getWidth(),
-          maxSize.getHeight());
+      Log.i(TAG, "Evaluate maxSize %s passed in", maxSize);
     } else {
       maxSize = capabilities.getMaxSupportedSize();
       Log.i(
-          TAG,
-          "maxWidth and maxHeight not passed in, using result of getSupportedWidths()/Heights()"
-              + " (%d, %d)",
-          maxSize.getWidth(),
-          maxSize.getHeight());
+          TAG, "maxSize not passed in, using result of getSupportedWidths()/Heights() %s", maxSize);
 
       if (limitH264To1080p) {
         Size limitedSize =
             limitMaxVideoSizeTo1080p(maxSize, frameSize, capabilities.getAlignment());
-        Log.i(
-            TAG,
-            "Limited H264 maxWidth and maxHeight to (%d, %d) for size hint (%d, %d)",
-            limitedSize.getWidth(),
-            limitedSize.getHeight(),
-            frameSize.getWidth(),
-            frameSize.getHeight());
+        Log.i(TAG, "Limited H264 maxSize to %s for size hint %s", limitedSize, frameSize);
         return clampToPlatformMaxSize(limitedSize, sdkInt);
       }
     }
@@ -195,21 +181,14 @@ final class VideoCodecSizeResolver {
 
   private static Size resolveFallbackSizeWithFps(Size maxSize, int fps, Capabilities capabilities) {
     if (capabilities.areSizeAndRateSupported(maxSize, fps)) {
-      Log.i(
-          TAG,
-          "Set maxWidth and maxHeight to (%d, %d)@%d per `areSizeAndRateSupported()`",
-          maxSize.getWidth(),
-          maxSize.getHeight(),
-          fps);
+      Log.i(TAG, "Set maxSize to %s@%d per `areSizeAndRateSupported()`", maxSize, fps);
       return maxSize;
     }
 
     Log.w(
         TAG,
-        "maxWidth and maxHeight (%d, %d)@%d not supported per `areSizeAndRateSupported()`,"
-            + " continue searching",
-        maxSize.getWidth(),
-        maxSize.getHeight(),
+        "maxSize %s@%d not supported per `areSizeAndRateSupported()`, continue searching",
+        maxSize,
         fps);
     Size resolved = null;
     for (Size candidate : FALLBACK_SIZES_WITH_FPS) {
@@ -223,12 +202,7 @@ final class VideoCodecSizeResolver {
       Log.e(TAG, "Failed to find a compatible resolution");
       resolved = SIZE_1080P;
     }
-    Log.i(
-        TAG,
-        "Set maxWidth and maxHeight to (%d, %d)@%d per `areSizeAndRateSupported()`",
-        resolved.getWidth(),
-        resolved.getHeight(),
-        fps);
+    Log.i(TAG, "Set maxSize to %s@%d per `areSizeAndRateSupported()`", resolved, fps);
     return resolved;
   }
 
@@ -238,11 +212,7 @@ final class VideoCodecSizeResolver {
       // Technically we can do this check for all resolutions, but only check for resolution with
       // height more than 480p to minimize production impact. To use a lower resolution is more
       // to reduce memory footprint, and optimize for lower resolution isn't as helpful anyway.
-      Log.i(
-          TAG,
-          "Set maxWidth and maxHeight to (%d, %d) per `isSizeSupported()`",
-          maxSize.getWidth(),
-          maxSize.getHeight());
+      Log.i(TAG, "Set maxSize to %s per `isSizeSupported()`", maxSize);
       return maxSize;
     }
 
@@ -257,11 +227,7 @@ final class VideoCodecSizeResolver {
       Log.e(TAG, "Failed to find a compatible resolution");
       resolved = SIZE_1080P;
     }
-    Log.i(
-        TAG,
-        "Set maxWidth and maxHeight to (%d, %d) per `isSizeSupported()`",
-        resolved.getWidth(),
-        resolved.getHeight());
+    Log.i(TAG, "Set maxSize to %s per `isSizeSupported()`", resolved);
     return resolved;
   }
 
