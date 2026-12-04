@@ -35,7 +35,7 @@ env:
 
 jobs:
   status-and-deflake:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     permissions:
       statuses: write
       actions: write
@@ -46,6 +46,21 @@ jobs:
       pr_number: ${{ steps.resolve.outputs.pr_number }}
       rerun_triggered: ${{ steps.deflake.outputs.rerun_triggered || 'false' }}
     steps:
+      - name: Set Up GitHub CLI
+        env:
+          GH_VERSION: '2.101.0'
+          GH_SHA256SUM: '9bca2d1c16825f109907a23307628a2f0698fbf99662b73a5cf0b020293072b8'
+        shell: bash
+        run: |
+          if ! command -v gh >/dev/null 2>&1; then
+            GH_TARBALL="${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64.tar.gz"
+            curl -sSL --fail "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+              --output "${GH_TARBALL}"
+            echo "${GH_SHA256SUM}  ${GH_TARBALL}" | sha256sum --check
+            tar -xzf "${GH_TARBALL}" -C "${RUNNER_TEMP}"
+            echo "${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64/bin" >> "${GITHUB_PATH}"
+          fi
+
       - name: Resolve Context
         id: resolve
         env:
@@ -184,7 +199,7 @@ jobs:
             state="pending"
             desc="Retrying failed jobs"
           else
-            mkdir -p shepherd_artifacts
+            rm -rf shepherd_artifacts && mkdir -p shepherd_artifacts
             gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "shepherd-report-*" -D shepherd_artifacts 2>/dev/null || true
 
             shopt -s globstar nullglob
@@ -248,7 +263,7 @@ jobs:
             -f context="CI / All Pass"
 
   comment-pr:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     needs: [status-and-deflake]
     # Run even when status-and-deflake failed so the comment reflects the
     # current statuses, but only when the run belongs to an open PR.
@@ -263,6 +278,21 @@ jobs:
       group: ci-shepherd-comment @ ${{ needs.status-and-deflake.outputs.head_sha }}
       cancel-in-progress: false
     steps:
+      - name: Set Up GitHub CLI
+        env:
+          GH_VERSION: '2.101.0'
+          GH_SHA256SUM: '9bca2d1c16825f109907a23307628a2f0698fbf99662b73a5cf0b020293072b8'
+        shell: bash
+        run: |
+          if ! command -v gh >/dev/null 2>&1; then
+            GH_TARBALL="${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64.tar.gz"
+            curl -sSL --fail "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+              --output "${GH_TARBALL}"
+            echo "${GH_SHA256SUM}  ${GH_TARBALL}" | sha256sum --check
+            tar -xzf "${GH_TARBALL}" -C "${RUNNER_TEMP}"
+            echo "${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64/bin" >> "${GITHUB_PATH}"
+          fi
+
       - name: Update PR Comment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -303,7 +333,7 @@ jobs:
 
   publish-golden-workspace:
     name: Publish Golden Workspace Refs
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     if: |
       (github.event.action || inputs.action) == 'completed' &&
       (github.event.workflow_run.event == 'push' || github.event_name == 'workflow_dispatch') &&
@@ -312,6 +342,21 @@ jobs:
       contents: write
       actions: read
     steps:
+      - name: Set Up GitHub CLI
+        env:
+          GH_VERSION: '2.101.0'
+          GH_SHA256SUM: '9bca2d1c16825f109907a23307628a2f0698fbf99662b73a5cf0b020293072b8'
+        shell: bash
+        run: |
+          if ! command -v gh >/dev/null 2>&1; then
+            GH_TARBALL="${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64.tar.gz"
+            curl -sSL --fail "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+              --output "${GH_TARBALL}"
+            echo "${GH_SHA256SUM}  ${GH_TARBALL}" | sha256sum --check
+            tar -xzf "${GH_TARBALL}" -C "${RUNNER_TEMP}"
+            echo "${RUNNER_TEMP}/gh_${GH_VERSION}_linux_amd64/bin" >> "${GITHUB_PATH}"
+          fi
+
       - name: Update Golden Workspace Refs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -324,7 +369,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          mkdir -p digests repo
+          rm -rf digests repo && mkdir -p digests repo
           if [[ -n "${WORKFLOW_ID:-}" ]]; then
             gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "golden-digest-*" -D digests 2>/dev/null || exit 0
           fi
