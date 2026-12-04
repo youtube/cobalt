@@ -27,6 +27,7 @@
 #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_IMAGE_DECODERS_PNG_PNG_IMAGE_READER_H_
 
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/image-decoders/image_frame.h"
 #include "third_party/blink/renderer/platform/platform_export.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
@@ -85,6 +86,9 @@ class PLATFORM_EXPORT PNGImageReader final {
   wtf_size_t FrameCount() const { return frame_info_.size(); }
 
   bool ParseCompleted() const { return parse_completed_; }
+#if BUILDFLAG(IS_COBALT)
+  bool IsAnimated() const { return is_animated_; }
+#endif  // BUILDFLAG(IS_COBALT)
 
   bool FrameIsReceivedAtIndex(wtf_size_t index) const {
     if (!index) {

@@ -12,6 +12,7 @@
 #include "base/logging.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "png.h"
 #include "skia/buildflags.h"
 #include "skia/rusty_png_feature.h"
@@ -27,6 +28,17 @@
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "third_party/skia/include/private/chromium/SkPMColor.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+#include <cmath>
+
+#include "base/test/task_environment.h"
+#include "third_party/blink/public/common/features.h"
+#include "third_party/blink/renderer/platform/graphics/deferred_image_decoder.h"
+#include "third_party/blink/renderer/platform/image-decoders/png/png_image_decoder.h"
+#include "third_party/skia/include/core/SkYUVAPixmaps.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 // web_tests/images/resources/png-animated-idat-part-of-animation.png
 // is modified in multiple tests to simulate erroneous PNGs. As a reference,
@@ -1920,6 +1932,570 @@ INSTANTIATE_TEST_SUITE_P(RustDisabled,
 INSTANTIATE_TEST_SUITE_P(RustDisabled,
                          StaticPNGTests,
                          ::testing::Values(RustFeatureState::kRustDisabled));
+
+#if BUILDFLAG(IS_COBALT)
+scoped_refptr<SharedBuffer> EncodeTestPng(int width,
+                                          int height,
+                                          int color_type,
+                                          bool interlaced,
+                                          const Vector<uint8_t>& pixel_data,
+                                          const Vector<png_color>& palette = {},
+                                          int bit_depth = 8) {
+  png_structp png =
+      png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+  CHECK(png);
+  png_infop info = png_create_info_struct(png);
+  CHECK(info);
+
+  scoped_refptr<SharedBuffer> encoded = SharedBuffer::Create();
+  auto write_fn = [](png_structp png_ptr, png_bytep data, png_size_t length) {
+    auto* out = static_cast<SharedBuffer*>(png_get_io_ptr(png_ptr));
+    out->Append(base::span(reinterpret_cast<const char*>(data), length));
+  };
+  auto flush_fn = [](png_structp) {};
+  png_set_write_fn(png, encoded.get(), write_fn, flush_fn);
+
+  png_set_IHDR(png, info, static_cast<png_uint_32>(width),
+               static_cast<png_uint_32>(height), bit_depth, color_type,
+               interlaced ? PNG_INTERLACE_ADAM7 : PNG_INTERLACE_NONE,
+               PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  if (color_type == PNG_COLOR_TYPE_PALETTE) {
+    CHECK(!palette.empty());
+    png_set_PLTE(png, info, palette.data(), static_cast<int>(palette.size()));
+  }
+  png_write_info(png, info);
+
+  const size_t bits_per_pixel =
+      static_cast<size_t>((color_type == PNG_COLOR_TYPE_RGB) ? 3 : 1) *
+      static_cast<size_t>(bit_depth);
+  const size_t row_bytes =
+      (static_cast<size_t>(width) * bits_per_pixel + 7u) / 8u;
+  Vector<png_bytep> rows(height);
+  for (int y = 0; y < height; ++y) {
+    rows[y] = const_cast<png_bytep>(pixel_data.data() + y * row_bytes);
+  }
+  png_write_image(png, rows.data());
+  png_write_end(png, nullptr);
+  png_destroy_write_struct(&png, &info);
+
+  return encoded;
+}
+
+scoped_refptr<SharedBuffer> EncodeTestRgbPng(int width,
+                                             int height,
+                                             bool interlaced,
+                                             const Vector<uint8_t>& rgb_data) {
+  return EncodeTestPng(width, height, PNG_COLOR_TYPE_RGB, interlaced, rgb_data);
+}
+
+void VerifyPngDecodeToYuvMatchesRgba(scoped_refptr<SharedBuffer> data,
+                                     int max_channel_diff,
+                                     wtf_size_t extra_stride_padding = 0) {
+  // Reference RGBA decode (without toggling FeatureList so callers running
+  // TaskEnvironment do not hit TSAN FeatureList mutation races).
+  SkBitmap rgba_bitmap;
+  {
+    auto rgba_decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    rgba_decoder->SetData(data.get(), /*all_data_received=*/true);
+    ImageFrame* frame = rgba_decoder->DecodeFrameBufferAtIndex(0);
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(ImageFrame::kFrameComplete, frame->GetStatus());
+    rgba_bitmap = frame->Bitmap();
+  }
+
+  // YUV 4:2:0 decode (with feature enabled).
+  auto yuv_decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  yuv_decoder->SetData(data.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(yuv_decoder->IsSizeAvailable());
+  ASSERT_TRUE(yuv_decoder->CanDecodeToYUV());
+  EXPECT_EQ(cc::YUVSubsampling::k420, yuv_decoder->GetYUVSubsampling());
+  EXPECT_EQ(SkYUVColorSpace::kJPEG_Full_SkYUVColorSpace,
+            yuv_decoder->GetYUVColorSpace());
+
+  const gfx::Size size = yuv_decoder->Size();
+  const gfx::Size y_size = yuv_decoder->DecodedYUVSize(cc::YUVIndex::kY);
+  const gfx::Size u_size = yuv_decoder->DecodedYUVSize(cc::YUVIndex::kU);
+  const gfx::Size v_size = yuv_decoder->DecodedYUVSize(cc::YUVIndex::kV);
+  EXPECT_EQ(size, y_size);
+  EXPECT_EQ(gfx::Size((size.width() + 1) / 2, (size.height() + 1) / 2), u_size);
+  EXPECT_EQ(u_size, v_size);
+
+  wtf_size_t row_bytes[3] = {
+      yuv_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kY) +
+          extra_stride_padding,
+      yuv_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kU) +
+          extra_stride_padding,
+      yuv_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kV) +
+          extra_stride_padding,
+  };
+  const size_t y_bytes = static_cast<size_t>(row_bytes[0]) * y_size.height();
+  const size_t u_bytes = static_cast<size_t>(row_bytes[1]) * u_size.height();
+  const size_t v_bytes = static_cast<size_t>(row_bytes[2]) * v_size.height();
+  auto plane_storage = std::make_unique<uint8_t[]>(y_bytes + u_bytes + v_bytes);
+  memset(plane_storage.get(), 0xA5, y_bytes + u_bytes + v_bytes);
+  void* planes[3] = {
+      plane_storage.get(),
+      plane_storage.get() + y_bytes,
+      plane_storage.get() + y_bytes + u_bytes,
+  };
+  yuv_decoder->SetImagePlanes(
+      std::make_unique<ImagePlanes>(planes, row_bytes, kGray_8_SkColorType));
+  yuv_decoder->DecodeToYUV();
+  ASSERT_FALSE(yuv_decoder->Failed());
+  ASSERT_TRUE(yuv_decoder->HasDisplayableYUVData());
+  // Post-decode YUV metadata must stay valid (required by WebCodecs
+  // ImageDecoderCore repeated decode() calls and matching JPEG/WebP/AVIF).
+  EXPECT_TRUE(yuv_decoder->CanDecodeToYUV());
+  EXPECT_EQ(cc::YUVSubsampling::k420, yuv_decoder->GetYUVSubsampling());
+  EXPECT_EQ(size, yuv_decoder->DecodedYUVSize(cc::YUVIndex::kY));
+
+  const uint8_t* y_plane = static_cast<const uint8_t*>(planes[0]);
+  const uint8_t* u_plane = static_cast<const uint8_t*>(planes[1]);
+  const uint8_t* v_plane = static_cast<const uint8_t*>(planes[2]);
+
+  for (int y = 0; y < size.height(); ++y) {
+    for (int x = 0; x < size.width(); ++x) {
+      const double yv = y_plane[y * row_bytes[0] + x];
+      const double uv = u_plane[(y / 2) * row_bytes[1] + (x / 2)] - 128.0;
+      const double vv = v_plane[(y / 2) * row_bytes[2] + (x / 2)] - 128.0;
+      const int rec_r =
+          std::clamp(static_cast<int>(std::lround(yv + 1.402 * vv)), 0, 255);
+      const int rec_g = std::clamp(
+          static_cast<int>(std::lround(yv - 0.344136 * uv - 0.714136 * vv)), 0,
+          255);
+      const int rec_b =
+          std::clamp(static_cast<int>(std::lround(yv + 1.772 * uv)), 0, 255);
+
+      const SkColor ref = rgba_bitmap.getColor(x, y);
+      EXPECT_NEAR(rec_r, static_cast<int>(SkColorGetR(ref)), max_channel_diff)
+          << "R mismatch at (" << x << "," << y << ")";
+      EXPECT_NEAR(rec_g, static_cast<int>(SkColorGetG(ref)), max_channel_diff)
+          << "G mismatch at (" << x << "," << y << ")";
+      EXPECT_NEAR(rec_b, static_cast<int>(SkColorGetB(ref)), max_channel_diff)
+          << "B mismatch at (" << x << "," << y << ")";
+    }
+  }
+}
+
+// User journey: With CobaltOpaquePngDecodeToYuv at its default disabled state,
+// static opaque PNG artwork continues using the standard RGBA decode path and
+// keeps baseline kUnknown YUV subsampling metadata.
+TEST(PNGImageDecoderYuvTest, DisabledByDefault) {
+  scoped_refptr<SharedBuffer> data =
+      ReadFileToSharedBuffer("/images/resources/png-simple.png");
+  ASSERT_TRUE(data);
+  auto decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  decoder->SetData(data.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(decoder->IsSizeAvailable());
+  EXPECT_FALSE(decoder->CanDecodeToYUV());
+  EXPECT_EQ(cc::YUVSubsampling::kUnknown, decoder->GetYUVSubsampling());
+}
+
+// User journey: When a user scrolls through YouTube TV Music shelves containing
+// opaque PNG artwork (RGB, grayscale, and opaque palettized PNGs in both even
+// and odd dimensions, delivered in multiple network chunks),
+// CobaltOpaquePngDecodeToYuv decodes them directly into full-range multi-plane
+// YUV 4:2:0 matching RGBA pixels without full-frame RGBA allocation.
+TEST(PNGImageDecoderYuvTest, OpaquePngDecodesToFullRangeYuvEvenAndOdd) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kCobaltOpaquePngDecodeToYuv},
+                                {skia::kRustyPngFeature});
+  base::test::TaskEnvironment task_environment;
+
+  // 1) Synthetic even (16x10) and odd (15x9) 2x2-aligned solid color blocks
+  //    (no chroma subsampling boundary smear -> tight +/-4 channel tolerance).
+  for (const gfx::Size& dim : {gfx::Size(16, 10), gfx::Size(15, 9)}) {
+    Vector<uint8_t> rgb(dim.width() * dim.height() * 3);
+    for (int y = 0; y < dim.height(); ++y) {
+      for (int x = 0; x < dim.width(); ++x) {
+        // 4x4 uniform color tiles (pure red, green, blue, white, gray, black).
+        const int tile = ((y / 4) * 3 + (x / 4)) % 6;
+        uint8_t r = 0, g = 0, b = 0;
+        switch (tile) {
+          case 0:
+            r = 240;
+            g = 20;
+            b = 20;
+            break;
+          case 1:
+            r = 20;
+            g = 220;
+            b = 30;
+            break;
+          case 2:
+            r = 20;
+            g = 40;
+            b = 240;
+            break;
+          case 3:
+            r = 255;
+            g = 255;
+            b = 255;
+            break;
+          case 4:
+            r = 128;
+            g = 128;
+            b = 128;
+            break;
+          case 5:
+            r = 0;
+            g = 0;
+            b = 0;
+            break;
+        }
+        const size_t idx = (y * dim.width() + x) * 3;
+        rgb[idx + 0] = r;
+        rgb[idx + 1] = g;
+        rgb[idx + 2] = b;
+      }
+    }
+    scoped_refptr<SharedBuffer> png_data =
+        EncodeTestRgbPng(dim.width(), dim.height(), /*interlaced=*/false, rgb);
+    VerifyPngDecodeToYuvMatchesRgba(png_data, /*max_channel_diff=*/4);
+    if (dim.width() == 15) {
+      // Also exercise padded/aligned plane strides (as used by GPU uploads and
+      // media::VideoFrame).
+      VerifyPngDecodeToYuvMatchesRgba(png_data, /*max_channel_diff=*/4,
+                                      /*extra_stride_padding=*/16);
+    }
+
+    // Multi-chunk delivery where FrameCount() runs on chunk 1 before completion
+    // (mirrors DeferredImageDecoder::PrepareLazyDecodedFrames).
+    Vector<char> raw = png_data->CopyAs<Vector<char>>();
+    ASSERT_GT(raw.size(), 60u);
+    auto multi_chunk = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    scoped_refptr<SharedBuffer> partial =
+        SharedBuffer::Create(base::span(raw).first(60u));
+    multi_chunk->SetData(partial.get(), /*all_data_received=*/false);
+    EXPECT_FALSE(multi_chunk->CanDecodeToYUV());
+    if (multi_chunk->IsSizeAvailable()) {
+      EXPECT_EQ(1u, multi_chunk->FrameCount());
+    }
+    multi_chunk->SetData(png_data.get(), /*all_data_received=*/true);
+    EXPECT_TRUE(multi_chunk->CanDecodeToYUV());
+
+    // End-to-end DeferredImageDecoder -> ImageFrameGenerator::GetYUVAInfo +
+    // DecodeToYUV integration check.
+    auto deferred = DeferredImageDecoder::Create(
+        png_data, /*data_complete=*/true, ImageDecoder::kAlphaPremultiplied,
+        ColorBehavior::kTag);
+    ASSERT_TRUE(deferred);
+    sk_sp<PaintImageGenerator> generator = deferred->CreateGenerator();
+    ASSERT_TRUE(generator);
+    SkYUVAPixmapInfo yuva_info;
+    ASSERT_TRUE(generator->QueryYUVA(
+        SkYUVAPixmapInfo::SupportedDataTypes::All(), &yuva_info));
+    EXPECT_EQ(SkYUVAInfo::Subsampling::k420,
+              yuva_info.yuvaInfo().subsampling());
+    EXPECT_EQ(SkYUVColorSpace::kJPEG_Full_SkYUVColorSpace,
+              yuva_info.yuvaInfo().yuvColorSpace());
+    SkYUVAPixmaps pixmaps = SkYUVAPixmaps::Allocate(yuva_info);
+    EXPECT_TRUE(generator->GetYUVAPlanes(
+        pixmaps, 0u, 0u, PaintImage::kDefaultGeneratorClientId));
+  }
+
+  // 2) Opaque grayscale (8-bit and 4-bit color_type=0) and palettized
+  //    (color_type=3, no tRNS) PNGs expanded to 3-byte RGB by libpng.
+  Vector<uint8_t> gray_pixels(8 * 6);
+  for (int y = 0; y < 6; ++y) {
+    for (int x = 0; x < 8; ++x) {
+      gray_pixels[y * 8 + x] = ((x / 2 + y / 2) % 2) ? 220 : 40;
+    }
+  }
+  VerifyPngDecodeToYuvMatchesRgba(
+      EncodeTestPng(8, 6, PNG_COLOR_TYPE_GRAY, /*interlaced=*/false,
+                    gray_pixels),
+      /*max_channel_diff=*/4);
+
+  // 4-bit opaque grayscale (2 pixels packed per byte, 2x2-aligned blocks).
+  Vector<uint8_t> gray4_pixels(4 * 6);
+  for (int y = 0; y < 6; ++y) {
+    for (int pair = 0; pair < 4; ++pair) {
+      gray4_pixels[y * 4 + pair] = ((pair + y / 2) % 2) ? 0xEE : 0x22;
+    }
+  }
+  VerifyPngDecodeToYuvMatchesRgba(
+      EncodeTestPng(8, 6, PNG_COLOR_TYPE_GRAY, /*interlaced=*/false,
+                    gray4_pixels, /*palette=*/{}, /*bit_depth=*/4),
+      /*max_channel_diff=*/4);
+
+  Vector<png_color> palette = {{240, 20, 20}, {20, 220, 30}, {20, 40, 240}};
+  Vector<uint8_t> palette_pixels(8 * 6);
+  for (int y = 0; y < 6; ++y) {
+    for (int x = 0; x < 8; ++x) {
+      palette_pixels[y * 8 + x] = static_cast<uint8_t>((x / 2 + y / 2) % 3);
+    }
+  }
+  VerifyPngDecodeToYuvMatchesRgba(
+      EncodeTestPng(8, 6, PNG_COLOR_TYPE_PALETTE, /*interlaced=*/false,
+                    palette_pixels, palette),
+      /*max_channel_diff=*/4);
+
+  // 3) Real repo odd-dimension opaque PNG fixture (111x29).
+  scoped_refptr<SharedBuffer> simple_png =
+      ReadFileToSharedBuffer("/images/resources/png-simple.png");
+  ASSERT_TRUE(simple_png);
+  auto simple_decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  simple_decoder->SetData(simple_png.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(simple_decoder->CanDecodeToYUV());
+  EXPECT_EQ(gfx::Size(111, 29),
+            simple_decoder->DecodedYUVSize(cc::YUVIndex::kY));
+  EXPECT_EQ(gfx::Size(56, 15),
+            simple_decoder->DecodedYUVSize(cc::YUVIndex::kU));
+}
+
+// User journey: Translucent UI icons (RGBA or tRNS), interlaced Adam7 PNGs,
+// animated APNGs, 16-bit half-float PNGs, 1x1 PNGs, and PNGs requiring an ICC
+// color transform must remain on the RGBA path so alpha, animation, and color
+// fidelity are preserved; truncated opaque PNGs must fail YUV decode cleanly.
+TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
+
+  auto check_cannot_yuv = [](scoped_refptr<SharedBuffer> data,
+                             ColorBehavior color_behavior,
+                             ImageDecoder::HighBitDepthDecodingOption hbd) {
+    ASSERT_TRUE(data);
+    auto decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, hbd, color_behavior,
+        ImageDecoder::kNoDecodedImageByteLimit);
+    decoder->SetData(data.get(), /*all_data_received=*/true);
+    EXPECT_FALSE(decoder->CanDecodeToYUV());
+    EXPECT_EQ(cc::YUVSubsampling::kUnknown, decoder->GetYUVSubsampling());
+  };
+
+  // Transparent RGBA (color_type=6).
+  check_cannot_yuv(
+      ReadFileToSharedBuffer(
+          "/images/resources/png-16bit/2x2_8bit_sRGB_transparent.png"),
+      ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // Opaque color_type=2 with tRNS chunk (adds alpha).
+  check_cannot_yuv(
+      ReadFileToSharedBuffer("/images/resources/circle-trns-before-plte.png"),
+      ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // Animated APNG.
+  check_cannot_yuv(
+      ReadFileToSharedBuffer(
+          "/images/resources/png-animated-idat-part-of-animation.png"),
+      ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // Non-trivial color transform under kTransformToSRGB.
+  check_cannot_yuv(
+      ReadFileToSharedBuffer("/images/resources/cHRM_color_spin.png"),
+      ColorBehavior::kTransformToSRGB, ImageDecoder::kDefaultBitDepth);
+
+  // High-bit-depth PNGs (both half-float and kDefaultBitDepth, matching
+  // DeferredImageDecoder).
+  check_cannot_yuv(ReadFileToSharedBuffer(
+                       "/images/resources/png-16bit/2x2_16bit_sRGB_opaque.png"),
+                   ColorBehavior::kTag, ImageDecoder::kHighBitDepthToHalfFloat);
+  check_cannot_yuv(ReadFileToSharedBuffer(
+                       "/images/resources/png-16bit/2x2_16bit_sRGB_opaque.png"),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // 8-bit HDR PNG with cICP PQ transfer curve under kTag.
+  check_cannot_yuv(ReadFileToSharedBuffer("/images/resources/cicp_pq.png"),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // Interlaced Adam7 opaque 8-bit PNG.
+  Vector<uint8_t> rgb_8x8(8 * 8 * 3, 200);
+  check_cannot_yuv(EncodeTestRgbPng(8, 8, /*interlaced=*/true, rgb_8x8),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // 1x1, 1x8, and 8x1 opaque PNGs (below 2x2 minimum).
+  Vector<uint8_t> rgb_1x1(3, 128);
+  check_cannot_yuv(EncodeTestRgbPng(1, 1, /*interlaced=*/false, rgb_1x1),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+  Vector<uint8_t> rgb_1x8(8 * 3, 128);
+  check_cannot_yuv(EncodeTestRgbPng(1, 8, /*interlaced=*/false, rgb_1x8),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+  check_cannot_yuv(EncodeTestRgbPng(8, 1, /*interlaced=*/false, rgb_1x8),
+                   ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
+
+  // Truncated opaque PNG: header parses, DecodeToYUV must detect missing
+  // scanlines/IEND and call SetFailed() rather than exposing partial planes.
+  scoped_refptr<SharedBuffer> full_png =
+      ReadFileToSharedBuffer("/images/resources/png-simple.png");
+  ASSERT_TRUE(full_png);
+  Vector<char> full_bytes = full_png->CopyAs<Vector<char>>();
+  ASSERT_GT(full_bytes.size(), 200u);
+  scoped_refptr<SharedBuffer> truncated_png =
+      SharedBuffer::Create(base::span(full_bytes).first(200u));
+  auto trunc_decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  trunc_decoder->SetData(truncated_png.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(trunc_decoder->CanDecodeToYUV());
+  wtf_size_t row_bytes[3] = {
+      trunc_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kY),
+      trunc_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kU),
+      trunc_decoder->DecodedYUVWidthBytes(cc::YUVIndex::kV),
+  };
+  const gfx::Size y_size = trunc_decoder->DecodedYUVSize(cc::YUVIndex::kY);
+  const gfx::Size u_size = trunc_decoder->DecodedYUVSize(cc::YUVIndex::kU);
+  const gfx::Size v_size = trunc_decoder->DecodedYUVSize(cc::YUVIndex::kV);
+  const size_t y_bytes = static_cast<size_t>(row_bytes[0]) * y_size.height();
+  const size_t u_bytes = static_cast<size_t>(row_bytes[1]) * u_size.height();
+  const size_t v_bytes = static_cast<size_t>(row_bytes[2]) * v_size.height();
+  auto storage = std::make_unique<uint8_t[]>(y_bytes + u_bytes + v_bytes);
+  void* planes[3] = {storage.get(), storage.get() + y_bytes,
+                     storage.get() + y_bytes + u_bytes};
+  trunc_decoder->SetImagePlanes(
+      std::make_unique<ImagePlanes>(planes, row_bytes, kGray_8_SkColorType));
+  trunc_decoder->DecodeToYUV();
+  EXPECT_FALSE(trunc_decoder->HasDisplayableYUVData());
+  EXPECT_TRUE(trunc_decoder->Failed());
+}
+
+// User journey: Lifecycle edge cases on CobaltOpaquePngDecodeToYuv must stay
+// crash-free and spec-compliant: progressive RGBA decoding started before EOF
+// must not flip to YUV, SetImagePlanes() followed by RGBA Decode() must not
+// crash, and corrupt trailing APNG frames must still report IsSizeAvailable().
+TEST(PNGImageDecoderYuvTest, LifecycleSafetyAndApngHeaderSemantics) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
+
+  scoped_refptr<SharedBuffer> simple_png =
+      ReadFileToSharedBuffer("/images/resources/png-simple.png");
+  ASSERT_TRUE(simple_png);
+
+  // 1) Starting RGBA decode on a partial chunk vetoes switching to YUV on EOF.
+  Vector<char> raw = simple_png->CopyAs<Vector<char>>();
+  ASSERT_GT(raw.size(), 200u);
+  scoped_refptr<SharedBuffer> partial =
+      SharedBuffer::Create(base::span(raw).first(200u));
+  auto progressive = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  progressive->SetData(partial.get(), /*all_data_received=*/false);
+  ASSERT_TRUE(progressive->DecodeFrameBufferAtIndex(0));
+  progressive->SetData(simple_png.get(), /*all_data_received=*/true);
+  EXPECT_FALSE(progressive->CanDecodeToYUV());
+  EXPECT_EQ(cc::YUVSubsampling::kUnknown, progressive->GetYUVSubsampling());
+
+  // 2) Calling SetImagePlanes() and then RGBA DecodeFrameBufferAtIndex(0) must
+  //    not enter the YUV RowAvailable callback or dereference null buffers.
+  auto rgba_after_planes = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  rgba_after_planes->SetData(simple_png.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(rgba_after_planes->CanDecodeToYUV());
+  wtf_size_t dummy_row_bytes[3] = {128, 64, 64};
+  uint8_t dummy_buf[1] = {0};
+  void* dummy_planes[3] = {dummy_buf, dummy_buf, dummy_buf};
+  rgba_after_planes->SetImagePlanes(std::make_unique<ImagePlanes>(
+      dummy_planes, dummy_row_bytes, kGray_8_SkColorType));
+  ImageFrame* frame = rgba_after_planes->DecodeFrameBufferAtIndex(0);
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(ImageFrame::kFrameComplete, frame->GetStatus());
+  EXPECT_FALSE(rgba_after_planes->CanDecodeToYUV());
+
+  // 3) Corrupt trailing APNG fcTL must not break IsSizeAvailable() in SetData
+  //    (matching AnimatedPNGTests.VerifyFrameOutsideImageSizeFails).
+  Vector<char> apng_data =
+      ReadFile("/images/resources/png-animated-idat-part-of-animation.png");
+  ASSERT_FALSE(apng_data.empty());
+  // Match VerifyFrameOutsideImageSizeFails: move frame 2 offset outside 5x5
+  // bounds and update the chunk CRC.
+  constexpr size_t kOffsetThirdFctl = 241u;
+  constexpr size_t kFctlSize = 38u;
+  ASSERT_GT(apng_data.size(), kOffsetThirdFctl + kFctlSize);
+  scoped_refptr<SharedBuffer> corrupt_apng =
+      SharedBuffer::Create(base::span(apng_data).first(kOffsetThirdFctl));
+  png_byte fctl[kFctlSize];
+  memcpy(fctl, apng_data.data() + kOffsetThirdFctl, kFctlSize);
+  WriteUint32(4, fctl + 20u);
+  WriteUint32(4, fctl + 24u);
+  WriteUint32(3700322018, fctl + 34u);
+  corrupt_apng->Append(fctl);
+  corrupt_apng->Append(
+      base::span(apng_data).subspan(kOffsetThirdFctl + kFctlSize));
+  auto apng_decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  apng_decoder->SetData(corrupt_apng, /*all_data_received=*/true);
+  EXPECT_TRUE(apng_decoder->IsSizeAvailable());
+  EXPECT_FALSE(apng_decoder->CanDecodeToYUV());
+  EXPECT_EQ(0u, apng_decoder->FrameCount());
+  EXPECT_TRUE(apng_decoder->Failed());
+
+  // 4) Re-entering DecodeToYUV() on the same decoder after a successful YUV
+  //    decode must fail cleanly via has_started_decoding_, while the first
+  //    decode preserves CanDecodeToYUV() and YUV metadata.
+  auto repeat_yuv = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+  repeat_yuv->SetData(simple_png.get(), /*all_data_received=*/true);
+  ASSERT_TRUE(repeat_yuv->CanDecodeToYUV());
+  wtf_size_t simple_strides[3] = {
+      repeat_yuv->DecodedYUVWidthBytes(cc::YUVIndex::kY),
+      repeat_yuv->DecodedYUVWidthBytes(cc::YUVIndex::kU),
+      repeat_yuv->DecodedYUVWidthBytes(cc::YUVIndex::kV),
+  };
+  const size_t y_size_bytes =
+      static_cast<size_t>(simple_strides[0]) *
+      repeat_yuv->DecodedYUVSize(cc::YUVIndex::kY).height();
+  const size_t u_size_bytes =
+      static_cast<size_t>(simple_strides[1]) *
+      repeat_yuv->DecodedYUVSize(cc::YUVIndex::kU).height();
+  const size_t v_size_bytes =
+      static_cast<size_t>(simple_strides[2]) *
+      repeat_yuv->DecodedYUVSize(cc::YUVIndex::kV).height();
+  auto simple_storage =
+      std::make_unique<uint8_t[]>(y_size_bytes + u_size_bytes + v_size_bytes);
+  void* simple_planes[3] = {
+      simple_storage.get(),
+      simple_storage.get() + y_size_bytes,
+      simple_storage.get() + y_size_bytes + u_size_bytes,
+  };
+  repeat_yuv->SetImagePlanes(std::make_unique<ImagePlanes>(
+      simple_planes, simple_strides, kGray_8_SkColorType));
+  repeat_yuv->DecodeToYUV();
+  ASSERT_FALSE(repeat_yuv->Failed());
+  EXPECT_TRUE(repeat_yuv->CanDecodeToYUV());
+  EXPECT_TRUE(repeat_yuv->HasDisplayableYUVData());
+  EXPECT_EQ(cc::YUVSubsampling::k420, repeat_yuv->GetYUVSubsampling());
+  repeat_yuv->DecodeToYUV();
+  EXPECT_TRUE(repeat_yuv->Failed());
+  EXPECT_FALSE(repeat_yuv->CanDecodeToYUV());
+  EXPECT_FALSE(repeat_yuv->HasDisplayableYUVData());
+
+  // 5) Invalid caller ImagePlanes descriptors (unsupported color type,
+  //    undersized stride, or null plane pointer) must fail DecodeToYUV()
+  //    cleanly without writing out of bounds.
+  auto check_invalid_planes = [&](void*(&bad_planes)[3],
+                                  const wtf_size_t(&strides)[3],
+                                  SkColorType color_type) {
+    auto decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    decoder->SetData(simple_png.get(), /*all_data_received=*/true);
+    ASSERT_TRUE(decoder->CanDecodeToYUV());
+    decoder->SetImagePlanes(
+        std::make_unique<ImagePlanes>(bad_planes, strides, color_type));
+    decoder->DecodeToYUV();
+    EXPECT_TRUE(decoder->Failed());
+    EXPECT_FALSE(decoder->HasDisplayableYUVData());
+  };
+  check_invalid_planes(simple_planes, simple_strides, kA16_unorm_SkColorType);
+  wtf_size_t tiny_strides[3] = {1, 1, 1};
+  check_invalid_planes(simple_planes, tiny_strides, kGray_8_SkColorType);
+  void* null_u_planes[3] = {simple_planes[0], nullptr, simple_planes[2]};
+  check_invalid_planes(null_u_planes, simple_strides, kGray_8_SkColorType);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace blink
