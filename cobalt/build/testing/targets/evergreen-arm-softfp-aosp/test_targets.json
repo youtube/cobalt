@@ -12,9 +12,6 @@
     "test_type": "gtest"
   },
   {
-<<<<<<< ours
-    "internal_target": "web/living_room/kabuki/testing/end2end/browse:infra_smoke_test_custom_coat_fire_tv_aftkrt",
-=======
     "target": "third_party/abseil-cpp:absl_hardening_tests_loader",
     "executable": "out/evergreen-arm-softfp-aosp_devel/absl_hardening_tests_loader_apk/absl_hardening_tests_loader-debug.apk",
     "runs_on": "device",
@@ -70,7 +67,6 @@
   },
   {
     "internal_target": "web/living_room/kabuki/testing/end2end/browse:infra_smoke_test_custom_coat_fire_tv",
->>>>>>> theirs
     "runs_on": "device",
     "test_type": "e2e_test",
     "test_attempts": 2
