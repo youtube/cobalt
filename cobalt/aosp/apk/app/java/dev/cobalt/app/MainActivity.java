@@ -52,7 +52,7 @@ import org.jni_zero.NativeMethods;
 /**
  * Main Activity for the "Cobalt on AOSP" app.
  *
- * <p>The lifecycle is handled by the base class. MainActivity loads the evergreen loader library,
+ * <p>The lifecycle is handled by the base class. MainActivity loads the apk's loader library,
  * creates the BaseStarboardBridge, and spawns the native Starboard thread.
  */
 @JNINamespace("starboard")
@@ -291,8 +291,8 @@ public class MainActivity extends BaseCobaltActivity {
 
   @Override
   protected String[] getArgs() {
-    ArrayList<String> args = new ArrayList<>(Arrays.asList(super.getArgs()));
-    args.addAll(getLoaderArgs());
+    ArrayList<String> args = new ArrayList<>(getLoaderArgs());
+    args.addAll(Arrays.asList(super.getArgs()));
     return args.toArray(new String[0]);
   }
 
@@ -301,11 +301,11 @@ public class MainActivity extends BaseCobaltActivity {
    * writes into the manifest meta-data.
    */
   protected List<String> getLoaderArgs() {
-    String loaderArgs = getApplicationMetaData().getString(META_DATA_LOADER_ARGS);
-    if (loaderArgs == null) {
+    String loaderArgs = getApplicationMetaData().getString(META_DATA_LOADER_ARGS, "").trim();
+    if (loaderArgs.isEmpty()) {
       return new ArrayList<>();
     }
-    return Arrays.asList(loaderArgs.split(" "));
+    return Arrays.asList(loaderArgs.split("\\s+"));
   }
 
   /** Returns the application meta-data, or an empty bundle if it cannot be read. */
