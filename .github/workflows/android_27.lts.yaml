@@ -467,6 +467,10 @@ jobs:
           OUT_DIR="out/${{ inputs.platform }}_${{ inputs.build_type }}"
 
           # --- ccache setup ---
+          # Deliberately capped at 4G: the repo has a 10 GB cache budget shared
+          # by up to 6 combos, so a 9G cap would evict itself between
+          # iterations. The step summary reports size/max and hit rate so this
+          # can be tuned from real run data.
           export CCACHE_DIR=~/.cache/ccache
           export CCACHE_MAXSIZE=4G CCACHE_COMPRESS=true CCACHE_COMPRESSLEVEL=1
           export CCACHE_COMPILERCHECK=content CCACHE_BASEDIR=$PWD
@@ -623,11 +627,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # GitHub enforces a 10 GB total cache budget per repository. Keep a
-          # margin and protect only what the next continuation of THIS
-          # platform/build_type will restore: the current key, its newest
-          # cache, and anything younger than 6 h (siblings may still be
-          # finishing). Older caches from other combos are evictable; the
-          # global restore-key fallback still gives them partial reuse.
+          # margin and protect continuation caches that may still be needed:
+          # the current key, the newest cache of every platform/build_type
+          # combo, and anything younger than 12 h. The newest-per-combo rule
+          # covers continuations queued by concurrency; the 12 h window covers
+          # long runner queues. If all remaining caches are protected, pruning
+          # stops and we log a warning rather than evicting a resumable cache.
           set -uo pipefail
           if [ "${{ steps.cache-save.outcome }}" != "success" ]; then
             echo "====> Cache save outcome was '${{ steps.cache-save.outcome }}'; skipping prune to preserve existing caches."
@@ -635,27 +640,28 @@ jobs:
           fi
           LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
           CURRENT_KEY="build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}"
-          CURRENT_COMBO="${CURRENT_KEY%-iter*-*}"
           CACHE_LIST="$(mktemp)"
+          NEWEST_FILE="$(mktemp)"
           if ! gh api "repos/${{ github.repository }}/actions/caches" --paginate \
                --jq '.actions_caches[] | [.id, .key, .size_in_bytes, .created_at] | @tsv' \
                > "$CACHE_LIST" 2>/dev/null; then
             echo "====> Could not list action caches; skipping prune."
-            rm -f "$CACHE_LIST"
+            rm -f "$CACHE_LIST" "$NEWEST_FILE"
             exit 0
           fi
           total=$(awk -F '\t' '{s += $3} END {print s + 0}' "$CACHE_LIST")
           echo "====> Total cache usage before prune: ${total} bytes"
           sort -t $'\t' -k4,4 -o "$CACHE_LIST" "$CACHE_LIST"
-          CURRENT_NEWEST=$(awk -F '\t' -v combo="$CURRENT_COMBO" \
-            '$2 ~ ("^" combo "-iter[0-9]+-[0-9]+$") {id=$1} END {print id}' "$CACHE_LIST")
-          CUTOFF="$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          awk -F '\t' '{combo=$2; sub(/-iter[0-9]+-[0-9]+$/, "", combo); newest[combo]=$1} END {for (c in newest) print newest[c]}' \
+            "$CACHE_LIST" > "$NEWEST_FILE"
+          CUTOFF="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
           FAILED=0
           while [ "$total" -gt "$LIMIT_BYTES" ]; do
-            victim=$(awk -F '\t' -v cur="$CURRENT_KEY" -v newest="$CURRENT_NEWEST" -v cutoff="$CUTOFF" \
-              '$2 != cur && $1 != newest && $4 < cutoff {print; exit}' "$CACHE_LIST")
+            victim=$(awk -F '\t' -v cur="$CURRENT_KEY" -v cutoff="$CUTOFF" -v newest_file="$NEWEST_FILE" '
+              BEGIN { while ((getline line < newest_file) > 0) newest[line] = 1 }
+              $2 != cur && $4 < cutoff && !($1 in newest) {print; exit}' "$CACHE_LIST")
             if [ -z "$victim" ]; then
-              echo "====> No evictable cache older than 6h left to prune."
+              echo "::warning::Cache budget is above limit, but all remaining caches are protected (newest per combo or <12h)."
               break
             fi
             id=$(printf '%s\n' "$victim" | cut -f1)
@@ -671,7 +677,7 @@ jobs:
             awk -F '\t' -v id="$id" '$1 != id' "$CACHE_LIST" > "$CACHE_LIST.next" \
               && mv "$CACHE_LIST.next" "$CACHE_LIST"
           done
-          rm -f "$CACHE_LIST"
+          rm -f "$CACHE_LIST" "$NEWEST_FILE"
           echo "====> Total cache usage after prune: ${total} bytes"
 
       - name: Inspect Generated APKs
