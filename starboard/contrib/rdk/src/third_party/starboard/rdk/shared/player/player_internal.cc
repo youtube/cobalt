@@ -813,12 +813,6 @@ static void AddColorMetadataToGstCaps(GstCaps* caps, const SbMediaColorMetadata&
   if (color_metadata.bits_per_channel < 8) {
     return;
   }
-  if (Is8BitSDRVideo(color_metadata.bits_per_channel,
-                     color_metadata.primaries,
-                     color_metadata.transfer,
-                     color_metadata.matrix)) {
-    return;
-  }
 
   const SbMediaMasteringMetadata kEmptyMasteringMetadata = {};
   if (color_metadata.bits_per_channel <= 8 &&
@@ -842,6 +836,18 @@ static void AddColorMetadataToGstCaps(GstCaps* caps, const SbMediaColorMetadata&
     gst_caps_set_simple (caps, "colorimetry", G_TYPE_STRING, tmp, NULL);
     GST_DEBUG ("Setting \"colorimetry\" to %s", tmp);
     g_free (tmp);
+  }
+
+  if (Is8BitSDRVideo(color_metadata.bits_per_channel,
+                     color_metadata.primaries,
+                     color_metadata.transfer,
+                     color_metadata.matrix)) {
+    GstStructure *s = gst_caps_get_structure (caps, 0);
+    gst_structure_remove_fields (s,
+          "mastering-display-info",
+          "content-light-level",
+          NULL);
+    return;
   }
 
   GstVideoMasteringDisplayInfo mastering_display_info;
