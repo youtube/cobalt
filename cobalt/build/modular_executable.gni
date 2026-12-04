@@ -81,14 +81,6 @@ template("loader_final_target") {
     shared_library(original_target_name) {
       forward_variables_from(invoker, "*")
       configs += [ "//starboard/build/config/modular:exports" ]
-
-      # Android resolves a library's symbols only from its dependencies.
-      if (_is_aosp) {
-        if (!defined(deps)) {
-          deps = []
-        }
-        deps += [ "//starboard($starboard_toolchain)" ]
-      }
     }
   } else if (current_toolchain == starboard_toolchain) {
     not_needed(invoker, "*", TESTONLY_AND_VISIBILITY)
