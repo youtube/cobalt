@@ -1,8 +1,6 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*",
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*",
     "MultiplePlayerTest.SunnyDay",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
