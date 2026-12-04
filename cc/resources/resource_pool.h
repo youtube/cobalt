@@ -234,11 +234,20 @@ class CC_EXPORT ResourcePool : public base::trace_event::MemoryDumpProvider {
   ResourcePool& operator=(const ResourcePool&) = delete;
 
   // Tries to reuse a resource. If none are available, makes a new one.
+#if BUILDFLAG(IS_COBALT)
+  InUsePoolResource AcquireResource(
+      const gfx::Size& size,
+      viz::SharedImageFormat format,
+      const gfx::ColorSpace& color_space,
+      const std::string& debug_name = std::string(),
+      bool evict_unused_on_miss = false);
+#else
   InUsePoolResource AcquireResource(
       const gfx::Size& size,
       viz::SharedImageFormat format,
       const gfx::ColorSpace& color_space,
       const std::string& debug_name = std::string());
+#endif
 
   // Tries to acquire the resource with |previous_content_id| for us in partial
   // raster. If successful, this function will return the invalidated rect which
@@ -310,6 +319,7 @@ class CC_EXPORT ResourcePool : public base::trace_event::MemoryDumpProvider {
   int tracing_id() const { return tracing_id_; }
 
 #if BUILDFLAG(IS_COBALT)
+  void EvictUnusedResources();
   size_t GetPeakMemoryUsageForTesting() const {
     return peak_memory_usage_bytes_;
   }

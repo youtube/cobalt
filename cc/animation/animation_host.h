@@ -13,6 +13,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_export.h"
 #include "cc/animation/keyframe_model.h"
 #include "cc/base/protected_sequence_synchronizer.h"
@@ -163,6 +164,12 @@ class CC_ANIMATION_EXPORT AnimationHost : public MutatorHost,
 
   float MaximumScale(ElementId element_id,
                      ElementListType list_type) const override;
+#if BUILDFLAG(IS_COBALT)
+  bool GetTransformAnimationTarget(
+      ElementId element_id,
+      ElementListType list_type,
+      gfx::Transform* out_target_transform) const override;
+#endif
 
   bool IsElementAnimating(ElementId element_id) const override;
   bool HasTickingKeyframeModelForTesting(ElementId element_id) const override;

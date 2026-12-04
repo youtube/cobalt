@@ -243,6 +243,9 @@ class CC_EXPORT PictureLayerTilingSet {
   gfx::Rect skewport_rect_in_layer_space_;
   gfx::Rect soon_border_rect_in_layer_space_;
   gfx::Rect eventually_rect_in_layer_space_;
+#if BUILDFLAG(IS_COBALT)
+  gfx::Rect last_animated_target_rect_in_layer_space_;
+#endif
 
   friend class Iterator;
 };

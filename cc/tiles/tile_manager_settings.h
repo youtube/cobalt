@@ -31,6 +31,7 @@ struct CC_EXPORT TileManagerSettings {
   bool checker_images_without_async_hint = false;
   bool allow_parallel_image_worker_tasks = false;
   size_t max_concurrent_image_decodes = kMaxConcurrentCobaltImageDecodes;
+  bool use_direct_picture_quads_when_static = false;
 #endif  // BUILDFLAG(IS_COBALT)
 };
 

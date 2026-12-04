@@ -9,11 +9,16 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/paint/element_id.h"
 #include "cc/trees/layer_tree_mutator.h"
 #include "cc/trees/mutator_host_client.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/vector2d_f.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "ui/gfx/geometry/transform.h"
+#endif
 
 namespace cc {
 
@@ -103,6 +108,15 @@ class MutatorHost {
   // animation or the scale cannot be computed.
   virtual float MaximumScale(ElementId element_id,
                              ElementListType list_type) const = 0;
+
+#if BUILDFLAG(IS_COBALT)
+  // Evaluates the destination transform of an active transform-related
+  // KeyframeModel targeting |element_id| on |list_type|.
+  virtual bool GetTransformAnimationTarget(
+      ElementId element_id,
+      ElementListType list_type,
+      gfx::Transform* out_target_transform) const = 0;
+#endif
 
   virtual bool IsElementAnimating(ElementId element_id) const = 0;
   virtual bool HasTickingKeyframeModelForTesting(
