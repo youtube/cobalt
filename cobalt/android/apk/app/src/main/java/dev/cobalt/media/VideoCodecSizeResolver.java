@@ -23,6 +23,7 @@ import androidx.annotation.Nullable;
 import dev.cobalt.features.StarboardFeatureList;
 import dev.cobalt.features.StarboardFeatures;
 import dev.cobalt.util.Log;
+import java.util.function.Predicate;
 
 /**
  * Pure sizing and alignment helper for Android video {@link android.media.MediaCodec}
@@ -180,55 +181,47 @@ final class VideoCodecSizeResolver {
   }
 
   private static Size resolveFallbackSizeWithFps(Size maxSize, int fps, Capabilities capabilities) {
-    if (capabilities.areSizeAndRateSupported(maxSize, fps)) {
-      Log.i(TAG, "Set maxSize to %s@%d per `areSizeAndRateSupported()`", maxSize, fps);
-      return maxSize;
-    }
-
-    Log.w(
-        TAG,
-        "maxSize %s@%d not supported per `areSizeAndRateSupported()`, continue searching",
-        maxSize,
-        fps);
-    Size resolved = null;
-    for (Size candidate : FALLBACK_SIZES_WITH_FPS) {
-      if (maxSize.getHeight() >= candidate.getHeight()
-          && capabilities.areSizeAndRateSupported(candidate, fps)) {
-        resolved = candidate;
-        break;
-      }
-    }
-    if (resolved == null) {
-      Log.e(TAG, "Failed to find a compatible resolution");
-      resolved = SIZE_1080P;
+    Predicate<Size> isSupported = size -> capabilities.areSizeAndRateSupported(size, fps);
+    Size resolved;
+    if (isSupported.test(maxSize)) {
+      resolved = maxSize;
+    } else {
+      Log.w(
+          TAG,
+          "maxSize %s@%d not supported per `areSizeAndRateSupported()`, continue searching",
+          maxSize,
+          fps);
+      resolved = findSupportedFallbackSize(maxSize, FALLBACK_SIZES_WITH_FPS, isSupported);
     }
     Log.i(TAG, "Set maxSize to %s@%d per `areSizeAndRateSupported()`", resolved, fps);
     return resolved;
   }
 
   private static Size resolveFallbackSizeWithoutFps(Size maxSize, Capabilities capabilities) {
+    Predicate<Size> isSupported = capabilities::isSizeSupported;
+    Size resolved;
     if (maxSize.getHeight() >= MIN_HEIGHT_FOR_IS_SIZE_SUPPORTED_CHECK
-        && capabilities.isSizeSupported(maxSize)) {
+        && isSupported.test(maxSize)) {
       // Technically we can do this check for all resolutions, but only check for resolution with
       // height more than 480p to minimize production impact. To use a lower resolution is more
       // to reduce memory footprint, and optimize for lower resolution isn't as helpful anyway.
-      Log.i(TAG, "Set maxSize to %s per `isSizeSupported()`", maxSize);
-      return maxSize;
-    }
-
-    Size resolved = null;
-    for (Size candidate : FALLBACK_SIZES_WITHOUT_FPS) {
-      if (maxSize.getHeight() >= candidate.getHeight() && capabilities.isSizeSupported(candidate)) {
-        resolved = candidate;
-        break;
-      }
-    }
-    if (resolved == null) {
-      Log.e(TAG, "Failed to find a compatible resolution");
-      resolved = SIZE_1080P;
+      resolved = maxSize;
+    } else {
+      resolved = findSupportedFallbackSize(maxSize, FALLBACK_SIZES_WITHOUT_FPS, isSupported);
     }
     Log.i(TAG, "Set maxSize to %s per `isSizeSupported()`", resolved);
     return resolved;
+  }
+
+  private static Size findSupportedFallbackSize(
+      Size maxSize, Size[] candidates, Predicate<Size> isSupported) {
+    for (Size candidate : candidates) {
+      if (maxSize.getHeight() >= candidate.getHeight() && isSupported.test(candidate)) {
+        return candidate;
+      }
+    }
+    Log.e(TAG, "Failed to find a compatible resolution");
+    return SIZE_1080P;
   }
 
   /**
