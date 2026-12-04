@@ -77,6 +77,18 @@ GL_EXPORT bool IsSoftwareGLFallbackDueToCrashesAllowed(
 // Query the delay we add to glCompileShader.
 // Default is 0 if kAddDelayToGLCompileShader is off.
 GL_EXPORT base::TimeDelta GetGLCompileShaderDelay();
+
+#if BUILDFLAG(IS_COBALT)
+// Enables 3-buffer EGL swap pacing (max_pending_swaps = 2), deferred FIFO
+// VSync-slot presentation feedback fallback when hardware timestamps are
+// unavailable, and buffered swap BeginFrame pacing on non-Android platforms.
+GL_EXPORT BASE_DECLARE_FEATURE(kCobaltBufferedSwapPacing);
+
+// On non-SurfaceControl Android surfaces with kCobaltBufferedSwapPacing
+// enabled, replaces ExternalBeginFrameSourceAndroid with
+// CobaltBufferedSwapBeginFrameSource.
+GL_EXPORT BASE_DECLARE_FEATURE(kCobaltBufferedSwapReplaceChoreographer);
+#endif  // BUILDFLAG(IS_COBALT)
 }  // namespace features
 
 #endif  // UI_GL_GL_FEATURES_H_

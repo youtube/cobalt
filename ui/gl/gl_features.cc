@@ -384,4 +384,14 @@ base::TimeDelta GetGLCompileShaderDelay() {
   return base::TimeDelta();
 #endif  // BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
 }
+
+#if BUILDFLAG(IS_COBALT)
+BASE_FEATURE(kCobaltBufferedSwapPacing,
+             "CobaltBufferedSwapPacing",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltBufferedSwapReplaceChoreographer,
+             "CobaltBufferedSwapReplaceChoreographer",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_COBALT)
 }  // namespace features

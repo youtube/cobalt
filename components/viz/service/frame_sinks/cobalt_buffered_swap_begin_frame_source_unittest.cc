@@ -1,0 +1,635 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "components/viz/service/frame_sinks/cobalt_buffered_swap_begin_frame_source.h"
+
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "base/test/scoped_feature_list.h"
+#include "base/test/test_mock_time_task_runner.h"
+#include "build/build_config.h"
+#include "components/viz/common/surfaces/frame_sink_id.h"
+#include "components/viz/service/display/software_output_device.h"
+#include "components/viz/service/display_embedder/output_surface_provider.h"
+#include "components/viz/service/frame_sinks/frame_sink_manager_impl.h"
+#include "components/viz/service/frame_sinks/root_compositor_frame_sink_impl.h"
+#include "components/viz/service/gl/mock_gpu_service_impl.h"
+#include "components/viz/test/begin_frame_source_test.h"
+#include "components/viz/test/fake_output_surface.h"
+#include "components/viz/test/mock_compositor_frame_sink_client.h"
+#include "components/viz/test/mock_display_client.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#include "testing/gmock/include/gmock/gmock.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gl/gl_features.h"
+
+namespace viz {
+namespace {
+
+using ::testing::_;
+using ::testing::NiceMock;
+
+class StandaloneMockTimeTaskRunner : public base::TestMockTimeTaskRunner {
+ public:
+  StandaloneMockTimeTaskRunner()
+      : base::TestMockTimeTaskRunner(
+            base::TestMockTimeTaskRunner::Type::kStandalone) {
+    AdvanceMockTickClock(base::Microseconds(1000));
+  }
+
+  StandaloneMockTimeTaskRunner(const StandaloneMockTimeTaskRunner&) = delete;
+  StandaloneMockTimeTaskRunner& operator=(const StandaloneMockTimeTaskRunner&) =
+      delete;
+
+  void FastForwardTo(base::TimeTicks end_time) {
+    base::TimeDelta offset = end_time - NowTicks();
+    DCHECK_GE(offset, base::TimeDelta());
+    FastForwardBy(offset);
+  }
+
+ private:
+  ~StandaloneMockTimeTaskRunner() override = default;
+};
+
+// Test fixture exercising CobaltBufferedSwapBeginFrameSource with a standalone
+// mock-time task runner compatible with VizTestSuite's global TaskEnvironment.
+class CobaltBufferedSwapBeginFrameSourceTest : public ::testing::Test {
+ protected:
+  static constexpr int64_t kIntervalUs = 16666;
+
+  void SetUp() override {
+    task_runner_ = base::MakeRefCounted<StandaloneMockTimeTaskRunner>();
+    // Advance past 2 * kIntervalUs so [Now() - 2*interval, Now()] starts at a
+    // clean positive timestamp (100000 us).
+    task_runner_->AdvanceMockTickClock(base::Microseconds(99000));
+    source_ = std::make_unique<CobaltBufferedSwapBeginFrameSource>(
+        task_runner_, BeginFrameSource::kNotRestartableId,
+        task_runner_->GetMockTickClock());
+    source_->OnUpdateVSyncParameters(base::TimeTicks(),
+                                     base::Microseconds(kIntervalUs));
+    obs_ = std::make_unique<NiceMock<MockBeginFrameObserver>>();
+  }
+
+  void TearDown() override { obs_.reset(); }
+
+  scoped_refptr<StandaloneMockTimeTaskRunner> task_runner_;
+  std::unique_ptr<CobaltBufferedSwapBeginFrameSource> source_;
+  std::unique_ptr<MockBeginFrameObserver> obs_;
+};
+
+// Covers the TV UI scrolling journey where fast initial frames (6 ms) pre-fill
+// the N=2 EGL back-buffer cushion with frame_time <= Now(), and a subsequent
+// 24 ms frame spike is absorbed without skipping a BeginFrame or jumping
+// requestAnimationFrame step distances.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       PreFillsBackBufferQueueAndAbsorbsTransientSlowFrameWithUniformSteps) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        obs_->last_begin_frame_args = args;
+        received.push_back(args);
+      }));
+
+  // At t = 100000 us, waking from idle starts at Now() - 2 * 16666 = 66668 us.
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(66668),
+            received[0].frame_time);
+  EXPECT_LE(received[0].frame_time, task_runner_->NowTicks());
+  EXPECT_EQ(task_runner_->NowTicks() + base::Microseconds(kIntervalUs),
+            received[0].deadline);
+
+  // Fast 6 ms frames pre-fill the 2 EGL back buffers until steady state locks
+  // onto Now().
+  for (int i = 0; i < 3; ++i) {
+    task_runner_->AdvanceMockTickClock(base::Microseconds(6000));
+    source_->DidFinishFrame(obs_.get());
+    task_runner_->RunUntilIdle();
+  }
+  ASSERT_EQ(4u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(116666),
+            received[3].frame_time);
+
+  // Simulate blocking eglSwapBuffers aligning Frame 3 completion to 133332 us.
+  task_runner_->AdvanceMockTickClock(base::Microseconds(15332));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(5u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(133332),
+            received[4].frame_time);
+
+  // Inject a 24 ms slow frame (133332 -> 157332 us): Frame 5 dispatches
+  // immediately with an exact +kIntervalUs step (149998 us).
+  task_runner_->AdvanceMockTickClock(base::Microseconds(24000));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(6u, received.size());
+
+  for (size_t i = 1; i < received.size(); ++i) {
+    EXPECT_EQ(base::Microseconds(kIntervalUs),
+              received[i].frame_time - received[i - 1].frame_time);
+    EXPECT_LE(received[i].frame_time, task_runner_->NowTicks());
+  }
+}
+
+// Covers platforms or headless drivers where eglSwapBuffers returns in 1 ms
+// without blocking even when the EGL surface buffer queue is full, verifying
+// that steady-state frame production never exceeds the target refresh rate.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       ThrottlesSteadyStateRateWhenSwapBuffersNeverBlocks) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        obs_->last_begin_frame_args = args;
+        received.push_back(args);
+      }));
+
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, received.size());
+
+  for (int i = 0; i < 2; ++i) {
+    task_runner_->AdvanceMockTickClock(base::Microseconds(1000));
+    source_->DidFinishFrame(obs_.get());
+    task_runner_->RunUntilIdle();
+  }
+  ASSERT_EQ(3u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(100000),
+            received[2].frame_time);
+
+  // A 4th frame wants frame_time = 116666 us while Now() is only 103000 us.
+  task_runner_->AdvanceMockTickClock(base::Microseconds(1000));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(3u, received.size());
+  EXPECT_TRUE(task_runner_->HasPendingTask());
+
+  task_runner_->FastForwardTo(base::TimeTicks() + base::Microseconds(116666));
+  ASSERT_EQ(4u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(116666),
+            received[3].frame_time);
+}
+
+// Covers genuine UI freezes (> 2 VSyncs) and short idle pauses, verifying that
+// frame_time advances by missed VSync multiples when the buffer queue drains
+// while remaining strictly monotonic across rapid RemoveObserver/AddObserver.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       AdvancesByMissedIntervalsAfterGenuineBufferQueueUnderrunOrIdlePause) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        obs_->last_begin_frame_args = args;
+        received.push_back(args);
+      }));
+
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  for (int i = 0; i < 2; ++i) {
+    task_runner_->AdvanceMockTickClock(base::Microseconds(1000));
+    source_->DidFinishFrame(obs_.get());
+    task_runner_->RunUntilIdle();
+  }
+  ASSERT_EQ(3u, received.size());
+
+  // 60 ms freeze (102000 -> 162000 us) drains the 2-buffer cushion by 1 VSync.
+  task_runner_->AdvanceMockTickClock(base::Microseconds(60000));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(4u, received.size());
+  EXPECT_EQ(base::TimeTicks() + base::Microseconds(133332),
+            received[3].frame_time);
+
+  // Rapidly toggling RemoveObserver / AddObserver 2 ms later preserves
+  // monotonicity rather than rewinding by 2 * kIntervalUs.
+  source_->RemoveObserver(obs_.get());
+  task_runner_->AdvanceMockTickClock(base::Microseconds(2000));
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(5u, received.size());
+  EXPECT_GT(received[4].frame_time, received[3].frame_time);
+}
+
+// Covers multi-observer coordination where DisplayScheduler subscribes
+// mid-frame while the renderer is still preparing a 24 ms frame, verifying
+// MISSED join delivery with an unexpired deadline and barrier synchronization.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       SynchronizesMultipleObserversAndDeliversMissedArgsToLateJoiner) {
+  NiceMock<MockBeginFrameObserver> renderer_obs;
+  NiceMock<MockBeginFrameObserver> display_obs;
+  std::vector<BeginFrameArgs> renderer_args;
+  std::vector<BeginFrameArgs> display_args;
+  ON_CALL(renderer_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        renderer_obs.last_begin_frame_args = args;
+        renderer_args.push_back(args);
+      }));
+  ON_CALL(display_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        display_obs.last_begin_frame_args = args;
+        display_args.push_back(args);
+      }));
+
+  source_->AddObserver(&renderer_obs);
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, renderer_args.size());
+
+  task_runner_->AdvanceMockTickClock(base::Microseconds(20000));
+  source_->AddObserver(&display_obs);
+  ASSERT_EQ(1u, display_args.size());
+  EXPECT_EQ(BeginFrameArgs::MISSED, display_args[0].type);
+  EXPECT_EQ(renderer_args[0].frame_time, display_args[0].frame_time);
+  EXPECT_GT(display_args[0].deadline, task_runner_->NowTicks());
+
+  source_->DidFinishFrame(&display_obs);
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(1u, renderer_args.size());
+
+  task_runner_->AdvanceMockTickClock(base::Microseconds(4000));
+  source_->DidFinishFrame(&renderer_obs);
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(2u, renderer_args.size());
+  EXPECT_EQ(2u, display_args.size());
+
+  source_->RemoveObserver(&display_obs);
+  source_->RemoveObserver(&renderer_obs);
+}
+
+// Covers 50 Hz TV displays (20 ms VSync interval), verifying that once
+// OnUpdateVSyncParameters delivers a 20 ms interval, animation frame_time steps
+// switch cleanly to 20 ms increments.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       AdaptsStepIntervalWhenDisplayRefreshRateUpdatesTo50Hz) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        obs_->last_begin_frame_args = args;
+        received.push_back(args);
+      }));
+
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), base::Milliseconds(20));
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  task_runner_->AdvanceMockTickClock(base::Milliseconds(8));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+
+  ASSERT_EQ(2u, received.size());
+  EXPECT_EQ(base::Milliseconds(20),
+            received[1].frame_time - received[0].frame_time);
+  EXPECT_EQ(base::Milliseconds(20), received[1].interval);
+}
+
+// Covers browser startup where multiple CompositorFrameSinkSupport / Display
+// observers subscribe while a BeginFrame tick timer is already armed, and one
+// observer unsubscribes synchronously inside OnBeginFrame() after delivering
+// presentation timing.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       HandlesConcurrentObserverRegistrationWhileTimerActiveAndSyncRemoval) {
+  NiceMock<MockBeginFrameObserver> transient_obs;
+  NiceMock<MockBeginFrameObserver> renderer_obs;
+  std::vector<BeginFrameArgs> renderer_args;
+
+  ON_CALL(transient_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        transient_obs.last_begin_frame_args = args;
+        source_->RemoveObserver(&transient_obs);
+      }));
+  ON_CALL(renderer_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        renderer_obs.last_begin_frame_args = args;
+        renderer_args.push_back(args);
+      }));
+
+  source_->AddObserver(&transient_obs);
+  source_->AddObserver(&renderer_obs);
+  source_->ScheduleTickAtForTesting(task_runner_->NowTicks() +
+                                    base::Milliseconds(1));
+  task_runner_->FastForwardBy(base::Milliseconds(1));
+
+  ASSERT_EQ(1u, renderer_args.size());
+  task_runner_->AdvanceMockTickClock(base::Milliseconds(6));
+  source_->DidFinishFrame(&renderer_obs);
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(2u, renderer_args.size());
+
+  source_->RemoveObserver(&renderer_obs);
+}
+
+// Covers Android TV match-content-frame-rate transitions from 24 Hz cinema
+// playback back to 60 Hz browsing UI: when an armed tick timer is waiting on a
+// 41.67 ms (24 Hz) deadline and OnUpdateVSyncParameters switches to 60 Hz, the
+// timer must re-clamp immediately to the shorter 16.67 ms interval rather than
+// stalling until the stale 24 Hz deadline.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       ReclampsArmedTimerWhenRefreshRateIncreasesFrom24HzTo60Hz) {
+  std::vector<BeginFrameArgs> received;
+  ON_CALL(*obs_, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        obs_->last_begin_frame_args = args;
+        received.push_back(args);
+      }));
+
+  const base::TimeDelta k24Hz = base::Hertz(24);
+  const base::TimeDelta k60Hz = base::Hertz(60);
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), k24Hz);
+
+  // Pre-fill steady state at 24 Hz so the next BeginFrame arms a future timer
+  // 41.67 ms ahead of last_frame_time_.
+  source_->AddObserver(obs_.get());
+  task_runner_->RunUntilIdle();
+  for (int i = 0; i < 2; ++i) {
+    task_runner_->AdvanceMockTickClock(base::Milliseconds(1));
+    source_->DidFinishFrame(obs_.get());
+    task_runner_->RunUntilIdle();
+  }
+  ASSERT_EQ(3u, received.size());
+  const base::TimeTicks steady_frame_time = received.back().frame_time;
+
+  // Complete frame 3 at t = steady_frame_time + 2 ms: timer arms at +41.67 ms.
+  task_runner_->AdvanceMockTickClock(base::Milliseconds(1));
+  source_->DidFinishFrame(obs_.get());
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(3u, received.size());
+  EXPECT_TRUE(task_runner_->HasPendingTask());
+
+  // Switch display back to 60 Hz: timer must re-clamp to steady_frame_time +
+  // 16.67 ms instead of waiting 41.67 ms.
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), k60Hz);
+  task_runner_->FastForwardTo(steady_frame_time + k60Hz);
+  ASSERT_EQ(4u, received.size());
+  EXPECT_EQ(steady_frame_time + k60Hz, received[3].frame_time);
+  EXPECT_EQ(k60Hz, received[3].interval);
+}
+
+class RecordingOutputSurface : public FakeSoftwareOutputSurface {
+ public:
+  RecordingOutputSurface(int max_pending_swaps, bool surface_control_enabled)
+      : FakeSoftwareOutputSurface(std::make_unique<SoftwareOutputDevice>()) {
+    capabilities_.pending_swap_params.max_pending_swaps = max_pending_swaps;
+#if BUILDFLAG(IS_ANDROID)
+    capabilities_.android_surface_control_feature_enabled =
+        surface_control_enabled;
+#endif  // BUILDFLAG(IS_ANDROID)
+  }
+
+  void SetUpdateVSyncParametersCallback(
+      UpdateVSyncParametersCallback callback) override {
+    vsync_callback_bound_ = true;
+    FakeSoftwareOutputSurface::SetUpdateVSyncParametersCallback(
+        std::move(callback));
+  }
+
+#if BUILDFLAG(IS_ANDROID)
+  void SetNominalVSyncInterval(base::TimeDelta interval) override {
+    recorded_nominal_intervals_.push_back(interval);
+  }
+
+  const std::vector<base::TimeDelta>& recorded_nominal_intervals() const {
+    return recorded_nominal_intervals_;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+
+  bool vsync_callback_bound() const { return vsync_callback_bound_; }
+
+ private:
+  bool vsync_callback_bound_ = false;
+#if BUILDFLAG(IS_ANDROID)
+  std::vector<base::TimeDelta> recorded_nominal_intervals_;
+#endif  // BUILDFLAG(IS_ANDROID)
+};
+
+class RecordingOutputSurfaceProvider : public OutputSurfaceProvider {
+ public:
+  RecordingOutputSurfaceProvider(int max_pending_swaps,
+                                 bool surface_control_enabled)
+      : max_pending_swaps_(max_pending_swaps),
+        surface_control_enabled_(surface_control_enabled) {}
+
+  std::unique_ptr<DisplayCompositorMemoryAndTaskController> CreateGpuDependency(
+      bool gpu_compositing,
+      gpu::SurfaceHandle surface_handle) override {
+    return nullptr;
+  }
+
+  std::unique_ptr<OutputSurface> CreateOutputSurface(
+      gpu::SurfaceHandle surface_handle,
+      bool gpu_compositing,
+      mojom::DisplayClient* display_client,
+      DisplayCompositorMemoryAndTaskController* gpu_dependency,
+      const RendererSettings& renderer_settings,
+      const DebugRendererSettings* debug_settings) override {
+    auto surface = std::make_unique<RecordingOutputSurface>(
+        max_pending_swaps_, surface_control_enabled_);
+    last_surface_ = surface.get();
+    return surface;
+  }
+
+  gpu::SharedImageManager* GetSharedImageManager() override { return nullptr; }
+  gpu::SyncPointManager* GetSyncPointManager() override { return nullptr; }
+  gpu::Scheduler* GetGpuScheduler() override { return nullptr; }
+
+  RecordingOutputSurface* last_surface() const { return last_surface_; }
+
+ private:
+  int max_pending_swaps_;
+  bool surface_control_enabled_;
+  raw_ptr<RecordingOutputSurface, DanglingUntriaged> last_surface_ = nullptr;
+};
+
+struct TestRootSinkBindings {
+  mojom::RootCompositorFrameSinkParamsPtr BuildParams(
+      const FrameSinkId& frame_sink_id,
+      bool disable_frame_rate_limit = false,
+      float refresh_rate = 60.f) {
+    auto params = mojom::RootCompositorFrameSinkParams::New();
+    params->frame_sink_id = frame_sink_id;
+    params->widget = gpu::kNullSurfaceHandle;
+    params->gpu_compositing = false;
+    params->disable_frame_rate_limit = disable_frame_rate_limit;
+#if BUILDFLAG(IS_ANDROID)
+    params->refresh_rate = refresh_rate;
+#endif  // BUILDFLAG(IS_ANDROID)
+    params->compositor_frame_sink =
+        compositor_frame_sink.BindNewEndpointAndPassReceiver();
+    params->compositor_frame_sink_client =
+        compositor_frame_sink_client.BindInterfaceRemote();
+    params->display_private = display_private.BindNewEndpointAndPassReceiver();
+    params->display_client = display_client.BindRemote();
+    return params;
+  }
+
+  mojo::AssociatedRemote<mojom::CompositorFrameSink> compositor_frame_sink;
+  MockCompositorFrameSinkClient compositor_frame_sink_client;
+  mojo::AssociatedRemote<mojom::DisplayPrivate> display_private;
+  MockDisplayClient display_client;
+};
+
+// Covers the default-OFF startup path on a 3-buffer surface: when
+// features::kCobaltBufferedSwapPacing is disabled, RootCompositorFrameSinkImpl
+// must not instantiate CobaltBufferedSwapBeginFrameSource.
+TEST(CobaltBufferedSwapRootSinkTest,
+     DefaultOffDoesNotActivateBufferedSwapBeginFrameSource) {
+  RecordingOutputSurfaceProvider provider(/*max_pending_swaps=*/2,
+                                          /*surface_control_enabled=*/false);
+  MockGpuServiceImpl gpu_service;
+  FrameSinkManagerImpl::InitParams init_params(&provider);
+  init_params.gpu_service = &gpu_service;
+  FrameSinkManagerImpl manager(std::move(init_params));
+
+  constexpr FrameSinkId kRootId(1, 1);
+  manager.RegisterFrameSinkId(kRootId, /*report_activation=*/true);
+  TestRootSinkBindings bindings;
+  DebugRendererSettings debug_settings;
+  auto root_sink = RootCompositorFrameSinkImpl::Create(
+      bindings.BuildParams(kRootId), &manager, &provider,
+      BeginFrameSource::kNotRestartableId,
+      /*run_all_compositor_stages_before_draw=*/false, &debug_settings,
+      /*hint_session_factory=*/nullptr);
+  ASSERT_NE(nullptr, root_sink);
+  EXPECT_FALSE(root_sink->using_buffered_swap_begin_frame_source_for_testing());
+  root_sink.reset();
+  manager.InvalidateFrameSinkId(kRootId);
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+// Covers non-Android Cobalt startup with kCobaltBufferedSwapPacing enabled:
+// normal paced mode activates CobaltBufferedSwapBeginFrameSource on surfaces
+// with max_pending_swaps >= 2, while --disable-frame-rate-limit stays on
+// BackToBackBeginFrameSource.
+TEST(CobaltBufferedSwapRootSinkTest,
+     EnablesBufferedSwapSourceOnNonAndroidUnlessFrameRateLimitDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  RecordingOutputSurfaceProvider provider(/*max_pending_swaps=*/2,
+                                          /*surface_control_enabled=*/false);
+  MockGpuServiceImpl gpu_service;
+  FrameSinkManagerImpl::InitParams init_params(&provider);
+  init_params.gpu_service = &gpu_service;
+  FrameSinkManagerImpl manager(std::move(init_params));
+  DebugRendererSettings debug_settings;
+
+  constexpr FrameSinkId kRootId1(1, 1);
+  manager.RegisterFrameSinkId(kRootId1, /*report_activation=*/true);
+  TestRootSinkBindings bindings1;
+  auto paced_sink = RootCompositorFrameSinkImpl::Create(
+      bindings1.BuildParams(kRootId1, /*disable_frame_rate_limit=*/false),
+      &manager, &provider, BeginFrameSource::kNotRestartableId,
+      /*run_all_compositor_stages_before_draw=*/false, &debug_settings,
+      /*hint_session_factory=*/nullptr);
+  ASSERT_NE(nullptr, paced_sink);
+  EXPECT_TRUE(paced_sink->using_buffered_swap_begin_frame_source_for_testing());
+  paced_sink.reset();
+  manager.InvalidateFrameSinkId(kRootId1);
+
+  constexpr FrameSinkId kRootId2(1, 2);
+  manager.RegisterFrameSinkId(kRootId2, /*report_activation=*/true);
+  TestRootSinkBindings bindings2;
+  auto back_to_back_sink = RootCompositorFrameSinkImpl::Create(
+      bindings2.BuildParams(kRootId2, /*disable_frame_rate_limit=*/true),
+      &manager, &provider, BeginFrameSource::kNotRestartableId,
+      /*run_all_compositor_stages_before_draw=*/false, &debug_settings,
+      /*hint_session_factory=*/nullptr);
+  ASSERT_NE(nullptr, back_to_back_sink);
+  EXPECT_FALSE(
+      back_to_back_sink->using_buffered_swap_begin_frame_source_for_testing());
+  back_to_back_sink.reset();
+  manager.InvalidateFrameSinkId(kRootId2);
+}
+#else
+// Covers Kimono Android TV safety boundaries: SurfaceControl must never
+// replace ExternalBeginFrameSourceAndroid, whereas non-SurfaceControl Option B
+// activates CobaltBufferedSwapBeginFrameSource without binding
+// SetUpdateVSyncParametersCallback and forwards authoritative refresh rates to
+// OutputSurface on Create() and UpdateRefreshRate().
+TEST(CobaltBufferedSwapRootSinkTest,
+     AndroidRespectsSurfaceControlAndPropagatesRefreshRates) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kCobaltBufferedSwapPacing,
+       features::kCobaltBufferedSwapReplaceChoreographer},
+      {});
+
+  MockGpuServiceImpl gpu_service;
+  DebugRendererSettings debug_settings;
+
+  // 1. SurfaceControl enabled: must stay on ExternalBeginFrameSourceAndroid.
+  {
+    RecordingOutputSurfaceProvider sc_provider(
+        /*max_pending_swaps=*/2, /*surface_control_enabled=*/true);
+    FrameSinkManagerImpl::InitParams init_params(&sc_provider);
+    init_params.gpu_service = &gpu_service;
+    FrameSinkManagerImpl manager(std::move(init_params));
+
+    constexpr FrameSinkId kScRootId(2, 1);
+    manager.RegisterFrameSinkId(kScRootId, /*report_activation=*/true);
+    TestRootSinkBindings bindings;
+    auto root_sink = RootCompositorFrameSinkImpl::Create(
+        bindings.BuildParams(kScRootId, /*disable_frame_rate_limit=*/false,
+                             /*refresh_rate=*/60.f),
+        &manager, &sc_provider, BeginFrameSource::kNotRestartableId,
+        /*run_all_compositor_stages_before_draw=*/false, &debug_settings,
+        /*hint_session_factory=*/nullptr);
+    ASSERT_NE(nullptr, root_sink);
+    EXPECT_FALSE(
+        root_sink->using_buffered_swap_begin_frame_source_for_testing());
+    root_sink.reset();
+    manager.InvalidateFrameSinkId(kScRootId);
+  }
+
+  // 2. Non-SurfaceControl Android TV with 24 Hz cinema -> 60 Hz switch.
+  {
+    RecordingOutputSurfaceProvider gl_provider(
+        /*max_pending_swaps=*/2, /*surface_control_enabled=*/false);
+    FrameSinkManagerImpl::InitParams init_params(&gl_provider);
+    init_params.gpu_service = &gpu_service;
+    FrameSinkManagerImpl manager(std::move(init_params));
+
+    constexpr FrameSinkId kGlRootId(2, 2);
+    manager.RegisterFrameSinkId(kGlRootId, /*report_activation=*/true);
+    TestRootSinkBindings bindings;
+    auto root_sink = RootCompositorFrameSinkImpl::Create(
+        bindings.BuildParams(kGlRootId, /*disable_frame_rate_limit=*/false,
+                             /*refresh_rate=*/24.f),
+        &manager, &gl_provider, BeginFrameSource::kNotRestartableId,
+        /*run_all_compositor_stages_before_draw=*/false, &debug_settings,
+        /*hint_session_factory=*/nullptr);
+    ASSERT_NE(nullptr, root_sink);
+    EXPECT_TRUE(
+        root_sink->using_buffered_swap_begin_frame_source_for_testing());
+    ASSERT_NE(nullptr, gl_provider.last_surface());
+    EXPECT_FALSE(gl_provider.last_surface()->vsync_callback_bound());
+    ASSERT_EQ(1u,
+              gl_provider.last_surface()->recorded_nominal_intervals().size());
+    EXPECT_EQ(base::Hertz(24),
+              gl_provider.last_surface()->recorded_nominal_intervals()[0]);
+
+    root_sink->UpdateRefreshRate(60.f);
+    ASSERT_EQ(2u,
+              gl_provider.last_surface()->recorded_nominal_intervals().size());
+    EXPECT_EQ(base::Hertz(60),
+              gl_provider.last_surface()->recorded_nominal_intervals()[1]);
+
+    root_sink.reset();
+    manager.InvalidateFrameSinkId(kGlRootId);
+  }
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+}  // namespace
+}  // namespace viz

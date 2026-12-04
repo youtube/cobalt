@@ -38,6 +38,11 @@
 #include "ui/gl/scoped_make_current.h"
 #include "ui/gl/sync_control_vsync_provider.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/feature_list.h"
+#include "ui/gl/gl_features.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using ui::GetLastEGLErrorString;
 
 namespace gl {
@@ -432,6 +437,11 @@ bool NativeViewGLSurfaceEGL::Initialize(GLSurfaceFormat format) {
 
   presentation_helper_ =
       std::make_unique<GLSurfacePresentationHelper>(GetVSyncProvider());
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  if (!nominal_vsync_interval_.is_zero()) {
+    presentation_helper_->SetNominalVSyncInterval(nominal_vsync_interval_);
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   return true;
 }
 
@@ -524,6 +534,11 @@ void NativeViewGLSurfaceEGL::SetEnableSwapTimestamps() {
   // initialized.
   presentation_helper_ =
       std::make_unique<GLSurfacePresentationHelper>(GetVSyncProvider());
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  if (!nominal_vsync_interval_.is_zero()) {
+    presentation_helper_->SetNominalVSyncInterval(nominal_vsync_interval_);
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 }
 
 bool NativeViewGLSurfaceEGL::InitializeNativeWindow() {
@@ -949,6 +964,26 @@ gfx::VSyncProvider* NativeViewGLSurfaceEGL::GetVSyncProvider() {
   return vsync_provider_external_ ? vsync_provider_external_.get()
                                   : vsync_provider_internal_.get();
 }
+
+#if BUILDFLAG(IS_COBALT)
+int NativeViewGLSurfaceEGL::GetBufferCount() const {
+  if (!vsync_provider_external_ && !vsync_provider_internal_ &&
+      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
+    return 3;
+  }
+  return GLSurfaceEGL::GetBufferCount();
+}
+
+#if BUILDFLAG(IS_ANDROID)
+void NativeViewGLSurfaceEGL::SetNominalVSyncInterval(base::TimeDelta interval) {
+  nominal_vsync_interval_ =
+      interval.is_positive() ? interval : base::TimeDelta();
+  if (presentation_helper_) {
+    presentation_helper_->SetNominalVSyncInterval(nominal_vsync_interval_);
+  }
+}
+#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
 
 void NativeViewGLSurfaceEGL::SetVSyncEnabled(bool enabled) {
   DCHECK(GLContext::GetCurrent() && GLContext::GetCurrent()->IsCurrent(this));
