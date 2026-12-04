@@ -292,5 +292,47 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
 }
 
+TEST(DecoderBufferAllocatorNonParameterizedTest, InitialBufferCapacityMetric) {
+  base::HistogramTester histogram_tester;
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(kInitialBufferCapacityHistogram, 0, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 512 * 1024, 0);
+    histogram_tester.ExpectBucketCount(kInitialBufferCapacityHistogram, 1, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 4 * 1024 * 1024, 0);
+    histogram_tester.ExpectBucketCount(kInitialBufferCapacityHistogram, 4, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 21 * 1024 * 1024, 0);
+    histogram_tester.ExpectBucketCount(kInitialBufferCapacityHistogram, 21, 1);
+  }
+
+  histogram_tester.ExpectTotalCount(kInitialBufferCapacityHistogram, 4);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricNotRecordedWhenDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      media::kCobaltDisableDecoderBufferAllocator);
+
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, 4 * 1024 * 1024, 0);
+  histogram_tester.ExpectTotalCount(kInitialBufferCapacityHistogram, 0);
+}
+
 }  // namespace
 }  // namespace media
