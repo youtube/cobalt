@@ -84,6 +84,14 @@ BASE_FEATURE(kCobaltKeepWebGLContextsOnBackground,
              "CobaltKeepWebGLContextsOnBackground",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, Cobalt's compositor GL context requests OpenGL ES 3.2 and
+// dynamically falls back through 3.1, 3.0, and 2.0 to negotiate the highest
+// version supported by ANGLE or the native driver. Disabling this feature
+// reverts compositor context creation to OpenGL ES 3.0.
+BASE_FEATURE(kCobaltMaximizeCompositorEsVersion,
+             "CobaltMaximizeCompositorEsVersion",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, uses Android SurfaceControl for the display compositor with
 // Starboard media, removes the primary UI plane, and releases VizBufferQueue UI

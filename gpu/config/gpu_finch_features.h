@@ -27,6 +27,7 @@ GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltDecodedImagesMetrics);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                        kCobaltDecodedImagesMetricsInterval);
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltKeepWebGLContextsOnBackground);
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltMaximizeCompositorEsVersion);
 
 #if BUILDFLAG(IS_ANDROID)
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);

@@ -177,7 +177,14 @@ bool GLContextEGL::InitializeImpl(GLSurface* compatible_surface,
     // Can only request 2.0 or 3.0 contexts without the EGL_KHR_create_context
     // extension, DCHECK to make sure we update the code to support devices
     // without this extension
+#if BUILDFLAG(IS_COBALT)
+    // Without EGL_KHR_create_context only major versions (2.0 or 3.0) can be
+    // passed via EGL_CONTEXT_CLIENT_VERSION, so ignore any requested minor
+    // version.
+    context_client_minor_version = 0;
+#else
     DCHECK(context_client_minor_version == 0);
+#endif
   }
 
   bool is_swangle = IsSwiftShaderGLImplementation(GetGLImplementationParts());
@@ -368,6 +375,49 @@ bool GLContextEGL::InitializeImpl(GLSurface* compatible_surface,
   // it might indicate that an unsupported ES version was requested. Try
   // falling back to a lower version.
   GLint error = eglGetError();
+#if BUILDFLAG(IS_COBALT)
+  if ((gl_display_->ext->b_EGL_KHR_no_config_context ||
+       context_client_minor_version > 0) &&
+      (error == EGL_BAD_MATCH || error == EGL_BAD_ATTRIBUTE)) {
+    // Set up the list of versions to try: 3.2 -> 3.1 -> 3.0 -> 2.0
+    std::vector<std::pair<EGLint, EGLint>> candidate_versions;
+    if (context_client_major_version == 3 &&
+        context_client_minor_version == 2) {
+      candidate_versions.emplace_back(3, 1);
+      candidate_versions.emplace_back(3, 0);
+      candidate_versions.emplace_back(2, 0);
+    } else if (context_client_major_version == 3 &&
+               context_client_minor_version == 1) {
+      candidate_versions.emplace_back(3, 0);
+      candidate_versions.emplace_back(2, 0);
+    } else if (context_client_major_version == 3 &&
+               context_client_minor_version == 0) {
+      candidate_versions.emplace_back(2, 0);
+    }
+
+    for (const auto& version : candidate_versions) {
+      if (!ChangeContextAttributes(context_attributes,
+                                   EGL_CONTEXT_MAJOR_VERSION, version.first) ||
+          (gl_display_->ext->b_EGL_KHR_create_context &&
+           !ChangeContextAttributes(context_attributes,
+                                    EGL_CONTEXT_MINOR_VERSION,
+                                    version.second))) {
+        break;
+      }
+
+      context_ =
+          eglCreateContext(gl_display_->GetDisplay(), config_,
+                           share_group() ? share_group()->GetHandle() : nullptr,
+                           context_attributes.data());
+      // Stop searching as soon as a context is successfully created.
+      if (context_) {
+        return true;
+      } else {
+        error = eglGetError();
+      }
+    }
+  }
+#else
   if (gl_display_->ext->b_EGL_KHR_no_config_context &&
       (error == EGL_BAD_MATCH || error == EGL_BAD_ATTRIBUTE)) {
     // Set up the list of versions to try: 3.1 -> 3.0 -> 2.0
@@ -401,6 +451,7 @@ bool GLContextEGL::InitializeImpl(GLSurface* compatible_surface,
       }
     }
   }
+#endif
 
   LOG(ERROR) << "eglCreateContext failed with error "
              << GetEGLErrorString(error);

@@ -204,8 +204,20 @@ gl::GLContextAttribs GenerateGLContextAttribsForCompositor(
     force_es2_context = true;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  // Request the highest OpenGL ES 3.x version (3.2) and let GLContextEGL fall
+  // back through 3.1 -> 3.0 -> 2.0 based on runtime driver and ANGLE support.
+  attribs.client_major_es_version = force_es2_context ? 2 : 3;
+  attribs.client_minor_es_version =
+      (!force_es2_context &&
+       base::FeatureList::IsEnabled(
+           features::kCobaltMaximizeCompositorEsVersion))
+          ? 2
+          : 0;
+#else
   attribs.client_major_es_version = force_es2_context ? 2 : 3;
   attribs.client_minor_es_version = 0;
+#endif
 
   return attribs;
 }

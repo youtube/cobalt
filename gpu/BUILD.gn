@@ -553,7 +553,10 @@ test("gpu_unittests") {
   }
 
   if (is_cobalt) {
-    sources += [ "command_buffer/common/in_process_raster_payload_unittest.cc" ]
+    sources += [
+      "command_buffer/common/in_process_raster_payload_unittest.cc",
+      "command_buffer/service/service_utils_unittest.cc",
+    ]
   }
 
   if (enable_validating_command_decoder) {
