@@ -31,20 +31,23 @@ namespace cobalt {
 
 namespace {
 
+template <typename T>
 struct Watcher {
   scoped_refptr<base::SequencedTaskRunner> task_runner;
-  SurfaceVideoSize::Callback callback;
+  base::RepeatingCallback<void(const T&)> callback;
   uint64_t id;
 
-  void Notify(const gfx::Size& size) const {
-    task_runner->PostTask(FROM_HERE, base::BindOnce(callback, size));
+  void Notify(const T& value) const {
+    task_runner->PostTask(FROM_HERE, base::BindOnce(callback, value));
   }
 };
 
 struct Entry {
   bool has_surface = false;
   gfx::Size size;
-  std::optional<Watcher> watcher;
+  SurfaceVideoSize::Playback playback;
+  std::optional<Watcher<gfx::Size>> watcher;
+  std::optional<Watcher<SurfaceVideoSize::Playback>> playback_watcher;
 };
 
 class Registry {
@@ -60,6 +63,7 @@ class Registry {
     it->second.has_surface = has_surface;
     if (!has_surface) {
       it->second.size = gfx::Size();
+      UpdatePlayback(it->second, SurfaceVideoSize::Playback());
     }
     EraseIfUnused(it);
   }
@@ -88,8 +92,9 @@ class Registry {
     base::AutoLock lock(lock_);
     Entry& entry = entries_[surface];
     const uint64_t id = next_id_++;
-    entry.watcher = Watcher{base::SequencedTaskRunner::GetCurrentDefault(),
-                            std::move(callback), id};
+    entry.watcher =
+        Watcher<gfx::Size>{base::SequencedTaskRunner::GetCurrentDefault(),
+                           std::move(callback), id};
     if (!entry.size.IsEmpty()) {
       entry.watcher->Notify(entry.size);
     }
@@ -107,12 +112,59 @@ class Registry {
     EraseIfUnused(it);
   }
 
+  void SetPlayback(const base::UnguessableToken& surface,
+                   const SurfaceVideoSize::Playback& playback) {
+    base::AutoLock lock(lock_);
+    auto it = entries_.find(surface);
+    if (it == entries_.end() || !it->second.has_surface) {
+      return;
+    }
+    UpdatePlayback(it->second, playback);
+  }
+
+  uint64_t WatchPlayback(const base::UnguessableToken& surface,
+                         SurfaceVideoSize::PlaybackCallback callback) {
+    base::AutoLock lock(lock_);
+    Entry& entry = entries_[surface];
+    const uint64_t id = next_id_++;
+    entry.playback_watcher = Watcher<SurfaceVideoSize::Playback>{
+        base::SequencedTaskRunner::GetCurrentDefault(), std::move(callback),
+        id};
+    if (entry.playback != SurfaceVideoSize::Playback()) {
+      entry.playback_watcher->Notify(entry.playback);
+    }
+    return id;
+  }
+
+  void UnwatchPlayback(const base::UnguessableToken& surface, uint64_t id) {
+    base::AutoLock lock(lock_);
+    auto it = entries_.find(surface);
+    if (it == entries_.end() || !it->second.playback_watcher ||
+        it->second.playback_watcher->id != id) {
+      return;
+    }
+    it->second.playback_watcher.reset();
+    EraseIfUnused(it);
+  }
+
  private:
   using Entries = std::map<base::UnguessableToken, Entry>;
 
+  void UpdatePlayback(Entry& entry, const SurfaceVideoSize::Playback& playback)
+      EXCLUSIVE_LOCKS_REQUIRED(lock_) {
+    if (entry.playback == playback) {
+      return;
+    }
+    entry.playback = playback;
+    if (entry.playback_watcher) {
+      entry.playback_watcher->Notify(playback);
+    }
+  }
+
+  // An entry without a surface has no size and the default playback.
   void EraseIfUnused(Entries::iterator it) EXCLUSIVE_LOCKS_REQUIRED(lock_) {
     if (!it->second.has_surface && it->second.size.IsEmpty() &&
-        !it->second.watcher) {
+        !it->second.watcher && !it->second.playback_watcher) {
       entries_.erase(it);
     }
   }
@@ -154,6 +206,25 @@ base::ScopedClosureRunner SurfaceVideoSize::Watch(
       base::BindOnce([](const base::UnguessableToken& surface,
                         uint64_t id) { Registry::Get().Unwatch(surface, id); },
                      surface, id));
+}
+
+// static
+void SurfaceVideoSize::SetPlayback(const base::UnguessableToken& surface,
+                                   const Playback& playback) {
+  Registry::Get().SetPlayback(surface, playback);
+}
+
+// static
+base::ScopedClosureRunner SurfaceVideoSize::WatchPlayback(
+    const base::UnguessableToken& surface,
+    PlaybackCallback callback) {
+  const uint64_t id =
+      Registry::Get().WatchPlayback(surface, std::move(callback));
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](const base::UnguessableToken& surface, uint64_t id) {
+        Registry::Get().UnwatchPlayback(surface, id);
+      },
+      surface, id));
 }
 
 }  // namespace cobalt

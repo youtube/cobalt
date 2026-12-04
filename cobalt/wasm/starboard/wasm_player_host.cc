@@ -329,6 +329,11 @@ struct WasmPlayerHost::Player {
 
   SbPlayer sb_player = kSbPlayerInvalid;
   uint32_t surface = 0;
+  // As the guest last set them. A player counts as playing once the guest sets
+  // a rate above 0. Starboard's own default is 1, but counting it would report
+  // a player that the guest creates paused as playing until it sets the rate.
+  double playback_rate = 0;
+  double volume = 1;
   std::optional<Bounds> bounds;
   std::unique_ptr<CallbackContext> context;
   std::map<const void*, std::unique_ptr<SampleCopy>> samples;
@@ -576,6 +581,7 @@ void WasmPlayerHost::Destroy(uint32_t player) {
   }
   std::unique_ptr<Player> destroyed = std::move(it->second);
   players_.erase(it);
+  PublishPlayback(destroyed->surface);
   {
     base::AutoLock lock(destroyed->context->lock);
     destroyed->context->destroyed = true;
@@ -696,7 +702,12 @@ bool WasmPlayerHost::SetPlaybackRate(uint32_t player, double playback_rate) {
                                      std::abs(playback_rate) <= 1e3))) {
     return false;
   }
-  return sbplayer_->SetPlaybackRate(p->sb_player, playback_rate);
+  if (!sbplayer_->SetPlaybackRate(p->sb_player, playback_rate)) {
+    return false;
+  }
+  p->playback_rate = playback_rate;
+  PublishPlayback(p->surface);
+  return true;
 }
 
 void WasmPlayerHost::SetVolume(uint32_t player, double volume) {
@@ -705,6 +716,8 @@ void WasmPlayerHost::SetVolume(uint32_t player, double volume) {
   // Prevents float-to-int UB in the PulseAudio sink.
   if (p && volume >= 0 && volume <= 1) {
     sbplayer_->SetVolume(p->sb_player, volume);
+    p->volume = volume;
+    PublishPlayback(p->surface);
   }
 }
 
@@ -910,6 +923,23 @@ void WasmPlayerHost::SetSurfaceVideoSize(
     SurfaceVideoSize::Set(surface->second.token,
                           gfx::Size(info.frame_width, info.frame_height));
   }
+}
+
+void WasmPlayerHost::PublishPlayback(uint32_t surface) const {
+  auto it = surfaces_.find(surface);
+  if (it == surfaces_.end()) {
+    return;
+  }
+  // Over the surface's players, so that one that replaces another keeps the
+  // surface playing.
+  SurfaceVideoSize::Playback playback;
+  for (const auto& [id, player] : players_) {
+    if (player->surface == surface && player->playback_rate > 0) {
+      playback.playing = true;
+      playback.audible |= player->volume > 0;
+    }
+  }
+  SurfaceVideoSize::SetPlayback(it->second.token, playback);
 }
 
 void WasmPlayerHost::OnDestroyFinished() {

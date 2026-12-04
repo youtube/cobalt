@@ -180,6 +180,8 @@ class WasmPlayerHost : public cobalt::media::mojom::VideoGeometryChangeClient {
   void ApplyBounds(Player& player);
   void SetSurfaceVideoSize(const Player& player,
                            const SbMediaVideoStreamInfo& info) const;
+  // Tells `surface`'s <video> whether the surface's players play.
+  void PublishPlayback(uint32_t surface) const;
 
   void OnDeallocateSample(uint32_t player, const void* sample_buffer);
   void OnDestroyFinished();

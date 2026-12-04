@@ -33,6 +33,9 @@
 #include "cc/layers/video_layer.h"
 #include "cobalt/wasm/starboard/surface_video_size.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
+#include "media/base/audio_codecs.h"
+#include "media/base/media_content_type.h"
+#include "media/base/video_codecs.h"
 #include "media/base/video_frame.h"
 #include "media/base/video_transformation.h"
 #include "third_party/blink/public/platform/web_media_player_client.h"
@@ -45,6 +48,7 @@
 
 // media_player_client.h uses KURL without including it.
 #include "third_party/blink/renderer/platform/media/media_player_client.h"  // nogncheck
+#include "third_party/blink/renderer/platform/media/player_id_generator.h"  // nogncheck
 #include "third_party/blink/renderer/platform/weborigin/kurl.h"  // nogncheck
 
 namespace content {
@@ -100,6 +104,10 @@ class HoleFrameProvider : public cc::VideoFrameProvider {
 // Shows a hole for the Wasm surface `overlay_plane_id`. It plays nothing:
 // the Wasm module drives the surface's players, and the compositor reports
 // the hole's position to their host.
+//
+// The host reports whether those players play. This player plays and pauses
+// the element to match, and reports that as the element's playback, so that
+// the browser's media session, which only knows about elements, follows it.
 class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
  public:
   WasmHoleWebMediaPlayer(
@@ -115,6 +123,10 @@ class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
     size_watch_ = cobalt::SurfaceVideoSize::Watch(
         overlay_plane_id,
         base::BindRepeating(&WasmHoleWebMediaPlayer::OnVideoSizeChanged,
+                            weak_factory_.GetWeakPtr()));
+    playback_watch_ = cobalt::SurfaceVideoSize::WatchPlayback(
+        overlay_plane_id,
+        base::BindRepeating(&WasmHoleWebMediaPlayer::OnPlaybackChanged,
                             weak_factory_.GetWeakPtr()));
   }
   WasmHoleWebMediaPlayer(const WasmHoleWebMediaPlayer&) = delete;
@@ -138,8 +150,20 @@ class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
                                   weak_factory_.GetWeakPtr()));
     return kImmediate;
   }
-  void Play() override { paused_ = false; }
-  void Pause(PauseReason) override { paused_ = true; }
+  void Play() override {
+    paused_ = false;
+    // The browser ignores the start of a player that it has no metadata for.
+    ReportMetadata();
+    client_->DidPlayerStartPlaying();
+  }
+  void Pause(PauseReason) override {
+    // The element calls this for every pause request, even while paused.
+    if (paused_) {
+      return;
+    }
+    paused_ = true;
+    client_->DidPlayerPaused(/*stream_ended=*/false);
+  }
   void Seek(double) override {}
   void SetRate(double) override {}
   void SetVolume(double) override {}
@@ -157,7 +181,9 @@ class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
     return true;
   }
   bool HasVideo() const override { return true; }
-  bool HasAudio() const override { return false; }
+  // The surface's players carry the audio. Their tracks aren't visible here,
+  // so assume there is one.
+  bool HasAudio() const override { return true; }
   gfx::Size NaturalSize() const override { return natural_size_; }
   gfx::Size VisibleSize() const override { return natural_size_; }
   bool Paused() const override { return paused_; }
@@ -199,8 +225,49 @@ class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
   }
   void RecordAutoPictureInPictureInfo(
       const media::PictureInPictureEventsInfo::AutoPipInfo&) override {}
+  // The browser keys the element's player by this ID, so it has to be unique
+  // in the frame, as WebMediaPlayerImpl's is.
+  int GetPlayerId() override { return player_id_; }
 
  private:
+  // The surface's players started or stopped playing, or became audible.
+  void OnPlaybackChanged(const cobalt::SurfaceVideoSize::Playback& playback) {
+    was_audible_ |= playback.playing && playback.audible;
+    // Only when the players' state changes: the browser may pause the element
+    // while they play, e.g. as the app loses audio focus, and the element then
+    // stays paused until they next start.
+    if (playback.playing != players_playing_) {
+      players_playing_ = playback.playing;
+      // The element calls Play() or Pause().
+      if (players_playing_) {
+        client_->ResumePlayback();
+      } else {
+        client_->PausePlayback(PauseReason::kPauseRequestedInternally);
+      }
+    }
+    if (!paused_) {
+      // The players were unmuted while playing.
+      ReportMetadata();
+    }
+  }
+
+  // Reports whether the playback counts as audible. As with
+  // WebMediaPlayerImpl, it does once it has played unmuted, so that muted
+  // playback doesn't take audio focus.
+  void ReportMetadata() {
+    const bool has_audio = HasAudio() && was_audible_;
+    if (reported_has_audio_ == has_audio) {
+      return;
+    }
+    reported_has_audio_ = has_audio;
+    // kPersistent makes the session request full audio focus and be
+    // controllable by the system.
+    client_->DidMediaMetadataChange(
+        has_audio, /*has_video=*/true, media::AudioCodec::kUnknown,
+        media::VideoCodec::kUnknown, media::MediaContentType::kPersistent,
+        /*is_encrypted_media=*/false);
+  }
+
   void FinishLoad() {
     video_layer_ =
         cc::VideoLayer::Create(provider_.get(), media::VideoTransformation());
@@ -233,7 +300,15 @@ class WasmHoleWebMediaPlayer final : public blink::WebMediaPlayer {
   NetworkState network_state_ = kNetworkStateEmpty;
   ReadyState ready_state_ = kReadyStateHaveNothing;
   bool paused_ = true;
+  const int player_id_ = blink::GetNextMediaPlayerId();
+  // Whether the surface's players play, as their host last reported.
+  bool players_playing_ = false;
+  // Whether they have played with a volume above 0.
+  bool was_audible_ = false;
+  // What ReportMetadata() last reported, if anything.
+  std::optional<bool> reported_has_audio_;
   base::ScopedClosureRunner size_watch_;
+  base::ScopedClosureRunner playback_watch_;
   base::WeakPtrFactory<WasmHoleWebMediaPlayer> weak_factory_{this};
 };
 
