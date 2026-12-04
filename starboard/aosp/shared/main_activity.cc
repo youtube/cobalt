@@ -37,6 +37,7 @@
 #include "starboard/aosp/shared/window_surface.h"
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
+#include "starboard/loader_app/loader_app_switches.h"
 #include "starboard/system.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -91,8 +92,7 @@ void AppendDefaultSwitches(std::vector<std::string>* args) {
   // reads it. The switch also makes Evergreen download uncompressed updates,
   // which take more storage than compressed ones.
   if (CanMapCore()) {
-    args->push_back(std::string("--") +
-                    loader_app_switches::kLoaderUseMemoryMappedFile);
+    args->push_back(std::string("--") + loader_app::kLoaderUseMemoryMappedFile);
   }
 }
 

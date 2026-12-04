@@ -61,10 +61,12 @@ Because Evergreen support is required for certification, partners deploy officia
    wget $COBALT_CRX_URL -O $LOCAL_CRX_DIR/cobalt_prebuilt.crx
    ```
 
-   To start faster and use less memory, use the `.crx` without `_compressed`
-   in its name, for example `..._sbversion-18_qa.crx`. The loader then maps
-   its `libcobalt.so` straight from the APK instead of decompressing
-   `libcobalt.lz4` into memory, at the cost of a bigger APK.
+   For a faster launch, use the `.crx` without `_compressed` in its name, for
+   example `..._sbversion-18_qa.crx`. The loader then maps its
+   `libcobalt.so` straight from the APK instead of decompressing
+   `libcobalt.lz4` into anonymous memory. Its code pages are file-backed, so
+   the system can drop and reload them instead of swapping them. The APK is
+   larger, because it stores the core uncompressed.
 
    With the uncompressed `.crx`, Evergreen also downloads its updates
    uncompressed, so they take more storage.
