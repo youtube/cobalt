@@ -166,6 +166,28 @@ size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
   }
   return std::max(limit_mb, kMemoryMB1080p);
 }
+
+namespace {
+
+// Whether Cobalt caps the GPU tile memory with
+// GetCobaltDefaultGpuMemoryLimitMB() when neither the command line nor the
+// CobaltForceGpuMemAvailable feature sets a limit.
+constexpr bool kCobaltCapsGpuMemoryByDefault =
+#if BUILDFLAG(IS_ANDROIDTV)
+    // Android TV, 32- and 64-bit. Without the cap, Cobalt's low-end device
+    // mode gets Chromium's 96 MB Android budget at every UI resolution, which
+    // is too small for a 4K UI until a server config raises it (b/586564688).
+    true;
+#elif defined(ARCH_CPU_32_BITS)
+    // Other 32-bit platforms, where the address space is constrained.
+    true;
+#else
+    // Other 64-bit platforms keep Chromium's defaults, so that high-end
+    // devices are not capped.
+    false;
+#endif
+
+}  // namespace
 #endif  // BUILDFLAG(IS_COBALT)
 
 // static
@@ -200,19 +222,10 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltForceGpuMemAvailable)) {
     force_gpu_mem_mb = base::features::kCobaltForceGpuMemAvailableMb.Get();
-#if defined(ARCH_CPU_32_BITS)
-  } else {
-    // On 32-bit devices (e.g. arm), where the address space is constrained,
-    // cap the GPU tile memory by default. The cap steps up with the UI
-    // resolution and is bounded by device memory (see
-    // GetCobaltDefaultGpuMemoryLimitMB()).
-    // 64-bit devices are excluded to avoid capping high-end devices that
-    // require higher memory budgets for 4K UI rendering. The
-    // CobaltForceGpuMemAvailable Finch feature above overrides this default.
+  } else if (kCobaltCapsGpuMemoryByDefault) {
     force_gpu_mem_mb = base::checked_cast<int>(GetCobaltDefaultGpuMemoryLimitMB(
         initial_screen_size, initial_device_scale_factor,
         base::SysInfo::AmountOfActualPhysicalMemoryMB()));
-#endif  // defined(ARCH_CPU_32_BITS)
   }
   if (force_gpu_mem_mb > 0) {
     actual.bytes_limit_when_visible =
