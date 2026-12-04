@@ -253,6 +253,10 @@ BASE_FEATURE(kCobaltDirectTiling,
              "CobaltDirectTiling",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kCobaltDirectTilingAsyncImageDecode,
+             "CobaltDirectTilingAsyncImageDecode",
+             FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
