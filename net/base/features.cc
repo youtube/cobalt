@@ -798,6 +798,13 @@ BASE_FEATURE(kCobaltQuicReadBatch,
              base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<int> kCobaltQuicReadBatchPackets{
     &kCobaltQuicReadBatch, "CobaltQuicReadBatch_packets", 16};
+
+BASE_FEATURE(kCobaltSimpleCacheIndexBound,
+             "CobaltSimpleCacheIndexBound",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+const base::FeatureParam<base::TimeDelta> kCobaltSimpleCacheIndexMaxWriteDelay{
+    &kCobaltSimpleCacheIndexBound,
+    "CobaltSimpleCacheIndexBound_max_write_delay", base::Seconds(30)};
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace net::features

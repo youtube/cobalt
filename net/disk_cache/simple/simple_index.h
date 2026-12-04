@@ -318,6 +318,12 @@ class NET_EXPORT_PRIVATE SimpleIndex final {
   const int caching_prioritization_factor_;
   const uint64_t caching_prioritization_period_in_seconds_;
 
+#if BUILDFLAG(IS_COBALT)
+  // Tracks the deadline by which a postponed disk write must run when
+  // `net::features::kCobaltSimpleCacheIndexBound` is enabled.
+  base::TimeTicks write_to_disk_deadline_;
+#endif  // BUILDFLAG(IS_COBALT)
+
   base::WeakPtrFactory<SimpleIndex> weak_ptr_factory_{this};
 };
 
