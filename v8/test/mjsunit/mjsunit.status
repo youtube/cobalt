@@ -438,6 +438,7 @@
   'regress/regress-crbug-1041232': [SKIP],
   'regress/regress-499721612': [SKIP],
   'regress/wasm/regress-1010272': [SKIP],
+  'regress/wasm/regress-531302064': [SKIP],
   'wasm/atomics-stress': [SKIP],
   'wasm/atomics64-stress': [SKIP],
   'wasm/atomics-memory64': [SKIP],
@@ -2903,6 +2904,8 @@
   'es6/typedarray-of': [SKIP],
   'compiler/osr-block-scope': [SKIP],
   'regress/regress-425583995': [SKIP],
+  'regress/regress-490446682': [SKIP],
+  'regress/regress-506499280-extended': [SKIP],
 
   # Needs temporal:
   'regress/regress-463593768': [SKIP],

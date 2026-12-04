@@ -1182,14 +1182,13 @@ void FetchLoaderBase::PerformHTTPFetch(ExceptionState& exception_state) {
     request.SetFetchRetryOptions(fetch_request_data_->RetryOptions().value());
   }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   request.SetBrowsingTopics(fetch_request_data_->BrowsingTopics());
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
   request.SetAdAuctionHeaders(fetch_request_data_->AdAuctionHeaders());
-  request.SetAttributionReportingEligibility(
-      fetch_request_data_->AttributionReportingEligibility());
-  request.SetAttributionReportingSupport(
-      fetch_request_data_->AttributionSupport());
   request.SetSharedStorageWritableOptedIn(
       fetch_request_data_->SharedStorageWritable());
 

@@ -40,6 +40,7 @@
 #include "src/compiler/turboshaft/required-optimization-reducer.h"
 #include "src/compiler/turboshaft/sidetable.h"
 #include "src/compiler/turboshaft/simplified-optimization-reducer.h"
+#include "src/compiler/turboshaft/snapshot-table.h"
 #include "src/compiler/turboshaft/turbolev-early-lowering-reducer-inl.h"
 #include "src/compiler/turboshaft/turbolev-frontend-pipeline.h"
 #include "src/compiler/turboshaft/utils.h"
@@ -120,12 +121,19 @@ MachineType MachineTypeFor(maglev::ValueRepresentation repr) {
 template <typename T, typename... Nodes>
 concept Either = (std::is_same_v<T, Nodes> || ...);
 
+// A SnapshotTable mapping exception phi owner registers to the Maglev node that
+// flows into them, tracked per predecessor. See BlockOriginTrackingReducer.
+using MaglevNodeTable = SnapshotTable<const maglev::ValueNode*>;
+using MaglevNodeKey = MaglevNodeTable::Key;
+using MaglevNodeSnapshot = MaglevNodeTable::Snapshot;
+
 // This reducer tracks the Maglev origin of the Turboshaft blocks that we build
 // during the translation. This is then used when reordering Phi inputs.
 template <class Next>
 class BlockOriginTrackingReducer : public Next {
  public:
   TURBOSHAFT_REDUCER_BOILERPLATE(BlockOriginTracking)
+
   void SetMaglevInputBlock(const maglev::BasicBlock* block) {
     maglev_input_block_ = block;
   }
@@ -136,6 +144,39 @@ class BlockOriginTrackingReducer : public Next {
     Next::Bind(block);
     DCHECK_NOT_NULL(maglev_input_block_);
     turboshaft_block_origins_[block->index()] = maglev_input_block_;
+    StartExceptionPhiInputSnapshot(block);
+  }
+
+  // Seals the previously bound block's Maglev-node snapshot and starts
+  // {block}'s by resetting the table to its predecessors, so that
+  // GetExceptionPhiInput resolves the exception-phi input as recorded by
+  // its (single) throwing predecessor.
+  void StartExceptionPhiInputSnapshot(Block* block) {
+    if (!exception_phi_input_table_.IsSealed()) {
+      DCHECK_NOT_NULL(exception_phi_input_snapshot_block_);
+      block_to_exception_phi_input_snapshot_[exception_phi_input_snapshot_block_
+                                                 ->index()]
+          .Set(exception_phi_input_table_.Seal());
+    }
+    exception_phi_input_predecessors_.clear();
+    for (const Block* pred : block->PredecessorsIterable()) {
+      MaglevNodeTable::MaybeSnapshot pred_snapshot =
+          block_to_exception_phi_input_snapshot_[pred->index()];
+      DCHECK(pred_snapshot.has_value());
+      exception_phi_input_predecessors_.push_back(pred_snapshot.value());
+    }
+    // We intentionally don't pass a merge function: GetExceptionPhiInput
+    // is only ever read in a block dominated by a single throwing predecessor,
+    // so we never depend on a real merge (for a block with several
+    // predecessors, values that diverged since the common ancestor are simply
+    // dropped).
+    // TODO(dmercadier): avoid tracking a snapshot for every block. We could
+    // instead always start a fresh snapshot and, right before
+    // InsertTaggingForPhis, seed one with the single throwing predecessor's
+    // snapshot.
+    exception_phi_input_table_.StartNewSnapshot(
+        base::VectorOf(exception_phi_input_predecessors_));
+    exception_phi_input_snapshot_block_ = block;
   }
 
   const maglev::BasicBlock* GetMaglevOrigin(const Block* block) {
@@ -143,13 +184,54 @@ class BlockOriginTrackingReducer : public Next {
     return turboshaft_block_origins_[block->index()];
   }
 
+  void SetExceptionPhiInput(interpreter::Register reg,
+                            const maglev::ValueNode* node) {
+    if (__ generating_unreachable_operations()) return;
+    exception_phi_input_table_.Set(ExceptionPhiInputKeyFor(reg), node);
+  }
+  const maglev::ValueNode* GetExceptionPhiInput(interpreter::Register reg) {
+    return exception_phi_input_table_.Get(ExceptionPhiInputKeyFor(reg));
+  }
+
   SourcePosition GetSourcePositionFor(OpIndex index) {
     return SourcePosition::Unknown();
   }
 
  private:
+  // Returns the (lazily created) SnapshotTable key tracking the Maglev node of
+  // {reg}'s exception phi.
+  MaglevNodeKey ExceptionPhiInputKeyFor(interpreter::Register reg) {
+    auto it = register_to_exception_phi_input_key_.find(reg.index());
+    if (it == register_to_exception_phi_input_key_.end()) {
+      it =
+          register_to_exception_phi_input_key_
+              .insert({reg.index(), exception_phi_input_table_.NewKey(nullptr)})
+              .first;
+    }
+    return it->second;
+  }
+
   const maglev::BasicBlock* maglev_input_block_ = nullptr;
   GrowingBlockSidetable<const maglev::BasicBlock*> turboshaft_block_origins_{
+      __ phase_zone()};
+
+  // {exception_phi_input_table_} maps each exception phi's owner register to
+  // the Maglev node that flows into it, tracked per predecessor. It is used
+  // when translating exception phis, which might need to be re-tagged depending
+  // on the Maglev ValueRepresentation of their input (e.g. to distinguish Int32
+  // from Uint32, or Float64 from HoleyFloat64). We can't key this on the
+  // Turboshaft OpIndex of the value, because reducers can collapse Maglev nodes
+  // with distinct representations to a single OpIndex; the Maglev node, on the
+  // other hand, uniquely determines the representation. Because the value can
+  // differ per throwing predecessor, we snapshot the table in lockstep with
+  // block binds (like VariableReducer does for Variables).
+  MaglevNodeTable exception_phi_input_table_{__ phase_zone()};
+  ZoneUnorderedMap<int, MaglevNodeKey> register_to_exception_phi_input_key_{
+      __ phase_zone()};
+  GrowingBlockSidetable<MaglevNodeTable::MaybeSnapshot>
+      block_to_exception_phi_input_snapshot_{__ phase_zone()};
+  const Block* exception_phi_input_snapshot_block_ = nullptr;
+  ZoneVector<MaglevNodeSnapshot> exception_phi_input_predecessors_{
       __ phase_zone()};
 };
 
@@ -520,7 +602,6 @@ class GraphBuildingNodeProcessor {
         block_mapping_(temp_zone),
         regs_to_vars_(temp_zone),
         loop_single_edge_predecessors_(temp_zone),
-        maglev_representations_(temp_zone),
         generator_analyzer_(temp_zone),
         bailout_(bailout) {}
 
@@ -814,11 +895,13 @@ class GraphBuildingNodeProcessor {
     IterCatchHandlerPhis(maglev_catch_handler, [&](interpreter::Register owner,
                                                    Variable var) {
       DCHECK_NE(owner, interpreter::Register::virtual_accumulator());
-      V<Any> ts_idx = __ GetVariable(var);
-      DCHECK(maglev_representations_.contains(ts_idx));
-      switch (maglev_representations_[ts_idx]) {
+      const maglev::ValueNode* maglev_value = __ GetExceptionPhiInput(owner);
+      DCHECK_NOT_NULL(maglev_value);
+      V<Any> ts_idx = Map(maglev_value);
+      switch (maglev_value->value_representation()) {
         case maglev::ValueRepresentation::kTagged:
-          // Already tagged, nothing to do.
+          // Already tagged, we just forward the value into the phi's Variable.
+          __ SetVariable(var, ts_idx);
           break;
         case maglev::ValueRepresentation::kInt32:
           __ SetVariable(var, __ ConvertInt32ToNumber(V<Word32>::Cast(ts_idx)));
@@ -1126,7 +1209,7 @@ class GraphBuildingNodeProcessor {
   }
   maglev::ProcessResult Process(maglev::Uint32Constant* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node, __ TypeHintUint32(__ Word32Constant(node->value())));
+    SetMap(node, __ Word32Constant(node->value()));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::IntPtrConstant* node,
@@ -4711,7 +4794,7 @@ class GraphBuildingNodeProcessor {
       right = __ Word32BitwiseAnd(right, 0x1f);
     }
     V<Word32> ts_op = __ Word32ShiftRightLogical(Map(node->LeftInput()), right);
-    SetMap(node, __ TypeHintUint32(ts_op));
+    SetMap(node, ts_op);
     return maglev::ProcessResult::kContinue;
   }
 
@@ -5125,7 +5208,7 @@ class GraphBuildingNodeProcessor {
   maglev::ProcessResult Process(maglev::TruncateUint32ToInt32* node,
                                 const maglev::ProcessingState& state) {
     // This doesn't matter in Turboshaft: both Uint32 and Int32 are Word32.
-    SetMap(node, __ TypeHintInt32(Map(node->ValueInput())));
+    SetMap(node, Map(node->ValueInput()));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::CheckedInt32ToUint32* node,
@@ -5134,7 +5217,7 @@ class GraphBuildingNodeProcessor {
     __ DeoptimizeIf(__ Int32LessThan(Map(node->ValueInput()), 0), frame_state,
                     DeoptimizeReason::kNotUint32,
                     node->eager_deopt_info()->feedback_to_update());
-    SetMap(node, __ TypeHintUint32(Map(node->ValueInput())));
+    SetMap(node, Map(node->ValueInput()));
     return maglev::ProcessResult::kContinue;
   }
 
@@ -5144,7 +5227,7 @@ class GraphBuildingNodeProcessor {
     __ DeoptimizeIf(__ Int32LessThan(Map(node->ValueInput()), 0), frame_state,
                     DeoptimizeReason::kNotInt32,
                     node->eager_deopt_info()->feedback_to_update());
-    SetMap(node, __ TypeHintInt32(Map(node->ValueInput())));
+    SetMap(node, Map(node->ValueInput()));
     return maglev::ProcessResult::kContinue;
   }
 
@@ -5158,8 +5241,7 @@ class GraphBuildingNodeProcessor {
                                   std::numeric_limits<int32_t>::max()),
         frame_state, DeoptimizeReason::kNotInt32,
         node->eager_deopt_info()->feedback_to_update());
-    SetMap(node, __ TypeHintInt32(
-                     __ TruncateWordPtrToWord32(Map(node->ValueInput()))));
+    SetMap(node, __ TruncateWordPtrToWord32(Map(node->ValueInput())));
     return maglev::ProcessResult::kContinue;
   }
 
@@ -5173,14 +5255,13 @@ class GraphBuildingNodeProcessor {
                                   std::numeric_limits<uint32_t>::max()),
         frame_state, DeoptimizeReason::kNotUint32,
         node->eager_deopt_info()->feedback_to_update());
-    SetMap(node, __ TypeHintUint32(
-                     __ TruncateWordPtrToWord32(Map(node->ValueInput()))));
+    SetMap(node, __ TruncateWordPtrToWord32(Map(node->ValueInput())));
     return maglev::ProcessResult::kContinue;
   }
 
   maglev::ProcessResult Process(maglev::UnsafeInt32ToUint32* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node, __ TypeHintUint32(Map(node->ValueInput())));
+    SetMap(node, Map(node->ValueInput()));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::CheckedObjectToIndex* node,
@@ -5304,8 +5385,12 @@ class GraphBuildingNodeProcessor {
     SetMap(node, result);
     return maglev::ProcessResult::kContinue;
   }
-  maglev::ProcessResult Process(maglev::TruncateFloat64AsSafeIntToInt32* node,
-                                const maglev::ProcessingState& state) {
+  template <Either<maglev::TruncateFloat64AsSafeIntToInt32,
+                   maglev::TruncateHoleyFloat64AsSafeIntToInt32>
+                T>
+  maglev::ProcessResult Process(T* node, const maglev::ProcessingState& state) {
+    // HoleyFloat64 shares the Float64 machine representation; the hole is a NaN
+    // pattern which fails the AdditiveSafeInteger check and deopts.
     GET_FRAME_STATE_MAYBE_ABORT(frame_state, node->eager_deopt_info());
     auto feedback = node->eager_deopt_info()->feedback_to_update();
     V<Word64> value = __ ChangeFloat64ToAdditiveSafeIntegerOrDeopt(
@@ -5408,19 +5493,19 @@ class GraphBuildingNodeProcessor {
                     node->eager_deopt_info()->feedback_to_update());
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
 
-    SetMap(node, __ TypeHintFloat64(input));
+    SetMap(node, input);
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::UnsafeHoleyFloat64ToFloat64* node,
                                 const maglev::ProcessingState& state) {
     V<Float64> input = Map(node->ValueInput());
-    SetMap(node, __ TypeHintFloat64(input));
+    SetMap(node, input);
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::UnsafeFloat64ToHoleyFloat64* node,
                                 const maglev::ProcessingState& state) {
     V<Float64> input = Map(node->ValueInput());
-    SetMap(node, __ TypeHintHoleyFloat64(input));
+    SetMap(node, input);
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::ConvertHoleToUndefined* node,
@@ -6898,7 +6983,7 @@ class GraphBuildingNodeProcessor {
 
       builder_.IterCatchHandlerPhis(
           catch_block_, [this, compact_frame, maglev_unit](
-                            interpreter::Register owner, Variable var) {
+                            interpreter::Register owner, Variable) {
             DCHECK_NE(owner, interpreter::Register::virtual_accumulator());
 
             const maglev::ValueNode* maglev_value =
@@ -6914,10 +6999,12 @@ class GraphBuildingNodeProcessor {
 
             DCHECK(!maglev_value->Is<maglev::Identity>());
             DCHECK(!maglev_value->Is<maglev::VirtualObject>());
-            V<Any> ts_value = builder_.Map(maglev_value);
-            __ SetVariable(var, ts_value);
-            builder_.RecordRepresentation(ts_value,
-                                          maglev_value->value_representation());
+            // Record the Maglev node (rather than its Turboshaft OpIndex): the
+            // OpIndex can be shared by nodes of distinct representations, but
+            // the Maglev node uniquely determines the representation used to
+            // re-tag the exception phi. The phi's Turboshaft value is set
+            // later, when binding the catch handler, in InsertTaggingForPhis.
+            __ SetExceptionPhiInput(owner, maglev_value);
           });
     }
 
@@ -6929,18 +7016,6 @@ class GraphBuildingNodeProcessor {
       // checking that the current_catch_block is indeed nullptr when the scope
       // is created).
       __ set_current_catch_block(nullptr);
-
-      if (catch_block_ == nullptr) return;
-      if (!catch_block_->has_phi()) return;
-
-      // We clear the Variables that we've set when initializing the scope, in
-      // order to avoid creating Phis for such Variables. These are really only
-      // meant to be used when translating the Phis in the catch handler, and
-      // when the scope is destroyed, we shouldn't be in the Catch handler yet.
-      builder_.IterCatchHandlerPhis(
-          catch_block_, [this](interpreter::Register, Variable var) {
-            __ SetVariable(var, V<Object>::Invalid());
-          });
     }
 
    private:
@@ -7060,12 +7135,6 @@ class GraphBuildingNodeProcessor {
     }
   }
 
-  void RecordRepresentation(OpIndex idx, maglev::ValueRepresentation repr) {
-    DCHECK_IMPLIES(maglev_representations_.contains(idx),
-                   maglev_representations_[idx] == repr);
-    maglev_representations_.insert_or_assign(idx, repr);
-  }
-
   V<NativeContext> native_context() {
     DCHECK(native_context_.valid());
     return native_context_;
@@ -7123,15 +7192,6 @@ class GraphBuildingNodeProcessor {
   // return values, we set {second_return_value_} to the 2nd projection, and
   // then use it when translating GetSecondReturnedValue.
   V<Object> second_return_value_ = V<Object>::Invalid();
-
-  // {maglev_representations_} contains a map from Turboshaft OpIndex to
-  // ValueRepresentation of the corresponding Maglev node. This is used when
-  // translating exception phis: they might need to be re-tagged, and we need to
-  // know the Maglev ValueRepresentation to distinguish between Float64 and
-  // HoleyFloat64 (both of which would have Float64 RegisterRepresentation in
-  // Turboshaft, but they need to be tagged differently).
-  ZoneAbslFlatHashMap<OpIndex, maglev::ValueRepresentation>
-      maglev_representations_;
 
   GeneratorAnalyzer generator_analyzer_;
   static constexpr int kDefaultSwitchVarValue = -1;

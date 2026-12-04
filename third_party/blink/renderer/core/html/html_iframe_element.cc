@@ -285,6 +285,8 @@ void HTMLIFrameElement::ParseAttribute(
       should_call_did_change_attributes = true;
       UseCounter::Count(GetDocument(), WebFeature::kIFrameCSPAttribute);
     }
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   } else if (name == html_names::kBrowsingtopicsAttr) {
     if (GetExecutionContext() &&
@@ -305,6 +307,7 @@ void HTMLIFrameElement::ParseAttribute(
       }
     }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
   } else if (name == html_names::kAdauctionheadersAttr &&
              GetExecutionContext()) {
     if (!GetExecutionContext()->IsSecureContext()) {
@@ -648,6 +651,8 @@ void HTMLIFrameElement::DidChangeAttributes() {
   attributes->parsed_csp_attribute = csp.empty() ? nullptr : std::move(csp[0]);
   attributes->credentialless = credentialless_;
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (RuntimeEnabledFeatures::TopicsAPIEnabled(GetExecutionContext()) &&
       GetExecutionContext()->IsSecureContext()) {
@@ -656,6 +661,7 @@ void HTMLIFrameElement::DidChangeAttributes() {
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
   if (GetExecutionContext()->IsSecureContext()) {
     attributes->ad_auction_headers =
         FastHasAttribute(html_names::kAdauctionheadersAttr);

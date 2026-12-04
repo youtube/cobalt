@@ -6,10 +6,8 @@
 
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
-#include "services/network/public/mojom/attribution.mojom-blink.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/core/dom/document.h"
-#include "third_party/blink/renderer/core/frame/attribution_src_loader.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
@@ -120,15 +118,6 @@ Resource* PreloadRequest::Start(Document* document) {
   resource_request.SetExpectedPublicKeys(integrity_metadata_);
   resource_request.SetFetchPriorityHint(fetch_priority_hint_);
 
-  // Disable issue logging to avoid duplicates, since `CanRegister()` will be
-  // called again later.
-  if (is_attribution_reporting_eligible_img_or_script_ &&
-      document->domWindow()->GetFrame()->GetAttributionSrcLoader()->CanRegister(
-          url, /*element=*/nullptr, /*log_issues=*/false)) {
-    resource_request.SetAttributionReportingEligibility(
-        network::mojom::AttributionReportingEligibility::kEventSourceOrTrigger);
-  }
-
   bool shared_storage_writable_opted_in =
       shared_storage_writable_opted_in_ &&
       RuntimeEnabledFeatures::SharedStorageAPIEnabled(document->domWindow()) &&
@@ -141,6 +130,8 @@ Resource* PreloadRequest::Start(Document* document) {
     UseCounter::Count(document, WebFeature::kSharedStorageAPI_Image_Attribute);
   }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   bool browsing_topics =
       browsing_topics_eligible_ && RuntimeEnabledFeatures::TopicsAPIEnabled() &&
@@ -149,6 +140,7 @@ Resource* PreloadRequest::Start(Document* document) {
   resource_request.SetBrowsingTopics(browsing_topics);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
   ResourceLoaderOptions options(document->domWindow()->GetCurrentWorld());
   options.initiator_info = initiator_info;
   FetchParameters params(std::move(resource_request), options);

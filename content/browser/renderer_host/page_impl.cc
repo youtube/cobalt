@@ -20,9 +20,12 @@
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
 #include "content/browser/renderer_host/render_view_host_delegate.h"
 #include "content/browser/renderer_host/render_view_host_impl.h"
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/shared_storage/shared_storage_features.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/peak_gpu_memory_tracker_factory.h"
 #include "content/public/browser/render_view_host.h"
@@ -39,6 +42,8 @@ namespace content {
 
 PageImpl::PageImpl(RenderFrameHostImpl& rfh, PageDelegate& delegate)
     : main_document_(rfh), delegate_(delegate) {
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (base::FeatureList::IsEnabled(features::kSharedStorageSelectURLLimit)) {
     select_url_overall_budget_ =
@@ -47,6 +52,7 @@ PageImpl::PageImpl(RenderFrameHostImpl& rfh, PageDelegate& delegate)
         features::kSharedStorageSelectURLBitBudgetPerSitePerPageLoad.Get();
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
 #if BUILDFLAG(IS_ANDROID)
   page_proxy_ = std::make_unique<PageProxy>(this);
@@ -373,6 +379,8 @@ base::flat_map<std::string, std::string> PageImpl::GetKeyboardLayoutMap() {
   return GetMainDocument().GetRenderWidgetHost()->GetKeyboardLayoutMap();
 }
 
+<<<<<<< ours
+=======
 int32_t PageImpl::GetSavedQueryResultIndexOrStoreCallback(
     const url::Origin& context_origin,
     const url::Origin& data_origin,
@@ -475,6 +483,7 @@ PageImpl::CheckAndMaybeDebitSelectURLBudgets(const net::SchemefulSite& site,
   return blink::SharedStorageSelectUrlBudgetStatus::kSufficientBudget;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
+>>>>>>> theirs
 
 void PageImpl::TakeLoadingMemoryTracker(NavigationRequest* request) {
   CHECK(IsPrimary());

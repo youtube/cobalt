@@ -424,6 +424,9 @@ void StorageHandler::SetRenderer(int process_host_id,
   RenderProcessHost* process = RenderProcessHost::FromID(process_host_id);
   StoragePartition* new_storage_partition =
       process ? process->GetStoragePartition() : nullptr;
+<<<<<<< ours
+
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (interest_group_tracking_enabled_) {
     // Transfer observer registration from old frame's StoragePartition to new;
@@ -432,6 +435,7 @@ void StorageHandler::SetRenderer(int process_host_id,
     SetInterestGroupTrackingInternal(new_storage_partition, true);
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
   storage_partition_ = new_storage_partition;
   frame_host_ = frame_host;
 }
@@ -440,8 +444,12 @@ Response StorageHandler::Disable() {
   cache_storage_observer_.reset();
   indexed_db_observer_.reset();
   quota_override_handle_.reset();
+<<<<<<< ours
+
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   SetInterestGroupTracking(false);
+>>>>>>> theirs
   SetSharedStorageTracking(false);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   quota_manager_observer_.reset();
@@ -905,6 +913,8 @@ StorageHandler::IndexedDBObserver* StorageHandler::GetIndexedDBObserver() {
   return indexed_db_observer_.get();
 }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 SharedStorageRuntimeManager* StorageHandler::GetSharedStorageRuntimeManager() {
   if (!storage_partition_) {
@@ -928,6 +938,7 @@ StorageHandler::GetSharedStorageManager() {
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
 storage::QuotaManagerProxy* StorageHandler::GetQuotaManagerProxy() {
   DCHECK(storage_partition_);
 
@@ -1067,6 +1078,8 @@ void StorageHandler::ClearTrustTokens(
       base::BindOnce(&SendClearTrustTokensStatus, std::move(callback)));
 }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::OnInterestGroupAccessed(
     base::optional_ref<const std::string> auction_id,
@@ -1215,86 +1228,19 @@ void SendSharedStorageMetadata(
 
   callback->sendSuccess(std::move(protocol_metadata));
 }
+>>>>>>> theirs
 
-}  // namespace
 
 void StorageHandler::GetSharedStorageMetadata(
     const std::string& owner_origin_string,
     std::unique_ptr<GetSharedStorageMetadataCallback> callback) {
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  manager->GetMetadata(
-      std::move(owner_origin),
-      base::BindOnce(&SendSharedStorageMetadata, std::move(callback)));
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-
-namespace {
-
-void RetrieveSharedStorageEntries(
-    std::unique_ptr<StorageHandler::GetSharedStorageEntriesCallback> callback,
-    storage::SharedStorageManager::EntriesResult entries_result) {
-  if (entries_result.result !=
-      storage::SharedStorageManager::OperationResult::kSuccess) {
-    callback->sendFailure(Response::ServerError("Database error"));
-    return;
-  }
-
-  auto entries = std::make_unique<
-      protocol::Array<protocol::Storage::SharedStorageEntry>>();
-
-  for (const auto& entry : entries_result.entries) {
-    auto protocol_entry = protocol::Storage::SharedStorageEntry::Create()
-                              .SetKey(entry.first)
-                              .SetValue(entry.second)
-                              .Build();
-    entries->push_back(std::move(protocol_entry));
-  }
-
-  callback->sendSuccess(std::move(entries));
-}
-
-}  // namespace
 
 void StorageHandler::GetSharedStorageEntries(
     const std::string& owner_origin_string,
     std::unique_ptr<GetSharedStorageEntriesCallback> callback) {
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  manager->GetEntriesForDevTools(
-      owner_origin,
-      base::BindOnce(&RetrieveSharedStorageEntries, std::move(callback)));
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
 #else
 void StorageHandler::GetSharedStorageMetadata(
@@ -1309,6 +1255,8 @@ void StorageHandler::GetSharedStorageEntries(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 namespace {
 
@@ -1326,84 +1274,21 @@ void DispatchSharedStorageSetCallback(
 
 }  // namespace
 
+>>>>>>> theirs
 void StorageHandler::SetSharedStorageEntry(
     const std::string& owner_origin_string,
     const std::string& key,
     const std::string& value,
     std::optional<bool> ignore_if_present,
     std::unique_ptr<SetSharedStorageEntryCallback> callback) {
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  auto set_behavior =
-      ignore_if_present.value_or(false)
-          ? storage::SharedStorageManager::SetBehavior::kIgnoreIfPresent
-          : storage::SharedStorageManager::SetBehavior::kDefault;
-
-  manager->Set(
-      owner_origin, base::UTF8ToUTF16(key), base::UTF8ToUTF16(value),
-      base::BindOnce(&DispatchSharedStorageSetCallback, std::move(callback)),
-      set_behavior);
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
-
-namespace {
-
-template <typename CallbackType>
-void DispatchSharedStorageCallback(
-    std::unique_ptr<CallbackType> callback,
-    storage::SharedStorageManager::OperationResult result) {
-  if (result != storage::SharedStorageManager::OperationResult::kSuccess) {
-    callback->sendFailure(Response::ServerError("Database error"));
-    return;
-  }
-
-  callback->sendSuccess();
-}
-
-}  // namespace
 
 void StorageHandler::DeleteSharedStorageEntry(
     const std::string& owner_origin_string,
     const std::string& key,
     std::unique_ptr<DeleteSharedStorageEntryCallback> callback) {
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  manager->Delete(
-      owner_origin, base::UTF8ToUTF16(key),
-      base::BindOnce(
-          &DispatchSharedStorageCallback<DeleteSharedStorageEntryCallback>,
-          std::move(callback)));
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
 #else
 void StorageHandler::SetSharedStorageEntry(
@@ -1426,29 +1311,7 @@ void StorageHandler::DeleteSharedStorageEntry(
 void StorageHandler::ClearSharedStorageEntries(
     const std::string& owner_origin_string,
     std::unique_ptr<ClearSharedStorageEntriesCallback> callback) {
-  auto manager_or_response = GetSharedStorageManager();
-  if (std::holds_alternative<protocol::Response>(manager_or_response)) {
-    callback->sendFailure(std::get<protocol::Response>(manager_or_response));
-    return;
-  }
-
-  storage::SharedStorageManager* manager =
-      std::get<storage::SharedStorageManager*>(manager_or_response);
-  DCHECK(manager);
-
-  GURL owner_origin_url(owner_origin_string);
-  if (!owner_origin_url.is_valid()) {
-    callback->sendFailure(Response::InvalidParams("Invalid owner origin"));
-    return;
-  }
-  url::Origin owner_origin = url::Origin::Create(owner_origin_url);
-  DCHECK(!owner_origin.opaque());
-
-  manager->Clear(
-      owner_origin,
-      base::BindOnce(
-          &DispatchSharedStorageCallback<ClearSharedStorageEntriesCallback>,
-          std::move(callback)));
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 }
 #else
 void StorageHandler::ClearSharedStorageEntries(
@@ -1459,6 +1322,9 @@ void StorageHandler::ClearSharedStorageEntries(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
 Response StorageHandler::SetSharedStorageTracking(bool enable) {
+<<<<<<< ours
+  return Response::ServerError("Shared storage is disabled.");
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   // FIXME: this should remember the state and restore it
   // once the StorageRunTimeManager or the storage partition is available.
@@ -1480,12 +1346,16 @@ Response StorageHandler::SetSharedStorageTracking(bool enable) {
 #else
   return Response::ServerError("Shared storage is disabled.");
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 }
 
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::ResetSharedStorageBudget(
     const std::string& owner_origin_string,
     std::unique_ptr<ResetSharedStorageBudgetCallback> callback) {
+<<<<<<< ours
+  callback->sendFailure(Response::ServerError("Shared storage is disabled."));
+=======
   auto manager_or_response = GetSharedStorageManager();
   if (std::holds_alternative<protocol::Response>(manager_or_response)) {
     callback->sendFailure(std::get<protocol::Response>(manager_or_response));
@@ -1718,24 +1588,12 @@ void StorageHandler::OnSharedStorageAccessed(
       GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin,
       net::SchemefulSite(GURL(owner_origin)).Serialize(),
       std::move(protocol_params));
+>>>>>>> theirs
 }
 
-void StorageHandler::OnSharedStorageSelectUrlUrnUuidGenerated(
-    const GURL& urn_uuid) {}
-void StorageHandler::OnSharedStorageSelectUrlConfigPopulated(
-    const std::optional<FencedFrameConfig>& config) {}
 
-void StorageHandler::OnSharedStorageWorkletOperationExecutionFinished(
-    base::Time finished_time,
-    base::TimeDelta execution_time,
-    SharedStorageRuntimeManager::SharedStorageObserverInterface::AccessMethod
-        method,
-    int operation_id,
-    const base::UnguessableToken& worklet_devtools_token,
-    GlobalRenderFrameHostId main_frame_id,
-    const std::string& owner_origin) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-
+<<<<<<< ours
+=======
   frontend_->SharedStorageWorkletOperationExecutionFinished(
       finished_time.InSecondsFSinceUnixEpoch(), execution_time.InMicroseconds(),
       GetSharedStorageAccessMethodEnum(method),
@@ -1743,10 +1601,15 @@ void StorageHandler::OnSharedStorageWorkletOperationExecutionFinished(
       GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin);
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
 DispatchResponse StorageHandler::SetStorageBucketTracking(
     const std::string& serialized_storage_key,
     bool enable) {
+  if (!storage_partition_) {
+    return Response::InternalError();
+  }
+
   auto storage_key = blink::StorageKey::Deserialize(serialized_storage_key);
   if (!storage_key.has_value()) {
     return Response::InvalidParams("Invalid Storage Key given.");
@@ -1797,6 +1660,9 @@ void StorageHandler::NotifyDeleteBucket(
       base::NumberToString(bucket_locator.id.value()));
 }
 
+<<<<<<< ours
+
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::NotifyInterestGroupAuctionEventOccurred(
     base::Time event_time,
@@ -1888,6 +1754,7 @@ Response StorageHandler::SetProtectedAudienceKAnonymity(
   return Response::ServerError("Protected Audience not enabled");
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
+>>>>>>> theirs
 
 }  // namespace protocol
 }  // namespace content

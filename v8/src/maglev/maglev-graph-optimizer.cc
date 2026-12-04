@@ -78,6 +78,77 @@ ValueNode* Value(ValueNode* node) { return node; }
   }
 
 namespace {
+AssertCondition AssertConditionFromOperation(Operation op, bool is_unsigned) {
+  switch (op) {
+    case Operation::kEqual:
+    case Operation::kStrictEqual:
+      return AssertCondition::kEqual;
+    case Operation::kLessThan:
+      return is_unsigned ? AssertCondition::kUnsignedLessThan
+                         : AssertCondition::kLessThan;
+    case Operation::kLessThanOrEqual:
+      return is_unsigned ? AssertCondition::kUnsignedLessThanEqual
+                         : AssertCondition::kLessThanEqual;
+    case Operation::kGreaterThan:
+      return is_unsigned ? AssertCondition::kUnsignedGreaterThan
+                         : AssertCondition::kGreaterThan;
+    case Operation::kGreaterThanOrEqual:
+      return is_unsigned ? AssertCondition::kUnsignedGreaterThanEqual
+                         : AssertCondition::kGreaterThanEqual;
+    default:
+      UNREACHABLE();
+  }
+}
+
+std::optional<bool> TryFoldCompareWithRanges(AssertCondition condition,
+                                             Range r1, Range r2) {
+  switch (condition) {
+    case AssertCondition::kUnsignedLessThan:
+    case AssertCondition::kUnsignedLessThanEqual:
+    case AssertCondition::kUnsignedGreaterThan:
+    case AssertCondition::kUnsignedGreaterThanEqual:
+      if (!r1.IsUint32() || !r2.IsUint32()) return {};
+      break;
+    default:
+      break;
+  }
+  switch (condition) {
+    case AssertCondition::kLessThan:
+    case AssertCondition::kUnsignedLessThan:
+      if (r1 < r2) return true;
+      if (r1 >= r2) return false;
+      break;
+    case AssertCondition::kLessThanEqual:
+    case AssertCondition::kUnsignedLessThanEqual:
+      if (r1 <= r2) return true;
+      if (r1 > r2) return false;
+      break;
+    case AssertCondition::kGreaterThan:
+    case AssertCondition::kUnsignedGreaterThan:
+      if (r1 > r2) return true;
+      if (r1 <= r2) return false;
+      break;
+    case AssertCondition::kGreaterThanEqual:
+    case AssertCondition::kUnsignedGreaterThanEqual:
+      if (r1 >= r2) return true;
+      if (r1 < r2) return false;
+      break;
+    case AssertCondition::kEqual:
+      if (r1 < r2 || r1 > r2) return false;
+      if (r1.is_constant() && r2.is_constant() && *r1.min() == *r2.min()) {
+        return true;
+      }
+      break;
+    case AssertCondition::kNotEqual:
+      if (r1 < r2 || r1 > r2) return true;
+      if (r1.is_constant() && r2.is_constant() && *r1.min() == *r2.min()) {
+        return false;
+      }
+      break;
+  }
+  return {};
+}
+
 constexpr ValueRepresentation ValueRepresentationFromUse(
     UseRepresentation repr) {
   switch (repr) {
@@ -699,22 +770,8 @@ ProcessResult MaglevGraphOptimizer::ProcessLoadContextSlot(NodeT* node) {
   return ProcessResult::kContinue;
 }
 
-MaybeReduceResult MaglevGraphOptimizer::EnsureType(ValueNode* node,
-                                                   NodeType type,
-                                                   DeoptimizeReason reason) {
-  if (IsEmptyNodeType(IntersectType(reducer_.GetType(node), type))) {
-    return reducer_.EmitUnconditionalDeopt(reason);
-  }
-  if (!reducer_.EnsureType(node, type)) {
-    return {};
-  }
-
-  return ReduceResult::Done();
-}
-
 ProcessResult MaglevGraphOptimizer::VisitAssertInt32(
     AssertInt32* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
   return ProcessResult::kContinue;
 }
 
@@ -795,26 +852,35 @@ ProcessResult MaglevGraphOptimizer::VisitCheckHoleyFloat64IsSmi(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckHeapObject(
     CheckHeapObject* node, const ProcessingState& state) {
-  REMOVE_AND_RETURN_IF_DONE(EnsureType(
+  REMOVE_AND_RETURN_IF_DONE(reducer_.EnsureType(
       node->input_node(0), NodeType::kAnyHeapObject, DeoptimizeReason::kSmi));
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitCheckInt32Condition(
     CheckInt32Condition* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
-  if (node->condition() == AssertCondition::kUnsignedLessThan) {
-    ValueNode* lhs = node->input_node(0);
-    ValueNode* rhs = node->input_node(1);
-    auto r1 = GetRange(lhs);
-    auto r2 = GetRange(rhs);
-    if (r1 && r2 && r1->IsUint32()) {
-      if (*r1 < *r2 || IsRangeLessEqual(lhs, rhs)) {
-        return RemoveCurrentNode();
-      }
-    }
-    RecordBoundsCheckRefinement(lhs, rhs);
+  ValueNode* lhs = node->input_node(0);
+  ValueNode* rhs = node->input_node(1);
+
+  if (auto result =
+          reducer_.TryFoldInt32Condition(node->condition(), lhs, rhs)) {
+    return RemoveCheckOrDeopt(result.value(), node->deoptimize_reason());
   }
+
+  const auto r1 = GetRange(lhs);
+  const auto r2 = GetRange(rhs);
+  if (r1 && r2) {
+    if (const auto result =
+            TryFoldCompareWithRanges(node->condition(), *r1, *r2)) {
+      return RemoveCheckOrDeopt(result.value(), node->deoptimize_reason());
+    }
+    if (node->condition() == AssertCondition::kUnsignedLessThan &&
+        r1->IsUint32() && r2->IsUint32() && IsRangeLessEqual(lhs, rhs)) {
+      return RemoveCurrentNode();
+    }
+  }
+
+  RecordBoundsCheckRefinement(lhs, rhs);
   return ProcessResult::kContinue;
 }
 
@@ -905,8 +971,9 @@ ProcessResult MaglevGraphOptimizer::VisitCheckDetectableCallable(
 ProcessResult MaglevGraphOptimizer::VisitCheckJSReceiverOrNullOrUndefined(
     CheckJSReceiverOrNullOrUndefined* node, const ProcessingState& state) {
   ValueNode* input = node->input_node(0);
-  REMOVE_AND_RETURN_IF_DONE(
-      EnsureType(input, NodeType::kJSReceiverOrNullOrUndefined));
+  REMOVE_AND_RETURN_IF_DONE(reducer_.EnsureType(
+      input, NodeType::kJSReceiverOrNullOrUndefined,
+      DeoptimizeReason::kNotAJavaScriptObjectOrNullOrUndefined));
   return ProcessResult::kContinue;
 }
 
@@ -1010,8 +1077,8 @@ ProcessResult MaglevGraphOptimizer::VisitCheckInstanceType(
 
   if (node->first_instance_type() == FIRST_JS_RECEIVER_TYPE &&
       node->last_instance_type() == LAST_JS_RECEIVER_TYPE) {
-    REMOVE_AND_RETURN_IF_DONE(EnsureType(input, NodeType::kJSReceiver,
-                                         DeoptimizeReason::kWrongInstanceType));
+    REMOVE_AND_RETURN_IF_DONE(reducer_.EnsureType(
+        input, NodeType::kJSReceiver, DeoptimizeReason::kWrongInstanceType));
   }
 
   return ProcessResult::kContinue;
@@ -1088,35 +1155,45 @@ ProcessResult MaglevGraphOptimizer::VisitStoreMap(
   return ProcessResult::kContinue;
 }
 
+template <typename FixedArrayT, typename NodeT>
+MaybeReduceResult MaglevGraphOptimizer::AbortIfInvalidFixedArrayIndex(
+    NodeT* node) {
+  if (std::optional<int32_t> index =
+          reducer_.TryGetInt32Constant(node->IndexInput().node())) {
+    if (*index < 0 ||
+        static_cast<uint32_t>(*index) >= FixedArrayT::kMaxLength) {
+      // This is an out-of-bound store, which means that we have to be in
+      // unreachable code.
+      return reducer_.BuildAbort(AbortReason::kUnreachable);
+    }
+  }
+  return {};
+}
+
 ProcessResult MaglevGraphOptimizer::VisitStoreFixedArrayElementWithWriteBarrier(
     StoreFixedArrayElementWithWriteBarrier* node,
     const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(AbortIfInvalidFixedArrayIndex<FixedArray>(node));
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitStoreFixedArrayElementNoWriteBarrier(
     StoreFixedArrayElementNoWriteBarrier* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(AbortIfInvalidFixedArrayIndex<FixedArray>(node));
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitStoreFixedHoleyDoubleArrayElement(
     StoreFixedHoleyDoubleArrayElement* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(
+      AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(node));
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitStoreFixedDoubleArrayElement(
     StoreFixedDoubleArrayElement* node, const ProcessingState& state) {
-  if (std::optional<int32_t> index =
-          reducer_.TryGetInt32Constant(node->IndexInput().node())) {
-    if (*index < 0 || static_cast<uint32_t>(*index) >= FixedArray::kMaxLength) {
-      // This is an out-of-bound store, which means that we have to be in
-      // unreachable code.
-      REMOVE_AND_RETURN_IF_DONE(reducer_.BuildAbort(AbortReason::kUnreachable));
-    }
-  }
+  REMOVE_AND_RETURN_IF_DONE(
+      AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(node));
   return ProcessResult::kContinue;
 }
 
@@ -1448,9 +1525,6 @@ ProcessResult MaglevGraphOptimizer::VisitCall(Call* node,
     current_unit =
         &new_call_node->lazy_deopt_info()->top_frame().GetCompilationUnit();
   }
-  if (!reducer_.CanInlineCall(current_unit, shared, call_frequency)) {
-    return ReplaceWith(new_call_node);
-  }
 
   // Create and push MaglevCallSiteInfo
   // TODO(victorgomes): Investigate if we can avoid this copy.
@@ -1459,6 +1533,11 @@ ProcessResult MaglevGraphOptimizer::VisitCall(Call* node,
   arguments[0] = converted_receiver;
   for (int i = 1; i < node->num_args(); ++i) {
     arguments[i] = node->arg(i).node();
+  }
+
+  if (!reducer_.CanInlineCall(current_unit, shared, call_frequency, arguments,
+                              new_call_node->use_repr_hints())) {
+    return ReplaceWith(new_call_node);
   }
 
   CatchBlockDetails catch_details;
@@ -1580,7 +1659,9 @@ ProcessResult MaglevGraphOptimizer::VisitCallKnownJSFunction(
       node->shared_function_info().object()->construct_as_builtin()) {
     // The invariant of such builtin targets is that the return value is a
     // JSReceiver. Set the type accordingly here.
-    known_node_aspects().EnsureType(broker(), node, NodeType::kJSReceiver);
+    CHECK_NE(
+        known_node_aspects().EnsureType(broker(), node, NodeType::kJSReceiver),
+        EnsureTypeResult::kContradiction);
   }
   return ProcessResult::kContinue;
 }
@@ -1862,13 +1943,15 @@ ProcessResult MaglevGraphOptimizer::VisitLoadFixedArrayElement(
 
 ProcessResult MaglevGraphOptimizer::VisitLoadFixedDoubleArrayElement(
     LoadFixedDoubleArrayElement* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(
+      AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(node));
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitLoadHoleyFixedDoubleArrayElement(
     LoadHoleyFixedDoubleArrayElement* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(
+      AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(node));
   return ProcessResult::kContinue;
 }
 
@@ -1876,7 +1959,8 @@ ProcessResult
 MaglevGraphOptimizer::VisitLoadHoleyFixedDoubleArrayElementCheckedNotHole(
     LoadHoleyFixedDoubleArrayElementCheckedNotHole* node,
     const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REMOVE_AND_RETURN_IF_DONE(
+      AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(node));
   return ProcessResult::kContinue;
 }
 
@@ -2129,6 +2213,11 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedObjectToIndex(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckedInt32ToUint32(
     CheckedInt32ToUint32* node, const ProcessingState& state) {
+  if (auto constant = reducer_.TryGetInt32Constant(node->input_node(0))) {
+    return *constant >= 0 ? ReplaceWith(reducer_.GetUint32Constant(
+                                static_cast<uint32_t>(*constant)))
+                          : DeoptAndTruncate(DeoptimizeReason::kNotUint32);
+  }
   // A non-negative int32 value converts to uint32 without deopting.
   if (auto range = GetRange(node->input_node(0))) {
     if (range->min().has_value() && *range->min() >= 0) {
@@ -2140,7 +2229,10 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedInt32ToUint32(
 
 ProcessResult MaglevGraphOptimizer::VisitUnsafeInt32ToUint32(
     UnsafeInt32ToUint32* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  if (auto constant = reducer_.TryGetInt32Constant(node->input_node(0))) {
+    return ReplaceWith(
+        reducer_.GetUint32Constant(static_cast<uint32_t>(*constant)));
+  }
   return ProcessResult::kContinue;
 }
 
@@ -3524,6 +3616,16 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfInt32Compare(
     FoldBranch(state.block(), node, result.value());
     return ProcessResult::kRevisit;
   }
+  auto r1 = GetRange(node->input_node(0));
+  auto r2 = GetRange(node->input_node(1));
+  if (r1 && r2) {
+    auto condition =
+        AssertConditionFromOperation(node->operation(), /*is_unsigned=*/false);
+    if (auto result = TryFoldCompareWithRanges(condition, *r1, *r2)) {
+      FoldBranch(state.block(), node, result.value());
+      return ProcessResult::kRevisit;
+    }
+  }
   return ProcessResult::kContinue;
 }
 
@@ -3533,6 +3635,16 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfUint32Compare(
           node->operation(), node->input_node(0), node->input_node(1))) {
     FoldBranch(state.block(), node, result.value());
     return ProcessResult::kRevisit;
+  }
+  auto r1 = GetRange(node->input_node(0));
+  auto r2 = GetRange(node->input_node(1));
+  if (r1 && r2) {
+    auto condition =
+        AssertConditionFromOperation(node->operation(), /*is_unsigned=*/true);
+    if (auto result = TryFoldCompareWithRanges(condition, *r1, *r2)) {
+      FoldBranch(state.block(), node, result.value());
+      return ProcessResult::kRevisit;
+    }
   }
   return ProcessResult::kContinue;
 }
@@ -3618,6 +3730,15 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateFloat64AsSafeIntToInt32(
     TruncateFloat64AsSafeIntToInt32* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.
   if (node->input_node(0)->Is<ChangeInt32ToFloat64>()) {
+    return ReplaceWith(node->input_node(0)->input_node(0));
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitTruncateHoleyFloat64AsSafeIntToInt32(
+    TruncateHoleyFloat64AsSafeIntToInt32* node, const ProcessingState& state) {
+  // TODO(b/424157317): Optimize.
+  if (node->input_node(0)->Is<ChangeInt32ToHoleyFloat64>()) {
     return ReplaceWith(node->input_node(0)->input_node(0));
   }
   return ProcessResult::kContinue;

@@ -36,6 +36,7 @@ extern crate core;
 use core::panic::AssertUnwindSafe;
 
 pub mod alerts;
+pub mod ciphers;
 pub mod config;
 pub mod connection;
 pub mod context;
@@ -45,6 +46,10 @@ mod ffi;
 pub mod io;
 mod methods;
 pub mod sessions;
+#[cfg(feature = "std")]
+/// Synchronous I/O high-level APIs.
+pub mod sync_io;
+
 #[macro_use]
 #[doc(hidden)]
 mod macros;

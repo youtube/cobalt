@@ -14,6 +14,7 @@
 
 #include "base/memory/stack_allocated.h"
 #include "base/types/optional_ref.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "content/browser/devtools/devtools_device_request_prompt_info.h"
 #include "content/browser/devtools/devtools_throttle_handle.h"
@@ -44,10 +45,6 @@
 #include "third_party/blink/public/mojom/speculation_rules/speculation_rules.mojom-forward.h"
 
 class GURL;
-
-namespace base {
-class UnguessableToken;
-}
 
 namespace blink {
 struct UserAgentMetadata;
@@ -147,8 +144,10 @@ DevtoolsOverriddenOutputParams ApplyEmulationOverrides(
 // Applies extra headers set via Network.setExtraHTTPHeaders to a WebSocket
 // handshake request. This is needed because WebSocket connections bypass the
 // normal URLLoader path where ApplyNetworkRequestOverrides is called.
-void ApplyExtraHeadersForWebSocket(const GlobalRenderFrameHostId& frame_id,
-                                   net::HttpRequestHeaders* headers);
+void ApplyExtraHeadersForWebSocket(
+    const GlobalRenderFrameHostId& frame_id,
+    const std::optional<base::UnguessableToken>& devtools_worker_token,
+    net::HttpRequestHeaders* headers);
 
 // Returns true if devtools want |*override_out| to be used.
 // (A true return and |*override_out| being nullopt means no user agent client
@@ -297,6 +296,8 @@ void OnAuctionWorkletNetworkRequestComplete(
     const std::string& request_id,
     const network::URLLoaderCompletionStatus& status);
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 bool NeedInterestGroupAuctionEvents(FrameTreeNodeId frame_tree_node_id);
 
@@ -314,6 +315,7 @@ void OnInterestGroupAuctionNetworkRequestCreated(
     const std::vector<std::string>& devtools_auction_ids);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
 bool ShouldBypassCSP(const NavigationRequest& nav_request);
 bool ShouldBypassCertificateErrors();
 

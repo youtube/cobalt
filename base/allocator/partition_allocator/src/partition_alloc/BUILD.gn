@@ -181,7 +181,6 @@ pa_buildflag_header("buildflags") {
     "HAS_64_BIT_POINTERS=$has_64_bit_pointers",
     "HAS_MEMORY_TAGGING=$has_memory_tagging",
     "IS_ANDROID=$is_android",
-    "IS_CASTOS=$is_castos",
     "IS_CHROMEOS=$is_chromeos",
     "IS_COBALT_HERMETIC_BUILD=$is_cobalt_hermetic_build",
     "IS_COMPONENT_BUILD=$is_component_build",

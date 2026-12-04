@@ -77,11 +77,72 @@ return ScopedJavaLocalRef<jobject>();
 return nullptr;
 ```
 
-## 5. Replacing Unsafe Manual JNI Get method call with Safe Helpers
+<<<<<<< ours
+## 5. Arrays
+
+### Creating Object Arrays
 
 **Before:**
 
 ```cpp
+jobjectArray j_strs = env->NewObjectArray(size, string_clazz, nullptr);
+```
+
+**After:**
+
+```cpp
+ScopedJavaLocalRef<JArray<jstring>> strs = NewStringArray(env, size);
+```
+
+### Accessing Elements
+=======
+## 5. Replacing Unsafe Manual JNI Get method call with Safe Helpers
+>>>>>>> theirs
+
+**Before:**
+
+```cpp
+<<<<<<< ours
+jobject j_obj = env->GetObjectArrayElement(j_array, index);
+ScopedJavaLocalRef<MyClass> obj = AdoptRef(env, static_cast<MyClass>(j_obj));
+
+jstring j_str = static_cast<jstring>(env->GetObjectArrayElement(j_strs, index));
+std::string str = ConvertJavaStringToUTF8(env, j_str);
+```
+
+**After:**
+
+```cpp
+ScopedJavaLocalRef<JMyClass> obj = array.Get(env, index);
+
+std::string str = strs.GetAs<std::string>(env, index);
+```
+
+### Setting Elements
+
+**Before:**
+
+```cpp
+env->SetObjectArrayElement(j_array, index, value.obj());
+```
+
+**After:**
+
+```cpp
+array.Set(env, index, value);
+```
+
+### Iterating Arrays
+
+**Before:**
+
+```cpp
+jsize length = env->GetArrayLength(j_array);
+for (jsize i = 0; i < length; ++i) {
+  ScopedJavaLocalRef<jstring> j_str = AdoptRef(env, static_cast<jstring>(env->GetObjectArrayElement(j_array, i)));
+  std::string str = ConvertJavaStringToUTF8(env, j_str);
+  // ...
+=======
 const void* MediaDrmBridge::GetMetrics(int* size) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jbyteArray> j_metrics = Java_MediaDrmBridge_getMetrics(env, j_media_drm_bridge_);
@@ -98,12 +159,22 @@ const void* MediaDrmBridge::GetMetrics(int* size) {
   
   *size = static_cast<int>(metrics_.size());
   return metrics_.data();
+>>>>>>> theirs
 }
 ```
 
 **After:**
 
 ```cpp
+<<<<<<< ours
+for (auto str : strs.CreateView(env)) {
+  std::string s = str.ConvertTo<std::string>(env);
+  // ...
+}
+```
+
+### Primitive Arrays
+=======
 const void* MediaDrmBridge::GetMetrics(int* size) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jbyteArray> j_metrics = Java_MediaDrmBridge_getMetrics(env, j_media_drm_bridge_);
@@ -117,10 +188,19 @@ const void* MediaDrmBridge::GetMetrics(int* size) {
 ```
 
 ## 6. Replacing Unsafe Manual JNI Creation (New*) with Safe Helpers
+>>>>>>> theirs
 
 **Before:**
 
 ```cpp
+<<<<<<< ours
+jbyteArray j_array = ...;
+jbyte* bytes = env->GetByteArrayElements(j_array, nullptr);
+jsize length = env->GetArrayLength(j_array);
+std::string_view sv(reinterpret_cast<char*>(bytes), length);
+// ...
+env->ReleaseByteArrayElements(j_array, bytes, JNI_ABORT);
+=======
 ScopedJavaLocalRef<jbyteArray> ToScopedJavaByteArray(JNIEnv* env, std::string_view data) {
   // Unsafe: Raw NewByteArray call returns a raw local ref that can leak
   jbyteArray j_array = env->NewByteArray(data.size());
@@ -134,13 +214,24 @@ ScopedJavaLocalRef<jbyteArray> ToScopedJavaByteArray(JNIEnv* env, std::string_vi
   // Must remember to wrap it before returning, but any early return above would have leaked j_array!
   return ScopedJavaLocalRef<jbyteArray>(env, j_array);
 }
+>>>>>>> theirs
 ```
 
 **After:**
 
 ```cpp
+<<<<<<< ours
+ScopedJavaLocalRef<JArray<int8_t>> array = ...;
+JArrayView<int8_t> array_view = array.CreateView(env);
+std::string_view sv = array_view.as_string_view();
+```
+
+*(Note: `JArrayView` automatically releases the elements when it goes out of
+scope.)*
+=======
 ScopedJavaLocalRef<jbyteArray> ToScopedJavaByteArray(JNIEnv* env, std::string_view data) {
   // Safe: ToJavaByteArray handles NewByteArray, SetByteArrayRegion, and ScopedJavaLocalRef wrapping in one shot
   return base::android::ToJavaByteArray(env, data);
 }
 ```
+>>>>>>> theirs

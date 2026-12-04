@@ -31,6 +31,7 @@ use crate::{
     credentials::{
         CertificateType,
         CertificateVerificationMode,
+        DistinguishedName,
         PrivateKeyDelegate,
         SignatureAlgorithm,
         TlsCredential,
@@ -239,8 +240,15 @@ where
     }
 }
 
-/// # Certificate verification
-impl<M> TlsContextBuilder<M> {
+/// # Certificate verification, X.509
+///
+/// These methods require built-in X.509 support and are not available for
+/// [`TlsNoX509Mode`](super::TlsNoX509Mode) or
+/// [`DtlsNoX509Mode`](super::DtlsNoX509Mode).
+impl<M> TlsContextBuilder<M>
+where
+    M: super::UseBuiltinX509,
+{
     /// Set certificate verification parameters.
     pub fn with_certificate_verification_params(
         &mut self,
@@ -282,7 +290,10 @@ impl<M> TlsContextBuilder<M> {
         }
         self
     }
+}
 
+/// # Signature algorithm preferences
+impl<M> TlsContextBuilder<M> {
     /// Set a preference list of signature algorithms for verification.
     ///
     /// This method returns [`ConfigurationError::InvalidParameters`] if the list of algorithms
@@ -331,5 +342,27 @@ impl<M> TlsContextBuilder<M> {
             bssl_sys::SSL_CTX_set_signing_algorithm_prefs(self.ptr(), prefs, prefs_len)
         });
         Ok(self)
+    }
+}
+
+/// # Certificate authorities - Server
+///
+/// TLS can send a list of supported certificate authorities to guide the peer in certificate
+/// selection.
+impl<M> TlsContextBuilder<M> {
+    /// This setting advertises the list of certificate authorities names in the
+    /// `certificate_authorities` extension to send the client.
+    pub fn set_ca_names(
+        &mut self,
+        names: impl IntoIterator<Item = DistinguishedName>,
+    ) -> &mut Self {
+        unsafe {
+            // Safety: this call only transfers the ownership of the stack.
+            bssl_sys::SSL_CTX_set0_client_CAs(
+                self.ptr(),
+                DistinguishedName::into_crypto_buffer_stack(names),
+            )
+        }
+        self
     }
 }

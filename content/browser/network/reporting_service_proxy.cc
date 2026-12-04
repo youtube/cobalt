@@ -12,7 +12,6 @@
 #include "base/unguessable_token.h"
 #include "base/values.h"
 #include "content/browser/service_worker/service_worker_host.h"
-#include "content/browser/shared_storage/shared_storage_worklet_host.h"
 #include "content/browser/worker_host/dedicated_worker_host.h"
 #include "content/browser/worker_host/shared_worker_host.h"
 #include "content/public/browser/browser_thread.h"
@@ -335,6 +334,8 @@ void CreateReportingServiceProxyForDedicatedWorker(
       std::move(receiver));
 }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void CreateReportingServiceProxyForSharedStorageWorklet(
     SharedStorageWorkletHost* shared_storage_worklet_host,
@@ -357,4 +358,5 @@ void CreateReportingServiceProxyForSharedStorageWorklet(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
 }  // namespace content

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/barrier_callback.h"
@@ -39,7 +40,6 @@
 #include "base/types/optional_util.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
-#include "components/attribution_reporting/features.h"
 #include "components/leveldb_proto/public/proto_database_provider.h"
 #include "components/services/storage/privileged/cpp/bucket_client_info.h"
 #include "components/services/storage/privileged/mojom/indexed_db_control.mojom.h"
@@ -48,17 +48,23 @@
 #include "components/services/storage/public/cpp/filesystem/filesystem_impl.h"
 #include "components/services/storage/public/mojom/filesystem/directory.mojom.h"
 #include "components/services/storage/public/mojom/storage_service.mojom.h"
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "components/services/storage/shared_storage/shared_storage_manager.h"
 #endif
+>>>>>>> theirs
 #include "components/services/storage/storage_service_impl.h"
 #include "components/variations/net/variations_http_headers.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/aggregation_service/aggregation_service.h"
 #include "content/browser/aggregation_service/aggregation_service_impl.h"
+<<<<<<< ours
+=======
 #include "content/browser/attribution_reporting/attribution_manager.h"
 #include "content/browser/attribution_reporting/attribution_manager_impl.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 #include "content/browser/background_fetch/background_fetch_context.h"
 #include "content/browser/blob_storage/blob_registry_wrapper.h"
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
@@ -102,10 +108,13 @@
 #include "content/browser/notifications/platform_notification_context_impl.h"
 #include "content/browser/payments/payment_app_context_impl.h"
 #include "content/browser/preloading/prerender/prerender_final_status.h"
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/private_aggregation/private_aggregation_manager.h"
 #include "content/browser/private_aggregation/private_aggregation_manager_impl.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 #include "content/browser/push_messaging/push_messaging_context.h"
 #include "content/browser/quota/quota_context.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
@@ -115,9 +124,12 @@
 #include "content/browser/service_worker/service_worker_context_core.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/service_worker/service_worker_context_wrapper.h"
+<<<<<<< ours
+=======
 #include "content/browser/shared_storage/shared_storage_header_observer.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/shared_storage/shared_storage_runtime_manager.h"
+>>>>>>> theirs
 #include "content/browser/ssl/ssl_client_auth_handler.h"
 #include "content/browser/ssl/ssl_error_handler.h"
 #include "content/browser/ssl_private_key_impl.h"
@@ -136,7 +148,6 @@
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/permission_result.h"
-#include "content/public/browser/private_aggregation_data_model.h"
 #include "content/public/browser/runtime_feature_state/runtime_feature_state_document_data.h"
 #include "content/public/browser/service_process_host.h"
 #include "content/public/browser/session_storage_usage_info.h"
@@ -917,10 +928,7 @@ class StoragePartitionImpl::DataDeletionHelper {
       storage::FileSystemContext* filesystem_context,
       network::mojom::CookieManager* cookie_manager,
       InterestGroupManagerImpl* interest_group_manager,
-      AttributionManager* attribution_manager,
       AggregationService* aggregation_service,
-      PrivateAggregationManagerImpl* private_aggregation_manager,
-      storage::SharedStorageManager* shared_storage_manager,
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
       CdmStorageManager* cdm_storage_manager,
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
@@ -944,11 +952,11 @@ class StoragePartitionImpl::DataDeletionHelper {
     kSessionStorage = 5,
     kShaderCache = 6,    // Deprecated in favor of using kGpuCache.
     kPluginPrivate = 7,  // Deprecated.
-    kConversions = 8,
+    kConversions = 8,    // Deprecated.
     kAggregationService = 9,
     kSharedStorage = 10,
     kGpuCache = 11,
-    kPrivateAggregation = 12,
+    kPrivateAggregation = 12,  // Deprecated.
     kInterestGroups = 13,
     kCdmStorage = 14,
     kDeviceBoundSessions = 15,
@@ -1246,20 +1254,6 @@ void StoragePartitionImpl::OnBrowserContextWillBeDestroyed() {
   }
 }
 
-void StoragePartitionImpl::RegisterKeepAliveHandle(
-    mojo::PendingReceiver<blink::mojom::NavigationStateKeepAliveHandle>
-        receiver,
-    std::unique_ptr<NavigationStateKeepAlive> handle) {
-  auto frame_token = static_cast<InitiatorNavigationStateImpl*>(
-                         handle->initiator_navigation_state().get())
-                         ->frame_token();
-  navigation_state_keep_alive_map_.erase(frame_token);
-  navigation_state_keep_alive_map_.insert(
-      std::make_pair(frame_token, handle.get()));
-
-  keep_alive_handles_receiver_set_.Add(std::move(handle), std::move(receiver));
-}
-
 void StoragePartitionImpl::RestrictNetworkForIdsInNetworkContext(
     const std::map<base::UnguessableToken, network::ConnectionAllowlists>&
         ids_to_allowlists,
@@ -1307,27 +1301,6 @@ void StoragePartitionImpl::ClearNetworkRestrictionsAfterDelayCallback(
   }
 
   clear_network_restrictions_callback_for_testing_.Run();  // IN-TEST
-}
-
-void StoragePartitionImpl::RemoveKeepAliveHandleFromMap(
-    blink::LocalFrameToken frame_token,
-    NavigationStateKeepAlive* keep_alive) {
-  // The NavigationStateKeepAlive associated with `frame_token` may have
-  // changed. Make sure the specified one is removed from the map.
-  auto it = navigation_state_keep_alive_map_.find(frame_token);
-  if (it != navigation_state_keep_alive_map_.end() &&
-      it->second == keep_alive) {
-    navigation_state_keep_alive_map_.erase(it);
-  }
-}
-
-NavigationStateKeepAlive* StoragePartitionImpl::GetNavigationStateKeepAlive(
-    blink::LocalFrameToken frame_token) {
-  auto it = navigation_state_keep_alive_map_.find(frame_token);
-  if (it == navigation_state_keep_alive_map_.end()) {
-    return nullptr;
-  }
-  return it->second;
 }
 
 // static
@@ -1402,9 +1375,12 @@ void StoragePartitionImpl::Initialize(
   lock_manager_ = std::make_unique<LockManager<storage::BucketId>>();
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+<<<<<<< ours
+=======
   shared_storage_runtime_manager_ =
       std::make_unique<SharedStorageRuntimeManager>(*this);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
   scoped_refptr<ChromeBlobStorageContext> blob_context =
       ChromeBlobStorageContext::GetFor(browser_context_);
@@ -1535,6 +1511,8 @@ void StoragePartitionImpl::Initialize(
 
   bucket_manager_ = std::make_unique<BucketManager>(this);
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (base::FeatureList::IsEnabled(
           attribution_reporting::features::kConversionMeasurement)) {
@@ -1545,6 +1523,7 @@ void StoragePartitionImpl::Initialize(
         this, path, special_storage_policy_);
   }
 
+>>>>>>> theirs
   if (base::FeatureList::IsEnabled(network::features::kInterestGroupStorage)) {
     // Auction worklets on non-Android use dedicated processes; on Android due
     // to high cost of process launch they try to reuse renderers.
@@ -1614,6 +1593,8 @@ void StoragePartitionImpl::Initialize(
   }
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (base::FeatureList::IsEnabled(network::features::kSharedStorageAPI)) {
     base::FilePath shared_storage_path =
@@ -1631,6 +1612,7 @@ void StoragePartitionImpl::Initialize(
                                                         this);
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
   if (base::FeatureList::IsEnabled(
           blink::features::kDeclarativePerformanceObserver)) {
@@ -1774,6 +1756,8 @@ LockManager<storage::BucketId>* StoragePartitionImpl::GetLockManager() {
   return lock_manager_.get();
 }
 
+<<<<<<< ours
+=======
 SharedStorageRuntimeManager*
 StoragePartitionImpl::GetSharedStorageRuntimeManager() {
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -1783,6 +1767,7 @@ StoragePartitionImpl::GetSharedStorageRuntimeManager() {
   return nullptr;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
+>>>>>>> theirs
 
 storage::mojom::IndexedDBControl& StoragePartitionImpl::GetIndexedDBControl() {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -1924,6 +1909,8 @@ StoragePartitionImpl::GetFileSystemAccessManager() {
   return file_system_access_manager_.get();
 }
 
+<<<<<<< ours
+=======
 AttributionManager* StoragePartitionImpl::GetAttributionManager() {
   DCHECK(initialized_);
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -1942,6 +1929,7 @@ AttributionDataModel* StoragePartitionImpl::GetAttributionDataModel() {
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
 
+>>>>>>> theirs
 FontAccessManager* StoragePartitionImpl::GetFontAccessManager() {
   DCHECK(initialized_);
   return font_access_manager_.get();
@@ -2031,6 +2019,8 @@ StoragePartitionImpl::GetProtoDatabaseProviderForTesting() {
   return proto_database_provider_.get();
 }
 
+<<<<<<< ours
+=======
 storage::SharedStorageManager* StoragePartitionImpl::GetSharedStorageManager() {
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   return shared_storage_manager_.get();
@@ -2058,6 +2048,7 @@ StoragePartitionImpl::GetPrivateAggregationDataModel() {
   return nullptr;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
+>>>>>>> theirs
 
 void StoragePartitionImpl::DeleteStaleSessionData() {
   GetDOMStorageContext()->StartScavengingUnusedSessionStorage();
@@ -2214,13 +2205,15 @@ void StoragePartitionImpl::OnAuthRequired(
   }
   network::OriginatingProcessId process_id =
       network::OriginatingProcessId::browser();
-  if (original_context.type() == ContextType::kSharedOrServiceWorkerContext) {
+  if (const auto* worker_context =
+          std::get_if<URLLoaderNetworkContext::SharedOrServiceWorkerContext>(
+              &original_context.context())) {
     // If the request was initiated by a service worker, use the service
     // worker's process ID. This ensures the `GlobalRequestID` used to look up
     // the proxy (e.g. in `WebRequestAPI`) matches the one used when the factory
     // was created, which for service worker subresources is the worker's
     // process ID.
-    process_id = original_context.process_id();
+    process_id = worker_context->process_id;
   } else if (context.type() == ContextType::kRenderFrameHostContext) {
     // Set `process_id` to `kInvalidProcessId` considering `render_frame_host`
     // can be null when it's destroyed already. `process_id` is updated only if
@@ -2447,7 +2440,9 @@ void StoragePartitionImpl::OnLocalNetworkAccessPermissionRequired(
               std::move(callback)));
       return;
     }
-  } else if (context.type() == ContextType::kSharedOrServiceWorkerContext) {
+  } else if (const auto* worker_context = std::get_if<
+                 URLLoaderNetworkContext::SharedOrServiceWorkerContext>(
+                 &context.context())) {
     // TODO(crbug.com/404887282): Plumb the `frame_window_id` of the worker,
     // if it exists, to allow this to identify the hosting frame of the worker,
     // when available. This would allow us to additionally _request_ the
@@ -2467,8 +2462,8 @@ void StoragePartitionImpl::OnLocalNetworkAccessPermissionRequired(
     // are opaque (but workers loaded from blob: URLs should have the origin
     // which created the blob: URL).
     // TODO(crbug.com/404887282): Revisit if opaque origins support is needed.
-    CHECK(context.worker_origin());
-    if (context.worker_origin()->opaque()) {
+    CHECK(worker_context->worker_origin);
+    if (worker_context->worker_origin->opaque()) {
       std::move(callback).Run(
           network::mojom::LocalNetworkAccessResult::kDenied);
       return;
@@ -2476,13 +2471,13 @@ void StoragePartitionImpl::OnLocalNetworkAccessPermissionRequired(
 
     PermissionController& permission_controller =
         CHECK_DEREF(browser_context_->GetPermissionController());
-    CHECK(!context.process_id().is_browser());
+    CHECK(!worker_context->process_id.is_browser());
     auto status = permission_controller.GetPermissionStatusForWorker(
         content::PermissionDescriptorUtil::
             CreatePermissionDescriptorForPermissionType(permission_type),
         content::RenderProcessHost::FromID(
-            ToChildProcessId(context.process_id().renderer_process_id())),
-        context.worker_origin().value());
+            ToChildProcessId(worker_context->process_id.renderer_process_id())),
+        worker_context->worker_origin.value());
 
     // If the request was loaded from cache, prefer retrying over the network
     // over prompting the user or blocking.
@@ -2581,11 +2576,13 @@ void StoragePartitionImpl::OnCertificateRequested(
   int process_id = network::mojom::kInvalidProcessId;
   if (context.type() == ContextType::kSharedOrServiceWorkerContext ||
       context.type() == ContextType::kDeviceBoundSessionContext) {
-    if (context.type() == ContextType::kSharedOrServiceWorkerContext) {
+    if (const auto* worker_context =
+            std::get_if<URLLoaderNetworkContext::SharedOrServiceWorkerContext>(
+                &context.context())) {
       // TODO(crbug.com/379869738) Remove GetUnsafeValue.
       // TODO(crbug.com/479742988) This can be the browser process and
       // shouldn't.
-      process_id = context.process_id().GetUnsafeValue();
+      process_id = worker_context->process_id.GetUnsafeValue();
     }
   } else {
     WebContents* web_contents = context.GetWebContents();
@@ -2666,6 +2663,9 @@ void StoragePartitionImpl::OnSharedStorageHeaderReceived(
         methods_with_options,
     const std::optional<std::string>& with_lock,
     OnSharedStorageHeaderReceivedCallback callback) {
+<<<<<<< ours
+  std::move(callback).Run();
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (!shared_storage_header_observer_) {
     std::move(callback).Run();
@@ -2690,6 +2690,7 @@ void StoragePartitionImpl::OnSharedStorageHeaderReceived(
 #else
   std::move(callback).Run();
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 }
 
 void StoragePartitionImpl::OnAdAuctionEventRecordHeaderReceived(
@@ -2986,6 +2987,11 @@ void StoragePartitionImpl::ClearDataImpl(
   helper->ClearData(
       storage_key, filter_builder, std::move(storage_key_policy_matcher),
       std::move(cookie_deletion_filter), GetPath(), dom_storage_context_.get(),
+<<<<<<< ours
+      quota_manager_.get(), special_storage_policy_.get(),
+      filesystem_context_.get(), GetCookieManagerForBrowserProcess(),
+      interest_group_manager_.get(), aggregation_service_.get(),
+=======
       quota_manager_.get(),
 #if BUILDFLAG(IS_COBALT)
       cache_quota_manager_.get(),
@@ -3005,6 +3011,7 @@ void StoragePartitionImpl::ClearDataImpl(
       nullptr,
       nullptr,
 #endif
+>>>>>>> theirs
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
       cdm_storage_manager_.get(),
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
@@ -3109,10 +3116,7 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
     storage::FileSystemContext* filesystem_context,
     network::mojom::CookieManager* cookie_manager,
     InterestGroupManagerImpl* interest_group_manager,
-    AttributionManager* attribution_manager,
     AggregationService* aggregation_service,
-    PrivateAggregationManagerImpl* private_aggregation_manager,
-    storage::SharedStorageManager* shared_storage_manager,
 #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
     CdmStorageManager* cdm_storage_manager,
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
@@ -3324,6 +3328,8 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
     }
   }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   // It is not expected to only delete internal attribution reporting data.
   DCHECK(!(remove_mask_ & REMOVE_DATA_MASK_ATTRIBUTION_REPORTING_INTERNAL) ||
@@ -3350,6 +3356,7 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
     }
   }
 
+>>>>>>> theirs
   if (aggregation_service &&
       (remove_mask_ & REMOVE_DATA_MASK_AGGREGATION_SERVICE)) {
     // Currently the aggregation service only stores public keys and we don't
@@ -3365,6 +3372,8 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
             CreateTaskCompletionClosure(TracingDataType::kAggregationService)));
   }
 
+<<<<<<< ours
+=======
   if (private_aggregation_manager &&
       (remove_mask_ & REMOVE_DATA_MASK_PRIVATE_AGGREGATION_INTERNAL)) {
     private_aggregation_manager->ClearBudgetData(
@@ -3397,6 +3406,7 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
   if (remove_mask_ & REMOVE_DATA_MASK_DEVICE_BOUND_SESSIONS &&
       device_bound_session_manager) {
     device_bound_session_manager->DeleteAllSessions(
@@ -3720,6 +3730,8 @@ void StoragePartitionImpl::OverrideSharedWorkerServiceForTesting(
   shared_worker_service_ = std::move(shared_worker_service);
 }
 
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StoragePartitionImpl::OverrideSharedStorageRuntimeManagerForTesting(
     std::unique_ptr<SharedStorageRuntimeManager>
@@ -3734,6 +3746,7 @@ void StoragePartitionImpl::OverrideSharedStorageHeaderObserverForTesting(
   DCHECK(initialized_);
   shared_storage_header_observer_ = std::move(shared_storage_header_observer);
 }
+>>>>>>> theirs
 
 void StoragePartitionImpl::OverrideAggregationServiceForTesting(
     std::unique_ptr<AggregationService> aggregation_service) {
@@ -3741,6 +3754,8 @@ void StoragePartitionImpl::OverrideAggregationServiceForTesting(
   aggregation_service_ = std::move(aggregation_service);
 }
 
+<<<<<<< ours
+=======
 void StoragePartitionImpl::OverrideAttributionManagerForTesting(
     std::unique_ptr<AttributionManager> attribution_manager) {
   DCHECK(initialized_);
@@ -3755,6 +3770,7 @@ void StoragePartitionImpl::OverridePrivateAggregationManagerForTesting(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
+>>>>>>> theirs
 void StoragePartitionImpl::OverrideDeviceBoundSessionManagerForTesting(
     std::unique_ptr<network::mojom::DeviceBoundSessionManager>
         device_bound_session_manager) {
@@ -4100,33 +4116,28 @@ void StoragePartitionImpl::OnScenarioMatchChanged(
 
 StoragePartitionImpl::URLLoaderNetworkContext::URLLoaderNetworkContext(
     GlobalRenderFrameHostId render_frame_host_id)
-    : type_(Type::kRenderFrameHostContext) {
-  auto* render_frame_host = RenderFrameHostImpl::FromID(render_frame_host_id);
-  if (!render_frame_host) {
-    return;
+    : context_(RenderFrameHostContext{}) {
+  if (auto* rfh = RenderFrameHostImpl::FromID(render_frame_host_id)) {
+    std::get<RenderFrameHostContext>(context_).navigation_or_document =
+        rfh->GetNavigationOrDocumentHandle();
   }
-
-  navigation_or_document_ = render_frame_host->GetNavigationOrDocumentHandle();
 }
 
 StoragePartitionImpl::URLLoaderNetworkContext::URLLoaderNetworkContext(
     NavigationRequest& navigation_request)
-    : type_(Type::kNavigationRequestContext) {
-  navigation_or_document_ = navigation_request.navigation_or_document_handle();
-}
+    : context_(NavigationRequestContext{
+          navigation_request.navigation_or_document_handle()}) {}
 
 StoragePartitionImpl::URLLoaderNetworkContext::URLLoaderNetworkContext(
     const network::OriginatingProcessId& process_id,
     const url::Origin& worker_origin)
-    : type_(Type::kSharedOrServiceWorkerContext),
-      process_id_(process_id),
-      worker_origin_(worker_origin) {}
+    : context_(SharedOrServiceWorkerContext{process_id, worker_origin}) {}
 
 StoragePartitionImpl::URLLoaderNetworkContext::URLLoaderNetworkContext(
     const URLLoaderNetworkContext& other) = default;
 
 StoragePartitionImpl::URLLoaderNetworkContext::URLLoaderNetworkContext()
-    : type_(Type::kDeviceBoundSessionContext) {}
+    : context_(DeviceBoundSessionContext{}) {}
 
 StoragePartitionImpl::URLLoaderNetworkContext&
 StoragePartitionImpl::URLLoaderNetworkContext::operator=(
@@ -4160,9 +4171,37 @@ StoragePartitionImpl::URLLoaderNetworkContext::CreateForDeviceBoundSessions() {
   return StoragePartitionImpl::URLLoaderNetworkContext();
 }
 
+StoragePartitionImpl::ContextType
+StoragePartitionImpl::URLLoaderNetworkContext::type() const {
+  if (std::holds_alternative<RenderFrameHostContext>(context_)) {
+    return ContextType::kRenderFrameHostContext;
+  }
+  if (std::holds_alternative<NavigationRequestContext>(context_)) {
+    return ContextType::kNavigationRequestContext;
+  }
+  if (std::holds_alternative<SharedOrServiceWorkerContext>(context_)) {
+    return ContextType::kSharedOrServiceWorkerContext;
+  }
+  CHECK(std::holds_alternative<DeviceBoundSessionContext>(context_));
+  return ContextType::kDeviceBoundSessionContext;
+}
+
 bool StoragePartitionImpl::URLLoaderNetworkContext::IsNavigationRequestContext()
     const {
-  return type_ == ContextType::kNavigationRequestContext;
+  return std::holds_alternative<NavigationRequestContext>(context_);
+}
+
+NavigationOrDocumentHandle*
+StoragePartitionImpl::URLLoaderNetworkContext::navigation_or_document() const {
+  if (const auto* rfh_context =
+          std::get_if<RenderFrameHostContext>(&context_)) {
+    return rfh_context->navigation_or_document.get();
+  }
+  if (const auto* nav_context =
+          std::get_if<NavigationRequestContext>(&context_)) {
+    return nav_context->navigation_or_document.get();
+  }
+  return nullptr;
 }
 
 // Returns the WebContents corresponding to `context`.

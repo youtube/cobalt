@@ -21,6 +21,7 @@
 syntax = "proto2";
 
 import public "protos/perfetto/trace/track_event/track_event.proto";
+import "protos/perfetto/trace/field_options.proto";
 
 package com.android.internal;
 
@@ -525,18 +526,38 @@ enum ServiceBindFlag {
   SERVICE_BIND_FLAG_EXTERNAL_SERVICE = -2147483648;               // 1 << 31
 }
 
+// A bitmask (see the foreground_service_type field).
+enum ForegroundServiceTypeFlag {
+  FOREGROUND_SERVICE_TYPE_NONE = 0;
+  FOREGROUND_SERVICE_TYPE_DATA_SYNC = 0x00000001;         // 1 << 0
+  FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK = 0x00000002;    // 1 << 1
+  FOREGROUND_SERVICE_TYPE_PHONE_CALL = 0x00000004;        // 1 << 2
+  FOREGROUND_SERVICE_TYPE_LOCATION = 0x00000008;          // 1 << 3
+  FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE = 0x00000010;  // 1 << 4
+  FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION = 0x00000020;  // 1 << 5
+  FOREGROUND_SERVICE_TYPE_CAMERA = 0x00000040;            // 1 << 6
+  FOREGROUND_SERVICE_TYPE_MICROPHONE = 0x00000080;        // 1 << 7
+  FOREGROUND_SERVICE_TYPE_HEALTH = 0x00000100;            // 1 << 8
+  FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING = 0x00000200;  // 1 << 9
+  FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED = 0x00000400;   // 1 << 10
+  FOREGROUND_SERVICE_TYPE_SHORT_SERVICE = 0x00000800;     // 1 << 11
+  FOREGROUND_SERVICE_TYPE_FILE_MANAGEMENT = 0x00001000;   // 1 << 12
+  FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING = 0x00002000;  // 1 << 13
+  FOREGROUND_SERVICE_TYPE_SPECIAL_USE = 0x40000000;       // 1 << 30
+}
+
 message AndroidBroadcastEvent {
   // The package uid of the broadcast receiver.
   optional int32 receiver_uid = 1;
 
   // The pid of the broadcast receiver.
-  optional int32 receiver_pid = 2;
+  optional int32 receiver_pid = 2 [(perfetto.protos.is_pid) = true];
 
   // The package uid of the broadcast sender.
   optional int32 sender_uid = 3;
 
   // The pid of the broadcast sender.
-  optional int32 sender_pid = 4;
+  optional int32 sender_pid = 4 [(perfetto.protos.is_pid) = true];
 
   // The action name of the broadcast.
   optional string action_name = 5;
@@ -562,13 +583,16 @@ message AndroidBroadcastEvent {
   optional PackageStoppedState package_stopped_state = 11;
 
   // The type of the broadcast. It's a mask of BroadcastType.
-  optional int32 broadcast_type = 12;
+  optional int32 broadcast_type = 12
+      [(perfetto.protos.flags_enum) = ".com.android.internal.BroadcastType"];
 
   // Delivery group policy set for the broadcast.
   optional BroadcastDeliveryGroupPolicy delivery_group_policy = 13;
 
   // Flags set in the broadcast intent.
-  optional int32 intent_flags = 14;
+  optional int32 intent_flags = 14
+      [(perfetto.protos.flags_enum) =
+           ".com.android.internal.BroadcastIntentFlag"];
 
   // The intent filter priority of the broadcast receiver.
   optional int32 filter_priority = 15;
@@ -588,7 +612,7 @@ message AndroidFreezerEvent {
   optional int32 uid = 1;
 
   // The pid of the process being frozen or unfrozen.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
 
   // Time since last unfrozen.
   optional int64 unfrozen_dur_ms = 3;
@@ -605,7 +629,7 @@ message AndroidProcessStartEvent {
   optional int32 uid = 1;
 
   // The process pid.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
 
   // The process name.
   optional string process_name = 3;
@@ -636,7 +660,7 @@ message AndroidProcessDiedEvent {
   optional int32 uid = 1;
 
   // Pid of the dying process.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
 
   // The process name of the dying process.
   optional string process_name = 3;
@@ -664,7 +688,7 @@ message AndroidBinderDiedEvent {
   optional int32 uid = 1;
 
   // Pid of the dying process.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
 
   // The process name of the dying process.
   optional string process_name = 3;
@@ -675,7 +699,7 @@ message AndroidProcessStateChangedEvent {
   optional int32 uid = 1;
 
   // Pid of the process changing state.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
 
   // Previous proc state.
   optional ProcessStateEnum prev_proc_state = 3;
@@ -684,10 +708,14 @@ message AndroidProcessStateChangedEvent {
   optional ProcessStateEnum cur_proc_state = 4;
 
   // Previous capability flags.
-  optional int32 prev_capability_flags = 5;
+  optional int32 prev_capability_flags = 5
+      [(perfetto.protos.flags_enum) =
+           ".com.android.internal.ProcessCapabilityEnum"];
 
   // Current capability flags.
-  optional int32 cur_capability_flags = 6;
+  optional int32 cur_capability_flags = 6
+      [(perfetto.protos.flags_enum) =
+           ".com.android.internal.ProcessCapabilityEnum"];
 
   // Previous oom score.
   optional int32 prev_oom_score = 7;
@@ -704,20 +732,24 @@ message AndroidProcessStateChangedEvent {
   optional int64 seq_id = 10;
 
   // Bitmask of reasons for granting PROCESS_CAPABILITY_CPU_TIME.
-  optional int32 cpu_time_reasons = 11;
+  optional int32 cpu_time_reasons = 11
+      [(perfetto.protos.flags_enum) = ".com.android.internal.CpuTimeReason"];
 
   // Bitmask of reasons for granting PROCESS_CAPABILITY_IMPLICIT_CPU_TIME.
-  optional int32 implicit_cpu_time_reasons = 12;
+  optional int32 implicit_cpu_time_reasons = 12
+      [(perfetto.protos.flags_enum) = ".com.android.internal.CpuTimeReason"];
 
   // Bitfield to represent boolean freeze policy states.
-  optional int32 freeze_policy_flags = 13;
+  optional int32 freeze_policy_flags = 13
+      [(perfetto.protos.flags_enum) =
+           ".com.android.internal.FreezerPolicyFlag"];
 }
 
 message AndroidServiceStateChangedEvent {
   // UID of the app hosting the service.
   optional int32 uid = 1;
   // PID of the app hosting the service.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
   // Component name of the service.
   optional string component_name = 3;
   // Intent action used to bind/start the service.
@@ -725,27 +757,30 @@ message AndroidServiceStateChangedEvent {
   // Identifier for the binding.
   optional int32 bind_id = 5;
   // Type of foreground service.
-  optional int32 foreground_service_type = 6;
+  optional int32 foreground_service_type = 6
+      [(perfetto.protos.flags_enum) =
+           ".com.android.internal.ForegroundServiceTypeFlag"];
   // UID of the app accessing the service.
   optional int32 caller_uid = 7;
   // PID of the app accessing the service.
-  optional int32 caller_pid = 8;
+  optional int32 caller_pid = 8 [(perfetto.protos.is_pid) = true];
   optional ServiceRestartReason reason_enum = 9;
   // Bitmask of flags used in the service binding.
-  optional int32 bind_flags = 10;
+  optional int32 bind_flags = 10
+      [(perfetto.protos.flags_enum) = ".com.android.internal.ServiceBindFlag"];
 }
 
 message AndroidProviderStateChangedEvent {
   // UID of the app hosting the provider.
   optional int32 uid = 1;
   // PID of the app hosting the provider.
-  optional int32 pid = 2;
+  optional int32 pid = 2 [(perfetto.protos.is_pid) = true];
   // Authority of the content provider.
   optional string authority = 3;
   // UID of the app accessing the provider.
   optional int32 caller_uid = 4;
   // PID of the app accessing the provider.
-  optional int32 caller_pid = 5;
+  optional int32 caller_pid = 5 [(perfetto.protos.is_pid) = true];
   // Whether the connection is stable.
   optional int32 is_stable = 6;
 }
@@ -772,7 +807,7 @@ message AndroidCapabilityUpdateEvent {
   optional OomChangeReasonEnum reason = 2;
 
   // Pid of the process.
-  optional int32 pid = 3;
+  optional int32 pid = 3 [(perfetto.protos.is_pid) = true];
 
   // The capabilities computed by CapabilityController.
   optional int32 capability = 4;
@@ -800,7 +835,8 @@ message AndroidCapabilityUpdateEvent {
 
   // Bitfield representing various process state flags (see
   // CapabilityUpdateFlag).
-  optional int32 flags = 12;
+  optional int32 flags = 12 [(perfetto.protos.flags_enum) =
+                                 ".com.android.internal.CapabilityUpdateFlag"];
 }
 
 message FrameworksBaseTrackEvent {

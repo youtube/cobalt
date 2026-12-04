@@ -28,6 +28,8 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/types/pass_key.h"
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/attribution_reporting/attribution_beacon_id.h"
 #include "content/browser/attribution_reporting/attribution_data_host_manager.h"
@@ -35,6 +37,7 @@
 #include "content/browser/attribution_reporting/attribution_manager.h"
 #include "content/browser/attribution_reporting/attribution_suitable_context.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/devtools/network_service_devtools_observer.h"
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
@@ -54,12 +57,10 @@
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/redirect_info.h"
-#include "services/network/public/cpp/attribution_utils.h"
 #include "services/network/public/cpp/devtools_observer_util.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
-#include "services/network/public/mojom/attribution.mojom.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/features.h"
@@ -163,12 +164,10 @@ FencedFrameReporter::PendingEvent::PendingEvent(
     const DestinationVariant& event,
     const url::Origin& request_initiator,
     const net::ReferrerPolicy request_referrer_policy,
-    std::optional<AttributionReportingData> attribution_reporting_data,
     FrameTreeNodeId initiator_frame_tree_node_id)
     : event(event),
       request_initiator(request_initiator),
       request_referrer_policy(request_referrer_policy),
-      attribution_reporting_data(std::move(attribution_reporting_data)),
       initiator_frame_tree_node_id(initiator_frame_tree_node_id) {}
 
 FencedFrameReporter::PendingEvent::PendingEvent(const PendingEvent&) = default;
@@ -252,12 +251,15 @@ FencedFrameReporter::FencedFrameReporter(
     const url::Origin& main_frame_origin,
     const std::optional<std::vector<url::Origin>>& allowed_reporting_origins)
     : url_loader_factory_(std::move(url_loader_factory)),
+<<<<<<< ours
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
       attribution_manager_(
           AttributionManager::FromBrowserContext(browser_context)),
 #else
       attribution_manager_(nullptr),
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
       browser_context_(browser_context),
       main_frame_origin_(main_frame_origin),
       allowed_reporting_origins_(allowed_reporting_origins),
@@ -267,13 +269,6 @@ FencedFrameReporter::FencedFrameReporter(
 }
 
 FencedFrameReporter::~FencedFrameReporter() {
-  for (const auto& [destination, destination_info] : reporting_metadata_) {
-    for (const auto& pending_event : destination_info.pending_events) {
-      NotifyFencedFrameReportingBeaconFailed(
-          pending_event.attribution_reporting_data);
-    }
-  }
-
   base::UmaHistogramCustomCounts(blink::kFencedFrameBeaconReportingCountUMA,
                                  beacons_sent_same_origin_, /*min=*/1,
                                  /*exclusive_max=*/20, /*buckets=*/20);
@@ -302,7 +297,6 @@ void FencedFrameReporter::OnUrlMappingReady(
     SendReportInternal(
         it->second, pending_event.event, reporting_destination,
         pending_event.request_initiator, pending_event.request_referrer_policy,
-        pending_event.attribution_reporting_data,
         pending_event.initiator_frame_tree_node_id, ignored_error_message,
         ignored_console_message_level, devtools_request_id);
   }
@@ -341,6 +335,11 @@ bool FencedFrameReporter::SendReport(
     return false;
   }
 
+<<<<<<< ours
+  const std::string devtools_request_id =
+      base::UnguessableToken::Create().ToString();
+
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   static base::AtomicSequenceNumber unique_id_counter;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -376,6 +375,7 @@ bool FencedFrameReporter::SendReport(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   }
 
+>>>>>>> theirs
   url::Origin request_initiator =
       request_initiator_frame->GetLastCommittedOrigin();
   net::ReferrerPolicy request_referrer_policy = net::ReferrerPolicy::ORIGIN;
@@ -415,15 +415,14 @@ bool FencedFrameReporter::SendReport(
       /*is_queued=*/it->second.reporting_url_map == std::nullopt);
 
   if (it->second.reporting_url_map == std::nullopt) {
-    it->second.pending_events.emplace_back(
-        event_variant, request_initiator, request_referrer_policy,
-        std::move(attribution_reporting_data), initiator_frame_tree_node_id);
+    it->second.pending_events.emplace_back(event_variant, request_initiator,
+                                           request_referrer_policy,
+                                           initiator_frame_tree_node_id);
     return true;
   }
 
   return SendReportInternal(it->second, event_variant, reporting_destination,
                             request_initiator, request_referrer_policy,
-                            attribution_reporting_data,
                             initiator_frame_tree_node_id, error_message,
                             console_message_level, devtools_request_id);
 }
@@ -434,7 +433,6 @@ bool FencedFrameReporter::SendReportInternal(
     blink::FencedFrame::ReportingDestination reporting_destination,
     const url::Origin& request_initiator,
     const net::ReferrerPolicy request_referrer_policy,
-    const std::optional<AttributionReportingData>& attribution_reporting_data,
     FrameTreeNodeId initiator_frame_tree_node_id,
     std::string& error_message,
     blink::mojom::ConsoleMessageLevel& console_message_level,
@@ -467,7 +465,6 @@ bool FencedFrameReporter::SendReportInternal(
            ReportingDestinationAsString(reporting_destination),
            "' and event_type '", event_type, "'."});
       console_message_level = blink::mojom::ConsoleMessageLevel::kWarning;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -479,7 +476,6 @@ bool FencedFrameReporter::SendReportInternal(
            ReportingDestinationAsString(reporting_destination),
            "' and event_type '", event_type, "'."});
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -507,7 +503,6 @@ bool FencedFrameReporter::SendReportInternal(
           "with macro substitution, which is not supported by the API that "
           "created this frame's fenced frame config.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -520,7 +515,6 @@ bool FencedFrameReporter::SendReportInternal(
           "with macro substitution, but no origins are allowed by its "
           "allowlist.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -534,7 +528,6 @@ bool FencedFrameReporter::SendReportInternal(
           "with macro substitution, but this functionality is disabled because "
           "a request was previously attempted to a disallowed origin.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -546,7 +539,6 @@ bool FencedFrameReporter::SendReportInternal(
           "destination URL. No further reports to custom destination URLs will "
           "be allowed for this fenced frame config.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -563,7 +555,6 @@ bool FencedFrameReporter::SendReportInternal(
           "custom destination URLs will be allowed for this fenced frame "
           "config.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
 
@@ -587,7 +578,6 @@ bool FencedFrameReporter::SendReportInternal(
           "to custom destination URLs will be allowed for this fenced frame "
           "config.";
       console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-      NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
       return false;
     }
   }
@@ -602,7 +592,6 @@ bool FencedFrameReporter::SendReportInternal(
          ReportingDestinationAsString(reporting_destination),
          "' is not attested for '", InvokingAPIAsString(invoking_api_), "'"});
     console_message_level = blink::mojom::ConsoleMessageLevel::kError;
-    NotifyFencedFrameReportingBeaconFailed(attribution_reporting_data);
     return false;
   }
 
@@ -649,21 +638,6 @@ bool FencedFrameReporter::SendReportInternal(
   request->trusted_params->isolation_info =
       net::IsolationInfo::CreateTransient(/*nonce=*/std::nullopt);
 
-  // `attribution_reporting_data` is guaranteed to be set iff attribution
-  // reporting is allowed in the initiator frame.
-  const bool is_attribution_reporting_allowed =
-      attribution_reporting_data.has_value();
-
-  if (attribution_manager_ && is_attribution_reporting_allowed) {
-    request->attribution_reporting_eligibility =
-        attribution_reporting_data->is_automatic_beacon
-            ? network::mojom::AttributionReportingEligibility::kNavigationSource
-            : network::mojom::AttributionReportingEligibility::kEventSource;
-
-    request->attribution_reporting_support =
-        attribution_reporting_data->attribution_reporting_support;
-  }
-
   request->devtools_request_id = devtools_request_id;
   FrameTreeNode* initiator_frame_tree_node =
       FrameTreeNode::GloballyFindByID(initiator_frame_tree_node_id);
@@ -696,6 +670,24 @@ bool FencedFrameReporter::SendReportInternal(
 
   network::SimpleURLLoader* simple_url_loader_ptr = simple_url_loader.get();
 
+<<<<<<< ours
+  // Send out the reporting beacon.
+  simple_url_loader_ptr->DownloadHeadersOnly(
+      url_loader_factory_.get(),
+      base::BindOnce(
+          [](DestinationVariant event_variant,
+             std::unique_ptr<network::SimpleURLLoader> loader,
+             FrameTreeNodeId initiator_frame_tree_node_id,
+             std::string devtools_request_id,
+             scoped_refptr<net::HttpResponseHeaders> headers) {
+            // Set up DevTools integration for the response.
+            devtools_instrumentation::OnFencedFrameReportResponseReceived(
+                initiator_frame_tree_node_id, devtools_request_id,
+                loader->GetFinalURL(), headers);
+          },
+          event_variant, std::move(simple_url_loader),
+          initiator_frame_tree_node_id, devtools_request_id));
+=======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   AttributionDataHostManager* attribution_data_host_manager =
       attribution_manager_ ? attribution_manager_->GetDataHostManager()
@@ -766,6 +758,7 @@ bool FencedFrameReporter::SendReportInternal(
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
+>>>>>>> theirs
 
   // The associated histograms will be sent out in the FencedFrameReporter
   // destructor.
@@ -847,6 +840,8 @@ FencedFrameReporter::GetAdMacrosForTesting() {
   return out;
 }
 
+<<<<<<< ours
+=======
 void FencedFrameReporter::NotifyFencedFrameReportingBeaconFailed(
     const std::optional<AttributionReportingData>& attribution_reporting_data) {
   if (!attribution_reporting_data.has_value()) {
@@ -868,6 +863,7 @@ void FencedFrameReporter::NotifyFencedFrameReportingBeaconFailed(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
 
+>>>>>>> theirs
 void FencedFrameReporter::NotifyIsBeaconQueued(
     const DestinationVariant& event_variant,
     bool is_queued) {
