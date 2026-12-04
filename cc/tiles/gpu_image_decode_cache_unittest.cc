@@ -107,10 +107,20 @@ class FakeGPUImageDecodeTestRasterInterface : public viz::TestRasterInterface,
     return std::make_pair(static_cast<TransferCacheEntryType>(type), id);
   }
 
+  // viz::TestRasterInterface:
+  void ShallowFlushCHROMIUM() override {
+    ++shallow_flush_count_;
+    viz::TestRasterInterface::ShallowFlushCHROMIUM();
+  }
+
+  size_t shallow_flush_count() const { return shallow_flush_count_; }
+  void reset_shallow_flush_count() { shallow_flush_count_ = 0; }
+
  private:
   raw_ptr<TransferCacheTestHelper> transfer_cache_helper_;
   size_t mapped_entry_size_ = 0;
   base::AlignedHeapArray<uint8_t> mapped_entry_;
+  size_t shallow_flush_count_ = 0;
 };
 
 class FakeRasterDarkModeFilter : public RasterDarkModeFilter {
@@ -4650,6 +4660,41 @@ TEST_P(GpuImageDecodeCacheTest, GainmapImageFailsDecode) {
   FlushRunLoop();
 #endif
 }
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+TEST_P(GpuImageDecodeCacheTest, CobaltEagerRasterFlushOnImageUpload) {
+  for (bool enable_eager_flush : {true, false}) {
+    base::test::ScopedFeatureList feature_list;
+    if (enable_eager_flush) {
+      feature_list.InitAndEnableFeature(features::kCobaltEagerRasterFlush);
+    } else {
+      feature_list.InitAndDisableFeature(features::kCobaltEagerRasterFlush);
+    }
+
+    auto cache = CreateCache();
+    const auto client_id = cache->GenerateClientId();
+
+    PaintImage image = CreatePaintImageInternal(gfx::Size(100, 100));
+    DrawImage draw_image = CreateDrawImageInternal(image);
+    ImageDecodeCache::TaskResult result = cache->GetTaskForImageAndRef(
+        client_id, draw_image, ImageDecodeCache::TracingInfo());
+    ASSERT_TRUE(result.task);
+    TestTileTaskRunner::ProcessTask(result.task->dependencies()[0].get());
+
+    auto* fake_raster = static_cast<FakeGPUImageDecodeTestRasterInterface*>(
+        context_provider()->UnboundTestRasterInterface());
+    fake_raster->reset_shallow_flush_count();
+
+    TestTileTaskRunner::ProcessTask(result.task.get());
+    EXPECT_EQ(fake_raster->shallow_flush_count(),
+              enable_eager_flush ? 1u : 0u);
+
+    cache->UnrefImage(draw_image);
+    cache->ClearCache();
+    FlushRunLoop();
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 }  // namespace cc
