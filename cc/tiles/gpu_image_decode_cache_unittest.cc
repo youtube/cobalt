@@ -107,10 +107,147 @@ class FakeGPUImageDecodeTestRasterInterface : public viz::TestRasterInterface,
     return std::make_pair(static_cast<TransferCacheEntryType>(type), id);
   }
 
+<<<<<<< ours
+=======
+  // viz::TestGLES2Interface:
+  void ShallowFlushCHROMIUM() override {
+    ++shallow_flush_count_;
+    viz::TestGLES2Interface::ShallowFlushCHROMIUM();
+  }
+
+  size_t shallow_flush_count() const { return shallow_flush_count_; }
+  void reset_shallow_flush_count() { shallow_flush_count_ = 0; }
+
+  const GLubyte* GetString(GLenum name) override {
+    switch (name) {
+      case GL_EXTENSIONS:
+        return reinterpret_cast<const GLubyte*>(extension_string_.c_str());
+      case GL_VERSION:
+        return reinterpret_cast<const GLubyte*>("4.0 Null GL");
+      case GL_SHADING_LANGUAGE_VERSION:
+        return reinterpret_cast<const GLubyte*>("4.20.8 Null GLSL");
+      case GL_VENDOR:
+        return reinterpret_cast<const GLubyte*>("Null Vendor");
+      case GL_RENDERER:
+        return reinterpret_cast<const GLubyte*>("The Null (Non-)Renderer");
+    }
+    return nullptr;
+  }
+  void GetIntegerv(GLenum name, GLint* params) override {
+    switch (name) {
+      case GL_MAX_TEXTURE_IMAGE_UNITS:
+        *params = 8;
+        return;
+      case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
+        *params = 8;
+        return;
+      case GL_MAX_RENDERBUFFER_SIZE:
+        *params = 2048;
+        return;
+      case GL_MAX_VERTEX_ATTRIBS:
+        *params = 8;
+        return;
+      default:
+        break;
+    }
+    TestGLES2Interface::GetIntegerv(name, params);
+  }
+  void DeleteTextures(GLsizei n, const GLuint* textures) override {
+    for (GLsizei i = 0; i < n; i++) {
+      discardable_manager_->DeleteTexture(textures[i]);
+    }
+    TestGLES2Interface::DeleteTextures(n, textures);
+  }
+
+>>>>>>> theirs
  private:
   raw_ptr<TransferCacheTestHelper> transfer_cache_helper_;
   size_t mapped_entry_size_ = 0;
+<<<<<<< ours
   base::AlignedHeapArray<uint8_t> mapped_entry_;
+=======
+  std::unique_ptr<uint8_t, base::AlignedFreeDeleter> mapped_entry_;
+  size_t shallow_flush_count_ = 0;
+};
+
+class MockRasterImplementation : public gpu::raster::RasterImplementationGLES {
+ public:
+  explicit MockRasterImplementation(gpu::gles2::GLES2Interface* gl,
+                                    gpu::ContextSupport* support)
+      : RasterImplementationGLES(gl, support, gpu::Capabilities()) {}
+  ~MockRasterImplementation() override = default;
+
+  gpu::SyncToken ScheduleImageDecode(base::span<const uint8_t> encoded_data,
+                                     const gfx::Size& output_size,
+                                     uint32_t transfer_cache_entry_id,
+                                     const gfx::ColorSpace& target_color_space,
+                                     bool needs_mips) override {
+    DoScheduleImageDecode(output_size, transfer_cache_entry_id,
+                          target_color_space, needs_mips);
+    if (!next_accelerated_decode_fails_) {
+      return gpu::SyncToken(gpu::CommandBufferNamespace::GPU_IO,
+                            gpu::CommandBufferId::FromUnsafeValue(1u),
+                            next_release_count_++);
+    }
+    return gpu::SyncToken();
+  }
+
+  void SetAcceleratedDecodingFailed() { next_accelerated_decode_fails_ = true; }
+
+  MOCK_METHOD4(DoScheduleImageDecode,
+               void(const gfx::Size& /* output_size */,
+                    uint32_t /* transfer_cache_entry_id */,
+                    const gfx::ColorSpace& /* target_color_space */,
+                    bool /* needs_mips */));
+
+ private:
+  bool next_accelerated_decode_fails_ = false;
+  uint64_t next_release_count_ = 1u;
+};
+
+class GPUImageDecodeTestMockContextProvider : public viz::TestContextProvider {
+ public:
+  static scoped_refptr<GPUImageDecodeTestMockContextProvider> Create(
+      FakeDiscardableManager* discardable_manager,
+      TransferCacheTestHelper* transfer_cache_helper,
+      bool advertise_accelerated_decoding) {
+    auto support = std::make_unique<FakeGPUImageDecodeTestGLES2Interface>(
+        discardable_manager, transfer_cache_helper,
+        advertise_accelerated_decoding);
+    auto gl = std::make_unique<FakeGPUImageDecodeTestGLES2Interface>(
+        discardable_manager, transfer_cache_helper,
+        false /* advertise_accelerated_decoding */);
+    auto raster = std::make_unique<StrictMock<MockRasterImplementation>>(
+        gl.get(), support.get());
+    return new GPUImageDecodeTestMockContextProvider(
+        std::move(support), std::move(gl), std::move(raster));
+  }
+
+  void SetContextCapabilitiesOverride(std::optional<gpu::Capabilities> caps) {
+    capabilities_override_ = caps;
+  }
+
+  const gpu::Capabilities& ContextCapabilities() const override {
+    if (capabilities_override_.has_value())
+      return *capabilities_override_;
+
+    return viz::TestContextProvider::ContextCapabilities();
+  }
+
+ private:
+  ~GPUImageDecodeTestMockContextProvider() override = default;
+  GPUImageDecodeTestMockContextProvider(
+      std::unique_ptr<viz::TestContextSupport> support,
+      std::unique_ptr<viz::TestGLES2Interface> gl,
+      std::unique_ptr<gpu::raster::RasterInterface> raster)
+      : TestContextProvider(std::move(support),
+                            std::move(gl),
+                            std::move(raster),
+                            nullptr /* sii */,
+                            true) {}
+
+  std::optional<gpu::Capabilities> capabilities_override_;
+>>>>>>> theirs
 };
 
 class FakeRasterDarkModeFilter : public RasterDarkModeFilter {
@@ -4650,6 +4787,44 @@ TEST_P(GpuImageDecodeCacheTest, GainmapImageFailsDecode) {
   FlushRunLoop();
 #endif
 }
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+TEST_P(GpuImageDecodeCacheTest, CobaltEagerRasterFlushOnImageUpload) {
+  if (!use_transfer_cache_) {
+    return;
+  }
+
+  for (bool enable_eager_flush : {true, false}) {
+    base::test::ScopedFeatureList feature_list;
+    if (enable_eager_flush) {
+      feature_list.InitAndEnableFeature(features::kCobaltEagerRasterFlush);
+    } else {
+      feature_list.InitAndDisableFeature(features::kCobaltEagerRasterFlush);
+    }
+
+    auto cache = CreateCache();
+    const auto client_id = cache->GenerateClientId();
+
+    PaintImage image = CreatePaintImageInternal(gfx::Size(100, 100));
+    DrawImage draw_image = CreateDrawImageInternal(image);
+    ImageDecodeCache::TaskResult result = cache->GetTaskForImageAndRef(
+        client_id, draw_image, ImageDecodeCache::TracingInfo());
+    ASSERT_TRUE(result.task);
+    TestTileTaskRunner::ProcessTask(result.task->dependencies()[0].get());
+
+    auto* fake_gl = static_cast<FakeGPUImageDecodeTestGLES2Interface*>(
+        context_provider()->UnboundTestContextGL());
+    fake_gl->reset_shallow_flush_count();
+
+    TestTileTaskRunner::ProcessTask(result.task.get());
+    EXPECT_EQ(fake_gl->shallow_flush_count(), enable_eager_flush ? 1u : 0u);
+
+    cache->UnrefImage(draw_image);
+    cache->ClearCache();
+    FlushRunLoop();
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 }  // namespace cc
