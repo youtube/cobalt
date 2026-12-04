@@ -19,6 +19,7 @@
 #include "third_party/skia/include/core/SkImage.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #endif
 
@@ -123,6 +124,7 @@ class CC_EXPORT CheckerImageTracker {
   void ReleaseDirectPictureSettledDecodes(
       const PaintImageIdFlatSet& settled_images);
   size_t max_concurrent_image_decodes_for_testing() const;
+  void SetTickClockForTesting(const base::TickClock* tick_clock);
   const cobalt::AsyncCheckerImagePolicy* async_policy_for_testing() const {
     return async_policy_.get();
   }
