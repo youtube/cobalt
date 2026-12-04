@@ -435,28 +435,34 @@ gles2::ProgramCache* GpuChannelManager::program_cache() {
         gpu_preferences_.disable_gpu_shader_disk_cache ||
         workarounds.disable_program_disk_cache;
     size_t program_cache_size = gpu_preferences_.gpu_program_cache_size;
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-    // kCobaltGpuShaderDiskCache only opens the disk cache for Skia's
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+    // kCobaltGpuShaderDiskCache (and Starboard's
+    // --gpu-shader-disk-cache-gr-only) only opens the disk cache for Skia's
     // GrShaderCache (see GpuHostImpl::SetChannelDiskCacheHandle). Keep the GL
     // program cache memory-only and at the platform default size, as it is
-    // when the feature is off: kCobaltGpuShaderDiskCacheSizeKb (which also
-    // sets gpu_program_cache_size) is meant to size only the GrShaderCache.
-    if (base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache)) {
+    // when disabled: kCobaltGpuShaderDiskCacheSizeKb and
+    // --gpu-disk-cache-size-kb (which also set gpu_program_cache_size) are
+    // meant to size only the GrShaderCache.
+    bool restrict_to_gr_shader_cache =
+        base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache);
+#if BUILDFLAG(IS_STARBOARD)
+    restrict_to_gr_shader_cache =
+        restrict_to_gr_shader_cache ||
+        base::CommandLine::ForCurrentProcess()->HasSwitch(
+            switches::kGpuShaderDiskCacheGrOnly);
+#endif  // BUILDFLAG(IS_STARBOARD)
+    if (restrict_to_gr_shader_cache) {
       disable_disk_cache = true;
+#if BUILDFLAG(IS_ANDROID)
       program_cache_size = base::SysInfo::IsLowEndDevice()
                                ? kLowEndMaxProgramCacheMemoryBytes
                                : kDefaultMaxProgramCacheMemoryBytes;
-    }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
-    // Same for --gpu-shader-disk-cache-gr-only: --gpu-disk-cache-size-kb also
-    // sets gpu_program_cache_size but is meant for the GrShaderCache.
-    if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-            switches::kGpuShaderDiskCacheGrOnly)) {
-      disable_disk_cache = true;
+#else
       program_cache_size = kDefaultMaxProgramCacheMemoryBytes;
+#endif  // BUILDFLAG(IS_ANDROID)
     }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
     // Use the EGL blob cache extension for the passthrough decoder.
     if (use_passthrough_cmd_decoder()) {
@@ -828,13 +834,13 @@ void GpuChannelManager::OnBackgroundCleanup() {
 void GpuChannelManager::OnBackgroundCleanup() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
   // Write the shader cache entries whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
   if (gr_shader_cache_) {
     gr_shader_cache_->FlushPendingDiskWrites();
   }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
   // With kCobaltKeepWebGLContextsOnBackground, keep all GL state while a
   // stateful (WebGL/WebGPU) context is alive. The page owns that GPU state and
@@ -904,13 +910,14 @@ bool GpuChannelManager::ShouldKeepGLStateOnBackground() const {
 void GpuChannelManager::OnApplicationBackgrounded() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Write the shader cache entries whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
   if (gr_shader_cache_) {
     gr_shader_cache_->FlushPendingDiskWrites();
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
   if (shared_context_state_) {
     shared_context_state_->PurgeMemory(
@@ -1223,14 +1230,15 @@ void GpuChannelManager::StoreShader(const std::string& key,
   delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, shader);
 }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 void GpuChannelManager::TouchShaderOnDisk(const std::string& key) {
   // Reuse `StoreBlobToDisk` with an empty blob so `GpuDiskCache::Cache()`
   // refreshes the entry's LRU timestamp via `backend_->OnExternalCacheHit(key)`
   // without rewriting shader bytes or adding a separate `GpuHost` Mojo IPC.
   delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, std::string());
 }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 void GpuChannelManager::SetImageDecodeAcceleratorWorkerForTesting(
     ImageDecodeAcceleratorWorker* worker) {

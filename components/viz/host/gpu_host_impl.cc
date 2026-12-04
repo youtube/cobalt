@@ -297,22 +297,24 @@ void GpuHostImpl::SetChannelDiskCacheHandle(
     return;
   }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Each opened cache is read in full during startup. Only Skia's
   // GrShaderCache is worth that cost, so skip the other caches.
-  if (base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache) &&
+  bool restrict_to_gr_shader_cache =
+      base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache);
+#if BUILDFLAG(IS_STARBOARD)
+  // Preload launches also opt in per launch via --gpu-shader-disk-cache-gr-only.
+  restrict_to_gr_shader_cache =
+      restrict_to_gr_shader_cache ||
+      base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kGpuShaderDiskCacheGrOnly);
+#endif  // BUILDFLAG(IS_STARBOARD)
+  if (restrict_to_gr_shader_cache &&
       handle != gpu::GpuDiskCacheHandle(gpu::kGrShaderGpuDiskCacheHandle)) {
     return;
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
-  // Same as above, opted in per launch via --gpu-shader-disk-cache-gr-only.
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kGpuShaderDiskCacheGrOnly) &&
-      handle != gpu::GpuDiskCacheHandle(gpu::kGrShaderGpuDiskCacheHandle)) {
-    return;
-  }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
   scoped_refptr<gpu::GpuDiskCache> cache =
       delegate_->GetGpuDiskCacheFactory()->Get(handle);
