@@ -1378,12 +1378,13 @@ TEST_F(CobaltPlatformServiceBinderTest,
   close_loop.Run();
 }
 
+// ScopedFeatureList must outlive TaskEnvironment's ThreadPool workers.
 TEST(CobaltAfterStartupTaskTest,
      DefaultDisabledPostsImmediatelyAndReportsStartupComplete) {
-  base::test::TaskEnvironment task_environment{
-      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndDisableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1400,10 +1401,10 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      EnabledQueuesTasksAcrossThreadsUntilOnMainReadyInFifoOrder) {
-  base::test::TaskEnvironment task_environment{
-      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1451,14 +1452,14 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      FailsafeTimerReleasesFenceBeforeTenSecondMetricsAndClampsUpperBound) {
-  base::test::TaskEnvironment task_environment{
-      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   // Configure an oversized 30s parameter to verify clamping to 9500ms (< 10s
   // CobaltStorageMetricsHelper delay).
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
       features::kCobaltDeferAfterStartupTasks,
       {{features::kCobaltDeferAfterStartupTasksFailsafeDelay.name, "30s"}});
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1481,9 +1482,9 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      SetBrowserStartupIsCompleteForTestingReleases) {
-  base::test::TaskEnvironment task_environment;
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment;
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1503,10 +1504,10 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      CancelDeferredAfterStartupTasksDiscardsWithoutRunning) {
-  base::test::TaskEnvironment task_environment{
-      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1536,9 +1537,9 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      HoldThreadPoolBestEffortFenceHaltsWorkerTasksUntilStartupComplete) {
-  base::test::TaskEnvironment task_environment;
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment;
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
@@ -1567,10 +1568,10 @@ TEST(CobaltAfterStartupTaskTest,
 
 TEST(CobaltAfterStartupTaskTest,
      HoldThreadPoolBestEffortFenceReleasesOnFailsafeBeforeTenSecondMetrics) {
-  base::test::TaskEnvironment task_environment{
-      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
   CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
                                     /*deep_link=*/"",
