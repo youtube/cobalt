@@ -37,6 +37,7 @@ namespace media {
 namespace {
 
 constexpr base::TimeDelta kDefaultPeriodicDecommitInterval = base::Seconds(5);
+constexpr int kBytesPerMiB = 1024 * 1024;
 
 // The current default AllocatorStrategy is EmbeddedMetadataReuseAllocatorBase.
 // To see more context as to why this is the case, see b/487332929.
@@ -74,6 +75,10 @@ DecoderBufferAllocator::DecoderBufferAllocator(
 
   base::UmaHistogramBoolean(kIsBufferPoolAllocateOnDemandHistogram,
                             is_memory_pool_allocated_on_demand_);
+  const int initial_capacity_mib =
+      initial_capacity_ > 0 ? std::max(1, initial_capacity_ / kBytesPerMiB) : 0;
+  base::UmaHistogramMemoryMB(kInitialBufferCapacityHistogram,
+                             initial_capacity_mib);
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
