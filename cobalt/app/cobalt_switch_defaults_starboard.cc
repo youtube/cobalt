@@ -88,6 +88,7 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
 #endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
       },
       {::switches::kEnableFeatures,
+<<<<<<< ours
        // When DefaultEnableANGLEValidation is disabled (e.g gold/qa), EGL
        // attribute EGL_CONTEXT_OPENGL_NO_ERROR_KHR is set during egl context
        // creation, but egl extension required to support the attribute is
@@ -95,6 +96,8 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
        // b/444042898)
        "DefaultEnableANGLEValidation, "
        "DefaultEnableGpuRasterization, "
+=======
+>>>>>>> theirs
        "SmallerInterestArea, "
        "ReclaimPrepaintTilesWhenIdle, "
        "ReclaimOldPrepaintTiles, "
