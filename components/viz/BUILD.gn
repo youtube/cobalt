@@ -34,6 +34,10 @@ viz_test("viz_unittests") {
     "//mojo/core/embedder",
   ]
 
+  if (is_cobalt) {
+    deps += [ "//services/viz/public/cpp/compositing:picture_draw_quad_mojom_traits_unittests" ]
+  }
+
   data = [ "//components/test/data/viz/" ]
 
   data_deps = [

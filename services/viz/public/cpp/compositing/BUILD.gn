@@ -25,6 +25,25 @@ source_set("tests") {
   ]
 }
 
+if (is_cobalt) {
+  source_set("picture_draw_quad_mojom_traits_unittests") {
+    testonly = true
+
+    sources = [ "picture_draw_quad_mojom_traits_unittest.cc" ]
+
+    deps = [
+      "//base",
+      "//cc/paint",
+      "//components/viz/common",
+      "//mojo/public/cpp/test_support:test_utils",
+      "//services/viz/public/mojom",
+      "//skia",
+      "//testing/gtest",
+      "//ui/gfx/geometry",
+    ]
+  }
+}
+
 source_set("perftests") {
   testonly = true
 
