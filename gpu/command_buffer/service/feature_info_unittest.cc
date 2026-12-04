@@ -8,11 +8,7 @@
 
 #include <memory>
 
-<<<<<<< ours
-=======
-#include "base/containers/contains.h"
 #include "build/build_config.h"
->>>>>>> theirs
 #include "gpu/command_buffer/service/gpu_service_test.h"
 #include "gpu/command_buffer/service/gpu_switches.h"
 #include "gpu/command_buffer/service/test_helper.h"
