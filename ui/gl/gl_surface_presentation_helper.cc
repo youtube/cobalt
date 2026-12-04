@@ -660,6 +660,19 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
 #if BUILDFLAG(IS_COBALT)
     if (frame.timer && gpu_timing_client_ &&
         gpu_timing_client_->CheckAndResetTimerErrors()) {
+      if (buffered_pacer_) {
+        const base::TimeTicks now = buffered_pacer_->CurrentTimeTicks();
+        for (auto& pending : pending_frames_) {
+          if (pending.timer) {
+            pending.timer->Destroy(true /* has_context */);
+            pending.timer.reset();
+            if (pending.cached_gpu_done_timestamp.is_null()) {
+              pending.cached_gpu_done_timestamp = now;
+            }
+          }
+        }
+        continue;
+      }
       uint32_t fallback_flags = 0;
       auto fallback_ts = base::TimeTicks::Now();
       if (!vsync_interval_.is_zero()) {
