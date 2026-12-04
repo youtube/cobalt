@@ -142,6 +142,8 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
   tiles_pending_direct_picture_handoff_.clear();
   bool freed_any_resource = false;
   ImageDecodeCache* cache = tile_manager_->image_controller_.cache();
+  const bool allow_nothing = tile_manager_->global_state_.memory_limit_policy ==
+                             TileMemoryLimitPolicy::ALLOW_NOTHING;
 
   for (auto& [tile_id, tile_ptr] : tile_manager_->tiles_) {
     Tile* tile = tile_ptr.get();
@@ -155,6 +157,9 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
     }
 
     if (tiling->is_caching_in_texture()) {
+      if (allow_nothing) {
+        continue;
+      }
       // Keep already-cached images on visible animating direct-mode tiles
       // pinned across the scroll animation so releasing locked_image_tasks_
       // after tile rasterization cannot evict visible thumbnails via the
@@ -218,7 +223,7 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
     }
 
     const bool is_visible_candidate =
-        tiling_client->HasValidTilePriorities() &&
+        !allow_nothing && tiling_client->HasValidTilePriorities() &&
         tiling->resolution() == HIGH_RESOLUTION &&
         tiling->IsTileInVisibleOrPendingVisibleRect(tile) &&
         (tile_manager_->ShouldRasterOccludedTiles() ||
