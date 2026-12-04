@@ -296,6 +296,7 @@ template("modular_executable") {
         rebase_path(_lib, root_build_dir),
       ]
       deps = [ ":${_name}" ]
+      data_deps = deps  # Needed for the .runtime_deps file.
     }
   }
 
