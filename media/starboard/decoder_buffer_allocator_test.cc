@@ -292,5 +292,59 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
 }
 
+TEST(DecoderBufferAllocatorNonParameterizedTest, BufferAllocationUnitMetric) {
+  base::HistogramTester histogram_tester;
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 0, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 512 * 1024);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 1, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 1 * 1024 * 1024);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 1, 2);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 4 * 1024 * 1024);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 4, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 32 * 1024 * 1024);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 32, 1);
+  }
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 64 * 1024 * 1024);
+    histogram_tester.ExpectBucketCount(kBufferAllocationUnitHistogram, 33, 1);
+  }
+
+  histogram_tester.ExpectTotalCount(kBufferAllocationUnitHistogram, 6);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricNotRecordedWhenDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      media::kCobaltDisableDecoderBufferAllocator);
+
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, 0, 4 * 1024 * 1024);
+  histogram_tester.ExpectTotalCount(kBufferAllocationUnitHistogram, 0);
+}
+
 }  // namespace
 }  // namespace media
