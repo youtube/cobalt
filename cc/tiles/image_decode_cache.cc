@@ -49,6 +49,17 @@ bool ImageDecodeCache::HasCachedImageForDraw(const DrawImage& image) const {
 uint64_t ImageDecodeCache::GetCacheEvictionGeneration() const {
   return 0;
 }
+
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+ImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& image) const {
+  return std::nullopt;
+}
+
+bool ImageDecodeCache::HasPendingTransferCacheUpload(
+    const DrawImage& image) const {
+  return false;
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace cc

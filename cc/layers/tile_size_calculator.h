@@ -6,6 +6,7 @@
 #define CC_LAYERS_TILE_SIZE_CALCULATOR_H_
 
 #include "base/memory/raw_ptr_exclusion.h"
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 #include "ui/gfx/geometry/size.h"
 
@@ -23,6 +24,12 @@ class CC_EXPORT TileSizeCalculator {
 
  private:
   struct AffectingParams {
+#if BUILDFLAG(IS_COBALT)
+    AffectingParams();
+    AffectingParams(const AffectingParams&);
+    AffectingParams& operator=(const AffectingParams&);
+    ~AffectingParams();
+#endif
     int max_texture_size = 0;
     bool use_gpu_rasterization = false;
     float device_scale_factor = 0.0f;
@@ -32,6 +39,9 @@ class CC_EXPORT TileSizeCalculator {
     gfx::Size max_untiled_layer_size;
     gfx::Size default_tile_size;
     gfx::Size content_bounds;
+#if BUILDFLAG(IS_COBALT)
+    bool can_merge_sub_viewport_strips = false;
+#endif
 
     bool operator==(const AffectingParams& other) const;
   };

@@ -17,6 +17,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ptr_exclusion.h"
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 #include "cc/layers/layer.h"
 #include "cc/layers/layer_impl.h"
@@ -32,6 +33,12 @@
 #include "cc/trees/image_animation_controller.h"
 
 namespace cc {
+
+#if BUILDFLAG(IS_COBALT)
+namespace cobalt {
+class DirectPictureQuadAppender;
+}  // namespace cobalt
+#endif
 
 class AppendQuadsData;
 class MicroBenchmarkImpl;
@@ -94,6 +101,20 @@ class CC_EXPORT PictureLayerImpl
       const gfx::Rect& rect) const override;
   ScrollOffsetMap GetRasterInducingScrollOffsets() const override;
   const GlobalStateThatImpactsTilePriority& global_tile_state() const override;
+#if BUILDFLAG(IS_COBALT)
+  bool IsSingleTileVisibleInterestAreaEnabled() const override;
+  bool IsSingleTileVisibleOnlyEnabled() const override;
+  gfx::Rect GetInitialVisibleLayerRect() const;
+  bool IsDirectPictureQuadModeEnabled() const override;
+  bool ShouldCacheTileInTexture() const override;
+  gfx::Rect GetAnimatedTargetVisibleRectInLayerSpace() const override;
+  bool DidUpdateDirectPictureImages();
+  bool ReferencesAnyDiscardableImage(
+      const PaintImageIdFlatSet& image_ids) const;
+  gfx::Vector2dF raster_contents_scale() const {
+    return raster_contents_scale_;
+  }
+#endif
 
   // ImageAnimationController::AnimationDriver overrides.
   bool ShouldAnimate(PaintImage::Id paint_image_id) const override;
@@ -375,6 +396,9 @@ class CC_EXPORT PictureLayerImpl
   // Denotes an area that is damaged and needs redraw. This is in the layer's
   // space.
   gfx::Rect damage_rect_;
+#if BUILDFLAG(IS_COBALT)
+  friend class cobalt::DirectPictureQuadAppender;
+#endif
 };
 
 }  // namespace cc
