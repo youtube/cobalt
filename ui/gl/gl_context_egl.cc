@@ -9,10 +9,6 @@
 
 #include "base/command_line.h"
 #include "base/logging.h"
-#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
-#include "base/strings/string_split.h"
-#include "base/strings/string_number_conversions.h"
-#endif
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "third_party/khronos/EGL/egl.h"
@@ -31,6 +27,12 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "base/win/windows_version.h"
+#endif
+
+#if BUILDFLAG(IS_COBALT)
+#include <string_view>
+
+#include "base/strings/string_number_conversions.h"
 #endif
 
 #ifndef EGL_ANGLE_create_context_passthrough_shaders
@@ -122,37 +124,70 @@ bool GLContextEGL::InitializeImpl(GLSurface* compatible_surface,
     }
   }
 
-#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
-  // Get EGL version
-  const char* version_str =
-      eglQueryString(gl_display_->GetDisplay(), EGL_VERSION);
-  int egl_major = 0;
-  int egl_minor = 0;
-  if (version_str) {
-    std::vector<std::string> parts = base::SplitString(
-        version_str, ".", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-
-    if (parts.size() == 2) {
-      base::StringToInt(parts[0], &egl_major);
-      base::StringToInt(parts[1], &egl_minor);
-    } else {
-      DVLOG(1) << "EGL version string format unexpected: " << version_str;
-    }
-  }
-#endif
-
   std::vector<EGLint> context_attributes;
-#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
-  if (egl_major > 1 || (egl_major == 1 && egl_minor > 4)) {
-#endif
-    if (attribs.can_skip_validation &&
-        GetGLImplementation() == kGLImplementationEGLANGLE) {
+#if BUILDFLAG(IS_COBALT)
+  if (attribs.can_skip_validation &&
+      GetGLImplementation() == kGLImplementationEGLANGLE &&
+      !attribs.robust_buffer_access &&
+      !IsSwiftShaderGLImplementation(GetGLImplementationParts())) {
+    // Per EGL 1.5 section 3.4, EGL_VERSION has the form
+    // "<major>.<minor> <vendor-specific info>" (for example
+    // "1.5 (ANGLE 2.1.0 ...)"). Strip any vendor suffix after the first space
+    // before parsing major.minor, and verify EGL_KHR_create_context_no_error is
+    // advertised by the display before requesting no-error contexts.
+    const char* version_str =
+        eglQueryString(gl_display_->GetDisplay(), EGL_VERSION);
+    int egl_major = 0;
+    int egl_minor = 0;
+    if (version_str) {
+      std::string_view version_sv(version_str);
+      const size_t space_pos = version_sv.find(' ');
+      if (space_pos != std::string_view::npos) {
+        version_sv = version_sv.substr(0, space_pos);
+      }
+      const size_t dot_pos = version_sv.find('.');
+      const bool has_single_dot =
+          dot_pos != std::string_view::npos &&
+          version_sv.find('.', dot_pos + 1) == std::string_view::npos;
+      if (!has_single_dot ||
+          !base::StringToInt(version_sv.substr(0, dot_pos), &egl_major) ||
+          !base::StringToInt(version_sv.substr(dot_pos + 1), &egl_minor)) {
+        egl_major = 0;
+        egl_minor = 0;
+        DVLOG(1) << "EGL version string format unexpected: " << version_str;
+      }
+    }
+    const char* extensions_str =
+        eglQueryString(gl_display_->GetDisplay(), EGL_EXTENSIONS);
+    bool has_no_error_ext = false;
+    if (extensions_str) {
+      std::string_view remaining(extensions_str);
+      while (!remaining.empty()) {
+        const size_t token_end = remaining.find(' ');
+        const std::string_view token = remaining.substr(0, token_end);
+        if (token == "EGL_KHR_create_context_no_error") {
+          has_no_error_ext = true;
+          break;
+        }
+        if (token_end == std::string_view::npos) {
+          break;
+        }
+        remaining.remove_prefix(token_end + 1);
+      }
+    }
+    if ((egl_major > 1 || (egl_major == 1 && egl_minor > 4)) &&
+        has_no_error_ext) {
       context_attributes.push_back(EGL_CONTEXT_OPENGL_NO_ERROR_KHR);
       context_attributes.push_back(EGL_TRUE);
+    } else {
+      DVLOG(1) << "EGL_CONTEXT_OPENGL_NO_ERROR_KHR NOT supported.";
     }
-#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
-  } else {
-    DVLOG(1) << "EGL_CONTEXT_OPENGL_NO_ERROR_KHR NOT supported.";
+  }
+#else
+  if (attribs.can_skip_validation &&
+      GetGLImplementation() == kGLImplementationEGLANGLE) {
+    context_attributes.push_back(EGL_CONTEXT_OPENGL_NO_ERROR_KHR);
+    context_attributes.push_back(EGL_TRUE);
   }
 #endif
 
