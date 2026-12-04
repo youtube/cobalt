@@ -442,6 +442,22 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.BufferGarbageCollectionDurationThreshold"
+    units="seconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer GC threshold configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the media source garbage collection duration threshold in seconds as
+    reported by SbMediaGetBufferGarbageCollectionDurationThreshold(). Values are
+    truncated to seconds, with positive sub-second values clamped to 1 second so
+    that bucket 0 uniquely represents 0. Recorded during DecoderBufferAllocator
+    initialization (skipped when CobaltDisableDecoderBufferAllocator is
+    enabled).
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.IsBufferPoolAllocateOnDemand" enum="Boolean"
     expires_after="never">
   <owner>sideboard@google.com</owner>

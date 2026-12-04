@@ -22,6 +22,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
@@ -74,6 +75,18 @@ DecoderBufferAllocator::DecoderBufferAllocator(
 
   base::UmaHistogramBoolean(kIsBufferPoolAllocateOnDemandHistogram,
                             is_memory_pool_allocated_on_demand_);
+  const base::TimeDelta gc_duration_threshold =
+      GetBufferGarbageCollectionDurationThreshold();
+  DCHECK_GE(gc_duration_threshold, base::TimeDelta());
+  const int gc_duration_threshold_seconds =
+      gc_duration_threshold.is_positive()
+          ? std::max(1, base::saturated_cast<int>(
+                            gc_duration_threshold.InSeconds()))
+          : 0;
+  base::UmaHistogramCustomCounts(
+      kBufferGarbageCollectionDurationThresholdHistogram,
+      gc_duration_threshold_seconds, /*min=*/1, /*exclusive_max=*/600,
+      /*buckets=*/50);
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {

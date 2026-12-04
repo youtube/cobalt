@@ -15,6 +15,7 @@
 #include "media/starboard/decoder_buffer_allocator.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <numeric>
 #include <string>
 #include <unordered_map>
@@ -33,6 +34,7 @@
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_switches.h"
 #include "media/base/starboard/sbmedia_histograms.h"
+#include "media/base/starboard/sbmedia_interface.h"
 #include "media/base/test_data_util.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -290,6 +292,125 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   DecoderBufferAllocator allocator;
   EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+}
+
+class FakeSbMediaInterface final : public SbMediaInterface {
+ public:
+  explicit FakeSbMediaInterface(int64_t gc_duration_threshold_us)
+      : gc_duration_threshold_us_(gc_duration_threshold_us) {}
+  ~FakeSbMediaInterface() override = default;
+
+  void set_gc_duration_threshold_us(int64_t gc_duration_threshold_us) {
+    gc_duration_threshold_us_ = gc_duration_threshold_us;
+  }
+
+  SbMediaSupportType CanPlayMimeAndKeySystem(
+      const char* mime,
+      const char* key_system) const override {
+    return kSbMediaSupportTypeNotSupported;
+  }
+  bool CanChangeType(const char* current_mime,
+                     const char* new_mime) const override {
+    return false;
+  }
+  int GetAudioOutputCount() const override { return 0; }
+  bool GetAudioConfiguration(
+      int output_index,
+      SbMediaAudioConfiguration* out_configuration) const override {
+    return false;
+  }
+  int GetBufferAllocationUnit() const override { return 0; }
+  int GetAudioBufferBudget() const override { return 0; }
+  int64_t GetBufferGarbageCollectionDurationThreshold() const override {
+    return gc_duration_threshold_us_;
+  }
+  int GetInitialBufferCapacity() const override { return 0; }
+  bool IsBufferPoolAllocateOnDemand() const override { return true; }
+  int GetVideoBufferBudget(SbMediaVideoCodec codec,
+                           int resolution_width,
+                           int resolution_height,
+                           int bits_per_pixel) const override {
+    return 0;
+  }
+
+ private:
+  int64_t gc_duration_threshold_us_ = 0;
+};
+
+class ScopedSbMediaInterface {
+ public:
+  explicit ScopedSbMediaInterface(SbMediaInterface* interface) {
+    SetSbMediaInterfaceForTesting(interface);
+  }
+  ~ScopedSbMediaInterface() { SetSbMediaInterfaceForTesting(nullptr); }
+
+  ScopedSbMediaInterface(const ScopedSbMediaInterface&) = delete;
+  ScopedSbMediaInterface& operator=(const ScopedSbMediaInterface&) = delete;
+};
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferGarbageCollectionDurationThresholdMetric) {
+  FakeSbMediaInterface fake_media_interface(/*gc_duration_threshold_us=*/0);
+  ScopedSbMediaInterface scoped_interface(&fake_media_interface);
+  base::HistogramTester histogram_tester;
+
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(
+        kBufferGarbageCollectionDurationThresholdHistogram, 0, 1);
+  }
+
+  {
+    fake_media_interface.set_gc_duration_threshold_us(500'000);
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(
+        kBufferGarbageCollectionDurationThresholdHistogram, 1, 1);
+  }
+
+  {
+    fake_media_interface.set_gc_duration_threshold_us(30'000'000);
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(
+        kBufferGarbageCollectionDurationThresholdHistogram, 30, 1);
+  }
+
+  {
+    fake_media_interface.set_gc_duration_threshold_us(170'000'000);
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(
+        kBufferGarbageCollectionDurationThresholdHistogram, 170, 1);
+  }
+
+  {
+    fake_media_interface.set_gc_duration_threshold_us(240'000'000);
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+    histogram_tester.ExpectBucketCount(
+        kBufferGarbageCollectionDurationThresholdHistogram, 240, 1);
+  }
+
+  histogram_tester.ExpectTotalCount(
+      kBufferGarbageCollectionDurationThresholdHistogram, 5);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferGarbageCollectionDurationThresholdMetricNotRecordedWhenDisabled) {
+  FakeSbMediaInterface fake_media_interface(
+      /*gc_duration_threshold_us=*/170'000'000);
+  ScopedSbMediaInterface scoped_interface(&fake_media_interface);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      media::kCobaltDisableDecoderBufferAllocator);
+
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
+  histogram_tester.ExpectTotalCount(
+      kBufferGarbageCollectionDurationThresholdHistogram, 0);
 }
 
 }  // namespace

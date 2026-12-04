@@ -21,6 +21,10 @@
 namespace media {
 
 // keep-sorted start by_regex=k\w+ newline_separated=yes
+// Media source garbage collection duration threshold in seconds.
+inline constexpr char kBufferGarbageCollectionDurationThresholdHistogram[] =
+    "Cobalt.Media.BufferGarbageCollectionDurationThreshold";
+
 // Color space of HDR video (more than 8 bits per channel) played by SbPlayer.
 inline constexpr char kHdrMatrixHistogram[] = "Cobalt.Media.HDR.Matrix";
 
