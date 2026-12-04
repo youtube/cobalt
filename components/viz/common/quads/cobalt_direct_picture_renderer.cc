@@ -1,0 +1,112 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "components/viz/common/quads/cobalt_direct_picture_renderer.h"
+
+#include <utility>
+#include <vector>
+
+#include "base/functional/callback_helpers.h"
+#include "base/memory/stack_allocated.h"
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#include "cc/paint/decoded_draw_image.h"
+#include "cc/paint/display_item_list.h"
+#include "cc/paint/draw_image.h"
+#include "cc/paint/image_provider.h"
+#include "cc/paint/paint_flags.h"
+#include "cc/paint/paint_image.h"
+#include "components/viz/common/quads/cobalt_direct_picture_payload.h"
+#include "components/viz/common/quads/picture_draw_quad.h"
+#include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkImage.h"
+#include "third_party/skia/include/core/SkSize.h"
+
+namespace viz {
+namespace {
+
+class DirectPictureImageProvider final : public cc::ImageProvider {
+  STACK_ALLOCATED();
+
+ public:
+  explicit DirectPictureImageProvider(
+      const CobaltDirectPictureImagePayload* payload)
+      : payload_(payload) {}
+  ~DirectPictureImageProvider() override = default;
+
+  ScopedResult GetRasterContent(const cc::DrawImage& draw_image) override {
+    const cc::PaintImage& paint_image = draw_image.paint_image();
+    if (paint_image.IsPaintWorklet() || paint_image.IsDeferredPaintRecord()) {
+      return ScopedResult();
+    }
+    if (payload_) {
+      if (payload_->skipped_images.contains(paint_image.stable_id())) {
+        return ScopedResult();
+      }
+      auto it = payload_->image_bindings.find(paint_image.stable_id());
+      if (it != payload_->image_bindings.end()) {
+        auto scoped_image =
+            cc::CobaltInProcessImageRegistry::GetInstance().Acquire(
+                it->second.transfer_cache_id);
+        if (scoped_image) {
+          cc::PaintFlags::FilterQuality quality = it->second.filter_quality;
+          if (quality == cc::PaintFlags::FilterQuality::kMedium &&
+              !scoped_image.image()->hasMipmaps()) {
+            quality = cc::PaintFlags::FilterQuality::kLow;
+          }
+          sk_sp<SkImage> sk_image = scoped_image.image();
+          // Retain the scoped handle for the full Raster() call so even if
+          // PaintShader or ImagePaintFilter drops ScopedResult early after
+          // copying the SkImage, the final unref still routes through
+          // CobaltInProcessImageRegistry::ReleaseScopedRef() onto the GPU
+          // thread if the entry was evicted concurrently.
+          retained_images_.push_back(std::move(scoped_image));
+          cc::DecodedDrawImage decoded(
+              std::move(sk_image), nullptr, SkSize::Make(0, 0),
+              it->second.scale_adjustment, quality, /*is_budgeted=*/true);
+          return ScopedResult(std::move(decoded), base::DoNothing());
+        }
+      }
+    }
+    if (paint_image.IsLazyGenerated() || paint_image.IsTextureBacked()) {
+      return ScopedResult();
+    }
+    sk_sp<SkImage> sk_image = paint_image.GetSwSkImage();
+    if (!sk_image) {
+      return ScopedResult();
+    }
+    return ScopedResult(cc::DecodedDrawImage(
+        std::move(sk_image), nullptr, SkSize::Make(0, 0),
+        SkSize::Make(1.f, 1.f), draw_image.filter_quality(),
+        /*is_budgeted=*/true));
+  }
+
+ private:
+  const CobaltDirectPictureImagePayload* const payload_;
+  std::vector<cc::CobaltInProcessImageRegistry::ScopedInProcessImage>
+      retained_images_;
+};
+
+}  // namespace
+
+void DrawCobaltDirectPictureQuad(const PictureDrawQuad* quad,
+                                 SkCanvas* raster_canvas) {
+  if (!quad || !quad->display_item_list) {
+    return;
+  }
+  DirectPictureImageProvider image_provider(quad->direct_picture_images.get());
+  quad->display_item_list->Raster(raster_canvas, &image_provider,
+                                  &quad->raster_inducing_scroll_offsets);
+}
+
+}  // namespace viz

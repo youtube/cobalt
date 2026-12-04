@@ -183,6 +183,7 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   void ScheduleRecordDecodedImagesMetrics();
   void RecordDecodedImagesMetrics();
 
+  const bool register_in_process_images_;
   size_t peak_image_memory_usage_bytes_ = 0;
   base::OneShotTimer decoded_images_metrics_timer_;
 #endif
