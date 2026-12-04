@@ -8,10 +8,12 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <algorithm>
 #include <limits>
 
 #include "base/base_switches.h"
 #include "base/features.h"
+#include "base/system/sys_info.h"
 #include "base/test/scoped_amount_of_physical_memory_override.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
@@ -319,6 +321,159 @@ TEST(LayerTreeSettings, CobaltMaxMemoryForPrepaintGatesCutoff) {
     EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE,
               policy.priority_cutoff_when_visible);
     EXPECT_GT(generate_settings().max_memory_for_prepaint_percentage, 0u);
+  }
+}
+
+// Verifies the user experience across all Cobalt direct-tiling Finch flag
+// combinations on both single-process TV devices and multi-process launches:
+// 1. Default OFF leaves compositor settings untouched (including lookahead and
+//    platform low-res tiling / checker thresholds).
+// 2. Enabling kCobaltDirectTiling without --single-process is a strict no-op
+//    so in-process image/quad registries are never engaged multi-process.
+// 3. Enabling kCobaltDirectTiling alone enables direct picture quads, 400 ms
+//    holdoff, create_low_res_tiling = false, and lookahead bypass while
+//    keeping async CSS image checkering and parallel decode workers disabled.
+// 4. Enabling kCobaltDirectTilingAsyncImageDecode alone without its parent
+//    kCobaltDirectTiling flag is a strict no-op.
+// 5. Enabling both flags with --single-process applies the full 128 KB async
+//    checkering and clamped parallel worker bundle.
+TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
+  const size_t kDefaultMinCheckerBytes =
+#if BUILDFLAG(IS_ANDROID)
+      512 * 1024;
+#else
+      1 * 1024 * 1024;
+#endif
+  const bool kDefaultCreateLowResTiling =
+#if BUILDFLAG(IS_ANDROID)
+      true;
+#else
+      false;
+#endif
+
+  // 1. Both flags OFF with --single-process: exact stock settings.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {base::features::kCobaltSkewportTargetTime,
+         base::features::kCobaltAnimationTileLookahead},
+        {base::features::kCobaltDirectTiling,
+         base::features::kCobaltDirectTilingAsyncImageDecode});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_FALSE(settings.use_direct_picture_quads_when_static);
+    EXPECT_FALSE(settings.single_tile_visible_interest_area);
+    EXPECT_FALSE(settings.single_tile_visible_only);
+    EXPECT_TRUE(settings.direct_picture_quad_cache_holdoff.is_zero());
+    EXPECT_FALSE(settings.checker_images_without_async_hint);
+    EXPECT_FALSE(settings.allow_parallel_image_worker_tasks);
+    EXPECT_EQ(kDefaultMinCheckerBytes, settings.min_image_bytes_to_checker);
+    EXPECT_EQ(kDefaultCreateLowResTiling, settings.create_low_res_tiling);
+    EXPECT_FLOAT_EQ(0.3f, settings.skewport_target_time_in_seconds);
+  }
+
+  // 2. Multi-process safety: kCobaltDirectTiling ON without --single-process
+  // is a strict no-op.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->RemoveSwitch("single-process");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {base::features::kCobaltDirectTiling,
+         base::features::kCobaltDirectTilingAsyncImageDecode,
+         base::features::kCobaltSkewportTargetTime,
+         base::features::kCobaltAnimationTileLookahead},
+        {});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_FALSE(settings.use_direct_picture_quads_when_static);
+    EXPECT_FALSE(settings.single_tile_visible_interest_area);
+    EXPECT_FALSE(settings.single_tile_visible_only);
+    EXPECT_TRUE(settings.direct_picture_quad_cache_holdoff.is_zero());
+    EXPECT_FALSE(settings.checker_images_without_async_hint);
+    EXPECT_FALSE(settings.allow_parallel_image_worker_tasks);
+    EXPECT_EQ(kDefaultMinCheckerBytes, settings.min_image_bytes_to_checker);
+    EXPECT_EQ(kDefaultCreateLowResTiling, settings.create_low_res_tiling);
+    EXPECT_FLOAT_EQ(0.3f, settings.skewport_target_time_in_seconds);
+  }
+
+  // 3. Parent kCobaltDirectTiling ON, child AsyncImageDecode OFF.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {base::features::kCobaltDirectTiling,
+         base::features::kCobaltSkewportTargetTime,
+         base::features::kCobaltAnimationTileLookahead},
+        {base::features::kCobaltDirectTilingAsyncImageDecode});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_TRUE(settings.use_direct_picture_quads_when_static);
+    EXPECT_TRUE(settings.single_tile_visible_interest_area);
+    EXPECT_TRUE(settings.single_tile_visible_only);
+    EXPECT_EQ(base::Milliseconds(400),
+              settings.direct_picture_quad_cache_holdoff);
+    EXPECT_FALSE(settings.create_low_res_tiling);
+    EXPECT_FLOAT_EQ(0.0f, settings.skewport_target_time_in_seconds);
+    EXPECT_FALSE(settings.checker_images_without_async_hint);
+    EXPECT_FALSE(settings.allow_parallel_image_worker_tasks);
+    EXPECT_EQ(kDefaultMinCheckerBytes, settings.min_image_bytes_to_checker);
+  }
+
+  // 4. Orphan child AsyncImageDecode ON while parent kCobaltDirectTiling OFF:
+  // strict no-op.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {base::features::kCobaltDirectTilingAsyncImageDecode},
+        {base::features::kCobaltDirectTiling});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_FALSE(settings.use_direct_picture_quads_when_static);
+    EXPECT_FALSE(settings.checker_images_without_async_hint);
+    EXPECT_FALSE(settings.allow_parallel_image_worker_tasks);
+    EXPECT_EQ(kDefaultMinCheckerBytes, settings.min_image_bytes_to_checker);
+    EXPECT_EQ(kDefaultCreateLowResTiling, settings.create_low_res_tiling);
+  }
+
+  // 5. Both flags ON with --single-process: full direct tiling + async decode
+  // parameter bundle.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures(
+        {base::features::kCobaltDirectTiling,
+         base::features::kCobaltDirectTilingAsyncImageDecode,
+         base::features::kCobaltSkewportTargetTime,
+         base::features::kCobaltAnimationTileLookahead},
+        {});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_TRUE(settings.use_direct_picture_quads_when_static);
+    EXPECT_TRUE(settings.single_tile_visible_interest_area);
+    EXPECT_TRUE(settings.single_tile_visible_only);
+    EXPECT_EQ(base::Milliseconds(400),
+              settings.direct_picture_quad_cache_holdoff);
+    EXPECT_FALSE(settings.create_low_res_tiling);
+    EXPECT_FLOAT_EQ(0.0f, settings.skewport_target_time_in_seconds);
+    EXPECT_EQ(128u * 1024u, settings.min_image_bytes_to_checker);
+    EXPECT_TRUE(settings.only_checker_images_with_gpu_raster);
+    EXPECT_TRUE(settings.checker_images_without_async_hint);
+    EXPECT_TRUE(settings.allow_parallel_image_worker_tasks);
+    EXPECT_EQ(static_cast<size_t>(
+                  std::clamp(base::SysInfo::NumberOfProcessors() / 2, 1, 4)),
+              settings.max_concurrent_image_decodes);
   }
 }
 #endif
