@@ -67,13 +67,26 @@ TEST(CobaltSwitchDefaultsTest, MergeEnabledFeatures) {
 
   std::string enabled_features =
       GetSwitchValue(cmd_line_pxr, ::switches::kEnableFeatures);
-  EXPECT_EQ(std::string("UseFoo,DefaultEnableANGLEValidation, "
-                        "SmallerInterestArea, "
+  EXPECT_EQ(std::string("UseFoo,SmallerInterestArea, "
                         "ReclaimPrepaintTilesWhenIdle, "
                         "ReclaimOldPrepaintTiles, "
                         "WebAudioRemoveAudioDestinationResampler, "
                         "DomStorageSmartFlushing"),
             enabled_features);
+}
+
+// Verifies the Starboard release startup journey where Cobalt relies on
+// Chromium's default ANGLE no-error context handling instead of forcing
+// DefaultEnableANGLEValidation on every compositor GL call.
+TEST(CobaltSwitchDefaultsTest, DoesNotForceEnableANGLEValidationByDefault) {
+  const auto input_argv = std::to_array<const char*>({"PROGRAM"});
+  const int input_argc = static_cast<int>(input_argv.size());
+  CommandLinePreprocessor cmd_line_pxr(input_argc, input_argv.data());
+
+  std::string enabled_features =
+      GetSwitchValue(cmd_line_pxr, ::switches::kEnableFeatures);
+  EXPECT_EQ(enabled_features.find("DefaultEnableANGLEValidation"),
+            std::string::npos);
 }
 
 TEST(CobaltSwitchDefaultsTest, MergeEnabledBlinkFeatures) {
