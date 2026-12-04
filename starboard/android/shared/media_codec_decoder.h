@@ -303,6 +303,25 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
   std::unique_ptr<Thread> video_output_thread_;
 
   std::unique_ptr<MediaCodec> media_codec_bridge_;
+
+  // DO NOT SUBMIT: AV1 end-of-stream diagnostics for VerticalVideoTest. Times
+  // are in milliseconds since the decoder was created. They are logged in a
+  // single warning line when the decoder is destroyed.
+  void DiagLog(const char* reason);
+  int64_t DiagNowMs() const;
+  bool diag_enabled_ = false;
+  int64_t diag_start_us_ = 0;
+  std::mutex diag_mutex_;
+  int diag_inputs_ = 0;
+  int64_t diag_first_input_ms_ = -1;
+  int64_t diag_last_input_ms_ = -1;
+  std::string diag_eos_;
+  std::string diag_format_changes_;
+  int diag_outputs_ = 0;
+  int64_t diag_first_output_ms_ = -1;
+  int64_t diag_last_output_ms_ = -1;
+  int64_t diag_eos_output_ms_ = -1;
+  std::string diag_flushes_;
 };
 
 }  // namespace starboard
