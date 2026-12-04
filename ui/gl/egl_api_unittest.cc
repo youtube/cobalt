@@ -198,7 +198,7 @@ class FakeNoErrorEGLSurface : public GLSurfaceStub {
 };
 
 // Test harness intercepting EGL driver calls to verify GLContextEGL's
-// EGL_VERSION parsing and EGL_KHR_create_context_no_error gating.
+// EGL_KHR_create_context_no_error gating.
 class EGLContextNoErrorTest : public testing::Test {
  public:
   void SetUp() override {
@@ -208,7 +208,7 @@ class EGLContextNoErrorTest : public testing::Test {
     fake_version_ = "1.5";
     fake_extensions_ = "";
     saw_no_error_attr_ = false;
-    version_query_count_ = 0;
+    extensions_query_count_ = 0;
     display_ = nullptr;
 
     g_driver_egl.fn.eglInitializeFn = &FakeInitialize;
@@ -248,7 +248,7 @@ class EGLContextNoErrorTest : public testing::Test {
     fake_version_ = version;
     fake_extensions_ = extensions;
     saw_no_error_attr_ = false;
-    version_query_count_ = 0;
+    extensions_query_count_ = 0;
 
     g_current_egl_context = nullptr;
     api_ = std::make_unique<RealEGLApi>();
@@ -258,6 +258,11 @@ class EGLContextNoErrorTest : public testing::Test {
         GLDisplayManagerEGL::GetInstance()->GetDisplay(GpuPreference::kDefault);
     display_->SetDisplay(EGL_NO_DISPLAY);
     init::InitializeDisplay(display_, EGLDisplayPlatform(EGL_DEFAULT_DISPLAY));
+    // Clear RealEGLApi's per-display extension cache before creating any
+    // GLContext (TotalGLContexts() == 0) so extensions_query_count_ tracks
+    // GLContextEGL::InitializeImpl's own eglQueryString(..., EGL_EXTENSIONS).
+    api_->SetDisabledExtensions("");
+    extensions_query_count_ = 0;
 
     auto share_group = base::MakeRefCounted<GLShareGroup>();
     auto surface = base::MakeRefCounted<FakeNoErrorEGLSurface>(display_);
@@ -281,11 +286,13 @@ class EGLContextNoErrorTest : public testing::Test {
   static const char* GL_BINDING_CALL FakeQueryString(EGLDisplay dpy,
                                                      EGLint name) {
     if (name == EGL_VERSION) {
-      ++version_query_count_;
       return fake_version_;
     }
     if (dpy == EGL_NO_DISPLAY) {
       return "";
+    }
+    if (name == EGL_EXTENSIONS) {
+      ++extensions_query_count_;
     }
     return fake_extensions_;
   }
@@ -347,7 +354,7 @@ class EGLContextNoErrorTest : public testing::Test {
   static const char* fake_version_;
   static const char* fake_extensions_;
   static bool saw_no_error_attr_;
-  static int version_query_count_;
+  static int extensions_query_count_;
 
   ProcsEGL saved_egl_fns_;
   GLImplementationParts saved_gl_impl_{kGLImplementationNone};
@@ -358,7 +365,7 @@ class EGLContextNoErrorTest : public testing::Test {
 const char* EGLContextNoErrorTest::fake_version_ = "1.5";
 const char* EGLContextNoErrorTest::fake_extensions_ = "";
 bool EGLContextNoErrorTest::saw_no_error_attr_ = false;
-int EGLContextNoErrorTest::version_query_count_ = 0;
+int EGLContextNoErrorTest::extensions_query_count_ = 0;
 
 // Verifies that when Cobalt creates a validation-free GL context on ANGLE
 // (whose EGL_VERSION includes a vendor suffix with extra dots, e.g.
@@ -369,6 +376,7 @@ TEST_F(EGLContextNoErrorTest, EnablesNoErrorForAngleVersionString) {
       "1.5 (ANGLE 2.1.0 git hash: unknown hash)",
       "EGL_KHR_create_context EGL_KHR_create_context_no_error"));
   EXPECT_TRUE(saw_no_error_attr_);
+  EXPECT_EQ(extensions_query_count_, 1);
 }
 
 // Verifies that on EGL 1.5 displays that do not advertise
@@ -389,16 +397,16 @@ TEST_F(EGLContextNoErrorTest, OmitsNoErrorForAngleWithoutExtension) {
   EXPECT_FALSE(saw_no_error_attr_);
 }
 
-// Verifies that on legacy EGL 1.4 drivers, Cobalt omits
-// EGL_CONTEXT_OPENGL_NO_ERROR_KHR even if the extension string contains it.
-TEST_F(EGLContextNoErrorTest, OmitsNoErrorOnEgl14) {
+// Verifies that EGL 1.4 drivers advertising EGL_KHR_create_context_no_error
+// (an EGL 1.4 extension) receive EGL_CONTEXT_OPENGL_NO_ERROR_KHR.
+TEST_F(EGLContextNoErrorTest, EnablesNoErrorOnEgl14WithExtension) {
   ASSERT_TRUE(InitializeContext(
       "1.4", "EGL_KHR_create_context EGL_KHR_create_context_no_error"));
-  EXPECT_FALSE(saw_no_error_attr_);
+  EXPECT_TRUE(saw_no_error_attr_);
 }
 
 // Verifies that when validation skipping is not requested (e.g. WebGL or
-// debug contexts), GLContextEGL avoids querying EGL_VERSION or passing
+// debug contexts), GLContextEGL avoids querying EGL_EXTENSIONS or passing
 // EGL_CONTEXT_OPENGL_NO_ERROR_KHR.
 TEST_F(EGLContextNoErrorTest, SkipsNoErrorChecksWhenValidationEnabled) {
   ASSERT_TRUE(InitializeContext(
@@ -406,7 +414,7 @@ TEST_F(EGLContextNoErrorTest, SkipsNoErrorChecksWhenValidationEnabled) {
       "EGL_KHR_create_context EGL_KHR_create_context_no_error",
       /*can_skip_validation=*/false));
   EXPECT_FALSE(saw_no_error_attr_);
-  EXPECT_EQ(version_query_count_, 0);
+  EXPECT_EQ(extensions_query_count_, 0);
 }
 
 }  // namespace

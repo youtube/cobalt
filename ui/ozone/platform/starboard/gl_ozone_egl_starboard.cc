@@ -353,8 +353,14 @@ bool GLOzoneEGLStarboard::IsStarboardEglANGLE(const SbEglInterface* egl) {
   if (!egl || !egl->eglQueryString) {
     return false;
   }
-  if (!HasAnglePlatformExtension(
-          egl->eglQueryString(SB_EGL_NO_DISPLAY, SB_EGL_EXTENSIONS))) {
+  const char* client_extensions =
+      egl->eglQueryString(SB_EGL_NO_DISPLAY, SB_EGL_EXTENSIONS);
+  if (!HasAnglePlatformExtension(client_extensions)) {
+    // Drain any EGL_BAD_DISPLAY left by a legacy EGL 1.4 driver that does not
+    // support querying client extensions on EGL_NO_DISPLAY.
+    if (!client_extensions && egl->eglGetError) {
+      egl->eglGetError();
+    }
     return false;
   }
   // Note: querying EGL_NO_DISPLAY inspects the loader's version string (e.g.

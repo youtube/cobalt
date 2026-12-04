@@ -30,9 +30,7 @@
 #endif
 
 #if BUILDFLAG(IS_COBALT)
-#include <string_view>
-
-#include "base/strings/string_number_conversions.h"
+#include "ui/gfx/extension_set.h"
 #endif
 
 #ifndef EGL_ANGLE_create_context_passthrough_shaders
@@ -130,53 +128,14 @@ bool GLContextEGL::InitializeImpl(GLSurface* compatible_surface,
       GetGLImplementation() == kGLImplementationEGLANGLE &&
       !attribs.robust_buffer_access &&
       !IsSwiftShaderGLImplementation(GetGLImplementationParts())) {
-    // Per EGL 1.5 section 3.4, EGL_VERSION has the form
-    // "<major>.<minor> <vendor-specific info>" (for example
-    // "1.5 (ANGLE 2.1.0 ...)"). Strip any vendor suffix after the first space
-    // before parsing major.minor, and verify EGL_KHR_create_context_no_error is
-    // advertised by the display before requesting no-error contexts.
-    const char* version_str =
-        eglQueryString(gl_display_->GetDisplay(), EGL_VERSION);
-    int egl_major = 0;
-    int egl_minor = 0;
-    if (version_str) {
-      std::string_view version_sv(version_str);
-      const size_t space_pos = version_sv.find(' ');
-      if (space_pos != std::string_view::npos) {
-        version_sv = version_sv.substr(0, space_pos);
-      }
-      const size_t dot_pos = version_sv.find('.');
-      const bool has_single_dot =
-          dot_pos != std::string_view::npos &&
-          version_sv.find('.', dot_pos + 1) == std::string_view::npos;
-      if (!has_single_dot ||
-          !base::StringToInt(version_sv.substr(0, dot_pos), &egl_major) ||
-          !base::StringToInt(version_sv.substr(dot_pos + 1), &egl_minor)) {
-        egl_major = 0;
-        egl_minor = 0;
-        DVLOG(1) << "EGL version string format unexpected: " << version_str;
-      }
-    }
+    // EGL_KHR_create_context_no_error is defined against EGL 1.4, so the
+    // extension alone determines support. No-error is incompatible with
+    // robust access (EGL_BAD_MATCH), hence the robustness/SwiftShader guards.
     const char* extensions_str =
         eglQueryString(gl_display_->GetDisplay(), EGL_EXTENSIONS);
-    bool has_no_error_ext = false;
-    if (extensions_str) {
-      std::string_view remaining(extensions_str);
-      while (!remaining.empty()) {
-        const size_t token_end = remaining.find(' ');
-        const std::string_view token = remaining.substr(0, token_end);
-        if (token == "EGL_KHR_create_context_no_error") {
-          has_no_error_ext = true;
-          break;
-        }
-        if (token_end == std::string_view::npos) {
-          break;
-        }
-        remaining.remove_prefix(token_end + 1);
-      }
-    }
-    if ((egl_major > 1 || (egl_major == 1 && egl_minor > 4)) &&
-        has_no_error_ext) {
+    if (extensions_str &&
+        gfx::HasExtension(gfx::MakeExtensionSet(extensions_str),
+                          "EGL_KHR_create_context_no_error")) {
       context_attributes.push_back(EGL_CONTEXT_OPENGL_NO_ERROR_KHR);
       context_attributes.push_back(EGL_TRUE);
     } else {
