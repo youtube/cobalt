@@ -313,8 +313,11 @@ ResourcePool::InUsePoolResource ResourcePool::AcquireResource(
             candidate->color_space() != color_space) {
           continue;
         }
+        // This branch deletes a superseded smaller unused texture rather than
+        // reusing a mismatched backing for drawing, so allow non-exact size
+        // comparison even when non-exact reuse is disallowed (e.g., Android).
         if (!ResourceMeetsSizeRequirements(candidate->size(), size,
-                                           disallow_non_exact_reuse_)) {
+                                           /*disallow_non_exact_reuse=*/false)) {
           continue;
         }
         const size_t resource_bytes = candidate->memory_usage();
