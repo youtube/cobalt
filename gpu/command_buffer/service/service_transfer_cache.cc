@@ -24,6 +24,8 @@
 #if BUILDFLAG(IS_COBALT)
 #include <atomic>
 
+#include "base/command_line.h"
+#include "base/features.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
 #endif
@@ -62,6 +64,12 @@ void RecordImageMemoryAllocation(size_t entry_size,
     g_peak_image_memory_usage_bytes.store(current_total,
                                           std::memory_order_relaxed);
   }
+}
+
+bool ShouldRegisterInProcessImages() {
+  return base::CommandLine::InitializedForCurrentProcess() &&
+         base::CommandLine::ForCurrentProcess()->HasSwitch("single-process") &&
+         base::FeatureList::IsEnabled(base::features::kCobaltDirectTiling);
 }
 #endif
 
@@ -186,7 +194,12 @@ ServiceTransferCache::ServiceTransferCache(
       cache_size_limit_(preferences.force_gpu_mem_discardable_limit_bytes
                             ? preferences.force_gpu_mem_discardable_limit_bytes
                             : DiscardableCacheSizeLimit()),
-      max_cache_entries_(kMaxCacheEntries) {
+      max_cache_entries_(kMaxCacheEntries)
+#if BUILDFLAG(IS_COBALT)
+      ,
+      register_in_process_images_(ShouldRegisterInProcessImages())
+#endif
+{
   // In certain cases, SingleThreadTaskRunner::CurrentDefaultHandle isn't set
   // (Android Webview).  Don't register a dump provider in these cases.
   if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
@@ -236,6 +249,9 @@ bool ServiceTransferCache::CreateLockedEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    if (register_in_process_images_) {
+      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+    }
 #endif
   }
   entries_.Put(key, CacheEntryInternal(handle, std::move(entry)));
@@ -260,6 +276,9 @@ void ServiceTransferCache::CreateLocalEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    if (register_in_process_images_) {
+      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+    }
 #endif
   }
 
@@ -446,6 +465,9 @@ bool ServiceTransferCache::CreateLockedHardwareDecodedImageEntry(
 #if BUILDFLAG(IS_COBALT)
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
+    if (register_in_process_images_) {
+      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+    }
 #endif
   }
   entries_.Put(key, CacheEntryInternal(handle, std::move(entry)));

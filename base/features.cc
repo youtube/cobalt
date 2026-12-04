@@ -249,6 +249,10 @@ BASE_FEATURE_PARAM(double,
                    "max_viewport_fraction",
                    0.4);
 
+BASE_FEATURE(kCobaltDirectTiling,
+             "CobaltDirectTiling",
+             FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
