@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "base/containers/contains.h"
+#include "build/build_config.h"
 #include "gpu/command_buffer/service/gpu_service_test.h"
 #include "gpu/command_buffer/service/gpu_switches.h"
 #include "gpu/command_buffer/service/test_helper.h"
@@ -749,6 +750,94 @@ TEST_P(FeatureInfoTest, InitializeWithANGLE_BGRA8) {
   EXPECT_TRUE(info_->feature_flags().ext_render_buffer_format_bgra8888);
   EXPECT_TRUE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies that when Cobalt renders YouTube TV through ANGLE on an OpenGL ES 3
+// GPU without GL_EXT_texture_storage or GL_APPLE_texture_format_BGRA8888 (such
+// as PowerVR Rogue GPUs), BGRA renderbuffers are not advertised so raster tiles
+// and decoded images stay on RGBA_8888 with immutable glTexStorage2D.
+TEST_P(FeatureInfoTest, InitializeWithANGLE_ES3_NoTextureStorageDisablesBGRA8) {
+  SetupInitExpectationsWithGLVersion("GL_EXT_texture_format_BGRA8888",
+                                     kGLRendererStringANGLE, "OpenGL ES 3.0");
+  EXPECT_TRUE(info_->gl_version_info().is_angle);
+  EXPECT_FALSE(info_->feature_flags().ext_render_buffer_format_bgra8888);
+  EXPECT_FALSE(gfx::HasExtension(info_->extensions(),
+                                 "GL_CHROMIUM_renderbuffer_format_BGRA8888"));
+  EXPECT_FALSE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
+}
+
+// Verifies that when Cobalt renders YouTube TV through ANGLE on an OpenGL ES 3
+// GPU that supports GL_EXT_texture_storage (such as ARM Mali-G31), BGRA
+// renderbuffers remain enabled alongside immutable texture storage.
+TEST_P(FeatureInfoTest,
+       InitializeWithANGLE_ES3_WithTextureStorageEnablesBGRA8) {
+  SetupInitExpectationsWithGLVersion(
+      "GL_EXT_texture_storage GL_EXT_texture_format_BGRA8888",
+      kGLRendererStringANGLE, "OpenGL ES 3.0");
+  EXPECT_TRUE(info_->gl_version_info().is_angle);
+  EXPECT_TRUE(info_->feature_flags().ext_render_buffer_format_bgra8888);
+  EXPECT_TRUE(gfx::HasExtension(info_->extensions(),
+                                "GL_CHROMIUM_renderbuffer_format_BGRA8888"));
+  EXPECT_TRUE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
+}
+
+// Verifies that when Cobalt renders YouTube TV through ANGLE on an OpenGL ES 3
+// driver that supports GL_APPLE_texture_format_BGRA8888 (providing sized BGRA
+// immutable texture storage), BGRA renderbuffers remain enabled.
+TEST_P(FeatureInfoTest, InitializeWithANGLE_ES3_WithAppleBgraEnablesBGRA8) {
+  SetupInitExpectationsWithGLVersion("GL_APPLE_texture_format_BGRA8888",
+                                     kGLRendererStringANGLE, "OpenGL ES 3.0");
+  EXPECT_TRUE(info_->gl_version_info().is_angle);
+  EXPECT_TRUE(info_->feature_flags().ext_render_buffer_format_bgra8888);
+  EXPECT_TRUE(gfx::HasExtension(info_->extensions(),
+                                "GL_CHROMIUM_renderbuffer_format_BGRA8888"));
+  EXPECT_TRUE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
+}
+
+// Verifies that when Cobalt runs WebGL content through ANGLE on an OpenGL ES 3
+// GPU without GL_EXT_texture_storage or GL_APPLE_texture_format_BGRA8888, WebGL
+// contexts keep BGRA renderbuffers enabled while ES2/ES3 compositor and raster
+// contexts disable them.
+TEST_P(FeatureInfoTest, InitializeWithANGLE_ES3_WebGLKeepsBGRA8) {
+  ContextType webgl_context_type = GetParam() == ES2_on_Version3_0
+                                       ? CONTEXT_TYPE_WEBGL1
+                                       : CONTEXT_TYPE_WEBGL2;
+  GpuServiceTest::SetUpWithGLVersion("OpenGL ES 3.0",
+                                     "GL_EXT_texture_format_BGRA8888");
+  TestHelper::SetupFeatureInfoInitExpectationsWithGLVersion(
+      gl_.get(), "GL_EXT_texture_format_BGRA8888", kGLRendererStringANGLE,
+      "OpenGL ES 3.0", webgl_context_type);
+  info_ = new FeatureInfo();
+  info_->Initialize(webgl_context_type, false, DisallowedFeatures());
+  EXPECT_TRUE(info_->gl_version_info().is_angle);
+  EXPECT_TRUE(info_->feature_flags().ext_render_buffer_format_bgra8888);
+  EXPECT_TRUE(gfx::HasExtension(info_->extensions(),
+                                "GL_CHROMIUM_renderbuffer_format_BGRA8888"));
+  EXPECT_TRUE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
+}
+
+// Verifies that when immutable texture storage is disabled via driver bug
+// workaround on an OpenGL ES 3 ANGLE GPU without GL_EXT_texture_storage or
+// GL_APPLE_texture_format_BGRA8888, BGRA renderbuffers remain enabled because
+// there is no immutable texture-storage conflict.
+TEST_P(FeatureInfoTest,
+       InitializeWithANGLE_ES3_DisableTextureStorageKeepsBGRA8) {
+  gpu::GpuDriverBugWorkarounds workarounds;
+  workarounds.disable_texture_storage = true;
+  GpuServiceTest::SetUpWithGLVersion("OpenGL ES 3.0",
+                                     "GL_EXT_texture_format_BGRA8888");
+  TestHelper::SetupFeatureInfoInitExpectationsWithGLVersion(
+      gl_.get(), "GL_EXT_texture_format_BGRA8888", kGLRendererStringANGLE,
+      "OpenGL ES 3.0", GetContextType());
+  info_ = new FeatureInfo(workarounds, GpuFeatureInfo());
+  info_->Initialize(GetContextType(), false, DisallowedFeatures());
+  EXPECT_TRUE(info_->gl_version_info().is_angle);
+  EXPECT_TRUE(info_->feature_flags().ext_render_buffer_format_bgra8888);
+  EXPECT_TRUE(gfx::HasExtension(info_->extensions(),
+                                "GL_CHROMIUM_renderbuffer_format_BGRA8888"));
+  EXPECT_TRUE(info_->validators()->render_buffer_format.IsValid(GL_BGRA8_EXT));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // 10- vanilla opengl es means no GL_CHROMIUM_renderbuffer_format_BGRA8888
 TEST_P(FeatureInfoTest,
