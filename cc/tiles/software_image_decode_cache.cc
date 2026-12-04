@@ -175,6 +175,28 @@ SoftwareImageDecodeCache::~SoftwareImageDecodeCache() {
       this);
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool SoftwareImageDecodeCache::HasCachedImageForDraw(
+    const DrawImage& image) const {
+  if (!UseCacheForDrawImage(image) || !image.paint_image().IsLazyGenerated()) {
+    return true;
+  }
+  CacheKey key = CacheKey::FromDrawImage(
+      image, GetColorTypeForPaintImage(image.target_color_params(),
+                                       image.paint_image()));
+  if (key.target_size().IsEmpty()) {
+    return true;
+  }
+  base::AutoLock lock(lock_);
+  auto decoded_it = decoded_images_.Peek(key);
+  if (decoded_it == decoded_images_.end()) {
+    return false;
+  }
+  const CacheEntry* entry = decoded_it->second.get();
+  return entry->decode_failed || entry->is_locked || entry->memory != nullptr;
+}
+#endif
+
 ImageDecodeCache::TaskResult SoftwareImageDecodeCache::GetTaskForImageAndRef(
     ClientId client_id,
     const DrawImage& image,
@@ -737,9 +759,15 @@ size_t SoftwareImageDecodeCache::GetMaxNumCacheEntriesForTesting() {
   return kNormalMaxItemsInCacheForSoftware;
 }
 
+#if BUILDFLAG(IS_COBALT)
+SkColorType SoftwareImageDecodeCache::GetColorTypeForPaintImage(
+    const TargetColorParams& target_color_params,
+    const PaintImage& paint_image) const {
+#else
 SkColorType SoftwareImageDecodeCache::GetColorTypeForPaintImage(
     const TargetColorParams& target_color_params,
     const PaintImage& paint_image) {
+#endif
   const gfx::ColorSpace& target_color_space = target_color_params.color_space;
   // TODO(crbug.com/40128725): Once we have access to the display's buffer
   // format via gfx::DisplayColorSpaces, we should also do this for HBD images.
