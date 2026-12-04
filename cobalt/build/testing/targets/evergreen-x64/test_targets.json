@@ -131,8 +131,8 @@
     "test_type": "gtest"
   },
   {
-    "target": "starboard:starboard_unittests_wrapper",
-    "executable": "out/evergreen-x64_devel/starboard/starboard_unittests_wrapper",
+    "target": "starboard:starboard_unittests",
+    "executable": "out/evergreen-x64_devel/starboard/starboard_unittests",
     "runs_on": "host",
     "test_type": "gtest"
   },
