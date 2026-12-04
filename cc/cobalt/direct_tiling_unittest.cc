@@ -1215,6 +1215,85 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   host_impl()->ReleaseLayerTreeFrameSink();
 }
 
+// Verifies the user experience when the TV app is concealed/backgrounded
+// (SetVisible(false), switching TileMemoryLimitPolicy to ALLOW_NOTHING) while
+// direct-mode shelves have locked decoded thumbnails: ProcessDirectPictureTiles
+// releases all direct_picture_locked_images_ and skips scheduling new decode
+// work while invisible, then cleanly re-locks thumbnails when foregrounded.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       SetVisibleFalseUnlocksDirectPictureImagesAndSkipsScheduling) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(640, 360);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  const PaintImage::Id image_id = PaintImage::GetNextId();
+  PaintImage thumbnail =
+      PaintImageBuilder::WithDefault()
+          .set_id(image_id)
+          .set_paint_image_generator(CreatePaintImageGenerator(kShelfSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .TakePaintImage();
+
+  FakeRecordingSource recording(kShelfSize);
+  PaintFlags bg_flags;
+  bg_flags.setColor(SK_ColorDKGRAY);
+  recording.add_draw_rect_with_flags(gfx::Rect(kShelfSize), bg_flags);
+  recording.add_draw_image(thumbnail, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  pending_layer()->SetBounds(kShelfSize);
+  pending_layer()->SetDrawsContent(true);
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  FakePictureLayerImpl* layer = active_layer();
+  layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(tree);
+
+  ManagedMemoryPolicy policy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+  host_impl()->tile_manager()->SetCheckerImagingForceDisabled(true);
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+
+  const DirectPictureTileCoordinator* coordinator =
+      host_impl()->tile_manager()->direct_picture_coordinator_for_testing();
+  ASSERT_NE(nullptr, coordinator);
+  EXPECT_TRUE(coordinator->HasLockedImages());
+
+  // Backgrounding sets ALLOW_NOTHING and calls PrepareTiles(): direct-picture
+  // locked images must be unreffed immediately so the image decode cache can
+  // reclaim memory while hidden, without queuing new decode tasks.
+  host_impl()->SetVisible(false);
+  EXPECT_FALSE(coordinator->HasLockedImages());
+  EXPECT_FALSE(coordinator->HasPendingDirectPictureImageUpdates());
+
+  // Additional PrepareTiles() while invisible must keep images unlocked.
+  host_impl()->PrepareTiles();
+  EXPECT_FALSE(coordinator->HasLockedImages());
+  EXPECT_FALSE(coordinator->HasPendingDirectPictureImageUpdates());
+
+  // Returning to foreground restores normal direct-picture image locking.
+  host_impl()->SetVisible(true);
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(coordinator->HasLockedImages());
+}
+
 class CobaltDirectPictureQuadSmallPersistentCacheTest
     : public CobaltDirectPictureQuadCheckerTest {
  protected:
@@ -1946,6 +2025,106 @@ TEST_F(CobaltDirectPictureQuadHoldoffTest,
   EXPECT_FALSE(shelf_layer->ShouldCacheTileInTexture());
   EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
   EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+}
+
+// Verifies the user experience when the TV app is concealed/backgrounded
+// (SetVisible(false)) while an animation (such as a loading spinner or
+// mid-scroll transition) is still marked active: holdoff is canceled rather
+// than immediately re-armed inside PrepareTiles(), held tile VRAM drops to
+// 0 bytes, no 400 ms timer loop runs while invisible, and caching resumes
+// normally once the app becomes visible again.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       SetVisibleFalseWhileAnimatingDoesNotRearmHoldoffTimer) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  FakePictureLayerImpl* pending_shelf = pending_layer();
+  pending_shelf->SetBounds(kShelfSize);
+  pending_shelf->SetDrawsContent(true);
+  pending_shelf->set_gpu_raster_max_texture_size(kViewportSize);
+
+  FakePictureLayerImpl* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  CreateTransformNode(pending_shelf);
+  CreateEffectNode(pending_shelf);
+  CopyProperties(pending_shelf, pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  FakePictureLayerImpl* shelf_layer = active_layer();
+  auto* focus_layer =
+      static_cast<FakePictureLayerImpl*>(tree->LayerById(focus_id));
+  shelf_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(tree);
+
+  ManagedMemoryPolicy policy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // Start an active animation and keep it active across SetVisible(false).
+  TransformTree& transform_tree =
+      tree->property_trees()->transform_tree_mutable();
+  TransformNode* focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = true;
+  focus_transform->is_currently_animating = true;
+  transform_tree.set_needs_update(true);
+  tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(tree);
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(controller->is_holdoff_timer_armed_for_testing());
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_GT(host_impl()->resource_pool()->memory_usage_bytes(), 0u);
+
+  // Background while the animation node is still active: PrepareTiles() inside
+  // SetVisible(false) must not re-arm the holdoff timer or keep static shelves
+  // cached in textures.
+  host_impl()->SetVisible(false);
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_timer_armed_for_testing());
+  EXPECT_FALSE(shelf_layer->ShouldCacheTileInTexture());
+  EXPECT_FALSE(shelf_layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // Advancing well past multiple 400 ms intervals while invisible must not
+  // re-arm the timer or allocate tile memory.
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(1200));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_timer_armed_for_testing());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // Returning to foreground while the animation is active re-enables caching.
+  host_impl()->SetVisible(true);
+  host_impl()->PrepareTiles();
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(controller->is_holdoff_timer_armed_for_testing());
+  EXPECT_TRUE(shelf_layer->ShouldCacheTileInTexture());
 }
 
 // Verifies the user experience when transitioning from Home Browse into Watch

@@ -149,7 +149,7 @@ bool DirectTilingController::HasAnyActiveTreeAnimationForDirectMode(
 bool DirectTilingController::ShouldHoldDirectPictureTilesInTexture(
     const LayerTreeImpl* tree) const {
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
-      !tree) {
+      !host_impl_->visible() || !tree) {
     return false;
   }
   const LayerTreeImpl* target_tree = tree;
@@ -186,6 +186,7 @@ void DirectTilingController::ScheduleHoldoffTimer(base::TimeDelta delay) {
 
 void DirectTilingController::RefreshHoldoff(bool schedule_prepare_tiles) {
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
+      !host_impl_->visible() ||
       HasActiveVisibleVideoLayer(host_impl_->active_tree_.get()) ||
       !HasAnyActiveTreeAnimationForDirectMode(host_impl_->active_tree_.get())) {
     return;
@@ -226,7 +227,8 @@ void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty) {
 
 void DirectTilingController::OnHoldoffTimerFired() {
   timer_armed_ = false;
-  if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive()) {
+  if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
+      !host_impl_->visible()) {
     holdoff_until_ = base::TimeTicks();
     return;
   }
@@ -258,7 +260,8 @@ void DirectTilingController::OnHoldoffTimerFired() {
 
 PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
   if (host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive()) {
-    if (HasActiveVisibleVideoLayer(host_impl_->active_tree_.get())) {
+    if (!host_impl_->visible() ||
+        HasActiveVisibleVideoLayer(host_impl_->active_tree_.get())) {
       CancelHoldoff(/*mark_tiles_dirty=*/true);
     } else if (HasAnyActiveTreeAnimationForDirectMode(
                    host_impl_->active_tree_.get())) {
