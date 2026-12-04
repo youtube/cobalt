@@ -633,5 +633,39 @@ TEST_F(RBSPStreamTest, SkipBits) {
   }
 }
 
+// A buffer ending in an emulation prevention byte (00 00 03) yields the two
+// zeros and then stops, without reading past the end. The buffer is allocated
+// with its exact size so that ASAN catches any such read.
+TEST_F(RBSPStreamTest, EmulationPreventionByteAtEndOfBuffer) {
+  const size_t kBufferSize = 3;
+  std::unique_ptr<uint8[]> buffer(new uint8[kBufferSize]{0x00, 0x00, 0x03});
+  RBSPStream stream(buffer.get(), kBufferSize);
+
+  uint8 byte = 0xff;
+  ASSERT_TRUE(stream.ReadByte(&byte));
+  EXPECT_EQ(0x00, byte);
+  ASSERT_TRUE(stream.ReadByte(&byte));
+  EXPECT_EQ(0x00, byte);
+  // The trailing 0x03 is an emulation prevention byte with nothing after it.
+  EXPECT_FALSE(stream.ReadByte(&byte));
+}
+
+// The emulation prevention byte in 00 00 03 01 is dropped, yielding 00 00 01.
+TEST_F(RBSPStreamTest, SkipsEmulationPreventionByte) {
+  const size_t kBufferSize = 4;
+  std::unique_ptr<uint8[]> buffer(
+      new uint8[kBufferSize]{0x00, 0x00, 0x03, 0x01});
+  RBSPStream stream(buffer.get(), kBufferSize);
+
+  uint8 byte = 0xff;
+  ASSERT_TRUE(stream.ReadByte(&byte));
+  EXPECT_EQ(0x00, byte);
+  ASSERT_TRUE(stream.ReadByte(&byte));
+  EXPECT_EQ(0x00, byte);
+  ASSERT_TRUE(stream.ReadByte(&byte));
+  EXPECT_EQ(0x01, byte);
+  EXPECT_FALSE(stream.ReadByte(&byte));
+}
+
 }  // namespace media
 }  // namespace cobalt

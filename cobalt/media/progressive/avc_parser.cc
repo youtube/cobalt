@@ -117,6 +117,10 @@ bool AVCParser::ParseSPS(const uint8* sps, size_t sps_size,
                          SPSRecord* record_out) {
   DCHECK(sps) << "no sps provided";
   DCHECK(record_out) << "no output structure provided";
+  if (sps_size == 0) {
+    LOG(ERROR) << "empty SPS";
+    return false;
+  }
   // first byte is NAL type id, check that it is SPS
   if ((*sps & 0x1f) != kSPSNALType) {
     LOG(ERROR) << "bad NAL type on SPS";
