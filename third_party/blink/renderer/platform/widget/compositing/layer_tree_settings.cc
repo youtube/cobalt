@@ -233,10 +233,16 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     float initial_device_scale_factor) {
   cc::ManagedMemoryPolicy actual = default_policy;
   actual.bytes_limit_when_visible = 0;
-  actual.priority_cutoff_when_visible =
 #if BUILDFLAG(IS_COBALT)
-      gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
+  // Cobalt only rasters tiles required for the current draw, unless prepaint
+  // raster is enabled. Paired with the prepaint budget set in
+  // GenerateLayerTreeSettings().
+  actual.priority_cutoff_when_visible =
+      base::FeatureList::IsEnabled(base::features::kCobaltAllowPrepaintRaster)
+          ? gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE
+          : gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
 #else
+  actual.priority_cutoff_when_visible =
       gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #endif
 
@@ -630,6 +636,16 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
     settings.max_memory_for_prepaint_percentage = static_cast<size_t>(
         std::clamp(base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(),
                    0, 100));
+  }
+  // Prepaint raster needs both a prepaint budget and the
+  // CUTOFF_ALLOW_NICE_TO_HAVE cutoff set in GetGpuMemoryPolicy(), so one
+  // feature switches both. Overrides kCobaltMaxMemoryForPrepaint above.
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltAllowPrepaintRaster)) {
+    settings.max_memory_for_prepaint_percentage =
+        static_cast<size_t>(std::clamp(
+            base::features::kCobaltAllowPrepaintRasterMemoryPercentage.Get(), 0,
+            100));
   }
 #endif  // BUILDFLAG(IS_COBALT)
 

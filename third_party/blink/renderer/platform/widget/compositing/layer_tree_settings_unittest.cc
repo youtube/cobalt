@@ -262,6 +262,56 @@ TEST(LayerTreeSettings, CobaltAnimationTileLookaheadSettings) {
         settings_disabled.gpu_rasterization_skewport_target_time_in_seconds);
   }
 }
+
+TEST(LayerTreeSettings, CobaltAllowPrepaintRasterFeature) {
+  {
+    // Disabled by default: required-only cutoff and no prepaint budget.
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY,
+              policy.priority_cutoff_when_visible);
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_EQ(0u, settings.max_memory_for_prepaint_percentage);
+  }
+  {
+    // Enabled with the default parameter: both settings change together.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(
+        base::features::kCobaltAllowPrepaintRaster);
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE,
+              policy.priority_cutoff_when_visible);
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_EQ(50u, settings.max_memory_for_prepaint_percentage);
+  }
+  {
+    // The parameter sets the prepaint budget.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltAllowPrepaintRaster,
+        {{"CobaltAllowPrepaintRaster_memory_percentage", "25"}});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_EQ(25u, settings.max_memory_for_prepaint_percentage);
+  }
+  {
+    // Out-of-range parameters are clamped to [0, 100].
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltAllowPrepaintRaster,
+        {{"CobaltAllowPrepaintRaster_memory_percentage", "-5"}});
+    cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+    EXPECT_EQ(0u, settings.max_memory_for_prepaint_percentage);
+  }
+}
 #endif
 
 }  // namespace blink

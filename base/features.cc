@@ -211,6 +211,17 @@ BASE_FEATURE_PARAM(int,
                    "max_memory_for_prepaint_percentage",
                    0);
 
+BASE_FEATURE(kCobaltAllowPrepaintRaster,
+             "CobaltAllowPrepaintRaster",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+// 50% matches the upstream prepaint budget on non-low-end devices.
+BASE_FEATURE_PARAM(int,
+                   kCobaltAllowPrepaintRasterMemoryPercentage,
+                   &kCobaltAllowPrepaintRaster,
+                   "CobaltAllowPrepaintRaster_memory_percentage",
+                   50);
+
 BASE_FEATURE(kCobaltStorageCleanup,
              "CobaltStorageCleanup",
              FEATURE_DISABLED_BY_DEFAULT);

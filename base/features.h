@@ -114,6 +114,21 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMaxMemoryForPrepaint);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
                                        kCobaltMaxMemoryForPrepaintPercentage);
 
+// When enabled, turns on prepaint raster in the compositor by changing two
+// settings together, since neither one rasters prepaint tiles on its own:
+// 1. The GPU memory priority cutoff becomes CUTOFF_ALLOW_NICE_TO_HAVE instead
+//    of CUTOFF_ALLOW_REQUIRED_ONLY, which rejects all non-NOW tiles.
+// 2. max_memory_for_prepaint_percentage becomes the parameter, overriding
+//    kCobaltMaxMemoryForPrepaint (0%, which leaves prepaint tiles no memory).
+// Applies to all Cobalt platforms. Note that the TileManager part of
+// kCobaltAnimationTileLookahead only runs under CUTOFF_ALLOW_REQUIRED_ONLY.
+// Disabled by default for controlled Finch/Mendel A/B experimentation
+// (--enable-features=CobaltAllowPrepaintRaster).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltAllowPrepaintRaster);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltAllowPrepaintRasterMemoryPercentage);
+
 // When enabled, gates Cobalt persistent storage cleanup and unused database
 // removal optimizations (disabling BTM/DIPS, relocating GPU shader caches to
 // DIR_CACHE and purging orphaned USER_DATA cache directories, disabling unused
