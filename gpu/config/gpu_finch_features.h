@@ -32,6 +32,9 @@ GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltKeepWebGLContextsOnBackground);
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                       kCobaltRemoveUiPlaneDestroyBuffersDelay);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuShaderDiskCache);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltGpuShaderDiskCacheSizeKb);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(
@@ -39,7 +42,7 @@ GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(
     kCobaltGpuShaderDiskCacheMaxPreloadEntries);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                       kCobaltGpuShaderDiskCacheMaxPreloadAge);
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_COBALT)
 
 // All features in alphabetical order. The features should be documented

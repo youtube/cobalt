@@ -1209,13 +1209,14 @@ void SharedContextState::StoreVkPipelineCacheIfNeeded() {
   }
 }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 void SharedContextState::FlushGrShaderCacheDiskWrites() {
   if (gr_shader_cache_) {
     gr_shader_cache_->FlushPendingDiskWrites();
   }
 }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
 void SharedContextState::UseShaderCache(
     std::optional<gpu::raster::GrShaderCache::ScopedCacheUse>& cache_use,

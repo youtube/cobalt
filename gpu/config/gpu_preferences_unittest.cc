@@ -17,11 +17,13 @@
 #include "gpu/ipc/common/gpu_preferences.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/config/gpu_preferences.h"
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 namespace gpu {
 
@@ -191,7 +193,7 @@ TEST(GpuPreferencesTest, EncodeDecode) {
   }
 }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 TEST(GpuPreferencesTest, CobaltGpuShaderDiskCacheSize) {
   {
     base::test::ScopedFeatureList feature_list;
@@ -208,8 +210,25 @@ TEST(GpuPreferencesTest, CobaltGpuShaderDiskCacheSize) {
         {::features::kAggressiveShaderCacheLimits});
     EXPECT_EQ(GetDefaultGpuDiskCacheSize(), 2048u * 1024u);
   }
+#if BUILDFLAG(IS_STARBOARD)
+  // Verifies the Starboard DIR_CACHE budget-enforcement journey where the
+  // reconciled --gpu-disk-cache-size-kb switch takes precedence over an
+  // over-budget feature parameter.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kGpuDiskCacheSizeKB, "2048");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{::features::kCobaltGpuShaderDiskCache,
+          {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "8192"}}}},
+        {::features::kAggressiveShaderCacheLimits});
+    EXPECT_EQ(GetDefaultGpuDiskCacheSize(), 2048u * 1024u);
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
 }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 // Helper test for decoding GPU preferences from a crash dump string.
 TEST(GpuPreferencesTest, DISABLED_DecodePreferences) {
