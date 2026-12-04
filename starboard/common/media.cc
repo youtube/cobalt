@@ -22,6 +22,7 @@
 #include <string_view>
 
 #include "starboard/common/log.h"
+#include "starboard/common/media_buildflags.h"
 #include "starboard/common/string.h"
 #include "starboard/common/string_util.h"
 
@@ -278,6 +279,165 @@ std::optional<ParsedVideoCodec> ParseAv1Info(std::string_view codec) {
   // 13. Return
   return info;
 }
+
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+// This function parses an AV2 codec string as specified by
+// https://aomediacodec.github.io/av2-isobmff/main/#codecsparam:
+//
+//   <4CC>.<profile>.<level><tier>.<bitDepth>[.<channelCount>
+//       [.<chromaSubsampling>[.<colorPrimaries>[.<transferCharacteristics>
+//       [.<matrixCoefficients>[.<videoFullRangeFlag>]]]]]]
+//
+// e.g. "av02.0.08M.10" or "av02.0.08M.10.3.22.09.16.09.0".
+//
+// It accepts the same strings as Chromium's media::ParseAv2CodecId():
+// - 4CC is "av02" (brand), "av2E" (out-of-band) or "av2e" (in-band).
+// - profile is seq_profile_idc as a 1 or 2 digit decimal: 0-5 or 31.
+// - level is a 2 digit seq_level_idx from 0 to 31, tier is 'M' or 'H'.
+// - bitDepth is 08, 10 or 12.
+// - channelCount is 1-4 (1-2 is monochrome), chromaSubsampling is 2 digits.
+// Unlike ParseAv1Info(), optional fields may be omitted individually.
+std::optional<ParsedVideoCodec> ParseAv2Info(std::string_view codec) {
+  if (!StartsWith(codec, "av02.") && !StartsWith(codec, "av2E.") &&
+      !StartsWith(codec, "av2e.")) {
+    return std::nullopt;
+  }
+
+  // 1. Split into fields.
+  constexpr size_t kMinFields = 4;
+  constexpr size_t kMaxFields = 10;
+  std::string_view fields[kMaxFields];
+  size_t num_fields = 0;
+  size_t start = 0;
+  while (true) {
+    if (num_fields == kMaxFields) {
+      return std::nullopt;
+    }
+    size_t dot = codec.find('.', start);
+    fields[num_fields++] = codec.substr(start, dot == std::string_view::npos
+                                                   ? std::string_view::npos
+                                                   : dot - start);
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    start = dot + 1;
+  }
+  if (num_fields < kMinFields) {
+    return std::nullopt;
+  }
+
+  // Reads |field| as a decimal of exactly |size| digits (or 1 to 2 digits when
+  // |size| is 0).
+  auto read_decimal = [](std::string_view field,
+                         size_t size) -> std::optional<int> {
+    if (size == 0 ? (field.empty() || field.size() > 2)
+                  : field.size() != size) {
+      return std::nullopt;
+    }
+    return ReadDecimalUntilDot<int>(field);
+  };
+
+  ParsedVideoCodec info;
+  info.codec = kSbMediaVideoCodecAv2;
+
+  // 2. Parse profile (AV2 Annex A, Table A.1).
+  std::optional<int> profile = read_decimal(fields[1], 0);
+  if (!profile || (*profile > 5 && *profile != 31)) {
+    return std::nullopt;
+  }
+  info.profile = *profile;
+
+  // 3. Parse level and tier.
+  if (fields[2].size() != 3 || (fields[2][2] != 'M' && fields[2][2] != 'H')) {
+    return std::nullopt;
+  }
+  std::optional<int> level_value = read_decimal(fields[2].substr(0, 2), 2);
+  if (!level_value || *level_value > 31) {
+    return std::nullopt;
+  }
+  // Uses the same x.y -> |xy| mapping as ParseAv1Info().
+  info.level = (*level_value / 4 + 2) * 10 + (*level_value % 4);
+
+  // 4. Parse bit depth.
+  std::optional<int> bit_depth = read_decimal(fields[3], 2);
+  if (!bit_depth || (*bit_depth != 8 && *bit_depth != 10 && *bit_depth != 12)) {
+    return std::nullopt;
+  }
+  info.bit_depth = *bit_depth;
+
+  info.primary_id = kSbMediaPrimaryIdBt709;
+  info.transfer_id = kSbMediaTransferIdBt709;
+  info.matrix_id = kSbMediaMatrixIdBt709;
+
+  // 5. Parse channel count, 1 to 4. 1 and 2 are monochrome.
+  if (num_fields <= 4) {
+    return info;
+  }
+  std::optional<int> channel_count = read_decimal(fields[4], 1);
+  if (!channel_count || *channel_count < 1 || *channel_count > 4) {
+    return std::nullopt;
+  }
+  const bool is_monochrome = *channel_count <= 2;
+
+  // 6. Parse chroma subsampling: 2 digits, type (0 = 444, 1 = 422, 2 = 420)
+  //    and sample location (0-5). Monochrome must be "00".
+  //    Note that this value is not returned.
+  if (num_fields <= 5) {
+    return info;
+  }
+  const std::string_view subsampling = fields[5];
+  if (subsampling.size() != 2 || !IsAsciiDigit(subsampling[0]) ||
+      !IsAsciiDigit(subsampling[1])) {
+    return std::nullopt;
+  }
+  if (is_monochrome ? subsampling != "00"
+                    : (subsampling[0] > '2' || subsampling[1] > '5')) {
+    return std::nullopt;
+  }
+
+  // 7. Parse color primaries, 1 to 12 (see ParseAv1Info() for why 22 is
+  //    rejected).
+  if (num_fields <= 6) {
+    return info;
+  }
+  std::optional<int> primary_id = read_decimal(fields[6], 2);
+  if (!primary_id || *primary_id < 1 || *primary_id > 12) {
+    return std::nullopt;
+  }
+  info.primary_id = static_cast<SbMediaPrimaryId>(*primary_id);
+
+  // 8. Parse transfer characteristics, 0 to 18.
+  if (num_fields <= 7) {
+    return info;
+  }
+  std::optional<int> transfer_id = read_decimal(fields[7], 2);
+  if (!transfer_id || *transfer_id > 18) {
+    return std::nullopt;
+  }
+  info.transfer_id = static_cast<SbMediaTransferId>(*transfer_id);
+
+  // 9. Parse matrix coefficients, 0 to 11 (12-14 are not supported by
+  //    Cobalt).
+  if (num_fields <= 8) {
+    return info;
+  }
+  std::optional<int> matrix_id = read_decimal(fields[8], 2);
+  if (!matrix_id || *matrix_id > 11) {
+    return std::nullopt;
+  }
+  info.matrix_id = static_cast<SbMediaMatrixId>(*matrix_id);
+
+  // 10. Parse color range, 0 or 1.
+  if (num_fields <= 9) {
+    return info;
+  }
+  if (fields[9] != "0" && fields[9] != "1") {
+    return std::nullopt;
+  }
+
+  return info;
+}
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 
 // This function parses an h264 codec in the form of {avc1|avc3}.PPCCLL as
 // specified by https://tools.ietf.org/html/rfc6381#section-3.3.
@@ -848,6 +1008,12 @@ std::optional<ParsedVideoCodec> ParseVideoCodec(std::string_view codec_string) {
   if (StartsWith(codec_string, "av01.")) {
     return ParseAv1Info(codec_string);
   }
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+  if (StartsWith(codec_string, "av02.") || StartsWith(codec_string, "av2E.") ||
+      StartsWith(codec_string, "av2e.")) {
+    return ParseAv2Info(codec_string);
+  }
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
   if (StartsWith(codec_string, "avc1.") || StartsWith(codec_string, "avc3.")) {
     return ParseH264Info(codec_string);
   }
