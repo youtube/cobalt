@@ -1,0 +1,82 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef CC_COBALT_ASYNC_CHECKER_IMAGE_POLICY_H_
+#define CC_COBALT_ASYNC_CHECKER_IMAGE_POLICY_H_
+
+#include <stddef.h>
+
+#include "base/containers/flat_map.h"
+#include "base/containers/flat_set.h"
+#include "base/time/time.h"
+#include "cc/cc_export.h"
+#include "cc/paint/draw_image.h"
+#include "cc/paint/paint_image.h"
+
+namespace cc {
+
+class ImageController;
+
+namespace cobalt {
+
+// Encapsulates Cobalt's opt-in async CSS background-image checkering policy:
+// concurrent outstanding decode tracking, eviction-triggered re-checkering,
+// and pending-invalidation age tracking for animation-settle deferral.
+// Allocated on CheckerImageTracker only when checker_images_without_async_hint
+// is enabled.
+class CC_EXPORT AsyncCheckerImagePolicy {
+ public:
+  explicit AsyncCheckerImagePolicy(size_t max_concurrent_image_decodes);
+  AsyncCheckerImagePolicy(const AsyncCheckerImagePolicy&) = delete;
+  AsyncCheckerImagePolicy& operator=(const AsyncCheckerImagePolicy&) = delete;
+  ~AsyncCheckerImagePolicy();
+
+  size_t max_concurrent_image_decodes() const {
+    return max_concurrent_image_decodes_;
+  }
+  base::TimeTicks oldest_pending_invalidation_time() const {
+    return oldest_pending_invalidation_time_;
+  }
+
+  void RecordPendingInvalidationStart(base::TimeTicks now);
+  void ResetPendingInvalidationStart();
+
+  bool CanScheduleMoreDecodes() const;
+  bool IsDecodeInFlight(PaintImage::Id image_id) const;
+  void MarkDecodeStarted(PaintImage::Id image_id, PaintImage image);
+  void MarkDecodeFinished(PaintImage::Id image_id);
+
+  void SetRecheckerableOnEviction(PaintImage::Id image_id, bool can_rechecker);
+  bool ShouldRecheckerOnEviction(PaintImage::Id image_id,
+                                 bool force_disabled,
+                                 bool is_currently_locked,
+                                 const ImageController* image_controller,
+                                 const DrawImage& draw_image) const;
+
+  // Clears re-checkering policy state on navigation/reset while intentionally
+  // preserving |outstanding_image_decodes_| so in-flight ImageController
+  // callbacks still complete cleanly.
+  void ClearDecodePolicyTracking();
+
+ private:
+  const size_t max_concurrent_image_decodes_;
+  base::TimeTicks oldest_pending_invalidation_time_;
+  base::flat_map<PaintImage::Id, PaintImage> outstanding_image_decodes_;
+  base::flat_set<PaintImage::Id> recheckerable_images_;
+};
+
+}  // namespace cobalt
+}  // namespace cc
+
+#endif  // CC_COBALT_ASYNC_CHECKER_IMAGE_POLICY_H_
