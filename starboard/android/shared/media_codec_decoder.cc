@@ -28,6 +28,7 @@
 #include "starboard/common/log.h"
 #include "starboard/common/string.h"
 #include "starboard/common/thread.h"
+#include "starboard/common/time.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -247,7 +248,9 @@ MediaCodecDecoder::MediaCodecDecoder(
           experimental_options.enable_trivial_optimizations),
       enable_codec_thread_improvements_(
           use_dual_threads &&
-          experimental_options.enable_codec_thread_improvements) {
+          experimental_options.enable_codec_thread_improvements),
+      diag_enabled_(video_codec == kSbMediaVideoCodecAv1),
+      diag_start_us_(CurrentMonotonicTime()) {
   SB_DCHECK(frame_rendered_cb_);
   SB_DCHECK(first_tunnel_frame_ready_cb_);
 
@@ -302,6 +305,8 @@ MediaCodecDecoder::~MediaCodecDecoder() {
     // in-flight OnDrmKeyStateChanged() callback returns.
     drm_system_->UnregisterKeyStateChangedCallback(this);
   }
+
+  DiagLog("destroyed");
 
   TerminateDecoderThread();
 
@@ -458,6 +463,11 @@ bool MediaCodecDecoder::Flush() {
   // 2. Flush()/Start() |media_codec_bridge_| and clean up pending tasks.
   // 2.1. Flush() |media_codec_bridge_|.
   host_->OnFlushing();
+  if (diag_enabled_) {
+    std::lock_guard diag_lock(diag_mutex_);
+    diag_flushes_ +=
+        (diag_flushes_.empty() ? "" : ",") + std::to_string(DiagNowMs());
+  }
   jint status = media_codec_bridge_->Flush();
   if (status != MEDIA_CODEC_OK) {
     SB_LOG(ERROR) << "Failed to flush media codec.";
@@ -1062,6 +1072,7 @@ bool MediaCodecDecoder::ProcessOneInputBuffer(
     }
   }
 
+  const int64_t diag_queue_start_ms = diag_enabled_ ? DiagNowMs() : 0;
   jint status;
   if (drm_system_ && !drm_system_->IsReady()) {
     // Drm system initialization is asynchronous. If there's a drm system, we
@@ -1087,6 +1098,23 @@ bool MediaCodecDecoder::ProcessOneInputBuffer(
         input_buffer_index, kNoOffset, size, kNoPts,
         MediaCodec::kBufferFlagEndOfStream, /*is_decode_only=*/false);
     host_->OnEndOfStreamWritten(media_codec_bridge_.get());
+  }
+
+  if (diag_enabled_) {
+    std::lock_guard diag_lock(diag_mutex_);
+    if (pending_input.type == PendingInput::kWriteEndOfStream) {
+      diag_eos_ += FormatString(
+          "%s%lld+%lld/%d", diag_eos_.empty() ? "" : ",",
+          static_cast<long long>(diag_queue_start_ms),
+          static_cast<long long>(DiagNowMs() - diag_queue_start_ms),
+          static_cast<int>(status));
+    } else if (pending_input.type == PendingInput::kWriteInputBuffer) {
+      ++diag_inputs_;
+      if (diag_first_input_ms_ < 0) {
+        diag_first_input_ms_ = diag_queue_start_ms;
+      }
+      diag_last_input_ms_ = diag_queue_start_ms;
+    }
   }
 
   if (status != MEDIA_CODEC_OK) {
@@ -1237,6 +1265,20 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
     int32_t size) {
   SB_CHECK_GE(buffer_index, 0);
 
+  if (diag_enabled_) {
+    std::lock_guard diag_lock(diag_mutex_);
+    const int64_t now_ms = DiagNowMs();
+    if (flags & MediaCodec::kBufferFlagEndOfStream) {
+      diag_eos_output_ms_ = now_ms;
+    } else {
+      ++diag_outputs_;
+      if (diag_first_output_ms_ < 0) {
+        diag_first_output_ms_ = now_ms;
+      }
+      diag_last_output_ms_ = now_ms;
+    }
+  }
+
   // TODO(b/291959069): After the output thread is destroyed, it may still
   // receive output buffer, discard this invalid output buffer.
   if (destroying_.load() || (!decoder_thread_ && !video_output_thread_)) {
@@ -1261,6 +1303,12 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
 }
 
 void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
+  if (diag_enabled_) {
+    std::lock_guard diag_lock(diag_mutex_);
+    diag_format_changes_ +=
+        (diag_format_changes_.empty() ? "" : ",") + std::to_string(DiagNowMs());
+  }
+
   DequeueOutputResult dequeue_output_result = {};
   dequeue_output_result.index = -1;
 
@@ -1271,6 +1319,25 @@ void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
   } else {
     condition_variable_.notify_one();
   }
+}
+
+int64_t MediaCodecDecoder::DiagNowMs() const {
+  return (CurrentMonotonicTime() - diag_start_us_) / 1'000;
+}
+
+void MediaCodecDecoder::DiagLog(const char* reason) {
+  if (!diag_enabled_) {
+    return;
+  }
+  std::lock_guard diag_lock(diag_mutex_);
+  SB_LOG(WARNING) << "VVDIAG av1 " << reason << " life_ms=" << DiagNowMs()
+                  << " in=" << diag_inputs_ << "@" << diag_first_input_ms_
+                  << ".." << diag_last_input_ms_ << " eos_in=[" << diag_eos_
+                  << "] fmt=[" << diag_format_changes_
+                  << "] out=" << diag_outputs_ << "@" << diag_first_output_ms_
+                  << ".." << diag_last_output_ms_
+                  << " eos_out=" << diag_eos_output_ms_ << " flush=["
+                  << diag_flushes_ << "]";
 }
 
 void MediaCodecDecoder::OnMediaCodecFrameRendered(int64_t frame_timestamp) {
