@@ -11,6 +11,10 @@
 #include "cc/trees/layer_tree_impl.h"
 #include "ui/base/ui_base_features.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/cobalt/direct_tiling_geometry.h"
+#endif
+
 namespace cc {
 namespace {
 
@@ -120,6 +124,15 @@ gfx::Size CalculateGpuRawDrawTileSize(const gfx::Size& base_tile_size,
 }  // namespace
 
 // AffectingParams.
+#if BUILDFLAG(IS_COBALT)
+TileSizeCalculator::AffectingParams::AffectingParams() = default;
+TileSizeCalculator::AffectingParams::AffectingParams(const AffectingParams&) =
+    default;
+TileSizeCalculator::AffectingParams&
+TileSizeCalculator::AffectingParams::operator=(const AffectingParams&) =
+    default;
+TileSizeCalculator::AffectingParams::~AffectingParams() = default;
+#endif
 bool TileSizeCalculator::AffectingParams::operator==(
     const AffectingParams& other) const = default;
 
@@ -150,11 +163,31 @@ TileSizeCalculator::AffectingParams TileSizeCalculator::GetAffectingParams(
       layer_tree_impl->settings().min_height_for_gpu_raster_tile;
   params.gpu_raster_max_texture_size =
       layer_impl()->gpu_raster_max_texture_size();
+#if BUILDFLAG(IS_COBALT)
+  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
+      params.gpu_raster_max_texture_size.IsEmpty()) {
+    params.gpu_raster_max_texture_size =
+        layer_tree_impl->ViewportRectForTilePriority().size();
+  }
+#endif
   params.device_scale_factor = layer_tree_impl->device_scale_factor();
   params.max_untiled_layer_size =
       layer_tree_impl->settings().max_untiled_layer_size;
   params.default_tile_size = layer_tree_impl->settings().default_tile_size;
   params.content_bounds = content_bounds;
+#if BUILDFLAG(IS_COBALT)
+  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
+      params.use_gpu_rasterization) {
+    const gfx::Size base_tile_size = ApplyDsfAdjustment(
+        params.gpu_raster_max_texture_size, params.device_scale_factor);
+    const gfx::Size gpu_tile_size = CalculateGpuTileSize(
+        base_tile_size, content_bounds, params.max_tile_size,
+        params.min_height_for_gpu_raster_tile);
+    params.can_merge_sub_viewport_strips = cobalt::CanMergeSubViewportStrips(
+        layer_impl(), base_tile_size, gpu_tile_size, params.device_scale_factor,
+        content_bounds);
+  }
+#endif
   return params;
 }
 
@@ -174,6 +207,16 @@ gfx::Size TileSizeCalculator::CalculateTileSize(gfx::Size content_bounds) {
   if (!UpdateAffectingParams(content_bounds)) {
     return tile_size_;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
+      affecting_params_.can_merge_sub_viewport_strips) {
+    tile_size_ = cobalt::CalculateDirectMergedTileSize(
+        content_bounds, kTileMinimalAlignment,
+        affecting_params_.max_texture_size, affecting_params_.max_tile_size);
+    return tile_size_;
+  }
+#endif
 
   int default_tile_width = 0;
   int default_tile_height = 0;

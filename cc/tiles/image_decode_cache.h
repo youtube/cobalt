@@ -6,6 +6,7 @@
 #define CC_TILES_IMAGE_DECODE_CACHE_H_
 
 #include <atomic>
+#include <optional>
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
@@ -199,6 +200,12 @@ class CC_EXPORT ImageDecodeCache {
   virtual ClientId GenerateClientId();
 
 #if BUILDFLAG(IS_COBALT)
+  struct DirectPictureImageBinding {
+    uint32_t transfer_cache_id = 0;
+    SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
+    PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kNone;
+  };
+
   // Returns true if `image` is already resident or should not be re-checkered
   // (e.g. decode failure or non-cacheable). Defaults to true so caches without
   // an override never trigger eviction re-checkering.
@@ -208,6 +215,10 @@ class CC_EXPORT ImageDecodeCache {
   // change `HasCachedImageForDraw()` from true to false. Returns 0 when the
   // cache does not track eviction generations (callers must query directly).
   virtual uint64_t GetCacheEvictionGeneration() const;
+
+  virtual std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
+  virtual bool HasPendingTransferCacheUpload(const DrawImage& image) const;
 #endif  // BUILDFLAG(IS_COBALT)
 
  protected:

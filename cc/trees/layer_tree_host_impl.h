@@ -28,6 +28,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/types/optional_ref.h"
+#include "build/build_config.h"
 #include "cc/benchmarks/micro_benchmark_controller_impl.h"
 #include "cc/cc_export.h"
 #include "cc/input/actively_scrolling_type.h"
@@ -79,6 +80,10 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/time/tick_clock.h"
+#endif
+
 namespace gfx {
 class PointF;
 }
@@ -92,6 +97,12 @@ class ClientResourceProvider;
 }
 
 namespace cc {
+
+#if BUILDFLAG(IS_COBALT)
+namespace cobalt {
+class DirectTilingController;
+}  // namespace cobalt
+#endif
 
 class BrowserControlsOffsetManager;
 class CompositorFrameReportingController;
@@ -529,6 +540,18 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
       const DisplayItemList& display_list) const override;
 
   bool HasPendingTree() override;
+#if BUILDFLAG(IS_COBALT)
+  void NotifyWhenWorkerRasterCommandsComplete(
+      base::OnceClosure callback) override;
+  void DidUpdateDirectPictureImages() override;
+  bool ShouldHoldDirectPictureTilesInTexture(const LayerTreeImpl* tree) const;
+  void SetDirectTileCacheHoldoffTickClockForTesting(
+      const base::TickClock* tick_clock);
+  const cobalt::DirectTilingController* direct_tiling_controller_for_testing()
+      const {
+    return direct_tiling_controller_.get();
+  }
+#endif
 
   // ScrollbarAnimationControllerClient implementation.
   void PostDelayedScrollbarAnimationTask(base::OnceClosure task,
@@ -1362,6 +1385,14 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   // if they cause no damage. This way their termination time can be properly
   // attributed to the end of frame production for the given VSync.
   const bool zero_scroll_metrics_update_enabled_;
+
+#if BUILDFLAG(IS_COBALT)
+  friend class cobalt::DirectTilingController;
+  // Must be declared after |tile_manager_| and before |weak_factory_| so
+  // destruction cancels holdoff timers and weak pointers while |tile_manager_|
+  // is still alive.
+  std::unique_ptr<cobalt::DirectTilingController> direct_tiling_controller_;
+#endif
 
   // Must be the last member to ensure this is destroyed first in the
   // destruction order and invalidates all weak pointers.

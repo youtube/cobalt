@@ -16,6 +16,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/trace_event/trace_event.h"
 #include "base/trace_event/traced_value.h"
+#include "build/build_config.h"
 #include "cc/animation/animation.h"
 #include "cc/animation/animation_delegate.h"
 #include "cc/animation/animation_events.h"
@@ -743,6 +744,39 @@ float AnimationHost::MaximumScale(ElementId element_id,
   }
   return kInvalidScale;
 }
+
+#if BUILDFLAG(IS_COBALT)
+bool AnimationHost::GetTransformAnimationTarget(
+    ElementId element_id,
+    ElementListType list_type,
+    gfx::Transform* out_target_transform) const {
+  if (!element_id) {
+    return false;
+  }
+  if (const auto* element_animations =
+          GetElementAnimationsForElementId(element_id)) {
+    if (element_animations->GetTransformAnimationTarget(
+            element_id, list_type, out_target_transform)) {
+      return true;
+    }
+  }
+  // In Blink property trees, Animations attach to ElementAnimations using the
+  // kPrimaryEffect ElementId while TransformNode carries the per-property
+  // kPrimaryTransform/kTranslate/kScale/kRotate ElementId stored on each
+  // KeyframeModel. Scan active ElementAnimations entries for a matching model.
+  for (const auto& [registered_id, element_animations] :
+       element_to_animations_map_.Read(*this)) {
+    if (registered_id == element_id || !element_animations) {
+      continue;
+    }
+    if (element_animations->GetTransformAnimationTarget(
+            element_id, list_type, out_target_transform)) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
 
 bool AnimationHost::IsElementAnimating(ElementId element_id) const {
   const auto* element_animations = GetElementAnimationsForElementId(element_id);

@@ -12,6 +12,7 @@
 
 #include "base/notreached.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/animation/animation.h"
 #include "cc/animation/animation_host.h"
 #include "cc/animation/animation_timeline.h"
@@ -22,6 +23,10 @@
 #include "ui/gfx/animation/keyframe/target_property.h"
 #include "ui/gfx/geometry/transform_operations.h"
 #include "ui/gfx/geometry/vector2d_f.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <cmath>
+#endif
 
 namespace cc {
 
@@ -533,6 +538,76 @@ float KeyframeEffect::MaximumScale(ElementId element_id,
   }
   return maximum_scale;
 }
+
+#if BUILDFLAG(IS_COBALT)
+bool KeyframeEffect::GetTransformAnimationTarget(
+    ElementId element_id,
+    ElementListType list_type,
+    gfx::Transform* out_target_transform) const {
+  for (const auto& keyframe_model : keyframe_models()) {
+    const auto run_state = keyframe_model->run_state();
+    if ((run_state != gfx::KeyframeModel::WAITING_FOR_TARGET_AVAILABILITY &&
+         run_state != gfx::KeyframeModel::STARTING &&
+         run_state != gfx::KeyframeModel::RUNNING) ||
+        !std::isfinite(keyframe_model->iterations()) ||
+        keyframe_model->iterations() <= 0 || !keyframe_model->curve() ||
+        keyframe_model->curve()->Type() != gfx::AnimationCurve::TRANSFORM) {
+      continue;
+    }
+
+    const int property = keyframe_model->TargetProperty();
+    if (property != TargetProperty::TRANSFORM &&
+        property != TargetProperty::TRANSLATE &&
+        property != TargetProperty::SCALE &&
+        property != TargetProperty::ROTATE) {
+      continue;
+    }
+
+    const auto* cc_keyframe_model =
+        KeyframeModel::ToCcKeyframeModel(keyframe_model.get());
+    ElementId model_element_id = cc_keyframe_model->element_id();
+    if (!model_element_id) {
+      model_element_id = element_id_;
+    }
+    if (model_element_id != element_id) {
+      continue;
+    }
+
+    if ((list_type == ElementListType::ACTIVE &&
+         !cc_keyframe_model->affects_active_elements()) ||
+        (list_type == ElementListType::PENDING &&
+         !cc_keyframe_model->affects_pending_elements())) {
+      continue;
+    }
+
+    const auto* transform_curve =
+        gfx::TransformAnimationCurve::ToTransformAnimationCurve(
+            keyframe_model->curve());
+    if (!transform_curve) {
+      continue;
+    }
+
+    const auto direction = keyframe_model->direction();
+    const bool even_iterations =
+        std::fmod(std::ceil(keyframe_model->iterations()), 2.0) == 0.0;
+    const bool finishes_at_start =
+        direction == gfx::KeyframeModel::Direction::REVERSE ||
+        (direction == gfx::KeyframeModel::Direction::ALTERNATE_NORMAL &&
+         even_iterations) ||
+        (direction == gfx::KeyframeModel::Direction::ALTERNATE_REVERSE &&
+         !even_iterations);
+    const base::TimeDelta end_time =
+        finishes_at_start ? base::TimeDelta() : transform_curve->Duration();
+    const gfx::TimingFunction::LimitDirection limit_direction =
+        finishes_at_start ? gfx::TimingFunction::LimitDirection::RIGHT
+                          : gfx::TimingFunction::LimitDirection::LEFT;
+    *out_target_transform =
+        transform_curve->GetTransformedValue(end_time, limit_direction).Apply();
+    return true;
+  }
+  return false;
+}
+#endif
 
 bool KeyframeEffect::IsPotentiallyAnimatingProperty(
     TargetProperty::Type target_property,
