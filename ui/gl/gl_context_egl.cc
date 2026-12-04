@@ -9,14 +9,7 @@
 
 #include "base/command_line.h"
 #include "base/logging.h"
-<<<<<<< ours
-#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
-#include "base/strings/string_split.h"
-#include "base/strings/string_number_conversions.h"
-#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #include "base/threading/thread.h"
-=======
->>>>>>> theirs
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "third_party/khronos/EGL/egl.h"
