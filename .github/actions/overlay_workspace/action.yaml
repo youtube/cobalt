@@ -35,6 +35,10 @@ runs:
         # Clean up stale mounts and reclaim space from finished or cancelled jobs
         fusermount3 -u -z "${MERGED_DIR}" 2>/dev/null || fusermount -u -z "${MERGED_DIR}" 2>/dev/null || umount -l "${MERGED_DIR}" 2>/dev/null || true
         rm -rf /runner-cache/workspaces/*
+        # Reclaim staging dirs stranded by jobs killed mid-hydration (their EXIT
+        # trap never ran). Runners are one job per VM, so none is in flight
+        # here; the 2h age filter (hydration takes minutes) is a safety margin.
+        find /runner-cache -maxdepth 1 -name 'staging.*' -mmin +120 -exec rm -rf {} + 2>/dev/null || true
 
     - name: Purge Legacy Unpartitioned Golden Workspace
       id: purge-legacy
@@ -77,6 +81,9 @@ runs:
       env:
         PLATFORM: ${{ inputs.platform }}
         MAX_HISTORY_COMMITS: 200
+        # Bump to invalidate snapshots already extracted on runner SSDs.
+        # v2: snapshots hydrated into a reused staging dir may be corrupt.
+        CACHE_VERSION: "2"
       run: |
         if [ ! -w "/runner-cache" ]; then
           exit 0
@@ -85,11 +92,34 @@ runs:
         LOWER_DIR="/runner-cache/golden-workspace/${PLATFORM}"
         REF="refs/remotes/origin/golden-workspace/${PLATFORM}"
 
+        # Move the snapshot aside before deleting it, so a job killed mid-delete
+        # never leaves a half-deleted snapshot at LOWER_DIR. Leftovers match
+        # staging.* and are reclaimed by the cleanup step.
+        discard_lower() {
+          [ -e "${LOWER_DIR}" ] || return 0
+          local old
+          old=$(mktemp -u /runner-cache/staging.XXXXXXXX)
+          mv "${LOWER_DIR}" "${old}"
+          rm -rf "${old}"
+        }
+
         # The workspace checkout is owned by the host runner UID inside the container.
         git config --global --add safe.directory "${GITHUB_WORKSPACE}"
         git fetch -q origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
 
         EXPECTED=$(git log -1 --format=%s "${REF}" || true)
+
+        # Discard a snapshot on SSD that is from an older CACHE_VERSION, has no
+        # .digest, or still holds a git lock: it may have been extracted into a
+        # reused, dirty staging dir and cannot be trusted.
+        if [ -d "${LOWER_DIR}" ]; then
+          if [ "$(cat "${LOWER_DIR}/.cache_version" 2>/dev/null)" != "${CACHE_VERSION}" ] \
+            || [ ! -f "${LOWER_DIR}/.digest" ] \
+            || [ -e "${LOWER_DIR}/src/.git/index.lock" ]; then
+            echo "Notice: Golden workspace on SSD is outdated or incomplete; re-hydrating..."
+            discard_lower
+          fi
+        fi
 
         # If cache exists on SSD, check if its digest is authenticated in the ref history
         if [ -f "${LOWER_DIR}/.digest" ]; then
@@ -103,7 +133,7 @@ runs:
             echo "Notice: DEPS differs from the SSD snapshot; fetching latest (${EXPECTED:0:12})..."
           else
             echo "Notice: Golden workspace on SSD is stale or unverified; re-hydrating..."
-            rm -rf "${LOWER_DIR}"
+            discard_lower
           fi
         fi
 
@@ -113,11 +143,13 @@ runs:
         fi
 
         BUCKET="$(gcloud config get-value project)-test-artifacts/golden-workspace"
-        STAGING_DIR="/runner-cache/staging.${$}"
+        # Must be a fresh, empty dir: ${$} is the same PID in every job
+        # container, so a fixed name reuses dirs left by cancelled jobs.
+        STAGING_DIR=$(mktemp -d /runner-cache/staging.XXXXXXXX)
+        chmod 755 "${STAGING_DIR}"
         trap 'rm -rf "${STAGING_DIR}"' EXIT
 
         echo "Downloading, extracting, and verifying golden workspace for ${PLATFORM} (${EXPECTED:0:12})..."
-        mkdir -p "${STAGING_DIR}"
         COMPUTED=$(gcloud storage cat "gs://${BUCKET}/${PLATFORM}/${EXPECTED}.tar.zst" \
           | tee >(tar --no-same-owner --use-compress-program="zstd -d -T0" -xf - -C "${STAGING_DIR}") \
           | sha256sum | awk '{print $1}') || true
@@ -137,9 +169,10 @@ runs:
         cp -rn "${STAGING_DIR}/vpython/." /runner-cache/vpython/ || true
 
         echo "${EXPECTED}" > "${STAGING_DIR}/.digest"
+        echo "${CACHE_VERSION}" > "${STAGING_DIR}/.cache_version"
 
         mkdir -p "/runner-cache/golden-workspace"
-        rm -rf "${LOWER_DIR}"
+        discard_lower
         mv "${STAGING_DIR}" "${LOWER_DIR}"
         echo "Extracted and verified golden workspace for ${PLATFORM} to ${LOWER_DIR}"
 
