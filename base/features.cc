@@ -248,6 +248,70 @@ BASE_FEATURE(kCobaltReduceStarboardThreadStackSize,
              "CobaltReduceStarboardThreadStackSize",
              FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+BASE_FEATURE(kCobaltMseEviction,
+             "CobaltMseEviction",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:back_ms",
+                   -1);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackBudgetMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:back_budget_mb",
+                   20);
+
+BASE_FEATURE_PARAM(bool,
+                   kCobaltMseEvictionPressureLadder,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:pressure_ladder",
+                   false);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionFloorMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:floor_mb",
+                   12);
+
+BASE_FEATURE_PARAM(bool,
+                   kCobaltMseEvictionSlack,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:slack",
+                   true);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionReachMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:reach_ms",
+                   30000);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionCapMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:cap_mb",
+                   0);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionReleaseRetainBlocks,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:release_retain_blocks",
+                   2);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionReleaseGraceMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:release_grace_ms",
+                   5000);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionInitialCapacityMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:initial_capacity_mb",
+                   0);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Controls caching within BASE_FEATURE_PARAM(). This is feature-controlled

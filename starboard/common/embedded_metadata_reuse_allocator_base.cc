@@ -148,11 +148,7 @@ void* EmbeddedMetadataReuseAllocatorBase::Allocate(size_t size,
   SB_DCHECK_EQ(sizeof(BlockMetadata) % alignment, 0U);
 
   if (!pending_frees_.empty()) {
-    for (auto address_to_free : pending_frees_) {
-      bool freed = TryFree(address_to_free);
-      SB_DCHECK(freed);
-    }
-    pending_frees_.clear();
+    FlushPendingFrees(CurrentMonotonicTime());
   }
 
   size = AlignUp(std::max(size, kMinAlignment), kMinAlignment) +
@@ -197,11 +193,24 @@ void* EmbeddedMetadataReuseAllocatorBase::Allocate(size_t size,
 
   AddAllocatedBlock(allocated_block);
 
+  if (has_pending_releases()) {
+    ReleaseExpiredFallbackBlocks(CurrentMonotonicTime());
+  }
+
   return user_address;
 }
 
 void EmbeddedMetadataReuseAllocatorBase::Free(void* memory) {
   if (memory == nullptr) {
+    return;
+  }
+
+  if (release_empty_fallback_blocks() && per_block_release_grace_us() == 0) {
+    if (!pending_frees_.empty()) {
+      FlushPendingFrees(CurrentMonotonicTime());
+    }
+    bool freed = TryFree(memory);
+    SB_DCHECK(freed);
     return;
   }
 
@@ -219,8 +228,10 @@ void EmbeddedMetadataReuseAllocatorBase::Free(void* memory) {
       total_allocated_in_bytes_ = 0;
       total_allocated_blocks_ = 0;
 
-      if (enable_decommit_on_idle_ ||
-          enable_decommit_only_on_memory_pressure_) {
+      if (release_empty_fallback_blocks()) {
+        ReleaseIdleFallbackBlocks(CurrentMonotonicTime());
+      } else if (enable_decommit_on_idle_ ||
+                 enable_decommit_only_on_memory_pressure_) {
         ReclaimFallbackBlocks();
       } else {
         EnumerateFallbackAllocations(
@@ -334,6 +345,11 @@ void EmbeddedMetadataReuseAllocatorBase::PrintAllocations(
 }
 
 bool EmbeddedMetadataReuseAllocatorBase::TryFree(void* memory) {
+  return TryFreeAt(memory, CurrentMonotonicTime());
+}
+
+bool EmbeddedMetadataReuseAllocatorBase::TryFreeAt(void* memory,
+                                                   int64_t now_us) {
   if (!memory) {
     return true;
   }
@@ -369,19 +385,75 @@ bool EmbeddedMetadataReuseAllocatorBase::TryFree(void* memory) {
 
   // Mark this block as free and update the allocated data accordingly.
   MemoryBlock block(metadata->fallback_index, metadata, metadata->size);
-  AddFreeBlock(block);
+  auto free_block_iter = AddFreeBlock(block);
 
   SB_DCHECK_LE(block.size(), total_allocated_in_bytes_);
   total_allocated_in_bytes_ -= block.size();
   --total_allocated_blocks_;
 
-  if ((enable_decommit_on_idle_ || enable_decommit_only_on_memory_pressure_) &&
-      total_allocated_in_bytes_ == 0) {
+  if (release_empty_fallback_blocks()) {
+    if (total_allocated_in_bytes_ == 0) {
+      free_blocks_.clear();
+      ReleaseIdleFallbackBlocks(now_us);
+    } else if (IsFullFallbackBlock(free_block_iter->fallback_allocation_index(),
+                                   free_block_iter->address(),
+                                   free_block_iter->size())) {
+      size_t full_free_slabs = 0;
+      auto highest_full_free_it = free_blocks_.end();
+      for (auto it = free_blocks_.begin(); it != free_blocks_.end(); ++it) {
+        if (IsFullFallbackBlock(it->fallback_allocation_index(), it->address(),
+                                it->size())) {
+          ++full_free_slabs;
+          highest_full_free_it = it;
+        }
+      }
+      if (full_free_slabs > retain_blocks() &&
+          highest_full_free_it != free_blocks_.end()) {
+        const intptr_t fb_index =
+            highest_full_free_it->fallback_allocation_index();
+        RemoveFreeBlock(highest_full_free_it);
+        StageFallbackBlockForRelease(fb_index, now_us);
+      }
+    }
+  } else if ((enable_decommit_on_idle_ ||
+              enable_decommit_only_on_memory_pressure_) &&
+             total_allocated_in_bytes_ == 0) {
     free_blocks_.clear();
     ReclaimFallbackBlocks();
   }
 
   return true;
+}
+
+void EmbeddedMetadataReuseAllocatorBase::FlushPendingFrees(int64_t now_us) {
+  if (pending_frees_.empty()) {
+    return;
+  }
+  if (pending_frees_.size() == total_allocated_blocks_ &&
+      total_allocated_blocks_ > 32) {
+    allocated_block_head_ = nullptr;
+    free_blocks_.clear();
+    pending_frees_.clear();
+    total_allocated_in_bytes_ = 0;
+    total_allocated_blocks_ = 0;
+    if (release_empty_fallback_blocks()) {
+      ReleaseIdleFallbackBlocks(now_us);
+    } else if (enable_decommit_on_idle_ ||
+               enable_decommit_only_on_memory_pressure_) {
+      ReclaimFallbackBlocks();
+    } else {
+      EnumerateFallbackAllocations(
+          [this](intptr_t index, void* address, size_t size) {
+            AddFreeBlock(MemoryBlock(static_cast<int>(index), address, size));
+          });
+    }
+    return;
+  }
+  for (auto address_to_free : pending_frees_) {
+    bool freed = TryFreeAt(address_to_free, now_us);
+    SB_DCHECK(freed);
+  }
+  pending_frees_.clear();
 }
 
 EmbeddedMetadataReuseAllocatorBase::EmbeddedMetadataReuseAllocatorBase(
@@ -501,7 +573,7 @@ EmbeddedMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
     return free_block_iter;
   }
 
-  if (free_blocks_.empty()) {
+  if (free_blocks_.empty() || release_empty_fallback_blocks()) {
     SB_LOG_IF(INFO, ExtraLogLevel() >= 1) << "Failed to expand.";
     return free_blocks_.end();
   }
@@ -616,7 +688,10 @@ EmbeddedMetadataReuseAllocatorBase::AddFreeBlock(MemoryBlock block_to_add) {
 
   if (it != free_blocks_.end()) {
     MemoryBlock right_block = *it;
-    if (block_to_add.Merge(right_block)) {
+    if ((!release_empty_fallback_blocks() ||
+         block_to_add.fallback_allocation_index() ==
+             right_block.fallback_allocation_index()) &&
+        block_to_add.Merge(right_block)) {
       right_to_erase = it;
     }
   }
@@ -626,7 +701,10 @@ EmbeddedMetadataReuseAllocatorBase::AddFreeBlock(MemoryBlock block_to_add) {
     it--;
     MemoryBlock left_block = *it;
     // Are we contiguous with the block to our left?
-    if (block_to_add.Merge(left_block)) {
+    if ((!release_empty_fallback_blocks() ||
+         block_to_add.fallback_allocation_index() ==
+             left_block.fallback_allocation_index()) &&
+        block_to_add.Merge(left_block)) {
       left_to_erase = it;
     }
   }

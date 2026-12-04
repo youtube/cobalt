@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "base/check_op.h"
+#include "base/features.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
@@ -29,6 +30,8 @@
 #include "base/strings/string_split.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/task_environment.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_switches.h"
@@ -291,6 +294,307 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
 }
+
+#if BUILDFLAG(IS_COBALT)
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionPerBlockReleaseOffMatchesStock) {
+  constexpr int kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+
+  // Feature off: capacity ratchets and stays at peak during active playback.
+  DecoderBufferAllocator allocator(/*is_memory_pool_allocated_on_demand=*/false,
+                                   kSlabSize, kSlabSize);
+  Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionPerBlockReleaseShrinksCapacityDuringPlayback) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltMseEviction,
+      {{"CobaltMseEviction:initial_capacity_mb", "-1"},
+       {"CobaltMseEviction:release_retain_blocks", "1"},
+       {"CobaltMseEviction:release_grace_ms", "0"}});
+
+  constexpr int kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+
+  DecoderBufferAllocator allocator(/*is_memory_pool_allocated_on_demand=*/false,
+                                   kSlabSize, kSlabSize);
+  Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  // Emptying 3 slabs while h0 stays live retains 1 empty slab and releases 2.
+  allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(2 * kSlabSize));
+
+  // Draining to zero retains 1 empty slab.
+  allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(1 * kSlabSize));
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionPerBlockReleaseGraceDelaysReleaseWithoutTaskEnv) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltMseEviction,
+      {{"CobaltMseEviction:initial_capacity_mb", "-1"},
+       {"CobaltMseEviction:release_retain_blocks", "1"},
+       {"CobaltMseEviction:release_grace_ms", "60000"}});
+
+  constexpr int kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+
+  // Works safely without ThreadPoolInstance and keeps staged slabs committed
+  // for zero-fault reuse while within the grace window.
+  DecoderBufferAllocator allocator(/*is_memory_pool_allocated_on_demand=*/false,
+                                   kSlabSize, kSlabSize);
+  Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+
+  // Re-allocating within the grace window reuses staged slabs without growing.
+  Handle r1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle r2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  allocator.Free(DemuxerStream::VIDEO, r2, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, r1, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionPerBlockReleasePeriodicTaskReleasesAfterGrace) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltMseEviction,
+      {{"CobaltMseEviction:initial_capacity_mb", "-1"},
+       {"CobaltMseEviction:release_retain_blocks", "1"},
+       {"CobaltMseEviction:release_grace_ms", "1"}});
+
+  constexpr int kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+
+  DecoderBufferAllocator allocator(/*is_memory_pool_allocated_on_demand=*/false,
+                                   kSlabSize, kSlabSize);
+  Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  // Free 3 slabs while h0 stays live; without subsequent Allocate() calls,
+  // the 5s periodic task flushes pending frees, stages excess slabs, and
+  // releases them after the grace window elapses.
+  allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+  allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(4 * kSlabSize));
+
+  // First periodic tick flushes deferred frees and stages slabs 2 & 3.
+  task_environment.FastForwardBy(base::Seconds(5));
+  // Ensure the real monotonic clock advances past the 1ms grace delay.
+  base::PlatformThread::Sleep(base::Milliseconds(5));
+  // Second periodic tick releases expired staged slabs 2 & 3 off-thread.
+  task_environment.FastForwardBy(base::Seconds(5));
+  EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+            static_cast<size_t>(2 * kSlabSize));
+
+  allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionInitialCapacityMbOverride) {
+  constexpr int kPlatformInitialCapacity = 21 * 1024 * 1024;
+  constexpr int kAllocationUnit = 1 * 1024 * 1024;
+
+  // 1. Feature off: keeps platform initial capacity (21 MiB on RDK).
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(kPlatformInitialCapacity));
+  }
+
+  // 2. initial_capacity_mb = 0 without per-block release (retain_blocks < 0):
+  //    starts at 0 and grows purely in 1 MiB allocation_unit slabs.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:initial_capacity_mb", "0"},
+         {"CobaltMseEviction:release_retain_blocks", "-1"}});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, 200 * 1024);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(1 * kAllocationUnit));
+
+    Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, 900 * 1024);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(2 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h1, 900 * 1024);
+    allocator.Free(DemuxerStream::VIDEO, h0, 200 * 1024);
+  }
+
+  // 3. initial_capacity_mb = 0 with per-block release (retain_blocks = 1):
+  //    grows and shrinks in 1 MiB slabs without pinning a 21 MiB base block.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:initial_capacity_mb", "0"},
+         {"CobaltMseEviction:release_retain_blocks", "1"},
+         {"CobaltMseEviction:release_grace_ms", "0"}});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+
+    constexpr size_t kAllocSize = 800 * 1024;
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(3 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(2 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(1 * kAllocationUnit));
+  }
+
+  // 4. Positive initial_capacity_mb = 2 overrides 21 MiB down to 2 MiB.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:initial_capacity_mb", "2"},
+         {"CobaltMseEviction:release_retain_blocks", "-1"}});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(2 * kAllocationUnit));
+  }
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMseEvictionBareEnableActivatesRecommendedPoolDefaults) {
+  constexpr int kPlatformInitialCapacity = 21 * 1024 * 1024;
+  constexpr int kAllocationUnit = 1 * 1024 * 1024;
+  constexpr size_t kAllocSize = 800 * 1024;
+
+  // 1. Bare enable (zero params): initial_capacity_mb=0 overrides 21 MiB down
+  //    to 0, grows in 1 MiB slabs, and release_grace_ms=5000 keeps freed slabs
+  //    warm inside the grace window.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        base::features::kCobaltMseEviction);
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(4 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+    // Still within the default 5000 ms grace window -> stays warm.
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(4 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+  }
+
+  // 2. Default release_retain_blocks=2 and initial_capacity_mb=0 (only
+  //    shortening grace to 0ms for deterministic immediate release): emptying 4
+  //    of 5 slabs retains 2 empty slabs + 1 live slab = 3 MiB.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:release_grace_ms", "0"}});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h1 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h2 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h3 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    Handle h4 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(5 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h1, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h2, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h3, kAllocSize);
+    allocator.Free(DemuxerStream::VIDEO, h4, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(3 * kAllocationUnit));
+
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
+              static_cast<size_t>(2 * kAllocationUnit));
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace media

@@ -13,6 +13,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "media/base/data_source.h"
 #include "media/base/demuxer.h"
 #include "media/base/eme_constants.h"
@@ -83,6 +84,12 @@ class MEDIA_EXPORT DemuxerManager {
     virtual void MakeDemuxerThreadDumper(media::Demuxer* demuxer) = 0;
 
     virtual double CurrentTime() const = 0;
+
+#if BUILDFLAG(IS_COBALT)
+    // Returns true once metadata has arrived and CurrentTime() may safely be
+    // queried without violating WebMediaPlayerImpl's HAVE_NOTHING DCHECK.
+    virtual bool HasMetadata() const { return true; }
+#endif  // BUILDFLAG(IS_COBALT)
 
     // Allows us to set a loaded url on the client, which might happen when we
     // handle a redirect as part of a restart for switching to HLS.
