@@ -22,16 +22,22 @@ declare_args() {
   }
 }
 
-if (is_android) {
-  import("//starboard/build/config/aosp_jni_library.gni")
-}
-
 if (starboard_target_type == "") {
   if (sb_is_modular && !use_evergreen) {
     starboard_target_type = "shared_library"
   } else {
     starboard_target_type = "component"
   }
+}
+
+# On Android, a Starboard shared library is the app's native library, which
+# loads the Cobalt module, so it also holds the JNI glue.
+_is_jni_library = is_android && starboard_target_type == "shared_library"
+if (_is_jni_library) {
+  import("//starboard/build/config/aosp_jni_library.gni")
+  _target_type = "aosp_jni_library"
+} else {
+  _target_type = starboard_target_type
 }
 
 template("starboard_platform_target") {
@@ -63,15 +69,6 @@ template("starboard_platform_target") {
       public_deps +=
           [ "//starboard/shared/modular:starboard_layer_posix_abi_wrappers" ]
     }
-  }
-
-  # On Android, a Starboard shared library is the app's native library, which
-  # loads the Cobalt module, so it also holds the JNI glue.
-  _is_jni_library = is_android && starboard_target_type == "shared_library"
-  if (_is_jni_library) {
-    _target_type = "aosp_jni_library"
-  } else {
-    _target_type = starboard_target_type
   }
 
   target(_target_type, target_name) {
