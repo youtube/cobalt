@@ -19,6 +19,9 @@
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
+#include "base/memory/raw_ptr.h"
+#include "base/time/default_tick_clock.h"
+#include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #include "cc/cc_export.h"
 #include "cc/paint/draw_image.h"
@@ -51,6 +54,11 @@ class CC_EXPORT AsyncCheckerImagePolicy {
 
   void RecordPendingInvalidationStart(base::TimeTicks now);
   void ResetPendingInvalidationStart();
+  base::TimeTicks NowTicks() const { return tick_clock_->NowTicks(); }
+  void SetTickClockForTesting(const base::TickClock* tick_clock) {
+    tick_clock_ =
+        tick_clock ? tick_clock : base::DefaultTickClock::GetInstance();
+  }
 
   bool CanScheduleMoreDecodes() const;
   bool IsDecodeInFlight(PaintImage::Id image_id) const;
@@ -71,6 +79,8 @@ class CC_EXPORT AsyncCheckerImagePolicy {
 
  private:
   const size_t max_concurrent_image_decodes_;
+  raw_ptr<const base::TickClock> tick_clock_ =
+      base::DefaultTickClock::GetInstance();
   base::TimeTicks oldest_pending_invalidation_time_;
   base::flat_map<PaintImage::Id, PaintImage> outstanding_image_decodes_;
   base::flat_set<PaintImage::Id> recheckerable_images_;

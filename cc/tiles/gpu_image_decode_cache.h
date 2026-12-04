@@ -190,6 +190,11 @@ class CC_EXPORT GpuImageDecodeCache
   void RecordStats() override;
 #if BUILDFLAG(IS_COBALT)
   bool HasCachedImageForDraw(const DrawImage& draw_image) const override;
+  std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(
+      const DrawImage& draw_image) const override;
+  bool HasPendingTransferCacheUpload(
+      const DrawImage& draw_image) const override;
 #endif
 
   // MemoryDumpProvider overrides.
