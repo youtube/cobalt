@@ -37,8 +37,10 @@
 #include "base/functional/bind.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/paint/image_provider.h"
 #include "cc/paint/skia_paint_canvas.h"
 #include "cc/tiles/mipmap_util.h"
@@ -55,6 +57,7 @@
 #include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkImage.h"
+#include "third_party/skia/include/core/SkYUVAPixmaps.h"
 #include "ui/gfx/geometry/rect_f.h"
 
 namespace blink {
@@ -905,5 +908,151 @@ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
       "happy_dog.avif", "Blink.DecodedImage.AvifDensity.KiBWeighted2", 16, 18);
 #endif  // BUILDFLAG(ENABLE_DAV1D_DECODER)
 }
+
+#if BUILDFLAG(IS_COBALT)
+// User journey: Under Cobalt's default configuration,
+// CobaltDeferIncompleteImageDecode is disabled so existing incremental partial
+// decoding behavior remains unchanged until explicitly enabled via feature
+// flag.
+TEST_F(BitmapImageTest, DeferIncompleteDisabledByDefault) {
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
+      features::kCobaltDeferIncompleteImageDecode));
+
+  std::optional<Vector<char>> full_jpeg_opt = test::ReadFromFile(
+      test::BlinkWebTestsImagesTestDataPath("gracehopper.jpg"));
+  ASSERT_TRUE(full_jpeg_opt.has_value());
+  const Vector<char>& full_jpeg = *full_jpeg_opt;
+  const size_t half_size = full_jpeg.size() / 2;
+  ASSERT_GT(half_size, 15217u);
+
+  CreateImage();
+  ASSERT_EQ(image_->SetData(
+                SharedBuffer::Create(base::span(full_jpeg).first(half_size)),
+                /*all_data_received=*/false),
+            Image::kSizeAvailable);
+  PaintImage partial_image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(partial_image);
+  ASSERT_TRUE(partial_image.GetImageHeaderMetadata());
+  EXPECT_FALSE(partial_image.GetImageHeaderMetadata()
+                   ->all_data_received_prior_to_decode);
+
+  // Completing the stream after an incremental paint stays latched to RGBA.
+  ASSERT_EQ(image_->SetData(SharedBuffer::Create(full_jpeg),
+                            /*all_data_received=*/true),
+            Image::kSizeAvailable);
+  PaintImage complete_image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(complete_image);
+  EXPECT_FALSE(complete_image.IsYuv(SkYUVAPixmapInfo::SupportedDataTypes::All(),
+                                    cc::AuxImage::kDefault));
+}
+
+// User journey: A user browses YouTube TV thumbnails arriving in multiple
+// network chunks with CobaltDeferIncompleteImageDecode enabled. Layout learns
+// image dimensions on the header chunk, mid-download paint skips partial RGBA
+// decoding without permanently caching an empty frame, and stream completion
+// repaints with a multi-plane YUV-decodable PaintImage.
+TEST_F(BitmapImageTest, DeferIncompleteSingleFrameRepaintsAndPreservesYuv) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
+
+  std::optional<Vector<char>> full_jpeg_opt = test::ReadFromFile(
+      test::BlinkWebTestsImagesTestDataPath("gracehopper.jpg"));
+  ASSERT_TRUE(full_jpeg_opt.has_value());
+  const Vector<char>& full_jpeg = *full_jpeg_opt;
+  const size_t half_size = full_jpeg.size() / 2;
+  ASSERT_GT(half_size, 15217u);
+
+  CreateImage();
+  ASSERT_EQ(image_->SetData(
+                SharedBuffer::Create(base::span(full_jpeg).first(half_size)),
+                /*all_data_received=*/false),
+            Image::kSizeAvailable);
+  EXPECT_EQ(gfx::Size(256, 256), image_->Size());
+  EXPECT_FALSE(image_->PaintImageForCurrentFrame());
+
+  ASSERT_EQ(image_->SetData(SharedBuffer::Create(full_jpeg),
+                            /*all_data_received=*/true),
+            Image::kSizeAvailable);
+  PaintImage complete_image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(complete_image);
+  ASSERT_TRUE(complete_image.GetImageHeaderMetadata());
+  EXPECT_TRUE(complete_image.GetImageHeaderMetadata()
+                  ->all_data_received_prior_to_decode);
+  EXPECT_TRUE(complete_image.IsYuv(SkYUVAPixmapInfo::SupportedDataTypes::All(),
+                                   cc::AuxImage::kDefault));
+}
+
+// User journey: A user views a truncated image response whose HTTP stream hits
+// EOF before all scan data arrives. Once all_data_received becomes true,
+// BitmapImage produces a paintable PaintImage matching upstream single-chunk
+// EOF behavior so software/RGBA decode renders the available scanlines.
+TEST_F(BitmapImageTest, DeferIncompleteAllowsTruncatedDecodeAtEof) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
+
+  std::optional<Vector<char>> full_jpeg_opt = test::ReadFromFile(
+      test::BlinkWebTestsImagesTestDataPath("gracehopper.jpg"));
+  ASSERT_TRUE(full_jpeg_opt.has_value());
+  const Vector<char>& full_jpeg = *full_jpeg_opt;
+  const size_t half_size = full_jpeg.size() / 2;
+  ASSERT_GT(half_size, 15217u);
+
+  scoped_refptr<SharedBuffer> truncated_data =
+      SharedBuffer::Create(base::span(full_jpeg).first(half_size));
+  CreateImage();
+  ASSERT_EQ(image_->SetData(truncated_data, /*all_data_received=*/false),
+            Image::kSizeAvailable);
+  EXPECT_FALSE(image_->PaintImageForCurrentFrame());
+
+  ASSERT_EQ(image_->SetData(truncated_data, /*all_data_received=*/true),
+            Image::kSizeAvailable);
+  PaintImage eof_image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(eof_image);
+  SkBitmap bitmap = GenerateBitmap(0u);
+  bool saw_opaque_pixel = false;
+  for (int x = 0; x < bitmap.width(); ++x) {
+    if (SkColorGetA(bitmap.getColor(x, 0)) == 255) {
+      saw_opaque_pixel = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(saw_opaque_pixel);
+}
+
+// User journey: A user encounters an animated multi-frame image streaming over
+// the network with CobaltDeferIncompleteImageDecode enabled. Decoding stays
+// deferred while frame 0 is still partial, then unblocks immediately once
+// frame 0 finishes even while later animation frames are still downloading.
+TEST_F(BitmapImageTestWithMockDecoder,
+       DeferIncompleteAllowsCompletedFirstFrame) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
+
+  repetition_count_ = kAnimationLoopInfinite;
+  duration_ = base::Milliseconds(20);
+
+  // Frame 0 is still incomplete (received_frame_count_ == 0): defer decoding.
+  frame_count_ = 1u;
+  last_frame_complete_ = false;
+  image_->SetData(SharedBuffer::Create(base::span_from_cstring("part1")),
+                  /*all_data_received=*/false);
+  EXPECT_FALSE(image_->PaintImageForCurrentFrame());
+
+  // Frame 0 finishes while frame 1 is still partial (received_frame_count_ ==
+  // 1): playback starts immediately without waiting for EOF.
+  frame_count_ = 2u;
+  last_frame_complete_ = false;
+  image_->SetData(SharedBuffer::Create(base::span_from_cstring("part1part2")),
+                  /*all_data_received=*/false);
+  PaintImage image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(image);
+  ASSERT_EQ(2u, image.FrameCount());
+  EXPECT_TRUE(image.GetFrameMetadata()[0].complete);
+  EXPECT_FALSE(image.GetFrameMetadata()[1].complete);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace blink
