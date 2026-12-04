@@ -30,6 +30,9 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/scoped_hardware_buffer_fence_sync.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/time/time.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #endif
 
 namespace gfx {
@@ -199,6 +202,12 @@ class GL_EXPORT GLSurface : public base::RefCounted<GLSurface> {
   // example, most surfaces are double-buffered, so this would return 2. For
   // triple-buffered surfaces this would return 3, etc.
   virtual int GetBufferCount() const;
+
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  // Forwards the platform display's authoritative VSync interval to the
+  // surface's presentation helper when hardware EGL timestamps are unavailable.
+  virtual void SetNominalVSyncInterval(base::TimeDelta interval);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   // Return the interface used for querying EGL timestamps.
   virtual EGLTimestampClient* GetEGLTimestampClient();

@@ -10,6 +10,7 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/threading/thread_checker.h"
+#include "build/build_config.h"
 #include "components/viz/common/display/update_vsync_parameters_callback.h"
 #include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/resources/returned_resource.h"
@@ -30,6 +31,9 @@
 #include "ui/latency/latency_info.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+#include "base/time/time.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "ui/gfx/android/surface_control_frame_rate.h"
 #endif
 
@@ -230,6 +234,10 @@ class VIZ_SERVICE_EXPORT OutputSurface {
       UpdateVSyncParametersCallback callback) = 0;
 
   virtual void SetVSyncDisplayID(int64_t display_id) {}
+
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  virtual void SetNominalVSyncInterval(base::TimeDelta interval) {}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   // When the device is rotated, the scene prepared by the UI is in the logical
   // screen space as seen by the user. However, attempting to scanout a buffer
