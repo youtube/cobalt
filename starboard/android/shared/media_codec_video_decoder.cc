@@ -199,7 +199,7 @@ int GetMaxCodecCreationRetries(const ExperimentalFeatures& features) {
 
 int64_t GetCodecCreationRetryBaseDelayUs(const ExperimentalFeatures& features) {
   const int setting = features.Get(kMediaVideoCodecCreationRetry).value_or(0);
-  return setting > 0 ? ((setting >> 8) & 0xFF) * int64_t{1'000} : 0;
+  return setting > 0 ? ((setting >> 8) & 0xFF) * 1'000LL : 0;
 }
 
 }  // namespace
@@ -461,11 +461,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(is_video_frame_tracker_enabled_)
                << ", ignore_stale_rendered_frames_after_seek="
                << ToString(ignore_stale_rendered_frames_after_seek_)
-               << ", decoder_improvements_flags="
-               << decoder_improvements_flags_;
-  SB_LOG(INFO) << "Video codec creation retries=" << max_codec_creation_retries_
-               << ", base delay(ms)="
-               << codec_creation_retry_base_delay_us_ / 1000;
+               << ", decoder_improvements_flags=" << decoder_improvements_flags_
+               << ", codec_creation_retries=" << max_codec_creation_retries_
+               << ", codec_creation_retry_base_delay_ms="
+               << codec_creation_retry_base_delay_us_ / 1'000;
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
@@ -646,7 +645,6 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
   // A retry may already have been pending (e.g. from the constructor) or just
   // scheduled by InitializeCodec() above. Buffer the inputs until it succeeds.
   if (codec_creation_retry_job_) {
-    SB_CHECK(!media_decoder_);
     pending_input_buffers_.insert(pending_input_buffers_.end(),
                                   input_buffers.begin(), input_buffers.end());
     NotifyNeedMoreInputForPendingRetry();
@@ -714,7 +712,6 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
   }
 
   if (codec_creation_retry_job_) {
-    SB_CHECK(!media_decoder_);
     // RetryCodecCreation() forwards the end of stream once it creates the
     // codec.
     return;
@@ -921,7 +918,7 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   const int64_t delay_us =
       codec_creation_retry_attempts_ * codec_creation_retry_base_delay_us_;
   SB_LOG(WARNING) << "MediaCodec creation failed (" << result.error()
-                  << "), retrying in " << delay_us / 1000 << "ms, "
+                  << "), retrying in " << delay_us / 1'000 << "ms, "
                   << (max_codec_creation_retries_ -
                       codec_creation_retry_attempts_)
                   << " retries left.";
@@ -1081,6 +1078,8 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
   SB_CHECK(codec_creation_retry_job_);
   SB_CHECK(!media_decoder_);
 
+  // This job is running, so the job queue has already removed it; only the
+  // token needs to be cleared.
   codec_creation_retry_job_ = JobQueue::JobToken::kUnscheduled;
 
   auto result = InitializeCodec(stream_info_);
@@ -1097,7 +1096,8 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
     return;
   }
   if (codec_creation_retry_job_) {
-    // InitializeCodec() failed and scheduled another retry.
+    // InitializeCodec() failed with retries left and scheduled the next retry,
+    // which set |codec_creation_retry_job_| again.
     return;
   }
   SB_CHECK(media_decoder_);
@@ -1119,13 +1119,10 @@ void MediaCodecVideoDecoder::CancelPendingCodecCreationRetry() {
   pending_input_buffers_.clear();
   // Release the output surface kept for the retry, so that it's available to
   // other players.
-  SB_CHECK(!media_decoder_);
   TeardownCodec();
 }
 
 void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingRetry() {
-  SB_CHECK(codec_creation_retry_job_);
-  SB_CHECK(!media_decoder_);
   // Apply the same back-pressure as MediaCodecDecoder's input queue.
   if (pending_input_buffers_.size() <
       static_cast<size_t>(kMaxPendingInputsSize)) {
@@ -1419,7 +1416,8 @@ void MediaCodecVideoDecoder::OnSurfaceDestroyed() {
   owns_video_surface_ = false;
   needs_surface_reset_or_cleanup_ = false;
   // A retry would fail without a surface; cancel it silently to keep the
-  // suspend behavior unchanged (no error is reported).
+  // suspend behavior unchanged (no error is reported). TeardownCodec() below
+  // handles the case without a pending retry.
   CancelPendingCodecCreationRetry();
   TeardownCodec();
   {
