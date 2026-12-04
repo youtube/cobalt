@@ -82,21 +82,12 @@ template("loader_final_target") {
       forward_variables_from(invoker, "*")
       configs += [ "//starboard/build/config/modular:exports" ]
 
-      # Android resolves a library's symbols only from its dependencies. Link
-      # by path, as depending on the library would apply its toolchain's
-      # configs, and build it first.
+      # Android resolves a library's symbols only from its dependencies.
       if (_is_aosp) {
-        _starboard = "//starboard($starboard_toolchain)"
-        if (!defined(ldflags)) {
-          ldflags = []
+        if (!defined(deps)) {
+          deps = []
         }
-        ldflags += [ rebase_path(
-                get_label_info(_starboard, "root_out_dir") + "/libstarboard.so",
-                root_build_dir) ]
-        if (!defined(data_deps)) {
-          data_deps = []
-        }
-        data_deps += [ _starboard ]
+        deps += [ "//starboard($starboard_toolchain)" ]
       }
     }
   } else if (current_toolchain == starboard_toolchain) {
