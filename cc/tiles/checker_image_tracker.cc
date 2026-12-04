@@ -16,6 +16,10 @@
 #include "base/notreached.h"
 #include "base/trace_event/trace_event.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/cobalt/async_checker_image_policy.h"
+#endif
+
 namespace cc {
 namespace {
 enum class CheckerImagingDecision {
@@ -125,6 +129,23 @@ CheckerImageTracker::ImageDecodeRequest::ImageDecodeRequest(
     DecodeType type)
     : paint_image(std::move(paint_image)), type(type) {}
 
+#if BUILDFLAG(IS_COBALT)
+CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
+                                         CheckerImageTrackerClient* client,
+                                         bool enable_checker_imaging,
+                                         size_t min_image_bytes_to_checker,
+                                         bool checker_images_without_async_hint,
+                                         size_t max_concurrent_image_decodes)
+    : image_controller_(image_controller),
+      client_(client),
+      enable_checker_imaging_(enable_checker_imaging),
+      min_image_bytes_to_checker_(min_image_bytes_to_checker),
+      async_policy_(
+          checker_images_without_async_hint
+              ? std::make_unique<cobalt::AsyncCheckerImagePolicy>(
+                    max_concurrent_image_decodes)
+              : nullptr) {}
+#else
 CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
                                          CheckerImageTrackerClient* client,
                                          bool enable_checker_imaging,
@@ -133,6 +154,7 @@ CheckerImageTracker::CheckerImageTracker(ImageController* image_controller,
       client_(client),
       enable_checker_imaging_(enable_checker_imaging),
       min_image_bytes_to_checker_(min_image_bytes_to_checker) {}
+#endif
 
 CheckerImageTracker::~CheckerImageTracker() = default;
 
@@ -179,6 +201,11 @@ CheckerImageTracker::TakeImagesToInvalidateOnSyncTree() {
 
   invalidated_images_on_current_sync_tree_.swap(images_pending_invalidation_);
   images_pending_invalidation_.clear();
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    async_policy_->ResetPendingInvalidationStart();
+  }
+#endif
   return invalidated_images_on_current_sync_tree_;
 }
 
@@ -189,6 +216,37 @@ void CheckerImageTracker::DidActivateSyncTree() {
     image_id_to_decode_.erase(image_id);
   invalidated_images_on_current_sync_tree_.clear();
 }
+
+#if BUILDFLAG(IS_COBALT)
+base::TimeTicks CheckerImageTracker::oldest_pending_invalidation_time() const {
+  return async_policy_ ? async_policy_->oldest_pending_invalidation_time()
+                       : base::TimeTicks();
+}
+
+PaintImageIdFlatSet
+CheckerImageTracker::TakePendingInvalidationsForDirectPicture() {
+  PaintImageIdFlatSet settled;
+  settled.swap(images_pending_invalidation_);
+  if (async_policy_) {
+    async_policy_->ResetPendingInvalidationStart();
+  }
+  return settled;
+}
+
+void CheckerImageTracker::ReleaseDirectPictureSettledDecodes(
+    const PaintImageIdFlatSet& settled_images) {
+  for (PaintImage::Id image_id : settled_images) {
+    if (!invalidated_images_on_current_sync_tree_.contains(image_id) &&
+        !images_pending_invalidation_.contains(image_id)) {
+      image_id_to_decode_.erase(image_id);
+    }
+  }
+}
+
+size_t CheckerImageTracker::max_concurrent_image_decodes_for_testing() const {
+  return async_policy_ ? async_policy_->max_concurrent_image_decodes() : 1u;
+}
+#endif
 
 void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
   // Unlock all images and tracking for images pending invalidation. The
@@ -209,6 +267,11 @@ void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
     decoding_mode_map_.clear();
     image_async_decode_state_.clear();
     image_decode_queue_.clear();
+#if BUILDFLAG(IS_COBALT)
+    if (async_policy_) {
+      async_policy_->ClearDecodePolicyTracking();
+    }
+#endif
   } else {
     // If we can't clear the decode policy, we need to make sure we still
     // re-decode and checker images that were pending invalidation.
@@ -220,6 +283,11 @@ void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
     }
   }
   images_pending_invalidation_.clear();
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    async_policy_->ResetPendingInvalidationStart();
+  }
+#endif
 }
 
 void CheckerImageTracker::DisallowCheckeringForImage(const PaintImage& image) {
@@ -237,6 +305,35 @@ void CheckerImageTracker::DidFinishImageDecode(
                                   TRACE_ID_LOCAL(image_id));
 
   DCHECK_NE(ImageController::ImageDecodeResult::DECODE_NOT_REQUIRED, result);
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    async_policy_->MarkDecodeFinished(image_id);
+
+    auto it = image_async_decode_state_.find(image_id);
+    if (it == image_async_decode_state_.end()) {
+      DCHECK_EQ(image_id_to_decode_.count(image_id), 0u);
+      ScheduleNextImageDecode();
+      return;
+    }
+
+    if (it->second.policy == DecodePolicy::SYNC) {
+      ScheduleNextImageDecode();
+      return;
+    }
+
+    if (result == ImageController::ImageDecodeResult::FAILURE) {
+      async_policy_->SetRecheckerableOnEviction(image_id, false);
+    }
+    if (images_pending_invalidation_.empty()) {
+      async_policy_->RecordPendingInvalidationStart(base::TimeTicks::Now());
+    }
+    it->second.policy = DecodePolicy::SYNC;
+    images_pending_invalidation_.insert(image_id);
+    ScheduleNextImageDecode();
+    client_->NeedsInvalidationForCheckerImagedTiles();
+    return;
+  }
+#endif
   DCHECK_EQ(outstanding_image_decode_.value().stable_id(), image_id);
   outstanding_image_decode_.reset();
 
@@ -301,8 +398,14 @@ bool CheckerImageTracker::ShouldCheckerImage(const DrawImage& draw_image,
           : decoding_mode_it->second;
 
   // We only checker images if the developer specifies async decoding mode.
+#if BUILDFLAG(IS_COBALT)
+  if (!async_policy_ && decoding_mode_hint != PaintImage::DecodingMode::kAsync) {
+    return false;
+  }
+#else
   if (decoding_mode_hint != PaintImage::DecodingMode::kAsync)
     return false;
+#endif
 
   auto insert_result = image_async_decode_state_.insert(
       std::pair<PaintImage::Id, DecodeState>(image_id, DecodeState()));
@@ -338,11 +441,26 @@ bool CheckerImageTracker::ShouldCheckerImage(const DrawImage& draw_image,
     it->second.policy = decision == CheckerImagingDecision::kCanChecker
                             ? DecodePolicy::ASYNC
                             : DecodePolicy::SYNC;
+#if BUILDFLAG(IS_COBALT)
+    if (async_policy_) {
+      async_policy_->SetRecheckerableOnEviction(
+          image_id, decision == CheckerImagingDecision::kCanChecker);
+    }
+#endif
 
     TRACE_EVENT1(TRACE_DISABLED_BY_DEFAULT("cc.debug"),
                  "CheckerImageTracker::CheckerImagingDecision", "image_params",
                  ToString(image_id, decision));
   }
+#if BUILDFLAG(IS_COBALT)
+  else if (async_policy_ && it->second.policy == DecodePolicy::SYNC &&
+           async_policy_->ShouldRecheckerOnEviction(
+               image_id, force_disabled_,
+               image_id_to_decode_.contains(image_id), image_controller_,
+               draw_image)) {
+    it->second.policy = DecodePolicy::ASYNC;
+  }
+#endif
 
   // Update the decode state from the latest image we have seen. Note that it
   // is not necessary to perform this in the early out cases above since in
@@ -362,6 +480,13 @@ void CheckerImageTracker::UpdateDecodeState(const DrawImage& draw_image,
 
   // If the decode is already in flight, then we will have to live with what we
   // have now.
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    if (async_policy_->IsDecodeInFlight(paint_image_id)) {
+      return;
+    }
+  } else
+#endif
   if (outstanding_image_decode_.has_value() &&
       outstanding_image_decode_.value().stable_id() == paint_image_id) {
     return;
@@ -383,6 +508,47 @@ void CheckerImageTracker::UpdateDecodeState(const DrawImage& draw_image,
 void CheckerImageTracker::ScheduleNextImageDecode() {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("cc.debug"),
                "CheckerImageTracker::ScheduleNextImageDecode");
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    while (async_policy_->CanScheduleMoreDecodes() &&
+           !image_decode_queue_.empty() &&
+           image_decode_queue_.front().type <= decode_priority_allowed_) {
+      auto candidate = std::move(image_decode_queue_.front().paint_image);
+      image_decode_queue_.erase(image_decode_queue_.begin());
+
+      PaintImage::Id image_id = candidate.stable_id();
+      auto it = image_async_decode_state_.find(image_id);
+      CHECK(it != image_async_decode_state_.end());
+      if (it->second.policy != DecodePolicy::ASYNC ||
+          async_policy_->IsDecodeInFlight(image_id)) {
+        continue;
+      }
+
+      DrawImage draw_image(
+          candidate, it->second.use_dark_mode,
+          SkIRect::MakeWH(candidate.width(), candidate.height()),
+          it->second.filter_quality,
+          SkM44::Scale(it->second.scale.width(), it->second.scale.height()),
+          it->second.frame_index, it->second.target_color_params);
+      async_policy_->MarkDecodeStarted(image_id, std::move(candidate));
+      DCHECK_EQ(image_id_to_decode_.count(image_id), 0u);
+      TRACE_EVENT_NESTABLE_ASYNC_BEGIN0(
+          "cc", "CheckerImageTracker::DeferImageDecode",
+          TRACE_ID_LOCAL(image_id));
+      ImageController::ImageDecodeRequestId request_id =
+          image_controller_->QueueImageDecode(
+              draw_image,
+              base::BindOnce(&CheckerImageTracker::DidFinishImageDecode,
+                             weak_factory_.GetWeakPtr(), image_id),
+              /*speculative=*/false);
+
+      image_id_to_decode_.emplace(
+          image_id,
+          std::make_unique<ScopedDecodeHolder>(image_controller_, request_id));
+    }
+    return;
+  }
+#endif
   // We can have only one outstanding decode pending completion with the decode
   // service. We'll come back here when it is completed.
   if (outstanding_image_decode_.has_value())
@@ -465,11 +631,19 @@ void CheckerImageTracker::UpdateImageDecodingHints(
     auto state_it = image_async_decode_state_.find(id);
     if (state_it != image_async_decode_state_.end()) {
       auto& state = state_it->second;
+#if BUILDFLAG(IS_COBALT)
+      if (!async_policy_ && state.policy == DecodePolicy::ASYNC &&
+          decoding_mode == PaintImage::DecodingMode::kSync) {
+        state.policy = DecodePolicy::SYNC;
+        images_pending_invalidation_.insert(id);
+      }
+#else
       if (state.policy == DecodePolicy::ASYNC &&
           decoding_mode == PaintImage::DecodingMode::kSync) {
         state.policy = DecodePolicy::SYNC;
         images_pending_invalidation_.insert(id);
       }
+#endif
     }
 
     // Update the decoding hints map.
