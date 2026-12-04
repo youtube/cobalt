@@ -107,6 +107,12 @@ class GL_EXPORT NativeViewGLSurfaceEGL : public GLSurfaceEGL,
   void SetVSyncEnabled(bool enabled) override;
   gfx::SurfaceOrigin GetOrigin() const override;
   EGLTimestampClient* GetEGLTimestampClient() override;
+#if BUILDFLAG(IS_COBALT)
+  int GetBufferCount() const override;
+#if BUILDFLAG(IS_ANDROID)
+  void SetNominalVSyncInterval(base::TimeDelta interval) override;
+#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
 
   // EGLTimestampClient implementation.
   bool IsEGLTimestampSupported() const override;
@@ -180,6 +186,9 @@ class GL_EXPORT NativeViewGLSurfaceEGL : public GLSurfaceEGL,
   base::queue<SwapInfo> swap_info_queue_;
 
   bool vsync_enabled_ = true;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  base::TimeDelta nominal_vsync_interval_;
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   std::unique_ptr<GLSurfacePresentationHelper> presentation_helper_;
 };
 
