@@ -114,6 +114,21 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMaxMemoryForPrepaint);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
                                        kCobaltMaxMemoryForPrepaintPercentage);
 
+// When enabled, lets the compositor raster prepaint (non-visible) tiles on
+// Cobalt by changing two settings together:
+// 1. The GPU memory priority cutoff becomes CUTOFF_ALLOW_NICE_TO_HAVE instead
+//    of Cobalt's default CUTOFF_ALLOW_REQUIRED_ONLY.
+// 2. The prepaint memory budget becomes the parameter (percentage of the tile
+//    memory budget), overriding kCobaltMaxMemoryForPrepaint.
+// Neither setting has an effect on its own: under CUTOFF_ALLOW_REQUIRED_ONLY
+// prepaint tiles are never rastered regardless of the budget, and under
+// CUTOFF_ALLOW_NICE_TO_HAVE a 0% budget still rasters no prepaint tiles.
+// Disabled by default for controlled Finch/Mendel A/B experimentation.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuMemoryCutoffAllowNiceToHave);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltGpuMemoryCutoffAllowNiceToHavePrepaintPercentage);
+
 // When enabled, gates Cobalt persistent storage cleanup and unused database
 // removal optimizations (disabling BTM/DIPS, relocating GPU shader caches to
 // DIR_CACHE and purging orphaned USER_DATA cache directories, disabling unused

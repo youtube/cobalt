@@ -211,6 +211,17 @@ BASE_FEATURE_PARAM(int,
                    "max_memory_for_prepaint_percentage",
                    0);
 
+BASE_FEATURE(kCobaltGpuMemoryCutoffAllowNiceToHave,
+             "CobaltGpuMemoryCutoffAllowNiceToHave",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+// 50% matches the upstream prepaint budget on non-low-end devices.
+BASE_FEATURE_PARAM(int,
+                   kCobaltGpuMemoryCutoffAllowNiceToHavePrepaintPercentage,
+                   &kCobaltGpuMemoryCutoffAllowNiceToHave,
+                   "CobaltGpuMemoryCutoffAllowNiceToHave_prepaint_percentage",
+                   50);
+
 BASE_FEATURE(kCobaltStorageCleanup,
              "CobaltStorageCleanup",
              FEATURE_DISABLED_BY_DEFAULT);

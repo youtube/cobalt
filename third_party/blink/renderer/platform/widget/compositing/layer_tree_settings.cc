@@ -233,10 +233,16 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     float initial_device_scale_factor) {
   cc::ManagedMemoryPolicy actual = default_policy;
   actual.bytes_limit_when_visible = 0;
-  actual.priority_cutoff_when_visible =
 #if BUILDFLAG(IS_COBALT)
-      gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
+  // Allow prepaint tiles only when the experiment enables them; paired with the
+  // prepaint budget set in GenerateLayerTreeSettings().
+  actual.priority_cutoff_when_visible =
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltGpuMemoryCutoffAllowNiceToHave)
+          ? gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE
+          : gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
 #else
+  actual.priority_cutoff_when_visible =
       gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #endif
 
@@ -630,6 +636,17 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
     settings.max_memory_for_prepaint_percentage = static_cast<size_t>(
         std::clamp(base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(),
                    0, 100));
+  }
+  // Paired with CUTOFF_ALLOW_NICE_TO_HAVE in GetGpuMemoryPolicy(): the prepaint
+  // budget only takes effect when the cutoff allows prepaint tiles, so both
+  // are switched by the same feature. Overrides kCobaltMaxMemoryForPrepaint.
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltGpuMemoryCutoffAllowNiceToHave)) {
+    const int prepaint_percentage =
+        base::features::kCobaltGpuMemoryCutoffAllowNiceToHavePrepaintPercentage
+            .Get();
+    settings.max_memory_for_prepaint_percentage =
+        static_cast<size_t>(std::clamp(prepaint_percentage, 0, 100));
   }
 #endif  // BUILDFLAG(IS_COBALT)
 
