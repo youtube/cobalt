@@ -399,6 +399,10 @@ TEST_P(SbPlayerWriteSampleTest, VideoCodecSwitching) {
     GTEST_SKIP() << "Skipping video codec switching test on audio+video config "
                     "to avoid redundancy.";
   }
+  if (GetParam().key_system && strlen(GetParam().key_system) > 0) {
+    GTEST_SKIP() << "Skipping video codec switching test with DRM; cross-codec "
+                    "video switching is only targeted for clear content.";
+  }
 
   const int kVideoSamplesToWrite = 30;
 
@@ -446,6 +450,8 @@ TEST_P(SbPlayerWriteSampleTest, VideoCodecSwitching) {
   int64_t timestamp_offset =
       player_fixture.GetVideoSampleTimestamp(kVideoSamplesToWrite);
 
+  // Seek before switching codecs (mirrors seek-based changeType()).
+  ASSERT_NO_FATAL_FAILURE(player_fixture.Seek(timestamp_offset));
   player_fixture.SwitchVideoDmp(target_video_filename);
 
   GroupedSamples samples_part2;
