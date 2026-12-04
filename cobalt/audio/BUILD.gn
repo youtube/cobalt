@@ -69,7 +69,10 @@ target(gtest_target_type, "audio_test") {
   testonly = true
   has_pedantic_warnings = true
 
-  sources = [ "audio_node_input_output_test.cc" ]
+  sources = [
+    "audio_file_reader_wav_test.cc",
+    "audio_node_input_output_test.cc",
+  ]
 
   deps = [
     ":audio",

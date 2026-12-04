@@ -108,7 +108,7 @@ bool AudioFileReaderWAV::ParseRIFFHeader(const uint8* data, size_t size) {
 }
 
 void AudioFileReaderWAV::ParseChunks(const uint8* data, size_t size) {
-  uint32 offset = kWAVRIFFChunkHeaderSize;
+  size_t offset = kWAVRIFFChunkHeaderSize;
   bool is_src_sample_in_float = false;
   // If the WAV file is PCM format, it has at least two sub-chunks:
   // first one is "fmt" and the second one is "data".
@@ -126,7 +126,7 @@ void AudioFileReaderWAV::ParseChunks(const uint8* data, size_t size) {
     uint32 chunk_size = load_uint32_little_endian(data + offset);
     offset += 4;
 
-    if (offset + chunk_size > size) {
+    if (chunk_size > size - offset) {
       DLOG(WARNING) << "Audio data is not enough.";
       break;
     }
@@ -202,8 +202,14 @@ void AudioFileReaderWAV::ParseWAV_data(const uint8* data, size_t offset,
   // Set number of frames based on size of data chunk.
   const int32 bytes_per_src_sample = static_cast<int32>(
       is_src_sample_in_float ? sizeof(float) : sizeof(int16));
-  number_of_frames_ =
-      static_cast<int32>(size / (bytes_per_src_sample * number_of_channels_));
+  const size_t bytes_per_src_frame =
+      static_cast<size_t>(bytes_per_src_sample) * number_of_channels_;
+  number_of_frames_ = static_cast<int32>(size / bytes_per_src_frame);
+  if (number_of_frames_ <= 0) {
+    DLOG(WARNING) << "WAV data chunk does not contain a complete frame.";
+    number_of_frames_ = 0;
+    return;
+  }
 
   // We store audio samples in the current platform's preferred format.
   audio_bus_.reset(new AudioBus(number_of_channels_, number_of_frames_,
@@ -213,8 +219,11 @@ void AudioFileReaderWAV::ParseWAV_data(const uint8* data, size_t offset,
 #if SB_IS(LITTLE_ENDIAN)
   if ((!is_src_sample_in_float && sample_type_ == kSampleTypeInt16) ||
       (is_src_sample_in_float && sample_type_ == kSampleTypeFloat32)) {
-    LOG(INFO) << "Copying " << size << " bytes of wav data.";
-    memcpy(audio_bus_->interleaved_data(), data + offset, size);
+    // Only copy complete frames. Any trailing partial frame is ignored, as
+    // |audio_bus_| only has room for |number_of_frames_| frames.
+    const size_t src_size_in_bytes = number_of_frames_ * bytes_per_src_frame;
+    LOG(INFO) << "Copying " << src_size_in_bytes << " bytes of wav data.";
+    memcpy(audio_bus_->interleaved_data(), data + offset, src_size_in_bytes);
   } else if (!is_src_sample_in_float && sample_type_ == kSampleTypeFloat32) {
     // Convert from int16 to float32
     LOG(INFO) << "Converting " << number_of_frames_ * number_of_channels_
