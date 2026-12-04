@@ -86,6 +86,8 @@ TileManagerSettings LayerTreeSettings::ToTileManagerSettings() const {
       allow_parallel_image_worker_tasks;
   tile_manager_settings.max_concurrent_image_decodes =
       max_concurrent_image_decodes;
+  tile_manager_settings.use_direct_picture_quads_when_static =
+      use_direct_picture_quads_when_static;
 #endif
   return tile_manager_settings;
 }

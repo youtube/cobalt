@@ -45,6 +45,17 @@ ImageDecodeCache::ClientId ImageDecodeCache::GenerateClientId() {
 bool ImageDecodeCache::HasCachedImageForDraw(const DrawImage& image) const {
   return false;
 }
+
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+ImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& image) const {
+  return std::nullopt;
+}
+
+bool ImageDecodeCache::HasPendingTransferCacheUpload(
+    const DrawImage& image) const {
+  return false;
+}
 #endif
 
 }  // namespace cc

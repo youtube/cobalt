@@ -8,6 +8,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/observer_list.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_export.h"
 #include "cc/animation/filter_animation_curve.h"
 #include "cc/animation/scroll_offset_animation_curve.h"
@@ -100,6 +101,11 @@ class CC_ANIMATION_EXPORT ElementAnimations
   // scale animations, or kInvalidScale if there is no active transform
   // animation or the scale cannot be computed.
   float MaximumScale(ElementId element_id, ElementListType list_type) const;
+#if BUILDFLAG(IS_COBALT)
+  bool GetTransformAnimationTarget(ElementId element_id,
+                                   ElementListType list_type,
+                                   gfx::Transform* out_target_transform) const;
+#endif
 
   bool ScrollOffsetAnimationWasInterrupted() const;
 
