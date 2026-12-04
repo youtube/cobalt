@@ -90,7 +90,9 @@ bool SanitizeInitData(const std::string& key_system,
 #if BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
       // Key systems whose name ends with ".sbdl" send the raw 16-byte key ID
       // instead of a PSSH box. Pass it through as-is to the CDM.
-      if (init_data_length == 16u && base::EndsWith(key_system, ".sbdl")) {
+      constexpr size_t kRawKeyIdSize = 16;
+      if (init_data_length == kRawKeyIdSize &&
+          base::EndsWith(key_system, ".sbdl")) {
         return true;
       }
 #endif  // BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
