@@ -537,7 +537,10 @@ test("cobalt_unittests") {
   }
 
   if (use_starboard_media) {
-    deps += [ "//cobalt/media/service:unit_tests" ]
+    deps += [
+      "//cobalt/media/audio:unit_tests",
+      "//cobalt/media/service:unit_tests",
+    ]
   }
 
   if (is_starboard) {
