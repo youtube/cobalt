@@ -1,0 +1,140 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef CC_PAINT_COBALT_IN_PROCESS_IMAGE_REGISTRY_H_
+#define CC_PAINT_COBALT_IN_PROCESS_IMAGE_REGISTRY_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "base/containers/flat_map.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/no_destructor.h"
+#include "base/synchronization/lock.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/thread_annotations.h"
+#include "cc/paint/paint_export.h"
+#include "third_party/skia/include/core/SkRefCnt.h"
+
+class SkImage;
+
+namespace cc {
+
+// Process-local thread-safe registry exposing GPU-uploaded transfer-cache
+// SkImages from the GPU thread to Viz display replay when Cobalt direct
+// PictureDrawQuad rendering is active in single-process mode.
+class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
+ public:
+  static constexpr uint32_t kInvalidEntryId = static_cast<uint32_t>(-1);
+
+  // Scoped strong reference to a registered SkImage acquired by a display
+  // thread. On destruction, drops its refcount on the caller thread only when
+  // the registry still holds the same SkImage; otherwise posts the final drop
+  // back to the registering GPU task runner.
+  class CC_PAINT_EXPORT ScopedInProcessImage {
+   public:
+    ScopedInProcessImage();
+    ScopedInProcessImage(
+        uint32_t entry_id,
+        sk_sp<SkImage> image,
+        scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+    ScopedInProcessImage(ScopedInProcessImage&& other) noexcept;
+    ScopedInProcessImage& operator=(ScopedInProcessImage&& other) noexcept;
+    ScopedInProcessImage(const ScopedInProcessImage&) = delete;
+    ScopedInProcessImage& operator=(const ScopedInProcessImage&) = delete;
+    ~ScopedInProcessImage();
+
+    explicit operator bool() const { return static_cast<bool>(image_); }
+    const sk_sp<SkImage>& image() const { return image_; }
+    void Reset();
+
+   private:
+    uint32_t entry_id_ = kInvalidEntryId;
+    sk_sp<SkImage> image_;
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;
+  };
+
+  // RAII handle owned by ServiceImageTransferCacheEntry to unregister on
+  // destruction, eviction, move-overwrite, or cache teardown without requiring
+  // per-eviction-site hooks in ServiceTransferCache.
+  class CC_PAINT_EXPORT ScopedRegistration {
+   public:
+    ScopedRegistration();
+    ScopedRegistration(ScopedRegistration&& other) noexcept;
+    ScopedRegistration& operator=(ScopedRegistration&& other) noexcept;
+    ScopedRegistration(const ScopedRegistration&) = delete;
+    ScopedRegistration& operator=(const ScopedRegistration&) = delete;
+    ~ScopedRegistration();
+
+    void Register(uint32_t entry_id, const sk_sp<SkImage>& image);
+    void UpdateImage(const sk_sp<SkImage>& image);
+    void Reset();
+
+    uint32_t entry_id() const { return entry_id_; }
+
+   private:
+    uint32_t entry_id_ = kInvalidEntryId;
+    uintptr_t expected_image_key_ = 0;
+  };
+
+  static CobaltInProcessImageRegistry& GetInstance();
+
+  CobaltInProcessImageRegistry(const CobaltInProcessImageRegistry&) = delete;
+  CobaltInProcessImageRegistry& operator=(const CobaltInProcessImageRegistry&) =
+      delete;
+
+  void Register(uint32_t entry_id, sk_sp<SkImage> image);
+  // Removes |entry_id| only if the currently stored SkImage pointer matches
+  // |expected_image|, preventing cross-decoder or stale-entry clobbering.
+  void Unregister(uint32_t entry_id, const SkImage* expected_image);
+  bool Contains(uint32_t entry_id) const;
+  ScopedInProcessImage Acquire(uint32_t entry_id);
+
+  void ReleaseScopedRef(
+      uint32_t entry_id,
+      sk_sp<SkImage> image,
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+
+  size_t size_for_testing() const;
+
+ private:
+  friend class base::NoDestructor<CobaltInProcessImageRegistry>;
+
+  struct Entry {
+    Entry();
+    Entry(sk_sp<SkImage> image,
+          scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+    Entry(Entry&& other) noexcept;
+    Entry& operator=(Entry&& other) noexcept;
+    ~Entry();
+
+    sk_sp<SkImage> image;
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner;
+  };
+
+  CobaltInProcessImageRegistry();
+  ~CobaltInProcessImageRegistry();
+
+  void UnregisterByKey(uint32_t entry_id, uintptr_t expected_image_key);
+  static void ReleaseImageOnGpuThread(
+      sk_sp<SkImage> image,
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+
+  mutable base::Lock lock_;
+  base::flat_map<uint32_t, Entry> entries_ GUARDED_BY(lock_);
+};
+
+}  // namespace cc
+
+#endif  // CC_PAINT_COBALT_IN_PROCESS_IMAGE_REGISTRY_H_

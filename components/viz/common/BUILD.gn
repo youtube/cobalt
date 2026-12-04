@@ -274,6 +274,15 @@ viz_component("common") {
     "viz_utils.h",
   ]
 
+  if (is_cobalt) {
+    sources += [
+      "quads/cobalt_direct_picture_payload.cc",
+      "quads/cobalt_direct_picture_payload.h",
+      "quads/cobalt_direct_picture_renderer.cc",
+      "quads/cobalt_direct_picture_renderer.h",
+    ]
+  }
+
   deps = [
     "//base",
 
@@ -377,6 +386,9 @@ viz_source_set("unit_tests") {
 
   if (enable_vulkan) {
     sources += [ "gpu/vulkan_in_process_context_provider_unittest.cc" ]
+  }
+  if (is_cobalt) {
+    sources += [ "quads/cobalt_direct_picture_renderer_unittest.cc" ]
   }
   deps = [
     ":buildflags",

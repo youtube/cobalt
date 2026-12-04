@@ -15,6 +15,16 @@
 #include "gpu/config/gpu_preferences.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#include "base/test/scoped_command_line.h"
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#include "cc/paint/image_transfer_cache_entry.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPixmap.h"
+#endif
+
 namespace gpu {
 
 constexpr int kDecoderId = 2;
@@ -322,6 +332,133 @@ TEST(ServiceTransferCacheTest, DecodedImagesMetricsCustomInterval) {
 
   histogram_tester.ExpectUniqueSample("Memory.GPU.DecodedImages", 4, 1);
   histogram_tester.ExpectUniqueSample("Memory.GPU.DecodedImages.Peak", 4, 1);
+}
+
+std::unique_ptr<cc::ServiceImageTransferCacheEntry> CreateRealImageEntry(
+    SkColor color) {
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(4, 4);
+  bitmap.eraseColor(color);
+  SkPixmap pixmap;
+  EXPECT_TRUE(bitmap.peekPixels(&pixmap));
+  cc::ClientImageTransferCacheEntry::Image client_image(&pixmap);
+  cc::ClientImageTransferCacheEntry client_entry(client_image,
+                                                 /*needs_mips=*/false);
+  std::vector<uint8_t> data(client_entry.SerializedSize());
+  EXPECT_TRUE(client_entry.Serialize(data));
+
+  auto service_entry = std::make_unique<cc::ServiceImageTransferCacheEntry>();
+  EXPECT_TRUE(service_entry->Deserialize(/*gr_context=*/nullptr,
+                                         /*graphite_recorder=*/nullptr, data));
+  return service_entry;
+}
+
+// Verifies that with CobaltDirectTiling at its default OFF state, inserting
+// image entries into ServiceTransferCache performs zero in-process registry
+// writes.
+TEST(ServiceTransferCacheTest, InProcessImageRegistryDisabledByDefault) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      base::features::kCobaltDirectTiling);
+
+  auto& registry = cc::CobaltInProcessImageRegistry::GetInstance();
+  const size_t initial_size = registry.size_for_testing();
+  constexpr uint32_t kEntryId = 6001u;
+
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  cache.CreateLocalEntry(
+      ServiceTransferCache::EntryKey(kDecoderId,
+                                     cc::TransferCacheEntryType::kImage,
+                                     kEntryId),
+      CreateRealImageEntry(SK_ColorRED));
+
+  EXPECT_FALSE(registry.Contains(kEntryId));
+  EXPECT_EQ(initial_size, registry.size_for_testing());
+}
+
+// Verifies that enabling CobaltDirectTiling without --single-process never
+// registers images into the process-local registry.
+TEST(ServiceTransferCacheTest,
+     InProcessImageRegistrySkippedWithoutSingleProcess) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->InitFromArgv(
+      {"gpu_unittests"});
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      base::features::kCobaltDirectTiling);
+
+  auto& registry = cc::CobaltInProcessImageRegistry::GetInstance();
+  const size_t initial_size = registry.size_for_testing();
+  constexpr uint32_t kEntryId = 6002u;
+
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  cache.CreateLocalEntry(
+      ServiceTransferCache::EntryKey(kDecoderId,
+                                     cc::TransferCacheEntryType::kImage,
+                                     kEntryId),
+      CreateRealImageEntry(SK_ColorGREEN));
+
+  EXPECT_FALSE(registry.Contains(kEntryId));
+  EXPECT_EQ(initial_size, registry.size_for_testing());
+}
+
+// Verifies that when CobaltDirectTiling and --single-process are both active,
+// ServiceTransferCache registers uploaded images for direct PictureDrawQuad
+// replay and automatically unregisters them via RAII on delete, eviction, and
+// cache teardown.
+TEST(ServiceTransferCacheTest,
+     InProcessImageRegistryRegistersAndUnregistersViaRaii) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      base::features::kCobaltDirectTiling);
+
+  auto& registry = cc::CobaltInProcessImageRegistry::GetInstance();
+  const size_t initial_size = registry.size_for_testing();
+  constexpr uint32_t kEntryId1 = 6003u;
+  constexpr uint32_t kEntryId2 = 6004u;
+  constexpr uint32_t kEntryId3 = 6005u;
+
+  {
+    ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+    cache.CreateLocalEntry(
+        ServiceTransferCache::EntryKey(kDecoderId,
+                                       cc::TransferCacheEntryType::kImage,
+                                       kEntryId1),
+        CreateRealImageEntry(SK_ColorRED));
+    cache.CreateLocalEntry(
+        ServiceTransferCache::EntryKey(kDecoderId,
+                                       cc::TransferCacheEntryType::kImage,
+                                       kEntryId2),
+        CreateRealImageEntry(SK_ColorBLUE));
+    cache.CreateLocalEntry(
+        ServiceTransferCache::EntryKey(kDecoderId,
+                                       cc::TransferCacheEntryType::kImage,
+                                       kEntryId3),
+        CreateRealImageEntry(SK_ColorYELLOW));
+
+    EXPECT_TRUE(registry.Contains(kEntryId1));
+    EXPECT_TRUE(registry.Contains(kEntryId2));
+    EXPECT_TRUE(registry.Contains(kEntryId3));
+
+    // Explicit delete unregisters kEntryId1.
+    EXPECT_TRUE(cache.DeleteEntry(ServiceTransferCache::EntryKey(
+        kDecoderId, cc::TransferCacheEntryType::kImage, kEntryId1)));
+    EXPECT_FALSE(registry.Contains(kEntryId1));
+    EXPECT_TRUE(registry.Contains(kEntryId2));
+
+    // Cache limit eviction unregisters kEntryId2 (LRU) while keeping kEntryId3.
+    cache.SetMaxCacheEntriesForTesting(1u);
+    EXPECT_FALSE(registry.Contains(kEntryId2));
+    EXPECT_TRUE(registry.Contains(kEntryId3));
+  }
+
+  // ServiceTransferCache destruction unregisters remaining kEntryId3 via RAII.
+  EXPECT_FALSE(registry.Contains(kEntryId3));
+  EXPECT_EQ(initial_size, registry.size_for_testing());
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

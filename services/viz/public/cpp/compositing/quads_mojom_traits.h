@@ -13,6 +13,7 @@
 #include "base/memory/stack_allocated.h"
 #include "base/notreached.h"
 #include "base/unguessable_token.h"
+#include "build/build_config.h"
 #include "cc/mojom/paint_flags_mojom_traits.h"
 #include "components/viz/common/quads/compositor_render_pass_draw_quad.h"
 #include "components/viz/common/quads/debug_border_draw_quad.h"
@@ -137,7 +138,11 @@ struct UnionTraits<viz::mojom::DrawQuadStateDataView, viz::DrawQuad> {
       case viz::DrawQuad::Material::kDebugBorder:
         return viz::mojom::DrawQuadStateDataView::Tag::kDebugBorderQuadState;
       case viz::DrawQuad::Material::kPictureContent:
+#if BUILDFLAG(IS_COBALT)
+        return viz::mojom::DrawQuadStateDataView::Tag::kPictureQuadState;
+#else
         break;
+#endif
       case viz::DrawQuad::Material::kCompositorRenderPass:
         return viz::mojom::DrawQuadStateDataView::Tag::kRenderPassQuadState;
       case viz::DrawQuad::Material::kSolidColor:
@@ -197,6 +202,12 @@ struct UnionTraits<viz::mojom::DrawQuadStateDataView, viz::DrawQuad> {
     return quad;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  static const viz::DrawQuad& picture_quad_state(const viz::DrawQuad& quad) {
+    return quad;
+  }
+#endif
+
   static bool Read(viz::mojom::DrawQuadStateDataView data, viz::DrawQuad* out) {
     switch (data.tag()) {
       case viz::mojom::DrawQuadStateDataView::Tag::kDebugBorderQuadState:
@@ -215,10 +226,32 @@ struct UnionTraits<viz::mojom::DrawQuadStateDataView, viz::DrawQuad> {
         return data.ReadVideoHoleQuadState(out);
       case viz::mojom::DrawQuadStateDataView::Tag::kSharedElementQuadState:
         return data.ReadSharedElementQuadState(out);
+#if BUILDFLAG(IS_COBALT)
+      case viz::mojom::DrawQuadStateDataView::Tag::kPictureQuadState:
+        return data.ReadPictureQuadState(out);
+#endif
     }
     NOTREACHED();
   }
 };
+
+#if BUILDFLAG(IS_COBALT)
+template <>
+struct StructTraits<viz::mojom::PictureQuadStateDataView, viz::DrawQuad> {
+  static uint64_t in_process_payload_id(const viz::DrawQuad& input) {
+    const viz::PictureDrawQuad* quad =
+        viz::PictureDrawQuad::MaterialCast(&input);
+    return viz::RegisterCobaltInProcessPictureQuadPayload(*quad);
+  }
+
+  static uint64_t process_nonce(const viz::DrawQuad& input) {
+    return viz::GetCobaltInProcessPictureQuadProcessNonce();
+  }
+
+  static bool Read(viz::mojom::PictureQuadStateDataView data,
+                   viz::DrawQuad* out);
+};
+#endif
 
 template <>
 struct StructTraits<viz::mojom::SharedElementQuadStateDataView, viz::DrawQuad> {

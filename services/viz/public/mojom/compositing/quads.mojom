@@ -118,6 +118,12 @@ struct SharedElementQuadState {
   ViewTransitionElementResourceId element_resource_id;
 };
 
+[EnableIf=is_cobalt]
+struct PictureQuadState {
+  uint64 in_process_payload_id;
+  uint64 process_nonce;
+};
+
 union DrawQuadState {
   DebugBorderQuadState debug_border_quad_state;
   CompositorRenderPassQuadState render_pass_quad_state;
@@ -127,6 +133,8 @@ union DrawQuadState {
   TileQuadState tile_quad_state;
   VideoHoleQuadState video_hole_quad_state;
   SharedElementQuadState shared_element_quad_state;
+  [EnableIf=is_cobalt]
+  PictureQuadState picture_quad_state;
 };
 
 struct DrawQuad {
