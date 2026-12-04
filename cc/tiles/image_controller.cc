@@ -16,6 +16,10 @@
 #include "cc/base/completion_event.h"
 #include "cc/tiles/tile_task_manager.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/cobalt/parallel_image_decode_worker.h"
+#endif
+
 namespace cc {
 
 ImageController::ImageDecodeRequestId
@@ -40,6 +44,11 @@ ImageController::ImageController(
 
 ImageController::~ImageController() {
   StopWorkerTasks();
+#if BUILDFLAG(IS_COBALT)
+  // Drain and detach any queued ThreadPool dispatch callbacks before handing
+  // |worker_state_| off to |worker_task_runner_| for asynchronous deletion.
+  parallel_worker_.reset();
+#endif
   for (auto& request : orphaned_decode_requests_)
     std::move(request.callback).Run(request.id, ImageDecodeResult::FAILURE);
   if (worker_task_runner_) {
@@ -78,6 +87,11 @@ void ImageController::StopWorkerTasks() {
   {
     base::AutoLock hold(worker_state_->lock);
 
+#if BUILDFLAG(IS_COBALT)
+    if (parallel_worker_) {
+      parallel_worker_->WaitUntilIdleForStop();
+    } else
+#endif
     // If a worker task is running, post a task and wait for its completion to
     // "flush" the queue.
     while (worker_state_->task_state == WorkerTaskState::kRunningTask) {
@@ -170,6 +184,11 @@ void ImageController::StopWorkerTasks() {
 
 bool ImageController::HasReadyToRunTask() const {
   worker_state_->lock.AssertAcquired();
+#if BUILDFLAG(IS_COBALT)
+  if (parallel_worker_) {
+    return parallel_worker_->HasReadyToRunTask();
+  }
+#endif
   return std::ranges::any_of(
       worker_state_->image_decode_queue.begin(),
       worker_state_->image_decode_queue.end(),
@@ -189,6 +208,14 @@ void ImageController::FlushDecodeTasksForTesting() {
   std::vector<base::OnceClosure> callbacks;
   {
     base::AutoLock hold(worker_state_->lock);
+#if BUILDFLAG(IS_COBALT)
+    if (parallel_worker_) {
+      parallel_worker_->WaitUntilIdleForFlush();
+      while (HasReadyToRunTask()) {
+        parallel_worker_->ProcessNextWithLock();
+      }
+    } else {
+#endif
     // If a worker task is running, post a task and wait for its completion to
     // "flush" the queue.
     while (worker_state_->task_state != WorkerTaskState::kNoTask) {
@@ -202,6 +229,9 @@ void ImageController::FlushDecodeTasksForTesting() {
     while (HasReadyToRunTask()) {
       ImageController::ProcessNextImageDecodeWithLock(worker_state_.get());
     }
+#if BUILDFLAG(IS_COBALT)
+    }
+#endif
     for (auto& request_to_complete :
          worker_state_->requests_needing_completion) {
       ImageDecodeRequest& request = request_to_complete.second;
@@ -560,7 +590,36 @@ void ImageController::GenerateTasksForOrphanedRequests() {
   ScheduleImageDecodeOnWorkerIfNeeded();
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool ImageController::HasCachedImageForDraw(const DrawImage& draw_image) const {
+  return !cache_ || cache_->HasCachedImageForDraw(draw_image);
+}
+
+void ImageController::EnableParallelDecodeWorkers(
+    size_t max_concurrent_decodes) {
+  base::AutoLock hold(worker_state_->lock);
+  if (max_concurrent_decodes <= 1u) {
+    if (parallel_worker_) {
+      parallel_worker_->SetMaxConcurrentTasks(1u);
+    }
+    return;
+  }
+  if (!parallel_worker_) {
+    parallel_worker_ = std::make_unique<cobalt::ParallelImageDecodeWorker>(
+        worker_state_.get(), max_concurrent_decodes);
+  } else {
+    parallel_worker_->SetMaxConcurrentTasks(max_concurrent_decodes);
+  }
+}
+#endif
+
 void ImageController::ScheduleImageDecodeOnWorkerIfNeeded() {
+#if BUILDFLAG(IS_COBALT)
+  if (parallel_worker_) {
+    parallel_worker_->ScheduleIfNeeded(worker_task_runner_);
+    return;
+  }
+#endif
   if (worker_state_->task_state == WorkerTaskState::kNoTask &&
       HasReadyToRunTask()) {
     worker_state_->task_state = WorkerTaskState::kQueuedTask;
