@@ -16,24 +16,28 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include "base/base64.h"
 #include "base/byte_size.h"
 #include "base/containers/map_util.h"
 #include "base/containers/span.h"
+<<<<<<< ours
 #include "base/feature_list.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/strings/strcat.h"
+=======
+#include "base/functional/bind.h"
+>>>>>>> theirs
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
-#include "cobalt/browser/features.h"
 #include "cobalt/shell/browser/splash_cache.h"
+#include "cobalt/shell/browser/splash_cache_reader.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "cobalt/shell/common/url_constants.h"
 #include "cobalt/shell/embedded_resources/embedded_resources.h"
 #include "content/public/browser/browser_context.h"
-#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "mojo/public/cpp/system/data_pipe.h"
@@ -43,7 +47,6 @@
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
-#include "third_party/blink/public/mojom/cache_storage/cache_storage.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -109,8 +112,7 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
         resource_map.contains(key);
     // Whether to read the splash asset that the WebApp cached.
     const bool supports_splash_caching =
-        is_splash_asset &&
-        H5vccSchemeURLLoaderFactory::IsCachedSplashFileEnabled();
+        is_splash_asset && IsCachedSplashFileEnabled();
 
     // For splash assets, override resource_key with "fallback" query param.
     // If requested key is not found in cache, or the cache isn't read, loader
@@ -132,7 +134,16 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
     }
 
     if (supports_splash_caching && browser_context_) {
-      ReadSplashCache(key);
+      std::string cache_name;
+      cache_reader_ = std::make_unique<SplashCacheReader>(
+          browser_context_, splash_domain_, splash_content_size_limit_);
+      cache_reader_->Read(
+          key,
+          net::GetValueForKeyInQuery(url_, "cache", &cache_name)
+              ? base::UTF8ToUTF16(cache_name)
+              : base::ASCIIToUTF16(kDefaultSplashCacheName),
+          base::BindOnce(&H5vccSchemeURLLoader::OnSplashCacheRead,
+                         weak_factory_.GetWeakPtr()));
       return;
     }
 
@@ -161,6 +172,7 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
   void SetPriority(net::RequestPriority priority,
                    int32_t intra_priority_value) override {}
 
+<<<<<<< ours
   void ReadSplashCache(const std::string& path) {
     BindSplashCacheStorage(browser_context_, splash_domain_,
                            cache_storage_remote_.BindNewPipeAndPassReceiver());
@@ -209,32 +221,15 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
               "Splash video from %s is empty. Fallback to builtin.",
               cache_name.c_str()),
           SplashScreenFetchedState::kErrorOnCacheEmptyContent);
+=======
+  void OnSplashCacheRead(SplashScreenFetchedState state, std::string content) {
+    if (state == SplashScreenFetchedState::kOkCache) {
+      content_ = std::move(content);
+>>>>>>> theirs
     }
-    if (response->blob->size > splash_content_size_limit_) {
-      return DisconnectCacheAndSendFallback(
-          base::StringPrintf(
-              "Splash video from %s is too large. Fallback to builtin.",
-              cache_name.c_str()),
-          SplashScreenFetchedState::kErrorOnCacheFileOversize);
-    }
-    mojo::PendingRemote<blink::mojom::Blob> pending_blob_remote =
-        std::move(response->blob->blob);
-    blob_reader_ = std::make_unique<BlobReader>(
-        std::move(pending_blob_remote), splash_content_size_limit_,
-        base::BindOnce(&H5vccSchemeURLLoader::SendBlobContent,
-                       weak_factory_.GetWeakPtr(), response->blob->size));
-  }
-
-  void SendBlobContent(uint64_t expected_size, std::vector<uint8_t> content) {
-    if (content.size() != expected_size) {
-      return DisconnectCacheAndSendFallback(
-          "Failed to read splash cache. Fallback to builtin.",
-          SplashScreenFetchedState::kErrorOnReadCache);
-    }
-    DisconnectCacheStorage();
-    content_ = std::string(reinterpret_cast<const char*>(content.data()),
-                           content.size());
-    SendResponse(SplashScreenFetchedState::kOkCache);
+    // Otherwise, `content_` is the built-in resource, which the "fallback"
+    // query param may have chosen, e.g., the 480p video.
+    SendResponse(state);
   }
 
  private:
@@ -247,22 +242,9 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
                  net::HTTP_NOT_FOUND);
   }
 
-  void DisconnectCacheStorage() { cache_storage_remote_.reset(); }
-
-  void DisconnectCacheAndSendFallback(const std::string& message,
-                                      SplashScreenFetchedState state) {
-    if (state == SplashScreenFetchedState::kOkBuiltIn) {
-      LOG(INFO) << message;
-    } else {
-      LOG(ERROR) << message;
-    }
-    DisconnectCacheStorage();
-    SendResponse(state);
-  }
-
   void SendResponse(SplashScreenFetchedState state,
                     int http_status = net::HTTP_OK) {
-    UMA_HISTOGRAM_ENUMERATION("Cobalt.SplashScreen.FetchedFromCache", state);
+    RecordSplashScreenFetchedState(state);
     SendResponse(http_status);
   }
 
@@ -325,9 +307,9 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
   }
 
   void OnClientDisconnected() {
-    // The client is gone, so the loader is about to be destroyed. Reset the
-    // remote to cancel any pending cache operations.
-    cache_storage_remote_.reset();
+    // The client is gone, so the loader is about to be destroyed. Cancel any
+    // pending cache operations.
+    cache_reader_.reset();
   }
 
   mojo::Remote<network::mojom::URLLoaderClient> client_;
@@ -336,9 +318,8 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
   std::string splash_domain_;
   uint64_t splash_content_size_limit_;
   std::string mime_type_;
-  mojo::Remote<blink::mojom::CacheStorage> cache_storage_remote_;
+  std::unique_ptr<SplashCacheReader> cache_reader_;
   std::string content_;
-  std::unique_ptr<BlobReader> blob_reader_;
   base::WeakPtrFactory<H5vccSchemeURLLoader> weak_factory_{this};
 };
 
@@ -346,16 +327,13 @@ std::optional<std::string>
     H5vccSchemeURLLoaderFactory::global_splash_domain_test_;
 std::optional<int>
     H5vccSchemeURLLoaderFactory::global_splash_content_size_test_;
-std::optional<bool>
-    H5vccSchemeURLLoaderFactory::global_cached_splash_file_enabled_test_;
 const GeneratedResourceMap* H5vccSchemeURLLoaderFactory::resource_map_test_ =
     nullptr;
 
 H5vccSchemeURLLoaderFactory::H5vccSchemeURLLoaderFactory(
     BrowserContext* browser_context)
     : splash_domain_(GetSplashDomain()),
-      splash_content_size_limit_(
-          global_splash_content_size_test_.value_or(kMaxSplashContentSize)),
+      splash_content_size_limit_(GetSplashContentSizeLimit()),
       browser_context_(browser_context) {
   if (resource_map_test_) {
     resource_map_ = *resource_map_test_;
@@ -365,6 +343,27 @@ H5vccSchemeURLLoaderFactory::H5vccSchemeURLLoaderFactory(
 }
 
 H5vccSchemeURLLoaderFactory::~H5vccSchemeURLLoaderFactory() = default;
+
+// static
+std::string H5vccSchemeURLLoaderFactory::GetSplashDomain() {
+  return url::Origin::Create(
+             GURL(global_splash_domain_test_.value_or(kDefaultURL)))
+      .GetURL()
+      .spec();
+}
+
+// static
+uint64_t H5vccSchemeURLLoaderFactory::GetSplashContentSizeLimit() {
+  return global_splash_content_size_test_.value_or(kMaxSplashContentSize);
+}
+
+// static
+std::unique_ptr<SplashCacheReader>
+H5vccSchemeURLLoaderFactory::CreateSplashCacheReader(
+    BrowserContext* browser_context) {
+  return std::make_unique<SplashCacheReader>(browser_context, GetSplashDomain(),
+                                             GetSplashContentSizeLimit());
+}
 
 void H5vccSchemeURLLoaderFactory::CreateLoaderAndStart(
     mojo::PendingReceiver<network::mojom::URLLoader> receiver,
@@ -387,23 +386,6 @@ void H5vccSchemeURLLoaderFactory::Clone(
       std::move(receiver));
 }
 
-// static
-bool H5vccSchemeURLLoaderFactory::IsCachedSplashFileEnabled() {
-  if (global_cached_splash_file_enabled_test_.has_value()) {
-    return *global_cached_splash_file_enabled_test_;
-  }
-  return base::FeatureList::IsEnabled(
-      cobalt::features::kEnableCachedSplashFile);
-}
-
-// static
-std::string H5vccSchemeURLLoaderFactory::GetSplashDomain() {
-  return url::Origin::Create(
-             GURL(global_splash_domain_test_.value_or(kDefaultURL)))
-      .GetURL()
-      .spec();
-}
-
 void H5vccSchemeURLLoaderFactory::SetResourceMapForTesting(
     const GeneratedResourceMap* resource_map_test) {
   resource_map_test_ = resource_map_test;
@@ -417,11 +399,6 @@ void H5vccSchemeURLLoaderFactory::SetSplashDomainForTesting(
 void H5vccSchemeURLLoaderFactory::SetSplashContentSizeForTesting(
     const std::optional<int>& size) {
   global_splash_content_size_test_ = size;
-}
-
-void H5vccSchemeURLLoaderFactory::SetCachedSplashFileEnabledForTesting(
-    const std::optional<bool>& enabled) {
-  global_cached_splash_file_enabled_test_ = enabled;
 }
 
 }  // namespace content
