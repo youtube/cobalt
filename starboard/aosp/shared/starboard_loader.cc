@@ -39,12 +39,12 @@ void LoadModule() {
 
   // The lookup falls back to the module's dependencies, so a module without
   // SbEventHandle would get this library's weak, empty one.
-  void* event_handle = dlsym(handle, "SbEventHandle");
-  SB_CHECK(event_handle &&
-           event_handle != reinterpret_cast<void*>(&SbEventHandle))
+  auto event_handle =
+      reinterpret_cast<SbEventHandleCallback>(dlsym(handle, "SbEventHandle"));
+  SB_CHECK(event_handle && event_handle != &SbEventHandle)
       << g_library << " has no SbEventHandle";
 
-  g_module_event_handle = reinterpret_cast<SbEventHandleCallback>(event_handle);
+  g_module_event_handle = event_handle;
   SB_LOG(INFO) << "Loaded " << g_library;
 }
 
