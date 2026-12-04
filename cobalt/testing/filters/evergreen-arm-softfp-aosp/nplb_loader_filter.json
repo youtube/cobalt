@@ -7,8 +7,8 @@
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
   ],
   "_reasons": {
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on the CI device.",
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*": "Sometimes never reaches end of stream on the CI device.",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
   }
 }
