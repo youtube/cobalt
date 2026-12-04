@@ -158,6 +158,9 @@ bool RBSPStream::ConsumeNALUByte() {
   current_nalu_byte_ = nalu_buffer_[nalu_buffer_byte_offset_];
   if (current_nalu_byte_ == 0x03 && number_consecutive_zeros_ >= 2) {
     ++nalu_buffer_byte_offset_;
+    if (nalu_buffer_byte_offset_ >= nalu_buffer_size_) {
+      return false;
+    }
     current_nalu_byte_ = nalu_buffer_[nalu_buffer_byte_offset_];
     number_consecutive_zeros_ = 0;
   }

@@ -129,6 +129,7 @@ target(gtest_target_type, "media_test") {
     "bidirectional_fit_reuse_allocator_test.cc",
     "file_data_source_test.cc",
     "progressive/avc_access_unit_test.cc",
+    "progressive/avc_parser_test.cc",
     "progressive/demuxer_extension_wrapper_test.cc",
     "progressive/mock_data_source_reader.h",
     "progressive/mp4_map_unittest.cc",

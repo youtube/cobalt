@@ -117,6 +117,10 @@ bool AVCParser::ParseSPS(const uint8* sps, size_t sps_size,
                          SPSRecord* record_out) {
   DCHECK(sps) << "no sps provided";
   DCHECK(record_out) << "no output structure provided";
+  if (!sps || !record_out || sps_size == 0) {
+    LOG(ERROR) << "invalid or empty SPS";
+    return false;
+  }
   // first byte is NAL type id, check that it is SPS
   if ((*sps & 0x1f) != kSPSNALType) {
     LOG(ERROR) << "bad NAL type on SPS";
@@ -341,6 +345,10 @@ bool AVCParser::ParseAVCConfigRecord(uint8* buffer, uint32 size) {
     // see if we jumped over record size
     if (record_offset + sps_size > size) {
       LOG(WARNING) << "ran out of AVCConfig record while parsing SPS blocks.";
+      return false;
+    }
+    if (sps_size == 0) {
+      LOG(WARNING) << "empty SPS block in AVCConfig record.";
       return false;
     }
     if (!have_valid_sps) {
