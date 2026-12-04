@@ -22,13 +22,10 @@
 #include "base/byte_size.h"
 #include "base/containers/map_util.h"
 #include "base/containers/span.h"
-<<<<<<< ours
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/strings/strcat.h"
-=======
-#include "base/functional/bind.h"
->>>>>>> theirs
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -172,60 +169,9 @@ class H5vccSchemeURLLoader : public network::mojom::URLLoader {
   void SetPriority(net::RequestPriority priority,
                    int32_t intra_priority_value) override {}
 
-<<<<<<< ours
-  void ReadSplashCache(const std::string& path) {
-    BindSplashCacheStorage(browser_context_, splash_domain_,
-                           cache_storage_remote_.BindNewPipeAndPassReceiver());
-
-    std::u16string cache_name = base::ASCIIToUTF16(kDefaultSplashCacheName);
-    std::string cache_param;
-    if (net::GetValueForKeyInQuery(url_, "cache", &cache_param)) {
-      cache_name = base::UTF8ToUTF16(cache_param);
-    }
-
-    cache_storage_remote_->Match(
-        CreateSplashRequest(splash_domain_, path),
-        CreateSplashMatchOptions(cache_name),
-        false, /* in_related_fetch_event */
-        false, /* in_range_fetch_event */
-        0,     // trace_id
-        base::BindOnce(&H5vccSchemeURLLoader::OnCacheMatched,
-                       weak_factory_.GetWeakPtr(),
-                       base::UTF16ToUTF8(cache_name)));
-  }
-
-  void OnCacheMatched(const std::string& cache_name,
-                      blink::mojom::CacheStorage::MatchResult result) {
-    if (!result.has_value()) {
-      const auto status = result.error();
-      SplashScreenFetchedState state =
-          SplashScreenFetchedState::kErrorOnReadCache;
-      // If the cache entry is not found, or the splash cache is not found in
-      // the cache entry, it's not an error of reading cache, but just a cache
-      // miss.
-      if (status == blink::mojom::CacheStorageError::kErrorCacheNameNotFound ||
-          status == blink::mojom::CacheStorageError::kErrorNotFound) {
-        state = SplashScreenFetchedState::kOkBuiltIn;
-      }
-      return DisconnectCacheAndSendFallback(
-          base::StringPrintf(
-              "Did not find splash video from cache %s, reason: %d",
-              cache_name.c_str(), static_cast<int>(status)),
-          state);
-    }
-    LOG(INFO) << "Found splash video in cache: " << cache_name;
-    auto& response = result.value()->get_response();
-    if (!response->blob || response->blob->size == 0) {
-      return DisconnectCacheAndSendFallback(
-          base::StringPrintf(
-              "Splash video from %s is empty. Fallback to builtin.",
-              cache_name.c_str()),
-          SplashScreenFetchedState::kErrorOnCacheEmptyContent);
-=======
   void OnSplashCacheRead(SplashScreenFetchedState state, std::string content) {
     if (state == SplashScreenFetchedState::kOkCache) {
       content_ = std::move(content);
->>>>>>> theirs
     }
     // Otherwise, `content_` is the built-in resource, which the "fallback"
     // query param may have chosen, e.g., the 480p video.
