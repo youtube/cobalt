@@ -73,13 +73,8 @@ TEST(CobaltSwitchDefaultsTest, MergeEnabledFeatures) {
 
   std::string enabled_features =
       GetSwitchValue(cmd_line_pxr, ::switches::kEnableFeatures);
-<<<<<<< ours
-  EXPECT_EQ(std::string("UseFoo,DefaultEnableANGLEValidation, "
-                        "DefaultEnableGpuRasterization, "
+  EXPECT_EQ(std::string("UseFoo,DefaultEnableGpuRasterization, "
                         "SmallerInterestArea, "
-=======
-  EXPECT_EQ(std::string("UseFoo,SmallerInterestArea, "
->>>>>>> theirs
                         "ReclaimPrepaintTilesWhenIdle, "
                         "ReclaimOldPrepaintTiles, "
                         "WebAudioRemoveAudioDestinationResampler"),
