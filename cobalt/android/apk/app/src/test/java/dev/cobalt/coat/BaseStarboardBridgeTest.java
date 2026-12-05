@@ -784,6 +784,42 @@ public class BaseStarboardBridgeTest {
     }
   }
 
+  // User journey: a test activity enables setForceKeepScreenOn(true) so long non-video test runs
+  // do not let the device sleep mid-flight. FLAG_KEEP_SCREEN_ON must remain enabled on
+  // onActivityStart() with zero active players, stay enabled after a media test removes its last
+  // active player, clear when the activity stops, re-apply when started again, and clear once
+  // force-keep-screen-on is disabled with no active players.
+  @Test
+  public void setForceKeepScreenOn_keepsScreenOnAcrossStartAndPlayerRemoval() {
+    bridge.setForceKeepScreenOn(true);
+    ShadowLooper.idleMainLooper();
+
+    Activity activity = startActivity();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.addActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.removeActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStop(activity);
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStart(activity);
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOn(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOn(true);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+  }
+
   // User journey: when an app or test Activity is active in the foreground and native code
   // requests shutdown via SbSystemRequestStop(), requestStop() finishes the active Activity once.
   @Test
