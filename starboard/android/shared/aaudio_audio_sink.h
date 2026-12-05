@@ -76,6 +76,7 @@ class AaudioAudioSink final : public AudioSinkAndroid {
   void SetPlaybackRate(double playback_rate) override;
   void SetVolume(double volume) override;
   bool Flush() override;
+  void Resume() override;
   void SetStartTime(int64_t start_time_us) override;
 
   aaudio_data_callback_result_t OnAudioData(void* audio_data,
@@ -105,7 +106,7 @@ class AaudioAudioSink final : public AudioSinkAndroid {
   void* const context_;
 
   std::mutex flush_mutex_;
-  bool flush_requested_ = false;  // Guarded by |flush_mutex_|.
+  bool flushed_ = false;  // Guarded by |flush_mutex_|.
   std::atomic<float> volume_ = 1.0f;
   std::atomic<float> playback_rate_ = 1.0f;
   std::atomic_bool quit_ = false;
