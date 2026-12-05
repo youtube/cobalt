@@ -35,7 +35,7 @@ Get the latest release for your platform:
     </a>
 </p>
 
-QA builds are also published as Actions artifacts: [Build Cobalt APK (27.lts.20)](https://github.com/oyugio/TizenTubeCobalt/actions/workflows/android_27.lts.yaml).
+QA builds are also published as Actions artifacts: [Build Cobalt APK (27.lts.22)](https://github.com/oyugio/TizenTubeCobalt/actions/workflows/android_27.lts.yaml).
 
 **AFTVNews code:** `6366500`
 > 💡 For a better experience, preferably use TizenTube Cobalt on a [**Google TV certified device.**](https://www.androidtv-guide.com/)

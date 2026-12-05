@@ -2,8 +2,8 @@
 set -euo pipefail
 
 REPO="${REPO:-oyugio/cobalt}"
-BRANCH="${BRANCH:-27.lts.20}"
-COBALT_VERSION="${COBALT_VERSION:-27.lts.20}"
+BRANCH="${BRANCH:-27.lts.22}"
+COBALT_VERSION="${COBALT_VERSION:-27.lts.22}"
 PLATFORM="${PLATFORM:-android-arm}"
 BUILD_TYPE="${BUILD_TYPE:-qa}"
 FAST_BUILD="${FAST_BUILD:-true}"

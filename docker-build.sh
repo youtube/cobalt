@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Yerel Docker içinde 27.lts.20 + TizenTube yamalarıyla Cobalt APK derler.
+# Yerel Docker içinde 27.lts.22 + TizenTube yamalarıyla Cobalt APK derler.
 set -euo pipefail
 
 IMAGE="${IMAGE:-cobalt-27-lts-builder:local}"

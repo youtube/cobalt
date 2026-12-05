@@ -1,4 +1,4 @@
-name: Build Cobalt APK (27.lts.20)
+name: Build Cobalt APK (27.lts.22)
 
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ on:
         default: '1'
 
 env:
-  COBALT_VERSION: '27.lts.20'
+  COBALT_VERSION: '27.lts.22'
   DEPOT_TOOLS_UPDATE: '0'
   DEPOT_TOOLS_BOOTSTRAP_PYTHON3: '0'
 
@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   build:
-    name: Build 27.lts.20 - ${{ inputs.platform }} (${{ inputs.build_type }}) [Iter ${{ inputs.run_iteration }}]
+    name: Build 27.lts.22 - ${{ inputs.platform }} (${{ inputs.build_type }}) [Iter ${{ inputs.run_iteration }}]
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     container:
@@ -51,7 +51,7 @@ jobs:
       run:
         shell: bash
     concurrency:
-      group: cobalt-27.lts.20-${{ inputs.platform }}-${{ inputs.build_type }}
+      group: cobalt-27.lts.22-${{ inputs.platform }}-${{ inputs.build_type }}
       cancel-in-progress: false
 
     steps:
@@ -108,12 +108,12 @@ jobs:
           path: |
             ~/.cache/ccache
             depot_tools
-          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
+          key: build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
           restore-keys: |
-            build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-
-            build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-
-            build-cobalt-27lts20-${{ inputs.platform }}-
-            build-cobalt-27lts20-
+            build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-
+            build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-
+            build-cobalt-27lts22-${{ inputs.platform }}-
+            build-cobalt-27lts22-
 
       - name: Cache Restore Summary
         if: always()
@@ -607,7 +607,7 @@ jobs:
           path: |
             ~/.cache/ccache
             depot_tools
-          key: build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
+          key: build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}
 
       - name: Cache Save Summary
         if: always()
@@ -618,7 +618,7 @@ jobs:
             echo "| Field | Value |"
             echo "|---|---|"
             echo "| Outcome | \`${{ steps.cache-save.outcome }}\` |"
-            echo "| Key | \`build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}\` |"
+            echo "| Key | \`build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prune Stale Action Caches
@@ -639,7 +639,7 @@ jobs:
             exit 0
           fi
           LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
-          CURRENT_KEY="build-cobalt-27lts20-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}"
+          CURRENT_KEY="build-cobalt-27lts22-${{ inputs.platform }}-${{ inputs.build_type }}-iter${{ inputs.run_iteration }}-${{ github.run_id }}"
           CACHE_LIST="$(mktemp)"
           NEWEST_FILE="$(mktemp)"
           if ! gh api "repos/${{ github.repository }}/actions/caches" --paginate \
