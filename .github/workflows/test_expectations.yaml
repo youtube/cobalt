@@ -1,0 +1,35 @@
+name: test_expectations
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches:
+      - main
+      - experimental/*
+      - feature/*
+    paths:
+      - 'third_party/blink/web_tests/TestExpectations'
+
+concurrency:
+  group: ${{ github.workflow }} @ ${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  check-test-expectations:
+    name: TestExpectations Justification Check
+    # Autoroll PRs carry upstream changes to TestExpectations and are exempt.
+    if: ${{ !startsWith(github.head_ref, 'autoroll-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require justification for TestExpectations changes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s\n' "${PR_BODY}" | tr -d '\r' | grep -qE '^TestExpectations-Justification: *[^ ]'; then
+            echo "Found TestExpectations-Justification in the PR description."
+            exit 0
+          fi
+          echo "::error file=third_party/blink/web_tests/TestExpectations::Cobalt-specific expectations belong in third_party/blink/web_tests/CobaltTestExpectations. If this change must modify TestExpectations, add 'TestExpectations-Justification: <reason>' to the PR description."
+          exit 1
