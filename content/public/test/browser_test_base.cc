@@ -112,6 +112,18 @@
 #include "ui/base/ui_base_paths.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+#include "base/test/test_suite.h"
+#include "content/public/browser/browser_main_runner.h"
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
+
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#include <tuple>
+
+#include "base/debug/leak_annotations.h"
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
 #if BUILDFLAG(IS_MAC)
 #include "content/browser/sandbox_parameters_mac.h"
 #include "net/test/test_data_directory.h"
@@ -313,9 +325,29 @@ BrowserTestBase::BrowserTestBase() {
 
 BrowserTestBase::~BrowserTestBase() {
 #if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+  if (!BrowserMainRunner::ExitedMainMessageLoop()) {
+    // When BrowserMainRunner was leaked, background threads remain alive until
+    // process exit and may still access DiscardableSharedMemoryManager or
+    // FieldTrialList.
+    if (discardable_shared_memory_manager_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(discardable_shared_memory_manager_.get());
+      std::ignore = discardable_shared_memory_manager_.release();
+    }
+    if (field_trial_list_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(field_trial_list_.get());
+      std::ignore = field_trial_list_.release();
+    }
+  } else {
+    // DiscardableSharedMemoryManager destruction can block the current thread.
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+    discardable_shared_memory_manager_.reset();
+  }
+#else
   // DiscardableSharedMemoryManager destruction can block the current thread.
   base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
   discardable_shared_memory_manager_.reset();
+#endif  // BUILDFLAG(IS_COBALT)
 #endif
   CHECK(set_up_called_ || IsSkipped() || HasFatalFailure())
       << "SetUp was not called. This probably means that the "
@@ -595,8 +627,15 @@ void BrowserTestBase::SetUp() {
   {
     ContentClient::SetBrowserClientAlwaysAllowForTesting(
         delegate->CreateContentBrowserClient());
+#if BUILDFLAG(IS_COBALT)
+    if (command_line->HasSwitch(switches::kSingleProcess)) {
+      SetRendererClientForTesting(delegate->CreateContentRendererClient());
+      GetContentClientForTesting()->gpu_ = delegate->CreateContentGpuClient();
+    }
+#else
     if (command_line->HasSwitch(switches::kSingleProcess))
       SetRendererClientForTesting(delegate->CreateContentRendererClient());
+#endif  // BUILDFLAG(IS_COBALT)
 
     content::RegisterPathProvider();
     ui::RegisterPathProvider();
@@ -691,6 +730,33 @@ void BrowserTestBase::SetUp() {
     std::move(content_main_params.ui_task).Run();
   }
 
+#if BUILDFLAG(IS_COBALT)
+  // When BrowserMainRunner was leaked (for example in
+  // ShellMainDelegate::RunProcess()),
+  // BrowserMainLoop::ShutdownThreadsAndCleanUp() never ran and background
+  // threads (Chrome_IOThread, Chrome_InProcGpuThread,
+  // Chrome_InProcRendererThread, ThreadPool) remain active until process exit.
+  // Keep NetworkService, MojoIpcSupport, and BrowserTaskExecutor alive so
+  // background threads do not hit use-after-free during teardown.
+  if (!BrowserMainRunner::ExitedMainMessageLoop()) {
+    ANNOTATE_LEAKING_OBJECT_PTR(ipc_support.get());
+    std::ignore = ipc_support.release();
+    base::PermanentThreadAllowance::AllowBlocking();
+  } else {
+    {
+      base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+      // Shutting these down will block the thread.
+      ShutDownNetworkService();
+      ipc_support.reset();
+    }
+
+    // Like in BrowserMainLoop::ShutdownThreadsAndCleanUp(), allow IO during
+    // main thread tear down.
+    base::PermanentThreadAllowance::AllowBlocking();
+
+    BrowserTaskExecutor::Shutdown();
+  }
+#else
   {
     base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
     // Shutting these down will block the thread.
@@ -703,7 +769,21 @@ void BrowserTestBase::SetUp() {
   base::PermanentThreadAllowance::AllowBlocking();
 
   BrowserTaskExecutor::Shutdown();
+#endif  // BUILDFLAG(IS_COBALT)
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  // Prevent fixture ScopedFeatureList destructors,
+  // FeatureListScopedToEachTest::OnTestEnd(), and
+  // ResetCommandLineBetweenTests::OnTestEnd() from tearing down or mutating
+  // global FeatureList, FieldTrialList, and CommandLine state while leaked
+  // browser threads remain alive.
+  if (!BrowserMainRunner::ExitedMainMessageLoop() &&
+      base::CurrentUIThread::IsSet()) {
+    base::TestSuite::SetSkipGlobalTeardownForLeakedThreads(true);
+  }
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
   TearDownInProcessBrowserTestFixture();
 }
