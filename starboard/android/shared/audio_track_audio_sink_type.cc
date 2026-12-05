@@ -14,9 +14,8 @@
 
 #include "starboard/android/shared/audio_track_audio_sink_type.h"
 
-#include <unistd.h>
-
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -233,7 +232,11 @@ AudioTrackAudioSink::AudioTrackAudioSink(
 }
 
 AudioTrackAudioSink::~AudioTrackAudioSink() {
-  quit_ = true;
+  {
+    std::lock_guard lock(mutex_);
+    quit_ = true;
+  }
+  cv_.notify_all();
 
   audio_out_thread_->Join();
 }
@@ -268,12 +271,41 @@ int AudioTrackAudioSink::GetStartThresholdInFrames() {
 }
 
 bool AudioTrackAudioSink::Flush() {
-  flush_requested_ = true;
-  return true;
+  std::unique_lock lock(mutex_);
+  SB_DCHECK(std::this_thread::get_id() != audio_thread_id_)
+      << "Flush() must not be called from the audio output thread.";
+  if (quit_ || thread_exited_) {
+    return false;
+  }
+  if (flush_state_ == FlushState::kFlushed) {
+    return true;
+  }
+  flush_state_ = FlushState::kFlushRequested;
+  cv_.notify_all();
+  cv_.wait(lock, [this] {
+    return flush_state_ == FlushState::kFlushed || quit_ || thread_exited_;
+  });
+  return flush_state_ == FlushState::kFlushed;
+}
+
+void AudioTrackAudioSink::Resume() {
+  {
+    std::lock_guard lock(mutex_);
+    if (flush_state_ != FlushState::kFlushed) {
+      return;
+    }
+    flush_state_ = FlushState::kRunning;
+  }
+  cv_.notify_all();
 }
 
 // TODO: Break down the function into manageable pieces.
 void AudioTrackAudioSink::AudioThreadFunc() {
+  {
+    std::lock_guard lock(mutex_);
+    audio_thread_id_ = std::this_thread::get_id();
+  }
+
   bool was_playing = false;
   int frames_in_audio_track = 0;
   AudioTrack::PlayState audio_track_play_state =
@@ -293,6 +325,13 @@ void AudioTrackAudioSink::AudioThreadFunc() {
   bool release_frames_after_audio_starts = false;
 #endif
 
+  auto wait_interruptible = [this](std::chrono::milliseconds duration) {
+    std::unique_lock lock(mutex_);
+    cv_.wait_for(lock, duration, [this] {
+      return quit_ || flush_state_ != FlushState::kRunning;
+    });
+  };
+
   auto reset_and_flush = [&]() {
     audio_track_->PauseAndFlush();
     frames_in_audio_track = 0;
@@ -305,12 +344,29 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     was_playing = false;
   };
 
-  while (!quit_) {
-    if (flush_requested_) {
-      reset_and_flush();
-      accumulated_written_frames = 0;
-      flush_requested_ = false;
-      continue;
+  while (true) {
+    {
+      std::unique_lock lock(mutex_);
+      if (quit_) {
+        break;
+      }
+      if (flush_state_ == FlushState::kFlushRequested) {
+        lock.unlock();
+        reset_and_flush();
+        accumulated_written_frames = 0;
+        lock.lock();
+        if (quit_) {
+          break;
+        }
+        flush_state_ = FlushState::kFlushed;
+        cv_.notify_all();
+      }
+      if (flush_state_ == FlushState::kFlushed) {
+        cv_.wait(lock, [this] {
+          return quit_ || flush_state_ != FlushState::kFlushed;
+        });
+        continue;
+      }
     }
 
     int64_t playback_head_position = 0;
@@ -421,15 +477,14 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     bool is_eos_reached;
     callbacks_.update_source_status(&frames_in_buffer, &offset_in_frames,
                                     &is_playing, &is_eos_reached, context_);
-    // If a flush was requested (e.g., during seek), frames_in_buffer may
-    // already reflect the newly decoded stream while frames_in_audio_track is
-    // still stale from before the flush. Restart the loop so reset_and_flush()
-    // can reset frames_in_audio_track before any data is written.
-    if (flush_requested_) {
-      continue;
-    }
     {
       std::lock_guard lock(mutex_);
+      // If a flush or shutdown was requested while querying source status,
+      // restart the loop so reset_and_flush() or loop exit runs before any
+      // state transitions or writes.
+      if (quit_ || flush_state_ != FlushState::kRunning) {
+        continue;
+      }
       if (playback_rate_ == 0.0) {
         is_playing = false;
       }
@@ -465,7 +520,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // audio regardless of whether audio is playing.
     if ((!is_playing && !allow_audio_writing_on_pause_) ||
         frames_in_buffer == 0) {
-      usleep(10'000);
+      wait_interruptible(std::chrono::milliseconds(10));
       continue;
     }
 
@@ -512,7 +567,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
         WriteData(silence_buffer.data(), silence_frames_per_append, sync_time);
       }
 
-      usleep(10'000);
+      wait_interruptible(std::chrono::milliseconds(10));
       continue;
     }
     SB_DCHECK_GT(expected_written_frames, 0);
@@ -555,14 +610,19 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // be big enough to account for the unstable playback head reported at the
     // beginning of the playback and during underrun.
     if (playback_head_position > 0 && unplayed_frames_in_time > 500'000) {
-      usleep(40'000);
+      wait_interruptible(std::chrono::milliseconds(40));
     } else if (!written_fully) {
       // Only sleep if the buffer is nearly full and the last write is partial.
-      usleep(10'000);
+      wait_interruptible(std::chrono::milliseconds(10));
     }
   }
 
   audio_track_->PauseAndFlush();
+  {
+    std::lock_guard lock(mutex_);
+    thread_exited_ = true;
+  }
+  cv_.notify_all();
 }
 
 void AudioTrackAudioSink::SpawnThread() {
