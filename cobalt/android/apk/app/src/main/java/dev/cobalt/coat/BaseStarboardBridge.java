@@ -54,6 +54,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -315,7 +316,7 @@ public class BaseStarboardBridge {
     }
   }
 
-  protected void onActivityCreate(Activity activity) {
+  public void onActivityCreate(Activity activity) {
     Log.i(TAG, "onActivityCreate ran: " + activity);
     mActivities.put(activity, Boolean.FALSE);
   }
@@ -539,6 +540,16 @@ public class BaseStarboardBridge {
     Activity activity = mActivityHolder.get();
     if (activity != null) {
       activity.finishAndRemoveTask();
+      return;
+    }
+    List<Activity> liveActivities;
+    synchronized (mActivities) {
+      liveActivities = new ArrayList<>(mActivities.keySet());
+    }
+    for (Activity liveActivity : liveActivities) {
+      if (liveActivity != null) {
+        liveActivity.finishAndRemoveTask();
+      }
     }
   }
 
