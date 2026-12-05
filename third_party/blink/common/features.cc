@@ -458,6 +458,13 @@ BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
              "CobaltBypassHTMLPreloadScanner",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Decodes completed static opaque 8-bit non-interlaced PNGs directly into
+// full-range multi-plane YUV 4:2:0 via libyuv::RAWToJ420 instead of RGBA_8888,
+// reducing decoded image cache and GPU texture memory by 62.5%.
+BASE_FEATURE(kCobaltOpaquePngDecodeToYuv,
+             "CobaltOpaquePngDecodeToYuv",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end
 // devices so that shelf tracks and carousels are promoted to dedicated
 // hardware-composited cc::PictureLayers rather than triggering CPU repaints.

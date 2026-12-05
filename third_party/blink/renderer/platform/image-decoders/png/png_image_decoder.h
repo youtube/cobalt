@@ -28,6 +28,7 @@
 
 #include <memory>
 
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/image-decoders/image_decoder.h"
 #include "third_party/blink/renderer/platform/image-decoders/png/png_image_reader.h"
 
@@ -50,6 +51,14 @@ class PLATFORM_EXPORT PNGImageDecoder final : public ImageDecoder {
   // ImageDecoder:
   String FilenameExtension() const override;
   const AtomicString& MimeType() const override;
+#if BUILDFLAG(IS_COBALT)
+  void OnSetData(scoped_refptr<SegmentReader> data) override;
+  cc::YUVSubsampling GetYUVSubsampling() const override;
+  gfx::Size DecodedYUVSize(cc::YUVIndex) const override;
+  wtf_size_t DecodedYUVWidthBytes(cc::YUVIndex) const override;
+  SkYUVColorSpace GetYUVColorSpace() const override;
+  void DecodeToYUV() override;
+#endif  // BUILDFLAG(IS_COBALT)
   bool SetSize(unsigned, unsigned) override;
   int RepetitionCount() const override;
   bool ImageIsHighBitDepth() override;
@@ -78,6 +87,9 @@ class PLATFORM_EXPORT PNGImageDecoder final : public ImageDecoder {
   void InitializeNewFrame(wtf_size_t) override;
   void ClearFrameBuffer(wtf_size_t) override;
   bool CanReusePreviousFrameBuffer(wtf_size_t) const override;
+#if BUILDFLAG(IS_COBALT)
+  bool CanAllowYUVDecodingForPNG();
+#endif  // BUILDFLAG(IS_COBALT)
 
   std::unique_ptr<PNGImageReader> reader_;
   const unsigned offset_;
@@ -89,6 +101,12 @@ class PLATFORM_EXPORT PNGImageDecoder final : public ImageDecoder {
   wtf_size_t bit_depth_;
   std::optional<gfx::HDRMetadata> hdr_metadata_;
   std::unique_ptr<ImageFrame::PixelData[]> color_transform_scanline_;
+#if BUILDFLAG(IS_COBALT)
+  bool is_interlaced_ = false;
+  bool has_started_decoding_ = false;
+  unsigned yuv_rows_decoded_ = 0;
+  std::unique_ptr<uint8_t[]> yuv_rgb_row_pair_;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace blink

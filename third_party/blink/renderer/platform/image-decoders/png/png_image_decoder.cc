@@ -56,6 +56,13 @@
 #include <arm_neon.h>
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/feature_list.h"
+#include "base/numerics/safe_conversions.h"
+#include "third_party/blink/public/common/features.h"
+#include "third_party/libyuv/include/libyuv/convert.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace blink {
 
 PNGImageDecoder::PNGImageDecoder(
@@ -93,8 +100,126 @@ const AtomicString& PNGImageDecoder::MimeType() const {
 
 bool PNGImageDecoder::SetFailed() {
   reader_.reset();
+#if BUILDFLAG(IS_COBALT)
+  allow_decode_to_yuv_ = false;
+  yuv_rgb_row_pair_.reset();
+#endif  // BUILDFLAG(IS_COBALT)
   return ImageDecoder::SetFailed();
 }
+
+#if BUILDFLAG(IS_COBALT)
+bool PNGImageDecoder::CanAllowYUVDecodingForPNG() {
+  if (Failed() || !IsDecodedSizeAvailable() || !reader_ ||
+      !reader_->ParseCompleted() || reader_->IsAnimated() ||
+      reader_->FrameCount() != 1 || repetition_count_ != kAnimationNone ||
+      has_alpha_channel_ || is_interlaced_ || decode_to_half_float_ ||
+      bit_depth_ == 0 || bit_depth_ > 8 || hdr_metadata_.has_value() ||
+      ColorTransform() || Size().width() < 2 || Size().height() < 2) {
+    return false;
+  }
+  if (sk_sp<SkColorSpace> color_space = ColorSpaceForSkImages()) {
+    skcms_TransferFunction tf;
+    color_space->transferFn(&tf);
+    if (skcms_TransferFunction_isPQish(&tf) ||
+        skcms_TransferFunction_isHLGish(&tf)) {
+      return false;
+    }
+  }
+  png_structp png = reader_->PngPtr();
+  png_infop info = reader_->InfoPtr();
+  if (!png || !info) {
+    return false;
+  }
+  base::CheckedNumeric<size_t> expected_row_bytes =
+      base::CheckMul<size_t>(Size().width(), 3u);
+  return expected_row_bytes.IsValid() &&
+         png_get_rowbytes(png, info) == expected_row_bytes.ValueOrDie();
+}
+
+void PNGImageDecoder::OnSetData(scoped_refptr<SegmentReader> data) {
+  if (allow_decode_to_yuv_ || has_started_decoding_) {
+    return;
+  }
+  if (!IsAllDataReceived() || !data_ || data_->size() == 0 ||
+      !base::FeatureList::IsEnabled(features::kCobaltOpaquePngDecodeToYuv)) {
+    return;
+  }
+  if (!IsSizeAvailable()) {
+    return;
+  }
+  allow_decode_to_yuv_ = CanAllowYUVDecodingForPNG();
+}
+
+cc::YUVSubsampling PNGImageDecoder::GetYUVSubsampling() const {
+  return CanDecodeToYUV() ? cc::YUVSubsampling::k420
+                          : cc::YUVSubsampling::kUnknown;
+}
+
+gfx::Size PNGImageDecoder::DecodedYUVSize(cc::YUVIndex index) const {
+  DCHECK(CanDecodeToYUV());
+  const gfx::Size size = Size();
+  if (index == cc::YUVIndex::kY) {
+    return size;
+  }
+  return gfx::Size((size.width() + 1) / 2, (size.height() + 1) / 2);
+}
+
+wtf_size_t PNGImageDecoder::DecodedYUVWidthBytes(cc::YUVIndex index) const {
+  return base::checked_cast<wtf_size_t>(DecodedYUVSize(index).width());
+}
+
+SkYUVColorSpace PNGImageDecoder::GetYUVColorSpace() const {
+  return SkYUVColorSpace::kJPEG_Full_SkYUVColorSpace;
+}
+
+void PNGImageDecoder::DecodeToYUV() {
+  if (Failed() || !CanDecodeToYUV() || has_started_decoding_ ||
+      !image_planes_ || !data_ ||
+      image_planes_->color_type() != kGray_8_SkColorType) {
+    SetFailed();
+    return;
+  }
+
+  if (!reader_ || !reader_->PngPtr()) {
+    SetFailed();
+    return;
+  }
+
+  const gfx::Size size = Size();
+  base::CheckedNumeric<size_t> rgb_stride =
+      base::CheckMul<size_t>(size.width(), 3u);
+  base::CheckedNumeric<size_t> row_pair_bytes = rgb_stride * 2u;
+  if (size.width() < 2 || size.height() < 2 || !rgb_stride.IsValid() ||
+      !base::IsValueInRangeForNumericType<int>(rgb_stride.ValueOrDie()) ||
+      !row_pair_bytes.IsValid()) {
+    SetFailed();
+    return;
+  }
+
+  for (cc::YUVIndex plane :
+       {cc::YUVIndex::kY, cc::YUVIndex::kU, cc::YUVIndex::kV}) {
+    const wtf_size_t stride = image_planes_->RowBytes(plane);
+    const gfx::Size plane_size = DecodedYUVSize(plane);
+    if (!image_planes_->Plane(plane) || stride < DecodedYUVWidthBytes(plane) ||
+        !base::IsValueInRangeForNumericType<int>(stride) ||
+        !base::CheckMul<size_t>(plane_size.height(), stride).IsValid()) {
+      SetFailed();
+      return;
+    }
+  }
+
+  has_started_decoding_ = true;
+  yuv_rows_decoded_ = 0;
+  yuv_rgb_row_pair_ = std::make_unique<uint8_t[]>(row_pair_bytes.ValueOrDie());
+
+  const bool decode_ok = reader_->Decode(*data_, 0);
+  yuv_rgb_row_pair_.reset();
+
+  if (!decode_ok || !HasDisplayableYUVData()) {
+    SetFailed();
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 wtf_size_t PNGImageDecoder::DecodeFrameCount() {
   Parse(ParseQuery::kMetaData);
@@ -111,6 +236,11 @@ void PNGImageDecoder::Decode(wtf_size_t index) {
   if (Failed()) {
     return;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  has_started_decoding_ = true;
+  allow_decode_to_yuv_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   UpdateAggressivePurging(index);
 
@@ -158,6 +288,11 @@ void PNGImageDecoder::ClearFrameBuffer(wtf_size_t index) {
   if (reader_) {
     reader_->ClearDecodeState(index);
   }
+#if BUILDFLAG(IS_COBALT)
+  if (index == 0) {
+    allow_decode_to_yuv_ = false;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   ImageDecoder::ClearFrameBuffer(index);
 }
 
@@ -499,6 +634,9 @@ void PNGImageDecoder::HeaderAvailable() {
   if (interlace_type == PNG_INTERLACE_ADAM7) {
     png_set_interlace_handling(png);
   }
+#if BUILDFLAG(IS_COBALT)
+  is_interlaced_ = (interlace_type != PNG_INTERLACE_NONE);
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Update our info now (so we can get color channel info).
   png_read_update_info(png, info);
@@ -705,6 +843,60 @@ static inline void SetRGBARawRowNoAlphaNeon(png_bytep src_ptr,
 void PNGImageDecoder::RowAvailable(unsigned char* row_buffer,
                                    unsigned row_index,
                                    int) {
+#if BUILDFLAG(IS_COBALT)
+  if (yuv_rgb_row_pair_) {
+    DCHECK(image_planes_);
+    if (!row_buffer) {
+      return;
+    }
+    const unsigned width = static_cast<unsigned>(Size().width());
+    const unsigned height = static_cast<unsigned>(Size().height());
+    if (row_index >= height) {
+      return;
+    }
+    // Non-interlaced static PNG rows arrive sequentially from 0 to height - 1.
+    if (row_index != yuv_rows_decoded_) {
+      longjmp(JMPBUF(reader_->PngPtr()), 1);
+    }
+    const size_t rgb_stride = static_cast<size_t>(width) * 3u;
+    uint8_t* dst_slot =
+        yuv_rgb_row_pair_.get() + ((row_index & 1u) ? rgb_stride : 0u);
+    memcpy(dst_slot, row_buffer, rgb_stride);
+    ++yuv_rows_decoded_;
+
+    const bool pair_ready = (row_index & 1u) == 1u;
+    const bool trailing_odd_row = !pair_ready && (row_index == height - 1u);
+    if (pair_ready || trailing_odd_row) {
+      const unsigned y_start = row_index & ~1u;
+      const unsigned uv_row = y_start / 2u;
+      const int rows_to_convert = pair_ready ? 2 : 1;
+
+      const wtf_size_t y_stride = image_planes_->RowBytes(cc::YUVIndex::kY);
+      const wtf_size_t u_stride = image_planes_->RowBytes(cc::YUVIndex::kU);
+      const wtf_size_t v_stride = image_planes_->RowBytes(cc::YUVIndex::kV);
+
+      uint8_t* y_dst =
+          static_cast<uint8_t*>(image_planes_->Plane(cc::YUVIndex::kY)) +
+          static_cast<size_t>(y_start) * y_stride;
+      uint8_t* u_dst =
+          static_cast<uint8_t*>(image_planes_->Plane(cc::YUVIndex::kU)) +
+          static_cast<size_t>(uv_row) * u_stride;
+      uint8_t* v_dst =
+          static_cast<uint8_t*>(image_planes_->Plane(cc::YUVIndex::kV)) +
+          static_cast<size_t>(uv_row) * v_stride;
+
+      if (libyuv::RAWToJ420(
+              yuv_rgb_row_pair_.get(), static_cast<int>(rgb_stride), y_dst,
+              static_cast<int>(y_stride), u_dst, static_cast<int>(u_stride),
+              v_dst, static_cast<int>(v_stride), static_cast<int>(width),
+              rows_to_convert) != 0) {
+        longjmp(JMPBUF(reader_->PngPtr()), 1);
+      }
+    }
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   if (current_frame_ >= frame_buffer_cache_.size()) {
     return;
   }
@@ -948,6 +1140,17 @@ void PNGImageDecoder::RowAvailable(unsigned char* row_buffer,
 }
 
 void PNGImageDecoder::FrameComplete() {
+#if BUILDFLAG(IS_COBALT)
+  if (yuv_rgb_row_pair_) {
+    DCHECK(image_planes_);
+    if (yuv_rows_decoded_ != static_cast<unsigned>(Size().height())) {
+      longjmp(JMPBUF(reader_->PngPtr()), 1);
+    }
+    image_planes_->SetHasCompleteScan();
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   if (current_frame_ >= frame_buffer_cache_.size()) {
     return;
   }
