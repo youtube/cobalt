@@ -24,6 +24,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/threading/sequence_bound.h"
 #include "base/threading/thread_checker.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "cobalt/media/service/mojom/video_geometry_setter.mojom.h"
@@ -45,10 +46,6 @@
 #include "gpu/command_buffer/service/ref_counted_lock.h"
 #include "media/base/android_overlay_mojo_factory.h"
 #endif  // BUILDFLAG(IS_ANDROID)
-
-namespace base {
-class TimeDelta;
-}  // namespace base
 
 namespace media {
 
@@ -179,9 +176,9 @@ class StarboardRendererWrapper
       SbDecodeTargetGraphicsContextProvider* graphics_context_provider,
       SbDecodeTargetGlesContextRunnerTarget target_function,
       void* target_function_context);
-  void PollMediaTime();
-  void StartMediaTimePollingIfNeeded();
-  void StopMediaTimePolling();
+  void UpdateMediaTime(bool force);
+  void CancelPeriodicMediaTimeUpdates();
+  void SchedulePeriodicMediaTimeUpdates();
 
   THREAD_CHECKER(thread_checker_);
 
@@ -222,6 +219,7 @@ class StarboardRendererWrapper
   mojo::Receiver<cobalt::media::mojom::VideoGeometryChangeClient>
       video_geometry_change_client_receiver_{this};
   base::RepeatingTimer time_update_timer_;
+  base::TimeDelta last_media_time_;
 
   // NOTE: Do not add member variables after weak_factory_
   // It should be the first one destroyed among all members.
