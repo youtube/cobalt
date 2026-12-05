@@ -26,11 +26,9 @@
 #include "cobalt/testing/browser_tests/content_browser_test.h"
 #include "cobalt/testing/browser_tests/content_browser_test_content_browser_client.h"
 #include "cobalt/testing/browser_tests/content_browser_test_utils.h"
-#include "cobalt/testing/browser_tests/gpu/shell_content_gpu_test_client.h"
 #include "content/public/browser/overlay_window.h"
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_client.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -88,9 +86,7 @@ class TestContentBrowserClient : public ContentBrowserTestContentBrowserClient {
 
 class PictureInPictureBrowserTest : public ContentBrowserTest {
  public:
-  PictureInPictureBrowserTest() {
-    gpu_client_ = std::make_unique<ShellContentGpuTestClient>();
-  }
+  PictureInPictureBrowserTest() = default;
 
   void SetUpCommandLine(base::CommandLine* command_line) override {
     ContentBrowserTest::SetUpCommandLine(command_line);
@@ -102,24 +98,6 @@ class PictureInPictureBrowserTest : public ContentBrowserTest {
     // Running in single-process mode keeps browser, renderer, and GPU threads
     // in shared memory so hardware video decoding and geometry updates work.
     command_line->AppendSwitch(switches::kSingleProcess);
-
-    // When `--single-process` is appended inside `SetUpCommandLine()` on
-    // Android, `ContentMainRunnerImpl::Initialize()` has already run earlier
-    // during `JNI_OnLoad`, leaving `GetContentClient()->gpu()` as nullptr. We
-    // attach our GPU test client directly so single-process Starboard video
-    // rendering finds `VideoGeometrySetterService` and satisfies `DCHECK`.
-    struct ContentClientLayoutHelper {
-      virtual ~ContentClientLayoutHelper() = default;
-      raw_ptr<ContentBrowserClient, DanglingUntriaged> browser_;
-      raw_ptr<ContentGpuClient> gpu_;
-      raw_ptr<ContentRendererClient> renderer_;
-      raw_ptr<ContentUtilityClient> utility_;
-    };
-    auto* helper = reinterpret_cast<ContentClientLayoutHelper*>(
-        content::GetContentClientForTesting());
-    CHECK_EQ(helper->browser_.get(),
-             content::GetContentClientForTesting()->browser());
-    helper->gpu_ = gpu_client_.get();
   }
 
   void SetUpOnMainThread() override {
@@ -137,7 +115,6 @@ class PictureInPictureBrowserTest : public ContentBrowserTest {
 
  private:
   std::unique_ptr<TestContentBrowserClient> content_browser_client_;
-  std::unique_ptr<ShellContentGpuTestClient> gpu_client_;
 };
 
 const char kPictureInPictureScript[] = R"(

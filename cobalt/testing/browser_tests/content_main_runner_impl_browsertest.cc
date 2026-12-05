@@ -35,6 +35,14 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#include "base/metrics/field_trial.h"
+#include "base/task/current_thread.h"
+#include "base/test/test_suite.h"
+#include "components/discardable_memory/service/discardable_shared_memory_manager.h"
+#include "content/public/browser/browser_main_runner.h"
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+
 namespace variations {
 class VariationsIdsProvider;
 }
@@ -50,6 +58,15 @@ using ::testing::Invoke;
 using ::testing::Return;
 using InvokedIn = ContentMainDelegate::InvokedIn;
 using VariationsIdsProvider = variations::VariationsIdsProvider;
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+constexpr char kVerifyCommandLinePreservedSwitch[] =
+    "cobalt-verify-command-line-preserved-on-teardown";
+bool g_verified_leaked_teardown = false;
+const base::FeatureList* g_expected_feature_list_after_test_end = nullptr;
+const base::FieldTrialList* g_expected_field_trial_list_after_test_end =
+    nullptr;
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
 // Mocks only the cross-platform methods of ContentMainDelegate. Also calls the
 // parent implementation of each method, since the test setup may depend on it.
@@ -206,6 +223,33 @@ class ContentMainRunnerImplBrowserTest : public ContentBrowserTest {
   using Self = ContentMainRunnerImplBrowserTest;
   using Super = ContentBrowserTest;
 
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    Super::SetUpCommandLine(command_line);
+    ASSERT_FALSE(command_line->HasSwitch(kVerifyCommandLinePreservedSwitch));
+    command_line->AppendSwitch(kVerifyCommandLinePreservedSwitch);
+  }
+
+  // Runs after ~BrowserTestBase(), FeatureListScopedToEachTest::OnTestEnd(),
+  // and ResetCommandLineBetweenTests::OnTestEnd() to cover the single-test
+  // browser teardown path on Android and Starboard where leaked background
+  // browser threads remain alive until process exit.
+  static void TearDownTestSuite() {
+    if (!g_verified_leaked_teardown) {
+      return;
+    }
+    g_verified_leaked_teardown = false;
+    EXPECT_NE(discardable_memory::DiscardableSharedMemoryManager::Get(),
+              nullptr);
+    EXPECT_EQ(base::FeatureList::GetInstance(),
+              g_expected_feature_list_after_test_end);
+    EXPECT_EQ(base::FieldTrialList::GetInstance(),
+              g_expected_field_trial_list_after_test_end);
+    EXPECT_TRUE(base::CommandLine::ForCurrentProcess()->HasSwitch(
+        kVerifyCommandLinePreservedSwitch));
+  }
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+
   void SetUp() override {
     // Empty process name means the browser process.
     const std::string kBrowserProcessType = "";
@@ -272,6 +316,25 @@ class ContentMainRunnerImplBrowserTest : public ContentBrowserTest {
 
   void TearDown() override {
     ::testing::Mock::VerifyAndClearExpectations(mock_delegate_.get());
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+    // Covers the Android and Starboard browser-test teardown path where
+    // ShellMainDelegate leaks BrowserMainRunner and background browser threads
+    // remain active after the test body finishes, verifying that
+    // BrowserTaskExecutor, DiscardableSharedMemoryManager, FeatureList, and
+    // FieldTrialList remain alive and post-test global teardown is disabled
+    // until process exit.
+    EXPECT_FALSE(BrowserMainRunner::ExitedMainMessageLoop());
+    EXPECT_NE(discardable_memory::DiscardableSharedMemoryManager::Get(),
+              nullptr);
+    EXPECT_TRUE(base::CurrentUIThread::IsSet());
+    EXPECT_NE(base::FeatureList::GetInstance(), nullptr);
+    EXPECT_NE(base::FieldTrialList::GetInstance(), nullptr);
+    EXPECT_TRUE(base::TestSuite::ShouldSkipGlobalTeardownForLeakedThreads());
+    g_expected_feature_list_after_test_end = base::FeatureList::GetInstance();
+    g_expected_field_trial_list_after_test_end =
+        base::FieldTrialList::GetInstance();
+    g_verified_leaked_teardown = true;
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS) || BUILDFLAG(IS_STARBOARD)
     // ShellMainDelegate::RunProcess leaks BrowserMainRunner on these platforms,
     // leaving background threads running after ContentMain returns with active
