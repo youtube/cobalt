@@ -271,6 +271,10 @@ BASE_FEATURE_PARAM(int,
                    "CobaltMseEviction:reach_ms",
                    30000);
 
+BASE_FEATURE(kCobaltMseEvictionPressureLadder,
+             "CobaltMseEvictionPressureLadder",
+             FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kCobaltMediaPoolBlockRelease,
              "CobaltMediaPoolBlockRelease",
              FEATURE_DISABLED_BY_DEFAULT);

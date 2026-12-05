@@ -540,6 +540,7 @@ class MEDIA_EXPORT SourceBufferStream {
   using PoolMemoryStatsCB = base::RepeatingCallback<PoolMemoryStats()>;
 
   struct CobaltEvictionConfig {
+    bool pressure_ladder = false;
     bool has_proactive_policy = false;
     size_t back_budget_bytes = 0;                 // 0 = disabled.
     base::TimeDelta back_horizon = kNoTimestamp;  // kNoTimestamp = unset.
@@ -561,6 +562,12 @@ class MEDIA_EXPORT SourceBufferStream {
   // buffered duration is under 2 s).
   base::TimeDelta ComputeQuantizedBackHorizon(size_t back_budget_bytes) const;
 
+  // Returns the effective OS memory-pressure level for Cobalt's pressure
+  // ladder, decaying back to MEMORY_PRESSURE_LEVEL_NONE when no fresh pressure
+  // notification arrives within the monitor cooldown window.
+  base::MemoryPressureListener::MemoryPressureLevel
+  GetEffectiveCobaltMemoryPressureLevel();
+
   // Returns current Starboard media pool allocated/capacity bytes (or the test
   // override when installed).
   PoolMemoryStats GetPoolMemoryStats() const;
@@ -568,18 +575,20 @@ class MEDIA_EXPORT SourceBufferStream {
   // Drops disjoint buffered ranges that the playhead cannot reach within
   // |reach_horizon| ahead (or |max(reach_horizon, back_horizon)| behind), and
   // trims whole GOPs beyond |ahead_anchor + reach_horizon| from the far end of
-  // kept ahead-ranges up to |max_tail_trim_bytes|. Preserves
-  // |cobalt_ahead_preload_range_| within its safety cap so pseudo-gapless
-  // Shorts/DIBS +100 s preloads survive loops and early appends. Returns bytes
-  // freed.
+  // kept ahead-ranges up to |max_tail_trim_bytes|. When |protect_ahead_preload|
+  // is true, preserves |cobalt_ahead_preload_range_| within its safety cap so
+  // pseudo-gapless Shorts/DIBS +100 s preloads survive loops and early appends.
+  // Returns bytes freed.
   size_t EvictUnreachableRanges(base::TimeDelta media_time,
                                 base::TimeDelta reach_horizon,
                                 base::TimeDelta back_horizon,
-                                size_t max_tail_trim_bytes);
+                                size_t max_tail_trim_bytes,
+                                bool protect_ahead_preload);
 
   // Runs CobaltMseEviction proactive policies (reachability and back horizon,
-  // with the 12 MiB retention floor and pool-slack gating) for video streams.
-  // Returns total bytes freed proactively.
+  // with the 12 MiB retention floor, pool-slack gating, and optional OS
+  // memory-pressure ladder) for video streams. Returns total bytes freed
+  // proactively.
   size_t RunCobaltProactiveEviction(const CobaltEvictionConfig& config,
                                     base::TimeDelta media_time,
                                     size_t new_data_size,
@@ -609,6 +618,10 @@ class MEDIA_EXPORT SourceBufferStream {
   // Largest single video buffer appended to this stream; used to scale
   // ride-the-slack fragmentation headroom to content bitrate/resolution.
   size_t max_appended_buffer_bytes_ = 0;
+
+  // Monotonic timestamp of the most recent non-NONE OnMemoryPressure() signal,
+  // used to decay stale pressure state back to NONE when notifications cease.
+  base::TimeTicks last_memory_pressure_time_;
 
   // Single latest disjoint range newly appended beyond |reach_horizon| ahead of
   // active playback (e.g. TVHTML5 pseudo-gapless Shorts/DIBS +100 s preload).

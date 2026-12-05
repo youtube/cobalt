@@ -23,6 +23,7 @@
 #include "build/build_config.h"
 #if BUILDFLAG(IS_COBALT)
 #include "base/features.h"
+#include "base/test/task_environment.h"
 #endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/data_buffer.h"
 #include "media/base/decoder_buffer.h"
@@ -5804,6 +5805,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionDefaultOffAndParamKeys) {
   EXPECT_FALSE(
       base::FeatureList::IsEnabled(base::features::kCobaltMseEviction));
   EXPECT_FALSE(base::FeatureList::IsEnabled(
+      base::features::kCobaltMseEvictionPressureLadder));
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
       base::features::kCobaltMediaPoolBlockRelease));
   EXPECT_EQ(20, base::features::kCobaltMseEvictionBackBudgetMb.Get());
   EXPECT_EQ(-1, base::features::kCobaltMseEvictionBackMs.Get());
@@ -5815,10 +5818,13 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionDefaultOffAndParamKeys) {
         {{"CobaltMseEviction:back_budget_mb", "15"},
          {"CobaltMseEviction:back_ms", "1000"},
          {"CobaltMseEviction:reach_ms", "20000"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}},
        {base::features::kCobaltMediaPoolBlockRelease, {}}},
       {});
 
   EXPECT_TRUE(base::FeatureList::IsEnabled(base::features::kCobaltMseEviction));
+  EXPECT_TRUE(base::FeatureList::IsEnabled(
+      base::features::kCobaltMseEvictionPressureLadder));
   EXPECT_TRUE(base::FeatureList::IsEnabled(
       base::features::kCobaltMediaPoolBlockRelease));
   EXPECT_EQ(15, base::features::kCobaltMseEvictionBackBudgetMb.Get());
@@ -7031,6 +7037,328 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionAheadPreloadLifecycleSafety) {
   Seek(0);
   NewCodedFrameGroupAppend(1300, 20, payload);
   CheckExpectedRangesByTimestamp("{ [0,10000) [130000,132000) }");
+}
+
+TEST_F(SourceBufferStreamTest,
+       CobaltMseEvictionPressureLadderStepDownRescueAndRecovery) {
+  // Verify CobaltMseEvictionPressureLadder works together with
+  // CobaltMseEviction while stock kMemoryPressureBasedSourceBufferGC is
+  // disabled (never wiping the forward buffer).
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "-1"},
+         {"CobaltMseEviction:back_budget_mb", "20"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+
+  // 1. 31s rung -> MODERATE steps down to 21s -> NONE recovers to 31s.
+  SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> low_payload(50 * 1024, 0xB1);  // ~500 KiB/s -> 31s
+  NewCodedFrameGroupAppend(0, 500, low_payload);            // [0, 50s), ~24.4M
+  Seek(0);
+  CheckExpectedBuffers(0, 350, low_payload);
+
+  // Uninitialized pool (capacity=0) disables slack suppression.
+  SetPoolMemoryStatsForTesting(0, 0);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(35), 0));
+  CheckExpectedRangesByTimestamp("{ [4000,50000) }");  // 35s - 31s = 4s
+
+  stream_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(35), 0));
+  CheckExpectedRangesByTimestamp("{ [14000,50000) }");  // 35s - 21s = 14s
+
+  // Reset to NONE: horizon restores to 31s, so at t=40s (cutoff=9s < 14s)
+  // nothing further evicts.
+  stream_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
+      /*force_instant_gc=*/false);
+  CheckExpectedBuffers(351, 400, low_payload);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(40), 0));
+  CheckExpectedRangesByTimestamp("{ [14000,50000) }");
+
+  // 2. 21s rung -> MODERATE steps down to 11s.
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> mid_payload(80 * 1024, 0xB2);  // ~800 KiB/s -> 21s
+  NewCodedFrameGroupAppend(0, 350, mid_payload);            // [0, 35s), ~27.3M
+  Seek(0);
+  CheckExpectedBuffers(0, 250, mid_payload);
+  SetPoolMemoryStatsForTesting(0, 0);
+  stream_->OnMemoryPressure(
+      base::Seconds(25),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(25), 0));
+  CheckExpectedRangesByTimestamp("{ [14000,35000) }");  // 25s - 11s = 14s
+
+  // 3. 11s rung -> MODERATE holds 11s floor; CRITICAL rescues to 1s bypassing
+  //    ample pool slack while keeping the entire forward buffer [20s, 30s).
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> high_payload(256 * 1024, 0xB3);  // ~2.5 MiB/s
+  NewCodedFrameGroupAppend(0, 300, high_payload);             // [0, 30s), ~75M
+  Seek(0);
+  CheckExpectedBuffers(0, 200, high_payload);
+  SetPoolMemoryStatsForTesting(0, 0);
+  stream_->OnMemoryPressure(
+      base::Seconds(20),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(20), 0));
+  CheckExpectedRangesByTimestamp("{ [9000,30000) }");  // Holds 11s floor.
+
+  // Install ample committed pool slack: CRITICAL must bypass slack and
+  // immediately evict [9s, 19s) while preserving forward buffer [20s, 30s).
+  const size_t bytes_before_critical = stream_->GetMemoryUsage();
+  SetPoolMemoryStatsForTesting(bytes_before_critical,
+                               bytes_before_critical * 2);
+  stream_->OnMemoryPressure(
+      base::Seconds(20),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [19000,30000) }");
+
+  // EOS + CRITICAL instant GC runs cleanly without hitting DCHECK(!eos) and
+  // preserves EOS ranges.
+  stream_->MarkEndOfStream();
+  stream_->OnMemoryPressure(
+      base::Seconds(20),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [19000,30000) }");
+
+  // 4. Small video (< 12 MiB floor): MODERATE respects the 12 MiB retention
+  //    floor, while CRITICAL bypasses the floor to rescue back-buffer to 1s
+  //    while keeping the forward buffer intact.
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> small_payload(25 * 1024, 0xB4);  // ~250 KiB/s
+  NewCodedFrameGroupAppend(0, 200, small_payload);            // [0, 20s), ~4.9M
+  Seek(0);
+  CheckExpectedBuffers(0, 150, small_payload);
+  stream_->OnMemoryPressure(
+      base::Seconds(15),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(15), 0));
+  CheckExpectedRangesByTimestamp("{ [0,20000) }");
+
+  stream_->OnMemoryPressure(
+      base::Seconds(15),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [14000,20000) }");
+
+  // 5. Explicit back_ms under MODERATE (steps down to 21s / 11s, never below
+  //    11s or above explicit back_ms) and CRITICAL (min(back_ms, 1000ms)).
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "25000"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  NewCodedFrameGroupAppend(0, 400, low_payload);  // [0, 40s), ~19.5 MiB
+  Seek(0);
+  CheckExpectedBuffers(0, 300, low_payload);
+  stream_->OnMemoryPressure(
+      base::Seconds(30),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE, false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(30), 0));
+  CheckExpectedRangesByTimestamp(
+      "{ [9000,40000) }");  // 25s -> 21s -> cutoff 9s
+
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "5000"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+  // Pass 10 MiB newDataSize so floor budget covers [9s, 25s) (~7.8 MiB).
+  EXPECT_TRUE(GarbageCollect(base::Seconds(30), 10 * 1024 * 1024));
+  CheckExpectedRangesByTimestamp("{ [25000,40000) }");  // Stays 5s on MODERATE.
+
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "0"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+  stream_->OnMemoryPressure(
+      base::Seconds(30),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL, true);
+  CheckExpectedRangesByTimestamp("{ [30000,40000) }");  // min(0, 1s) = 0.
+
+  // 6. Strict dual-feature gating and audio invariance:
+  //    (a) kCobaltMseEviction alone ignores CRITICAL pressure.
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeatures(
+      {base::features::kCobaltMseEviction},
+      {base::features::kCobaltMseEvictionPressureLadder,
+       kMemoryPressureBasedSourceBufferGC});
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  NewCodedFrameGroupAppend(0, 250, high_payload);
+  Seek(0);
+  CheckExpectedBuffers(0, 180, high_payload);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(18), 0));
+  CheckExpectedRangesByTimestamp("{ [7000,25000) }");  // 11s rung
+  stream_->OnMemoryPressure(
+      base::Seconds(18),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [7000,25000) }");
+
+  //    (b) kCobaltMseEvictionPressureLadder alone (without kCobaltMseEviction)
+  //        has no effect.
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeatures(
+      {base::features::kCobaltMseEvictionPressureLadder},
+      {base::features::kCobaltMseEviction, kMemoryPressureBasedSourceBufferGC});
+  ResetStream<>(video_config_);
+  SetStreamInfo(10, 1);
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  NewCodedFrameGroupAppend(0, 250, high_payload);
+  Seek(0);
+  CheckExpectedBuffers(0, 180, high_payload);
+  stream_->OnMemoryPressure(
+      base::Seconds(18),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [0,25000) }");
+
+  //    (c) Audio streams remain untouched under CRITICAL + EOS.
+  scoped_feature_list.Reset();
+  scoped_feature_list.InitWithFeatures(
+      {base::features::kCobaltMseEviction,
+       base::features::kCobaltMseEvictionPressureLadder},
+      {kMemoryPressureBasedSourceBufferGC});
+  SetAudioStream();
+  SetStreamInfo(10, 10);
+  stream_->set_memory_limit(30 * 1024 * 1024);
+  NewCodedFrameGroupAppend(0, 30, low_payload);
+  Seek(0);
+  CheckExpectedBuffers(0, 25, low_payload);
+  stream_->OnMemoryPressure(
+      base::Milliseconds(2500),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [0,3000) }");
+  stream_->MarkEndOfStream();
+  stream_->OnMemoryPressure(
+      base::Milliseconds(2500),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [0,3000) }");
+}
+
+TEST_F(SourceBufferStreamTest,
+       CobaltMseEvictionPressureLadderTimeDecayRecovery) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "-1"},
+         {"CobaltMseEviction:back_budget_mb", "20"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+
+  SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> low_payload(50 * 1024, 0xC1);  // ~500 KiB/s -> 31s
+  NewCodedFrameGroupAppend(0, 600, low_payload);            // [0, 60s), ~29.3M
+  Seek(0);
+  CheckExpectedBuffers(0, 200, low_payload);
+
+  const size_t initial_bytes = stream_->GetMemoryUsage();
+  SetPoolMemoryStatsForTesting(initial_bytes, initial_bytes * 2);
+
+  // One-shot CRITICAL notification (no NONE ever dispatched by listener):
+  // immediately rescues to 1s bypassing slack and floor.
+  stream_->OnMemoryPressure(
+      base::Seconds(20),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [19000,60000) }");
+
+  // 30s later (< 75s decay window): still in CRITICAL (1s, bypassing slack).
+  task_environment.FastForwardBy(base::Seconds(30));
+  CheckExpectedBuffers(201, 250, low_payload);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(25), 0));
+  CheckExpectedRangesByTimestamp("{ [24000,60000) }");
+
+  // Re-notification at +30s (total 60s) refreshes timestamp to MODERATE.
+  task_environment.FastForwardBy(base::Seconds(30));
+  stream_->OnMemoryPressure(
+      base::Seconds(25),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  task_environment.FastForwardBy(base::Seconds(40));
+  SetPoolMemoryStatsForTesting(0, 0);
+  CheckExpectedBuffers(251, 500, low_payload);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(50), 0));
+  CheckExpectedRangesByTimestamp("{ [29000,60000) }");  // 50s - 21s = 29s
+
+  // Advancing 80s (> 75s decay window) without re-notification decays pressure
+  // back to NONE, restoring the 31s rung and slack gating.
+  task_environment.FastForwardBy(base::Seconds(80));
+  CheckExpectedBuffers(501, 550, low_payload);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(55), 0));
+  CheckExpectedRangesByTimestamp("{ [29000,60000) }");  // 55s - 31s = 24s < 29s
+}
+
+TEST_F(SourceBufferStreamTest, CobaltMseEvictionAheadPreloadCriticalDrop) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {base::features::kCobaltMseEviction,
+       base::features::kCobaltMseEvictionPressureLadder},
+      {kMemoryPressureBasedSourceBufferGC});
+
+  SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> payload(50 * 1024,
+                                     0xD5);  // ~500 KiB/s -> 31s rung
+
+  // MODERATE keeps the +100s preload intact; CRITICAL drops it immediately
+  // (even while it is still range_for_next_append_) and rescues back-buffer
+  // to 1s bypassing slack and floor while preserving forward buffer [35s, 40s).
+  NewCodedFrameGroupAppend(0, 400, payload);  // [0, 40s), ~19.5 MiB
+  Seek(0);
+  CheckExpectedBuffers(0, 350, payload);
+  NewCodedFrameGroupAppend(1400, 20, payload);  // preload [140s, 142s)
+  SetPoolMemoryStatsForTesting(stream_->GetMemoryUsage(),
+                               stream_->GetMemoryUsage() * 2);
+
+  stream_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(GarbageCollect(base::Seconds(35), 0));
+  CheckExpectedRangesByTimestamp("{ [0,40000) [140000,142000) }");
+
+  stream_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRangesByTimestamp("{ [34000,40000) }");
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

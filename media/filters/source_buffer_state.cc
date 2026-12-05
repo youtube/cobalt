@@ -14,6 +14,9 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/types/cxx23_to_underlying.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/media_switches.h"
 #include "media/base/media_track.h"
 #include "media/base/media_tracks.h"
@@ -35,6 +38,14 @@ enum {
 };
 
 namespace {
+
+#if BUILDFLAG(IS_COBALT)
+bool IsCobaltPressureLadderEnabled() {
+  return base::FeatureList::IsEnabled(base::features::kCobaltMseEviction) &&
+         base::FeatureList::IsEnabled(
+             base::features::kCobaltMseEvictionPressureLadder);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 base::TimeDelta EndTimestamp(const StreamParser::BufferQueue& queue) {
   return queue.back()->timestamp() + queue.back()->duration();
@@ -349,7 +360,11 @@ void SourceBufferState::OnMemoryPressure(
   // TODO(sebmarchand): Check if MEMORY_PRESSURE_LEVEL_MODERATE should also be
   // ignored.
   if (memory_pressure_level ==
-      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
 

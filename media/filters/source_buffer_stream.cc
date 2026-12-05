@@ -195,6 +195,24 @@ uint64_t NextVideoTraceStreamId() {
   static std::atomic<uint64_t> next_id{1};
   return next_id.fetch_add(1, std::memory_order_relaxed);
 }
+
+bool IsCobaltPressureLadderEnabled() {
+  return base::FeatureList::IsEnabled(base::features::kCobaltMseEviction) &&
+         base::FeatureList::IsEnabled(
+             base::features::kCobaltMseEvictionPressureLadder);
+}
+
+base::TimeDelta GetCobaltMemoryPressureDecayWindow() {
+  int cooldown_sec = 60;
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltMemoryPressureCooldown)) {
+    cooldown_sec =
+        std::max(1, base::features::kCobaltMemoryPressureCooldownSeconds.Get());
+  }
+  // Match MultiSourceMemoryPressureMonitor's re-notification cooldown plus
+  // a 15 s margin for the 10 s evaluator poll interval.
+  return base::Seconds(static_cast<int64_t>(cooldown_sec) + 15);
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
@@ -901,11 +919,23 @@ void SourceBufferStream::OnMemoryPressure(
   // TODO(sebmarchand): Check if MEMORY_PRESSURE_LEVEL_MODERATE should also be
   // ignored.
   if (memory_pressure_level ==
-      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
 
   memory_pressure_level_ = memory_pressure_level;
+#if BUILDFLAG(IS_COBALT)
+  if (memory_pressure_level ==
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+    last_memory_pressure_time_ = base::TimeTicks();
+    return;
+  }
+  last_memory_pressure_time_ = base::TimeTicks::Now();
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (force_instant_gc)
     GarbageCollectIfNeeded(media_time, 0);
@@ -918,8 +948,13 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
   // which should not happen in end-of-stream state. Unless we also allow GC to
   // happen on memory pressure notifications, which might happen even in EOS
   // state.
-  if (!base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC))
+  if (!base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC)
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     DCHECK(!end_of_stream_);
+  }
   // Compute size of |ranges_|.
   size_t ranges_size = GetMemoryUsage();
 #if BUILDFLAG(IS_COBALT)
@@ -973,7 +1008,10 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
   size_t proactive_bytes_freed = 0;
   if (cobalt_config && cobalt_config->has_proactive_policy && !end_of_stream_ &&
       !ranges_.empty() &&
-      ranges_size + newDataSize > kCobaltSmallVideoFloorBytes) {
+      (ranges_size + newDataSize > kCobaltSmallVideoFloorBytes ||
+       (cobalt_config->pressure_ladder &&
+        GetEffectiveCobaltMemoryPressureLevel() ==
+            base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL))) {
     proactive_bytes_freed = RunCobaltProactiveEviction(
         *cobalt_config, media_time, newDataSize, ranges_size);
     if (proactive_bytes_freed > 0) {
@@ -2316,9 +2354,12 @@ SourceBufferStream::GetCobaltEvictionConfig() {
   // avoids repeated BASE_FEATURE_PARAM::Get() calls on every append.
   // ScopedFeatureList disables kFeatureParamWithCache whenever params are
   // overridden in tests, causing a fresh resolve on every call.
+  const bool pressure_ladder_enabled = base::FeatureList::IsEnabled(
+      base::features::kCobaltMseEvictionPressureLadder);
   const bool cache_enabled =
       base::FeatureList::IsEnabled(base::features::kFeatureParamWithCache);
-  if (cobalt_eviction_config_cached_ && cache_enabled) {
+  if (cobalt_eviction_config_cached_ && cache_enabled &&
+      cobalt_eviction_config_.pressure_ladder == pressure_ladder_enabled) {
     return cobalt_eviction_config_;
   }
 
@@ -2333,9 +2374,10 @@ SourceBufferStream::GetCobaltEvictionConfig() {
   if (reach_ms > 0) {
     config.reach_horizon = base::Milliseconds(reach_ms);
   }
-  config.has_proactive_policy = config.back_horizon != kNoTimestamp ||
-                                config.back_budget_bytes > 0 ||
-                                config.reach_horizon > base::TimeDelta();
+  config.pressure_ladder = pressure_ladder_enabled;
+  config.has_proactive_policy =
+      config.back_horizon != kNoTimestamp || config.back_budget_bytes > 0 ||
+      config.reach_horizon > base::TimeDelta() || config.pressure_ladder;
 
   cobalt_eviction_config_ = config;
   cobalt_eviction_config_cached_ = cache_enabled;
@@ -2389,6 +2431,28 @@ base::TimeDelta SourceBufferStream::ComputeQuantizedBackHorizon(
   return kRung11s;
 }
 
+base::MemoryPressureListener::MemoryPressureLevel
+SourceBufferStream::GetEffectiveCobaltMemoryPressureLevel() {
+  if (memory_pressure_level_ ==
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+    return base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE;
+  }
+  if (!last_memory_pressure_time_.is_null()) {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (now >= last_memory_pressure_time_ &&
+        now - last_memory_pressure_time_ >=
+            GetCobaltMemoryPressureDecayWindow()) {
+      if (!base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC)) {
+        memory_pressure_level_ =
+            base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE;
+        last_memory_pressure_time_ = base::TimeTicks();
+      }
+      return base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE;
+    }
+  }
+  return memory_pressure_level_;
+}
+
 SourceBufferStream::PoolMemoryStats SourceBufferStream::GetPoolMemoryStats()
     const {
   if (pool_memory_stats_cb_for_testing_) {
@@ -2405,7 +2469,8 @@ SourceBufferStream::PoolMemoryStats SourceBufferStream::GetPoolMemoryStats()
 size_t SourceBufferStream::EvictUnreachableRanges(base::TimeDelta media_time,
                                                   base::TimeDelta reach_horizon,
                                                   base::TimeDelta back_horizon,
-                                                  size_t max_tail_trim_bytes) {
+                                                  size_t max_tail_trim_bytes,
+                                                  bool protect_ahead_preload) {
   DCHECK(!ranges_.empty());
   DCHECK_GT(reach_horizon, base::TimeDelta());
 
@@ -2462,14 +2527,20 @@ size_t SourceBufferStream::EvictUnreachableRanges(base::TimeDelta media_time,
 
     // Protect a single small newly-appended ahead-preload range (e.g. TVHTML5
     // pseudo-gapless Shorts/DIBS +100 s preload) across loop seeks and appends
-    // back onto the active range, unless it falls behind playhead or outgrows
-    // the safety cap.
+    // back onto the active range, unless CRITICAL pressure is active or the
+    // range falls behind playhead / outgrows the safety cap.
     if (range == cobalt_ahead_preload_range_) {
-      if (start > ahead_anchor && IsWithinCobaltAheadPreloadCap(*range)) {
+      if (protect_ahead_preload && start > ahead_anchor &&
+          IsWithinCobaltAheadPreloadCap(*range)) {
         ++itr;
         continue;
       }
       cobalt_ahead_preload_range_ = nullptr;
+      if (!protect_ahead_preload && too_far_ahead) {
+        bytes_freed += range->GetMemoryUsage();
+        DeleteAndRemoveRange(&itr);
+        continue;
+      }
     }
 
     // Protect a range actively receiving appends since the last Seek() (both
@@ -2531,13 +2602,44 @@ size_t SourceBufferStream::RunCobaltProactiveEviction(
   DCHECK_EQ(GetType(), SourceBufferStreamType::kVideo);
   DCHECK(!end_of_stream_);
   DCHECK(!ranges_.empty());
-  DCHECK_GT(ranges_size + new_data_size, kCobaltSmallVideoFloorBytes);
 
   base::TimeDelta effective_back_horizon = config.back_horizon;
   if (effective_back_horizon == kNoTimestamp && config.back_budget_bytes > 0) {
     effective_back_horizon =
         ComputeQuantizedBackHorizon(config.back_budget_bytes);
   }
+
+  size_t effective_floor_bytes = kCobaltSmallVideoFloorBytes;
+  bool effective_slack = true;
+  bool protect_ahead_preload = true;
+  if (config.pressure_ladder) {
+    switch (GetEffectiveCobaltMemoryPressureLevel()) {
+      case base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE:
+        break;
+      case base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE:
+        if (effective_back_horizon != kNoTimestamp) {
+          if (effective_back_horizon > base::Seconds(21)) {
+            effective_back_horizon = base::Seconds(21);
+          } else if (effective_back_horizon > base::Seconds(11)) {
+            effective_back_horizon = base::Seconds(11);
+          }
+        }
+        break;
+      case base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL: {
+        constexpr base::TimeDelta kCriticalBackHorizon =
+            base::Milliseconds(1000);
+        if (effective_back_horizon == kNoTimestamp ||
+            effective_back_horizon > kCriticalBackHorizon) {
+          effective_back_horizon = kCriticalBackHorizon;
+        }
+        effective_floor_bytes = 0;
+        effective_slack = false;
+        protect_ahead_preload = false;
+        break;
+      }
+    }
+  }
+  DCHECK_GT(ranges_size + new_data_size, effective_floor_bytes);
 
   const base::TimeDelta back_horizon_for_reach =
       effective_back_horizon != kNoTimestamp ? effective_back_horizon
@@ -2550,25 +2652,29 @@ size_t SourceBufferStream::RunCobaltProactiveEviction(
   //    |reach_horizon| (including stale ranges left ahead by a backward seek).
   //    Fast-path single protected ranges so steady playback does no scan.
   if (config.reach_horizon > base::TimeDelta() &&
-      (ranges_.size() > 1 || (ranges_.front().get() != selected_range_ &&
-                              !(appended_since_last_seek_ &&
-                                range_for_next_append_ == ranges_.begin())))) {
-    if (effective_back_horizon != kNoTimestamp) {
+      (ranges_.size() > 1 ||
+       (ranges_.front().get() != selected_range_ &&
+        (!(appended_since_last_seek_ &&
+           range_for_next_append_ == ranges_.begin()) ||
+         (!protect_ahead_preload &&
+          ranges_.front().get() == cobalt_ahead_preload_range_))))) {
+    if (effective_slack && effective_back_horizon != kNoTimestamp) {
       pool_allocated_before_reach = GetPoolMemoryStats().allocated;
     }
     const size_t max_tail_trim_bytes =
-        ranges_size + new_data_size - kCobaltSmallVideoFloorBytes;
-    bytes_freed +=
-        EvictUnreachableRanges(media_time, config.reach_horizon,
-                               back_horizon_for_reach, max_tail_trim_bytes);
+        ranges_size + new_data_size - effective_floor_bytes;
+    bytes_freed += EvictUnreachableRanges(
+        media_time, config.reach_horizon, back_horizon_for_reach,
+        max_tail_trim_bytes, protect_ahead_preload);
     DCHECK_LE(bytes_freed, ranges_size);
     ranges_size -= bytes_freed;
   }
 
   // 2. Back horizon: evict whole GOPs ending before |playhead - back_horizon|,
-  //    respecting the 12 MiB small-video retention floor and pool-slack gating.
+  //    respecting the 12 MiB small-video retention floor and pool-slack gating
+  //    (both bypassed on CRITICAL pressure rescue).
   if (effective_back_horizon != kNoTimestamp && !ranges_.empty() &&
-      ranges_size + new_data_size > kCobaltSmallVideoFloorBytes) {
+      ranges_size + new_data_size > effective_floor_bytes) {
     base::TimeDelta back_evict_time =
         seek_pending_ && seek_buffer_timestamp_ != kNoTimestamp
             ? seek_buffer_timestamp_
@@ -2599,57 +2705,59 @@ size_t SourceBufferStream::RunCobaltProactiveEviction(
       if (front_range->FirstGOPEarlierThanMediaTime(horizon_cutoff) &&
           !front_range->FirstGOPContainsNextBufferPosition()) {
         size_t bytes_to_free =
-            ranges_size + new_data_size - kCobaltSmallVideoFloorBytes;
+            ranges_size + new_data_size - effective_floor_bytes;
 
-        const PoolMemoryStats pool = GetPoolMemoryStats();
-        if (pool.capacity > 0) {
-          // Only subtract the portion of |bytes_freed| not yet reflected in
-          // |pool.allocated| (handles both deferred pending_frees_ and
-          // immediate-free / per-block-release allocators without
-          // double-counting).
-          uint64_t still_pending_freed = 0;
-          if (bytes_freed > 0) {
-            const uint64_t already_dropped =
-                pool_allocated_before_reach.has_value() &&
-                        *pool_allocated_before_reach > pool.allocated
-                    ? *pool_allocated_before_reach - pool.allocated
-                    : 0;
-            still_pending_freed = bytes_freed > already_dropped
-                                      ? bytes_freed - already_dropped
-                                      : 0;
-          }
-          const uint64_t effective_allocated =
-              pool.allocated > still_pending_freed
-                  ? pool.allocated - still_pending_freed
-                  : 0;
-          const uint64_t max_buf_bytes =
-              static_cast<uint64_t>(max_appended_buffer_bytes_);
-          const uint64_t scaled_headroom =
-              max_buf_bytes <= std::numeric_limits<uint64_t>::max() /
-                                   kSlackHeadroomMaxBufferMultiplier
-                  ? max_buf_bytes * kSlackHeadroomMaxBufferMultiplier
-                  : std::numeric_limits<uint64_t>::max();
-          const uint64_t headroom =
-              std::min<uint64_t>(scaled_headroom, pool.capacity / 8);
-          const uint64_t usable_capacity = pool.capacity - headroom;
-          const uint64_t needed_bytes = static_cast<uint64_t>(new_data_size);
-          if (effective_allocated <= usable_capacity &&
-              needed_bytes <= usable_capacity - effective_allocated) {
-            bytes_to_free = 0;
-          } else {
-            uint64_t pool_overflow = 0;
-            if (effective_allocated <= usable_capacity) {
-              pool_overflow =
-                  needed_bytes - (usable_capacity - effective_allocated);
-            } else {
-              const uint64_t excess = effective_allocated - usable_capacity;
-              pool_overflow =
-                  needed_bytes > std::numeric_limits<uint64_t>::max() - excess
-                      ? std::numeric_limits<uint64_t>::max()
-                      : excess + needed_bytes;
+        if (effective_slack) {
+          const PoolMemoryStats pool = GetPoolMemoryStats();
+          if (pool.capacity > 0) {
+            // Only subtract the portion of |bytes_freed| not yet reflected in
+            // |pool.allocated| (handles both deferred pending_frees_ and
+            // immediate-free / per-block-release allocators without
+            // double-counting).
+            uint64_t still_pending_freed = 0;
+            if (bytes_freed > 0) {
+              const uint64_t already_dropped =
+                  pool_allocated_before_reach.has_value() &&
+                          *pool_allocated_before_reach > pool.allocated
+                      ? *pool_allocated_before_reach - pool.allocated
+                      : 0;
+              still_pending_freed = bytes_freed > already_dropped
+                                        ? bytes_freed - already_dropped
+                                        : 0;
             }
-            bytes_to_free = std::min(
-                bytes_to_free, base::saturated_cast<size_t>(pool_overflow));
+            const uint64_t effective_allocated =
+                pool.allocated > still_pending_freed
+                    ? pool.allocated - still_pending_freed
+                    : 0;
+            const uint64_t max_buf_bytes =
+                static_cast<uint64_t>(max_appended_buffer_bytes_);
+            const uint64_t scaled_headroom =
+                max_buf_bytes <= std::numeric_limits<uint64_t>::max() /
+                                     kSlackHeadroomMaxBufferMultiplier
+                    ? max_buf_bytes * kSlackHeadroomMaxBufferMultiplier
+                    : std::numeric_limits<uint64_t>::max();
+            const uint64_t headroom =
+                std::min<uint64_t>(scaled_headroom, pool.capacity / 8);
+            const uint64_t usable_capacity = pool.capacity - headroom;
+            const uint64_t needed_bytes = static_cast<uint64_t>(new_data_size);
+            if (effective_allocated <= usable_capacity &&
+                needed_bytes <= usable_capacity - effective_allocated) {
+              bytes_to_free = 0;
+            } else {
+              uint64_t pool_overflow = 0;
+              if (effective_allocated <= usable_capacity) {
+                pool_overflow =
+                    needed_bytes - (usable_capacity - effective_allocated);
+              } else {
+                const uint64_t excess = effective_allocated - usable_capacity;
+                pool_overflow =
+                    needed_bytes > std::numeric_limits<uint64_t>::max() - excess
+                        ? std::numeric_limits<uint64_t>::max()
+                        : excess + needed_bytes;
+              }
+              bytes_to_free = std::min(
+                  bytes_to_free, base::saturated_cast<size_t>(pool_overflow));
+            }
           }
         }
 

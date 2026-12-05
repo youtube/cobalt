@@ -199,6 +199,18 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionBackMs);
 // Non-positive disables reachability eviction.
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionReachMs);
 
+// When enabled together with kCobaltMseEviction, activates the OS
+// memory-pressure back-horizon ladder in SourceBufferStream and registers
+// DemuxerManager's MemoryPressureListener without enabling stock
+// kMemoryPressureBasedSourceBufferGC: MODERATE steps down one rung with an
+// 11 s floor, CRITICAL immediately rescues back-buffer to 1 s (bypassing the
+// 12 MiB floor, pool-slack gating, and ahead-preload protection while
+// preserving the forward buffer), and stale signals decay back to NONE.
+// Intended for platforms with calibrated OS pressure monitors (e.g. Android TV
+// with kEnableCobaltMemoryPressureEvaluator). Has no effect unless
+// kCobaltMseEviction is also enabled. Disabled by default.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMseEvictionPressureLadder);
+
 // When enabled, activates grace-delayed (5 s) per-block release of empty
 // fallback slabs in DecoderBufferAllocator during active playback (retaining
 // at least 8 MiB of warm slabs and starting with on-demand 0 initial capacity).
