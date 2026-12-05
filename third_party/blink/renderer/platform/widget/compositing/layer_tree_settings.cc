@@ -745,6 +745,14 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       gpu_skewport_target_time_overridden = gpu_value > 0.0;
     }
   }
+  const bool cobalt_direct_tiling =
+      cmd.HasSwitch("single-process") &&
+      base::FeatureList::IsEnabled(base::features::kCobaltDirectTiling);
+  const bool cobalt_direct_async_images =
+      cobalt_direct_tiling &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltDirectTilingAsyncImageDecode);
+
   // When `kCobaltAnimationTileLookahead` is enabled, reuse Chromium's skewport
   // extrapolation (0.3s, unless already overridden to a positive value via
   // `kCobaltSkewportTargetTime`) and scale
@@ -752,7 +760,8 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // of screen height (e.g. 432 px = 40% at 1080p, 864 px at 4K). Keeping this
   // gated here leaves `kCobaltSkewportTargetTime` at 0.0s whenever
   // `kCobaltAnimationTileLookahead` is disabled via Finch.
-  if (base::FeatureList::IsEnabled(
+  if (!cobalt_direct_tiling &&
+      base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead)) {
     constexpr float kLookaheadSkewportTargetTimeSeconds = 0.3f;
     if (!skewport_target_time_overridden) {
@@ -783,6 +792,29 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       settings.tiling_interest_area_padding =
           std::max(settings.tiling_interest_area_padding, min_interest_padding);
     }
+  }
+
+  if (cobalt_direct_tiling) {
+    // Hold visible layers in single-visible TileDrawQuad textures across active
+    // tree animations and 400 ms navigation bursts when no unoccluded video
+    // layer is visible, and render static layers directly via PictureDrawQuad.
+    settings.create_low_res_tiling = false;
+    settings.direct_picture_quad_cache_holdoff = base::Milliseconds(400);
+    settings.single_tile_visible_interest_area = true;
+    settings.single_tile_visible_only = true;
+    settings.use_direct_picture_quads_when_static = true;
+  }
+  if (cobalt_direct_async_images) {
+    // Checker images >= 128 kB (such as >= 320x180 and 640x360 shelf video
+    // thumbnails, while keeping <= 176x176 channel avatars and UI icons
+    // synchronous) and cap concurrent image decode workers to half the CPU
+    // cores (clamped to [1, 4]).
+    settings.min_image_bytes_to_checker = 128 * 1024;
+    settings.only_checker_images_with_gpu_raster = true;
+    settings.checker_images_without_async_hint = true;
+    settings.allow_parallel_image_worker_tasks = true;
+    settings.max_concurrent_image_decodes = static_cast<size_t>(
+        std::clamp(base::SysInfo::NumberOfProcessors() / 2, 1, 4));
   }
 #endif
 
