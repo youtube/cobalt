@@ -784,6 +784,107 @@ public class BaseStarboardBridgeTest {
     }
   }
 
+  // User journey: when an app or test Activity is active in the foreground and native code
+  // requests shutdown via SbSystemRequestStop(), requestStop() finishes the active Activity once.
+  @Test
+  public void requestStop_whenActivityStarted_finishesActiveActivityOnce() {
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+    bridge.onActivityStart(activity);
+    assertEquals(activity, activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity, times(1)).finishAndRemoveTask();
+  }
+
+  // User journey: when a device sleeps or the Activity moves to the background mid-test,
+  // onActivityStop() clears mActivityHolder. When native tests finish and call
+  // SbSystemRequestStop(), requestStop() must still finish the stopped Activity instead of
+  // dropping the stop request and hanging the process.
+  @Test
+  public void requestStop_whenActivityStopped_finishesStoppedActivity() {
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+    bridge.onActivityStart(activity);
+    bridge.onActivityStop(activity);
+    assertNull(activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity, times(1)).finishAndRemoveTask();
+  }
+
+  // User journey: when an Activity completes onCreate() without reaching onStart() (for example,
+  // a headless test invocation launched while the display is asleep), mActivityHolder is still
+  // null, and requestStop() must still finish the created Activity so the process exits cleanly.
+  @Test
+  public void requestStop_beforeActivityStart_finishesCreatedActivity() {
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+    assertNull(activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity, times(1)).finishAndRemoveTask();
+  }
+
+  // User journey: AOSP runs with activity lifecycle coordination disabled by default. When a
+  // stopped Activity receives SbSystemRequestStop() in that mode, requestStop() must still finish
+  // the stopped Activity rather than dropping the shutdown request.
+  @Test
+  public void requestStop_whenActivityStoppedWithCoordinationDisabled_finishesStoppedActivity() {
+    BaseStarboardBridge.setActivityLifecycleCoordinationEnabledForTesting(false);
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+    bridge.onActivityStart(activity);
+    bridge.onActivityStop(activity);
+    assertNull(activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity, times(1)).finishAndRemoveTask();
+  }
+
+  // User journey: once an Activity has already been destroyed, it is removed from live tracking,
+  // so a subsequent SbSystemRequestStop() must not call finishAndRemoveTask() on the destroyed
+  // Activity instance.
+  @Test
+  public void requestStop_afterActivityDestroyed_doesNotFinishDestroyedActivity() {
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+    bridge.onActivityStart(activity);
+    bridge.onActivityStop(activity);
+    bridge.onActivityDestroy(activity);
+    assertNull(activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity, never()).finishAndRemoveTask();
+  }
+
+  // User journey: when an older Activity is stopped while a newer Activity is in the foreground
+  // (for example during rapid recreation), SbSystemRequestStop() must finish both live Activities
+  // once so shutdown does not stall waiting on the remaining stopped instance.
+  @Test
+  public void requestStop_withOverlappingForegroundAndStoppedActivities_finishesBothOnce() {
+    Activity activity1 = mock(Activity.class);
+    Activity activity2 = mock(Activity.class);
+    bridge.onActivityCreate(activity1);
+    bridge.onActivityStart(activity1);
+    bridge.onActivityCreate(activity2);
+    bridge.onActivityStart(activity2);
+    bridge.onActivityStop(activity1);
+    assertEquals(activity2, activityHolder.get());
+
+    bridge.requestStop(0);
+    verify(activity2, times(1)).finishAndRemoveTask();
+    verify(activity1, times(1)).finishAndRemoveTask();
+  }
+
+  // User journey: calling the public onActivityCreate() hook with null must be ignored so
+  // WeakHashMap's sentinel null key cannot keep hasLiveActivities() true indefinitely.
+  @Test
+  public void onActivityCreate_nullActivity_ignored() {
+    bridge.onActivityCreate(null);
+    assertFalse(bridge.hasLiveActivities());
+  }
+
   private Activity startActivity() {
     Activity activity = Robolectric.buildActivity(Activity.class).create().get();
     bridge.onActivityCreate(activity);
