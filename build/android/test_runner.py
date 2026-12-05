@@ -465,6 +465,11 @@ def AddGTestOptions(parser):
       dest='suite_name', nargs='+', metavar='SUITE_NAME', required=True,
       help='Executable name of the test suite to run.')
   parser.add_argument(
+      '--test-apk',
+      type=_RealPath,
+      help='Path to the test apk, overriding the default '
+           '<out_dir>/<suite>_apk/<suite>-debug.apk layout.')
+  parser.add_argument(
       '--test-apk-incremental-install-json',
       type=os.path.realpath,
       help='Path to install json for the test apk.')
