@@ -115,6 +115,8 @@ void PictureLayerTilingSet::CopyTilingsAndPropertiesFromPendingTwin(
   }
 #if BUILDFLAG(IS_COBALT)
   set_skewport_lookahead_allowed(pending_twin_set->skewport_lookahead_allowed_);
+  last_animated_target_rect_in_layer_space_ =
+      pending_twin_set->last_animated_target_rect_in_layer_space_;
 #endif  // BUILDFLAG(IS_COBALT)
 
   if (tiling_sort_required) {
@@ -381,6 +383,7 @@ void PictureLayerTilingSet::RemoveAllTilings() {
   all_tiles_done_ = true;
 #if BUILDFLAG(IS_COBALT)
   set_skewport_lookahead_allowed(false);
+  last_animated_target_rect_in_layer_space_ = gfx::Rect();
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
@@ -458,6 +461,28 @@ bool PictureLayerTilingSet::TilingsNeedUpdate(
     return true;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
+      client_->GetAnimatedTargetVisibleRectInLayerSpace() !=
+          last_animated_target_rect_in_layer_space_) {
+    return true;
+  }
+  if (client_->IsDirectPictureQuadModeEnabled()) {
+    const bool should_cache = client_->ShouldCacheTileInTexture();
+    for (const auto& tiling : tilings_) {
+      const PictureLayerTiling* active_twin =
+          tree_ == PENDING_TREE
+              ? client_->GetPendingOrActiveTwinTiling(tiling.get())
+              : nullptr;
+      if (tiling->is_caching_in_texture() != should_cache ||
+          (active_twin && should_cache &&
+           !active_twin->is_caching_in_texture() && !tiling->has_tiles())) {
+        return true;
+      }
+    }
+  }
+#endif
+
   return false;
 }
 
@@ -531,6 +556,42 @@ void PictureLayerTilingSet::UpdatePriorityRects(
     const gfx::Rect& visible_rect_in_layer_space,
     double current_frame_time_in_seconds,
     float ideal_contents_scale) {
+#if BUILDFLAG(IS_COBALT)
+  bool has_visible_rects = false;
+  if (client_->IsSingleTileVisibleInterestAreaEnabled()) {
+    last_animated_target_rect_in_layer_space_ =
+        client_->GetAnimatedTargetVisibleRectInLayerSpace();
+    gfx::Rect base_interest_rect =
+        visible_rect_in_layer_space.IsEmpty()
+            ? last_animated_target_rect_in_layer_space_
+            : visible_rect_in_layer_space;
+    if (!base_interest_rect.IsEmpty()) {
+      gfx::RectF eventually_rectf(base_interest_rect);
+      eventually_rectf.Inset(-tiling_interest_area_padding_ /
+                             ideal_contents_scale);
+      if (!last_animated_target_rect_in_layer_space_.IsEmpty()) {
+        eventually_rectf.Union(
+            gfx::RectF(last_animated_target_rect_in_layer_space_));
+      }
+      if (eventually_rectf.Intersects(
+              gfx::RectF(raster_source_->recorded_bounds()))) {
+        visible_rect_in_layer_space_ = visible_rect_in_layer_space;
+        eventually_rect_in_layer_space_ = gfx::ToEnclosingRect(eventually_rectf);
+        has_visible_rects = true;
+      }
+    }
+  } else if (!visible_rect_in_layer_space.IsEmpty()) {
+    gfx::RectF eventually_rectf(visible_rect_in_layer_space);
+    eventually_rectf.Inset(-tiling_interest_area_padding_ /
+                           ideal_contents_scale);
+    if (eventually_rectf.Intersects(
+            gfx::RectF(raster_source_->recorded_bounds()))) {
+      visible_rect_in_layer_space_ = visible_rect_in_layer_space;
+      eventually_rect_in_layer_space_ = gfx::ToEnclosingRect(eventually_rectf);
+      has_visible_rects = true;
+    }
+  }
+#else
   bool has_visible_rects = false;
   if (!visible_rect_in_layer_space.IsEmpty()) {
     gfx::RectF eventually_rectf(visible_rect_in_layer_space);
@@ -543,6 +604,7 @@ void PictureLayerTilingSet::UpdatePriorityRects(
       has_visible_rects = true;
     }
   }
+#endif
 
   if (!has_visible_rects) {
     visible_rect_in_layer_space_ = gfx::Rect();
@@ -554,6 +616,28 @@ void PictureLayerTilingSet::UpdatePriorityRects(
     return;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
+      visible_rect_in_layer_space_.IsEmpty()) {
+    skewport_rect_in_layer_space_ = gfx::Rect();
+    soon_border_rect_in_layer_space_ = gfx::Rect();
+  } else {
+    skewport_rect_in_layer_space_ =
+        ComputeSkewport(visible_rect_in_layer_space_,
+                        current_frame_time_in_seconds, ideal_contents_scale);
+    DCHECK(
+        skewport_rect_in_layer_space_.Contains(visible_rect_in_layer_space_));
+    DCHECK(eventually_rect_in_layer_space_.Contains(
+        skewport_rect_in_layer_space_));
+
+    soon_border_rect_in_layer_space_ = ComputeSoonBorderRect(
+        visible_rect_in_layer_space_, ideal_contents_scale);
+    DCHECK(soon_border_rect_in_layer_space_.Contains(
+        visible_rect_in_layer_space_));
+    DCHECK(eventually_rect_in_layer_space_.Contains(
+        soon_border_rect_in_layer_space_));
+  }
+#else
   skewport_rect_in_layer_space_ =
       ComputeSkewport(visible_rect_in_layer_space_,
                       current_frame_time_in_seconds, ideal_contents_scale);
@@ -567,6 +651,7 @@ void PictureLayerTilingSet::UpdatePriorityRects(
       soon_border_rect_in_layer_space_.Contains(visible_rect_in_layer_space_));
   DCHECK(eventually_rect_in_layer_space_.Contains(
       soon_border_rect_in_layer_space_));
+#endif
 
   // Finally, update our visible rect history. Note that we use the original
   // visible rect here, since we want as accurate of a history as possible for

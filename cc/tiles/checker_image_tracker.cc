@@ -246,6 +246,13 @@ void CheckerImageTracker::ReleaseDirectPictureSettledDecodes(
 size_t CheckerImageTracker::max_concurrent_image_decodes_for_testing() const {
   return async_policy_ ? async_policy_->max_concurrent_image_decodes() : 1u;
 }
+
+void CheckerImageTracker::SetTickClockForTesting(
+    const base::TickClock* tick_clock) {
+  if (async_policy_) {
+    async_policy_->SetTickClockForTesting(tick_clock);
+  }
+}
 #endif
 
 void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
@@ -325,7 +332,7 @@ void CheckerImageTracker::DidFinishImageDecode(
       async_policy_->SetRecheckerableOnEviction(image_id, false);
     }
     if (images_pending_invalidation_.empty()) {
-      async_policy_->RecordPendingInvalidationStart(base::TimeTicks::Now());
+      async_policy_->RecordPendingInvalidationStart(async_policy_->NowTicks());
     }
     it->second.policy = DecodePolicy::SYNC;
     images_pending_invalidation_.insert(image_id);

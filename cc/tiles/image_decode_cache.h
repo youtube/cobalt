@@ -6,6 +6,7 @@
 #define CC_TILES_IMAGE_DECODE_CACHE_H_
 
 #include <atomic>
+#include <optional>
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
@@ -195,7 +196,16 @@ class CC_EXPORT ImageDecodeCache {
   virtual ClientId GenerateClientId();
 
 #if BUILDFLAG(IS_COBALT)
+  struct DirectPictureImageBinding {
+    uint32_t transfer_cache_id = 0;
+    SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
+    PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kNone;
+  };
+
   virtual bool HasCachedImageForDraw(const DrawImage& image) const;
+  virtual std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
+  virtual bool HasPendingTransferCacheUpload(const DrawImage& image) const;
 #endif
 
  protected:
