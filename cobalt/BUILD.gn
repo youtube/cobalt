@@ -58,6 +58,7 @@ group("gn_all") {
       # cobalt/build/testing/targets/*/test_targets.json, so they are not run
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
+      "//starboard/benchmark:drm_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
