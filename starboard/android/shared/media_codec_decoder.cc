@@ -466,12 +466,9 @@ bool MediaCodecDecoder::Flush() {
 
   // 2.2. Clean up pending_inputs and input_buffer/output_buffer indices.
   {
-    std::unique_lock lock(mutex_, std::defer_lock);
-    if (enable_codec_thread_improvements_) {
-      // The MediaCodec callback thread may still touch the shared state, so
-      // hold |mutex_| while resetting it.
-      lock.lock();
-    }
+    // The MediaCodec callback thread may still touch the shared state, so
+    // always hold |mutex_| while resetting it.
+    std::lock_guard lock(mutex_);
     number_of_pending_inputs_.store(0);
     pending_inputs_.clear();
     input_buffer_indices_.clear();
