@@ -97,6 +97,9 @@ public class BaseStarboardBridge {
   // Handles of the SbPlayers that are currently playing, i.e. whose playback rate is greater than
   // 0. The screen is kept on while it isn't empty. Guarded by itself.
   private final Set<Long> mActivePlayers = new HashSet<>();
+  // When true, FLAG_KEEP_SCREEN_ON remains set on any started activity regardless of active media
+  // playback (used by test activities to prevent mid-run screen sleep).
+  private volatile boolean mForceKeepScreenOn;
   private final Handler mMainHandler = new Handler(Looper.getMainLooper());
   private final CobaltSystemConfigChangeReceiver mSysConfigChangeReceiver;
   private final CobaltTextToSpeechHelper mTtsHelper;
@@ -353,7 +356,7 @@ public class BaseStarboardBridge {
     Log.i(TAG, "onActivityStop ran: " + activity);
     mActivities.put(activity, Boolean.FALSE);
     // Clears FLAG_KEEP_SCREEN_ON, as |activity| is now stopped. onActivityStart() sets it again if
-    // a player is still playing.
+    // a player is still playing or force-keep-on is enabled.
     updateKeepScreenOn(activity);
     if (isActivityLifecycleCoordinationEnabled()) {
       // Only suspend services and disable foreground config updates if no other activity instance
@@ -1007,10 +1010,19 @@ public class BaseStarboardBridge {
   }
 
   /**
-   * Sets FLAG_KEEP_SCREEN_ON on the window of |activity| if it is started and any player is
-   * playing, and clears it otherwise. Must be called on the UI thread. It always applies the latest
-   * state instead of the state at the time it was posted, so that calls posted from different
-   * threads can't be applied out of order.
+   * Forces FLAG_KEEP_SCREEN_ON on started activities even when no media player is playing. Can be
+   * called from any thread.
+   */
+  public void setForceKeepScreenOn(boolean forceKeepScreenOn) {
+    mForceKeepScreenOn = forceKeepScreenOn;
+    mMainHandler.post(() -> updateKeepScreenOn(mActivityHolder.get()));
+  }
+
+  /**
+   * Sets FLAG_KEEP_SCREEN_ON on the window of |activity| if it is started and either force-keep-on
+   * is enabled or any player is playing, and clears it otherwise. Must be called on the UI thread.
+   * It always applies the latest state instead of the state at the time it was posted, so that
+   * calls posted from different threads can't be applied out of order.
    */
   private void updateKeepScreenOn(Activity activity) {
     Window window = activity != null ? activity.getWindow() : null;
@@ -1024,7 +1036,7 @@ public class BaseStarboardBridge {
     synchronized (mActivePlayers) {
       hasActivePlayers = !mActivePlayers.isEmpty();
     }
-    boolean keepScreenOn = isStarted && hasActivePlayers;
+    boolean keepScreenOn = isStarted && (mForceKeepScreenOn || hasActivePlayers);
     boolean isKeepScreenOnSet =
         (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
     if (keepScreenOn == isKeepScreenOnSet) {
@@ -1032,7 +1044,7 @@ public class BaseStarboardBridge {
     }
     if (keepScreenOn) {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-      Log.i(TAG, "Screen keep-on enabled for media playback.");
+      Log.i(TAG, "Screen keep-on enabled.");
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
       Log.i(TAG, "Screen keep-on disabled.");

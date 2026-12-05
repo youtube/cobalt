@@ -17,10 +17,13 @@ package dev.cobalt.testing;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
+import android.view.WindowManager;
 import dev.cobalt.app.MainActivity;
+import dev.cobalt.coat.BaseStarboardBridge;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
@@ -48,9 +51,28 @@ public class CobaltTestActivity extends MainActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    enableWakeAndLockscreenDisplay();
     mReporter = new TestStatusReporter(this);
     mReporter.testRunStarted(Process.myPid());
     super.onCreate(savedInstanceState);
+    BaseStarboardBridge bridge = getStarboardBridge();
+    if (bridge != null) {
+      bridge.setForceKeepScreenOn(true);
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private void enableWakeAndLockscreenDisplay() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      setShowWhenLocked(true);
+      setTurnScreenOn(true);
+    } else {
+      getWindow()
+          .addFlags(
+              WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                  | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                  | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+    }
   }
 
   @Override
