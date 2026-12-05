@@ -16,7 +16,6 @@
 
 #include <string.h>
 
-#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -699,10 +698,37 @@ TEST_F(WasmPlayerHostTest, FreesSampleCopiesOnDeallocate) {
   NeedData(kSbMediaTypeAudio);
   ASSERT_TRUE(WriteSamples(player, kSbMediaTypeAudio, 1));
   EXPECT_EQ(host_->SampleCopiesForTesting(player), 1u);
-
-  deallocate_sample_(sb_player_, context_, buffer);
   task_environment_.RunUntilIdle();
+
+  // Frees the copy on the calling (Starboard) thread, without a task.
+  deallocate_sample_(sb_player_, context_, buffer);
+  EXPECT_TRUE(task_environment_.MainThreadIsIdle());
   EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+
+  // Ignores a buffer it doesn't hold, e.g. one deallocated twice.
+  deallocate_sample_(sb_player_, context_, buffer);
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+}
+
+TEST_F(WasmPlayerHostTest, FreesSampleDeallocatedDuringWrite) {
+  const uint32_t player = CreateAudioPlayer();
+  WriteAudioSamples(2);
+  WasmSbPlayerSampleInfo info = AudioSample(0);
+  info.audio_sample_info.stream_info.mime = kMime;
+  info.audio_sample_info.stream_info.mime_size = strlen(kAudioMime);
+  Write(kInfos, info);
+  EXPECT_CALL(sbplayer_, WriteSamples)
+      .WillOnce(
+          Invoke([&](SbPlayer, SbMediaType, const SbPlayerSampleInfo* s, int) {
+            deallocate_sample_(sb_player_, context_, s[0].buffer);
+            EXPECT_EQ(host_->SampleCopiesForTesting(player), 1u);
+            // The sample infos, stream infos included, stay valid until
+            // SbPlayerWriteSamples() returns (starboard/player.h).
+            EXPECT_STREQ(s[0].audio_sample_info.stream_info.mime, kAudioMime);
+          }));
+  NeedData(kSbMediaTypeAudio);
+  ASSERT_TRUE(WriteSamples(player, kSbMediaTypeAudio, 2));
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 1u);
 }
 
 TEST_F(WasmPlayerHostTest, KeepsSampleCopiesUntilDestroyReturns) {
@@ -1005,14 +1031,47 @@ TEST_F(WasmPlayerHostTest, CopiesGrowableMemoryAndStillReportsRelease) {
   EXPECT_EQ(host_->InPlaceSamplesForTesting(player), 0u);
   PollEvents();
 
-  deallocate_sample_(sb_player_, context_, written_[0]);
   task_environment_.RunUntilIdle();
+
+  // Frees the copy and reports it from the calling (Starboard) thread,
+  // without a task on the guest's.
+  deallocate_sample_(sb_player_, context_, written_[0]);
+  EXPECT_TRUE(task_environment_.MainThreadIsIdle());
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
   const std::vector<WasmSbEvent> events = PollEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].kind, kWasmSbEventSampleReleased);
   EXPECT_EQ(events[0].player, player);
   EXPECT_EQ(events[0].a, static_cast<int32_t>(kBuffer));
-  EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+
+  // Ignores a buffer it doesn't hold, e.g. one deallocated twice.
+  deallocate_sample_(sb_player_, context_, written_[0]);
+  EXPECT_TRUE(PollEvents().empty());
+}
+
+TEST_F(WasmPlayerHostTest, ReportsNoCopyReleasedAfterDestroy) {
+  const uint32_t player = CreateAudioPlayer();
+  WriteAudioSamples(1);
+  RecordWrites();
+  NeedData(kSbMediaTypeAudio);
+  ASSERT_TRUE(
+      WriteSamplesInPlace(player, kSbMediaTypeAudio, 1, /*growable=*/true));
+  ASSERT_EQ(written_.size(), 1u);
+  const void* copy = written_[0];
+  PollEvents();
+
+  EXPECT_CALL(sbplayer_, Destroy(sb_player_)).WillOnce(Invoke([&](SbPlayer p) {
+    // Starboard may still read, and deallocate, the copy until it returns.
+    EXPECT_EQ(*static_cast<const uint8_t*>(copy), 0xa0);
+    deallocate_sample_(p, context_, copy);
+    delete reinterpret_cast<::media::MockSbPlayer*>(p);
+  }));
+  host_->Destroy(player);
+  task_environment_.RunUntilIdle();
+  // Only Destroyed, which releases the player's samples, is reported.
+  const std::vector<WasmSbEvent> events = PollEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].kind, kWasmSbEventPlayerDestroyed);
 }
 
 TEST_F(WasmPlayerHostTest, CopiesInPlaceSamplesWithoutAMemoryReference) {
@@ -1050,15 +1109,14 @@ TEST_F(WasmPlayerHostTest, CopiesInPlaceSamplesWithSideData) {
   PollEvents();
   deallocate_sample_(sb_player_, context_, written_[1]);
   deallocate_sample_(sb_player_, context_, written_[0]);
-  task_environment_.RunUntilIdle();
+  // Both are reported from Starboard's thread, in deallocation order, with
+  // their guest offsets.
   const std::vector<WasmSbEvent> events = PollEvents();
   ASSERT_EQ(events.size(), 2u);
-  // The in-place one is reported from Starboard's thread, the copy from the
-  // host's sequence; both carry their guest offset.
-  std::vector<int32_t> offsets = {events[0].a, events[1].a};
-  std::sort(offsets.begin(), offsets.end());
-  EXPECT_EQ(offsets[0], static_cast<int32_t>(kBuffer));
-  EXPECT_EQ(offsets[1], static_cast<int32_t>(kBuffer + 1));
+  EXPECT_EQ(events[0].a, static_cast<int32_t>(kBuffer + 1));
+  EXPECT_EQ(events[1].a, static_cast<int32_t>(kBuffer));
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+  EXPECT_EQ(host_->InPlaceSamplesForTesting(player), 0u);
 }
 
 TEST_F(WasmPlayerHostTest, HoldsGuestMemoryUntilDestroyReturns) {

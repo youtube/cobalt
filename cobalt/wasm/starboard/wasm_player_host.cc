@@ -233,26 +233,28 @@ GeometrySubscriberBinder& GetGeometrySubscriberBinder() {
   return *binder;
 }
 
-// A written sample and what its SbPlayerSampleInfo points to.
+// A copied sample: what its SbPlayerSampleInfo points to until Starboard
+// deallocates the sample.
 struct SampleCopy {
   std::vector<uint8_t> buffer;
   std::vector<uint8_t> side_data_bytes;
   SbPlayerSampleSideData side_data = {};
-  StreamInfoStorage stream_info;
   // Written by writeSamplesInPlace() but copied: reported as released, at
   // its guest offset, when Starboard deallocates the copy.
   bool report_release = false;
   uint32_t guest_buffer = 0;
 };
 
-// `in_place`: `out` points at the sample's bytes in guest memory instead of
-// `copy->buffer`. The rest is copied either way, so the checks below hold
-// whatever the guest writes later.
+// Without a `copy`, `out` points at the sample's bytes in guest memory
+// (in place), and the sample must have no side data. The rest is copied
+// either way, so the checks below hold whatever the guest writes later.
+// `stream_info` must outlive SbPlayerWriteSamples(), which may deallocate
+// the sample, and `copy` with it, before it returns.
 bool ResolveSample(GuestMemory& memory,
                    SbMediaType type,
                    const WasmSbPlayerSampleInfo& in,
-                   bool in_place,
                    SampleCopy* copy,
+                   StreamInfoStorage* stream_info,
                    SbPlayerSampleInfo* out) {
   // An empty buffer would be null, which decoders dereference (e.g.
   // SB_CHECK(buffer) in AC-3 passthrough). Negative or huge timestamps trip
@@ -263,7 +265,10 @@ bool ResolveSample(GuestMemory& memory,
     return false;
   }
   const uint8_t* buffer = nullptr;
-  if (in_place) {
+  if (!copy) {
+    if (in.side_data_count != 0) {
+      return false;
+    }
     buffer = memory.Bytes(in.buffer, in.buffer_size);
   } else if (memory.ReadBytes(in.buffer, in.buffer_size, &copy->buffer)) {
     buffer = copy->buffer.data();
@@ -294,7 +299,7 @@ bool ResolveSample(GuestMemory& memory,
     // A sample without a codec leaves AdaptiveAudioDecoder without a decoder,
     // which a later end of stream dereferences.
     if (audio.stream_info.codec == kSbMediaAudioCodecNone ||
-        !ResolveAudioStreamInfo(memory, audio.stream_info, &copy->stream_info,
+        !ResolveAudioStreamInfo(memory, audio.stream_info, stream_info,
                                 &out->audio_sample_info.stream_info)) {
       return false;
     }
@@ -305,7 +310,7 @@ bool ResolveSample(GuestMemory& memory,
   } else {
     const WasmSbMediaVideoSampleInfo& video = in.video_sample_info;
     if (video.stream_info.codec == kSbMediaVideoCodecNone ||
-        !ResolveVideoStreamInfo(memory, video.stream_info, &copy->stream_info,
+        !ResolveVideoStreamInfo(memory, video.stream_info, stream_info,
                                 &out->video_sample_info.stream_info)) {
       return false;
     }
@@ -332,6 +337,9 @@ struct WasmPlayerHost::CallbackContext {
   std::string error_message GUARDED_BY(lock);
   // Indexed by SbMediaType.
   bool needs_data[kSbMediaTypeVideo + 1] GUARDED_BY(lock) = {};
+  // Sample copies, freed on the Starboard thread that deallocates them, so
+  // that a sample costs no task on the guest's thread.
+  std::map<const void*, std::unique_ptr<SampleCopy>> samples GUARDED_BY(lock);
   // The guest memories writeSamplesInPlace() passed bytes of, kept alive
   // until SbPlayerDestroy() returns; a deallocated sample within one was
   // written in place.
@@ -358,7 +366,6 @@ struct WasmPlayerHost::Player {
   uint32_t surface = 0;
   std::optional<Bounds> bounds;
   std::unique_ptr<CallbackContext> context;
-  std::map<const void*, std::unique_ptr<SampleCopy>> samples;
 };
 
 WasmPlayerHost::WasmPlayerHost(scoped_refptr<EventQueue> events,
@@ -691,55 +698,54 @@ bool WasmPlayerHost::WriteSamplesImpl(GuestMemory& memory,
     pin = memory.Pin();
   }
   std::vector<std::unique_ptr<SampleCopy>> copies;
-  // Per sample: whether it is passed in place. In-place samples keep their
-  // stream info strings here only during the call: Starboard copies them.
-  // Sized once, so the strings don't move.
-  std::vector<bool> referenced(count);
-  std::vector<SampleCopy> transient(pin ? count : 0);
+  // Starboard needs the stream infos only until SbPlayerWriteSamples()
+  // returns. Sized once, so the strings don't move.
+  std::vector<StreamInfoStorage> stream_infos(count);
   std::vector<SbPlayerSampleInfo> samples(count);
   for (uint32_t i = 0; i < count; ++i) {
     WasmSbPlayerSampleInfo info;
     memcpy(&info, infos + i * sizeof(info), sizeof(info));
     // Side data is rare (WebM BlockAdditional): such a sample is copied, as
     // Starboard may read its side data until it deallocates the sample.
-    referenced[i] = pin && info.side_data_count == 0;
     SampleCopy* copy = nullptr;
-    if (referenced[i]) {
-      copy = &transient[i];
-    } else {
+    if (!pin || info.side_data_count != 0) {
       copies.push_back(std::make_unique<SampleCopy>());
       copy = copies.back().get();
       copy->report_release = in_place;
       copy->guest_buffer = info.buffer;
     }
-    if (!ResolveSample(memory, type, info, referenced[i], copy, &samples[i])) {
+    if (!ResolveSample(memory, type, info, copy, &stream_infos[i],
+                       &samples[i])) {
       return false;
     }
   }
   ClearNeedsData(*p, type);
-  for (std::unique_ptr<SampleCopy>& copy : copies) {
-    const void* buffer = copy->buffer.data();
-    p->samples[buffer] = std::move(copy);
-  }
-  const uint32_t in_place_count =
-      count - static_cast<uint32_t>(
-                  std::count(referenced.begin(), referenced.end(), false));
-  if (in_place_count) {
-    const base::span<uint8_t> whole = memory.Whole();
-    const uintptr_t begin = reinterpret_cast<uintptr_t>(whole.data());
+  const uint32_t in_place_count = count - static_cast<uint32_t>(copies.size());
+  const base::span<uint8_t> whole =
+      in_place_count ? memory.Whole() : base::span<uint8_t>();
+  const uintptr_t begin = reinterpret_cast<uintptr_t>(whole.data());
+  {
+    // Before the write, which may deallocate samples; not held across it.
     base::AutoLock lock(p->context->lock);
-    auto& pins = p->context->pins;
-    auto it = std::find_if(pins.begin(), pins.end(), [&](const auto& existing) {
-      return existing.owner == pin && existing.begin == begin;
-    });
-    if (it == pins.end()) {
-      pins.push_back({pin, begin, begin + whole.size()});
-    } else {
-      // The same store grown in place (32-bit V8 may report a growable
-      // memory as fixed): earlier samples stay where they were.
-      it->end = std::max<uintptr_t>(it->end, begin + whole.size());
+    for (std::unique_ptr<SampleCopy>& copy : copies) {
+      const void* buffer = copy->buffer.data();
+      p->context->samples[buffer] = std::move(copy);
     }
-    p->context->in_place_held += in_place_count;
+    if (in_place_count) {
+      auto& pins = p->context->pins;
+      auto it =
+          std::find_if(pins.begin(), pins.end(), [&](const auto& existing) {
+            return existing.owner == pin && existing.begin == begin;
+          });
+      if (it == pins.end()) {
+        pins.push_back({pin, begin, begin + whole.size()});
+      } else {
+        // The same store grown in place (32-bit V8 may report a growable
+        // memory as fixed): earlier samples stay where they were.
+        it->end = std::max<uintptr_t>(it->end, begin + whole.size());
+      }
+      p->context->in_place_held += in_place_count;
+    }
   }
   sbplayer_->WriteSamples(p->sb_player, type, samples.data(),
                           static_cast<int>(count));
@@ -930,7 +936,11 @@ bool WasmPlayerHost::CanChangeType(GuestMemory& memory,
 
 size_t WasmPlayerHost::SampleCopiesForTesting(uint32_t player) {
   Player* p = Find(player);
-  return p ? p->samples.size() : 0;
+  if (!p) {
+    return 0;
+  }
+  base::AutoLock lock(p->context->lock);
+  return p->context->samples.size();
 }
 
 size_t WasmPlayerHost::InPlaceSamplesForTesting(uint32_t player) {
@@ -1014,25 +1024,6 @@ void WasmPlayerHost::OnDestroyFinished() {
   --pending_destroys_;
 }
 
-void WasmPlayerHost::OnDeallocateSample(uint32_t player,
-                                        const void* sample_buffer) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  Player* p = Find(player);
-  if (!p) {
-    return;
-  }
-  auto it = p->samples.find(sample_buffer);
-  if (it == p->samples.end()) {
-    return;
-  }
-  if (it->second->report_release) {
-    PushEvent(p->context.get(),
-              {kWasmSbEventSampleReleased, 0,
-               static_cast<int32_t>(it->second->guest_buffer), 0, 0});
-  }
-  p->samples.erase(it);
-}
-
 // static
 void WasmPlayerHost::PushEvent(void* context, WasmSbEvent event) {
   auto* ctx = static_cast<CallbackContext*>(context);
@@ -1048,26 +1039,37 @@ void WasmPlayerHost::DeallocateSampleCB(SbPlayer /*player*/,
                                         void* context,
                                         const void* sample_buffer) {
   auto* ctx = static_cast<CallbackContext*>(context);
+  const uintptr_t address = reinterpret_cast<uintptr_t>(sample_buffer);
+  std::unique_ptr<SampleCopy> copy;
   {
-    // A sample written in place has nothing of the host's to free: report it
-    // from here, without a trip through the host's sequence.
-    const uintptr_t address = reinterpret_cast<uintptr_t>(sample_buffer);
     base::AutoLock lock(ctx->lock);
-    for (const CallbackContext::Pin& pin : ctx->pins) {
-      if (address >= pin.begin && address < pin.end) {
-        DCHECK_GT(ctx->in_place_held, 0u);
-        --ctx->in_place_held;
-        if (!ctx->destroyed) {
-          ctx->events->Push({kWasmSbEventSampleReleased, ctx->player,
-                             static_cast<int32_t>(address - pin.begin), 0, 0});
+    std::optional<int32_t> released;
+    auto it = ctx->samples.find(sample_buffer);
+    if (it != ctx->samples.end()) {
+      if (it->second->report_release) {
+        released = static_cast<int32_t>(it->second->guest_buffer);
+      }
+      copy = std::move(it->second);
+      ctx->samples.erase(it);
+    } else {
+      // A sample written in place has nothing of the host's to free.
+      for (const CallbackContext::Pin& pin : ctx->pins) {
+        if (address >= pin.begin && address < pin.end) {
+          DCHECK_GT(ctx->in_place_held, 0u);
+          --ctx->in_place_held;
+          released = static_cast<int32_t>(address - pin.begin);
+          break;
         }
-        return;
       }
     }
+    // Under `lock`, like PushEvent(): Destroy() drops the player's queued
+    // events after setting `destroyed`, so none can follow.
+    if (released && !ctx->destroyed) {
+      ctx->events->Push(
+          {kWasmSbEventSampleReleased, ctx->player, *released, 0, 0});
+    }
   }
-  ctx->events->task_runner()->PostTask(
-      FROM_HERE, base::BindOnce(&WasmPlayerHost::OnDeallocateSample, ctx->host,
-                                ctx->player, sample_buffer));
+  // `copy` is freed here, outside the lock.
 }
 
 // static
