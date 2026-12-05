@@ -151,7 +151,7 @@ if (is_ios && target_platform == "tvos") {
     data_deps = [ "//tools/v8_context_snapshot" ]
 
     bundle_identifier = cobalt_bundle_identifier
-    entitlements_path = "//cobalt/shell/app/tvos-entitlements.plist"
+    entitlements_path = "//build/config/ios/entitlements.plist"
     info_plist = cobalt_info_plist
   }
 
