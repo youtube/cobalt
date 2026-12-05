@@ -146,8 +146,8 @@ public class MainActivity extends BaseCobaltActivity {
     // Punch-out video needs SurfaceFlinger to blend this window over the VideoSurfaceView below
     window.setFormat(PixelFormat.TRANSLUCENT);
 
-    // The surface isn't available immediately, so we wait for the callback, store the surface
-    // and only then start the loader.
+    // The surface isn't available immediately, so wait for the callback to store it and, when
+    // requiresSurfaceToStart() is true, start the loader.
     window.takeSurface(
         new SurfaceHolder.Callback2() {
           @Override
@@ -157,14 +157,9 @@ public class MainActivity extends BaseCobaltActivity {
             // holder, so the translucent PixelFormat needs to be set again
             holder.setFormat(PixelFormat.TRANSLUCENT);
             MainActivityJni.get().nativeOnSurfaceCreated(holder.getSurface());
-            if (!MainActivityJni.get().isLoaderStarted()) {
-              // Spawn the loader thread.
-              MainActivityJni.get().startLoader();
-              // Required for CI test automation to detect browser process initialization.
-              Log.i(TAG, "Browser process init succeeded");
-            } else {
-              // Coming back from background. Reveal and focus only after the new
-              // surface is in place
+            if (!startLoaderIfNeeded()) {
+              // Loader is already running (e.g. coming back from background or after headless
+              // start). Reveal and focus only after the new surface is in place.
               MainActivityJni.get().nativeSendFocusEvent();
             }
           }
@@ -203,6 +198,29 @@ public class MainActivity extends BaseCobaltActivity {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       mBackInvokedCallback = OnBackInvokedHelper.register(this);
     }
+
+    if (!requiresSurfaceToStart()) {
+      startLoaderIfNeeded();
+    }
+  }
+
+  /**
+   * Returns whether starting the native loader must wait for Android to provide a window surface.
+   */
+  protected boolean requiresSurfaceToStart() {
+    return true;
+  }
+
+  /** Starts the native loader if not already running; returns true if this call started it. */
+  private boolean startLoaderIfNeeded() {
+    if (MainActivityJni.get().isLoaderStarted()) {
+      return false;
+    }
+    // Spawn the loader thread.
+    MainActivityJni.get().startLoader();
+    // Required for CI test automation to detect browser process initialization.
+    Log.i(TAG, "Browser process init succeeded");
+    return true;
   }
 
   /**
