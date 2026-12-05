@@ -122,9 +122,14 @@ void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
     base::CommandLine* command_line,
     bool is_visible,
     std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas) {
-  // Preload launches compile the startup shaders off the user's path.
-  if (is_visible ||
-      command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache)) {
+  // Preload launches compile startup shaders off the user's path; visible
+  // launches persist GrShaderCache when kCobaltGpuShaderDiskCache is enabled.
+  const bool feature_enabled =
+      base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache);
+  const bool preload_enabled =
+      !is_visible &&
+      !command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache);
+  if (!feature_enabled && !preload_enabled) {
     return;
   }
   command_line->RemoveSwitch(switches::kDisableGpuShaderDiskCache);

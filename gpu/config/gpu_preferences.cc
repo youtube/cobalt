@@ -4,6 +4,7 @@
 
 #include "gpu/config/gpu_preferences.h"
 
+#include <limits>
 #include <string_view>
 
 #include "base/base64.h"
@@ -46,6 +47,18 @@ size_t GetDefaultGpuDiskCacheSize() {
     cache_size = custom_cache_size;
   } else {
     cache_size = kDefaultMaxProgramCacheMemoryBytes;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+    if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
+      const int size_kb = ::features::kCobaltGpuShaderDiskCacheSizeKb.Get();
+      if (size_kb > 0) {
+        const size_t size_kb_unsigned = static_cast<size_t>(size_kb);
+        cache_size =
+            size_kb_unsigned <= (std::numeric_limits<size_t>::max() / 1024)
+                ? size_kb_unsigned * 1024
+                : std::numeric_limits<size_t>::max();
+      }
+    }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
   }
 #else   // !BUILDFLAG(IS_ANDROID)
   cache_size = base::SysInfo::IsLowEndDevice()

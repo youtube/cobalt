@@ -83,9 +83,10 @@ class CobaltMainDelegate : public content::ShellMainDelegate {
   // TV; 2 MB leaves headroom.
   static constexpr int kPreloadGrShaderDiskCacheSizeKB = 2048;
 
-  // Enables the GrShaderCache for preload launches unless
-  // --disable-preload-gpu-shader-disk-cache is set. If `resolved_quotas` is
-  // provided, uses its GPU shader cache quota instead of re-resolving quotas.
+  // Enables the GrShaderCache for preload launches (unless
+  // --disable-preload-gpu-shader-disk-cache is set) and for launches where
+  // kCobaltGpuShaderDiskCache is enabled. If `resolved_quotas` is provided,
+  // uses its GPU shader cache quota instead of re-resolving quotas.
   static void ApplyPreloadGpuShaderDiskCache(
       base::CommandLine* command_line,
       bool is_visible,
