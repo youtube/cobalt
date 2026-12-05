@@ -150,7 +150,7 @@ class MediaCodecBridge {
     public static final String VIDEO_AV1 = "video/av01";
   }
 
-  private FrameRateEstimator mFrameRateEstimator = null;
+  private final @Nullable FrameRateEstimator mFrameRateEstimator;
   private final AtomicInteger mActiveOutputBuffers = new AtomicInteger(0);
   private volatile MediaFormatWrapper mActiveFormat = null;
 
@@ -291,12 +291,13 @@ class MediaCodecBridge {
     }
   }
 
-  public MediaCodecBridge(
+  MediaCodecBridge(
       long nativeMediaCodecBridge,
       MediaCodec mediaCodec,
       String codecName,
       int tunnelModeAudioSessionId,
-      boolean enableFrameRendererListener) {
+      boolean enableFrameRendererListener,
+      boolean enableFrameRateEstimator) {
     if (mediaCodec == null) {
       throw new IllegalArgumentException();
     }
@@ -305,6 +306,10 @@ class MediaCodecBridge {
     mCodecName = codecName != null ? codecName : "unknown";
     mIsTunnelingPlayback = tunnelModeAudioSessionId != TunnelModeAudioSessionId.NONE;
     mEnableFrameRendererListener = enableFrameRendererListener;
+    // Operating-rate estimation applies only to video decoders; calling setParameters() with
+    // KEY_OPERATING_RATE on audio decoders perturbs OMX/SoftAAC2 mid-stream on Android 11.
+    mFrameRateEstimator =
+        enableFrameRateEstimator ? MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback) : null;
     mCallback =
         new MediaCodec.Callback() {
           @Override
@@ -398,7 +403,6 @@ class MediaCodecBridge {
     if (mIsTunnelingPlayback) {
       setupTunnelingPlayback();
     }
-    mFrameRateEstimator = MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback);
   }
 
   private boolean isDecodeOnlyFlagEnabled() {
@@ -501,7 +505,8 @@ class MediaCodecBridge {
             mediaCodec,
             decoderName,
             tunnelModeAudioSessionId,
-            enableFrameRendererListener);
+            enableFrameRendererListener,
+            /* enableFrameRateEstimator= */ true);
     bridge.mSkipVideoFramesOver60Fps = skipVideoFramesOver60Fps;
     MediaCodecOutputTracker.get().register(bridge);
     MediaFormat mediaFormat =
