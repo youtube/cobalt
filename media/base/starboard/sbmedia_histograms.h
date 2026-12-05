@@ -42,6 +42,14 @@ inline constexpr char kSbAudioSinkCreateHistogram[] =
 inline constexpr char kSbAudioSinkCreateSubsequentHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkCreate.Subsequent";
 
+// Latency of SbMediaCanPlayMimeAndKeySystem(). The first call in the process is
+// always recorded; subsequent calls are subsampled to avoid hot-path overhead.
+inline constexpr char kSbMediaCanPlayMimeAndKeySystemHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem";
+
+inline constexpr char kSbMediaCanPlayMimeAndKeySystemSubsequentHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem.Subsequent";
+
 // Latency of the Starboard call that creates the player: SbPlayerCreate(), or
 // SbUrlPlayerCreate() for the tvOS URL player. Every call is recorded,
 // including ones that fail to create a valid player. The first call in the

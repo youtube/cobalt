@@ -473,6 +473,26 @@ Always run the pretty print utility on this file after editing:
 </histogram>
 
 <histogram
+    name="Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem{Occurrence}"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard MIME and key system capability query latency. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by SbMediaCanPlayMimeAndKeySystem() via
+    DefaultSbMediaInterface (covering MediaSource.isTypeSupported(),
+    HTMLMediaElement.canPlayType(), EME key system selection, MediaCapabilities,
+    MimeUtil, and splash video support checks). Recorded for {Occurrence}.
+  </summary>
+  <token key="Occurrence">
+    <variant name="" summary="only the first call in the process"/>
+    <variant name=".Subsequent"
+        summary="a 1% subsample of calls after the first"/>
+  </token>
+</histogram>
+
+<histogram
     name="Cobalt.Media.LatencyTiming.SbPlayerCreateToInitialized{Occurrence}"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard player initialization latency. -->
