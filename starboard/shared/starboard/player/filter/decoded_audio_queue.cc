@@ -109,19 +109,24 @@ int DecodedAudioQueue::InternalRead(int frames,
       // if |dest| is NULL, there's no need to copy.
       if (dest) {
         SB_DCHECK_EQ(buffer.channels(), dest->channels());
+        const size_t source_offset =
+            static_cast<size_t>(buffer.channels() * current_buffer_offset);
+        const size_t dest_offset =
+            static_cast<size_t>(dest->channels() * (dest_frame_offset + taken));
+        const size_t sample_count =
+            static_cast<size_t>(copied * dest->channels());
         if (dest->sample_type() == kSbMediaAudioSampleTypeFloat32) {
-          const float* source = reinterpret_cast<const float*>(buffer.data()) +
-                                buffer.channels() * current_buffer_offset;
-          float* destination = reinterpret_cast<float*>(dest->data()) +
-                               dest->channels() * (dest_frame_offset + taken);
-          memcpy(destination, source, copied * dest->channels() * 4);
+          auto source =
+              buffer.as_span<float>().subspan(source_offset, sample_count);
+          auto destination =
+              dest->as_span<float>().subspan(dest_offset, sample_count);
+          std::copy(source.begin(), source.end(), destination.begin());
         } else {
-          const int16_t* source =
-              reinterpret_cast<const int16_t*>(buffer.data()) +
-              buffer.channels() * current_buffer_offset;
-          int16_t* destination = reinterpret_cast<int16_t*>(dest->data()) +
-                                 dest->channels() * (dest_frame_offset + taken);
-          memcpy(destination, source, copied * dest->channels() * 2);
+          auto source =
+              buffer.as_span<int16_t>().subspan(source_offset, sample_count);
+          auto destination =
+              dest->as_span<int16_t>().subspan(dest_offset, sample_count);
+          std::copy(source.begin(), source.end(), destination.begin());
         }
       }
 

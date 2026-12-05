@@ -21,6 +21,7 @@
 
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
+#include "starboard/common/span.h"
 #include "starboard/shared/starboard/media/media_util.h"
 
 namespace starboard {
@@ -157,27 +158,6 @@ const float kFivePointOneToQuadMatrix[] = {
     1.0f,
 };
 
-// Get the samples of frames at |frame_index|.
-template <typename SampleType>
-const SampleType* GetInterleavedSamplesOfFrame(const DecodedAudio& input,
-                                               int frame_index) {
-  const SampleType* input_buffer =
-      reinterpret_cast<const SampleType*>(input.data());
-  return input_buffer + frame_index * input.channels();
-}
-
-template <typename SampleType>
-void StoreInterleavedSamplesOfFrame(const SampleType* samples,
-                                    DecodedAudio* destination,
-                                    int frame_index) {
-  SampleType* dest_buffer = reinterpret_cast<SampleType*>(destination->data());
-  for (int channel_index = 0; channel_index < destination->channels();
-       channel_index++) {
-    dest_buffer[frame_index * destination->channels() + channel_index] =
-        samples[channel_index];
-  }
-}
-
 template <typename SampleType>
 SampleType ClipSample(float sample);
 
@@ -197,22 +177,19 @@ int16_t ClipSample<int16_t>(float sample) {
   return sample;
 }
 
-// Apply a matrix of [number_of_output_samples, number_of_input_samples] to
-// |input_samples| and store the result in |output_samples|.
+// Apply a matrix of [output_frame.size(), input_frame.size()] to |input_frame|
+// and store the result in |output_frame|.
 template <typename SampleType>
-void MixFrameWithMatrix(const SampleType* input_frame,
-                        int number_of_input_channels,
+void MixFrameWithMatrix(span<const SampleType> input_frame,
                         const float* matrix,
-                        SampleType* output_frame,
-                        int number_of_output_channels) {
-  for (int output_index = 0; output_index < number_of_output_channels;
+                        span<SampleType> output_frame) {
+  const size_t input_channels = input_frame.size();
+  for (size_t output_index = 0; output_index < output_frame.size();
        output_index++) {
     float output_sample = 0;
-    for (int input_index = 0; input_index < number_of_input_channels;
-         input_index++) {
-      output_sample +=
-          input_frame[input_index] *
-          matrix[output_index * number_of_input_channels + input_index];
+    for (size_t input_index = 0; input_index < input_channels; input_index++) {
+      output_sample += input_frame[input_index] *
+                       matrix[output_index * input_channels + input_index];
     }
     output_frame[output_index] = ClipSample<SampleType>(output_sample);
   }
@@ -304,17 +281,19 @@ DecodedAudio AudioChannelLayoutMixerImpl::Mix(DecodedAudio input) {
 template <typename SampleType>
 DecodedAudio AudioChannelLayoutMixerImpl::Mix(const DecodedAudio& input,
                                               const float* matrix) {
-  size_t frames = input.frames();
+  const size_t frames = static_cast<size_t>(input.frames());
+  const size_t input_channels = static_cast<size_t>(input.channels());
+  const size_t output_channels = static_cast<size_t>(output_channels_);
   DecodedAudio output(
       output_channels_, sample_type_, input.timestamp(),
-      frames * output_channels_ * GetBytesPerSample(sample_type_));
-  SampleType output_buffer[8];
+      frames * output_channels * GetBytesPerSample(sample_type_));
+  span<const SampleType> input_samples = input.as_span<SampleType>();
+  span<SampleType> output_samples = output.as_span<SampleType>();
   for (size_t frame_index = 0; frame_index < frames; frame_index++) {
-    const SampleType* interleavedSamplesOfFrame =
-        GetInterleavedSamplesOfFrame<SampleType>(input, frame_index);
-    MixFrameWithMatrix(interleavedSamplesOfFrame, input.channels(), matrix,
-                       output_buffer, output_channels_);
-    StoreInterleavedSamplesOfFrame(output_buffer, &output, frame_index);
+    MixFrameWithMatrix(
+        input_samples.subspan(frame_index * input_channels, input_channels),
+        matrix,
+        output_samples.subspan(frame_index * output_channels, output_channels));
   }
   return output;
 }
