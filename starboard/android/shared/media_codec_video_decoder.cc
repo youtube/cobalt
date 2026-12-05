@@ -530,8 +530,7 @@ MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
     if (tunnel_mode_audio_session_id_.has_value()) {
       video_surface_->Reset();
     } else if (output_mode_ == kSbPlayerOutputModePunchOut &&
-               !apply_transaction_to_frame_on_surface_cleanup_ &&
-               decode_target_graphics_context_provider_) {
+               !apply_transaction_to_frame_on_surface_cleanup_) {
       video_surface_->CleanUp(decode_target_graphics_context_provider_);
     }
   }
