@@ -248,6 +248,32 @@ BASE_FEATURE(kCobaltReduceStarboardThreadStackSize,
              "CobaltReduceStarboardThreadStackSize",
              FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+BASE_FEATURE(kCobaltMseEviction,
+             "CobaltMseEviction",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackBudgetMb,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:back_budget_mb",
+                   20);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionBackMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:back_ms",
+                   -1);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMseEvictionReachMs,
+                   &kCobaltMseEviction,
+                   "CobaltMseEviction:reach_ms",
+                   30000);
+
+BASE_FEATURE(kCobaltMediaPoolBlockRelease,
+             "CobaltMediaPoolBlockRelease",
+             FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Controls caching within BASE_FEATURE_PARAM(). This is feature-controlled

@@ -17,7 +17,9 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -75,6 +77,11 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
       // decommit (e.g. on memory pressure). Unlike |enable_decommit_on_idle|,
       // idle blocks are not decommitted incrementally on later allocations.
       bool enable_decommit_only_on_memory_pressure = false;
+      // Whether to release individual empty fallback blocks back to the OS
+      // during active playback once they exceed |retain_blocks| and remain
+      // unused for |per_block_release_grace_us|.
+      bool release_empty_fallback_blocks = false;
+      int64_t per_block_release_grace_us = 0;
     };
 
     virtual ~Strategy() {}
@@ -127,6 +134,14 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   // TODO(b/460292554): To be deprecated with h5vcc settings.
   static base::expected<void, std::string> SetSetting(const std::string& name,
                                                       int value);
+
+#if BUILDFLAG(IS_COBALT)
+  // Overrides the CobaltMediaPoolBlockRelease per-block release grace delay
+  // before the strategy is created, allowing deterministic unit tests without
+  // sleeping for the production 5 s grace window.
+  void SetPerBlockReleaseGraceForTesting(base::TimeDelta grace)
+      LOCKS_EXCLUDED(mutex_);
+#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   // Thread-safe state container for periodic decommit tasks running on
@@ -204,6 +219,11 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   // (e.g. from h5vcc settings) is in use, in which case memory pressure is
   // ignored.
   bool is_decommit_on_pressure_strategy_ GUARDED_BY(mutex_) = false;
+  bool periodic_release_loop_needed_ GUARDED_BY(mutex_) = false;
+#if BUILDFLAG(IS_COBALT)
+  std::optional<int64_t> per_block_release_grace_us_for_testing_
+      GUARDED_BY(mutex_);
+#endif  // BUILDFLAG(IS_COBALT)
   bool is_suspended_ GUARDED_BY(mutex_) = false;
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)

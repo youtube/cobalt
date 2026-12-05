@@ -10,6 +10,9 @@
 #include "media/filters/source_buffer_stream.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -17,7 +20,15 @@
 
 #include "base/functional/bind.h"
 #include "base/trace_event/trace_event.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#include "base/numerics/safe_conversions.h"
+#include "base/tracing_buildflags.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/demuxer_memory_limit.h"
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "media/base/media_client.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/base/media_switches.h"
 #include "media/base/stream_parser_buffer.h"
 #include "media/base/timestamp_constants.h"
@@ -144,6 +155,48 @@ std::string BufferQueueMetadataToLogString(
   return result.str();
 }
 
+#if BUILDFLAG(IS_COBALT)
+// Small-video retention floor: skip proactive horizon/reachability eviction
+// while the video stream holds at most 12 MiB.
+constexpr size_t kCobaltSmallVideoFloorBytes = 12 * 1024 * 1024;
+
+// Multiple of the stream's largest appended buffer reserved as fragmentation
+// headroom inside committed pool capacity for ride-the-slack eviction, so
+// large keyframes fit into free holes without forcing a new slab when
+// evictable back buffer remains (scales across 1080p / 4K / 8K; capped at 1/8
+// of pool capacity).
+constexpr uint64_t kSlackHeadroomMaxBufferMultiplier = 8;
+
+// Safety ceilings for protecting a single newly-appended disjoint ahead-preload
+// range (e.g. TVHTML5 pseudo-gapless Shorts/DIBS +100 s preload) from
+// reachability eviction. Large or long stale ranges never qualify.
+constexpr size_t kCobaltAheadPreloadMaxBytes = 8 * 1024 * 1024;
+constexpr base::TimeDelta kCobaltAheadPreloadMaxDuration = base::Seconds(15);
+
+bool IsWithinCobaltAheadPreloadCap(const SourceBufferRange& range) {
+  const base::TimeDelta start = range.GetStartTimestamp();
+  const base::TimeDelta end = range.GetBufferedEndTimestamp();
+  return range.GetMemoryUsage() <= kCobaltAheadPreloadMaxBytes &&
+         start != kNoTimestamp && end != kNoTimestamp && end >= start &&
+         (end - start) <= kCobaltAheadPreloadMaxDuration;
+}
+
+size_t MiBToBytesClamped(int mb) {
+  if (mb <= 0) {
+    return 0;
+  }
+  constexpr size_t kBytesPerMiB = 1024 * 1024;
+  constexpr size_t kMaxSafeMiB =
+      std::numeric_limits<size_t>::max() / kBytesPerMiB;
+  return std::min(static_cast<size_t>(mb), kMaxSafeMiB) * kBytesPerMiB;
+}
+
+uint64_t NextVideoTraceStreamId() {
+  static std::atomic<uint64_t> next_id{1};
+  return next_id.fetch_add(1, std::memory_order_relaxed);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 }  // namespace
 
 SourceBufferStream::SourceBufferStream(const AudioDecoderConfig& audio_config,
@@ -174,10 +227,40 @@ SourceBufferStream::SourceBufferStream(const VideoDecoderConfig& video_config,
                                                      &video_config)) {
   DCHECK(video_config.IsValidConfig());
   video_configs_.push_back(video_config);
+#if BUILDFLAG(IS_COBALT)
+  trace_stream_id_ = NextVideoTraceStreamId();
+#endif  // BUILDFLAG(IS_COBALT)
   DVLOG(2) << __func__ << ": video_buffer_size= " << memory_limit_;
 }
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(ENABLE_BASE_TRACING)
+SourceBufferStream::~SourceBufferStream() {
+  if (GetType() == SourceBufferStreamType::kVideo && trace_stream_id_ != 0) {
+    bool trace_events_enabled = false;
+    TRACE_EVENT_CATEGORY_GROUP_ENABLED("media", &trace_events_enabled);
+    if (trace_events_enabled) {
+      TRACE_COUNTER("media",
+                    perfetto::CounterTrack("CobaltMse.VideoBufferedBytes",
+                                           trace_stream_id_),
+                    int64_t{0});
+      TRACE_COUNTER(
+          "media",
+          perfetto::CounterTrack("CobaltMse.VideoRangeCount", trace_stream_id_),
+          int64_t{0});
+      TRACE_COUNTER("media",
+                    perfetto::CounterTrack("CobaltMse.VideoBackBufferMs",
+                                           trace_stream_id_),
+                    int64_t{0});
+      TRACE_COUNTER("media",
+                    perfetto::CounterTrack("CobaltMse.VideoForwardBufferMs",
+                                           trace_stream_id_),
+                    int64_t{0});
+    }
+  }
+}
+#else
 SourceBufferStream::~SourceBufferStream() = default;
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(ENABLE_BASE_TRACING)
 
 void SourceBufferStream::OnStartOfCodedFrameGroup(
     base::TimeDelta coded_frame_group_start_pts) {
@@ -280,6 +363,9 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
 
   // If there's a range for |buffers|, insert |buffers| accordingly. Otherwise,
   // create a new range with |buffers|.
+#if BUILDFLAG(IS_COBALT)
+  bool created_new_range = false;
+#endif  // BUILDFLAG(IS_COBALT)
   if (range_for_next_append_ != ranges_.end()) {
     if (new_coded_frame_group_) {
       // If the first append to this stream in a new coded frame group continues
@@ -354,6 +440,9 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
         new_range_start_time,
         base::BindRepeating(&SourceBufferStream::GetMaxInterbufferDistance,
                             base::Unretained(this))));
+#if BUILDFLAG(IS_COBALT)
+    created_new_range = true;
+#endif  // BUILDFLAG(IS_COBALT)
 
     last_appended_buffer_timestamp_ =
         buffers_for_new_range->back()->timestamp();
@@ -377,7 +466,15 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
   if (range_for_next_append_ != ranges_.begin()) {
     auto prior_range = range_for_next_append_;
     prior_range--;
+#if BUILDFLAG(IS_COBALT)
+    const size_t ranges_size_before_prior_merge = ranges_.size();
+#endif  // BUILDFLAG(IS_COBALT)
     MergeWithNextRangeIfNecessary(prior_range);
+#if BUILDFLAG(IS_COBALT)
+    if (ranges_.size() < ranges_size_before_prior_merge) {
+      created_new_range = false;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
   // Seek to try to fulfill a previous call to Seek().
@@ -414,6 +511,69 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
            << ": done. ranges_=" << RangesToString(ranges_);
   DCHECK(IsRangeListSorted(ranges_));
   DCHECK(OnlySelectedRangeIsSeeked());
+#if BUILDFLAG(IS_COBALT)
+  appended_since_last_seek_ = true;
+  if (GetType() == SourceBufferStreamType::kVideo) {
+    const CobaltEvictionConfig& cobalt_config = GetCobaltEvictionConfig();
+    if (created_new_range && cobalt_config.reach_horizon > base::TimeDelta() &&
+        range_for_next_append_ != ranges_.end()) {
+      SourceBufferRange* appended_range = range_for_next_append_->get();
+      if (appended_range != selected_range_) {
+        base::TimeDelta anchor = kNoTimestamp;
+        if (seek_pending_ && seek_buffer_timestamp_ != kNoTimestamp) {
+          anchor = seek_buffer_timestamp_;
+        } else if (selected_range_) {
+          if (last_trace_media_time_ != kNoTimestamp &&
+              !last_trace_media_time_.is_max()) {
+            anchor = last_trace_media_time_;
+          }
+          if (highest_output_buffer_timestamp_ != kNoTimestamp &&
+              (anchor == kNoTimestamp ||
+               highest_output_buffer_timestamp_ > anchor)) {
+            anchor = highest_output_buffer_timestamp_;
+          }
+          if (anchor == kNoTimestamp) {
+            anchor = selected_range_->GetStartTimestamp();
+          }
+          anchor = std::clamp(anchor, selected_range_->GetStartTimestamp(),
+                              selected_range_->GetBufferedEndTimestamp());
+        } else if (!track_buffer_.empty()) {
+          const auto& last_tb = track_buffer_.back();
+          anchor = last_tb->timestamp();
+          if (last_tb->duration() != kNoTimestamp &&
+              last_tb->duration() > base::TimeDelta() &&
+              !last_tb->duration().is_max()) {
+            anchor += last_tb->duration();
+          }
+        }
+        if (anchor != kNoTimestamp && !anchor.is_max()) {
+          if (anchor < base::TimeDelta()) {
+            anchor = base::TimeDelta();
+          }
+          const base::TimeDelta appended_start =
+              appended_range->GetStartTimestamp();
+          if (appended_start != kNoTimestamp &&
+              (!selected_range_ ||
+               appended_start > selected_range_->GetBufferedEndTimestamp()) &&
+              appended_start > anchor &&
+              (appended_start - anchor) > cobalt_config.reach_horizon) {
+            cobalt_ahead_preload_range_ =
+                IsWithinCobaltAheadPreloadCap(*appended_range) ? appended_range
+                                                               : nullptr;
+          }
+        }
+      }
+    }
+    if (cobalt_config.back_horizon != kNoTimestamp ||
+        cobalt_config.back_budget_bytes > 0) {
+      for (const auto& buffer : buffers) {
+        max_appended_buffer_bytes_ =
+            std::max(max_appended_buffer_bytes_, buffer->GetMemoryUsage());
+      }
+    }
+    RecordVideoTraceCounters(last_trace_media_time_, std::nullopt);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void SourceBufferStream::Remove(base::TimeDelta start,
@@ -762,6 +922,40 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
     DCHECK(!end_of_stream_);
   // Compute size of |ranges_|.
   size_t ranges_size = GetMemoryUsage();
+#if BUILDFLAG(IS_COBALT)
+  last_trace_media_time_ = media_time;
+  struct ScopedGcTrace {
+    const raw_ptr<SourceBufferStream> stream;
+    const base::TimeDelta media_time;
+    size_t bytes_freed = 0;
+    bool succeeded = false;
+
+    ScopedGcTrace(SourceBufferStream* s,
+                  base::TimeDelta mt,
+                  [[maybe_unused]] size_t new_data_bytes,
+                  [[maybe_unused]] size_t bytes_before)
+        : stream(s), media_time(mt) {
+      TRACE_EVENT_BEGIN(
+          "media", "SourceBufferStream::GarbageCollectIfNeeded", "stream_type",
+          s->GetType() == SourceBufferStreamType::kVideo ? "video" : "audio",
+          "media_time_ms", mt.InMilliseconds(), "new_data_bytes",
+          base::saturated_cast<int64_t>(new_data_bytes), "bytes_before",
+          base::saturated_cast<int64_t>(bytes_before));
+    }
+    ~ScopedGcTrace() {
+      TRACE_EVENT_END("media", "bytes_freed",
+                      base::saturated_cast<int64_t>(bytes_freed), "succeeded",
+                      succeeded);
+      if (stream->GetType() == SourceBufferStreamType::kVideo) {
+        stream->RecordVideoTraceCounters(media_time, bytes_freed);
+      }
+    }
+  };
+  ScopedGcTrace gc_trace(this, media_time, newDataSize, ranges_size);
+  const CobaltEvictionConfig* cobalt_config =
+      GetType() == SourceBufferStreamType::kVideo ? &GetCobaltEvictionConfig()
+                                                  : nullptr;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Sanity and overflow checks
   if ((newDataSize > memory_limit_) ||
@@ -774,6 +968,24 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
         << ", currently buffered ranges_size=" << ranges_size;
     return false;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  size_t proactive_bytes_freed = 0;
+  if (cobalt_config && cobalt_config->has_proactive_policy && !end_of_stream_ &&
+      !ranges_.empty() &&
+      ranges_size + newDataSize > kCobaltSmallVideoFloorBytes) {
+    proactive_bytes_freed = RunCobaltProactiveEviction(
+        *cobalt_config, media_time, newDataSize, ranges_size);
+    if (proactive_bytes_freed > 0) {
+      ranges_size = GetMemoryUsage();
+      gc_trace.bytes_freed = proactive_bytes_freed;
+      if (ranges_.empty()) {
+        gc_trace.succeeded = true;
+        return true;
+      }
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   size_t effective_memory_limit = memory_limit_;
   if (base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC)) {
@@ -790,8 +1002,12 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
   }
 
   // Return if we're under or at the memory limit.
-  if (ranges_size + newDataSize <= effective_memory_limit)
+  if (ranges_size + newDataSize <= effective_memory_limit) {
+#if BUILDFLAG(IS_COBALT)
+    gc_trace.succeeded = true;
+#endif  // BUILDFLAG(IS_COBALT)
     return true;
+  }
 
   size_t bytes_over_hard_memory_limit = 0;
   if (ranges_size + newDataSize > memory_limit_)
@@ -923,6 +1139,10 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
            << " bytes_over_hard_memory_limit=" << bytes_over_hard_memory_limit
            << " ranges_=" << RangesToString(ranges_);
 
+#if BUILDFLAG(IS_COBALT)
+  gc_trace.bytes_freed = proactive_bytes_freed + bytes_freed;
+  gc_trace.succeeded = bytes_freed >= bytes_over_hard_memory_limit;
+#endif  // BUILDFLAG(IS_COBALT)
   return bytes_freed >= bytes_over_hard_memory_limit;
 }
 
@@ -1062,6 +1282,11 @@ size_t SourceBufferStream::FreeBuffers(size_t total_bytes_to_free,
       DCHECK_NE(current_range, selected_range_);
       DCHECK(range_for_next_append_ == ranges_.end() ||
              range_for_next_append_->get() != current_range);
+#if BUILDFLAG(IS_COBALT)
+      if (current_range == cobalt_ahead_preload_range_) {
+        cobalt_ahead_preload_range_ = nullptr;
+      }
+#endif  // BUILDFLAG(IS_COBALT)
 
       // Delete |current_range| by popping it out of |ranges_|.
       reverse_direction ? ranges_.pop_back() : ranges_.pop_front();
@@ -1413,6 +1638,14 @@ void SourceBufferStream::MergeWithNextRangeIfNecessary(
   if (next_range_itr == range_for_next_append_)
     range_for_next_append_ = range_with_new_buffers_itr;
 
+#if BUILDFLAG(IS_COBALT)
+  if (next_range_itr->get() == cobalt_ahead_preload_range_) {
+    cobalt_ahead_preload_range_ = range_with_new_buffers == selected_range_
+                                      ? nullptr
+                                      : range_with_new_buffers;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   DeleteAndRemoveRange(&next_range_itr);
 }
 
@@ -1439,6 +1672,26 @@ void SourceBufferStream::Seek(base::TimeDelta timestamp) {
   DCHECK(timestamp >= base::TimeDelta());
   DVLOG(1) << __func__ << " " << GetStreamTypeName() << " ("
            << timestamp.InMicroseconds() << "us)";
+#if BUILDFLAG(IS_COBALT)
+  last_trace_media_time_ = timestamp;
+  appended_since_last_seek_ = false;
+  if (cobalt_ahead_preload_range_) {
+    const base::TimeDelta preload_start =
+        cobalt_ahead_preload_range_->GetStartTimestamp();
+    if (preload_start == kNoTimestamp || timestamp >= preload_start) {
+      cobalt_ahead_preload_range_ = nullptr;
+    }
+  }
+  struct ScopedSeekTrace {
+    const raw_ptr<SourceBufferStream> stream;
+    const base::TimeDelta timestamp;
+    ~ScopedSeekTrace() {
+      if (stream->GetType() == SourceBufferStreamType::kVideo) {
+        stream->RecordVideoTraceCounters(timestamp, std::nullopt);
+      }
+    }
+  } seek_trace{this, timestamp};
+#endif  // BUILDFLAG(IS_COBALT)
   ResetSeekState();
 
   seek_buffer_timestamp_ = timestamp;
@@ -1686,6 +1939,11 @@ void SourceBufferStream::SetSelectedRange(SourceBufferRange* range) {
     selected_range_->ResetNextBufferPosition();
   DCHECK(!range || range->HasNextBufferPosition());
   selected_range_ = range;
+#if BUILDFLAG(IS_COBALT)
+  if (range && range == cobalt_ahead_preload_range_) {
+    cobalt_ahead_preload_range_ = nullptr;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 Ranges<base::TimeDelta> SourceBufferStream::GetBufferedTime() const {
@@ -2021,6 +2279,12 @@ void SourceBufferStream::DeleteAndRemoveRange(RangeList::iterator* itr) {
     ResetLastAppendedState();
   }
 
+#if BUILDFLAG(IS_COBALT)
+  if ((*itr)->get() == cobalt_ahead_preload_range_) {
+    cobalt_ahead_preload_range_ = nullptr;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   *itr = ranges_.erase(*itr);
 }
 
@@ -2038,5 +2302,443 @@ bool SourceBufferStream::SetPendingBuffer(
   pending_buffers_complete_ = false;
   return true;
 }
+
+#if BUILDFLAG(IS_COBALT)
+const SourceBufferStream::CobaltEvictionConfig&
+SourceBufferStream::GetCobaltEvictionConfig() {
+  if (!base::FeatureList::IsEnabled(base::features::kCobaltMseEviction)) {
+    static constexpr CobaltEvictionConfig kDisabledConfig{};
+    return kDisabledConfig;
+  }
+
+  // In production, kFeatureParamWithCache is enabled and Finch params are
+  // immutable for the process lifetime, so resolving once per video stream
+  // avoids repeated BASE_FEATURE_PARAM::Get() calls on every append.
+  // ScopedFeatureList disables kFeatureParamWithCache whenever params are
+  // overridden in tests, causing a fresh resolve on every call.
+  const bool cache_enabled =
+      base::FeatureList::IsEnabled(base::features::kFeatureParamWithCache);
+  if (cobalt_eviction_config_cached_ && cache_enabled) {
+    return cobalt_eviction_config_;
+  }
+
+  CobaltEvictionConfig config;
+  config.back_budget_bytes =
+      MiBToBytesClamped(base::features::kCobaltMseEvictionBackBudgetMb.Get());
+  const int back_ms = base::features::kCobaltMseEvictionBackMs.Get();
+  if (back_ms >= 0) {
+    config.back_horizon = base::Milliseconds(back_ms);
+  }
+  const int reach_ms = base::features::kCobaltMseEvictionReachMs.Get();
+  if (reach_ms > 0) {
+    config.reach_horizon = base::Milliseconds(reach_ms);
+  }
+  config.has_proactive_policy = config.back_horizon != kNoTimestamp ||
+                                config.back_budget_bytes > 0 ||
+                                config.reach_horizon > base::TimeDelta();
+
+  cobalt_eviction_config_ = config;
+  cobalt_eviction_config_cached_ = cache_enabled;
+  return cobalt_eviction_config_;
+}
+
+base::TimeDelta SourceBufferStream::ComputeQuantizedBackHorizon(
+    size_t back_budget_bytes) const {
+  constexpr base::TimeDelta kMinBitrateSampleDuration = base::Seconds(2);
+  constexpr base::TimeDelta kRung31s = base::Seconds(31);
+  constexpr base::TimeDelta kRung21s = base::Seconds(21);
+  constexpr base::TimeDelta kRung11s = base::Seconds(11);
+
+  size_t total_bytes = 0;
+  base::TimeDelta total_duration;
+  for (const auto& range : ranges_) {
+    const base::TimeDelta start = range->GetStartTimestamp();
+    const base::TimeDelta end = range->GetBufferedEndTimestamp();
+    if (start == kNoTimestamp || end == kNoTimestamp || end <= start) {
+      continue;
+    }
+    const base::TimeDelta range_duration = end - start;
+    if (range_duration.is_max()) {
+      continue;
+    }
+    if (range_duration <= base::TimeDelta::Max() - total_duration) {
+      total_duration += range_duration;
+    } else {
+      total_duration = base::TimeDelta::Max();
+    }
+    const size_t range_bytes = range->GetMemoryUsage();
+    total_bytes =
+        range_bytes <= std::numeric_limits<size_t>::max() - total_bytes
+            ? total_bytes + range_bytes
+            : std::numeric_limits<size_t>::max();
+  }
+
+  if (total_duration < kMinBitrateSampleDuration || total_duration.is_max()) {
+    return kRung31s;
+  }
+
+  const double total_duration_s = total_duration.InSecondsF();
+  const double budget_bytes = static_cast<double>(back_budget_bytes);
+  const double bytes = static_cast<double>(total_bytes);
+  if (bytes * 31.0 <= budget_bytes * total_duration_s) {
+    return kRung31s;
+  }
+  if (bytes * 21.0 <= budget_bytes * total_duration_s) {
+    return kRung21s;
+  }
+  return kRung11s;
+}
+
+SourceBufferStream::PoolMemoryStats SourceBufferStream::GetPoolMemoryStats()
+    const {
+  if (pool_memory_stats_cb_for_testing_) {
+    return pool_memory_stats_cb_for_testing_.Run();
+  }
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  return {MediaClient::GetMediaSourceTotalAllocatedMemory(),
+          MediaClient::GetMediaSourceCurrentMemoryCapacity()};
+#else
+  return {};
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+}
+
+size_t SourceBufferStream::EvictUnreachableRanges(base::TimeDelta media_time,
+                                                  base::TimeDelta reach_horizon,
+                                                  base::TimeDelta back_horizon,
+                                                  size_t max_tail_trim_bytes) {
+  DCHECK(!ranges_.empty());
+  DCHECK_GT(reach_horizon, base::TimeDelta());
+
+  base::TimeDelta anchor =
+      seek_pending_ && seek_buffer_timestamp_ != kNoTimestamp
+          ? seek_buffer_timestamp_
+          : media_time;
+  if (anchor.is_max()) {
+    return 0;
+  }
+  if (!seek_pending_ && selected_range_ &&
+      anchor > selected_range_->GetBufferedEndTimestamp()) {
+    anchor = selected_range_->GetBufferedEndTimestamp();
+  }
+  if (anchor < base::TimeDelta()) {
+    anchor = base::TimeDelta();
+  }
+
+  base::TimeDelta ahead_anchor = anchor;
+  if (!track_buffer_.empty()) {
+    const auto& last_tb = track_buffer_.back();
+    base::TimeDelta tb_end = last_tb->timestamp();
+    if (last_tb->duration() != kNoTimestamp &&
+        last_tb->duration() > base::TimeDelta() &&
+        !last_tb->duration().is_max()) {
+      tb_end += last_tb->duration();
+    }
+    if (tb_end > ahead_anchor) {
+      ahead_anchor = tb_end;
+    }
+  }
+  const base::TimeDelta behind_keep = std::max(reach_horizon, back_horizon);
+  const bool has_reach_cutoff =
+      reach_horizon <= base::TimeDelta::Max() - ahead_anchor;
+  const base::TimeDelta reach_cutoff =
+      has_reach_cutoff ? ahead_anchor + reach_horizon : base::TimeDelta::Max();
+
+  size_t bytes_freed = 0;
+  auto itr = ranges_.begin();
+  while (itr != ranges_.end()) {
+    SourceBufferRange* range = itr->get();
+
+    // Never drop or trim the active selected range.
+    if (range == selected_range_) {
+      ++itr;
+      continue;
+    }
+
+    const base::TimeDelta start = range->GetStartTimestamp();
+    const base::TimeDelta end = range->GetBufferedEndTimestamp();
+    const bool too_far_ahead =
+        start > ahead_anchor && (start - ahead_anchor) > reach_horizon;
+    const bool too_far_behind = end < anchor && (anchor - end) > behind_keep;
+
+    // Protect a single small newly-appended ahead-preload range (e.g. TVHTML5
+    // pseudo-gapless Shorts/DIBS +100 s preload) across loop seeks and appends
+    // back onto the active range, unless it falls behind playhead or outgrows
+    // the safety cap.
+    if (range == cobalt_ahead_preload_range_) {
+      if (start > ahead_anchor && IsWithinCobaltAheadPreloadCap(*range)) {
+        ++itr;
+        continue;
+      }
+      cobalt_ahead_preload_range_ = nullptr;
+    }
+
+    // Protect a range actively receiving appends since the last Seek() (both
+    // prebuffering before Seek() and multi-append GOPs filling a pending seek).
+    if (appended_since_last_seek_ && itr == range_for_next_append_) {
+      ++itr;
+      continue;
+    }
+
+    if (too_far_ahead || too_far_behind) {
+      bytes_freed += range->GetMemoryUsage();
+      DeleteAndRemoveRange(&itr);
+      continue;
+    }
+
+    // Bound the crest after a short backward jump: when an ahead-range starts
+    // within |reach_horizon| (so it is kept for gap-fill continuity) but its
+    // far end extends beyond |ahead_anchor + reach_horizon|, trim whole GOPs
+    // starting at or beyond |reach_cutoff| from its back before the gap fill
+    // allocates on top of it. Active append ranges are already skipped above.
+    if (has_reach_cutoff && start > ahead_anchor && end > reach_cutoff &&
+        bytes_freed < max_tail_trim_bytes) {
+      DCHECK(!range->HasNextBufferPosition());
+      bool trimmed = false;
+      while (range->GetMemoryUsage() > 0 && bytes_freed < max_tail_trim_bytes) {
+        const base::TimeDelta last_gop_start =
+            range->KeyframeBeforeTimestamp(range->GetEndTimestamp());
+        if (last_gop_start == kNoTimestamp || last_gop_start < reach_cutoff ||
+            (start == reach_cutoff && last_gop_start == start)) {
+          break;
+        }
+        BufferQueue deleted_buffers;
+        bytes_freed += range->DeleteGOPFromBack(&deleted_buffers);
+        trimmed = true;
+      }
+      if (trimmed && itr == range_for_next_append_) {
+        range_for_next_append_ = ranges_.end();
+        ResetLastAppendedState();
+      }
+      if (range->GetMemoryUsage() == 0) {
+        DeleteAndRemoveRange(&itr);
+        continue;
+      }
+    }
+
+    ++itr;
+  }
+
+  DCHECK(IsRangeListSorted(ranges_));
+  DCHECK(OnlySelectedRangeIsSeeked());
+  return bytes_freed;
+}
+
+size_t SourceBufferStream::RunCobaltProactiveEviction(
+    const CobaltEvictionConfig& config,
+    base::TimeDelta media_time,
+    size_t new_data_size,
+    size_t ranges_size) {
+  DCHECK_EQ(GetType(), SourceBufferStreamType::kVideo);
+  DCHECK(!end_of_stream_);
+  DCHECK(!ranges_.empty());
+  DCHECK_GT(ranges_size + new_data_size, kCobaltSmallVideoFloorBytes);
+
+  base::TimeDelta effective_back_horizon = config.back_horizon;
+  if (effective_back_horizon == kNoTimestamp && config.back_budget_bytes > 0) {
+    effective_back_horizon =
+        ComputeQuantizedBackHorizon(config.back_budget_bytes);
+  }
+
+  const base::TimeDelta back_horizon_for_reach =
+      effective_back_horizon != kNoTimestamp ? effective_back_horizon
+                                             : base::TimeDelta();
+
+  size_t bytes_freed = 0;
+  std::optional<uint64_t> pool_allocated_before_reach;
+
+  // 1. Reachability: drop disjoint ranges the playhead cannot reach within
+  //    |reach_horizon| (including stale ranges left ahead by a backward seek).
+  //    Fast-path single protected ranges so steady playback does no scan.
+  if (config.reach_horizon > base::TimeDelta() &&
+      (ranges_.size() > 1 || (ranges_.front().get() != selected_range_ &&
+                              !(appended_since_last_seek_ &&
+                                range_for_next_append_ == ranges_.begin())))) {
+    if (effective_back_horizon != kNoTimestamp) {
+      pool_allocated_before_reach = GetPoolMemoryStats().allocated;
+    }
+    const size_t max_tail_trim_bytes =
+        ranges_size + new_data_size - kCobaltSmallVideoFloorBytes;
+    bytes_freed +=
+        EvictUnreachableRanges(media_time, config.reach_horizon,
+                               back_horizon_for_reach, max_tail_trim_bytes);
+    DCHECK_LE(bytes_freed, ranges_size);
+    ranges_size -= bytes_freed;
+  }
+
+  // 2. Back horizon: evict whole GOPs ending before |playhead - back_horizon|,
+  //    respecting the 12 MiB small-video retention floor and pool-slack gating.
+  if (effective_back_horizon != kNoTimestamp && !ranges_.empty() &&
+      ranges_size + new_data_size > kCobaltSmallVideoFloorBytes) {
+    base::TimeDelta back_evict_time =
+        seek_pending_ && seek_buffer_timestamp_ != kNoTimestamp
+            ? seek_buffer_timestamp_
+            : media_time;
+    if (!seek_pending_ && selected_range_ &&
+        back_evict_time > selected_range_->GetBufferedEndTimestamp()) {
+      back_evict_time = selected_range_->GetBufferedEndTimestamp();
+    }
+    if (!track_buffer_.empty() &&
+        back_evict_time > track_buffer_.front()->timestamp()) {
+      back_evict_time = track_buffer_.front()->timestamp();
+    }
+    if (appended_since_last_seek_ && range_for_next_append_ != ranges_.end() &&
+        highest_buffered_end_time_in_append_sequence_ != kNoTimestamp &&
+        highest_buffered_end_time_in_append_sequence_ ==
+            (*range_for_next_append_)->GetBufferedEndTimestamp() &&
+        back_evict_time > highest_buffered_end_time_in_append_sequence_ &&
+        (*range_for_next_append_)->GetStartTimestamp() < back_evict_time) {
+      back_evict_time = (*range_for_next_append_)->GetStartTimestamp();
+    }
+
+    // Fast-path: check whether the front range has an evictable GOP before
+    // querying pool stats (two allocator mutex locks) or entering FreeBuffers.
+    if (!back_evict_time.is_max() && back_evict_time > effective_back_horizon) {
+      const base::TimeDelta horizon_cutoff =
+          back_evict_time - effective_back_horizon;
+      SourceBufferRange* front_range = ranges_.front().get();
+      if (front_range->FirstGOPEarlierThanMediaTime(horizon_cutoff) &&
+          !front_range->FirstGOPContainsNextBufferPosition()) {
+        size_t bytes_to_free =
+            ranges_size + new_data_size - kCobaltSmallVideoFloorBytes;
+
+        const PoolMemoryStats pool = GetPoolMemoryStats();
+        if (pool.capacity > 0) {
+          // Only subtract the portion of |bytes_freed| not yet reflected in
+          // |pool.allocated| (handles both deferred pending_frees_ and
+          // immediate-free / per-block-release allocators without
+          // double-counting).
+          uint64_t still_pending_freed = 0;
+          if (bytes_freed > 0) {
+            const uint64_t already_dropped =
+                pool_allocated_before_reach.has_value() &&
+                        *pool_allocated_before_reach > pool.allocated
+                    ? *pool_allocated_before_reach - pool.allocated
+                    : 0;
+            still_pending_freed = bytes_freed > already_dropped
+                                      ? bytes_freed - already_dropped
+                                      : 0;
+          }
+          const uint64_t effective_allocated =
+              pool.allocated > still_pending_freed
+                  ? pool.allocated - still_pending_freed
+                  : 0;
+          const uint64_t max_buf_bytes =
+              static_cast<uint64_t>(max_appended_buffer_bytes_);
+          const uint64_t scaled_headroom =
+              max_buf_bytes <= std::numeric_limits<uint64_t>::max() /
+                                   kSlackHeadroomMaxBufferMultiplier
+                  ? max_buf_bytes * kSlackHeadroomMaxBufferMultiplier
+                  : std::numeric_limits<uint64_t>::max();
+          const uint64_t headroom =
+              std::min<uint64_t>(scaled_headroom, pool.capacity / 8);
+          const uint64_t usable_capacity = pool.capacity - headroom;
+          const uint64_t needed_bytes = static_cast<uint64_t>(new_data_size);
+          if (effective_allocated <= usable_capacity &&
+              needed_bytes <= usable_capacity - effective_allocated) {
+            bytes_to_free = 0;
+          } else {
+            uint64_t pool_overflow = 0;
+            if (effective_allocated <= usable_capacity) {
+              pool_overflow =
+                  needed_bytes - (usable_capacity - effective_allocated);
+            } else {
+              const uint64_t excess = effective_allocated - usable_capacity;
+              pool_overflow =
+                  needed_bytes > std::numeric_limits<uint64_t>::max() - excess
+                      ? std::numeric_limits<uint64_t>::max()
+                      : excess + needed_bytes;
+            }
+            bytes_to_free = std::min(
+                bytes_to_free, base::saturated_cast<size_t>(pool_overflow));
+          }
+        }
+
+        if (bytes_to_free > 0) {
+          bytes_freed += FreeBuffers(bytes_to_free, horizon_cutoff,
+                                     /*reverse_direction=*/false);
+        }
+      }
+    }
+  }
+
+  return bytes_freed;
+}
+
+void SourceBufferStream::RecordVideoTraceCounters(
+    [[maybe_unused]] base::TimeDelta media_time,
+    [[maybe_unused]] std::optional<size_t> bytes_evicted) const {
+#if BUILDFLAG(ENABLE_BASE_TRACING)
+  DCHECK_EQ(GetType(), SourceBufferStreamType::kVideo);
+  bool trace_events_enabled = false;
+  TRACE_EVENT_CATEGORY_GROUP_ENABLED("media", &trace_events_enabled);
+  if (!trace_events_enabled) {
+    return;
+  }
+
+  const int64_t buffered_bytes =
+      base::saturated_cast<int64_t>(GetMemoryUsage());
+  const int64_t range_count = base::saturated_cast<int64_t>(ranges_.size());
+
+  TRACE_COUNTER(
+      "media",
+      perfetto::CounterTrack("CobaltMse.VideoBufferedBytes", trace_stream_id_),
+      buffered_bytes);
+  TRACE_COUNTER(
+      "media",
+      perfetto::CounterTrack("CobaltMse.VideoRangeCount", trace_stream_id_),
+      range_count);
+
+  if (media_time != kNoTimestamp) {
+    base::TimeDelta effective_media_time = media_time;
+    if (selected_range_ && !seek_pending_ &&
+        effective_media_time > selected_range_->GetBufferedEndTimestamp()) {
+      effective_media_time = selected_range_->GetBufferedEndTimestamp();
+    }
+    int64_t back_ms = 0;
+    int64_t forward_ms = 0;
+    for (const auto& range : ranges_) {
+      const base::TimeDelta start = range->GetStartTimestamp();
+      const base::TimeDelta end = range->GetBufferedEndTimestamp();
+      if (start <= effective_media_time && effective_media_time <= end) {
+        back_ms = (effective_media_time - start).InMilliseconds();
+        forward_ms = (end - effective_media_time).InMilliseconds();
+        break;
+      }
+      if (range.get() == selected_range_ && effective_media_time < start &&
+          start - effective_media_time <= kSeekToStartFudgeRoom()) {
+        back_ms = 0;
+        forward_ms =
+            std::max<int64_t>(0, (end - effective_media_time).InMilliseconds());
+        break;
+      }
+    }
+    TRACE_COUNTER(
+        "media",
+        perfetto::CounterTrack("CobaltMse.VideoBackBufferMs", trace_stream_id_),
+        back_ms);
+    TRACE_COUNTER("media",
+                  perfetto::CounterTrack("CobaltMse.VideoForwardBufferMs",
+                                         trace_stream_id_),
+                  forward_ms);
+  }
+
+  if (bytes_evicted.has_value()) {
+    TRACE_COUNTER(
+        "media",
+        perfetto::CounterTrack("CobaltMse.VideoEvictedBytes", trace_stream_id_),
+        base::saturated_cast<int64_t>(*bytes_evicted));
+  }
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  TRACE_COUNTER("media", "CobaltMse.PoolAllocatedBytes",
+                base::saturated_cast<int64_t>(
+                    MediaClient::GetMediaSourceTotalAllocatedMemory()));
+  TRACE_COUNTER("media", "CobaltMse.PoolCapacityBytes",
+                base::saturated_cast<int64_t>(
+                    MediaClient::GetMediaSourceCurrentMemoryCapacity()));
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+#endif  // BUILDFLAG(ENABLE_BASE_TRACING)
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace media
