@@ -26,6 +26,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.chromium.build.gtest_apk.NativeTestIntent;
 import org.chromium.test.reporter.TestStatusReporter;
 
@@ -42,6 +43,7 @@ public class CobaltTestActivity extends MainActivity {
   private static final String META_DATA_LIBRARY = "dev.cobalt.testing.EvergreenLibrary";
   private static final String META_DATA_CONTENT = "dev.cobalt.testing.EvergreenContent";
 
+  private final AtomicBoolean mTestRunFinishedReported = new AtomicBoolean(false);
   private TestStatusReporter mReporter;
 
   @Override
@@ -53,7 +55,9 @@ public class CobaltTestActivity extends MainActivity {
 
   @Override
   public void finishAndRemoveTask() {
-    mReporter.testRunFinished(Process.myPid());
+    if (mReporter != null && mTestRunFinishedReported.compareAndSet(false, true)) {
+      mReporter.testRunFinished(Process.myPid());
+    }
     super.finishAndRemoveTask();
   }
 
