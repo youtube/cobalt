@@ -219,6 +219,9 @@ class ShellContentBrowserClient : public ContentBrowserClient {
   // readiness (`h5vcc.system.notifyMainReady()`) to release process-wide
   // deferred startup tasks (distinct from per-window `Shell::OnMainReady()`).
   virtual void OnBrowserStartupComplete() {}
+  // Requests an asynchronous stability PMA snapshot flush (used on pause and
+  // exit when `kCobaltStabilityPmaPeriodicFlush` is active).
+  virtual void RequestStabilityPmaFlush() {}
   ShellBrowserContext* browser_context();
   ShellBrowserContext* off_the_record_browser_context();
   ShellBrowserMainParts* shell_browser_main_parts();

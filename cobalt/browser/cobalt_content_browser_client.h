@@ -71,6 +71,7 @@ class BinderMapWithContext;
 
 namespace cobalt {
 
+class CobaltBrowserMainParts;
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
@@ -251,11 +252,16 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // callbacks and Chromium's `BrowserTaskExecutor` / `ThreadPool`
   // `BEST_EFFORT` startup gates.
   void OnBrowserStartupComplete() override;
+  void RequestStabilityPmaFlush() override;
+  void ResumeStabilityPmaFlushTimer();
 
   // Discards any unexecuted `PostAfterStartupTask` callbacks during browser
   // shutdown without running them, destroying cross-sequence closures on their
   // target `task_runner` while threads are still alive.
   void CancelDeferredAfterStartupTasks();
+
+  // Clears the cached pointer to `CobaltBrowserMainParts` during shutdown.
+  void OnBrowserMainPartsShutdown();
 
   void AddPendingWindowReceiver(
       mojo::PendingReceiver<cobalt::media::mojom::PlatformWindowProvider>
@@ -352,6 +358,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   bool is_visible_;
   std::optional<CacheQuotas> startup_cache_quotas_;
 
+  raw_ptr<CobaltBrowserMainParts> cobalt_browser_main_parts_ = nullptr;
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
 #if BUILDFLAG(IS_STARBOARD)
   // Connects the main WebContents' MediaSession to the platform's Starboard

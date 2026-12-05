@@ -784,6 +784,7 @@ CobaltContentBrowserClient::CreateBrowserMainParts(
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   auto browser_main_parts =
       std::make_unique<CobaltBrowserMainParts>(deep_link_, is_visible_, this);
+  cobalt_browser_main_parts_ = browser_main_parts.get();
   set_browser_main_parts(browser_main_parts.get());
   return browser_main_parts;
 }
@@ -1254,6 +1255,9 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
 }
 
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
+  if (cobalt_browser_main_parts_) {
+    cobalt_browser_main_parts_->PauseStabilityPmaFlushTimer();
+  }
   auto start_time = std::make_unique<base::ElapsedTimer>();
   FlushCookiesAndLocalStorage(base::BindOnce(
       [](std::unique_ptr<base::ElapsedTimer> timer) {
@@ -1265,6 +1269,12 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         // Cobalt.Storage.LocalStorage.CommitDuration.
         UMA_HISTOGRAM_TIMES("Cobalt.Storage.OnPause.FlushDuration",
                             timer->Elapsed());
+        // Sequence the stability PMA atomic flush after the cookie store flush
+        // completes so it does not contend on half-duplex eMMC with
+        // OnPause.FlushDuration.
+        if (auto* client = CobaltContentBrowserClient::Get()) {
+          client->RequestStabilityPmaFlush();
+        }
       },
       std::move(start_time)));
   // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
@@ -1291,6 +1301,25 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
   }
 }
 
+void CobaltContentBrowserClient::RequestStabilityPmaFlush() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  if (cobalt_browser_main_parts_) {
+    cobalt_browser_main_parts_->RequestStabilityPmaFlush();
+  }
+}
+
+void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  if (cobalt_browser_main_parts_) {
+    cobalt_browser_main_parts_->ResumeStabilityPmaFlushTimer();
+  }
+}
+
+void CobaltContentBrowserClient::OnBrowserMainPartsShutdown() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  cobalt_browser_main_parts_ = nullptr;
+}
+
 void CobaltContentBrowserClient::DispatchBlur() {
   if (web_contents_observer_) {
     auto* web_contents = web_contents_observer_->web_contents();
@@ -1308,6 +1337,7 @@ void CobaltContentBrowserClient::DispatchFocus() {
       web_contents->GetRenderViewHost()->GetWidget()->Focus();
     }
   }
+  ResumeStabilityPmaFlushTimer();
 }
 
 void CobaltContentBrowserClient::AddPendingWindowReceiver(
