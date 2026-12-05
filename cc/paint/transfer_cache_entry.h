@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "base/containers/span.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_export.h"
 
 class GrDirectContext;
@@ -94,6 +95,9 @@ class CC_PAINT_EXPORT ServiceTransferCacheEntry {
   virtual bool Deserialize(GrDirectContext* gr_context,
                            skgpu::graphite::Recorder* graphite_recorder,
                            base::span<const uint8_t> data) = 0;
+#if BUILDFLAG(IS_COBALT)
+  virtual void RegisterInProcessImageIfApplicable(uint32_t entry_id);
+#endif
 };
 
 // Helpers to simplify subclassing.
