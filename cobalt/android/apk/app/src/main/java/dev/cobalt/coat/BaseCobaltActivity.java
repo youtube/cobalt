@@ -93,6 +93,12 @@ public abstract class BaseCobaltActivity extends Activity {
     return ((BaseStarboardBridge.HostApplication) getApplication()).getStarboardBridge();
   }
 
+  protected void notifyActivityCreate(BaseStarboardBridge bridge) {
+    if (bridge != null) {
+      bridge.onActivityCreate(this);
+    }
+  }
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     BaseStarboardBridge bridge = getStarboardBridge();

@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -315,8 +316,18 @@ public class BaseStarboardBridge {
   }
 
   protected void onActivityCreate(Activity activity) {
+    if (activity == null) {
+      return;
+    }
     Log.i(TAG, "onActivityCreate ran: " + activity);
-    mActivities.put(activity, Boolean.FALSE);
+    boolean alreadyStopped;
+    synchronized (mActivities) {
+      mActivities.put(activity, Boolean.FALSE);
+      alreadyStopped = mApplicationStopped;
+    }
+    if (alreadyStopped) {
+      activity.finishAndRemoveTask();
+    }
   }
 
   protected void onActivityStart(Activity activity) {
@@ -518,7 +529,7 @@ public class BaseStarboardBridge {
   }
 
   @CalledByNative
-  protected void applicationStopping() {
+  protected final void applicationStopping() {
     mApplicationStarted = false;
     mApplicationStopped = true;
   }
@@ -534,10 +545,19 @@ public class BaseStarboardBridge {
   /* Immediate shutdown, used at least by StandalonePlayerActivity. */
   @CalledByNative
   public void requestStop(int errorLevel) {
-    applicationStopping();
+    Set<Activity> liveActivities = new LinkedHashSet<>();
     Activity activity = mActivityHolder.get();
     if (activity != null) {
-      activity.finishAndRemoveTask();
+      liveActivities.add(activity);
+    }
+    synchronized (mActivities) {
+      applicationStopping();
+      liveActivities.addAll(mActivities.keySet());
+    }
+    for (Activity liveActivity : liveActivities) {
+      if (liveActivity != null) {
+        liveActivity.finishAndRemoveTask();
+      }
     }
   }
 

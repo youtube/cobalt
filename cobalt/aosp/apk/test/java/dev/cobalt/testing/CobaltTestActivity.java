@@ -24,6 +24,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.chromium.build.gtest_apk.NativeTestIntent;
 import org.chromium.test.reporter.TestStatusReporter;
 
@@ -35,18 +36,27 @@ import org.chromium.test.reporter.TestStatusReporter;
 public class CobaltTestActivity extends MainActivity {
   private static final String TAG = "CobaltTestInstrumentation";
 
-  private TestStatusReporter mReporter;
+  // Guard per process because requestStop() finishes every live activity and each test process
+  // runs a single shard.
+  private static final AtomicBoolean sTestRunStartedReported = new AtomicBoolean(false);
+  private static final AtomicBoolean sTestRunFinishedReported = new AtomicBoolean(false);
+  private volatile TestStatusReporter mReporter;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     mReporter = new TestStatusReporter(this);
-    mReporter.testRunStarted(Process.myPid());
+    if (sTestRunStartedReported.compareAndSet(false, true)) {
+      mReporter.testRunStarted(Process.myPid());
+    }
     super.onCreate(savedInstanceState);
   }
 
   @Override
   public void finishAndRemoveTask() {
-    mReporter.testRunFinished(Process.myPid());
+    TestStatusReporter reporter = mReporter;
+    if (reporter != null && sTestRunFinishedReported.compareAndSet(false, true)) {
+      reporter.testRunFinished(Process.myPid());
+    }
     super.finishAndRemoveTask();
   }
 
