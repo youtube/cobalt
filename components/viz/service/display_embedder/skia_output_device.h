@@ -155,6 +155,10 @@ class VIZ_SERVICE_EXPORT SkiaOutputDevice {
 
   virtual void SetVSyncDisplayID(int64_t display_id) {}
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  virtual void SetNominalVSyncInterval(base::TimeDelta interval) {}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
   // Schedule overlays which will be on screen when SwapBuffers() or
   // PostSubBuffer() is called.
   virtual void ScheduleOverlays(SkiaOutputSurface::OverlayList overlays);

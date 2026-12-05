@@ -16,7 +16,10 @@
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/test/simple_test_tick_clock.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -25,6 +28,7 @@
 #include "ui/gl/gl_context_stub.h"
 #include "ui/gl/gl_display.h"
 #include "ui/gl/gl_egl_api_implementation.h"
+#include "ui/gl/gl_features.h"
 #include "ui/gl/gl_mock.h"
 #include "ui/gl/gl_surface_stub.h"
 #include "ui/gl/gpu_timing.h"
@@ -798,6 +802,435 @@ TEST_F(GLSurfacePresentationHelperTest,
   EXPECT_EQ(3, completion_order[1]);
   EXPECT_EQ(1, created_syncs_.load());
   EXPECT_EQ(1, destroyed_syncs_.load());
+}
+
+// Covers the default-OFF production configuration where
+// features::kCobaltBufferedSwapPacing is disabled: GLSurfacePresentationHelper
+// must not allocate CobaltBufferedPresentationPacer and must leave stock
+// presentation feedback behavior completely unchanged.
+TEST_F(GLSurfacePresentationHelperTest,
+       DefaultOffLeavesBufferedPacerNullAndBehaviorUnchanged) {
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  EXPECT_EQ(nullptr, helper.buffered_pacer_for_testing());
+}
+
+// Covers buffered TV UI animations where two fast 6 ms frames pre-fill the EGL
+// surface buffer queue followed by a 24 ms spike and a 50 ms genuine stall:
+// pre-buffered frames must defer callback delivery until their FIFO VSync slot
+// arrives (without calling MakeCurrent) and preserve writes_done_timestamp,
+// while genuine buffer queue underruns report the true >33 ms dropped interval.
+TEST_F(
+    GLSurfacePresentationHelperTest,
+    SpacesPreBufferedFramesOntoMonotonicFIFOVSyncSlotsAndPreservesWritesDone) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  EXPECT_CALL(
+      *gl_, GetQueryiv(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<2>(64), Return()));
+  EXPECT_CALL(*gl_, GetIntegerv(GL_GPU_DISJOINT_EXT, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<1>(0), Return()));
+  EXPECT_CALL(*gl_, GenQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLGenQueries));
+  EXPECT_CALL(*gl_, DeleteQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLDeleteQueries));
+
+  int64_t gpu_ns = 1'000'000'000LL;
+  EXPECT_CALL(*gl_, QueryCounter(_, GL_TIMESTAMP_EXT))
+      .Times(::testing::AnyNumber());
+  EXPECT_CALL(*gl_, GetQueryObjectuiv(_, GL_QUERY_RESULT_AVAILABLE, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<2>(1), Return()));
+  EXPECT_CALL(*gl_, GetInteger64v(GL_TIMESTAMP_EXT, NotNull()))
+      .WillRepeatedly(Invoke([&](GLenum, GLint64* data) { *data = gpu_ns; }));
+  EXPECT_CALL(*gl_, GetQueryObjectui64v(_, GL_QUERY_RESULT, NotNull()))
+      .WillRepeatedly(Invoke([&](GLuint, GLenum, GLuint64* params) {
+        *params = static_cast<GLuint64>(gpu_ns);
+      }));
+
+  base::SimpleTestTickClock test_clock;
+  test_clock.Advance(base::Seconds(1));
+  scoped_refptr<GPUTimingClient> timing_setup =
+      context_->CreateGPUTimingClient();
+  timing_setup->SetCpuTimeForTesting(
+      base::BindRepeating(&GPUTimingFake::GetFakeCPUTime));
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
+  helper.SetTickClockForTesting(&test_clock);
+  helper.OnMakeCurrent(context_.get(), surface_.get());
+
+  constexpr base::TimeTicks kOrigin = base::TimeTicks() + base::Seconds(1);
+  constexpr base::TimeDelta kVSync = base::Seconds(1) / 60;
+
+  // Frame 1 finishes at t = 1000 ms.
+  gfx::PresentationFeedback fb1;
+  {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            fb1 = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  EXPECT_EQ(kOrigin, fb1.timestamp);
+  EXPECT_EQ(kOrigin, fb1.writes_done_timestamp);
+  EXPECT_EQ(kVSync, fb1.interval);
+
+  // Frame 2 finishes rendering into a free back buffer 6 ms later (t = 1006
+  // ms), ahead of its FIFO VSync slot at 1016.666 ms. Once the deferred
+  // callback runs at next_slot, timestamp must equal fb1.timestamp + kVSync (<=
+  // Now) while writes_done_timestamp preserves the 1006 ms GPU completion time.
+  gpu_ns += 6'000'000;
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+  test_clock.Advance(base::Milliseconds(6));
+  gfx::PresentationFeedback fb2;
+  bool fb2_ran = false;
+  base::RunLoop fb2_loop;
+  {
+    GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+        &helper,
+        base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+          fb2 = fb;
+          fb2_ran = true;
+          fb2_loop.Quit();
+        }));
+  }
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(fb2_ran);
+
+  const int make_current_before_deferred = context_->make_current_calls();
+  test_clock.Advance(kVSync - base::Milliseconds(6));
+  fb2_loop.Run();
+  ASSERT_TRUE(fb2_ran);
+  EXPECT_EQ(fb1.timestamp + kVSync, fb2.timestamp);
+  EXPECT_EQ(kOrigin + base::Milliseconds(6), fb2.writes_done_timestamp);
+  EXPECT_EQ(0, context_->make_current_calls() - make_current_before_deferred);
+
+  // Frame 3 spikes to 24 ms from 1006 ms -> 1030 ms (still beating its FIFO
+  // VSync slot at fb2.timestamp + kVSync = 1033.332 ms).
+  gpu_ns += 24'000'000;
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+  test_clock.SetNowTicks(kOrigin + base::Milliseconds(34));
+  gfx::PresentationFeedback fb3;
+  {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            fb3 = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  EXPECT_EQ(fb2.timestamp + kVSync, fb3.timestamp);
+  EXPECT_EQ(kOrigin + base::Milliseconds(30), fb3.writes_done_timestamp);
+
+  // Frame 4 stalls for 50 ms (1030 -> 1080 ms, missing the 1050 ms VSync slot):
+  // must report the real underrun timestamp rather than masking the drop.
+  gpu_ns += 50'000'000;
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+  test_clock.SetNowTicks(kOrigin + base::Milliseconds(80));
+  gfx::PresentationFeedback fb4;
+  {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            fb4 = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  EXPECT_EQ(kOrigin + base::Milliseconds(80), fb4.timestamp);
+  EXPECT_GT(fb4.timestamp - fb3.timestamp, base::Milliseconds(40));
+}
+
+// Covers 50 Hz PAL/European TV displays without a VSyncProvider: verifies both
+// runtime calibration from 16 consistent 20 ms full-queue PostSwapBuffers
+// intervals and immediate override when an authoritative display interval is
+// supplied.
+TEST_F(
+    GLSurfacePresentationHelperTest,
+    Calibrates50HzNominalIntervalFromBlockingSwapCadenceAndAuthoritativeOverride) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  context_->set_return_null_gpu_timing_client(true);
+
+  base::SimpleTestTickClock test_clock;
+  test_clock.Advance(base::Seconds(10));
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  helper.SetTickClockForTesting(&test_clock);
+  helper.OnMakeCurrent(context_.get(), surface_.get());
+
+  gfx::PresentationFeedback last_fb;
+  for (int i = 0; i < 17; ++i) {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            last_fb = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+    test_clock.Advance(base::Milliseconds(20));
+  }
+  EXPECT_EQ(base::Milliseconds(20), last_fb.interval);
+
+  // An authoritative interval takes precedence immediately without waiting for
+  // swap-cadence calibration.
+  helper.SetNominalVSyncIntervalForTesting(base::Seconds(1) / 60);
+  {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            last_fb = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  EXPECT_EQ(base::Seconds(1) / 60, last_fb.interval);
+}
+
+// Covers the fallback CheckPendingFrames() branch when GPU timer disjoint
+// occurs (or on Android drivers where EGL timestamps, GPU timers, and GLFences
+// are all unavailable): buffered frames must still be paced onto monotonic FIFO
+// VSync slots rather than draining immediately at raw wall-clock timestamps.
+TEST_F(GLSurfacePresentationHelperTest,
+       DisjointOrNoFencePathStillPacesBufferedFrames) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  EXPECT_CALL(
+      *gl_, GetQueryiv(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<2>(64), Return()));
+  // Report a GPU timer disjoint so CheckPendingFrames() enters the fallback
+  // branch (lines 505-539).
+  EXPECT_CALL(*gl_, GetIntegerv(GL_GPU_DISJOINT_EXT, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<1>(1), Return()));
+  EXPECT_CALL(*gl_, GenQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLGenQueries));
+  EXPECT_CALL(*gl_, DeleteQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLDeleteQueries));
+  EXPECT_CALL(*gl_, QueryCounter(_, GL_TIMESTAMP_EXT))
+      .Times(::testing::AnyNumber());
+
+  base::SimpleTestTickClock test_clock;
+  test_clock.Advance(base::Seconds(2));
+  const base::TimeTicks origin = test_clock.NowTicks();
+  constexpr base::TimeDelta kVSync = base::Seconds(1) / 60;
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  helper.SetTickClockForTesting(&test_clock);
+  helper.OnMakeCurrent(context_.get(), surface_.get());
+
+  // Frame 1 completes at t = 2000 ms despite disjoint.
+  gfx::PresentationFeedback fb1;
+  {
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            fb1 = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  EXPECT_EQ(origin, fb1.timestamp);
+  EXPECT_EQ(kVSync, fb1.interval);
+
+  // Frame 2 arrives 4 ms later while disjoint is still signaled: must defer to
+  // origin + kVSync instead of draining immediately at t = 2004 ms.
+  test_clock.Advance(base::Milliseconds(4));
+  gfx::PresentationFeedback fb2;
+  bool fb2_ran = false;
+  base::RunLoop fb2_loop;
+  {
+    GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+        &helper,
+        base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+          fb2 = fb;
+          fb2_ran = true;
+          fb2_loop.Quit();
+        }));
+  }
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(fb2_ran);
+
+  test_clock.Advance(kVSync - base::Milliseconds(4));
+  fb2_loop.Run();
+  ASSERT_TRUE(fb2_ran);
+  EXPECT_EQ(origin + kVSync, fb2.timestamp);
+  EXPECT_EQ(origin + base::Milliseconds(4), fb2.writes_done_timestamp);
+}
+
+// Covers the user journey where a GPU timer disjoint is raised mid-loop while
+// reading back a timestamp query on a 50 Hz display with multiple buffered
+// frames queued: queued frames must remain paced onto separate monotonic FIFO
+// 20 ms VSync slots and preserve the calibrated 50 Hz interval instead of
+// draining immediately with a zero interval.
+TEST_F(GLSurfacePresentationHelperTest,
+       MidLoopTimerDisjointStillPacesBufferedFramesAndPreservesInterval) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  bool arm_mid_loop_disjoint = false;
+  bool disjoint_pending = false;
+  int disjoint_signaled_count = 0;
+  // Use non-zero sub-microsecond nanoseconds so timestamp precision validation
+  // never classifies the synthetic timestamps as float32-quantized.
+  int64_t gpu_ns = 1'000'000'123LL;
+
+  EXPECT_CALL(
+      *gl_, GetQueryiv(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT, NotNull()))
+      .WillRepeatedly(DoAll(SetArgPointee<2>(64), Return()));
+  EXPECT_CALL(*gl_, GetIntegerv(GL_GPU_DISJOINT_EXT, NotNull()))
+      .WillRepeatedly(Invoke([&](GLenum, GLint* data) {
+        if (disjoint_pending) {
+          *data = 1;
+          disjoint_pending = false;
+          ++disjoint_signaled_count;
+        } else {
+          *data = 0;
+        }
+      }));
+  EXPECT_CALL(*gl_, GenQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLGenQueries));
+  EXPECT_CALL(*gl_, DeleteQueries(1, NotNull()))
+      .WillRepeatedly(
+          Invoke(&gpu_timing_fake_, &GPUTimingFake::FakeGLDeleteQueries));
+  EXPECT_CALL(*gl_, QueryCounter(_, GL_TIMESTAMP_EXT))
+      .Times(::testing::AnyNumber());
+  EXPECT_CALL(*gl_, GetQueryObjectuiv(_, GL_QUERY_RESULT_AVAILABLE, NotNull()))
+      .WillRepeatedly(Invoke([&](GLuint, GLenum, GLuint* params) {
+        *params = 1;
+        if (arm_mid_loop_disjoint) {
+          arm_mid_loop_disjoint = false;
+          disjoint_pending = true;
+        }
+      }));
+  EXPECT_CALL(*gl_, GetInteger64v(GL_TIMESTAMP_EXT, NotNull()))
+      .WillRepeatedly(Invoke([&](GLenum, GLint64* data) { *data = gpu_ns; }));
+  EXPECT_CALL(*gl_, GetQueryObjectui64v(_, GL_QUERY_RESULT, NotNull()))
+      .WillRepeatedly(Invoke([&](GLuint, GLenum, GLuint64* params) {
+        *params = static_cast<GLuint64>(gpu_ns);
+      }));
+
+  base::SimpleTestTickClock test_clock;
+  test_clock.Advance(base::Seconds(1));
+  scoped_refptr<GPUTimingClient> timing_setup =
+      context_->CreateGPUTimingClient();
+  timing_setup->SetCpuTimeForTesting(
+      base::BindRepeating(&GPUTimingFake::GetFakeCPUTime));
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
+  helper.SetTickClockForTesting(&test_clock);
+  helper.OnMakeCurrent(context_.get(), surface_.get());
+
+  // Calibrate 50 Hz (20 ms) cadence across 17 normal swaps without disjoints.
+  constexpr base::TimeDelta k50HzInterval = base::Milliseconds(20);
+  gfx::PresentationFeedback last_fb;
+  for (int i = 0; i < 17; ++i) {
+    if (i > 0) {
+      gpu_ns += 20'000'000;
+      gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+      test_clock.Advance(k50HzInterval);
+    }
+    base::RunLoop loop;
+    {
+      GLSurfacePresentationHelper::ScopedSwapBuffers swap(
+          &helper,
+          base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+            last_fb = fb;
+            loop.Quit();
+          }));
+    }
+    loop.Run();
+  }
+  ASSERT_EQ(k50HzInterval, last_fb.interval);
+  ASSERT_EQ(0, disjoint_signaled_count);
+  const base::TimeTicks calibrated_origin = last_fb.timestamp;
+
+  // Queue two buffered frames 4 ms after the previous presentation and trigger
+  // a GPU timer disjoint during query readback inside the pending-frame loop.
+  gpu_ns += 4'000'000;
+  gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
+  test_clock.Advance(base::Milliseconds(4));
+  arm_mid_loop_disjoint = true;
+
+  gfx::PresentationFeedback fb_a;
+  bool fb_a_ran = false;
+  base::RunLoop fb_a_loop;
+  gfx::PresentationFeedback fb_b;
+  bool fb_b_ran = false;
+  base::RunLoop fb_b_loop;
+  {
+    GLSurfacePresentationHelper::ScopedSwapBuffers swap_a(
+        &helper,
+        base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+          fb_a = fb;
+          fb_a_ran = true;
+          fb_a_loop.Quit();
+        }));
+  }
+  {
+    GLSurfacePresentationHelper::ScopedSwapBuffers swap_b(
+        &helper,
+        base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
+          fb_b = fb;
+          fb_b_ran = true;
+          fb_b_loop.Quit();
+        }));
+  }
+
+  base::RunLoop().RunUntilIdle();
+  ASSERT_EQ(1, disjoint_signaled_count);
+  EXPECT_FALSE(fb_a_ran);
+  EXPECT_FALSE(fb_b_ran);
+
+  // First queued frame must present at calibrated_origin + 20 ms while the
+  // second frame stays deferred for the next 20 ms slot.
+  test_clock.Advance(k50HzInterval - base::Milliseconds(4));
+  fb_a_loop.Run();
+  ASSERT_TRUE(fb_a_ran);
+  EXPECT_FALSE(fb_b_ran);
+  EXPECT_EQ(calibrated_origin + k50HzInterval, fb_a.timestamp);
+  EXPECT_EQ(calibrated_origin + base::Milliseconds(4),
+            fb_a.writes_done_timestamp);
+  EXPECT_EQ(k50HzInterval, fb_a.interval);
+
+  // Second queued frame must present one full 20 ms slot later.
+  test_clock.Advance(k50HzInterval);
+  fb_b_loop.Run();
+  ASSERT_TRUE(fb_b_ran);
+  EXPECT_EQ(calibrated_origin + k50HzInterval * 2, fb_b.timestamp);
+  EXPECT_EQ(calibrated_origin + base::Milliseconds(4),
+            fb_b.writes_done_timestamp);
+  EXPECT_EQ(k50HzInterval, fb_b.interval);
 }
 
 }  // namespace
