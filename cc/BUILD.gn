@@ -512,6 +512,15 @@ cc_component("cc") {
     deps += [ ":cc_jni_headers" ]
   }
 
+  if (is_cobalt) {
+    sources += [
+      "cobalt/async_checker_image_policy.cc",
+      "cobalt/async_checker_image_policy.h",
+      "cobalt/parallel_image_decode_worker.cc",
+      "cobalt/parallel_image_decode_worker.h",
+    ]
+  }
+
   defines = [ "CC_IMPLEMENTATION=1" ]
 }
 
@@ -932,7 +941,11 @@ cc_test("cc_unittests") {
   }
 
   if (is_cobalt) {
-    sources += [ "paint/cobalt_in_process_image_registry_unittest.cc" ]
+    sources += [
+      "cobalt/async_checker_image_policy_unittest.cc",
+      "cobalt/parallel_image_decode_worker_unittest.cc",
+      "paint/cobalt_in_process_image_registry_unittest.cc",
+    ]
   }
 
   deps = [

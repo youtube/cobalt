@@ -163,6 +163,13 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
 // Finch/Mendel A/B experimentation (--enable-features=CobaltDirectTiling).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
 
+// When enabled alongside CobaltDirectTiling, checkers large CSS background
+// images (>= 128 KB) without an explicit async hint, re-checkers evicted
+// images, and enables bounded parallel ThreadPool out-of-raster image decode
+// workers. Disabled by default
+// (--enable-features=CobaltDirectTiling,CobaltDirectTilingAsyncImageDecode).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTilingAsyncImageDecode);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.

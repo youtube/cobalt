@@ -381,10 +381,22 @@ TileManager::TileManager(
               &TileManager::ExternalDependencyCompletedForRasterTask,
               base::Unretained(this))),
       decoded_image_tracker_(&image_controller_, origin_task_runner),
+#if BUILDFLAG(IS_COBALT)
+      checker_image_tracker_(
+          &image_controller_,
+          this,
+          tile_manager_settings_.enable_checker_imaging,
+          tile_manager_settings_.min_image_bytes_to_checker,
+          tile_manager_settings_.checker_images_without_async_hint,
+          tile_manager_settings_.allow_parallel_image_worker_tasks
+              ? tile_manager_settings_.max_concurrent_image_decodes
+              : 1u),
+#else
       checker_image_tracker_(&image_controller_,
                              this,
                              tile_manager_settings_.enable_checker_imaging,
                              tile_manager_settings_.min_image_bytes_to_checker),
+#endif
       more_tiles_need_prepare_check_notifier_(
           task_runner_,
           base::BindRepeating(&TileManager::CheckIfMoreTilesNeedToBePrepared,
@@ -397,6 +409,13 @@ TileManager::TileManager(
       has_scheduled_tile_tasks_(false),
       prepare_tiles_count_(0u),
       next_tile_id_(0u) {
+#if BUILDFLAG(IS_COBALT)
+  if (tile_manager_settings_.allow_parallel_image_worker_tasks &&
+      tile_manager_settings_.max_concurrent_image_decodes > 1u) {
+    image_controller_.EnableParallelDecodeWorkers(
+        tile_manager_settings_.max_concurrent_image_decodes);
+  }
+#endif
   if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
     base::trace_event::MemoryDumpManager::GetInstance()->RegisterDumpProvider(
         this, "TileManager", base::SingleThreadTaskRunner::GetCurrentDefault());
