@@ -19,10 +19,12 @@
 
 #include <chrono>
 #include <mutex>
+#include <string>
 
 #include "starboard/aosp/shared/key_map.h"
 #include "starboard/aosp/shared/window_internal.h"
 #include "starboard/aosp/shared/window_surface.h"
+#include "starboard/common/command_line.h"
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
 #include "starboard/event.h"
@@ -61,6 +63,16 @@ unsigned int MetaStateToSbKeyModifiers(int meta_state) {
   return modifiers;
 }
 
+// Matches GoogleTest's ParseFlag(bool) semantics for --gtest_list_tests[=val].
+bool IsGTestListTestsEnabled(const CommandLine* command_line) {
+  if (command_line == nullptr || !command_line->HasSwitch("gtest_list_tests")) {
+    return false;
+  }
+  const std::string value = command_line->GetSwitchValue("gtest_list_tests");
+  return value.empty() ||
+         (value[0] != '0' && value[0] != 'f' && value[0] != 'F');
+}
+
 }  // namespace
 
 ApplicationAOSP::ApplicationAOSP(SbEventHandleCallback sb_event_handle_callback)
@@ -84,7 +96,7 @@ void ApplicationAOSP::Initialize() {
 }
 
 bool ApplicationAOSP::IsStartImmediate() {
-  return HasWindowSurface();
+  return HasWindowSurface() || IsGTestListTestsEnabled(GetCommandLine());
 }
 
 void ApplicationAOSP::OnSurfaceCreated() {

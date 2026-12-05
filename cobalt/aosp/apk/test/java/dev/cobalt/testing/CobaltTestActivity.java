@@ -29,6 +29,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.chromium.build.gtest_apk.NativeTestIntent;
 import org.chromium.test.reporter.TestStatusReporter;
@@ -48,6 +49,7 @@ public class CobaltTestActivity extends MainActivity {
 
   private final AtomicBoolean mTestRunFinishedReported = new AtomicBoolean(false);
   private TestStatusReporter mReporter;
+  private ArrayList<String> mGtestArgs;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -84,6 +86,38 @@ public class CobaltTestActivity extends MainActivity {
   }
 
   @Override
+  protected boolean requiresSurfaceToStart() {
+    return !isGTestListTestsEnabled(getGtestArgs());
+  }
+
+  // Matches GoogleTest's ParseFlag(bool) semantics for --gtest_list_tests[=value] (last occurrence
+  // wins), stopping at "--" to match starboard::CommandLine.
+  static boolean isGTestListTestsEnabled(List<String> args) {
+    boolean enabled = false;
+    for (String arg : args) {
+      if ("--".equals(arg)) {
+        break;
+      }
+      if ("--gtest_list_tests".equals(arg)) {
+        enabled = true;
+      } else if (arg.startsWith("--gtest_list_tests=")) {
+        String value = arg.substring("--gtest_list_tests=".length());
+        enabled =
+            value.isEmpty()
+                || (value.charAt(0) != '0' && value.charAt(0) != 'f' && value.charAt(0) != 'F');
+      }
+    }
+    return enabled;
+  }
+
+  private ArrayList<String> getGtestArgs() {
+    if (mGtestArgs == null) {
+      mGtestArgs = gtestArgsFromIntent();
+    }
+    return mGtestArgs;
+  }
+
+  @Override
   protected String[] getArgs() {
     ArrayList<String> args = new ArrayList<>();
 
@@ -99,7 +133,7 @@ public class CobaltTestActivity extends MainActivity {
     // do, so they have to run their tests in-process. nplb has its own main and ignores the flag.
     args.add("--single-process-tests");
 
-    args.addAll(gtestArgsFromIntent());
+    args.addAll(getGtestArgs());
     Log.i(TAG, "Test loader argv: " + args);
     return args.toArray(new String[0]);
   }
