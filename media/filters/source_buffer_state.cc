@@ -36,6 +36,13 @@ enum {
 
 namespace {
 
+#if BUILDFLAG(IS_COBALT)
+bool IsCobaltPressureLadderEnabled() {
+  return base::FeatureList::IsEnabled(kCobaltMseEviction) &&
+         base::FeatureList::IsEnabled(kCobaltMseEvictionPressureLadder);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 base::TimeDelta EndTimestamp(const StreamParser::BufferQueue& queue) {
   return queue.back()->timestamp() + queue.back()->duration();
 }
@@ -349,7 +356,11 @@ void SourceBufferState::OnMemoryPressure(
   // TODO(sebmarchand): Check if MEMORY_PRESSURE_LEVEL_MODERATE should also be
   // ignored.
   if (memory_pressure_level ==
-      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
 

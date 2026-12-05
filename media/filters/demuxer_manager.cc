@@ -4,6 +4,7 @@
 
 #include "media/filters/demuxer_manager.h"
 
+#include <cmath>
 #include <string_view>
 
 #include "base/feature_list.h"
@@ -14,6 +15,10 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_runner.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_COBALT)
+#include "media/base/timestamp_constants.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/cross_origin_data_source.h"
 #include "media/base/data_source.h"
 #include "media/base/media_switches.h"
@@ -110,7 +115,20 @@ bool IsLocalFile(const GURL& url) {
 }
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+bool IsCobaltPressureLadderEnabled() {
+  return base::FeatureList::IsEnabled(kCobaltMseEviction) &&
+         base::FeatureList::IsEnabled(kCobaltMseEvictionPressureLadder);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 }  // namespace
+
+#if BUILDFLAG(IS_COBALT)
+bool DemuxerManager::Client::HasMetadata() const {
+  return true;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 DemuxerManager::DemuxerManager(
     Client* client,
@@ -502,7 +520,13 @@ bool DemuxerManager::IsLiveContent() const {
 }
 
 std::unique_ptr<Demuxer> DemuxerManager::CreateChunkDemuxer() {
-  if (base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC)) {
+  bool enable_memory_pressure_gc =
+      base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC);
+#if BUILDFLAG(IS_COBALT)
+  enable_memory_pressure_gc =
+      enable_memory_pressure_gc || IsCobaltPressureLadderEnabled();
+#endif  // BUILDFLAG(IS_COBALT)
+  if (enable_memory_pressure_gc) {
     memory_pressure_listener_ = std::make_unique<base::MemoryPressureListener>(
         FROM_HERE, base::BindRepeating(&DemuxerManager::OnMemoryPressure,
                                        base::Unretained(this)));
@@ -580,10 +604,20 @@ void DemuxerManager::OnEncryptedMediaInitData(
 void DemuxerManager::OnMemoryPressure(
     base::MemoryPressureListener::MemoryPressureLevel level) {
   DVLOG(2) << __func__ << " level=" << level;
+#if BUILDFLAG(IS_COBALT)
+  const bool cobalt_pressure_ladder = IsCobaltPressureLadderEnabled();
+  DCHECK(base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC) ||
+         cobalt_pressure_ladder);
+#else
   DCHECK(base::FeatureList::IsEnabled(kMemoryPressureBasedSourceBufferGC));
+#endif  // BUILDFLAG(IS_COBALT)
   DCHECK(GetDemuxerType() == DemuxerType::kChunkDemuxer);
 
-  if (level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+  if (level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !cobalt_pressure_ladder
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
 
@@ -597,12 +631,31 @@ void DemuxerManager::OnMemoryPressure(
   // down force_instant_gc==true, which will force immediate GC on
   // SourceBufferStreams.
   bool force_instant_gc =
-      (enable_instant_source_buffer_gc_ &&
+      ((enable_instant_source_buffer_gc_
+#if BUILDFLAG(IS_COBALT)
+        || cobalt_pressure_ladder
+#endif  // BUILDFLAG(IS_COBALT)
+        ) &&
        level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
 
   if (!client_) {
     return;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  base::TimeDelta current_time;
+  if (client_->HasMetadata()) {
+    const double current_time_sec = client_->CurrentTime();
+    if (std::isfinite(current_time_sec) && current_time_sec > 0.0) {
+      current_time = base::Seconds(current_time_sec);
+      if (current_time == kNoTimestamp || current_time.is_max()) {
+        current_time = base::TimeDelta();
+      }
+    }
+  }
+#else
+  const base::TimeDelta current_time = base::Seconds(client_->CurrentTime());
+#endif  // BUILDFLAG(IS_COBALT)
 
   // base::Unretained is safe, since `demuxer_` is actually owned by
   // `this` via this->demuxer_. Note the destruction of `demuxer_` is done
@@ -610,11 +663,10 @@ void DemuxerManager::OnMemoryPressure(
   // this task.
   // TODO(crbug.com/40243452) Get rid of this static cast.
   media_task_runner_->PostTask(
-      FROM_HERE,
-      base::BindOnce(
-          &ChunkDemuxer::OnMemoryPressure,
-          base::Unretained(static_cast<ChunkDemuxer*>(demuxer_.get())),
-          base::Seconds(client_->CurrentTime()), level, force_instant_gc));
+      FROM_HERE, base::BindOnce(&ChunkDemuxer::OnMemoryPressure,
+                                base::Unretained(
+                                    static_cast<ChunkDemuxer*>(demuxer_.get())),
+                                current_time, level, force_instant_gc));
 }
 
 void DemuxerManager::OnChunkDemuxerOpened() {
