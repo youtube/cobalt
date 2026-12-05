@@ -116,6 +116,13 @@ STARBOARD_FEATURE(kAreaBasedVideoBufferBudget,
                   "AreaBasedVideoBufferBudget",
                   false)
 
+// When enabled, drops stale MediaCodec input and output buffer callbacks across
+// flush() until start()/restart() drains prior main-looper callbacks.
+// TODO: b/593604170 - Remove this kill-switch flag once verified in production.
+STARBOARD_FEATURE(kDropStaleMediaCodecCallbacksOnFlush,
+                  "DropStaleMediaCodecCallbacksOnFlush",
+                  true)
+
 // Set the following variable to true to enable av1 startup optimization.
 STARBOARD_FEATURE(kEnableAv1StartupOptimization,
                   "EnableAv1StartupOptimization",

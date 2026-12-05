@@ -24,12 +24,16 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.media.MediaCodec;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Size;
+import dev.cobalt.features.StarboardFeatureList;
+import dev.cobalt.features.StarboardFeatureListJni;
+import dev.cobalt.features.StarboardFeatures;
 import dev.cobalt.media.MediaCodecBridge.DecoderFramework;
 import org.junit.After;
 import org.junit.Before;
@@ -58,18 +62,24 @@ public class MediaCodecBridgeTest {
   private static final long NATIVE_BRIDGE = 12345L;
 
   private MediaCodecBridge.Natives mMockNatives;
+  private StarboardFeatureList.Natives mMockFeatures;
   private MediaCodec mMockMediaCodec;
 
   @Before
   public void setUp() {
     mMockNatives = mock(MediaCodecBridge.Natives.class);
     MediaCodecBridgeJni.setInstanceForTesting(mMockNatives);
+    mMockFeatures = mock(StarboardFeatureList.Natives.class);
+    when(mMockFeatures.isEnabled(StarboardFeatures.DROP_STALE_MEDIA_CODEC_CALLBACKS_ON_FLUSH))
+        .thenReturn(true);
+    StarboardFeatureListJni.setInstanceForTesting(mMockFeatures);
     mMockMediaCodec = mock(MediaCodec.class);
   }
 
   @After
   public void tearDown() {
     MediaCodecBridgeJni.setInstanceForTesting(null);
+    StarboardFeatureListJni.setInstanceForTesting(null);
     shadowOf(Looper.getMainLooper()).idle();
   }
 
@@ -324,5 +334,30 @@ public class MediaCodecBridgeTest {
             exception.isRecoverable(),
             exception.isTransient(),
             exception.getDiagnosticInfo());
+  }
+
+  @Test
+  public void testFlush_whenFeatureDisabledPreservesLegacyBehavior() {
+    when(mMockFeatures.isEnabled(StarboardFeatures.DROP_STALE_MEDIA_CODEC_CALLBACKS_ON_FLUSH))
+        .thenReturn(false);
+    MediaCodecBridge bridge = createBridge();
+    MediaCodec.Callback callback = captureCallback(bridge);
+    MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    info.set(0, 128, 1000L, 0);
+
+    // Input callbacks are not gated before start() or during flush() in legacy mode.
+    assertEquals(MediaCodecStatus.OK, bridge.flush());
+    callback.onInputBufferAvailable(mMockMediaCodec, 0);
+    callback.onOutputBufferAvailable(mMockMediaCodec, 0, info);
+
+    verify(mMockNatives).onMediaCodecInputBufferAvailable(NATIVE_BRIDGE, 0);
+    verify(mMockNatives, never())
+        .onMediaCodecOutputBufferAvailable(
+            anyLong(), anyInt(), anyInt(), anyInt(), anyLong(), anyInt());
+
+    // Draining flush()'s runnable clears mIsFlushing even without restart().
+    shadowOf(Looper.getMainLooper()).idle();
+    callback.onOutputBufferAvailable(mMockMediaCodec, 1, info);
+    verify(mMockNatives).onMediaCodecOutputBufferAvailable(NATIVE_BRIDGE, 1, 0, 0, 1000L, 128);
   }
 }

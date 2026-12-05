@@ -108,11 +108,16 @@ class MediaCodecBridge {
   // providing a consistent execution environment and avoiding stale-callback
   // races with the native layer.
   private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+  private final boolean mDropStaleCallbacksOnFlush;
+
+  // Legacy output-only flush guard used when kDropStaleMediaCodecCallbacksOnFlush
+  // is disabled.
+  private volatile boolean mIsFlushing = false;
 
   // Set while waiting for start()/restart() to drain prior callbacks on
-  // mMainHandler. Guarded by mNativeBridgeLock.
+  // mMainHandler when kDropStaleMediaCodecCallbacksOnFlush is enabled.
   @GuardedBy("mNativeBridgeLock")
-  private boolean mPendingStart = true;
+  private boolean mPendingStart;
 
   @GuardedBy("mNativeBridgeLock")
   private int mSequenceCounter = 0;
@@ -313,6 +318,9 @@ class MediaCodecBridge {
     mCodecName = codecName != null ? codecName : "unknown";
     mIsTunnelingPlayback = tunnelModeAudioSessionId != TunnelModeAudioSessionId.NONE;
     mEnableFrameRendererListener = enableFrameRendererListener;
+    mDropStaleCallbacksOnFlush =
+        StarboardFeatureList.isEnabled(StarboardFeatures.DROP_STALE_MEDIA_CODEC_CALLBACKS_ON_FLUSH);
+    mPendingStart = mDropStaleCallbacksOnFlush;
     mCallback =
         new MediaCodec.Callback() {
           @Override
@@ -347,7 +355,7 @@ class MediaCodecBridge {
           public void onOutputBufferAvailable(
               MediaCodec codec, int index, MediaCodec.BufferInfo info) {
             synchronized (mNativeBridgeLock) {
-              if (mNativeMediaCodecBridge == 0 || mPendingStart) {
+              if (mNativeMediaCodecBridge == 0 || mPendingStart || mIsFlushing) {
                 return;
               }
               MediaCodecBridgeJni.get()
@@ -690,28 +698,40 @@ class MediaCodecBridge {
     return start(null);
   }
 
+  private void completePendingStart(int sequence) {
+    synchronized (mNativeBridgeLock) {
+      if (mSequenceCounter == sequence) {
+        mPendingStart = false;
+      }
+    }
+  }
+
+  private void clearLegacyFlushingState() {
+    synchronized (mNativeBridgeLock) {
+      mIsFlushing = false;
+    }
+  }
+
   @SuppressWarnings("unused")
   public boolean start(@Nullable CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
-    // Trampoline through mMainHandler before starting MediaCodec so any stale
-    // pre-flush buffer callbacks already queued on the main looper are dropped
-    // while mPendingStart is true, and fresh post-start callbacks are delivered
-    // after this task clears mPendingStart.
-    synchronized (mNativeBridgeLock) {
-      final int sequence = mSequenceCounter;
-      mMainHandler.post(() -> {
-        synchronized (mNativeBridgeLock) {
-          if (mSequenceCounter == sequence) {
-            mPendingStart = false;
-          }
-        }
-      });
+    if (mDropStaleCallbacksOnFlush) {
+      // Trampoline through mMainHandler before starting MediaCodec so any stale
+      // pre-flush buffer callbacks already queued on the main looper are dropped
+      // while mPendingStart is true, and fresh post-start callbacks are delivered
+      // after this task clears mPendingStart.
+      synchronized (mNativeBridgeLock) {
+        final int sequence = mSequenceCounter;
+        mMainHandler.post(() -> completePendingStart(sequence));
+      }
     }
     try {
       mMediaCodec.get().start();
     } catch (IllegalStateException | IllegalArgumentException e) {
-      synchronized (mNativeBridgeLock) {
-        mPendingStart = true;
-        mSequenceCounter++;
+      if (mDropStaleCallbacksOnFlush) {
+        synchronized (mNativeBridgeLock) {
+          mPendingStart = true;
+          mSequenceCounter++;
+        }
       }
       Log.e(TAG, "Failed to start the media codec", e);
       if (outCreateMediaCodecBridgeResult != null) {
@@ -778,12 +798,17 @@ class MediaCodecBridge {
   int flush() {
     // MediaCodec.flush() invalidates all previously returned buffer indices, but
     // stale callbacks (e.g. onInputBufferAvailable, onOutputBufferAvailable) may
-    // already be queued on mMainHandler. Mark start as pending and increment
-    // mSequenceCounter so stale callbacks are dropped until restart() drains
-    // mMainHandler and restarts MediaCodec.
+    // already be queued on mMainHandler. When kDropStaleMediaCodecCallbacksOnFlush
+    // is enabled, mark start as pending and increment mSequenceCounter so stale
+    // callbacks are dropped until restart() drains mMainHandler and restarts
+    // MediaCodec.
     synchronized (mNativeBridgeLock) {
-      mPendingStart = true;
-      mSequenceCounter++;
+      if (mDropStaleCallbacksOnFlush) {
+        mPendingStart = true;
+        mSequenceCounter++;
+      } else {
+        mIsFlushing = true;
+      }
     }
     try {
       mMediaCodec.get().flush();
@@ -797,6 +822,9 @@ class MediaCodecBridge {
       mActiveOutputBuffers.set(0);
       if (mFrameRateEstimator != null) {
         mFrameRateEstimator.reset();
+      }
+      if (!mDropStaleCallbacksOnFlush) {
+        mMainHandler.post(this::clearLegacyFlushingState);
       }
     }
     return MediaCodecStatus.OK;
