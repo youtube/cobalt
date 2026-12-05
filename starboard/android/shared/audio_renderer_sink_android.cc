@@ -184,6 +184,7 @@ void AudioRendererSinkAndroid::Start(int64_t media_start_time,
     android_sink->SetVolume(volume_);
     render_callback_ = render_callback;
     is_flushed_ = false;
+    android_sink->Resume();
     return;
   }
 
