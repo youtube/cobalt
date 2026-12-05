@@ -316,6 +316,9 @@ struct WasmPlayerHost::CallbackContext {
   std::string error_message GUARDED_BY(lock);
   // Indexed by SbMediaType.
   bool needs_data[kSbMediaTypeVideo + 1] GUARDED_BY(lock) = {};
+  // Freed on the Starboard thread that deallocates them, so that a sample
+  // costs no task on the guest's thread.
+  std::map<const void*, std::unique_ptr<SampleCopy>> samples GUARDED_BY(lock);
 };
 
 struct WasmPlayerHost::Player {
@@ -331,7 +334,6 @@ struct WasmPlayerHost::Player {
   uint32_t surface = 0;
   std::optional<Bounds> bounds;
   std::unique_ptr<CallbackContext> context;
-  std::map<const void*, std::unique_ptr<SampleCopy>> samples;
 };
 
 WasmPlayerHost::WasmPlayerHost(scoped_refptr<EventQueue> events,
@@ -649,9 +651,12 @@ bool WasmPlayerHost::WriteSamples(GuestMemory& memory,
     }
   }
   ClearNeedsData(*p, type);
-  for (std::unique_ptr<SampleCopy>& copy : copies) {
-    const void* buffer = copy->buffer.data();
-    p->samples[buffer] = std::move(copy);
+  {
+    base::AutoLock lock(p->context->lock);
+    for (std::unique_ptr<SampleCopy>& copy : copies) {
+      const void* buffer = copy->buffer.data();
+      p->context->samples[buffer] = std::move(copy);
+    }
   }
   sbplayer_->WriteSamples(p->sb_player, type, samples.data(),
                           static_cast<int>(count));
@@ -842,7 +847,11 @@ bool WasmPlayerHost::CanChangeType(GuestMemory& memory,
 
 size_t WasmPlayerHost::SampleCopiesForTesting(uint32_t player) {
   Player* p = Find(player);
-  return p ? p->samples.size() : 0;
+  if (!p) {
+    return 0;
+  }
+  base::AutoLock lock(p->context->lock);
+  return p->context->samples.size();
 }
 
 void WasmPlayerHost::OnVideoGeometryChange(const gfx::RectF& rect,
@@ -917,14 +926,6 @@ void WasmPlayerHost::OnDestroyFinished() {
   --pending_destroys_;
 }
 
-void WasmPlayerHost::OnDeallocateSample(uint32_t player,
-                                        const void* sample_buffer) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (Player* p = Find(player)) {
-    p->samples.erase(sample_buffer);
-  }
-}
-
 // static
 void WasmPlayerHost::PushEvent(void* context, WasmSbEvent event) {
   auto* ctx = static_cast<CallbackContext*>(context);
@@ -939,10 +940,18 @@ void WasmPlayerHost::PushEvent(void* context, WasmSbEvent event) {
 void WasmPlayerHost::DeallocateSampleCB(SbPlayer /*player*/,
                                         void* context,
                                         const void* sample_buffer) {
-  const auto* ctx = static_cast<const CallbackContext*>(context);
-  ctx->events->task_runner()->PostTask(
-      FROM_HERE, base::BindOnce(&WasmPlayerHost::OnDeallocateSample, ctx->host,
-                                ctx->player, sample_buffer));
+  auto* ctx = static_cast<CallbackContext*>(context);
+  std::unique_ptr<SampleCopy> copy;
+  {
+    base::AutoLock lock(ctx->lock);
+    auto it = ctx->samples.find(sample_buffer);
+    if (it == ctx->samples.end()) {
+      return;
+    }
+    copy = std::move(it->second);
+    ctx->samples.erase(it);
+  }
+  // `copy` is freed here, outside the lock.
 }
 
 // static

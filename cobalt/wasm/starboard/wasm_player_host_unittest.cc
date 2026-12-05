@@ -674,10 +674,29 @@ TEST_F(WasmPlayerHostTest, FreesSampleCopiesOnDeallocate) {
   NeedData(kSbMediaTypeAudio);
   ASSERT_TRUE(WriteSamples(player, kSbMediaTypeAudio, 1));
   EXPECT_EQ(host_->SampleCopiesForTesting(player), 1u);
-
-  deallocate_sample_(sb_player_, context_, buffer);
   task_environment_.RunUntilIdle();
+
+  // Frees the copy on the calling (Starboard) thread, without a task.
+  deallocate_sample_(sb_player_, context_, buffer);
+  EXPECT_TRUE(task_environment_.MainThreadIsIdle());
   EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+
+  // Ignores a buffer it doesn't hold, e.g. one deallocated twice.
+  deallocate_sample_(sb_player_, context_, buffer);
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 0u);
+}
+
+TEST_F(WasmPlayerHostTest, FreesSampleDeallocatedDuringWrite) {
+  const uint32_t player = CreateAudioPlayer();
+  WriteAudioSamples(2);
+  EXPECT_CALL(sbplayer_, WriteSamples)
+      .WillOnce(Invoke([&](SbPlayer, SbMediaType, const SbPlayerSampleInfo* s,
+                           int) {
+        deallocate_sample_(sb_player_, context_, s[0].buffer);
+      }));
+  NeedData(kSbMediaTypeAudio);
+  ASSERT_TRUE(WriteSamples(player, kSbMediaTypeAudio, 2));
+  EXPECT_EQ(host_->SampleCopiesForTesting(player), 1u);
 }
 
 TEST_F(WasmPlayerHostTest, KeepsSampleCopiesUntilDestroyReturns) {

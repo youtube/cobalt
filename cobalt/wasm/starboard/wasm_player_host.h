@@ -181,7 +181,6 @@ class WasmPlayerHost : public cobalt::media::mojom::VideoGeometryChangeClient {
   void SetSurfaceVideoSize(const Player& player,
                            const SbMediaVideoStreamInfo& info) const;
 
-  void OnDeallocateSample(uint32_t player, const void* sample_buffer);
   void OnDestroyFinished();
 
   static void PushEvent(void* context, WasmSbEvent event);
