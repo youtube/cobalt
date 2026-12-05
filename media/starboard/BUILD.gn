@@ -19,6 +19,7 @@ import("//starboard/build/buildflags.gni")
 assert(use_starboard_media, "This file is only for use_starboard_media builds")
 
 import("//build/buildflag_header.gni")
+import("//media/media_options.gni")
 
 config("disable_unreachable_warnings") {
   cflags = [
@@ -168,7 +169,8 @@ buildflag_header("buildflags") {
     # TODO(b/375241265): Re-enable UMA metrics
     "COBALT_MEDIA_ENABLE_UMA_METRICS=0",
 
-    # TODO(b/505744317): Enable AV2 once supported in Chromium
-    "COBALT_MEDIA_ENABLE_AV2_SUPPORT=0",
+    # AV2 parsing is gated on upstream's `enable_dav2d_decoder` (see
+    # media/media_options.gni); Cobalt enables it without the dav2d decoder.
+    "COBALT_MEDIA_ENABLE_AV2_SUPPORT=$enable_dav2d_decoder",
   ]
 }
