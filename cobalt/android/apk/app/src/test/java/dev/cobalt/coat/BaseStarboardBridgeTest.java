@@ -875,6 +875,128 @@ public class BaseStarboardBridgeTest {
     }
   }
 
+  // User journey: a test activity enables setForceKeepScreenOnForTesting(true) so long non-video
+  // test runs do not let the device sleep mid-flight. FLAG_KEEP_SCREEN_ON must remain enabled on
+  // onActivityStart() with zero active players, stay enabled after a media test removes its last
+  // active player, clear when the activity stops, stay cleared when enabled while stopped until
+  // restarted, and clear once force-keep-screen-on is disabled with no active players.
+  @Test
+  public void setForceKeepScreenOnForTesting_keepsScreenOnAcrossStartAndPlayerRemoval() {
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+
+    Activity activity = startActivity();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.addActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.removeActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStop(activity);
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+
+    // Enabling force-keep-screen-on while stopped must not set the flag until the activity starts.
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStart(activity);
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+  }
+
+  // User journey: disabling force-keep-screen-on while media is actively playing must preserve
+  // FLAG_KEEP_SCREEN_ON until the last active player stops.
+  @Test
+  public void
+      setForceKeepScreenOnForTesting_disabledWhilePlaying_preservesKeepScreenOnUntilPlayerRemoved() {
+    bridge.setForceKeepScreenOnForTesting(true);
+    Activity activity = startActivity();
+    bridge.addActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.removeActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+  }
+
+  // User journey: when multiple activities are started concurrently (for example during an activity
+  // transition) or when a newer activity stops and clears mActivityHolder while an earlier activity
+  // stays started, toggling setForceKeepScreenOnForTesting() from any thread updates every started
+  // activity without touching stopped ones.
+  @Test
+  public void
+      setForceKeepScreenOnForTesting_updatesAllStartedActivitiesAndSurvivesClearedActivityHolder()
+          throws Exception {
+    Activity activity1 = startActivity();
+    Activity activity2 = startActivity();
+    assertFalse(isKeepScreenOnSet(activity1));
+    assertFalse(isKeepScreenOnSet(activity2));
+
+    Thread worker = new Thread(() -> bridge.setForceKeepScreenOnForTesting(true));
+    worker.start();
+    worker.join(5000);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity1));
+    assertTrue(isKeepScreenOnSet(activity2));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity1));
+    assertFalse(isKeepScreenOnSet(activity2));
+
+    // Stopping activity2 clears mActivityHolder while activity1 remains started.
+    bridge.onActivityStop(activity2);
+    assertNull(activityHolder.get());
+
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity1));
+    assertFalse(isKeepScreenOnSet(activity2));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity1));
+    assertFalse(isKeepScreenOnSet(activity2));
+  }
+
+  // User journey: a test activity using the 3-arg lightweight bridge constructor does not wire
+  // onActivityStart()/onActivityStop(); calling setForceKeepScreenOnForTesting(true) must be a
+  // no-op rather than clearing an existing FLAG_KEEP_SCREEN_ON set directly on its window.
+  @Test
+  public void setForceKeepScreenOnForTesting_onThreeArgTestBridge_preservesExistingWindowFlag() {
+    Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    Holder<Activity> localActivityHolder = new Holder<>();
+    localActivityHolder.set(activity);
+    BaseStarboardBridge lightweightBridge =
+        new BaseStarboardBridge(context, localActivityHolder, new Holder<>()) {};
+
+    lightweightBridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+  }
+
   private Activity startActivity() {
     Activity activity = Robolectric.buildActivity(Activity.class).create().get();
     bridge.onActivityCreate(activity);

@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
 import dev.cobalt.app.MainActivity;
+import dev.cobalt.coat.BaseStarboardBridge;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
@@ -39,9 +40,17 @@ public class CobaltTestActivity extends MainActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    // Apply wake/lockscreen flags before MainActivity configures the window surface, and announce
+    // test start before super.onCreate() can start the loader. Activity.attach() initializes
+    // Context and PhoneWindow prior to onCreate().
+    TestActivityWakeHelper.enableWakeAndLockscreenDisplay(this);
     mReporter = new TestStatusReporter(this);
     mReporter.testRunStarted(Process.myPid());
     super.onCreate(savedInstanceState);
+    BaseStarboardBridge bridge = getStarboardBridge();
+    if (bridge != null) {
+      bridge.setForceKeepScreenOnForTesting(true);
+    }
   }
 
   @Override
