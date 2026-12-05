@@ -40,6 +40,18 @@ int AlignUp(int value, int alignment) {
   return decremented_value + alignment - (decremented_value % alignment);
 }
 
+// Records the latency of the SbAudioSink call |function_name| to
+// |histogram_name|.
+void RecordSbAudioSinkLatency(const char* histogram_name,
+                              const char* function_name,
+                              base::TimeDelta elapsed) {
+  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
+                                            /*min=*/base::Microseconds(100),
+                                            /*max=*/base::Seconds(1),
+                                            /*buckets=*/50);
+  LOG(INFO) << function_name << " took " << elapsed.InMicroseconds() << "us";
+}
+
 // Records the latency of an SbAudioSinkCreate() call. Every call after the
 // first one in the process (e.g. from another AudioContext or Flush()) is
 // recorded in the Subsequent variant.
@@ -47,14 +59,28 @@ void RecordSbAudioSinkCreateLatency(base::TimeDelta elapsed) {
   static std::atomic<bool> first_call_pending{true};
 
   const bool is_first_call = first_call_pending.exchange(false);
-  base::UmaHistogramCustomMicrosecondsTimes(
-      is_first_call ? kSbAudioSinkCreateHistogram
-                    : kSbAudioSinkCreateSubsequentHistogram,
-      elapsed,
-      /*min=*/base::Microseconds(100), /*max=*/base::Seconds(1),
-      /*buckets=*/50);
-  LOG(INFO) << (is_first_call ? "First" : "Subsequent")
-            << " SbAudioSinkCreate() took " << elapsed.InMicroseconds() << "us";
+  RecordSbAudioSinkLatency(is_first_call
+                               ? kSbAudioSinkCreateHistogram
+                               : kSbAudioSinkCreateSubsequentHistogram,
+                           is_first_call ? "First SbAudioSinkCreate()"
+                                         : "Subsequent SbAudioSinkCreate()",
+                           elapsed);
+}
+
+// Wraps SbAudioSinkGetMinBufferSizeInFrames() and records its latency to UMA.
+int GetMinBufferSizeInFramesWithUmaLatency(
+    StarboardAudioSinkApi* starboard_audio_sink_api,
+    int channels,
+    SbMediaAudioSampleType sample_type,
+    int sampling_frequency_hz) {
+  base::ElapsedTimer timer;
+  int min_buffer_size_in_frames =
+      starboard_audio_sink_api->GetMinBufferSizeInFrames(channels, sample_type,
+                                                         sampling_frequency_hz);
+  RecordSbAudioSinkLatency(kSbAudioSinkGetMinBufferSizeInFramesHistogram,
+                           "SbAudioSinkGetMinBufferSizeInFrames()",
+                           timer.Elapsed());
+  return min_buffer_size_in_frames;
 }
 
 // Wraps SbAudioSinkCreate() and records its latency to UMA.
@@ -80,7 +106,10 @@ SbAudioSink CreateSbAudioSinkWithUmaLatency(
 }  // namespace
 
 void SbAudioSinkDeleter::operator()(SbAudioSink sink) const {
+  base::ElapsedTimer timer;
   api->Destroy(sink);
+  RecordSbAudioSinkLatency(kSbAudioSinkDestroyHistogram, "SbAudioSinkDestroy()",
+                           timer.Elapsed());
 }
 
 CobaltAudioRendererSink::CobaltAudioRendererSink(
@@ -169,8 +198,9 @@ void CobaltAudioRendererSink::StartInternal() {
 
   frames_per_channel_ = std::max(
       AlignUp(
-          starboard_audio_sink_api_->GetMinBufferSizeInFrames(
-              params_.channels(), output_sample_type_, params_.sample_rate()) +
+          GetMinBufferSizeInFramesWithUmaLatency(
+              starboard_audio_sink_api_, params_.channels(),
+              output_sample_type_, params_.sample_rate()) +
               frames_per_render_buffer * kDefaultFramesPerRenderBufferPadding,
           frames_per_render_buffer),
       frames_per_render_buffer * kDefaultFramesPerRenderBufferPaddingMax);
