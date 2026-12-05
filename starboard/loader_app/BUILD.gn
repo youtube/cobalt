@@ -63,7 +63,6 @@ if (current_toolchain == starboard_toolchain) {
       ":reset_evergreen_update",
       ":slot_management",
       "//starboard:starboard_group",
-      "//starboard:starboard_with_main",
       "//starboard/common",
       "//starboard/common:common_headers_only",
       "//starboard/content/fonts:copy_font_data",
@@ -183,7 +182,7 @@ if (current_toolchain == starboard_toolchain) {
       ":installation_manager",
       ":installation_store_proto",
       ":pending_restart",
-      "//starboard:starboard_with_main",
+      "//starboard:starboard_group",
       "//starboard/common",
       "//testing/gmock",
       "//testing/gtest",
@@ -225,7 +224,7 @@ if (current_toolchain == starboard_toolchain) {
       ":installation_store_proto",
       ":read_evergreen_version",
       ":slot_management",
-      "//starboard:starboard_with_main",
+      "//starboard:starboard_group",
       "//starboard/common",
       "//starboard/elf_loader:sabi_string",
       "//testing/gmock",
@@ -270,7 +269,7 @@ if (current_toolchain == starboard_toolchain) {
     sources = [ "reset_evergreen_update_test.cc" ]
     deps = [
       ":reset_evergreen_update",
-      "//starboard:starboard_with_main",
+      "//starboard:starboard_group",
       "//testing/gmock",
       "//testing/gtest",
     ]
