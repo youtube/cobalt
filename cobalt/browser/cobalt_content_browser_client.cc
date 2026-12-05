@@ -784,6 +784,7 @@ CobaltContentBrowserClient::CreateBrowserMainParts(
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   auto browser_main_parts =
       std::make_unique<CobaltBrowserMainParts>(deep_link_, is_visible_, this);
+  cobalt_browser_main_parts_ = browser_main_parts.get();
   set_browser_main_parts(browser_main_parts.get());
   return browser_main_parts;
 }
@@ -1289,6 +1290,14 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         },
         std::make_unique<base::ElapsedTimer>()));
   }
+  if (cobalt_browser_main_parts_) {
+    cobalt_browser_main_parts_->RequestStabilityPmaFlush();
+  }
+}
+
+void CobaltContentBrowserClient::OnBrowserMainPartsShutdown() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  cobalt_browser_main_parts_ = nullptr;
 }
 
 void CobaltContentBrowserClient::DispatchBlur() {

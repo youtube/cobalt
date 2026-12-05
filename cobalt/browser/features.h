@@ -299,6 +299,18 @@ BASE_DECLARE_FEATURE(kCobaltDeferAfterStartupTasks);
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kCobaltDeferAfterStartupTasksFailsafeDelay);
 
+// Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
+// allocator (which causes Linux kworker to flush re-dirtied 4 KiB pages every
+// 2-4 s across foreground uptime and allocates 128 KiB via 32 pwrite syscalls
+// at cold start, b/288205896) with a local-memory 128 KiB PMA flushed
+// atomically via GlobalHistogramAllocator::WriteToPersistentLocation() (+15 s
+// post-startup, periodically every
+// `CobaltStabilityPmaPeriodicFlush_interval_sec` seconds clamped to [30, 3600],
+// and on pause/exit). Skips disk writes when the in-memory PMA contents are
+// unchanged since the previous flush.
+BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
+
 }  // namespace features
 }  // namespace cobalt
 
