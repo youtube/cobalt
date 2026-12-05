@@ -63,7 +63,8 @@ class MEDIA_EXPORT SbMediaInterface {
 };
 
 // DefaultSbMediaInterface is the production implementation of SbMediaInterface
-// that forwards all calls directly to the corresponding Starboard C functions.
+// that forwards calls to the corresponding Starboard C functions and records
+// latency UMA metrics where applicable.
 //
 // Lifetime and ownership:
 // Managed as a base::NoDestructor static singleton in GetSbMediaInterface().
@@ -72,6 +73,9 @@ class MEDIA_EXPORT SbMediaInterface {
 // Thread-safe as it delegates to thread-safe Starboard C APIs.
 class MEDIA_EXPORT DefaultSbMediaInterface final : public SbMediaInterface {
  public:
+  // Resets the one-time first-call UMA state for CanPlayMimeAndKeySystem().
+  static void ResetFirstCanPlayCallForTesting();
+
   SbMediaSupportType CanPlayMimeAndKeySystem(
       const char* mime,
       const char* key_system) const override;

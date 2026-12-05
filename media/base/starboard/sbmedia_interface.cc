@@ -17,20 +17,55 @@
 #include <atomic>
 
 #include "base/check.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 
 namespace media {
 
 namespace {
 
+// Subsample subsequent SbMediaCanPlayMimeAndKeySystem() calls at 1% to avoid
+// adding timing and histogram overhead on hot capability-probing paths (e.g.
+// MediaSource.isTypeSupported() bursts).
+constexpr double kCanPlayMimeAndKeySystemSubsampleProbability = 0.01;
+
+std::atomic<bool> g_first_can_play_call_pending{true};
 std::atomic<SbMediaInterface*> g_sbmedia_interface_for_testing{nullptr};
 
 }  // namespace
 
+// static
+void DefaultSbMediaInterface::ResetFirstCanPlayCallForTesting() {
+  g_first_can_play_call_pending.store(true, std::memory_order_relaxed);
+}
+
 SbMediaSupportType DefaultSbMediaInterface::CanPlayMimeAndKeySystem(
     const char* mime,
     const char* key_system) const {
-  return SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  const bool is_first_call =
+      g_first_can_play_call_pending.load(std::memory_order_relaxed) &&
+      g_first_can_play_call_pending.exchange(false, std::memory_order_relaxed);
+  const bool should_record =
+      is_first_call || base::ShouldRecordSubsampledMetric(
+                           kCanPlayMimeAndKeySystemSubsampleProbability);
+  if (!should_record) {
+    return SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  }
+
+  const base::ElapsedTimer timer;
+  const SbMediaSupportType result =
+      SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  base::UmaHistogramCustomMicrosecondsTimes(
+      is_first_call ? kSbMediaCanPlayMimeAndKeySystemHistogram
+                    : kSbMediaCanPlayMimeAndKeySystemSubsequentHistogram,
+      timer.Elapsed(),
+      /*min=*/base::Microseconds(1), /*max=*/base::Seconds(10),
+      /*buckets=*/50);
+  return result;
 }
 
 bool DefaultSbMediaInterface::CanChangeType(const char* current_mime,
