@@ -152,6 +152,10 @@ void FakeMediaCodec::SimulateOutputAvailable(int index,
   handler_->OnMediaCodecOutputBufferAvailable(index, flags, offset, pts, size);
 }
 
+void FakeMediaCodec::SimulateOutputFormatChanged() {
+  handler_->OnMediaCodecOutputFormatChanged();
+}
+
 void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
   handler_->OnMediaCodecFirstTunnelFrameReady();
 }
