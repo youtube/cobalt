@@ -574,6 +574,7 @@ TEST_P(MediaCodecDecoderVideoDualThreadsTest,
       codec_->SimulateInputBufferAvailable(index % 4);
       codec_->SimulateOutputFormatChanged();
       ++index;
+      std::this_thread::yield();
     }
   });
 
