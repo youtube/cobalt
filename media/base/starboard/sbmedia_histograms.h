@@ -30,6 +30,10 @@ inline constexpr char kHdrRangeHistogram[] = "Cobalt.Media.HDR.Range";
 
 inline constexpr char kHdrTransferHistogram[] = "Cobalt.Media.HDR.Transfer";
 
+// Initial capacity of the decoder buffer pool in MiB.
+inline constexpr char kInitialBufferCapacityHistogram[] =
+    "Cobalt.Media.InitialBufferCapacity";
+
 // Whether the decoder buffer pool is allocated on demand.
 inline constexpr char kIsBufferPoolAllocateOnDemandHistogram[] =
     "Cobalt.Media.IsBufferPoolAllocateOnDemand";
