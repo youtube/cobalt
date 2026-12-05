@@ -14,6 +14,7 @@
 
 #include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 
+#include <optional>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -26,8 +27,10 @@
 #include "base/metrics/persistent_memory_allocator.h"
 #include "base/metrics/statistics_recorder.h"
 #include "base/process/process_handle.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "cobalt/browser/features.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -465,6 +468,227 @@ TEST_F(
       StabilityPmaFileAction::kMergedAndDeleted, 1);
   histogram_tester.ExpectUniqueSample(
       "Cobalt.StabilityMetrics.PriorPmaFilesMergedCount", 1, 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       GetStabilityPmaFlushInterval_DefaultAndClamped) {
+  EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(300));
+
+  {
+    base::test::ScopedFeatureList params_list;
+    params_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "5"}});
+    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(30));
+  }
+
+  {
+    base::test::ScopedFeatureList params_list;
+    params_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "99999"}});
+    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(3600));
+  }
+
+  {
+    base::test::ScopedFeatureList params_list;
+    params_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "120"}});
+    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(120));
+  }
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       FlushStabilityPmaIfChanged_SkipsNoOpAndWritesOnlyOnChange) {
+  std::optional<size_t> last_hash;
+  EXPECT_FALSE(FlushStabilityPmaIfChanged(nullptr, &last_hash));
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+
+  // No persistent location configured yet -> returns false.
+  EXPECT_FALSE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+  EXPECT_FALSE(last_hash.has_value());
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000600), /*pid=*/6001);
+  allocator->SetPersistentLocation(pma_file);
+
+  // First flush writes only used() bytes (< 128 KiB) atomically.
+  EXPECT_TRUE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+  EXPECT_TRUE(last_hash.has_value());
+  ASSERT_TRUE(base::PathExists(pma_file));
+  std::optional<int64_t> initial_size = base::GetFileSize(pma_file);
+  ASSERT_TRUE(initial_size.has_value());
+  EXPECT_GT(*initial_size, 0);
+  EXPECT_LT(*initial_size, 128 * 1024);
+
+  // Immediate second flush with no mutations is skipped.
+  EXPECT_FALSE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+
+  // Mutating a histogram inside the PMA triggers a flush.
+  base::HistogramBase* histogram = base::Histogram::FactoryGet(
+      "Cobalt.Test.PeriodicFlushMutation", 1, 100, 10,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(33);
+  EXPECT_TRUE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+  EXPECT_FALSE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       FlushStabilityPmaIfChanged_RoundTripWithDeduplicationEnabled) {
+  base::HistogramTester histogram_tester;
+  base::FilePath prior_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000700), /*pid=*/7001);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(prior_file);
+
+  base::HistogramBase* histogram = base::Histogram::FactoryGet(
+      "Cobalt.Test.LocalPmaRoundTripDedupOn", 1, 100, 10,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(21);
+
+  std::optional<size_t> last_hash;
+  ASSERT_TRUE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  EXPECT_FALSE(base::PathExists(prior_file));
+
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.LocalPmaRoundTripDedupOn");
+  ASSERT_TRUE(merged);
+  EXPECT_EQ(merged->SnapshotSamples()->GetCount(21), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFileAction",
+      StabilityPmaFileAction::kMergedAndDeleted, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFilesMergedCount", 1, 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       FlushStabilityPmaIfChanged_RoundTripWithDeduplicationDisabled) {
+  base::test::ScopedFeatureList disable_dedup;
+  disable_dedup.InitAndDisableFeature(
+      features::kCobaltStabilityMetricsDeduplication);
+
+  base::HistogramTester histogram_tester;
+  base::FilePath prior_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000800), /*pid=*/8001);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(prior_file);
+
+  base::HistogramBase* histogram = base::Histogram::FactoryGet(
+      "Cobalt.Test.LocalPmaRoundTripDedupOff", 1, 100, 10,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(64);
+
+  std::optional<size_t> last_hash;
+  ASSERT_TRUE(FlushStabilityPmaIfChanged(allocator, &last_hash));
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  EXPECT_FALSE(base::PathExists(prior_file));
+
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.LocalPmaRoundTripDedupOff");
+  ASSERT_TRUE(merged);
+  EXPECT_EQ(merged->SnapshotSamples()->GetCount(64), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFileAction",
+      StabilityPmaFileAction::kMergedAndDeleted, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFilesMergedCount", 1, 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_InitialPeriodicPauseAndFinalFlush) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000900), /*pid=*/9001);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.FlushControllerSamples", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(10);
+
+  StabilityPmaFlushController controller(
+      allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
+      base::SequencedTaskRunner::GetCurrentDefault());
+  controller.Start();
+
+  // Before +15 s, no file has been written (cold-start 0-10 s stays
+  // write-free).
+  task_environment.FastForwardBy(base::Seconds(14));
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // At +15 s, initial flush writes the snapshot.
+  task_environment.FastForwardBy(base::Seconds(1));
+  EXPECT_TRUE(base::PathExists(pma_file));
+
+  // Simulate pause with coalesced back-to-back requests after a new sample.
+  histogram->Add(20);
+  controller.RequestFlush();
+  controller.RequestFlush();
+  task_environment.RunUntilIdle();
+
+  // Add another sample and verify periodic 300 s timer flushes it.
+  histogram->Add(30);
+  task_environment.FastForwardBy(base::Seconds(300));
+
+  // Add a final sample and verify StopTimerAndRequestFinalFlush persists it.
+  histogram->Add(40);
+  controller.StopTimerAndRequestFinalFlush();
+  task_environment.RunUntilIdle();
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  // Verify every flushed sample (10, 20, 30, 40) survives in the .pma file.
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.FlushControllerSamples");
+  ASSERT_TRUE(merged);
+  std::unique_ptr<base::HistogramSamples> samples = merged->SnapshotSamples();
+  EXPECT_EQ(samples->GetCount(10), 1);
+  EXPECT_EQ(samples->GetCount(20), 1);
+  EXPECT_EQ(samples->GetCount(30), 1);
+  EXPECT_EQ(samples->GetCount(40), 1);
 }
 
 }  // namespace

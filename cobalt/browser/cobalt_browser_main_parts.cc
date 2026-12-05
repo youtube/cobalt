@@ -607,11 +607,26 @@ int CobaltBrowserMainParts::PreEarlyInitialization() {
                 metrics_dir, kBrowserStabilityMetricsName, base::Time::Now(),
                 base::GetCurrentProcId());
 
-        // Instantiate 128 KB memory-mapped PMA
-        if (base::GlobalHistogramAllocator::CreateWithFile(
-                active_file, kStabilityMetricsAllocSize,
-                kStabilityMetricsAllocId, kBrowserStabilityMetricsName,
-                /*exclusive_write=*/true)) {
+        if (base::FeatureList::IsEnabled(
+                features::kCobaltStabilityPmaPeriodicFlush)) {
+          // Keep the 128 KiB stability PMA in RAM and persist atomic snapshots
+          // periodically and on pause/exit via WriteToPersistentLocation(),
+          // avoiding continuous MAP_SHARED kworker writeback and cold-start
+          // 32-pwrite allocation (b/288205896).
+          base::GlobalHistogramAllocator::CreateWithLocalMemory(
+              kStabilityMetricsAllocSize, kStabilityMetricsAllocId,
+              kBrowserStabilityMetricsName);
+          if (auto* allocator = base::GlobalHistogramAllocator::Get()) {
+            allocator->SetPersistentLocation(active_file);
+            LOG(INFO) << "Cobalt Persistent Histogram Allocator ("
+                      << kBrowserStabilityMetricsName
+                      << ", 128 KB local memory, periodic flush) target: "
+                      << active_file.value();
+          }
+        } else if (base::GlobalHistogramAllocator::CreateWithFile(
+                       active_file, kStabilityMetricsAllocSize,
+                       kStabilityMetricsAllocId, kBrowserStabilityMetricsName,
+                       /*exclusive_write=*/true)) {
           LOG(INFO) << "Cobalt Persistent Histogram Allocator ("
                     << kBrowserStabilityMetricsName
                     << ", 128 KB) initialized at: " << active_file.value();
@@ -861,6 +876,18 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   StartStorageMigration();
   ScheduleCobaltStorageMetricsRecording();
 
+  if (base::FeatureList::IsEnabled(
+          features::kCobaltStabilityPmaPeriodicFlush)) {
+    if (auto* allocator = base::GlobalHistogramAllocator::Get();
+        allocator && allocator->HasPersistentLocation()) {
+      stability_pma_flush_controller_ =
+          std::make_unique<StabilityPmaFlushController>(
+              allocator, kInitialStabilityPmaFlushDelay,
+              GetStabilityPmaFlushInterval());
+      stability_pma_flush_controller_->Start();
+    }
+  }
+
   return result;
 }
 
@@ -933,8 +960,19 @@ void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
   }
 }
 
+void CobaltBrowserMainParts::RequestStabilityPmaFlush() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->RequestFlush();
+  }
+}
+
 void CobaltBrowserMainParts::PostMainMessageLoopRun() {
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->StopTimerAndRequestFinalFlush();
+  }
   if (browser_client_) {
+    browser_client_->OnBrowserMainPartsShutdown();
     browser_client_->CancelDeferredAfterStartupTasks();
   }
 #if BUILDFLAG(IS_ANDROID)
@@ -947,6 +985,7 @@ void CobaltBrowserMainParts::PostMainMessageLoopRun() {
 }
 
 void CobaltBrowserMainParts::PostDestroyThreads() {
+  stability_pma_flush_controller_.reset();
 #if BUILDFLAG(IS_ANDROID)
   if (browser_client_) {
     browser_client_->ReleaseThreadPoolBestEffortFence();

@@ -15,11 +15,24 @@
 #ifndef COBALT_BROWSER_METRICS_COBALT_STABILITY_METRICS_HELPER_H_
 #define COBALT_BROWSER_METRICS_COBALT_STABILITY_METRICS_HELPER_H_
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "base/files/file_path.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/process/process_handle.h"
+#include "base/sequence_checker.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
+
+namespace base {
+class GlobalHistogramAllocator;
+}  // namespace base
 
 #if BUILDFLAG(IS_ANDROID)
 #include "cobalt/browser/metrics/cobalt_process_state_summary_manager.h"
@@ -71,6 +84,64 @@ void ClearOtherStabilityMetricsPmaFiles(
     const base::FilePath& metrics_dir,
     const std::string& expected_allocator_name,
     base::ProcessId current_pid = base::kNullProcessId);
+
+// Initial delay after PreMainMessageLoopRun() before the first periodic
+// stability PMA snapshot is flushed (+15 s: after +10 s StartupWriteKB and
+// before +30 s delayed storage cleanup).
+inline constexpr base::TimeDelta kInitialStabilityPmaFlushDelay =
+    base::Seconds(15);
+
+// Returns the configured periodic flush interval for
+// `kCobaltStabilityPmaPeriodicFlush`, clamped to [30 s, 3600 s].
+base::TimeDelta GetStabilityPmaFlushInterval();
+
+// Writes |allocator|'s active used() bytes atomically via
+// WriteToPersistentLocation() only if the buffer contents changed since
+// |last_flushed_hash|. Updates |last_flushed_hash| on a successful write and
+// returns true when a write occurred. Must be called on a blocking sequence.
+bool FlushStabilityPmaIfChanged(base::GlobalHistogramAllocator* allocator,
+                                std::optional<size_t>* last_flushed_hash);
+
+// Schedules periodic and on-demand (pause/exit) atomic flushes of a
+// local-memory GlobalHistogramAllocator on a dedicated BEST_EFFORT blocking
+// sequence. Lives on the UI thread (owned by CobaltBrowserMainParts).
+class StabilityPmaFlushController {
+ public:
+  StabilityPmaFlushController(base::GlobalHistogramAllocator* allocator,
+                              base::TimeDelta initial_delay,
+                              base::TimeDelta flush_interval,
+                              scoped_refptr<base::SequencedTaskRunner>
+                                  background_task_runner = nullptr);
+
+  StabilityPmaFlushController(const StabilityPmaFlushController&) = delete;
+  StabilityPmaFlushController& operator=(const StabilityPmaFlushController&) =
+      delete;
+  ~StabilityPmaFlushController();
+
+  // Starts the initial (+15 s) and recurring periodic flush timer.
+  void Start();
+
+  // Requests an asynchronous, coalesced flush on the background sequence
+  // (e.g., on pause or exit). Adds zero blocking latency on the calling thread.
+  void RequestFlush();
+
+  // Stops the periodic timer and queues one final flush during browser
+  // shutdown without cancelling in-flight tasks.
+  void StopTimerAndRequestFinalFlush();
+
+ private:
+  class FlusherState;
+
+  void OnTimerFired();
+
+  const raw_ptr<base::GlobalHistogramAllocator> allocator_;
+  const base::TimeDelta initial_delay_;
+  const base::TimeDelta flush_interval_;
+  scoped_refptr<base::SequencedTaskRunner> background_task_runner_;
+  scoped_refptr<FlusherState> state_;
+  base::OneShotTimer timer_;
+  SEQUENCE_CHECKER(sequence_checker_);
+};
 
 }  // namespace cobalt
 
