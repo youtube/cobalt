@@ -176,6 +176,10 @@ void* ExternalMetadataReuseAllocatorBase::Allocate(size_t size,
   void* user_address = AlignUp(allocated_block.address(), alignment);
   AddAllocatedBlock(user_address, allocated_block);
 
+  if (has_pending_releases()) {
+    ReleaseExpiredFallbackBlocks(CurrentMonotonicTime());
+  }
+
   return user_address;
 }
 
@@ -286,15 +290,42 @@ bool ExternalMetadataReuseAllocatorBase::TryFree(void* memory) {
 
   // Mark this block as free and remove it from the allocated set.
   const MemoryBlock& block = (*it).second;
-  AddFreeBlock(block);
+  auto free_block_iter = AddFreeBlock(block);
 
   SB_DCHECK_LE(block.size(), total_allocated_);
   total_allocated_ -= block.size();
 
   allocated_blocks_.erase(it);
 
-  if ((enable_decommit_on_idle_ || enable_decommit_only_on_memory_pressure_) &&
-      total_allocated_ == 0) {
+  if (release_empty_fallback_blocks()) {
+    const int64_t now_us = CurrentMonotonicTime();
+    if (total_allocated_ == 0) {
+      free_blocks_.clear();
+      ReleaseIdleFallbackBlocks(now_us);
+    } else if (IsFullFallbackBlock(free_block_iter->fallback_allocation_index(),
+                                   free_block_iter->address(),
+                                   free_block_iter->size())) {
+      size_t full_free_slabs = 0;
+      auto highest_full_free_it = free_blocks_.end();
+      for (auto free_it = free_blocks_.begin(); free_it != free_blocks_.end();
+           ++free_it) {
+        if (IsFullFallbackBlock(free_it->fallback_allocation_index(),
+                                free_it->address(), free_it->size())) {
+          ++full_free_slabs;
+          highest_full_free_it = free_it;
+        }
+      }
+      if (full_free_slabs > retain_blocks() &&
+          highest_full_free_it != free_blocks_.end()) {
+        const intptr_t fb_index =
+            highest_full_free_it->fallback_allocation_index();
+        RemoveFreeBlock(highest_full_free_it);
+        StageFallbackBlockForRelease(fb_index, now_us);
+      }
+    }
+  } else if ((enable_decommit_on_idle_ ||
+              enable_decommit_only_on_memory_pressure_) &&
+             total_allocated_ == 0) {
     free_blocks_.clear();
     ReclaimFallbackBlocks();
   }
@@ -417,7 +448,7 @@ ExternalMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
     return free_block_iter;
   }
 
-  if (free_blocks_.empty()) {
+  if (free_blocks_.empty() || release_empty_fallback_blocks()) {
     SB_LOG_IF(INFO, ExtraLogLevel() >= 1) << "Failed to expand.";
     return free_blocks_.end();
   }
@@ -513,7 +544,10 @@ ExternalMetadataReuseAllocatorBase::AddFreeBlock(MemoryBlock block_to_add) {
 
   if (it != free_blocks_.end()) {
     MemoryBlock right_block = *it;
-    if (block_to_add.Merge(right_block)) {
+    if ((!release_empty_fallback_blocks() ||
+         block_to_add.fallback_allocation_index() ==
+             right_block.fallback_allocation_index()) &&
+        block_to_add.Merge(right_block)) {
       right_to_erase = it;
     }
   }
@@ -523,7 +557,10 @@ ExternalMetadataReuseAllocatorBase::AddFreeBlock(MemoryBlock block_to_add) {
     it--;
     MemoryBlock left_block = *it;
     // Are we contiguous with the block to our left?
-    if (block_to_add.Merge(left_block)) {
+    if ((!release_empty_fallback_blocks() ||
+         block_to_add.fallback_allocation_index() ==
+             left_block.fallback_allocation_index()) &&
+        block_to_add.Merge(left_block)) {
       left_to_erase = it;
     }
   }
