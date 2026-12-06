@@ -156,11 +156,6 @@ void ClearNativeWindowOnCallingThread(ANativeWindow* native_window) {
   } else {
     SB_LOG(ERROR) << "Failed to initialize EGL display to clear video window";
   }
-  if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
-    // The calling thread may be short-lived, e.g. a player worker thread:
-    // release its per-thread EGL state.
-    eglReleaseThread();
-  }
 }
 
 }  // namespace
