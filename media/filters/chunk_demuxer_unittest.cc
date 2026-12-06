@@ -31,6 +31,16 @@
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_COBALT)
+#include <limits>
+
+#include "base/features.h"
+#include "base/memory/memory_pressure_listener.h"
+#include "base/strings/stringprintf.h"
+#include "base/test/scoped_feature_list.h"
+#include "media/base/media_util.h"
+#include "media/filters/demuxer_manager.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/audio_decoder_config.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/decrypt_config.h"
@@ -5021,5 +5031,326 @@ TEST_F(ChunkDemuxerTest, AddAutoDetectIDFindsCodecs) {
 // TODO: Add unit tests for the Starboard media customizations to
 // ChunkDemuxer and ChunkDemuxerStream.
 // b/380001431
+
+#if BUILDFLAG(IS_COBALT)
+TEST_F(ChunkDemuxerTest, CobaltMseEvictionMemoryPressureNoneAndCritical) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "-1"},
+         {"CobaltMseEviction:back_budget_mb", "20"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+
+  ASSERT_TRUE(InitDemuxerAudioAndVideoSources("a", "v"));
+  block_size_ = 1024;
+  for (int s = 0; s < 40; ++s) {
+    AppendSingleStreamCluster("v", kVideoTrackNum,
+                              base::StringPrintf("%dD1000K", s * 1000));
+    AppendSingleStreamCluster("a", kAudioTrackNum,
+                              base::StringPrintf("%dD1000K", s * 1000));
+  }
+  Seek(base::Seconds(35));
+
+  // Pass 13 MiB newDataSize for non-CRITICAL checks so ranges_size +
+  // newDataSize exceeds the hardcoded 12 MiB small-video retention floor.
+  constexpr size_t kAboveFloorNewDataSize = 13 * 1024 * 1024;
+
+  // Normal 31s rung: at 35s, video trims [0, 4s) while audio stays untouched.
+  EXPECT_TRUE(demuxer_->EvictCodedFrames("v", base::Seconds(35),
+                                         kAboveFloorNewDataSize));
+  CheckExpectedRanges("v", "{ [4000,40000) }");
+  CheckExpectedRanges("a", "{ [0,40000) }");
+
+  // MODERATE steps down 31s -> 21s: at 35s, video trims to [14s, 40s).
+  demuxer_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE,
+      /*force_instant_gc=*/false);
+  EXPECT_TRUE(demuxer_->EvictCodedFrames("v", base::Seconds(35),
+                                         kAboveFloorNewDataSize));
+  CheckExpectedRanges("v", "{ [14000,40000) }");
+  CheckExpectedRanges("a", "{ [0,40000) }");
+
+  // NONE must propagate all the way through ChunkDemuxer -> SourceBufferState
+  // -> ChunkDemuxerStream -> SourceBufferStream, restoring the 31s rung so
+  // advancing to 38s (cutoff 7s < 14s) evicts nothing further.
+  demuxer_->OnMemoryPressure(
+      base::Seconds(35),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE,
+      /*force_instant_gc=*/false);
+  Seek(base::Seconds(38));
+  EXPECT_TRUE(demuxer_->EvictCodedFrames("v", base::Seconds(38),
+                                         kAboveFloorNewDataSize));
+  CheckExpectedRanges("v", "{ [14000,40000) }");
+
+  // CRITICAL with force_instant_gc=true immediately rescues video back-buffer
+  // to 1s ([37s, 40s)) (bypassing the 12 MiB floor) while keeping forward
+  // video and all audio intact.
+  demuxer_->OnMemoryPressure(
+      base::Seconds(38),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRanges("v", "{ [37000,40000) }");
+  CheckExpectedRanges("a", "{ [0,40000) }");
+
+  // CRITICAL instant GC during EOS runs cleanly on both video and audio
+  // streams without crashing DCHECK(!end_of_stream_).
+  EXPECT_CALL(host_, SetDuration(base::Seconds(40)));
+  MarkEndOfStream(PIPELINE_OK);
+  demuxer_->OnMemoryPressure(
+      base::Seconds(38),
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL,
+      /*force_instant_gc=*/true);
+  CheckExpectedRanges("v", "{ [37000,40000) }");
+  CheckExpectedRanges("a", "{ [0,40000) }");
+}
+
+namespace {
+class MockDemuxerManagerClientForCobaltEviction
+    : public DemuxerManager::Client {
+ public:
+  MOCK_METHOD2(OnEncryptedMediaInitData,
+               void(EmeInitDataType, const std::vector<uint8_t>&));
+  MOCK_METHOD1(OnChunkDemuxerOpened, void(ChunkDemuxer*));
+  MOCK_METHOD0(OnProgress, void());
+  MOCK_METHOD1(OnError, void(PipelineStatus));
+  MOCK_METHOD0(StopForDemuxerReset, void());
+  MOCK_METHOD0(RestartForHls, void());
+  MOCK_CONST_METHOD0(IsSecurityOriginCryptographic, bool());
+#if BUILDFLAG(ENABLE_FFMPEG) || BUILDFLAG(ENABLE_HLS_DEMUXER)
+  MOCK_METHOD1(AddMediaTrack, void(const MediaTrack&));
+  MOCK_METHOD1(RemoveMediaTrack, void(const MediaTrack&));
+#endif  // BUILDFLAG(ENABLE_FFMPEG) || BUILDFLAG(ENABLE_HLS_DEMUXER)
+#if BUILDFLAG(ENABLE_HLS_DEMUXER)
+  MOCK_METHOD0(GetHlsDataSourceProvider,
+               base::SequenceBound<HlsDataSourceProvider>());
+#endif  // BUILDFLAG(ENABLE_HLS_DEMUXER)
+  MOCK_METHOD0(CouldPlayIfEnoughData, bool());
+  MOCK_METHOD1(MakeDemuxerThreadDumper, void(Demuxer*));
+  MOCK_CONST_METHOD0(CurrentTime, double());
+  MOCK_CONST_METHOD0(HasMetadata, bool());
+  MOCK_METHOD1(UpdateLoadedUrl, void(const GURL&));
+  MOCK_METHOD1(DemuxerRequestsSeek, void(base::TimeDelta));
+};
+}  // namespace
+
+TEST_F(ChunkDemuxerTest,
+       DemuxerManagerCobaltMseEvictionMemoryPressureListener) {
+  enum class Mode {
+    kFeatureOff,
+    kBareEnableDefaultPressureOff,
+    kPressureLadderAloneWithoutMseEviction,
+    kPressureLadderEnabled,
+  };
+  auto run_case = [&](Mode mode,
+                      const std::string& expected_ranges_after_critical) {
+    base::test::ScopedFeatureList scoped_feature_list;
+    switch (mode) {
+      case Mode::kPressureLadderEnabled:
+        scoped_feature_list.InitWithFeaturesAndParameters(
+            {{base::features::kCobaltMseEviction,
+              {{"CobaltMseEviction:back_ms", "-1"},
+               {"CobaltMseEviction:back_budget_mb", "20"},
+               {"CobaltMseEviction:reach_ms", "0"}}},
+             {base::features::kCobaltMseEvictionPressureLadder, {}}},
+            {kMemoryPressureBasedSourceBufferGC});
+        break;
+      case Mode::kBareEnableDefaultPressureOff:
+        scoped_feature_list.InitWithFeatures(
+            {base::features::kCobaltMseEviction},
+            {base::features::kCobaltMseEvictionPressureLadder,
+             kMemoryPressureBasedSourceBufferGC});
+        break;
+      case Mode::kPressureLadderAloneWithoutMseEviction:
+        scoped_feature_list.InitWithFeatures(
+            {base::features::kCobaltMseEvictionPressureLadder},
+            {base::features::kCobaltMseEviction,
+             kMemoryPressureBasedSourceBufferGC});
+        break;
+      case Mode::kFeatureOff:
+        scoped_feature_list.InitWithFeatures(
+            {}, {base::features::kCobaltMseEviction,
+                 base::features::kCobaltMseEvictionPressureLadder,
+                 kMemoryPressureBasedSourceBufferGC});
+        break;
+    }
+
+    NullMediaLog null_media_log;
+    testing::NiceMock<MockDemuxerManagerClientForCobaltEviction> client;
+    ON_CALL(client, HasMetadata()).WillByDefault(Return(true));
+    ON_CALL(client, CurrentTime()).WillByDefault(Return(20.0));
+    DemuxerManager demuxer_manager(
+        &client, task_environment_.GetMainThreadTaskRunner(), &null_media_log,
+        /*enable_instant_source_buffer_gc=*/false,
+        /*demuxer_override=*/nullptr);
+
+    ChunkDemuxer* chunk_demuxer = nullptr;
+    PipelineStatus status = demuxer_manager.CreateDemuxer(
+        /*load_media_source=*/true, DataSource::AUTO,
+        /*needs_first_frame=*/false,
+        base::BindOnce(
+            [](ChunkDemuxer** out, Demuxer* demuxer, Pipeline::StartType, bool,
+               bool) {
+              *out = static_cast<ChunkDemuxer*>(demuxer);
+              return PipelineStatus(PIPELINE_OK);
+            },
+            &chunk_demuxer),
+        {});
+    ASSERT_TRUE(status.is_ok());
+    ASSERT_NE(nullptr, chunk_demuxer);
+
+    testing::NiceMock<MockDemuxerHost> demuxer_host;
+    chunk_demuxer->Initialize(&demuxer_host, base::DoNothing());
+    ASSERT_EQ(ChunkDemuxer::kOk,
+              chunk_demuxer->AddId("v", "video/webm", "vp8"));
+    chunk_demuxer->SetTracksWatcher("v", base::DoNothing());
+    chunk_demuxer->SetParseWarningCallback("v", base::DoNothing());
+
+    base::HeapArray<uint8_t> init_segment;
+    CreateInitSegment(HAS_VIDEO, false, false, &init_segment);
+    base::TimeDelta timestamp_offset;
+    auto append_span = [&](base::span<const uint8_t> data) {
+      ASSERT_TRUE(chunk_demuxer->AppendToParseBuffer("v", data));
+      auto parse_status = StreamParser::ParseStatus::kSuccessHasMoreData;
+      while (parse_status == StreamParser::ParseStatus::kSuccessHasMoreData) {
+        parse_status = chunk_demuxer->RunSegmentParserLoop(
+            "v", base::TimeDelta(), kInfiniteDuration, &timestamp_offset);
+      }
+      ASSERT_EQ(StreamParser::ParseStatus::kSuccess, parse_status);
+    };
+    append_span(init_segment);
+
+    block_size_ = 1024;
+    for (int s = 0; s < 30; ++s) {
+      std::vector<BlockInfo> blocks;
+      ParseBlockDescriptions(kVideoTrackNum,
+                             base::StringPrintf("%dD1000K", s * 1000), &blocks);
+      auto cluster = GenerateCluster(blocks, false);
+      append_span(base::span(cluster->data(),
+                             static_cast<size_t>(cluster->bytes_used())));
+    }
+
+    chunk_demuxer->StartWaitingForSeek(base::Seconds(20));
+    chunk_demuxer->Seek(base::Seconds(20), base::DoNothing());
+    task_environment_.RunUntilIdle();
+    CheckExpectedRanges(chunk_demuxer->GetBufferedRanges("v"), "{ [0,30000) }");
+
+    // Simulate OS CRITICAL memory pressure notification. When both
+    // CobaltMseEviction and CobaltMseEvictionPressureLadder are enabled,
+    // DemuxerManager registers the listener and sets force_instant_gc=true on
+    // CRITICAL even with enable_instant_source_buffer_gc=false and
+    // kMemoryPressureBasedSourceBufferGC disabled.
+    base::MemoryPressureListener::SimulatePressureNotification(
+        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    task_environment_.RunUntilIdle();
+    CheckExpectedRanges(chunk_demuxer->GetBufferedRanges("v"),
+                        expected_ranges_after_critical);
+
+    chunk_demuxer->Shutdown();
+    task_environment_.RunUntilIdle();
+  };
+
+  run_case(Mode::kPressureLadderEnabled, "{ [19000,30000) }");
+  run_case(Mode::kBareEnableDefaultPressureOff, "{ [0,30000) }");
+  run_case(Mode::kPressureLadderAloneWithoutMseEviction, "{ [0,30000) }");
+  run_case(Mode::kFeatureOff, "{ [0,30000) }");
+}
+
+TEST_F(ChunkDemuxerTest,
+       DemuxerManagerCobaltMseEvictionSkipsCurrentTimeBeforeMetadata) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeaturesAndParameters(
+      {{base::features::kCobaltMseEviction,
+        {{"CobaltMseEviction:back_ms", "-1"},
+         {"CobaltMseEviction:back_budget_mb", "20"},
+         {"CobaltMseEviction:reach_ms", "0"}}},
+       {base::features::kCobaltMseEvictionPressureLadder, {}}},
+      {kMemoryPressureBasedSourceBufferGC});
+
+  NullMediaLog null_media_log;
+  testing::NiceMock<MockDemuxerManagerClientForCobaltEviction> client;
+  // Simulate WebMediaPlayerImpl in kReadyStateHaveNothing: HasMetadata() is
+  // false and CurrentTime() must NOT be called (it DCHECKs HAVE_NOTHING).
+  EXPECT_CALL(client, HasMetadata()).WillRepeatedly(Return(false));
+  EXPECT_CALL(client, CurrentTime()).Times(0);
+
+  DemuxerManager demuxer_manager(
+      &client, task_environment_.GetMainThreadTaskRunner(), &null_media_log,
+      /*enable_instant_source_buffer_gc=*/false,
+      /*demuxer_override=*/nullptr);
+
+  ChunkDemuxer* chunk_demuxer = nullptr;
+  PipelineStatus status = demuxer_manager.CreateDemuxer(
+      /*load_media_source=*/true, DataSource::AUTO,
+      /*needs_first_frame=*/false,
+      base::BindOnce(
+          [](ChunkDemuxer** out, Demuxer* demuxer, Pipeline::StartType, bool,
+             bool) {
+            *out = static_cast<ChunkDemuxer*>(demuxer);
+            return PipelineStatus(PIPELINE_OK);
+          },
+          &chunk_demuxer),
+      {});
+  ASSERT_TRUE(status.is_ok());
+  ASSERT_NE(nullptr, chunk_demuxer);
+
+  // CRITICAL before metadata arrives: passes media_time=0 without calling
+  // client_->CurrentTime().
+  base::MemoryPressureListener::SimulatePressureNotification(
+      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  task_environment_.RunUntilIdle();
+
+  // Initialize a video stream and verify non-finite / negative CurrentTime()
+  // once HasMetadata() is true clamps cleanly to 0 (never kNoTimestamp) inside
+  // SourceBufferStream::GarbageCollectIfNeeded().
+  testing::NiceMock<MockDemuxerHost> demuxer_host;
+  chunk_demuxer->Initialize(&demuxer_host, base::DoNothing());
+  ASSERT_EQ(ChunkDemuxer::kOk, chunk_demuxer->AddId("v", "video/webm", "vp8"));
+  chunk_demuxer->SetTracksWatcher("v", base::DoNothing());
+  chunk_demuxer->SetParseWarningCallback("v", base::DoNothing());
+
+  base::HeapArray<uint8_t> init_segment;
+  CreateInitSegment(HAS_VIDEO, false, false, &init_segment);
+  base::TimeDelta timestamp_offset;
+  auto append_span = [&](base::span<const uint8_t> data) {
+    ASSERT_TRUE(chunk_demuxer->AppendToParseBuffer("v", data));
+    auto parse_status = StreamParser::ParseStatus::kSuccessHasMoreData;
+    while (parse_status == StreamParser::ParseStatus::kSuccessHasMoreData) {
+      parse_status = chunk_demuxer->RunSegmentParserLoop(
+          "v", base::TimeDelta(), kInfiniteDuration, &timestamp_offset);
+    }
+    ASSERT_EQ(StreamParser::ParseStatus::kSuccess, parse_status);
+  };
+  append_span(init_segment);
+
+  block_size_ = 1024;
+  for (int s = 0; s < 5; ++s) {
+    std::vector<BlockInfo> blocks;
+    ParseBlockDescriptions(kVideoTrackNum,
+                           base::StringPrintf("%dD1000K", s * 1000), &blocks);
+    auto cluster = GenerateCluster(blocks, false);
+    append_span(base::span(cluster->data(),
+                           static_cast<size_t>(cluster->bytes_used())));
+  }
+
+  testing::Mock::VerifyAndClearExpectations(&client);
+  EXPECT_CALL(client, HasMetadata()).WillRepeatedly(Return(true));
+  EXPECT_CALL(client, CurrentTime())
+      .WillOnce(Return(std::numeric_limits<double>::quiet_NaN()))
+      .WillOnce(Return(-5.0))
+      .WillOnce(Return(std::numeric_limits<double>::infinity()));
+  for (int i = 0; i < 3; ++i) {
+    base::MemoryPressureListener::SimulatePressureNotification(
+        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    task_environment_.RunUntilIdle();
+  }
+  CheckExpectedRanges(chunk_demuxer->GetBufferedRanges("v"), "{ [0,5000) }");
+
+  chunk_demuxer->Shutdown();
+  task_environment_.RunUntilIdle();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace media
