@@ -446,6 +446,17 @@ BASE_FEATURE(kClientHintsXRFormFactor,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+// For tests only, and not in a release build: lets a page make a worker from a
+// blob: URL although the worker-src of its Content Security Policy does not
+// allow blob:. A test build of an app can then run its own worker script on a
+// page whose server serves no such script yet. Nothing else of the policy is
+// relaxed. Turned on with --enable-features=CobaltAllowBlobWorkersForTesting.
+BASE_FEATURE(kCobaltAllowBlobWorkersForTesting,
+             "CobaltAllowBlobWorkersForTesting",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
 BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,

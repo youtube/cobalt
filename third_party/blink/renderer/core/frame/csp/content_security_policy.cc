@@ -901,6 +901,16 @@ bool ContentSecurityPolicy::AllowFromSource(
     }
   }
 
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+  // For tests only: a worker whose script is a blob: URL is allowed whatever
+  // worker-src says. Every other check of the policy stays as it is.
+  if (type == CSPDirectiveName::WorkerSrc && url.ProtocolIs("blob") &&
+      base::FeatureList::IsEnabled(
+          features::kCobaltAllowBlobWorkersForTesting)) {
+    return true;
+  }
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+
   CSPCheckResult result = CSPCheckResult::Allowed();
   for (const auto& policy : policies_) {
     if (!CheckHeaderTypeMatches(check_header_type, reporting_disposition,

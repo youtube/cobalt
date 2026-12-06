@@ -6,6 +6,7 @@
 
 #include "base/test/scoped_feature_list.h"
 #include "base/test/with_feature_override.h"
+#include "build/build_config.h"
 #include "services/network/public/cpp/features.h"
 #include "testing/gmock/include/gmock/gmock-matchers.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -1606,5 +1607,50 @@ TEST_F(ContentSecurityPolicyTest, ExemptSpeculationRulesFromHeader) {
       ResourceRequest::RedirectStatus::kNoRedirect,
       ReportingDisposition::kSuppressReporting));
 }
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+// The worker-src of YouTube on TV: workers from its own hosts only.
+constexpr char kWorkerSrcOfHostsOnly[] =
+    "worker-src *.example.test; connect-src 'self'";
+
+TEST_F(ContentSecurityPolicyTest, CobaltBlobWorkerIsBlockedByDefault) {
+  const KURL blob_url("blob:https://example.test/uuid");
+  csp->BindToDelegate(execution_context->GetContentSecurityPolicyDelegate());
+  csp->AddPolicies(ParseContentSecurityPolicies(
+      kWorkerSrcOfHostsOnly, ContentSecurityPolicyType::kEnforce,
+      ContentSecurityPolicySource::kHTTP, *secure_origin));
+
+  EXPECT_FALSE(csp->AllowWorkerContextFromSource(blob_url));
+}
+
+TEST_F(ContentSecurityPolicyTest, CobaltAllowBlobWorkersForTesting) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltAllowBlobWorkersForTesting);
+  const KURL blob_url("blob:https://example.test/uuid");
+  const KURL other_host_url("https://other.test/worker.js");
+  csp->BindToDelegate(execution_context->GetContentSecurityPolicyDelegate());
+  csp->AddPolicies(ParseContentSecurityPolicies(
+      kWorkerSrcOfHostsOnly, ContentSecurityPolicyType::kEnforce,
+      ContentSecurityPolicySource::kHTTP, *secure_origin));
+
+  // A worker from a blob: URL is allowed, as a script, and as the request
+  // that loads the script.
+  EXPECT_TRUE(csp->AllowWorkerContextFromSource(blob_url));
+  EXPECT_TRUE(csp->AllowRequest(
+      mojom::blink::RequestContextType::WORKER,
+      network::mojom::RequestDestination::kWorker,
+      network::mojom::RequestMode::kSameOrigin, blob_url, String(),
+      IntegrityMetadataSet(), kParserInserted, blob_url,
+      ResourceRequest::RedirectStatus::kNoRedirect,
+      ReportingDisposition::kSuppressReporting));
+
+  // Nothing else is: a worker of another host, and a blob: URL for anything
+  // but a worker.
+  EXPECT_FALSE(csp->AllowWorkerContextFromSource(other_host_url));
+  EXPECT_FALSE(csp->AllowConnectToSource(
+      blob_url, blob_url, ResourceRequest::RedirectStatus::kNoRedirect,
+      ReportingDisposition::kSuppressReporting));
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 
 }  // namespace blink
