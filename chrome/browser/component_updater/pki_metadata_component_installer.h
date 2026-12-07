@@ -21,6 +21,10 @@
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/protobuf/src/google/protobuf/repeated_field.h"
 
+#if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
+#include "net/cert/root_store_proto_lite/mtc_config.pb.h"  // nogncheck
+#endif
+
 namespace component_updater {
 
 // The service that does the heavy lifting to install the PKI metadata
@@ -105,8 +109,8 @@ class PKIMetadataComponentInstallerService final {
 #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
   static std::optional<mojo_base::ProtoWrapper> ParseChromeRootStore(
       const base::FilePath& crs_pb_path);
-  static std::optional<mojo_base::ProtoWrapper> ParseSignerSet(
-      const base::FilePath& signer_pb_path);
+  static std::optional<chrome_root_store::MtcConfig> ParseMtcConfig(
+      const base::FilePath& mtc_config_pb_path);
 
   // Updates SystemNetworkContextManager and cert verifiers with the component
   // delivered Chrome Root Store data and optional Signer Set data.

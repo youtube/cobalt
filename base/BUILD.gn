@@ -215,7 +215,14 @@ source_set("asan_raw_ptr_service") {
 
     deps += [
       ":compiler_specific",
+      ":dcheck_is_on",
+      ":debugging_buildflags",
+      ":feature_buildflags",
+      ":fuzzing_buildflags",
+      ":synchronization_buildflags",
+      ":tracing_buildflags",
       "//base/allocator/partition_allocator/src/partition_alloc",
+      "//build:blink_buildflags",
       "//third_party/abseil-cpp:absl",
       "//third_party/perfetto:libperfetto",
     ]
@@ -280,8 +287,6 @@ component("base") {
     "big_endian.h",
     "bit_cast.h",
     "bits.h",
-    "byte_count.cc",
-    "byte_count.h",
     "byte_size.cc",
     "byte_size.h",
     "callback_list.cc",
@@ -562,8 +567,6 @@ component("base") {
     "metrics/persistent_memory_allocator.h",
     "metrics/persistent_sample_map.cc",
     "metrics/persistent_sample_map.h",
-    "metrics/puma_histogram_functions.cc",
-    "metrics/puma_histogram_functions.h",
     "metrics/ranges_manager.cc",
     "metrics/ranges_manager.h",
     "metrics/record_histogram_checker.h",
@@ -3784,7 +3787,6 @@ test("base_unittests") {
     "bit_cast_unittest.cc",
     "bits_unittest.cc",
     "build_time_unittest.cc",
-    "byte_count_unittest.cc",
     "byte_size_unittest.cc",
     "callback_list_unittest.cc",
     "cancelable_callback_unittest.cc",
@@ -3929,7 +3931,6 @@ test("base_unittests") {
     "metrics/persistent_histogram_storage_unittest.cc",
     "metrics/persistent_memory_allocator_unittest.cc",
     "metrics/persistent_sample_map_unittest.cc",
-    "metrics/puma_histogram_functions_unittest.cc",
     "metrics/ranges_manager_unittest.cc",
     "metrics/runtime_field_trial_overrides_unittest.cc",
     "metrics/sample_map_unittest.cc",
@@ -5167,6 +5168,7 @@ if (is_android) {
     srcjar_deps = [ ":path_utils_jni" ]
     sources = [ "android/java/src/org/chromium/base/PathUtils.java" ]
     deps = [
+      ":file_path_java",
       ":log_java",
       ":resetters_java",
       ":tasks_java",
@@ -5190,6 +5192,10 @@ if (is_android) {
       "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
+  }
+
+  android_library("file_path_java") {
+    sources = [ "android/java/src/org/chromium/base/FilePath.java" ]
   }
 
   android_library("process_launcher_java") {
@@ -6352,6 +6358,7 @@ if (is_android) {
       "android/junit/src/org/chromium/base/ContentUriUtilsUnitTest.java",
       "android/junit/src/org/chromium/base/DiscardableReferencePoolTest.java",
       "android/junit/src/org/chromium/base/FeatureOverridesUnitTest.java",
+      "android/junit/src/org/chromium/base/FilePathTest.java",
       "android/junit/src/org/chromium/base/FileUtilsTest.java",
       "android/junit/src/org/chromium/base/FlagUnitTest.java",
       "android/junit/src/org/chromium/base/LogTest.java",
@@ -6425,6 +6432,7 @@ if (is_android) {
       ":base_shared_preferences_java",
       ":content_uri_utils_java",
       ":features_java",
+      ":file_path_java",
       ":flagged_apis_java",
       ":jni_callbacks_junit_tests_java",
       ":location_junit_tests",

@@ -47,7 +47,6 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/aggregation_service/aggregation_service.h"
-#include "content/browser/attribution_reporting/attribution_manager.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 #include "content/browser/in_memory_federated_permission_context.h"
@@ -792,7 +791,7 @@ void WebTestControlHost::ResetBrowserAfterWebTest() {
   }
 #endif  // BUILDFLAG(ENABLE_COMPUTE_PRESSURE)
 
-  // Delete all cookies, Attribution Reporting data and Aggregation service data
+  // Delete all cookies and Aggregation service data
   {
     StoragePartition* storage_partition =
         browser_context->GetDefaultStoragePartition();
@@ -800,16 +799,6 @@ void WebTestControlHost::ResetBrowserAfterWebTest() {
         network::mojom::CookieDeletionFilter::New(), base::DoNothing());
 
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-    if (auto* attribution_manager =
-            AttributionManager::FromBrowserContext(browser_context)) {
-      attribution_manager->ClearData(
-          /*delete_begin=*/base::Time::Min(), /*delete_end=*/base::Time::Max(),
-          /*filter=*/StoragePartition::StorageKeyMatcherFunction(),
-          /*filter_builder=*/nullptr,
-          /*delete_rate_limit_data=*/true,
-          /*done=*/base::DoNothing());
-    }
-
     if (auto* aggregation_service =
             AggregationService::GetService(browser_context)) {
       aggregation_service->ClearData(
@@ -1364,8 +1353,6 @@ void WebTestControlHost::OnTestFinished() {
       content::StoragePartition::REMOVE_DATA_MASK_MEDIA_LICENSES |
       // Internal flags manage browser-internal state, not website data, and
       // should not be cleared.
-      content::StoragePartition::
-          REMOVE_DATA_MASK_ATTRIBUTION_REPORTING_INTERNAL |
       content::StoragePartition::REMOVE_DATA_MASK_PRIVATE_AGGREGATION_INTERNAL |
       content::StoragePartition::REMOVE_DATA_MASK_INTEREST_GROUPS_INTERNAL |
       // These flags are designed for explicit user actions in settings.

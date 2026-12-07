@@ -5,10 +5,6 @@
 #include "content/browser/interest_group/auction_shared_storage_host.h"
 
 #include "content/browser/renderer_host/render_frame_host_impl.h"
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-#include "content/browser/shared_storage/shared_storage_lock_manager.h"
-#include "content/browser/shared_storage/shared_storage_runtime_manager.h"
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/storage_partition_impl.h"
 #include "services/network/public/mojom/shared_storage.mojom.h"
 #include "third_party/blink/public/common/shared_storage/shared_storage_utils.h"
@@ -69,20 +65,6 @@ void AuctionSharedStorageHost::SharedStorageUpdate(
     auction_worklet::mojom::AuctionWorkletFunction
         source_auction_worklet_function) {
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  GlobalRenderFrameHostId main_frame_id =
-      receiver_set_.current_context()
-          .auction_runner_rfh->GetOutermostMainFrame()
-          ->GetGlobalId();
-
-  storage_partition_->GetSharedStorageRuntimeManager()
-      ->lock_manager()
-      .SharedStorageUpdate(
-          std::move(method_with_options),
-          receiver_set_.current_context().worklet_origin,
-          AccessScope::kProtectedAudienceWorklet, main_frame_id,
-          /*worklet_devtools_token=*/base::UnguessableToken::Null(),
-          base::DoNothing());
-
   GetContentClient()->browser()->LogWebFeatureForCurrentPage(
       receiver_set_.current_context().auction_runner_rfh,
       ToWebFeature(source_auction_worklet_function));
@@ -96,20 +78,6 @@ void AuctionSharedStorageHost::SharedStorageBatchUpdate(
     auction_worklet::mojom::AuctionWorkletFunction
         source_auction_worklet_function) {
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  GlobalRenderFrameHostId main_frame_id =
-      receiver_set_.current_context()
-          .auction_runner_rfh->GetOutermostMainFrame()
-          ->GetGlobalId();
-
-  storage_partition_->GetSharedStorageRuntimeManager()
-      ->lock_manager()
-      .SharedStorageBatchUpdate(
-          std::move(methods_with_options), with_lock,
-          receiver_set_.current_context().worklet_origin,
-          AccessScope::kProtectedAudienceWorklet, main_frame_id,
-          /*worklet_devtools_token=*/base::UnguessableToken::Null(),
-          base::DoNothing());
-
   GetContentClient()->browser()->LogWebFeatureForCurrentPage(
       receiver_set_.current_context().auction_runner_rfh,
       ToWebFeature(source_auction_worklet_function));

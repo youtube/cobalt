@@ -428,7 +428,9 @@ scoped_refptr<WebGPUMailboxTexture> GPUTexture::GetMailboxTexture() {
   return mailbox_texture_;
 }
 
-void GPUTexture::DissociateMailbox() {}
+gpu::SyncToken GPUTexture::DissociateMailbox() {
+  return gpu::SyncToken();
+}
 
 const char* const V8GPUTextureFormat::string_table_[] = { "r8unorm" };
 

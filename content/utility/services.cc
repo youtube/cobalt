@@ -22,6 +22,10 @@
 #include "content/public/utility/utility_thread.h"
 #include "content/services/auction_worklet/auction_worklet_service_impl.h"
 #include "content/services/auction_worklet/public/mojom/auction_worklet_service.mojom.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "content/services/devtools_media_encoding_service/devtools_media_encoding_service_impl.h"  // nogncheck
+#include "content/services/devtools_media_encoding_service/public/mojom/devtools_media_encoding_service.mojom.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "device/vr/buildflags/buildflags.h"
 #include "media/base/media_switches.h"
 #include "media/gpu/buildflags.h"
@@ -204,6 +208,15 @@ auto RunAuctionWorkletService(
         receiver) {
   return auction_worklet::AuctionWorkletServiceImpl::CreateForService(
       std::move(receiver));
+}
+#endif  // !BUILDFLAG(IS_COBALT)
+
+#if !BUILDFLAG(IS_COBALT)
+auto RunDevToolsMediaEncodingService(
+    mojo::PendingReceiver<
+        devtools_media_encoding_service::mojom::DevToolsMediaEncodingService>
+        receiver) {
+  return std::make_unique<DevToolsMediaEncodingServiceImpl>(std::move(receiver));
 }
 #endif  // !BUILDFLAG(IS_COBALT)
 
@@ -414,6 +427,7 @@ void RegisterIOThreadServices(mojo::ServiceFactory& services) {
 void RegisterMainThreadServices(mojo::ServiceFactory& services) {
 #if !BUILDFLAG(IS_COBALT)
   services.Add(RunAuctionWorkletService);
+  services.Add(RunDevToolsMediaEncodingService);
 #endif  // !BUILDFLAG(IS_COBALT)
   services.Add(RunAudio);
 

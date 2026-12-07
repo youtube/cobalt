@@ -50,6 +50,7 @@ source_set("utility") {
     "//content/public/common:common_sources",
     "//content/public/common:content_descriptor_keys",
     "//content/services/auction_worklet",
+    "//content/services/devtools_media_encoding_service",
     "//content/utility/on_device_model:on_device_model_sandbox_init",
     "//content/utility/webnn:webnn_sandbox_init",
     "//device/vr/buildflags",
@@ -87,6 +88,10 @@ source_set("utility") {
       "//services/on_device_model/public/cpp",
       "//services/on_device_model/public/mojom",
     ]
+
+    # The DevTools media encoding service pulls in //media/muxers and the
+    # software encoders, which Cobalt excludes to save binary size.
+    deps -= [ "//content/services/devtools_media_encoding_service" ]
   }
 
   # When library CDMs are supported, we support running the CDM in the utility

@@ -10,7 +10,6 @@
 #include "content/browser/devtools/protocol/target_auto_attacher.h"
 #include "content/browser/devtools/service_worker_devtools_manager.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-#include "content/browser/devtools/shared_storage_worklet_devtools_manager.h"
 #include "content/browser/interest_group/debuggable_auction_worklet_tracker.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
@@ -25,8 +24,7 @@ class ServiceWorkerDevToolsAgentHost;
 class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
                           public ServiceWorkerDevToolsManager::Observer
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-                          , public DebuggableAuctionWorkletTracker::Observer,
-                          public SharedStorageWorkletDevToolsManager::Observer
+                          , public DebuggableAuctionWorkletTracker::Observer
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 {
  public:
@@ -51,11 +49,6 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   void AuctionWorkletCreated(DebuggableAuctionWorklet* worklet,
                              bool& should_pause_on_start) override;
 
-  // SharedStorageWorkletDevToolsManager::Observer implementation.
-  void SharedStorageWorkletCreated(SharedStorageWorkletDevToolsAgentHost* host,
-                                   bool& should_pause_on_start) override;
-  void SharedStorageWorkletDestroyed(
-      SharedStorageWorkletDevToolsAgentHost* host) override;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
   void ReattachServiceWorkers();
@@ -66,9 +59,6 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   base::ScopedObservation<ServiceWorkerDevToolsManager, FrameAutoAttacher>
       service_worker_devtools_manager_observation_{this};
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  base::ScopedObservation<SharedStorageWorkletDevToolsManager,
-                          FrameAutoAttacher>
-      shared_storage_worklet_devtools_manager_observation_{this};
   base::ScopedObservation<DebuggableAuctionWorkletTracker, FrameAutoAttacher>
       debuggable_auction_worklet_worklet_devtools_manager_observation_{this};
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153

@@ -90,14 +90,7 @@ impl<R, M> TlsConnection<R, M> {
     /// Access handshake-related options if a handshake is completed and
     /// the connection is initialised.
     pub fn established<'a>(&'a mut self) -> Option<EstablishedTlsConnection<'a, R, M>> {
-        let session = unsafe {
-            // Safety: the validity of the handle `self.0` is witnessed by `self`.
-            bssl_sys::SSL_get_session(self.ptr())
-        };
-        if session.is_null() {
-            return None;
-        }
-        Some(EstablishedTlsConnection(self))
+        (!self.is_in_handshake()).then_some(EstablishedTlsConnection(self))
     }
 }
 
@@ -175,6 +168,12 @@ impl<R> TlsConnection<R, TlsMode> {
 #[repr(transparent)]
 pub struct TlsConnectionInHandshake<'a, R, M>(pub(crate) &'a mut TlsConnection<R, M>);
 
+impl<R, M> TlsConnectionInHandshake<'_, R, M> {
+    pub(crate) fn ptr(&self) -> *mut bssl_sys::SSL {
+        self.0.ptr()
+    }
+}
+
 /// # Handshake
 impl<R, M> TlsConnection<R, M>
 where
@@ -237,17 +236,6 @@ impl<R, M> Deref for EstablishedTlsConnection<'_, R, M> {
 impl<R, M> DerefMut for EstablishedTlsConnection<'_, R, M> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut *self.0
-    }
-}
-
-impl<'a, R, M> EstablishedTlsConnection<'a, R, M> {
-    /// Get the current session.
-    pub fn get_session(&self) -> Option<crate::sessions::TlsSession> {
-        let session = unsafe {
-            // Safety: self.ptr() is valid.
-            bssl_sys::SSL_get1_session(self.ptr())
-        };
-        core::ptr::NonNull::new(session).map(crate::sessions::TlsSession)
     }
 }
 
