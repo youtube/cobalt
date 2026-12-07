@@ -212,38 +212,7 @@ if (current_toolchain == starboard_toolchain) {
     deps = [ ":starboard" ]
   }
 
-<<<<<<< ours
-  if (platform_tests_path == "") {
-    # If 'starboard_platform_tests' is not defined by the platform, then an
-    # empty 'starboard_platform_tests' target is defined.
-    target(starboard_level_gtest_target_type, "starboard_platform_tests") {
-      testonly = true
-
-      deps = [ ":starboard_test_main" ]
-
-      public_deps = [
-        ":starboard_with_main",
-        "//testing/gmock",
-        "//testing/gtest",
-      ]
-    }
-  }
-
-  group("starboard_with_main") {
-    public_deps = [ ":starboard_group" ]
-    if (sb_is_modular && !sb_is_evergreen) {
-      public_deps += [ "//$starboard_path:starboard_platform_with_main" ]
-    }
-  }
-
   if (is_cobalt_hermetic_build) {
-=======
-  # Where Starboard is built in the default toolchain, on Android and tvOS,
-  # `test()` packages the tests for the device. Otherwise, the default
-  # toolchain defines a group of the same name below, which gives the
-  # executable a label that ninja can build.
-  if (is_starboard) {
->>>>>>> theirs
     _starboard_unittests_target_type = "executable"
   } else {
     _starboard_unittests_target_type = "source_set"
