@@ -810,39 +810,31 @@ void DiscardableSharedMemoryManager::OnReleaseMemory() {
           base::Unretained(this), memory_limit()));
 }
 
-<<<<<<< ours
 void DiscardableSharedMemoryManager::HandleReleaseMemoryOnSequence(int limit) {
   DCHECK(memory_pressure_task_runner_->RunsTasksInCurrentSequence());
 
   base::AutoLock lock(lock_);
-  effective_max_bytes_ = base::ScaleByMemoryLimit(max_bytes_, limit);
-  ReduceMemoryUsageUntilWithinMaxBytes();
-=======
-  switch (memory_pressure_level) {
-    case base::MEMORY_PRESSURE_LEVEL_NONE:
-      break;
-    case base::MEMORY_PRESSURE_LEVEL_MODERATE:
 #if BUILDFLAG(IS_COBALT)
-      if (base::FeatureList::IsEnabled(
-              base::features::kCobaltDiscardableModeratePressureLimit)) {
-        const double clamped_fraction = std::clamp(
-            base::features::kCobaltDiscardableModeratePressureLimitFraction
-                .Get(),
-            0.0, 1.0);
-        ReduceMemoryUsageUntilWithinBytes(
-            static_cast<size_t>(max_bytes_ * clamped_fraction));
-        break;
-      }
-#endif  // BUILDFLAG(IS_COBALT)
-      // Purge memory until usage is within half of |max_bytes_|.
-      ReduceMemoryUsageUntilWithinBytes(max_bytes_ / 2);
-      break;
-    case base::MEMORY_PRESSURE_LEVEL_CRITICAL:
-      // Purge everything possible when pressure is critical.
-      ReduceMemoryUsageUntilWithinBytes(0);
-      break;
+  // TODO(cobalt-rebase): [HUMAN_REVIEW_REQUIRED] Adapted from
+  // HandleMemoryPressureOnSequence(MEMORY_PRESSURE_LEVEL_MODERATE) after
+  // upstream migrated DiscardableSharedMemoryManager to base::MemoryConsumer
+  // (crrev.com/c/8127975). Confirm whether HandleUpdateMemoryLimitOnSequence()
+  // and SetMaxBytes() should also apply this fraction at
+  // kModerateMemoryPressureThreshold.
+  if (limit == base::kModerateMemoryPressureThreshold &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltDiscardableModeratePressureLimit)) {
+    const double clamped_fraction = std::clamp(
+        base::features::kCobaltDiscardableModeratePressureLimitFraction.Get(),
+        0.0, 1.0);
+    effective_max_bytes_ = static_cast<size_t>(max_bytes_ * clamped_fraction);
+  } else {
+    effective_max_bytes_ = base::ScaleByMemoryLimit(max_bytes_, limit);
   }
->>>>>>> theirs
+#else
+  effective_max_bytes_ = base::ScaleByMemoryLimit(max_bytes_, limit);
+#endif  // BUILDFLAG(IS_COBALT)
+  ReduceMemoryUsageUntilWithinMaxBytes();
 }
 
 void DiscardableSharedMemoryManager::FlushMemoryPressureTaskRunnerForTesting(
