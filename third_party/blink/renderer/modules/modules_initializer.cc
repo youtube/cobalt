@@ -331,12 +331,8 @@ void ModulesInitializer::InitWorkerInspectorAgentSession(
     WorkerGlobalScope* worker_global_scope) const {
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
   session->CreateAndAppend<InspectorIndexedDBAgent>(
-<<<<<<< ours
       /*inspected_frames=*/nullptr, worker_global_scope);
-=======
-      /*inspected_frames=*/nullptr, worker_global_scope, session->V8Session());
 #endif
->>>>>>> theirs
 }
 
 void ModulesInitializer::OnClearWindowObjectInMainWorld(
