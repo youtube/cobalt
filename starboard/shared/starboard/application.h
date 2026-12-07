@@ -163,6 +163,23 @@ class SB_EXPORT_ANDROID Application {
   // constructed or after it is destroyed.
   static Application* GetIfExists();
 
+  // Temporarily clears the global singleton instance so unit tests running
+  // under a Starboard test harness (which already owns an Application) can
+  // construct and run an isolated test Application instance.
+  class ScopedInstanceResetForTesting {
+   public:
+    ScopedInstanceResetForTesting();
+    ~ScopedInstanceResetForTesting();
+
+    ScopedInstanceResetForTesting(const ScopedInstanceResetForTesting&) =
+        delete;
+    ScopedInstanceResetForTesting& operator=(
+        const ScopedInstanceResetForTesting&) = delete;
+
+   private:
+    Application* saved_instance_;
+  };
+
   // Runs the application with the current thread as the Main Starboard Thread,
   // blocking until application exit. This method will dispatch all appropriate
   // initialization and teardown events. Returns the resulting error level.
