@@ -336,6 +336,7 @@ static_library("starboard_platform") {
 
   if (is_starboard) {
     sources -= [
+      "android_media_session_client.cc",
       "crash_handler.cc",
       "crash_handler.h",
     ]
@@ -350,8 +351,12 @@ static_library("starboard_platform") {
       "//starboard/shared/stub/speech_synthesis_is_supported.cc",
       "//starboard/shared/stub/speech_synthesis_speak.cc",
       "//starboard/shared/stub/system_network_is_disconnected.cc",
+      "android_media_session_client_aosp.cc",
       "asset_manager.cc",
       "asset_manager.h",
+      "elf_loader_file_open.cc",
+      "memory_mapped_file.cc",
+      "memory_mapped_file.h",
       "posix_emu/access.cc",
       "posix_emu/alarm.cc",
       "posix_emu/dirent.cc",
@@ -369,6 +374,7 @@ static_library("starboard_platform") {
       "//starboard/elf_loader:evergreen_config",
       "//starboard/loader_app:pending_restart",
     ]
+    deps += [ "//starboard/elf_loader:file_open" ]
 
     if (use_evergreen) {
       sources += [
@@ -489,6 +495,7 @@ test("starboard_platform_tests") {
     ":test_support",
     "//base",
     "//starboard:starboard_group",
+    "//starboard/common:common_test",
     "//starboard/shared/starboard:starboard_test",
     "//starboard/shared/starboard/drm:drm_test_helpers",
     "//starboard/shared/starboard/player/filter/testing:test_util",

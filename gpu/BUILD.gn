@@ -552,6 +552,10 @@ test("gpu_unittests") {
     sources -= [ "command_buffer/common/unittest_main.cc" ]
   }
 
+  if (is_cobalt) {
+    sources += [ "command_buffer/common/in_process_raster_payload_unittest.cc" ]
+  }
+
   if (enable_validating_command_decoder) {
     sources += [
       "command_buffer/service/gles2_cmd_decoder_unittest.cc",

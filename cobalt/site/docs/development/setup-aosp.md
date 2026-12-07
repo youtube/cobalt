@@ -61,6 +61,16 @@ Because Evergreen support is required for certification, partners deploy officia
    wget $COBALT_CRX_URL -O $LOCAL_CRX_DIR/cobalt_prebuilt.crx
    ```
 
+   For a faster launch, use the `.crx` without `_compressed` in its name, for
+   example `..._sbversion-18_qa.crx`. The loader then maps its
+   `libcobalt.so` straight from the APK instead of decompressing
+   `libcobalt.lz4` into anonymous memory. Its code pages are file-backed, so
+   the system can drop and reload them instead of swapping them. The APK is
+   larger, because it stores the core uncompressed.
+
+   With the uncompressed `.crx`, Evergreen also downloads its updates
+   uncompressed, so they take more storage.
+
 4. Unpack and inject the official prebuilt CRX into the compiled APK:
 
    ```bash
@@ -73,11 +83,14 @@ Because Evergreen support is required for certification, partners deploy officia
    cp -rf lib/* assets/app/cobalt/lib/
    cp -rf content/* assets/app/cobalt/content/
 
-   # zip -u does not recurse into subdirectories; use a file list so that
-   # content/ssl/certs/* and content/fonts/* are included
-   find assets -type f | zip -u $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
+   # Store lib/ uncompressed (-0) so the loader reads or maps the core in place.
+   find assets/app/cobalt/lib -type f | zip -u -0 $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
 
-   # zip -u invalidates the APK v2 signature; re-align and re-sign with the bundled debug keystore
+   # Add the rest. zip -u doesn't recurse, so list every file.
+   find assets -type f -not -path 'assets/app/cobalt/lib/*' | zip -u $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
+
+   # zip -u invalidates the APK v2 signature; re-align and re-sign with the bundled debug keystore.
+   # zipalign -p page-aligns libcobalt.so so that the loader can map it.
    cd $OLDPWD
    APK="out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk"
    BT=$(ls -d third_party/android_sdk/public/build-tools/* | tail -1)

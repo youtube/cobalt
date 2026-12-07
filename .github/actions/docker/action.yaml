@@ -115,11 +115,34 @@ runs:
         DOCKER_SERVICE: ${{ inputs.docker_service }}
       run: |
         # Build and Push Docker Image
+        set -euo pipefail
         set -x
-        docker compose build ${DOCKER_SERVICE}
+        docker compose build "${DOCKER_SERVICE}"
 
-        # The compose build tags the built image with ${DOCKER_COMPOSE_IMAGE}. Add the Docker content sha and floating tag and push.
-        docker tag "${DOCKER_COMPOSE_IMAGE}" "${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}"
-        docker tag "${DOCKER_COMPOSE_IMAGE}" "${DOCKER_COMPOSE_IMAGE}:${DOCKER_FLOATING_TAG}"
-        docker push --all-tags "${DOCKER_COMPOSE_IMAGE}"
+        # Tag and push only the content SHA image (never --all-tags) with jittered retries
+        # so concurrent postsubmit jobs recover cleanly from GHCR upload contention.
+        SHA_REF="${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}"
+        docker tag "${DOCKER_COMPOSE_IMAGE}" "${SHA_REF}"
+
+        pushed=false
+        for attempt in 1 2 3 4 5; do
+          if docker push "${SHA_REF}"; then
+            pushed=true
+            break
+          fi
+          if [[ "${attempt}" -lt 5 ]]; then
+            sleep $((attempt * 2 + RANDOM % 5))
+          fi
+        done
+        if [[ "${pushed}" != "true" ]]; then
+          echo "::error::Failed to push ${SHA_REF} after 5 attempts."
+          exit 1
+        fi
+
+        # Push floating branch/PR tag best-effort for convenience only (CI pulls by content SHA).
+        if [[ -n "${DOCKER_FLOATING_TAG:-}" ]]; then
+          FLOATING_REF="${DOCKER_COMPOSE_IMAGE}:${DOCKER_FLOATING_TAG}"
+          docker tag "${DOCKER_COMPOSE_IMAGE}" "${FLOATING_REF}" && docker push "${FLOATING_REF}" ||
+            echo "::warning::Failed to push convenience tag ${FLOATING_REF}; ignoring."
+        fi
       shell: bash

@@ -182,8 +182,11 @@ class StarboardRendererWrapperTest : public testing::Test {
   using RendererExtension = mojom::StarboardRendererExtension;
   using ClientExtension = mojom::StarboardRendererClientExtension;
 
-  StarboardRendererWrapperTest()
-      : mock_renderer_(std::make_unique<StrictMock<MockStarboardRenderer>>(
+  explicit StarboardRendererWrapperTest(
+      base::test::TaskEnvironment::TimeSource time_source =
+          base::test::TaskEnvironment::TimeSource::SYSTEM_TIME)
+      : task_environment_(time_source),
+        mock_renderer_(std::make_unique<StrictMock<MockStarboardRenderer>>(
             task_environment_.GetMainThreadTaskRunner(),
             std::make_unique<NullMediaLog>(),
             base::UnguessableToken::Create(),
@@ -539,6 +542,293 @@ TEST_F(StarboardRendererWrapperTest, TimerLifecycle) {
   EXPECT_CALL(*mock_renderer_, OnFlush(_)).WillOnce(RunOnceCallback<0>());
   EXPECT_CALL(flush_cb, Run());
   renderer_wrapper_->Flush(flush_cb.Get());
+  task_environment_.RunUntilIdle();
+}
+
+#if BUILDFLAG(IS_IOS_TVOS)
+// InitializeWithUrl() replies false for an empty URL, so the client fails init
+// instead of starting the URL player without a URL.
+TEST_F(StarboardRendererWrapperTest, InitializeWithEmptyUrlRepliesFalse) {
+  base::MockOnceCallback<void(bool)> url_init_cb;
+  EXPECT_CALL(url_init_cb, Run(false));
+  renderer_wrapper_->InitializeWithUrl(std::string(), url_init_cb.Get());
+}
+#endif  // BUILDFLAG(IS_IOS_TVOS)
+
+class StarboardRendererWrapperMockTimeTest
+    : public StarboardRendererWrapperTest {
+ protected:
+  StarboardRendererWrapperMockTimeTest()
+      : StarboardRendererWrapperTest(
+            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+
+  void TearDown() override {
+    renderer_wrapper_.reset();
+    task_environment_.RunUntilIdle();
+  }
+
+  RendererClient* InitializeWithBypassAndTimeCallback(
+      MojoRendererBypassBridge::TimeUpdateCB time_update_cb,
+      uint32_t bridge_id = 12345) {
+    auto bypass_bridge = base::MakeRefCounted<MojoRendererBypassBridge>(
+        task_environment_.GetMainThreadTaskRunner(), std::move(time_update_cb),
+        base::DoNothing());
+    AddStream(DemuxerStream::AUDIO, false);
+    AddStream(DemuxerStream::VIDEO, false);
+    AudioDecoderConfig audio_config = streams_[0]->audio_decoder_config();
+    audio_config.set_mime_type("audio/mp4");
+    streams_[0]->set_audio_decoder_config(audio_config);
+
+    VideoDecoderConfig video_config = streams_[1]->video_decoder_config();
+    video_config.set_mime_type("video/mp4");
+    streams_[1]->set_video_decoder_config(video_config);
+    bypass_bridge->SetStreams(streams_[0].get(), streams_[1].get());
+
+    BypassBridgeRegistry::Register(bridge_id, bypass_bridge);
+    base::ScopedClosureRunner unregister_runner(
+        base::BindOnce(&BypassBridgeRegistry::Unregister, bridge_id));
+
+    base::MockOnceCallback<void(bool)> bypass_init_cb;
+    EXPECT_CALL(bypass_init_cb, Run(true));
+    renderer_wrapper_->InitializeWithBypassBridge(bridge_id,
+                                                  bypass_init_cb.Get());
+
+    RendererClient* captured_client = nullptr;
+    EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
+        .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
+                                            RendererClient* client,
+                                            PipelineStatusCallback& init_cb) {
+          captured_client = client;
+          std::move(init_cb).Run(PIPELINE_OK);
+        }));
+    EXPECT_CALL(renderer_init_cb_, Run(HasStatusCode(PIPELINE_OK)));
+    renderer_wrapper_->Initialize(&media_resource_, &renderer_client_,
+                                  renderer_init_cb_.Get());
+    task_environment_.RunUntilIdle();
+    return captured_client;
+  }
+};
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_SkipsUnchangedMediaTimeDuringPrerollAndStall) {
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  // SetPlaybackRate() before StartPlayingFrom() must not start polling.
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+
+  // StartPlayingFrom() forces one update with no 250 ms allowance.
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // While prerolling (media_time stays at 0), periodic ticks must not post.
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Once media_time advances, the next tick posts with 2 * 125 ms allowance.
+  current_media_time = base::Milliseconds(100);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(100), base::Milliseconds(350), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // During a mid-playback stall (media_time unchanged), ticks must not post.
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_PausedOmitsAllowanceAndResumeRestoresIt) {
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(1);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(1), base::Milliseconds(1250), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Pause: if media_time advances slightly while draining, update has no slop.
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(0.0));
+  renderer_wrapper_->SetPlaybackRate(0.0);
+  current_media_time = base::Milliseconds(1050);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(1050), base::Milliseconds(1050), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // No further updates while paused and stationary.
+  task_environment_.FastForwardBy(base::Milliseconds(375));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Resume: no update until media_time actually advances again.
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.FastForwardBy(base::Milliseconds(250));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Milliseconds(1100);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(1100), base::Milliseconds(1350), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_FlushAndSeekResetPollingAndOmitAllowance) {
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(2);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(2), base::Milliseconds(2250), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Flush stops the timer and posts one final no-slop update if time moved.
+  current_media_time = base::Milliseconds(2050);
+  base::MockOnceClosure flush_cb;
+  EXPECT_CALL(*mock_renderer_, OnFlush(_)).WillOnce(RunOnceCallback<0>());
+  EXPECT_CALL(flush_cb, Run());
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(2050), base::Milliseconds(2050), _));
+  renderer_wrapper_->Flush(flush_cb.Get());
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Timer remains stopped after Flush even if GetMediaTime() changes.
+  current_media_time = base::Seconds(3);
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Post-seek StartPlayingFrom posts (seek_time, seek_time) and skips ticks
+  // until the renderer advances past seek_time.
+  current_media_time = base::Seconds(10);
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(10)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(10), base::Seconds(10), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(10));
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_StopsOnEndedAndOnError) {
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  RendererClient* captured_client =
+      InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+  ASSERT_NE(captured_client, nullptr);
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(5);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(5), base::Milliseconds(5250), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // OnEnded stops periodic polling and posts one final no-slop update.
+  current_media_time = base::Milliseconds(5100);
+  EXPECT_CALL(renderer_client_, OnEnded());
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(5100), base::Milliseconds(5100), _));
+  captured_client->OnEnded();
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(6);
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Restart and verify OnError stops periodic polling as well.
+  current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(1);
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(1), base::Milliseconds(1250), _));
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Milliseconds(1050);
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(1050), base::Milliseconds(1050), _));
+  captured_client->OnError(PIPELINE_ERROR_DECODE);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  current_media_time = base::Seconds(2);
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
   task_environment_.RunUntilIdle();
 }
 

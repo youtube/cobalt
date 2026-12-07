@@ -15,13 +15,11 @@
 #ifndef COBALT_MEDIA_AUDIO_COBALT_AUDIO_DEVICE_FACTORY_H_
 #define COBALT_MEDIA_AUDIO_COBALT_AUDIO_DEVICE_FACTORY_H_
 
-#include "media/base/media_export.h"
 #include "third_party/blink/public/web/modules/media/audio/audio_device_factory.h"
 
 namespace media {
 
-class MEDIA_EXPORT CobaltAudioDeviceFactory final
-    : public blink::AudioDeviceFactory {
+class CobaltAudioDeviceFactory final : public blink::AudioDeviceFactory {
  public:
   CobaltAudioDeviceFactory();
   ~CobaltAudioDeviceFactory() final;
