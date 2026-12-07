@@ -21,11 +21,9 @@
 #include "base/logging.h"
 #include "base/task/sequenced_task_runner.h"
 #include "media/base/audio_decoder_config.h"
-#include "media/base/channel_layout.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/media_track.h"
 #include "media/base/ranges.h"
-#include "media/base/sample_format.h"
 #include "media/base/video_decoder_config.h"
 
 namespace media {
@@ -51,24 +49,21 @@ void UrlPlayerDemuxerStream::Read(uint32_t count, ReadCB read_cb) {
   NOTREACHED();
 }
 
-// Returns a placeholder audio config for the pipeline metadata. The
-// platform player decodes the audio, so this config is not used to decode.
+// Empty: the platform player decodes the audio, so the codec is unknown.
 AudioDecoderConfig UrlPlayerDemuxerStream::audio_decoder_config() {
-  return AudioDecoderConfig(AudioCodec::kAAC, kSampleFormatS16,
-                            CHANNEL_LAYOUT_STEREO,
-                            /*samples_per_second=*/44100, /*extra_data=*/{},
-                            EncryptionScheme::kUnencrypted);
+  DCHECK_EQ(type_, AUDIO);
+  return AudioDecoderConfig();
 }
 
-// Returns a placeholder video config for the pipeline metadata. The
-// platform player decodes the video, so this config is not used to decode.
-// Its size is the size from the platform player, or 1x1 before that.
+// Unknown codec: the platform player decodes the video. The size is the one
+// the platform player reports, or 1x1 before that.
 VideoDecoderConfig UrlPlayerDemuxerStream::video_decoder_config() {
-  return VideoDecoderConfig(
-      VideoCodec::kH264, VideoCodecProfile::H264PROFILE_BASELINE,
-      VideoDecoderConfig::AlphaMode::kIsOpaque, VideoColorSpace(),
-      kNoTransformation, natural_size_, gfx::Rect(natural_size_), natural_size_,
-      /*extra_data=*/{}, EncryptionScheme::kUnencrypted);
+  DCHECK_EQ(type_, VIDEO);
+  return VideoDecoderConfig(VideoCodec::kUnknown, VIDEO_CODEC_PROFILE_UNKNOWN,
+                            VideoDecoderConfig::AlphaMode::kIsOpaque,
+                            VideoColorSpace(), kNoTransformation, natural_size_,
+                            gfx::Rect(natural_size_), natural_size_,
+                            /*extra_data=*/{}, EncryptionScheme::kUnencrypted);
 }
 
 DemuxerStream::Type UrlPlayerDemuxerStream::type() const {
