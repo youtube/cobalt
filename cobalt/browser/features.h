@@ -110,6 +110,10 @@ extern const base::Feature kDisableSplashScreen;
 // Forces the display of a video as the splash screen.
 extern const base::Feature kForceVideoSplashScreen;
 
+// Hides the main page from when it has loaded until the video splash screen
+// switches to it. Enabled by default.
+BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
+
 // Enables reading the splash screen assets that the WebApp cached with the
 // Cache API of the splash domain (splash.webm, splash.png). When disabled, the
 // splash screen uses its built-in assets without reading the cache. Disabled by
@@ -223,12 +227,6 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // authoritative startup reader/merger) and Android ApplicationExitInfo records
 // across sessions.
 BASE_DECLARE_FEATURE(kCobaltStabilityMetricsDeduplication);
-
-// Preconnects to the initial launch URL origin during PreMainMessageLoopRun()
-// while WebContents creation is deferred to ShellManager.launchShell(), so DNS
-// resolution and TCP/TLS handshakes overlap with browser/UI startup before the
-// first navigation starts.
-BASE_DECLARE_FEATURE(kCobaltStartupPreconnect);
 
 // Also writes HttpServerProperties to disk when the app is paused, instead of
 // leaving it to its 60 s write-coalescing timer, which a background kill does

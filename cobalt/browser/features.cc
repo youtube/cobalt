@@ -122,6 +122,10 @@ BASE_FEATURE(kForceVideoSplashScreen,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
+BASE_FEATURE(kHideMainPageDuringVideoSplashScreen,
+             "HideMainPageDuringVideoSplashScreen",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kEnableCachedSplashFile,
              "EnableCachedSplashFile",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -234,10 +238,6 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
              "CobaltStabilityMetricsDeduplication",
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kCobaltStartupPreconnect,
-             "CobaltStartupPreconnect",
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause,
              "CobaltFlushHttpServerPropertiesOnPause",

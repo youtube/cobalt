@@ -39,7 +39,7 @@ build = common.build {
   env_vars = super.env_vars + [
     {
       key = 'EXTRA_GN_ARGUMENTS'
-      value = 'use_asan=false target_cpu=\"arm64\" swift_whole_module_optimization=false'
+      value = 'is_asan=false target_cpu=\"arm64\" swift_whole_module_optimization=false'
     },
     {
       key = 'GCLOUD_KEY_FILE_NAME'
