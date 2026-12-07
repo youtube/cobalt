@@ -22,6 +22,7 @@
 #include <string_view>
 
 #include "starboard/common/log.h"
+#include "starboard/common/media_buildflags.h"
 #include "starboard/common/string.h"
 #include "starboard/common/string_util.h"
 
@@ -276,6 +277,189 @@ std::optional<ParsedVideoCodec> ParseAv1Info(std::string_view codec) {
   }
 
   // 13. Return
+  return info;
+}
+
+// Returns true if |codec| starts with one of the AV2 4CCs: "av02" (brand),
+// "av2E" (out-of-band) or "av2e" (in-band).
+bool IsAv2CodecString(std::string_view codec) {
+  return StartsWith(codec, "av02.") || StartsWith(codec, "av2E.") ||
+         StartsWith(codec, "av2e.");
+}
+
+// This function parses an AV2 codec string as specified by
+// https://aomediacodec.github.io/av2-isobmff/main/#codecsparam:
+//
+//   <4CC>.<profile>.<level><tier>.<bitDepth>[.<channelCount>
+//       [.<chromaSubsampling>[.<colorPrimaries>[.<transferCharacteristics>
+//       [.<matrixCoefficients>[.<videoFullRangeFlag>]]]]]]
+//
+// e.g. "av02.0.08M.10" or "av02.0.08M.10.3.22.09.16.09.0".
+//
+// The structure and the profile, level, tier, bit depth, channel count,
+// chroma subsampling and range checks match Chromium's
+// media::ParseAv2CodecId(). Color primaries, transfer characteristics and
+// matrix coefficients use the same ranges as ParseAv1Info() instead. Unlike
+// ParseAv1Info(), optional fields may be omitted individually.
+//
+// |info.profile| is the raw AV2 seq_profile_idc (0-5 or 31), and |info.level|
+// maps seq_level_idx 0-31 to |xy| the same way as ParseAv1Info(), so indices
+// 24-31 map to 80-83 and 90-93.
+// TODO(b/505744317): Confirm the level mapping against the AV2 spec.
+// Compiled in all builds so it doesn't bit-rot, but only called when
+// BUILDFLAG(STARBOARD_ENABLE_AV2) is set.
+[[maybe_unused]] std::optional<ParsedVideoCodec> ParseAv2Info(
+    std::string_view codec) {
+  if (!IsAv2CodecString(codec)) {
+    return std::nullopt;
+  }
+
+  enum Field {
+    kProfile = 1,
+    kLevelAndTier,
+    kBitDepth,
+    kChannelCount,
+    kChromaSubsampling,
+    kColorPrimaries,
+    kTransferCharacteristics,
+    kMatrixCoefficients,
+    kVideoFullRangeFlag,
+    kMaxFields,
+  };
+
+  // 1. Split into fields.
+  std::string_view fields[kMaxFields];
+  size_t num_fields = 0;
+  std::string_view rest = codec;
+  while (true) {
+    if (num_fields == kMaxFields) {
+      return std::nullopt;
+    }
+    const size_t dot = rest.find('.');
+    fields[num_fields++] = rest.substr(0, dot);
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    rest.remove_prefix(dot + 1);
+  }
+  if (num_fields <= kBitDepth) {
+    return std::nullopt;
+  }
+
+  // Reads |field| as a decimal with |min_digits| to |max_digits| digits.
+  auto read_decimal = [](std::string_view field, size_t min_digits,
+                         size_t max_digits) -> std::optional<int> {
+    if (field.size() < min_digits || field.size() > max_digits) {
+      return std::nullopt;
+    }
+    return ReadDecimalUntilDot<int>(field);
+  };
+
+  ParsedVideoCodec info;
+  info.codec = kSbMediaVideoCodecAv2;
+
+  // 2. Parse profile, 0-5 or 31 (AV2 Annex A, Table A.1).
+  std::optional<int> profile = read_decimal(fields[kProfile], 1, 2);
+  if (!profile || (*profile > 5 && *profile != 31)) {
+    return std::nullopt;
+  }
+  info.profile = *profile;
+
+  // 3. Parse level, 00-31, and tier, 'M' or 'H'.
+  const std::string_view level_and_tier = fields[kLevelAndTier];
+  if (level_and_tier.size() != 3 ||
+      (level_and_tier[2] != 'M' && level_and_tier[2] != 'H')) {
+    return std::nullopt;
+  }
+  std::optional<int> level_value =
+      read_decimal(level_and_tier.substr(0, 2), 2, 2);
+  if (!level_value || *level_value > 31) {
+    return std::nullopt;
+  }
+  info.level = (*level_value / 4 + 2) * 10 + (*level_value % 4);
+
+  // 4. Parse bit depth, 08, 10 or 12.
+  std::optional<int> bit_depth = read_decimal(fields[kBitDepth], 2, 2);
+  if (!bit_depth || (*bit_depth != 8 && *bit_depth != 10 && *bit_depth != 12)) {
+    return std::nullopt;
+  }
+  info.bit_depth = *bit_depth;
+
+  info.primary_id = kSbMediaPrimaryIdBt709;
+  info.transfer_id = kSbMediaTransferIdBt709;
+  info.matrix_id = kSbMediaMatrixIdBt709;
+
+  // 5. Parse channel count, 1-4. 1 and 2 are monochrome.
+  if (num_fields <= kChannelCount) {
+    return info;
+  }
+  std::optional<int> channel_count = read_decimal(fields[kChannelCount], 1, 1);
+  if (!channel_count || *channel_count < 1 || *channel_count > 4) {
+    return std::nullopt;
+  }
+  const bool is_monochrome = *channel_count <= 2;
+
+  // 6. Parse chroma subsampling: the type (0 = 444, 1 = 422, 2 = 420) then
+  //    the sample location (0-5). Monochrome must be "00". This value is
+  //    validated but not returned.
+  if (num_fields <= kChromaSubsampling) {
+    return info;
+  }
+  std::optional<int> subsampling =
+      read_decimal(fields[kChromaSubsampling], 2, 2);
+  if (!subsampling ||
+      (is_monochrome ? *subsampling != 0
+                     : (*subsampling / 10 > 2 || *subsampling % 10 > 5))) {
+    return std::nullopt;
+  }
+
+  // 7. Parse color primaries, 1-12.
+  if (num_fields <= kColorPrimaries) {
+    return info;
+  }
+  std::optional<int> primary_id = read_decimal(fields[kColorPrimaries], 2, 2);
+  if (!primary_id) {
+    return std::nullopt;
+  }
+  SB_LOG_IF(WARNING, *primary_id == 22)
+      << codec << " uses primary id 22 (EBU Tech. 3213-E)."
+      << " It is rejected because Cobalt doesn't support primary id 22.";
+  if (*primary_id < 1 || *primary_id > 12) {
+    return std::nullopt;
+  }
+  info.primary_id = static_cast<SbMediaPrimaryId>(*primary_id);
+
+  // 8. Parse transfer characteristics, 0-18.
+  if (num_fields <= kTransferCharacteristics) {
+    return info;
+  }
+  std::optional<int> transfer_id =
+      read_decimal(fields[kTransferCharacteristics], 2, 2);
+  if (!transfer_id || *transfer_id > 18) {
+    return std::nullopt;
+  }
+  info.transfer_id = static_cast<SbMediaTransferId>(*transfer_id);
+
+  // 9. Parse matrix coefficients, 0-11. 12-14 are not supported by Cobalt.
+  if (num_fields <= kMatrixCoefficients) {
+    return info;
+  }
+  std::optional<int> matrix_id =
+      read_decimal(fields[kMatrixCoefficients], 2, 2);
+  if (!matrix_id || *matrix_id > 11) {
+    return std::nullopt;
+  }
+  info.matrix_id = static_cast<SbMediaMatrixId>(*matrix_id);
+
+  // 10. Parse video full range flag, 0 or 1.
+  if (num_fields <= kVideoFullRangeFlag) {
+    return info;
+  }
+  if (fields[kVideoFullRangeFlag] != "0" &&
+      fields[kVideoFullRangeFlag] != "1") {
+    return std::nullopt;
+  }
+
   return info;
 }
 
@@ -847,6 +1031,15 @@ const char* GetMediaAudioSampleTypeName(SbMediaAudioSampleType sample_type) {
 std::optional<ParsedVideoCodec> ParseVideoCodec(std::string_view codec_string) {
   if (StartsWith(codec_string, "av01.")) {
     return ParseAv1Info(codec_string);
+  }
+  if (IsAv2CodecString(codec_string)) {
+    // `#if` rather than `if (BUILDFLAG(...))`, which fails
+    // -Wunreachable-code when the flag is off.
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+    return ParseAv2Info(codec_string);
+#else   // BUILDFLAG(STARBOARD_ENABLE_AV2)
+    return std::nullopt;
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
   }
   if (StartsWith(codec_string, "avc1.") || StartsWith(codec_string, "avc3.")) {
     return ParseH264Info(codec_string);
