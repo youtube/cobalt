@@ -20,7 +20,8 @@
 // tools/metrics/histograms/metadata/cobalt/histograms.xml.
 namespace media {
 
-// keep-sorted start by_regex=k\w+ newline_separated=yes
+// keep-sorted start by_regex=k\w+ newline_separated=yes skip_lines=1
+
 // Allocation unit of the decoder buffer pool in MiB.
 inline constexpr char kBufferAllocationUnitHistogram[] =
     "Cobalt.Media.BufferAllocationUnit";
