@@ -682,14 +682,14 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       // created yet (deferred AV1 fps-estimation path, post-Reset() re-init, or
       // after the first-buffer mismatch TeardownCodec() above).
       if (!media_decoder_ && ShouldConfigureHdrColorMetadata(color_metadata)) {
-        SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
+        SB_CHECK(!color_metadata_) << "Unexpected residual color metadata.";
         color_metadata_ = color_metadata;
       }
     } else {
       // If color metadata is present and is not an identity mapping, then
       // teardown the codec so it can be reinitialized with the new metadata.
       if (!IsIdentity(color_metadata)) {
-        SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
+        SB_CHECK(!color_metadata_) << "Unexpected residual color metadata.";
         SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
         TeardownCodec();
         color_metadata_ = color_metadata;
