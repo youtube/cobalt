@@ -42,11 +42,8 @@ class BrowsingDataRemoverImpl;
 class DownloadManager;
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 class InMemoryFederatedPermissionContext;
-<<<<<<< ours
-class NavigationStateKeepAlive;
-=======
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
->>>>>>> theirs
+class NavigationStateKeepAlive;
 class PermissionController;
 class PrefetchService;
 class StoragePartitionImplMap;

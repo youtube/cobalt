@@ -5,11 +5,9 @@
 #ifndef COMPONENTS_UPDATE_CLIENT_TEST_UTILS_H_
 #define COMPONENTS_UPDATE_CLIENT_TEST_UTILS_H_
 
-<<<<<<< ours
 #include <string_view>
-=======
+
 #include "build/build_config.h"
->>>>>>> theirs
 
 namespace base {
 class FilePath;

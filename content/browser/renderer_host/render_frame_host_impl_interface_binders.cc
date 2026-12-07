@@ -15,12 +15,6 @@
 #include "base/metrics/metrics_hashes.h"
 #include "base/task/single_thread_task_runner.h"
 #include "content/browser/accessibility/render_accessibility_host.h"
-<<<<<<< ours
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-#include "content/browser/attribution_reporting/attribution_host.h"
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
 #include "content/browser/back_forward_cache/back_forward_cache_impl.h"
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
 #include "content/browser/file_system/file_system_manager_impl.h"
@@ -219,53 +213,6 @@ void RenderFrameHostImpl::SetUpMojoConnection() {
                     blink::mojom::LocalFrameHost::Name_));
           },
           base::Unretained(this)));
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
-<<<<<<< ours
-=======
-  if (base::FeatureList::IsEnabled(network::features::kSharedStorageAPI)) {
-    associated_registry_->AddInterface<
-        blink::mojom::SharedStorageDocumentService>(base::BindRepeating(
-        [](RenderFrameHostImpl* impl,
-           mojo::PendingAssociatedReceiver<
-               blink::mojom::SharedStorageDocumentService> receiver) {
-          if (SharedStorageDocumentServiceImpl::GetForCurrentDocument(impl)) {
-            // TODO(crbug.com/401559926): The renderer somehow requested two
-            // SharedStorageDocumentServiceImpl associated with the same
-            // document. In theory, this shouldn't be possible, but in practice
-            // it does happen. We add diagnostics to help diagnose why.
-            SCOPED_CRASH_KEY_BOOL("RFHI", "IsInPrimaryMainFrame",
-                                  impl->IsInPrimaryMainFrame());
-            SCOPED_CRASH_KEY_BOOL(
-                "RFHI", "IsSameOriginToMainFrame",
-                impl->GetLastCommittedOrigin().IsSameOriginWith(
-                    impl->GetMainFrame()->GetLastCommittedOrigin()));
-            SCOPED_CRASH_KEY_BOOL("RFHI", "IsCrossProcessSubframe",
-                                  impl->IsCrossProcessSubframe());
-            SCOPED_CRASH_KEY_BOOL("RFHI", "HasPendingCommitNavigation",
-                                  impl->HasPendingCommitNavigation());
-            SCOPED_CRASH_KEY_BOOL(
-                "RFHI", "HasPendingCommitForXDocNav",
-                impl->HasPendingCommitForCrossDocumentNavigation());
-            SCOPED_CRASH_KEY_BOOL("RFHI", "IsPendingDeletion",
-                                  impl->IsPendingDeletion());
-            SCOPED_CRASH_KEY_BOOL("RFHI", "IsInBackForwardCache",
-                                  impl->IsInBackForwardCache());
-            SCOPED_CRASH_KEY_BOOL("RFHI", "BeforeUnloadTimedOut",
-                                  impl->BeforeUnloadTimedOut());
-            SCOPED_CRASH_KEY_BOOL("RFHI", "IsWaitingForUnloadACK",
-                                  impl->IsWaitingForUnloadACK());
-            base::debug::DumpWithoutCrashing();
-            SharedStorageDocumentServiceImpl::DeleteForCurrentDocument(impl);
-          }
-
-          SharedStorageDocumentServiceImpl::GetOrCreateForCurrentDocument(impl)
-              ->Bind(std::move(receiver));
-        },
-        base::Unretained(this)));
-  }
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
 
   if (is_main_frame()) {
     associated_registry_->AddInterface<blink::mojom::LocalMainFrameHost>(
@@ -327,20 +274,6 @@ void RenderFrameHostImpl::SetUpMojoConnection() {
           },
           base::Unretained(this)));
 
-<<<<<<< ours
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  associated_registry_->AddInterface<blink::mojom::AttributionHost>(
-      base::BindRepeating(
-          [](RenderFrameHostImpl* impl,
-             mojo::PendingAssociatedReceiver<blink::mojom::AttributionHost>
-                 receiver) {
-            AttributionHost::BindReceiver(std::move(receiver), impl);
-          },
-          base::Unretained(this)));
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
->>>>>>> theirs
   associated_registry_->AddInterface<device::mojom::ScreenOrientation>(
       base::BindRepeating(
           [](RenderFrameHostImpl* impl,

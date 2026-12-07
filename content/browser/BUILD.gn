@@ -3801,13 +3801,7 @@ source_set("browser") {
     deps -= [
       "//components/browsing_topics/common",
       "//content/browser/aggregation_service/proto:aggregatable_report_proto",
-      "//content/browser/attribution_reporting:attribution_reporting_proto",
-      "//content/browser/attribution_reporting:internals_mojo_bindings",
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
       "//content/browser/interest_group:interest_group_proto",
-      "//content/browser/private_aggregation:mojo_bindings",
-      "//content/browser/private_aggregation/proto:private_aggregation_budgets_proto",
     ]
   }
 

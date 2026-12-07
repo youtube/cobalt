@@ -1107,19 +1107,16 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
       eviction_priority_queue =
           FreeTileResourcesWithLowerPriorityUntilUsageIsWithinLimit(
               std::move(eviction_priority_queue), scheduled_tile_memory_limit,
-              priority, &memory_usage);
+              priority, &memory_usage,
+              &work_to_schedule.required_for_draw_tile_state_changed);
     }
 #else
     eviction_priority_queue =
         FreeTileResourcesWithLowerPriorityUntilUsageIsWithinLimit(
             std::move(eviction_priority_queue), scheduled_tile_memory_limit,
-<<<<<<< ours
             priority, &memory_usage,
             &work_to_schedule.required_for_draw_tile_state_changed);
-=======
-            priority, &memory_usage);
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
     bool memory_usage_is_within_limit =
         !memory_usage.Exceeds(scheduled_tile_memory_limit);
 

@@ -4,11 +4,9 @@
 
 #include "components/update_client/test_utils.h"
 
-<<<<<<< ours
 #include <string_view>
-=======
+
 #include "build/build_config.h"
->>>>>>> theirs
 
 #include "base/base_paths.h"
 #include "base/files/file_path.h"

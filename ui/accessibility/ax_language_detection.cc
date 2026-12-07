@@ -13,12 +13,6 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/trace_event/trace_event.h"
-<<<<<<< ours
-=======
-#if !BUILDFLAG(IS_COBALT)
-#include "third_party/cld_3/src/src/nnet_language_identifier.h"  // nogncheck
-#endif  // !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/accessibility_switches.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -215,38 +209,16 @@ void AXLanguageInfoStats::ClearMetrics() {
 }
 
 AXLanguageDetectionManager::AXLanguageDetectionManager(AXTree* tree)
+#if !BUILDFLAG(IS_COBALT)
     : short_text_language_identifier_(kShortTextIdentifierMinByteLength,
                                       kShortTextIdentifierMaxByteLength),
       tree_(tree) {}
+#else
+    : tree_(tree) {}
+#endif
 
 AXLanguageDetectionManager::~AXLanguageDetectionManager() = default;
 
-<<<<<<< ours
-=======
-#if !BUILDFLAG(IS_COBALT)
-chrome_lang_id::NNetLanguageIdentifier&
-AXLanguageDetectionManager::GetLanguageIdentifier() {
-  if (!language_identifier_) {
-    language_identifier_ =
-        std::make_unique<chrome_lang_id::NNetLanguageIdentifier>();
-  }
-  return *language_identifier_;
-}
-
-chrome_lang_id::NNetLanguageIdentifier&
-AXLanguageDetectionManager::GetShortTextLanguageIdentifier() {
-  if (!short_text_language_identifier_) {
-    short_text_language_identifier_ =
-        std::make_unique<chrome_lang_id::NNetLanguageIdentifier>(
-            kShortTextIdentifierMinByteLength,
-            kShortTextIdentifierMaxByteLength);
-  }
-  return *short_text_language_identifier_;
-}
-#endif  // !BUILDFLAG(IS_COBALT)
-
-
->>>>>>> theirs
 bool AXLanguageDetectionManager::IsDynamicLanguageDetectionEnabled() {
   // Dynamic language detection can be enabled by the Dynamic specific flag
   // (user controlled switch).

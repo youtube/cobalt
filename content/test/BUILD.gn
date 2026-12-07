@@ -813,30 +813,26 @@ static_library("test_support") {
   }
 
   if (!enable_privacy_sandbox_apis) {
-    _filtered_sources = filter_exclude(sources, [
-      "../browser/browsing_topics/*",
-      "../browser/attribution_reporting/*",
-      "../browser/shared_storage/*",
-      "../browser/interest_group/*",
-      "../browser/private_aggregation/*",
-      "../browser/aggregation_service/*",
-      "../browser/fenced_frame/*",
-      "../public/test/*browsing_topics*",
-      "../public/test/*shared_storage*",
-      "../public/test/*attribution*",
-      "../public/test/*interest_group*",
-      "../public/test/*private_aggregation*",
-      "../public/test/*aggregation_service*",
-      "../public/test/*fenced_frame*",
-      "fenced_frame_test_utils.*",
-    ])
+    _filtered_sources = filter_exclude(sources,
+                                       [
+                                         "../browser/browsing_topics/*",
+                                         "../browser/attribution_reporting/*",
+                                         "../browser/shared_storage/*",
+                                         "../browser/interest_group/*",
+                                         "../browser/private_aggregation/*",
+                                         "../browser/aggregation_service/*",
+                                         "../browser/fenced_frame/*",
+                                         "../public/test/*browsing_topics*",
+                                         "../public/test/*shared_storage*",
+                                         "../public/test/*attribution*",
+                                         "../public/test/*interest_group*",
+                                         "../public/test/*private_aggregation*",
+                                         "../public/test/*aggregation_service*",
+                                         "../public/test/*fenced_frame*",
+                                         "fenced_frame_test_utils.*",
+                                       ])
     sources = []
     sources = _filtered_sources
-
-    deps -= [
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
-    ]
   }
 
   if (is_android) {
@@ -915,6 +911,9 @@ static_library("test_support") {
       "../public/test/bluetooth_test_utils.h",
       "../public/test/embedded_worker_instance_test_harness.cc",
       "../public/test/embedded_worker_instance_test_harness.h",
+    ]
+    deps -= [
+      "//content/services/devtools_media_encoding_service:for_content_tests",
     ]
   }
 
@@ -1924,7 +1923,8 @@ test("content_browsertests") {
   }
 
   if (is_cobalt) {
-    sources -= [ "../browser/bluetooth/web_bluetooth_service_impl_browsertest.cc" ]
+    sources -=
+        [ "../browser/bluetooth/web_bluetooth_service_impl_browsertest.cc" ]
   }
 
   if (enable_reporting) {
@@ -2586,22 +2586,18 @@ test("content_browsertests") {
   }
 
   if (!enable_privacy_sandbox_apis) {
-    _filtered_sources = filter_exclude(sources, [
-      "../browser/browsing_topics/*",
-      "../browser/attribution_reporting/*",
-      "../browser/shared_storage/*",
-      "../browser/interest_group/*",
-      "../browser/private_aggregation/*",
-      "../browser/aggregation_service/*",
-      "../browser/fenced_frame/*",
-    ])
+    _filtered_sources = filter_exclude(sources,
+                                       [
+                                         "../browser/browsing_topics/*",
+                                         "../browser/attribution_reporting/*",
+                                         "../browser/shared_storage/*",
+                                         "../browser/interest_group/*",
+                                         "../browser/private_aggregation/*",
+                                         "../browser/aggregation_service/*",
+                                         "../browser/fenced_frame/*",
+                                       ])
     sources = []
     sources = _filtered_sources
-
-    deps -= [
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
-    ]
   }
 }
 
@@ -3303,9 +3299,7 @@ test("content_unittests") {
       "../browser/digital_credentials/cross_device_transaction_impl_unittest.cc",
     ]
     if (is_cobalt) {
-      sources -= [
-        "../browser/digital_credentials/cross_device_transaction_impl_unittest.cc",
-      ]
+      sources -= [ "../browser/digital_credentials/cross_device_transaction_impl_unittest.cc" ]
     }
   }
 
@@ -3373,7 +3367,6 @@ test("content_unittests") {
       "../browser/devtools/protocol/tracing_handler_unittest.cc",
       "../browser/devtools/protocol_unittest.cc",
       "../browser/devtools/request_body_collector_unittest.cc",
-      "../browser/devtools/shared_storage_worklet_devtools_agent_host_unittest.cc",
     ]
   }
 
@@ -3573,9 +3566,7 @@ test("content_unittests") {
   }
 
   if (!enable_devtools_backend) {
-    deps -= [
-      "//content/browser/devtools:devtools_background_services_proto",
-    ]
+    deps -= [ "//content/browser/devtools:devtools_background_services_proto" ]
   }
 
   if (enable_nocompile_tests) {
@@ -3584,6 +3575,7 @@ test("content_unittests") {
 
   if (is_cobalt) {
     deps -= [
+      "//content/services/devtools_media_encoding_service:tests",
       "//device/bluetooth",
       "//device/bluetooth:mocks",
     ]
@@ -3602,15 +3594,6 @@ test("content_unittests") {
     ]
   }
 
-<<<<<<< ours
-=======
-  # Platforms where sqlite_dev_shell is defined.
-  if ((is_win || is_mac || is_linux || is_chromeos) && enable_privacy_sandbox_apis) {
-    sources += [ "../browser/attribution_reporting/attribution_storage_sql_query_plans_unittest.cc" ]
-    deps += [ "../browser/attribution_reporting:sqlite_test_utils" ]
-  }
-
->>>>>>> theirs
   if (is_mac) {
     data_deps += [ "//device/fido/strings:fido_test_strings" ]
   }
@@ -3841,9 +3824,7 @@ test("content_unittests") {
     }
 
     if (!enable_devtools_backend) {
-      sources -= [
-        "../browser/devtools/protocol/webauthn_handler_unittest.cc",
-      ]
+      sources -= [ "../browser/devtools/protocol/webauthn_handler_unittest.cc" ]
     }
   }
 
@@ -3933,34 +3914,29 @@ test("content_unittests") {
   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
 
   if (!enable_privacy_sandbox_apis) {
-    _filtered_sources = filter_exclude(sources, [
-      "../browser/browsing_topics/*",
-      "../browser/attribution_reporting/*",
-      "../browser/shared_storage/*",
-      "../browser/interest_group/*",
-      "../browser/private_aggregation/*",
-      "../browser/aggregation_service/*",
-      "../browser/fenced_frame/*",
-      "../public/test/*browsing_topics*",
-      "../public/test/*shared_storage*",
-      "../public/test/*attribution*",
-      "../public/test/*interest_group*",
-      "../public/test/*private_aggregation*",
-      "../public/test/*aggregation_service*",
-      "../public/test/*fenced_frame*",
-      "*fenced_frame*",
-      "*test_aggregation_service*",
-    ])
+    _filtered_sources = filter_exclude(sources,
+                                       [
+                                         "../browser/browsing_topics/*",
+                                         "../browser/attribution_reporting/*",
+                                         "../browser/shared_storage/*",
+                                         "../browser/interest_group/*",
+                                         "../browser/private_aggregation/*",
+                                         "../browser/aggregation_service/*",
+                                         "../browser/fenced_frame/*",
+                                         "../public/test/*browsing_topics*",
+                                         "../public/test/*shared_storage*",
+                                         "../public/test/*attribution*",
+                                         "../public/test/*interest_group*",
+                                         "../public/test/*private_aggregation*",
+                                         "../public/test/*aggregation_service*",
+                                         "../public/test/*fenced_frame*",
+                                         "*fenced_frame*",
+                                         "*test_aggregation_service*",
+                                       ])
     sources = []
     sources = _filtered_sources
 
-    deps -= [
-      "//content/browser/attribution_reporting:attribution_reporting_proto",
-      "//content/browser/attribution_reporting:mojo_bindings",
-      "//content/browser/attribution_reporting:registration_result_mojom",
-      "//content/browser/interest_group:interest_group_proto",
-      "//content/browser/private_aggregation:for_content_tests",
-    ]
+    deps -= [ "//content/browser/interest_group:interest_group_proto" ]
   }
 }
 

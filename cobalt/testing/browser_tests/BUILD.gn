@@ -62,8 +62,6 @@ static_library("cobalt_browsertests_test_runner") {
   }
 
   sources = [
-    "//content/browser/browsing_data/shared_storage_clear_site_data_tester.cc",
-    "//content/browser/browsing_data/shared_storage_clear_site_data_tester.h",
     "//content/browser/browsing_data/storage_bucket_clear_site_data_tester.cc",
     "//content/browser/browsing_data/storage_bucket_clear_site_data_tester.h",
     "browsing_data_browsertest_utils.cc",
@@ -318,7 +316,6 @@ test("cobalt_browsertests") {
     "//cobalt/common/features",
     "//cobalt/shell:cobalt_shell_lib",
     "//cobalt/shell:pak",
-    "//components/attribution_reporting:mojom",
     "//components/discardable_memory/client",
     "//components/discardable_memory/common",
     "//components/discardable_memory/service",
@@ -339,8 +336,6 @@ test("cobalt_browsertests") {
     "//components/web_package/test_support",
     "//content/app:for_content_tests",
     "//content/browser:for_content_tests",
-    "//content/browser/attribution_reporting:mojo_bindings",
-    "//content/browser/attribution_reporting:registration_result_mojom",
     "//content/browser/background_sync:background_sync_proto",
     "//content/child:for_content_tests",
     "//content/gpu",

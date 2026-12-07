@@ -320,8 +320,10 @@ void OnWorkerMainScriptRequestWillBeSent(
 
 void DidChangeFrameLoadingState(FrameTreeNode& ftn) {}
 
-void ApplyExtraHeadersForWebSocket(const GlobalRenderFrameHostId& frame_id,
-                                   net::HttpRequestHeaders* headers) {}
+void ApplyExtraHeadersForWebSocket(
+    const GlobalRenderFrameHostId& frame_id,
+    const std::optional<base::UnguessableToken>& devtools_worker_token,
+    net::HttpRequestHeaders* headers) {}
 
 void OnPrefetchActivationBeaconWillBeSent(
     FrameTreeNodeId frame_tree_node_id,

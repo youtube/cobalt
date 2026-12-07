@@ -41,15 +41,10 @@ WebAudioMediaStreamAudioSink::WebAudioMediaStreamAudioSink(
                    media::ChannelLayoutConfig::Stereo(),
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
                    context_sample_rate,
-<<<<<<< ours
                    render_quantum_frames) {
-=======
-                   kWebAudioRenderBufferSize)
-{
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   LOG(INFO) << "WebAudioMediaStreamAudioSink: sink_params=" << sink_params_.AsHumanReadableString();
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
   CHECK(sink_params_.IsValid());
   CHECK_GT(platform_buffer_duration_, base::TimeDelta());
 
