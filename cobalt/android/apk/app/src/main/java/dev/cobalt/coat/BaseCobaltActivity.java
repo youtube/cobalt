@@ -370,9 +370,15 @@ public abstract class BaseCobaltActivity extends Activity {
     try {
       if (!created.await(EXTRA_VIDEO_SURFACE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
         Log.w(TAG, "Timed out waiting for extra video surface " + id);
+        // The view may still be added (or created) after the timeout. Remove it
+        // from the UI thread, which runs this after the runnable above.
+        releaseExtraVideoSurface(id);
+        return null;
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      releaseExtraVideoSurface(id);
+      return null;
     }
     return surface[0];
   }
@@ -380,7 +386,7 @@ public abstract class BaseCobaltActivity extends Activity {
   /** Moves extra video surface |id| to the player's bounds, in screen pixels. */
   public void setExtraVideoSurfaceBounds(
       final int id, final int x, final int y, final int width, final int height) {
-    if (width == 0 || height == 0) {
+    if (width <= 0 || height <= 0) {
       return;
     }
     runOnUiThread(

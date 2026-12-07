@@ -103,6 +103,9 @@ TEST(PunchOutSurfaceRegistryTest, FallsBackToSharedSurfaceIfCreateFails) {
   auto other = registry.Reserve(/*is_sub_player=*/true);
   EXPECT_EQ(other.id, 0);
   EXPECT_EQ(other.surface, nullptr);
+
+  // Each failed extra surface is destroyed, so its view doesn't leak.
+  EXPECT_EQ(delegate.destroyed.size(), 2u);
 }
 
 TEST(PunchOutSurfaceRegistryTest, SetBoundsMovesOnlyExtraSurfaces) {

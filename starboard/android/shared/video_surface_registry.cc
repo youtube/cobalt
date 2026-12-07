@@ -92,6 +92,9 @@ PunchOutSurfaceRegistry::Reservation PunchOutSurfaceRegistry::Reserve(
   void* surface = delegate_->CreateSurface(id);
   if (!surface) {
     SB_LOG(ERROR) << "Could not create extra video surface " << id << ".";
+    // The view may have been created even though its surface wasn't ready in
+    // time, so remove it.
+    delegate_->DestroySurface(id);
     std::lock_guard lock(mutex_);
     if (!shared_reserved_) {
       shared_reserved_ = true;

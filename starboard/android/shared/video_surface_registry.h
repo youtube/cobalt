@@ -38,6 +38,12 @@ namespace starboard {
 // one and below the app UI. The layering follows the player type rather than
 // the creation order (the inset player may be created first) or the z_index
 // passed to SbPlayerSetBounds().
+//
+// SbPlayerCreate(), SbPlayerSetBounds() and SbPlayerDestroy() use the instance
+// from GetInstance(), which is never destroyed. Tests create their own instance
+// with a fake Delegate, which must outlive it. All methods are thread-safe: the
+// state is guarded by an internal mutex, which isn't held while calling the
+// Delegate, so Reserve() may block on the UI thread without holding it.
 class PunchOutSurfaceRegistry {
  public:
   // Creates, moves and destroys the extra surfaces. Must not create a surface
