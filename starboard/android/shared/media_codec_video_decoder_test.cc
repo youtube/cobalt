@@ -913,6 +913,44 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_EQ(gles_context_runner_count_, 0);
 }
 
+TEST_F(MediaCodecVideoDecoderTest,
+       CleansUpSurfaceOnCallingThreadWhenGraphicsContextProviderIsNull) {
+#if !BUILDFLAG(IS_STARBOARD)
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+#endif
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  MediaCodecVideoDecoder::StreamConfig stream_config{
+      kDefaultVideoStreamInfo,
+      /*drm_system=*/kSbDrmSystemInvalid, kSbPlayerOutputModePunchOut,
+      /*decode_target_graphics_context_provider=*/nullptr,
+      /*surface_view=*/nullptr};
+  MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  MediaCodecVideoDecoder::PlatformOptions platform_options;
+
+  auto decoder_with_fake_surface = MediaCodecVideoDecoder::CreateForTesting(
+      std::make_unique<FakeMediaCodecFactory>(), &fake_video_surface_,
+      &job_queue_, stream_config, tunnel_config, pipeline_config,
+      platform_options);
+  ASSERT_TRUE(decoder_with_fake_surface);
+  decoder_with_fake_surface.value().reset();
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
+
+  // Destroying a decoder using the real VideoSurfaceHolder without a graphics
+  // context provider clears the video surface on the calling thread.
+  auto decoder_with_global_surface = MediaCodecVideoDecoder::CreateForTesting(
+      std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
+      &job_queue_, stream_config, tunnel_config, pipeline_config,
+      platform_options);
+  ASSERT_TRUE(decoder_with_global_surface);
+  decoder_with_global_surface.value().reset();
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
+
 TEST_F(MediaCodecVideoDecoderTest, AndroidVideoDecoderImprovementsBitfield) {
   using android_video_decoder_improvements::
       kGuardSurfaceResetAndCleanupByOwnership;
