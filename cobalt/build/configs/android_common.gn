@@ -9,3 +9,7 @@ use_errorprone_java_compiler = false
 # on Android TV, avoiding AAudio MMAP conflicts with virtual bridges.
 # See http://b/478022126#comment6
 media_use_opensles = true
+
+# TODO: b/553853122 - //starboard/android/shared/posix_emu/include be breaks
+# the build when use_unified_system_module is true (the default).
+use_unified_system_module = false
