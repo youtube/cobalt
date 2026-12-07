@@ -117,6 +117,9 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   // Requests an asynchronous stability PMA snapshot flush when
   // `kCobaltStabilityPmaPeriodicFlush` is active.
   void RequestStabilityPmaFlush();
+  // Schedules a short-delay fallback stability PMA flush on exit, coalesced
+  // with `PauseStabilityPmaFlushTimer()` / `RequestStabilityPmaFlush()`.
+  void RequestExitStabilityPmaFlush();
   // Pauses/resumes the periodic stability PMA flush timer on blur/focus so
   // backgrounded sessions do not wake the UI thread unnecessarily.
   void PauseStabilityPmaFlushTimer();

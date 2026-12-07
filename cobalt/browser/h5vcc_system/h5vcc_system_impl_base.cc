@@ -115,7 +115,7 @@ void H5vccSystemImpl::OnFlushCookiesComplete(
   UMA_HISTOGRAM_TIMES("Cobalt.Storage.Exit.CookieFlushDuration",
                       timer->Elapsed());
   if (auto* browser_client = content::ShellContentBrowserClient::Get()) {
-    browser_client->RequestStabilityPmaFlush();
+    browser_client->RequestExitStabilityPmaFlush();
   }
   PerformExitStrategy();
 }

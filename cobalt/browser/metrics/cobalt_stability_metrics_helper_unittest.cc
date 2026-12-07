@@ -828,5 +828,65 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   EXPECT_EQ(merged->SnapshotSamples()->GetCount(77), 1);
 }
 
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_ExitFlushCoalescesWithPauseAndFallback) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700001200), /*pid=*/9004);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  StabilityPmaFlushController controller(
+      allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
+      base::SequencedTaskRunner::GetCurrentDefault());
+  controller.Start();
+
+  // Case 1: h5vcc.system.exit() -> moveTaskToBack() -> onPause() within 50 ms.
+  // The delayed exit fallback must be cancelled by OnAppPaused() so only the
+  // single post-pause RequestFlush() writes to disk.
+  controller.RequestExitFlush();
+  task_environment.FastForwardBy(base::Milliseconds(50));
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  controller.OnAppPaused();
+  task_environment.FastForwardBy(kExitStabilityPmaFlushDelay);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  controller.RequestFlush();
+  task_environment.RunUntilIdle();
+  EXPECT_TRUE(base::PathExists(pma_file));
+  histogram_tester.ExpectTotalCount(
+      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+  // Case 2: RequestFlush() during early pause marks initial flush complete so
+  // OnAppResumed() uses the 300 s periodic interval rather than 15 s.
+  ASSERT_TRUE(base::DeleteFile(pma_file));
+  controller.OnAppResumed();
+  task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Case 3: h5vcc.system.exit() when no onPause() follows (e.g., kNoExit or
+  // already backgrounded) flushes once after kExitStabilityPmaFlushDelay.
+  controller.RequestExitFlush();
+  task_environment.FastForwardBy(kExitStabilityPmaFlushDelay -
+                                 base::Milliseconds(1));
+  EXPECT_FALSE(base::PathExists(pma_file));
+  task_environment.FastForwardBy(base::Milliseconds(1));
+  EXPECT_TRUE(base::PathExists(pma_file));
+  histogram_tester.ExpectTotalCount(
+      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 2);
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
 }  // namespace
 }  // namespace cobalt

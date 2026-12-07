@@ -1308,6 +1308,13 @@ void CobaltContentBrowserClient::RequestStabilityPmaFlush() {
   }
 }
 
+void CobaltContentBrowserClient::RequestExitStabilityPmaFlush() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  if (cobalt_browser_main_parts_) {
+    cobalt_browser_main_parts_->RequestExitStabilityPmaFlush();
+  }
+}
+
 void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   if (cobalt_browser_main_parts_) {

@@ -253,6 +253,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // `BEST_EFFORT` startup gates.
   void OnBrowserStartupComplete() override;
   void RequestStabilityPmaFlush() override;
+  void RequestExitStabilityPmaFlush() override;
   void ResumeStabilityPmaFlushTimer();
 
   // Discards any unexecuted `PostAfterStartupTask` callbacks during browser

@@ -983,6 +983,13 @@ void CobaltBrowserMainParts::RequestStabilityPmaFlush() {
   }
 }
 
+void CobaltBrowserMainParts::RequestExitStabilityPmaFlush() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->RequestExitFlush();
+  }
+}
+
 void CobaltBrowserMainParts::PauseStabilityPmaFlushTimer() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (stability_pma_flush_controller_) {

@@ -91,6 +91,14 @@ void ClearOtherStabilityMetricsPmaFiles(
 inline constexpr base::TimeDelta kInitialStabilityPmaFlushDelay =
     base::Seconds(15);
 
+// Short coalescing delay used by `RequestExitFlush()` on `h5vcc.system.exit()`
+// so `PerformExitStrategy()` (Android `moveTaskToBack()` -> `onPause()`,
+// Starboard `Conceal` -> `DoBlur()`, or `Stop` -> `PostMainMessageLoopRun()`)
+// cancels the fallback and issues a single uncontended PMA flush after the
+// pause cookie/LocalStorage flush completes, instead of double-flushing.
+inline constexpr base::TimeDelta kExitStabilityPmaFlushDelay =
+    base::Milliseconds(750);
+
 // Returns the configured periodic flush interval for
 // `kCobaltStabilityPmaPeriodicFlush`, clamped to [30 s, 3600 s].
 base::TimeDelta GetStabilityPmaFlushInterval();
@@ -138,12 +146,20 @@ class StabilityPmaFlushController {
   void OnAppResumed();
 
   // Requests an asynchronous, coalesced flush on the background sequence
-  // (e.g., after pause cookie flush or on exit). Adds zero blocking latency on
-  // the calling thread and resets the periodic countdown if running.
+  // (e.g., after pause cookie flush). Passes `force = true` so lifecycle
+  // flushes never skip samples recorded during an earlier atomic write, adds
+  // zero blocking latency on the calling thread, cancels any pending exit
+  // fallback timer, and resets the periodic countdown if running.
   void RequestFlush();
 
-  // Stops the periodic timer and queues one forced final flush during browser
-  // shutdown (executed on the BLOCK_SHUTDOWN runner before ThreadPool exits).
+  // Schedules a short-delay fallback flush for `h5vcc.system.exit()`.
+  // Cancelled automatically by `OnAppPaused()`, `RequestFlush()`, or
+  // `StopTimerAndRequestFinalFlush()` so normal exit-to-background flows issue
+  // only one post-pause PMA flush without colliding with pause storage I/O.
+  void RequestExitFlush();
+
+  // Stops all timers and queues one forced final flush during browser shutdown
+  // (executed on the BLOCK_SHUTDOWN runner before ThreadPool exits).
   void StopTimerAndRequestFinalFlush();
 
  private:
@@ -158,6 +174,7 @@ class StabilityPmaFlushController {
   scoped_refptr<base::SequencedTaskRunner> background_task_runner_;
   scoped_refptr<FlusherState> state_;
   base::OneShotTimer timer_;
+  base::OneShotTimer exit_flush_timer_;
   bool started_ = false;
   bool initial_flush_completed_ = false;
   bool paused_ = false;
