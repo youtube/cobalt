@@ -16,7 +16,7 @@
 #include "build/buildflag.h"
 #include "cc/input/browser_controls_state.h"
 #include "content/browser/renderer_host/stored_page.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 #include "content/browser/fenced_frame/fenced_frame_url_mapping.h"  // nogncheck
@@ -24,7 +24,7 @@
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/shared_storage/shared_storage_saved_query_data.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/common/content_export.h"
 #include "content/common/navigation_client.mojom.h"
 #include "content/public/browser/page.h"
@@ -354,7 +354,7 @@ class CONTENT_EXPORT PageImpl : public Page {
   FencedFrameURLMapping fenced_frame_urls_map_;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   // If `blink::features::kSharedStorageSelectURLLimit` is enabled, the number
@@ -385,7 +385,7 @@ class CONTENT_EXPORT PageImpl : public Page {
       SharedStorageSavedQueryData>
       select_url_saved_query_index_results_;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // This class is owned by the main RenderFrameHostImpl and it's safe to keep a
   // reference to it.

@@ -41,11 +41,11 @@
 #include "content/public/browser/network_service_instance.h"
 #include "net/base/features.h"
 #include "net/base/hash_value.h"
-<<<<<<< ours
+<<<<<<< HEAD
 #include "net/cert/root_store_proto_lite/mtc_config.pb.h"
 #include "net/cert/root_store_proto_lite/root_store.pb.h"
 =======
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "net/cert/x509_util.h"
 #include "net/net_buildflags.h"
 #include "services/cert_verifier/public/mojom/cert_verifier_service_factory.mojom.h"

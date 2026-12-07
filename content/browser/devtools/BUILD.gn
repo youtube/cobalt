@@ -52,7 +52,7 @@ if (enable_devtools_frontend) {
   }
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 # Here we concatenate the viz_debugger.pdl and native_profiling.pdl
 # into our browser protocol. This technique is nearly identical to what is
 # done for cros_protocol.pdl in chrome/browser/devtools
@@ -221,7 +221,7 @@ if (enable_devtools_backend) {
     inputs = [
       _concatenated_protocol_path,
       config_file,
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
     ]
 
     # These are relative to $target_gen_dir.

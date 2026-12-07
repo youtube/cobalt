@@ -5,11 +5,11 @@
 #ifndef COMPONENTS_UPDATE_CLIENT_TEST_UTILS_H_
 #define COMPONENTS_UPDATE_CLIENT_TEST_UTILS_H_
 
-<<<<<<< ours
+<<<<<<< HEAD
 #include <string_view>
 =======
 #include "build/build_config.h"
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 namespace base {
 class FilePath;

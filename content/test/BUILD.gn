@@ -3602,7 +3602,7 @@ test("content_unittests") {
     ]
   }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   # Platforms where sqlite_dev_shell is defined.
   if ((is_win || is_mac || is_linux || is_chromeos) && enable_privacy_sandbox_apis) {
@@ -3610,7 +3610,7 @@ test("content_unittests") {
     deps += [ "../browser/attribution_reporting:sqlite_test_utils" ]
   }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   if (is_mac) {
     data_deps += [ "//device/fido/strings:fido_test_strings" ]
   }

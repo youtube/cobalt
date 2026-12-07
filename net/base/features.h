@@ -960,7 +960,7 @@ NET_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCacheCertVerificationTtlSecs);
 // deployed.
 NET_EXPORT BASE_DECLARE_FEATURE(kTlsGreaseSigalgs);
 
-<<<<<<< ours
+<<<<<<< HEAD
 // Enables the BackendCleanupTracker for HTTP cache backends (net::DISK_CACHE)
 // to prevent conflicts when multiple backends are created for the same path.
 NET_EXPORT BASE_DECLARE_FEATURE(kEnableBackendCleanupTrackerOnHttpCache);
@@ -1022,7 +1022,7 @@ NET_EXPORT extern const base::FeatureParam<int>
 NET_EXPORT extern const base::FeatureParam<bool>
     kCobaltQuicMarkBrokenOnBlackhole;
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 }  // namespace net::features
 

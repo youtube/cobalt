@@ -1182,12 +1182,12 @@ void FetchLoaderBase::PerformHTTPFetch(ExceptionState& exception_state) {
     request.SetFetchRetryOptions(fetch_request_data_->RetryOptions().value());
   }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   request.SetBrowsingTopics(fetch_request_data_->BrowsingTopics());
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   request.SetAdAuctionHeaders(fetch_request_data_->AdAuctionHeaders());
   request.SetSharedStorageWritableOptedIn(
       fetch_request_data_->SharedStorageWritable());

@@ -28,7 +28,7 @@
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/types/pass_key.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/attribution_reporting/attribution_beacon_id.h"
@@ -37,7 +37,7 @@
 #include "content/browser/attribution_reporting/attribution_manager.h"
 #include "content/browser/attribution_reporting/attribution_suitable_context.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/devtools/network_service_devtools_observer.h"
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
@@ -251,7 +251,7 @@ FencedFrameReporter::FencedFrameReporter(
     const url::Origin& main_frame_origin,
     const std::optional<std::vector<url::Origin>>& allowed_reporting_origins)
     : url_loader_factory_(std::move(url_loader_factory)),
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
       attribution_manager_(
@@ -259,7 +259,7 @@ FencedFrameReporter::FencedFrameReporter(
 #else
       attribution_manager_(nullptr),
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
       browser_context_(browser_context),
       main_frame_origin_(main_frame_origin),
       allowed_reporting_origins_(allowed_reporting_origins),
@@ -335,7 +335,7 @@ bool FencedFrameReporter::SendReport(
     return false;
   }
 
-<<<<<<< ours
+<<<<<<< HEAD
   const std::string devtools_request_id =
       base::UnguessableToken::Create().ToString();
 
@@ -375,7 +375,7 @@ bool FencedFrameReporter::SendReport(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   url::Origin request_initiator =
       request_initiator_frame->GetLastCommittedOrigin();
   net::ReferrerPolicy request_referrer_policy = net::ReferrerPolicy::ORIGIN;
@@ -670,7 +670,7 @@ bool FencedFrameReporter::SendReportInternal(
 
   network::SimpleURLLoader* simple_url_loader_ptr = simple_url_loader.get();
 
-<<<<<<< ours
+<<<<<<< HEAD
   // Send out the reporting beacon.
   simple_url_loader_ptr->DownloadHeadersOnly(
       url_loader_factory_.get(),
@@ -758,7 +758,7 @@ bool FencedFrameReporter::SendReportInternal(
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // The associated histograms will be sent out in the FencedFrameReporter
   // destructor.
@@ -840,7 +840,7 @@ FencedFrameReporter::GetAdMacrosForTesting() {
   return out;
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 void FencedFrameReporter::NotifyFencedFrameReportingBeaconFailed(
     const std::optional<AttributionReportingData>& attribution_reporting_data) {
@@ -863,7 +863,7 @@ void FencedFrameReporter::NotifyFencedFrameReportingBeaconFailed(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void FencedFrameReporter::NotifyIsBeaconQueued(
     const DestinationVariant& event_variant,
     bool is_queued) {

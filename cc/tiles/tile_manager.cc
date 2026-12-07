@@ -1113,13 +1113,13 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
     eviction_priority_queue =
         FreeTileResourcesWithLowerPriorityUntilUsageIsWithinLimit(
             std::move(eviction_priority_queue), scheduled_tile_memory_limit,
-<<<<<<< ours
+<<<<<<< HEAD
             priority, &memory_usage,
             &work_to_schedule.required_for_draw_tile_state_changed);
 =======
             priority, &memory_usage);
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
     bool memory_usage_is_within_limit =
         !memory_usage.Exceeds(scheduled_tile_memory_limit);
 

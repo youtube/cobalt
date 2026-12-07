@@ -680,7 +680,7 @@ bool ParseEvalHash(std::string_view expression,
   return ParsePrefixedHash("'eval-", expression, hash);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 // Parse source-list grammar.
 // https://www.w3.org/TR/CSP3/#grammardef-serialized-source-list
@@ -912,7 +912,7 @@ mojom::CSPSourceListPtr ParseSourceList(
   return directive;
 }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 // Parse the 'required-trusted-types-for' directive.
 // https://w3c.github.io/trusted-types/dist/spec/#require-trusted-types-for-csp-directive
 network::mojom::CSPRequireTrustedTypesFor ParseRequireTrustedTypesFor(

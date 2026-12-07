@@ -424,7 +424,7 @@ void StorageHandler::SetRenderer(int process_host_id,
   RenderProcessHost* process = RenderProcessHost::FromID(process_host_id);
   StoragePartition* new_storage_partition =
       process ? process->GetStoragePartition() : nullptr;
-<<<<<<< ours
+<<<<<<< HEAD
 
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -435,7 +435,7 @@ void StorageHandler::SetRenderer(int process_host_id,
     SetInterestGroupTrackingInternal(new_storage_partition, true);
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   storage_partition_ = new_storage_partition;
   frame_host_ = frame_host;
 }
@@ -444,12 +444,12 @@ Response StorageHandler::Disable() {
   cache_storage_observer_.reset();
   indexed_db_observer_.reset();
   quota_override_handle_.reset();
-<<<<<<< ours
+<<<<<<< HEAD
 
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   SetInterestGroupTracking(false);
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   SetSharedStorageTracking(false);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   quota_manager_observer_.reset();
@@ -913,7 +913,7 @@ StorageHandler::IndexedDBObserver* StorageHandler::GetIndexedDBObserver() {
   return indexed_db_observer_.get();
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 SharedStorageRuntimeManager* StorageHandler::GetSharedStorageRuntimeManager() {
@@ -938,7 +938,7 @@ StorageHandler::GetSharedStorageManager() {
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 storage::QuotaManagerProxy* StorageHandler::GetQuotaManagerProxy() {
   DCHECK(storage_partition_);
 
@@ -1078,7 +1078,7 @@ void StorageHandler::ClearTrustTokens(
       base::BindOnce(&SendClearTrustTokensStatus, std::move(callback)));
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::OnInterestGroupAccessed(
@@ -1228,7 +1228,7 @@ void SendSharedStorageMetadata(
 
   callback->sendSuccess(std::move(protocol_metadata));
 }
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 
 void StorageHandler::GetSharedStorageMetadata(
@@ -1255,7 +1255,7 @@ void StorageHandler::GetSharedStorageEntries(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 namespace {
@@ -1274,7 +1274,7 @@ void DispatchSharedStorageSetCallback(
 
 }  // namespace
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void StorageHandler::SetSharedStorageEntry(
     const std::string& owner_origin_string,
     const std::string& key,
@@ -1322,7 +1322,7 @@ void StorageHandler::ClearSharedStorageEntries(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
 Response StorageHandler::SetSharedStorageTracking(bool enable) {
-<<<<<<< ours
+<<<<<<< HEAD
   return Response::ServerError("Shared storage is disabled.");
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -1346,14 +1346,14 @@ Response StorageHandler::SetSharedStorageTracking(bool enable) {
 #else
   return Response::ServerError("Shared storage is disabled.");
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void StorageHandler::ResetSharedStorageBudget(
     const std::string& owner_origin_string,
     std::unique_ptr<ResetSharedStorageBudgetCallback> callback) {
-<<<<<<< ours
+<<<<<<< HEAD
   callback->sendFailure(Response::ServerError("Shared storage is disabled."));
 =======
   auto manager_or_response = GetSharedStorageManager();
@@ -1588,11 +1588,11 @@ void StorageHandler::OnSharedStorageAccessed(
       GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin,
       net::SchemefulSite(GURL(owner_origin)).Serialize(),
       std::move(protocol_params));
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   frontend_->SharedStorageWorkletOperationExecutionFinished(
       finished_time.InSecondsFSinceUnixEpoch(), execution_time.InMicroseconds(),
@@ -1601,7 +1601,7 @@ void StorageHandler::OnSharedStorageAccessed(
       GetFrameTokenFromGlobalRenderFrameHostId(main_frame_id), owner_origin);
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 DispatchResponse StorageHandler::SetStorageBucketTracking(
     const std::string& serialized_storage_key,
@@ -1660,7 +1660,7 @@ void StorageHandler::NotifyDeleteBucket(
       base::NumberToString(bucket_locator.id.value()));
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -1754,7 +1754,7 @@ Response StorageHandler::SetProtectedAudienceKAnonymity(
   return Response::ServerError("Protected Audience not enabled");
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 }  // namespace protocol
 }  // namespace content

@@ -77,7 +77,7 @@ return ScopedJavaLocalRef<jobject>();
 return nullptr;
 ```
 
-<<<<<<< ours
+<<<<<<< HEAD
 ## 5. Arrays
 
 ### Creating Object Arrays
@@ -97,12 +97,12 @@ ScopedJavaLocalRef<JArray<jstring>> strs = NewStringArray(env, size);
 ### Accessing Elements
 =======
 ## 5. Replacing Unsafe Manual JNI Get method call with Safe Helpers
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 **Before:**
 
 ```cpp
-<<<<<<< ours
+<<<<<<< HEAD
 jobject j_obj = env->GetObjectArrayElement(j_array, index);
 ScopedJavaLocalRef<MyClass> obj = AdoptRef(env, static_cast<MyClass>(j_obj));
 
@@ -159,14 +159,14 @@ const void* MediaDrmBridge::GetMetrics(int* size) {
   
   *size = static_cast<int>(metrics_.size());
   return metrics_.data();
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 ```
 
 **After:**
 
 ```cpp
-<<<<<<< ours
+<<<<<<< HEAD
 for (auto str : strs.CreateView(env)) {
   std::string s = str.ConvertTo<std::string>(env);
   // ...
@@ -188,12 +188,12 @@ const void* MediaDrmBridge::GetMetrics(int* size) {
 ```
 
 ## 6. Replacing Unsafe Manual JNI Creation (New*) with Safe Helpers
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
 **Before:**
 
 ```cpp
-<<<<<<< ours
+<<<<<<< HEAD
 jbyteArray j_array = ...;
 jbyte* bytes = env->GetByteArrayElements(j_array, nullptr);
 jsize length = env->GetArrayLength(j_array);
@@ -214,13 +214,13 @@ ScopedJavaLocalRef<jbyteArray> ToScopedJavaByteArray(JNIEnv* env, std::string_vi
   // Must remember to wrap it before returning, but any early return above would have leaked j_array!
   return ScopedJavaLocalRef<jbyteArray>(env, j_array);
 }
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 ```
 
 **After:**
 
 ```cpp
-<<<<<<< ours
+<<<<<<< HEAD
 ScopedJavaLocalRef<JArray<int8_t>> array = ...;
 JArrayView<int8_t> array_view = array.CreateView(env);
 std::string_view sv = array_view.as_string_view();
@@ -234,4 +234,4 @@ ScopedJavaLocalRef<jbyteArray> ToScopedJavaByteArray(JNIEnv* env, std::string_vi
   return base::android::ToJavaByteArray(env, data);
 }
 ```
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)

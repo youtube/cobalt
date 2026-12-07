@@ -512,7 +512,7 @@ void ImageLoader::DoUpdateFromElement(const DOMWrapperWorld* world,
           !SecurityOrigin::Create(url)->IsOpaque();
       resource_request.SetSharedStorageWritableOptedIn(
           shared_storage_writable_opted_in);
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
       if (GetElement()->FastHasAttribute(html_names::kBrowsingtopicsAttr) &&
@@ -525,7 +525,7 @@ void ImageLoader::DoUpdateFromElement(const DOMWrapperWorld* world,
                                       WebFeature::kTopicsAPIAll);
       }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
     }
 
     bool page_is_being_dismissed =

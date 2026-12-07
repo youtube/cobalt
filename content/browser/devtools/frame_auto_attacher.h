@@ -9,11 +9,11 @@
 #include "base/scoped_observation.h"
 #include "content/browser/devtools/protocol/target_auto_attacher.h"
 #include "content/browser/devtools/service_worker_devtools_manager.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/devtools/shared_storage_worklet_devtools_manager.h"
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/browser/interest_group/debuggable_auction_worklet_tracker.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
@@ -26,7 +26,7 @@ class RenderFrameHostImpl;
 class ServiceWorkerDevToolsAgentHost;
 
 class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
-<<<<<<< ours
+<<<<<<< HEAD
                           public ServiceWorkerDevToolsManager::Observer,
                           public DebuggableAuctionWorkletTracker::Observer {
 =======
@@ -36,7 +36,7 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
                           public SharedStorageWorkletDevToolsManager::Observer
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 {
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
  public:
   explicit FrameAutoAttacher(DevToolsRendererChannel* renderer_channel);
   ~FrameAutoAttacher() override;
@@ -59,7 +59,7 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   void AuctionWorkletCreated(DebuggableAuctionWorklet* worklet,
                              bool& should_pause_on_start) override;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   // SharedStorageWorkletDevToolsManager::Observer implementation.
   void SharedStorageWorkletCreated(SharedStorageWorkletDevToolsAgentHost* host,
@@ -67,7 +67,7 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   void SharedStorageWorkletDestroyed(
       SharedStorageWorkletDevToolsAgentHost* host) override;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   void ReattachServiceWorkers();
   void UpdateFrames();
@@ -76,13 +76,13 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   raw_ptr<RenderFrameHostImpl> render_frame_host_ = nullptr;
   base::ScopedObservation<ServiceWorkerDevToolsManager, FrameAutoAttacher>
       service_worker_devtools_manager_observation_{this};
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   base::ScopedObservation<SharedStorageWorkletDevToolsManager,
                           FrameAutoAttacher>
       shared_storage_worklet_devtools_manager_observation_{this};
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   base::ScopedObservation<DebuggableAuctionWorkletTracker, FrameAutoAttacher>
       debuggable_auction_worklet_worklet_devtools_manager_observation_{this};
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153

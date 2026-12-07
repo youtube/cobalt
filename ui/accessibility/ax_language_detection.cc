@@ -13,12 +13,12 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/trace_event/trace_event.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if !BUILDFLAG(IS_COBALT)
 #include "third_party/cld_3/src/src/nnet_language_identifier.h"  // nogncheck
 #endif  // !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/accessibility_switches.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -221,7 +221,7 @@ AXLanguageDetectionManager::AXLanguageDetectionManager(AXTree* tree)
 
 AXLanguageDetectionManager::~AXLanguageDetectionManager() = default;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if !BUILDFLAG(IS_COBALT)
 chrome_lang_id::NNetLanguageIdentifier&
@@ -246,7 +246,7 @@ AXLanguageDetectionManager::GetShortTextLanguageIdentifier() {
 #endif  // !BUILDFLAG(IS_COBALT)
 
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 bool AXLanguageDetectionManager::IsDynamicLanguageDetectionEnabled() {
   // Dynamic language detection can be enabled by the Dynamic specific flag
   // (user controlled switch).

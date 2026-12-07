@@ -47,12 +47,12 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/aggregation_service/aggregation_service.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #include "content/browser/attribution_reporting/attribution_manager.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/browser/in_memory_federated_permission_context.h"
 #endif
 #include "content/browser/renderer_host/frame_tree.h"
@@ -802,7 +802,7 @@ void WebTestControlHost::ResetBrowserAfterWebTest() {
     storage_partition->GetCookieManagerForBrowserProcess()->DeleteCookies(
         network::mojom::CookieDeletionFilter::New(), base::DoNothing());
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
     if (auto* attribution_manager =
@@ -815,7 +815,7 @@ void WebTestControlHost::ResetBrowserAfterWebTest() {
           /*done=*/base::DoNothing());
     }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
     if (auto* aggregation_service =
             AggregationService::GetService(browser_context)) {
       aggregation_service->ClearData(

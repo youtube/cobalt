@@ -41,7 +41,7 @@ WebAudioMediaStreamAudioSink::WebAudioMediaStreamAudioSink(
                    media::ChannelLayoutConfig::Stereo(),
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
                    context_sample_rate,
-<<<<<<< ours
+<<<<<<< HEAD
                    render_quantum_frames) {
 =======
                    kWebAudioRenderBufferSize)
@@ -49,7 +49,7 @@ WebAudioMediaStreamAudioSink::WebAudioMediaStreamAudioSink(
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   LOG(INFO) << "WebAudioMediaStreamAudioSink: sink_params=" << sink_params_.AsHumanReadableString();
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   CHECK(sink_params_.IsValid());
   CHECK_GT(platform_buffer_duration_, base::TimeDelta());
 

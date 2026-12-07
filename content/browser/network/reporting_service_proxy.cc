@@ -334,7 +334,7 @@ void CreateReportingServiceProxyForDedicatedWorker(
       std::move(receiver));
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 void CreateReportingServiceProxyForSharedStorageWorklet(
@@ -358,5 +358,5 @@ void CreateReportingServiceProxyForSharedStorageWorklet(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }  // namespace content

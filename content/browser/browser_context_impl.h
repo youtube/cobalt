@@ -42,11 +42,11 @@ class BrowsingDataRemoverImpl;
 class DownloadManager;
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
 class InMemoryFederatedPermissionContext;
-<<<<<<< ours
+<<<<<<< HEAD
 class NavigationStateKeepAlive;
 =======
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 class PermissionController;
 class PrefetchService;
 class StoragePartitionImplMap;

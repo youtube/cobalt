@@ -13,7 +13,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/types/optional_ref.h"
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #include "build/buildflag.h"
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -23,7 +23,7 @@
 #include "content/browser/shared_storage/shared_storage_runtime_manager.h"  // nogncheck
 #include "third_party/blink/public/common/shared_storage/shared_storage_utils.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/browser/devtools/protocol/devtools_domain_handler.h"
 #include "content/browser/devtools/protocol/storage.h"
 #include "content/public/browser/global_routing_id.h"
@@ -45,7 +45,7 @@ class StoragePartition;
 
 namespace protocol {
 
-<<<<<<< ours
+<<<<<<< HEAD
 class StorageHandler : public DevToolsDomainHandler, public Storage::Backend {
 =======
 class StorageHandler
@@ -57,7 +57,7 @@ class StorageHandler
           SharedStorageObserverInterface
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
     {
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
  public:
   explicit StorageHandler(DevToolsAgentHostImpl* host,
                           DevToolsAgentHostClient* client);
@@ -75,7 +75,7 @@ class StorageHandler
                    RenderFrameHostImpl* frame_host) override;
   Response Disable() override;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   bool interest_group_auction_tracking_enabled() const {
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -85,7 +85,7 @@ class StorageHandler
 #endif
   }
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   // content::protocol::storage::Backend
   Response GetStorageKeyForFrame(const std::string& frame_id,
                                  std::string* serialized_storage_key) override;
@@ -176,7 +176,7 @@ class StorageHandler
   DispatchResponse DeleteStorageBucket(
       std::unique_ptr<protocol::Storage::StorageBucket> bucket) override;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   void NotifyInterestGroupAuctionEventOccurred(
@@ -197,18 +197,18 @@ class StorageHandler
       const std::string& in_group_name,
       std::unique_ptr<std::vector<Binary>> in_hashes) override;
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
  private:
   // See definition for lifetime information.
   class CacheStorageObserver;
   class IndexedDBObserver;
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   class InterestGroupObserver;
   class SharedStorageObserver;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   class QuotaManagerObserver;
 
   // Not thread safe.
@@ -216,7 +216,7 @@ class StorageHandler
   IndexedDBObserver* GetIndexedDBObserver();
 
   storage::QuotaManagerProxy* GetQuotaManagerProxy();
-<<<<<<< ours
+<<<<<<< HEAD
 
 =======
 
@@ -261,7 +261,7 @@ class StorageHandler
       const std::string& owner_origin) override;
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   void NotifyCacheStorageListChanged(
       const storage::BucketLocator& bucket_locator);
   void NotifyCacheStorageContentChanged(
@@ -281,7 +281,7 @@ class StorageHandler
   Response GetStorageKeyForFrameInternal(const std::string& frame_id,
                                          std::string* serialized_storage_key);
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   // This doesn't update `interest_group_auction_tracking_enabled_` and does not
@@ -289,7 +289,7 @@ class StorageHandler
   Response SetInterestGroupTrackingInternal(StoragePartition* storage_partition,
                                             bool enable);
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   void GotAllCookies(
       std::unique_ptr<Storage::Backend::GetCookiesCallback> callback,
       const std::vector<net::CanonicalCookie>& cookies);
@@ -307,7 +307,7 @@ class StorageHandler
   std::unique_ptr<storage::QuotaOverrideHandle> quota_override_handle_;
   raw_ptr<DevToolsAgentHostClient> client_;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   bool interest_group_tracking_enabled_ = false;
@@ -319,7 +319,7 @@ class StorageHandler
       shared_storage_observation_{this};
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   base::WeakPtrFactory<StorageHandler> weak_ptr_factory_{this};
 };
 

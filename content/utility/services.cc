@@ -423,11 +423,11 @@ void RegisterIOThreadServices(mojo::ServiceFactory& services) {
 void RegisterMainThreadServices(mojo::ServiceFactory& services) {
 #if !BUILDFLAG(IS_COBALT)
   services.Add(RunAuctionWorkletService);
-<<<<<<< ours
+<<<<<<< HEAD
   services.Add(RunDevToolsMediaEncodingService);
 =======
 #endif  // !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   services.Add(RunAudio);
 
 #if !BUILDFLAG(IS_COBALT)

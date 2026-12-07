@@ -1967,7 +1967,7 @@ void OnAuctionWorkletNetworkRequestComplete(
                    status);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 bool NeedInterestGroupAuctionEvents(FrameTreeNodeId frame_tree_node_id) {
@@ -2012,7 +2012,7 @@ void OnInterestGroupAuctionNetworkRequestCreated(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of 369bb6ec627 (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void OnNavigationRequestWillBeSent(
     const NavigationRequest& navigation_request) {
   // Note this intentionally deviates from the usual instrumentation signal
