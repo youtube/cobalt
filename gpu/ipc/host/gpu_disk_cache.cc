@@ -19,13 +19,6 @@
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
 
-#if BUILDFLAG(IS_COBALT)
-#include "base/feature_list.h"
-#include "base/metrics/histogram_functions.h"
-#include "base/numerics/safe_conversions.h"
-#include "gpu/config/gpu_finch_features.h"
-#endif  // BUILDFLAG(IS_COBALT)
-
 namespace gpu {
 namespace {
 
@@ -115,13 +108,6 @@ class GpuDiskCacheReadHelper {
   std::unique_ptr<disk_cache::Backend::Iterator> iter_;
   scoped_refptr<net::IOBufferWithSize> buf_;
   raw_ptr<disk_cache::Entry, AcrossTasksDanglingUntriaged> entry_;
-#if BUILDFLAG(IS_COBALT)
-  base::TimeTicks load_start_time_;
-  base::Time min_preload_last_used_time_;
-  int max_preload_entries_ = 0;
-  int loaded_entries_count_ = 0;
-  size_t loaded_bytes_ = 0;
-#endif  // BUILDFLAG(IS_COBALT)
   base::WeakPtrFactory<GpuDiskCacheReadHelper> weak_ptr_factory_{this};
 };
 
@@ -313,22 +299,6 @@ GpuDiskCacheReadHelper::~GpuDiskCacheReadHelper() {
 
 void GpuDiskCacheReadHelper::LoadCache() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-#if BUILDFLAG(IS_COBALT)
-  load_start_time_ = base::TimeTicks::Now();
-  loaded_entries_count_ = 0;
-  loaded_bytes_ = 0;
-#if BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
-    max_preload_entries_ =
-        ::features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get();
-    const base::TimeDelta max_age =
-        ::features::kCobaltGpuShaderDiskCacheMaxPreloadAge.Get();
-    if (max_age.is_positive()) {
-      min_preload_last_used_time_ = base::Time::Now() - max_age;
-    }
-  }
-#endif  // BUILDFLAG(IS_ANDROID)
-#endif  // BUILDFLAG(IS_COBALT)
   OnOpComplete(net::OK);
 }
 
@@ -365,27 +335,9 @@ void GpuDiskCacheReadHelper::OnEntryOpenComplete(
 
 int GpuDiskCacheReadHelper::OpenNextEntry() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-#if BUILDFLAG(IS_COBALT)
-  if (max_preload_entries_ > 0 &&
-      loaded_entries_count_ >= max_preload_entries_) {
-    op_type_ = ITERATION_FINISHED;
-    return net::OK;
-  }
-#endif  // BUILDFLAG(IS_COBALT)
   op_type_ = OPEN_NEXT_COMPLETE;
-  if (!iter_) {
-#if BUILDFLAG(IS_COBALT)
-    if (max_preload_entries_ > 0) {
-      iter_ = cache_->backend()->CreateMostRecentIterator(
-          static_cast<size_t>(max_preload_entries_),
-          min_preload_last_used_time_);
-    } else {
-      iter_ = cache_->backend()->CreateIterator();
-    }
-#else
+  if (!iter_)
     iter_ = cache_->backend()->CreateIterator();
-#endif  // BUILDFLAG(IS_COBALT)
-  }
 
   auto callback = base::BindOnce(&GpuDiskCacheReadHelper::OnEntryOpenComplete,
                                  weak_ptr_factory_.GetWeakPtr());
@@ -409,17 +361,6 @@ int GpuDiskCacheReadHelper::OpenNextEntryComplete(int rv) {
   if (rv < 0)
     return rv;
 
-#if BUILDFLAG(IS_COBALT)
-  // Only SimpleCache's CreateMostRecentIterator() filters by age itself.
-  if (!min_preload_last_used_time_.is_null() &&
-      entry_->GetLastUsed() < min_preload_last_used_time_) {
-    entry_->Close();
-    entry_ = nullptr;
-    op_type_ = OPEN_NEXT;
-    return net::OK;
-  }
-#endif  // BUILDFLAG(IS_COBALT)
-
   op_type_ = READ_COMPLETE;
   buf_ = base::MakeRefCounted<net::IOBufferWithSize>(entry_->GetDataSize(1));
   return entry_->ReadData(1, 0, buf_.get(), buf_->size(),
@@ -429,15 +370,9 @@ int GpuDiskCacheReadHelper::OpenNextEntryComplete(int rv) {
 
 int GpuDiskCacheReadHelper::ReadComplete(int rv) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (rv && rv == buf_->size()) {
-#if BUILDFLAG(IS_COBALT)
-    ++loaded_entries_count_;
-    loaded_bytes_ += static_cast<size_t>(buf_->size());
-#endif  // BUILDFLAG(IS_COBALT)
-    if (!blob_loaded_callback_.is_null()) {
-      blob_loaded_callback_.Run(entry_->GetKey(),
-                                std::string(buf_->data(), buf_->size()));
-    }
+  if (rv && rv == buf_->size() && !blob_loaded_callback_.is_null()) {
+    blob_loaded_callback_.Run(entry_->GetKey(),
+                              std::string(buf_->data(), buf_->size()));
   }
 
   buf_ = nullptr;
@@ -451,25 +386,6 @@ int GpuDiskCacheReadHelper::ReadComplete(int rv) {
 int GpuDiskCacheReadHelper::IterationComplete(int rv) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   iter_.reset();
-#if BUILDFLAG(IS_COBALT)
-  // GpuDiskCacheReadHelper is a one-shot helper created in
-  // GpuDiskCache::CacheCreatedCallback() on initialization and destroyed in
-  // GpuDiskCache::ReadComplete() when op_type_ transitions to TERMINATE below.
-  // Reset the counters after recording in case LoadCache() is ever re-entered.
-  if (!load_start_time_.is_null()) {
-    base::UmaHistogramTimes("Cobalt.Storage.GpuShaderCache.LoadDuration",
-                            base::TimeTicks::Now() - load_start_time_);
-    load_start_time_ = base::TimeTicks();
-  }
-  base::UmaHistogramCounts1000(
-      "Cobalt.Storage.GpuShaderCache.LoadedEntriesCount",
-      loaded_entries_count_);
-  base::UmaHistogramCounts10000(
-      "Cobalt.Storage.GpuShaderCache.LoadedBytesKB",
-      base::saturated_cast<int>(loaded_bytes_ / 1024));
-  loaded_entries_count_ = 0;
-  loaded_bytes_ = 0;
-#endif  // BUILDFLAG(IS_COBALT)
   op_type_ = TERMINATE;
   return net::OK;
 }
@@ -762,15 +678,10 @@ void GpuDiskCache::Init(disk_cache::ResetHandling reset_handling) {
   }
   is_initialized_ = true;
 
-  const size_t cache_size = GetDefaultGpuDiskCacheSize();
-#if BUILDFLAG(IS_COBALT)
-  base::UmaHistogramCounts100000(
-      "Cobalt.Storage.GpuShaderCache.ConfiguredMaxSizeKB",
-      base::saturated_cast<int>(cache_size / 1024));
-#endif  // BUILDFLAG(IS_COBALT)
   disk_cache::BackendResult rv = disk_cache::CreateCacheBackend(
       net::SHADER_CACHE, net::CACHE_BACKEND_DEFAULT,
-      /*file_operations=*/nullptr, cache_path_, cache_size, reset_handling,
+      /*file_operations=*/nullptr, cache_path_, GetDefaultGpuDiskCacheSize(),
+      reset_handling,
       /*net_log=*/nullptr, /*cache_encryption_delegate=*/nullptr,
       base::BindOnce(&GpuDiskCache::CacheCreatedCallback, this));
 
@@ -783,15 +694,6 @@ void GpuDiskCache::Cache(const std::string& key, const std::string& blob) {
   if (cache_state_ != CacheState::kAvailable) {
     return;
   }
-
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-  if (blob.empty()) {
-    // Empty blob signals an in-memory GrShaderCache hit; update the disk-cache
-    // index's last-used timestamp directly in RAM without opening disk files.
-    backend_->OnExternalCacheHit(key);
-    return;
-  }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   auto shim = std::make_unique<GpuDiskCacheEntry>(this, key, blob);
   shim->Cache();

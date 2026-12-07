@@ -163,17 +163,6 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
     return default_offscreen_surface_.get();
   }
 
-#if BUILDFLAG(IS_COBALT)
-  void SetDefaultOffscreenSurface(scoped_refptr<gl::GLSurface> surface) {
-    default_offscreen_surface_ = std::move(surface);
-  }
-
-  // Returns true if background cleanup should keep all GL state, including the
-  // EGL display: kCobaltKeepWebGLContextsOnBackground is enabled and a channel
-  // has an active stateful (WebGL/WebGPU) context.
-  bool ShouldKeepGLStateOnBackground() const;
-#endif
-
   MemoryTracker::Observer* peak_memory_monitor() {
     return peak_memory_monitor_.get();
   }
@@ -184,8 +173,6 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
 
 #if BUILDFLAG(IS_ANDROID)
   void DidAccessGpu();
-  void OnBackgroundCleanup();
-#elif BUILDFLAG(IS_COBALT)
   void OnBackgroundCleanup();
 #endif
 
@@ -236,9 +223,6 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
 
   // raster::GrShaderCache::Client implementation.
   void StoreShader(const std::string& key, const std::string& shader) override;
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-  void TouchShaderOnDisk(const std::string& key) override;
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   void SetImageDecodeAcceleratorWorkerForTesting(
       ImageDecodeAcceleratorWorker* worker);
@@ -246,12 +230,6 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
   void LoseAllContexts();
 
   SharedContextState::ContextLostCallback GetContextLostCallback();
-
-#if BUILDFLAG(IS_COBALT)
-  base::WeakPtr<GpuChannelManager> AsWeakPtr() {
-    return weak_factory_.GetWeakPtr();
-  }
-#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   friend class GpuChannelManagerTest;

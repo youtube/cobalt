@@ -204,11 +204,4 @@ group("expectations") {
       "flag-specific/",
     ]
   }
-
-  if (is_cobalt) {
-    data += [
-      "CobaltTestExpectations",
-      "wpt_internal/cobalt/",
-    ]
-  }
 }

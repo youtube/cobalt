@@ -7,7 +7,6 @@
 #include <string>
 #include <utility>
 
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -16,7 +15,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/types/optional_ref.h"
 #include "base/values.h"
-#include "build/build_config.h"
 #include "net/base/features.h"
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_internal_info.h"
@@ -1300,18 +1298,6 @@ void HttpStreamFactory::JobController::MaybeReportBrokenAlternativeService(
 
   HistogramBrokenAlternateProtocolLocation(
       BROKEN_ALTERNATE_PROTOCOL_LOCATION_HTTP_STREAM_FACTORY_JOB_ALT);
-#if BUILDFLAG(IS_COBALT)
-  // Avoid double-counting the broken mark (and overwriting its
-  // until-default-network-changes status) when
-  // QuicSessionPool::OnBlackholeAfterHandshakeConfirmed() already marked
-  // this origin broken.
-  if (base::FeatureList::IsEnabled(features::kCobaltEnableQuic) &&
-      features::kCobaltQuicMarkBrokenOnBlackhole.Get() &&
-      session_->http_server_properties()->IsAlternativeServiceBroken(
-          alt_service, request_info_.network_anonymization_key)) {
-    return;
-  }
-#endif  // BUILDFLAG(IS_COBALT)
   session_->http_server_properties()->MarkAlternativeServiceBroken(
       alt_service, request_info_.network_anonymization_key);
 }
@@ -1408,37 +1394,6 @@ HttpStreamFactory::JobController::GetAdvertisedAltSvcInternal(
           url::SchemeHostPort(request_info.url),
           request_info.network_anonymization_key);
   if (alternative_service_info_vector.empty()) {
-#if BUILDFLAG(IS_COBALT)
-    // This block of code suggests QUIC connection for initial requests to a
-    // new host. This method is proven to provide performance benefit while still
-    // enabling Cobalt network module to fall back on TCP connection when QUIC
-    // fails or is too slow.
-    if (session_->IsQuicEnabled() && session_->UseQuicForUnknownOrigin()) {
-      url::SchemeHostPort origin(request_info.url);
-#if defined(COBALT_BUILD_TYPE_GOLD)
-      // Do not default to use QUIC for unprivileged ports on release builds.
-      const int kUnrestrictedPort = 1024;
-      if (origin.port() >= kUnrestrictedPort) {
-        return AdvertisedAlternativeService();
-      }
-#endif
-      AlternativeService alt_svc(NextProto::kProtoQUIC, origin.host(),
-                                 origin.port());
-      // Honour broken marks for the synthetic entry when CobaltEnableQuic's
-      // black-hole marking is enabled. Gated on the feature so that QUIC
-      // without it keeps its existing behaviour.
-      if (base::FeatureList::IsEnabled(features::kCobaltEnableQuic) &&
-          features::kCobaltQuicMarkBrokenOnBlackhole.Get() &&
-          http_server_properties.IsAlternativeServiceBroken(
-              alt_svc, request_info.network_anonymization_key)) {
-        return AdvertisedAlternativeService();
-      }
-      quic::ParsedQuicVersionVector versions = quic::AllSupportedVersions();
-      return {AlternativeServiceInfo::CreateQuicAlternativeServiceInfo(
-                  alt_svc, base::Time::Max(), versions),
-              AdvertisedAltSvcState::kQuicNotBroken};
-    }
-#endif  // BUILDFLAG(IS_COBALT)
     return AdvertisedAlternativeService();
   }
 

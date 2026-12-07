@@ -5,7 +5,6 @@
 #ifndef CONTENT_BROWSER_NETWORK_REPORTING_SERVICE_PROXY_H_
 #define CONTENT_BROWSER_NETWORK_REPORTING_SERVICE_PROXY_H_
 
-#include "build/build_config.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "third_party/blink/public/mojom/reporting/reporting.mojom.h"
 

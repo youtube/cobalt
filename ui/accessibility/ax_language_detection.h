@@ -14,9 +14,7 @@
 #include "base/scoped_observation.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
-#if !BUILDFLAG(IS_COBALT)
-#include "third_party/cld_3/src/src/nnet_language_identifier.h"  // nogncheck
-#endif  // !BUILDFLAG(IS_COBALT)
+#include "third_party/cld_3/src/src/nnet_language_identifier.h"
 #include "ui/accessibility/ax_enums.mojom-forward.h"
 #include "ui/accessibility/ax_export.h"
 #include "ui/accessibility/ax_tree_observer.h"
@@ -277,7 +275,6 @@ class AX_EXPORT AXLanguageDetectionManager {
   // Perform labelling for node. Will not descend into children.
   void LabelLanguagesForNode(AXNode* node);
 
-#if !BUILDFLAG(IS_COBALT)
   // This language identifier is constructed with a default minimum byte length
   // of chrome_lang_id::NNetLanguageIdentifier::kMinNumBytesToConsider and is
   // used for detecting page-level languages.
@@ -287,7 +284,6 @@ class AX_EXPORT AXLanguageDetectionManager {
   // kShortTextIdentifierMinByteLength so it can be used for detecting languages
   // of shorter text (e.g. one character).
   chrome_lang_id::NNetLanguageIdentifier short_text_language_identifier_;
-#endif  // !BUILDFLAG(IS_COBALT)
 
   // The observer to support dynamic content language detection.
   std::unique_ptr<AXLanguageDetectionObserver> language_detection_observer_;

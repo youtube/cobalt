@@ -280,7 +280,8 @@ Handle<JSObject> CreateImportObjectInternal(
         DirectHandle<WasmTrustedInstanceData> trusted_data =
             WasmTrustedInstanceData::New(
                 isolate, module_object,
-                module_object->native_module().as_shared_ptr());
+                module_object->native_module().as_shared_ptr(),
+                SharedFlag{false});
         MaybeDirectHandle<WasmGlobalObject> maybe_global_obj =
             WasmGlobalObject::New(isolate, trusted_data,
                                   MaybeHandle<WasmGlobalObject::BufferType>(),

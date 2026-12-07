@@ -90,10 +90,8 @@ void AwFieldTrials::RegisterFeatureOverrides(base::FeatureList* feature_list) {
       blink::features::kEnforceNoopenerOnBlobURLNavigation);
 
   // DISABLED_TEMPORARY: https://crbug.com/40593023
-#if BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
   aw_feature_overrides.DisableFeature(
       ::features::kDefaultPassthroughCommandDecoder);
-#endif
 
   // DISABLED_TEMPORARY: https://crbug.com/1493153. HDR does not support webview
   // yet.

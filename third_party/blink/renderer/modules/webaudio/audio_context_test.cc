@@ -17,7 +17,6 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/remote_set.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "third_party/blink/public/common/buildflags.h"
 #include "third_party/blink/public/mojom/frame/lifecycle.mojom-blink.h"
 #include "third_party/blink/public/mojom/media/capture_handle_config.mojom-blink.h"
 #include "third_party/blink/public/mojom/permissions/permission.mojom-blink.h"
@@ -41,9 +40,7 @@
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
 #include "third_party/blink/renderer/core/workers/worker_thread.h"
 #include "third_party/blink/renderer/modules/mediastream/sub_capture_target.h"
-#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
-#include "third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h"  // nogncheck
-#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h"
 #include "third_party/blink/renderer/modules/webaudio/audio_playback_stats.h"
 #include "third_party/blink/renderer/modules/webaudio/audio_playout_stats.h"
 #include "third_party/blink/renderer/modules/webaudio/audio_worklet.h"
@@ -51,9 +48,7 @@
 #include "third_party/blink/renderer/modules/webaudio/delay_node.h"
 #include "third_party/blink/renderer/modules/webaudio/media_stream_audio_destination_node.h"
 #include "third_party/blink/renderer/modules/webaudio/realtime_audio_destination_node.h"
-#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
-#include "third_party/blink/renderer/modules/webrtc/webrtc_audio_device_impl.h"  // nogncheck
-#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/blink/renderer/modules/webrtc/webrtc_audio_device_impl.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/scheduler/public/event_loop.h"
 #include "third_party/blink/renderer/modules/webaudio/testing/fake_audio_thread.h"
@@ -75,10 +70,7 @@ constexpr char kFakeAudioOutput2[] = "fake_audio_output_2";
 constexpr char kInvalidAudioOutput[] = "INVALID_AUDIO_OUTPUT";
 constexpr char kSecurityOrigin[] = "https://example.com";
 constexpr char kTestData[] = "simple_div.html";
-
-#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 constexpr char kDefaultDeviceId[] = "";
-#endif
 
 bool web_audio_device_paused_;
 
@@ -316,13 +308,11 @@ class AudioContextTestPlatform : public TestingPlatformSupport {
   size_t AudioHardwareBufferSize() override { return 128; }
 };
 
-#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 String GetAecDevice(ExecutionContext* execution_context) {
   return PeerConnectionDependencyFactory::From(*execution_context)
       .GetWebRtcAudioDevice()
       ->GetOutputDeviceForAecForTesting();
 }
-#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 // Mock implementation of the AudioContextManager Mojo service. This mock
 // tracks the start/stop notifications received from the AudioContext and
@@ -2088,7 +2078,6 @@ TEST_F(AudioContextTest, SetSinkIdSuspended) {
                   .get_platform_destination_is_playing_for_testing());
 }
 
-#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 TEST_F(AudioContextTest, AecConstructor) {
   // Constructing AudioContexts with different sinkId values should update the
   // acoustic echo cancellation output device.
@@ -2282,7 +2271,6 @@ TEST_F(AudioContextTest, AecSetSinkIdAfterConstructor) {
   FlushMediaDevicesDispatcherHost();
   EXPECT_EQ(GetAecDevice(execution_context), kFakeAudioOutput2);
 }
-#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 TEST_F(AudioContextTest, InterruptionWhileRunning) {
   // If an interruption occurs while the AudioContext is running, the context

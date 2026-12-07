@@ -39,7 +39,6 @@
 #include "base/rand_util.h"
 #include "base/task/current_thread.h"
 #include "base/task/thread_pool.h"
-#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "net/base/cronet_buildflags.h"
 #include "net/base/io_buffer.h"
@@ -78,13 +77,6 @@
 #include "base/mac/mac_util.h"
 #endif  // BUILDFLAG(IS_MAC)
 
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-#include <algorithm>
-
-#include "base/feature_list.h"
-#include "net/base/features.h"
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-
 namespace net {
 
 namespace {
@@ -96,20 +88,6 @@ constexpr int kPortEnd = 65535;
 // Maximum number of UDP packets that can be read at a time from recvmmsg.
 constexpr size_t kMaxMmsgMessages = 128;
 #endif
-
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-// Upper bound for stack-allocated mmsghdr/iovec arrays and default batch size
-// when CobaltQuicReadBatch is disabled.
-inline constexpr int kMaxPacketsPerReadMmsgCall = 64;
-
-int GetMaxPacketsPerReadMmsgCall() {
-  if (!base::FeatureList::IsEnabled(features::kCobaltQuicReadBatch)) {
-    return kMaxPacketsPerReadMmsgCall;
-  }
-  return std::clamp(features::kCobaltQuicReadBatchPackets.Get(), 1,
-                    kMaxPacketsPerReadMmsgCall);
-}
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
 
 int GetSocketFDHash(int fd) {
   return fd ^ 1595649551;
@@ -372,10 +350,6 @@ void UDPSocketPosix::Close() {
   read_callback_.Reset();
   read_multiple_callback_.Reset();
   recv_from_address_ = nullptr;
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-  results_ = nullptr;
-  max_packets_per_read_ = 0;
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
   write_buf_.reset();
   write_buf_len_ = 0;
   write_callback_.Reset();
@@ -497,65 +471,6 @@ int UDPSocketPosix::GetLocalAddress(IPEndPoint* address) const {
   *address = *local_address_;
   return OK;
 }
-
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-#ifdef UNSAFE_BUFFERS_BUILD
-#pragma allow_unsafe_buffers
-#endif
-
-int UDPSocketPosix::ReadMultiplePackets(Socket::ReadPacketResults* results,
-                                            int packet_buffer_size,
-                                            CompletionOnceCallback callback) {
-  if (!results || packet_buffer_size <= 0) {
-    return ERR_INVALID_ARGUMENT;
-  }
-
-  if (!is_connected_) {
-    // This is only implemented correctly for connected sockets.
-    return ERR_SOCKET_NOT_CONNECTED;
-  }
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  DCHECK(results);
-  DCHECK(!callback.is_null());
-
-  // Disallow other reads to be pending.
-  DCHECK(read_callback_.is_null());
-
-  if (max_packets_per_read_ == 0) {
-    max_packets_per_read_ = GetMaxPacketsPerReadMmsgCall();
-  }
-
-  if (!results->AcquireBuffer(max_packets_per_read_, packet_buffer_size)) {
-    return ERR_INVALID_ARGUMENT;
-  }
-
-  int nread = InternalReadMultiplePackets(results);
-  if (callback.is_null() || nread != ERR_IO_PENDING) {
-    if (nread <= 0) {
-      results->ReleaseBuffer();
-    }
-    return nread;
-  }
-
-  // Release the receive buffer back to the shared pool while waiting for
-  // readiness so idle sockets hold no packet-batch memory.
-  results->ReleaseBuffer();
-
-  if (!base::CurrentIOThread::Get()->WatchFileDescriptor(
-          socket_, true, base::MessagePumpForIO::WATCH_READ,
-          &read_socket_watcher_, &read_watcher_)) {
-    PLOG(ERROR) << "WatchFileDescriptor failed on read";
-    int result = MapSystemError(errno);
-    LogRead(result, nullptr, 0, nullptr);
-    return result;
-  }
-
-  results_ = results;
-  read_buf_len_ = packet_buffer_size;
-  read_callback_ = std::move(callback);
-  return ERR_IO_PENDING;
-}
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
 
 int UDPSocketPosix::Read(IOBuffer* buf,
                          int buf_len,
@@ -938,12 +853,6 @@ void UDPSocketPosix::ReadWatcher::OnFileCanReadWithoutBlocking(int) {
   TRACE_EVENT(NetTracingCategory(),
               "UDPSocketPosix::ReadWatcher::OnFileCanReadWithoutBlocking");
   if (!socket_->read_callback_.is_null()) {
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-    if(socket_->results_) {
-      socket_->DidCompleteMultiplePacketRead();
-      return;
-    }
-#endif
     socket_->DidCompleteRead();
   } else if (!socket_->read_multiple_callback_.is_null()) {
     socket_->DidCompleteMultipleRead();
@@ -1024,33 +933,6 @@ void UDPSocketPosix::DidCompleteMultipleRead() {
     DoReadMultipleCallback(std::move(result));
   }
 }
-
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-void UDPSocketPosix::DidCompleteMultiplePacketRead() {
-  DCHECK_GT(max_packets_per_read_, 0);
-  if (!results_->AcquireBuffer(max_packets_per_read_, read_buf_len_)) {
-    results_ = nullptr;
-    read_buf_len_ = 0;
-    bool ok = read_socket_watcher_.StopWatchingFileDescriptor();
-    DCHECK(ok);
-    DoReadCallback(ERR_INVALID_ARGUMENT);
-    return;
-  }
-  int result = InternalReadMultiplePackets(results_);
-  if (result != ERR_IO_PENDING) {
-    if (result <= 0) {
-      results_->ReleaseBuffer();
-    }
-    results_ = nullptr;
-    read_buf_len_ = 0;
-    bool ok = read_socket_watcher_.StopWatchingFileDescriptor();
-    DCHECK(ok);
-    DoReadCallback(result);
-  } else {
-    results_->ReleaseBuffer();
-  }
-}
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
 
 void UDPSocketPosix::LogRead(int result,
                              const char* bytes,
@@ -1318,113 +1200,6 @@ int UDPSocketPosix::InternalRecvFromNonConnectedSocket(IOBuffer* buf,
   LogRead(result, buf->data(), storage.addr_len, storage.addr());
   return result;
 }
-
-#if BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
-int UDPSocketPosix::InternalReadMultiplePackets(
-    Socket::ReadPacketResults* results) {
-  if (!socket_) {
-    results->result = net::ERR_UNEXPECTED;
-    return net::ERR_UNEXPECTED;
-  }
-
-  const int num_packets = max_packets_per_read_;
-  if (num_packets <= 0) {
-    results->result = 0;
-    return 0;
-  }
-  DCHECK_LE(num_packets, kMaxPacketsPerReadMmsgCall);
-  // Size each control buffer to hold IP_TOS / IPV6_TCLASS ancillary data
-  // without relying on CMSG_SPACE() being a constant expression across libcs.
-  constexpr size_t kReadMmsgControlBufferSize = 64;
-  static_assert(kReadMmsgControlBufferSize % alignof(struct cmsghdr) == 0,
-                "Control buffer size must preserve cmsghdr alignment");
-  DCHECK_GE(kReadMmsgControlBufferSize,
-            static_cast<size_t>(CMSG_SPACE(sizeof(int))));
-
-  struct mmsghdr msgs[kMaxPacketsPerReadMmsgCall];
-  struct iovec iovs[kMaxPacketsPerReadMmsgCall];
-  alignas(struct cmsghdr) char control_buffers[kMaxPacketsPerReadMmsgCall]
-                                              [kReadMmsgControlBufferSize];
-
-  // Initialize the message headers and I/O vectors.
-  for (int i = 0; i < num_packets; ++i) {
-    iovs[i].iov_base = results->packets[i].buffer;
-    iovs[i].iov_len = results->packet_buffer_size;
-
-    msgs[i].msg_hdr.msg_iov = &iovs[i];
-    msgs[i].msg_hdr.msg_iovlen = 1;
-    msgs[i].msg_hdr.msg_name = nullptr;
-    msgs[i].msg_hdr.msg_namelen = 0;
-    msgs[i].msg_hdr.msg_control = control_buffers[i];
-    msgs[i].msg_hdr.msg_controllen = sizeof(control_buffers[i]);
-    msgs[i].msg_hdr.msg_flags = 0;
-    msgs[i].msg_len = 0;
-  }
-
-  int rv = recvmmsg(socket_, msgs, num_packets, MSG_DONTWAIT, nullptr);
-  const int recvmmsg_errno = errno;
-
-  if (rv > 0) {
-    results->result = rv;
-    last_tos_ = 0;
-    for (int i = 0; i < rv; ++i) {
-      auto& out_packet = results->packets[i];
-      struct mmsghdr* mmsg = &msgs[i];
-      struct msghdr* msg_hdr = &mmsg->msg_hdr;
-
-      out_packet.result = 0;
-      out_packet.tos = 0;
-      if (mmsg->msg_len == 0) {
-        continue;
-      }
-      if (msg_hdr->msg_flags & MSG_TRUNC) {
-        out_packet.result = -1; // Indicate truncation error.
-        continue;
-      }
-      out_packet.result = mmsg->msg_len;
-      if (msg_hdr->msg_controllen > 0) {
-        for (struct cmsghdr* cmsg = CMSG_FIRSTHDR(msg_hdr); cmsg != nullptr;
-             // SAFETY: Size and null pointer checks are done in system header
-             // files.
-             cmsg = UNSAFE_BUFFERS(CMSG_NXTHDR(msg_hdr, cmsg))) {
-          if (((cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_TOS) ||
-               (cmsg->cmsg_level == IPPROTO_IPV6 &&
-                cmsg->cmsg_type == IPV6_TCLASS)) &&
-              static_cast<size_t>(cmsg->cmsg_len) >=
-                  static_cast<size_t>(CMSG_LEN(sizeof(uint8_t)))) {
-            auto cmsg_data_as_span =
-                // SAFETY: `CMSG_DATA` points to `control_buffers[i]` and
-                // `cmsg_len` is verified to include at least one byte.
-                UNSAFE_BUFFERS(base::span(CMSG_DATA(cmsg), sizeof(uint8_t)));
-            base::byte_span_from_ref(out_packet.tos)
-                .copy_from(cmsg_data_as_span);
-          }
-        }
-      }
-      last_tos_ = out_packet.tos;
-    }
-    return results->result;
-  }
-
-  // This block handles errors (when rv is less than or equal to 0).
-  if (recvmmsg_errno != EAGAIN && recvmmsg_errno != EWOULDBLOCK) {
-    static base::TimeTicks last_log_time;
-    base::TimeTicks now = base::TimeTicks::Now();
-    if (last_log_time.is_null() || (now - last_log_time) > base::Seconds(5)) {
-      LOG(ERROR) << "recvmmsg failed, errno = " << recvmmsg_errno;
-      last_log_time = now;
-    }
-  }
-
-  if (!socket_) {
-    results->result = net::ERR_UNEXPECTED;
-    return net::ERR_UNEXPECTED;
-  }
-
-  results->result = MapSystemError(recvmmsg_errno);
-  return results->result;
-}
-#endif  // BUILDFLAG(ENABLE_MULTI_PACKETS_PER_CALL_QUIC_OPTIMIZATIONS)
 
 int UDPSocketPosix::InternalSendTo(IOBuffer* buf,
                                    int buf_len,
