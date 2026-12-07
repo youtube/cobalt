@@ -287,6 +287,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // cleared via EGL. It's false when rendering to an AndroidOverlay surface,
   // i.e. |surface_view_|. See |kApplyTransactionToFrameOnSurfaceCleanup|.
   const bool apply_transaction_to_frame_on_surface_cleanup_;
+  // True if punch-out MediaCodecs may be cached and reused across playbacks.
+  // See |kMediaReuseVideoCodec|. Only true together with
+  // |apply_transaction_to_frame_on_surface_cleanup_|, which must be declared
+  // first, as a cached codec stays connected to the surface and the surface
+  // can't be cleared via EGL.
+  const bool enable_reuse_video_codec_;
 
   // On some platforms tunnel mode is only supported in the secure pipeline.  So
   // we create a dummy drm system to force the video playing in secure pipeline
