@@ -30,6 +30,15 @@ static_library("app_key_files") {
   ]
 }
 
+# Also used in the Cobalt toolchain and the AOSP loader glue.
+static_library("loader_app_switches") {
+  sources = [
+    "loader_app_switches.cc",
+    "loader_app_switches.h",
+  ]
+  deps = [ "//starboard:starboard_headers_only" ]
+}
+
 static_library("drain_file") {
   sources = [
     "drain_file.cc",
@@ -50,13 +59,12 @@ if (current_toolchain == starboard_toolchain) {
   source_set("loader_app_sources") {
     sources = [
       "loader_app.cc",
-      "loader_app_switches.cc",
-      "loader_app_switches.h",
       "system_get_extension_shim.cc",
       "system_get_extension_shim.h",
     ]
     deps = [
       ":installation_manager",
+      ":loader_app_switches",
       ":memory_tracker_thread",
       ":read_evergreen_version",
       ":record_loader_app_status",
