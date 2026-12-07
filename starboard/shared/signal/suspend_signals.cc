@@ -54,51 +54,63 @@ void SetSignalHandler(int signal_id, SignalHandlerFunction handler) {
   action.sa_handler = handler;
   action.sa_flags = 0;
   ::sigemptyset(&action.sa_mask);
+  // Atomically block all suspend signals on handler entry (and restore the
+  // mask on sigreturn) so signals like SIGCONT or SIGPWR cannot nest inside
+  // Freeze(SIGTSTP) and invert queue order.
+  if (handler != SIG_DFL && handler != SIG_IGN) {
+    for (auto masked_signal : kAllSignals) {
+      ::sigaddset(&action.sa_mask, masked_signal);
+    }
+  }
 
   ::sigaction(signal_id, &action, nullptr);
 }
 
 void Conceal(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  SbSystemRequestConceal();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (Application::GetIfExists()) {
+    SbSystemRequestConceal();
+  }
 }
 
 void Blur(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  Application::Get()->Blur(nullptr, nullptr);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (auto* app = Application::GetIfExists()) {
+    app->Blur(nullptr, nullptr);
+  }
 }
 
 void Focus(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
   // TODO: Unfreeze or Focus based on state before frozen?
-  Application::Get()->Focus(nullptr, nullptr);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (app) {
+    app->Focus(nullptr, nullptr);
+  }
 }
 
 void Freeze(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  SbSystemRequestFreeze();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (Application::GetIfExists()) {
+    SbSystemRequestFreeze();
+  }
 }
 
 void Stop(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
-  Application::Get()->Stop(0);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (app) {
+    app->Stop(0);
+  }
 }
 
 void LowMemory(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  Application::Get()->InjectLowMemoryEvent();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (auto* app = Application::GetIfExists()) {
+    app->InjectLowMemoryEvent();
+  }
 }
 
 #if !defined(MSG_NOSIGNAL)
@@ -170,6 +182,7 @@ void UninstallSuspendSignalHandlers() {
   SetSignalHandler(SIGWINCH, SIG_DFL);
   SetSignalHandler(SIGUSR2, SIG_DFL);
   SetSignalHandler(SIGCONT, SIG_DFL);
+  SetSignalHandler(SIGTSTP, SIG_DFL);
   SetSignalHandler(SIGPWR, SIG_DFL);
   ConfigureSignalHandlerThread(false);
 }

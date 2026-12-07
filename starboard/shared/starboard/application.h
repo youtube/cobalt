@@ -18,10 +18,12 @@
 #ifndef STARBOARD_SHARED_STARBOARD_APPLICATION_H_
 #define STARBOARD_SHARED_STARBOARD_APPLICATION_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "starboard/common/command_line.h"
@@ -149,6 +151,7 @@ class SB_EXPORT_ANDROID Application {
     SbEvent* event;
     SbEventDataDestructor destructor;
     int error_level;
+    uint64_t wake_or_stop_epoch = 0;
   };
 
   explicit Application(SbEventHandleCallback sb_event_handle_callback);
@@ -262,6 +265,28 @@ class SB_EXPORT_ANDROID Application {
   // as appropriate for the current state. May be called from an external
   // thread.
   void Stop(int error_level);
+
+  // Returns true only while executing the completion callback of a
+  // kSbEventTypeFreeze event that actually transitioned the application into
+  // kStateFrozen, and no Unfreeze/Reveal/Focus/Stop has been requested since
+  // that Freeze was enqueued. Must be called on the main Starboard thread.
+  bool ShouldSuspendAfterFreeze() const;
+
+  // RAII guard for signal handlers (e.g. SIGCONT / SIGPWR) that brackets the
+  // entire handler (including any logging before Focus() or Stop() is called)
+  // so no concurrent Freeze() can suspend the process while the wake/stop
+  // signal is still being handled. Lock-free and async-signal-safe.
+  class ScopedWakeOrStopSignal {
+   public:
+    explicit ScopedWakeOrStopSignal(Application* app);
+    ~ScopedWakeOrStopSignal();
+
+    ScopedWakeOrStopSignal(const ScopedWakeOrStopSignal&) = delete;
+    ScopedWakeOrStopSignal& operator=(const ScopedWakeOrStopSignal&) = delete;
+
+   private:
+    Application* app_;
+  };
 
   // Injects a link event to the application with the given |link_data|, which
   // must be a null-terminated string. Makes a copy of |link_data|, so it only
@@ -437,6 +462,12 @@ class SB_EXPORT_ANDROID Application {
   // DispatchAndDelete().
   bool HandleEventAndUpdateState(Application::Event* event);
 
+  // Injects a lifecycle event that wakes the app from Frozen or stops it,
+  // bracketing Inject() with |pending_wake_or_stop_injects_| and
+  // |wake_or_stop_epoch_| updates so ShouldSuspendAfterFreeze() cannot miss
+  // concurrent wake/stop requests.
+  void InjectWakeOrStop(Event* event);
+
   // The error_level set by the last call to Stop().
   int error_level_;
 
@@ -453,6 +484,20 @@ class SB_EXPORT_ANDROID Application {
   // The current state that the application is in based on what events it has
   // actually processed. Should only be accessed on the main thread.
   State state_;
+
+  // Tracks in-flight and completed wake/stop requests (Unfreeze, Reveal, Focus,
+  // Stop) so a Freeze completion callback does not suspend the process after a
+  // newer wakeup or shutdown has been requested. |lifecycle_inject_mutex_|
+  // serializes queue insertion with |wake_or_stop_epoch_| reads/updates across
+  // Freeze() and InjectWakeOrStop() so epoch order always matches FIFO queue
+  // order; ShouldSuspendAfterFreeze() remains lock-free.
+  std::mutex lifecycle_inject_mutex_;
+  std::atomic<int> pending_wake_or_stop_injects_{0};
+  std::atomic<uint64_t> wake_or_stop_epoch_{0};
+
+  // Set only on the main thread while running ~Event() for a kSbEventTypeFreeze
+  // event that genuinely transitioned the application into kStateFrozen.
+  std::optional<uint64_t> active_freeze_epoch_;
 
   // Protect the teardown_callbacks_ vector.
   std::mutex callbacks_lock_;

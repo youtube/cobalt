@@ -83,11 +83,14 @@ struct InProcessHarnessState {
   TestQueueApplication* app = nullptr;
   bool app_ready = false;
   bool exited = false;
+  bool destroying = false;
   int exit_code = -1;
+  int active_external_calls = 0;
 
   std::optional<SbEventType> block_on_event;
   bool blocked = false;
   bool released = false;
+  bool stop_on_freeze_callback = false;
 
   std::vector<SbEventType> dispatched_events;
   std::vector<Application::State> states_at_stop_call;
@@ -103,9 +106,14 @@ void TestEventCallback(const SbEvent* event) {
   }
 
   bool should_block = false;
+  bool should_request_stop = false;
   {
     std::lock_guard lock(state->mu);
     state->dispatched_events.push_back(event->type);
+    if (event->type == kSbEventTypeFreeze && state->stop_on_freeze_callback) {
+      should_request_stop = true;
+      state->stop_on_freeze_callback = false;
+    }
     if (state->block_on_event.has_value() &&
         *state->block_on_event == event->type) {
       should_block = true;
@@ -113,6 +121,10 @@ void TestEventCallback(const SbEvent* event) {
     }
   }
   state->cv.notify_all();
+
+  if (should_request_stop) {
+    Application::Get()->Stop(0);
+  }
 
   if (should_block) {
     std::unique_lock lock(state->mu);
@@ -166,6 +178,16 @@ class SystemRequestFreezeTest : public ::testing::Test {
         char arg0[] = "system_request_freeze_test";
         char* argv[] = {arg0, nullptr};
         exit_code = app.Run(1, argv);
+
+        // Wait for any in-flight external call (e.g. TearDown's Stop(0)) to
+        // return before destroying TestQueueApplication, matching
+        // SbRunStarboardMain joining SignalHandlTh before ~ApplicationX11().
+        {
+          std::unique_lock lock(harness_->mu);
+          harness_->cv.wait(
+              lock, [&] { return harness_->active_external_calls == 0; });
+          harness_->destroying = true;
+        }
 
         // Keep harness_->app valid while ~TestQueueApplication /
         // ~QueueApplication runs (e.g., ~EventQueue draining leftover events).
@@ -249,11 +271,21 @@ class SystemRequestFreezeTest : public ::testing::Test {
   void StopAndJoinIfRunning() {
     ReleaseBlock();
     if (worker_.joinable()) {
+      TestQueueApplication* app_to_stop = nullptr;
       {
         std::lock_guard lock(harness_->mu);
-        if (!harness_->exited && harness_->app) {
-          harness_->app->Stop(0);
+        if (!harness_->destroying && !harness_->exited && harness_->app) {
+          app_to_stop = harness_->app;
+          ++harness_->active_external_calls;
         }
+      }
+      if (app_to_stop) {
+        app_to_stop->Stop(0);
+        {
+          std::lock_guard lock(harness_->mu);
+          --harness_->active_external_calls;
+        }
+        harness_->cv.notify_all();
       }
       worker_.join();
     }
@@ -454,6 +486,99 @@ TEST_F(SystemRequestFreezeTest,
   EXPECT_EQ(StopCallCount(), 1)
       << "Duplicate Freeze while already kStateFrozen must not invoke "
          "FreezeDone() again";
+}
+
+// Freeze #1 -> Focus -> Freeze #2 queued while Freeze #1 is in flight:
+// Freeze #1 must skip stopping so Focus runs, and Freeze #2 must still stop.
+TEST_F(SystemRequestFreezeTest,
+       FreezeThenFocusThenSecondFreezeStopsOnlyOnSecondFreeze) {
+  StartApp();
+  ArmBlockOnEvent(kSbEventTypeFreeze);
+
+  SbSystemRequestFreeze();
+  ASSERT_TRUE(WaitUntilBlocked());
+
+  Application::Get()->Focus(nullptr, nullptr);
+  SbSystemRequestFreeze();
+  ReleaseBlock();
+  ASSERT_TRUE(WaitUntilQueueDrained());
+
+  EXPECT_EQ(StopCallCount(), 1);
+  EXPECT_EQ(CurrentAppState(), Application::kStateFrozen);
+  EXPECT_THAT(StatesAtStopCall(), ElementsAre(Application::kStateFrozen));
+  EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeFocus));
+}
+
+// Unfreeze arriving during an in-flight Freeze must suppress FreezeDone's stop.
+TEST_F(SystemRequestFreezeTest, UnfreezeDuringFreezeSuppressesStop) {
+  StartApp();
+  ArmBlockOnEvent(kSbEventTypeFreeze);
+
+  SbSystemRequestFreeze();
+  ASSERT_TRUE(WaitUntilBlocked());
+
+  Application::Get()->Unfreeze(nullptr, nullptr);
+  ReleaseBlock();
+  ASSERT_TRUE(WaitUntilQueueDrained());
+
+  EXPECT_EQ(StopCallCount(), 0);
+  EXPECT_EQ(CurrentAppState(), Application::kStateConcealed);
+  EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeUnfreeze));
+}
+
+// Reveal arriving during an in-flight Freeze must suppress FreezeDone's stop.
+TEST_F(SystemRequestFreezeTest, RevealDuringFreezeSuppressesStop) {
+  StartApp();
+  ArmBlockOnEvent(kSbEventTypeFreeze);
+
+  SbSystemRequestFreeze();
+  ASSERT_TRUE(WaitUntilBlocked());
+
+  Application::Get()->Reveal(nullptr, nullptr);
+  ReleaseBlock();
+  ASSERT_TRUE(WaitUntilQueueDrained());
+
+  EXPECT_EQ(StopCallCount(), 0);
+  EXPECT_EQ(CurrentAppState(), Application::kStateBlurred);
+  EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeReveal));
+}
+
+// Calling Stop() re-entrantly from inside the kSbEventTypeFreeze callback on
+// the main Starboard thread must suppress FreezeDone's stop and exit cleanly.
+TEST_F(SystemRequestFreezeTest,
+       ReentrantStopInsideFreezeCallbackSuppressesStopHandler) {
+  StartApp();
+  {
+    std::lock_guard lock(harness_->mu);
+    harness_->stop_on_freeze_callback = true;
+  }
+
+  SbSystemRequestFreeze();
+  ASSERT_TRUE(WaitUntilExited());
+  worker_.join();
+
+  EXPECT_EQ(StopCallCount(), 0);
+  EXPECT_EQ(ExitCode(), 0);
+  EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeStop));
+}
+
+// A Freeze enqueued while a wake/stop signal handler is still running (holding
+// ScopedWakeOrStopSignal, e.g. during LogSignalCaught before Focus/Stop is
+// injected) must not suspend the process and wedge the signal handler thread.
+TEST_F(SystemRequestFreezeTest,
+       FreezeDuringPendingWakeSignalGuardSuppressesStop) {
+  StartApp();
+  {
+    Application::ScopedWakeOrStopSignal guard(Application::Get());
+    SbSystemRequestFreeze();
+    ASSERT_TRUE(WaitUntilQueueDrained());
+    EXPECT_EQ(StopCallCount(), 0);
+    EXPECT_EQ(CurrentAppState(), Application::kStateFrozen);
+    Application::Get()->Focus(nullptr, nullptr);
+  }
+  ASSERT_TRUE(WaitUntilQueueDrained());
+  EXPECT_EQ(StopCallCount(), 0);
+  EXPECT_EQ(CurrentAppState(), Application::kStateStarted);
 }
 
 // -----------------------------------------------------------------------------
@@ -822,13 +947,19 @@ TEST_F(SuspendSignalsFreezeRaceTest, SigTstpWhileUnstartedDoesNotStopProcess) {
 
 // Case 5 (real signals): A caller that sends SIGTSTP, sleeps briefly (20 ms),
 // and sends SIGCONT without waiting for kernel 'T' state while Freeze work
-// takes ~150 ms must not leave the child wedged in SIGSTOP.
+// takes ~250 ms must not leave the child wedged in SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest,
        CallerSigTstpShortSleepSigContWithoutWaitingForStoppedState) {
-  SpawnHelper("delay_freeze", /*delay_ms=*/150);
+  SpawnHelper("delay_freeze", /*delay_ms=*/250);
   ASSERT_TRUE(WaitForByteOrStateChange('S').got_byte);
 
   ASSERT_EQ(::kill(child_->pid(), SIGTSTP), 0);
+  // Wait for 'z' so SignalHandlTh is proven live and has received SIGTSTP
+  // (preventing SIGCONT(18) from overtaking SIGTSTP(20) if both were pending
+  // during thread startup), while still sending SIGCONT mid-Freeze without
+  // waiting for kernel 'T' state.
+  ASSERT_TRUE(WaitForByteOrStateChange('z').got_byte)
+      << "SignalHandlTh did not enqueue Freeze after SIGTSTP";
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   ASSERT_EQ(::kill(child_->pid(), SIGCONT), 0);
 
@@ -841,6 +972,18 @@ TEST_F(SuspendSignalsFreezeRaceTest,
       << "Child did not resume to Focus after SIGTSTP + short sleep + SIGCONT "
          "(timed_out="
       << resumed.timed_out << ", bytes=" << resumed.observed_bytes << ")";
+  // Confirm the test actually exercised the mid-freeze race (SIGCONT queued
+  // 'q' before Freeze finished 'f').
+  const size_t q_pos = resumed.observed_bytes.find('q');
+  const size_t f_pos = resumed.observed_bytes.find('f');
+  EXPECT_NE(q_pos, std::string::npos) << "bytes=" << resumed.observed_bytes;
+  EXPECT_NE(f_pos, std::string::npos) << "bytes=" << resumed.observed_bytes;
+  if (q_pos != std::string::npos && f_pos != std::string::npos) {
+    EXPECT_LT(q_pos, f_pos)
+        << "Expected SIGCONT ('q') to arrive before Freeze completed ('f') "
+           "(bytes="
+        << resumed.observed_bytes << ")";
+  }
 
   ASSERT_EQ(::kill(child_->pid(), SIGPWR), 0);
   auto exited = WaitForByteOrStateChange('\0');

@@ -49,6 +49,14 @@ FreezeDoneStopHandler SetFreezeDoneStopHandlerForTesting(
 }  // namespace starboard
 
 void FreezeDone(void* /*context*/) {
+  // Only stop execution if this Freeze event genuinely transitioned the
+  // application into kStateFrozen and no wakeup (Focus/Reveal/Unfreeze) or
+  // Stop has been requested since this Freeze was enqueued.
+  auto* app = starboard::Application::GetIfExists();
+  if (!app || !app->ShouldSuspendAfterFreeze()) {
+    return;
+  }
+
   // Stop all thread execution after fully transitioning into Frozen.
   // This would stop the platform's background thread, such as:
   // application android thread for android platforms. Which may not
@@ -58,17 +66,21 @@ void FreezeDone(void* /*context*/) {
 }
 
 void SbSystemRequestFreeze() {
+  auto* app = starboard::Application::GetIfExists();
+  if (!app) {
+    return;
+  }
 #if BUILDFLAG(IS_STARBOARD)
   if (::loader_app::IsPendingRestart()) {
     SbLogRawFormatF("\nPending update restart . Stopping.\n");
     SbLogFlush();
-    starboard::Application::Get()->Stop(0);
+    app->Stop(0);
   } else {
     // Let the platform decide if directly transit into Frozen.
-    starboard::Application::Get()->Freeze(NULL, &FreezeDone);
+    app->Freeze(NULL, &FreezeDone);
   }
 #else
   // Let the platform decide if directly transit into Frozen.
-  starboard::Application::Get()->Freeze(NULL, &FreezeDone);
+  app->Freeze(NULL, &FreezeDone);
 #endif  // BUILDFLAG(IS_STARBOARD)
 }
