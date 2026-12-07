@@ -1,4 +1,4 @@
-name: aosp_staging
+name: aosp
 
 # The non-Evergreen AOSP configs (#14092) don't pass `gn gen --check` on
 # staging yet (copied_base Java targets in the Starboard toolchain reference a
