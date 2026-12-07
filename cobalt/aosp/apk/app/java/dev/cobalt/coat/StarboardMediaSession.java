@@ -18,8 +18,6 @@ import static dev.cobalt.util.Log.TAG;
 
 import android.app.Activity;
 import android.content.Context;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,6 +25,9 @@ import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.text.TextUtils;
+import androidx.media.AudioAttributesCompat;
+import androidx.media.AudioFocusRequestCompat;
+import androidx.media.AudioManagerCompat;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
 import java.util.function.Consumer;
@@ -60,7 +61,7 @@ public class StarboardMediaSession implements AudioManager.OnAudioFocusChangeLis
   private final Holder<Activity> mActivityHolder;
   // The fields below are only used on the main looper.
   private MediaSessionCompat mMediaSession;
-  private AudioFocusRequest mAudioFocusRequest;
+  private AudioFocusRequestCompat mAudioFocusRequest;
   private boolean mHasAudioFocus;
   // Whether the web app was paused for a transient audio focus loss, so it resumes when focus
   // comes back.
@@ -338,16 +339,16 @@ public class StarboardMediaSession implements AudioManager.OnAudioFocusChangeLis
     }
     if (mAudioFocusRequest == null) {
       mAudioFocusRequest =
-          new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          new AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
               .setAudioAttributes(
-                  new AudioAttributes.Builder()
-                      .setUsage(AudioAttributes.USAGE_MEDIA)
-                      .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                  new AudioAttributesCompat.Builder()
+                      .setUsage(AudioAttributesCompat.USAGE_MEDIA)
+                      .setContentType(AudioAttributesCompat.CONTENT_TYPE_MOVIE)
                       .build())
               .setOnAudioFocusChangeListener(this, mMainHandler)
               .build();
     }
-    int result = getAudioManager().requestAudioFocus(mAudioFocusRequest);
+    int result = AudioManagerCompat.requestAudioFocus(getAudioManager(), mAudioFocusRequest);
     mHasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
     if (!mHasAudioFocus) {
       Log.w(TAG, "Audio focus not granted, pausing.");
@@ -360,7 +361,7 @@ public class StarboardMediaSession implements AudioManager.OnAudioFocusChangeLis
     if (!mHasAudioFocus) {
       return;
     }
-    getAudioManager().abandonAudioFocusRequest(mAudioFocusRequest);
+    AudioManagerCompat.abandonAudioFocusRequest(getAudioManager(), mAudioFocusRequest);
     mHasAudioFocus = false;
   }
 
