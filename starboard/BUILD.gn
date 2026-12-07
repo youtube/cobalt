@@ -212,7 +212,6 @@ if (current_toolchain == starboard_toolchain) {
     deps = [ ":starboard" ]
   }
 
-  if (is_cobalt_hermetic_build) {
   # Where Starboard is built in the default toolchain, on Android and tvOS,
   # `test()` packages the tests for the device. Otherwise, the default
   # toolchain defines a group of the same name below, which gives the
