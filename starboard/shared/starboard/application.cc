@@ -82,6 +82,16 @@ Application* Application::GetIfExists() {
   return g_instance.load(std::memory_order_acquire);
 }
 
+Application::ScopedInstanceResetForTesting::ScopedInstanceResetForTesting()
+    : saved_instance_(g_instance.exchange(nullptr, std::memory_order_acq_rel)) {
+}
+
+Application::ScopedInstanceResetForTesting::~ScopedInstanceResetForTesting() {
+  Application* expected = nullptr;
+  SB_CHECK(g_instance.compare_exchange_strong(expected, saved_instance_,
+                                              std::memory_order_acq_rel));
+}
+
 int Application::Run(CommandLine command_line, const char* link_data) {
   Initialize();
   command_line_.reset(new CommandLine(command_line));

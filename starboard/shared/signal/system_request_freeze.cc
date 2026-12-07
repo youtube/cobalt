@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "starboard/shared/signal/system_request_freeze.h"
+
+#include <atomic>
+
 // clang-format off
 #include "starboard/system.h"
 // clang-format on
@@ -23,13 +27,34 @@
 #include "starboard/loader_app/pending_restart.h"
 #endif
 
+namespace {
+
+void DefaultStopProcess() {
+  raise(SIGSTOP);
+}
+
+std::atomic<starboard::FreezeDoneStopHandler> g_stop_handler{
+    &DefaultStopProcess};
+
+}  // namespace
+
+namespace starboard {
+
+FreezeDoneStopHandler SetFreezeDoneStopHandlerForTesting(
+    FreezeDoneStopHandler handler) {
+  return g_stop_handler.exchange(handler ? handler : &DefaultStopProcess,
+                                 std::memory_order_acq_rel);
+}
+
+}  // namespace starboard
+
 void FreezeDone(void* /*context*/) {
   // Stop all thread execution after fully transitioning into Frozen.
   // This would stop the platform's background thread, such as:
   // application android thread for android platforms. Which may not
   // be the correct expected behavior, since application android is
   // for listening the callbacks from android main thread.
-  raise(SIGSTOP);
+  g_stop_handler.load(std::memory_order_acquire)();
 }
 
 void SbSystemRequestFreeze() {
