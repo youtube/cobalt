@@ -146,22 +146,18 @@ jobs:
             echo "has_reviewers=true" >> "${GITHUB_OUTPUT}"
             echo "reviewer_paths=$(printf '%s\n' "${reviewer_paths}" | paste -sd ' ' -)" >> "${GITHUB_OUTPUT}"
             {
-              echo "Review the PR diff below as the lead reviewer."
-              echo "The full PR source tree is available in read-only mode at ${RUNNER_TEMP}/pr-src (use read_file, list_directory, glob, or grep_search with that path to inspect surrounding code)."
-              echo "Run each matching reviewer persona as a subagent using its prompt file:"
+              cat .agent/owner_review_prompt.md
+              echo ""
+              printf '<pr_src>%s</pr_src>\n' "${RUNNER_TEMP}/pr-src"
+              printf '<review_file>%s</review_file>\n' "${review_file}"
+              echo "<reviewers>"
               for rpath in ${reviewer_paths}; do
                 echo "---"
                 echo "Reviewer prompt (${rpath}):"
                 cat "${rpath}"
                 echo ""
               done
-              echo "---"
-              echo "Produce comments ONLY on files matching each reviewer's own paths globs (never comment on files outside a reviewer's paths)."
-              echo "In \"comments\", each \"path\" MUST be the repository-relative path from the diff (never prefix it with \"${RUNNER_TEMP}/pr-src/\")."
-              echo "Start EVERY inline comment's body with a markdown header identifying the reviewer persona (e.g. #### 🛡️ Review by \`<reviewer-name>\` followed by a blank line), and include change suggestions in \`\`\`suggestion blocks where appropriate."
-              echo "Write the final review result using the write_file tool directly to ${review_file} as raw JSON (no markdown code fences, overriding any output format in the reviewer prompts above) with fields:"
-              echo '{"summary": "overall review summary", "comments": [{"path": "file/path", "line": 12, "body": "#### 🛡️ Review by `<reviewer-name>`\n\ncomment with ```suggestion\nreplacement\n```"}]}'
-              echo "After writing ${review_file}, respond with a brief confirmation."
+              echo "</reviewers>"
               echo ""
               echo "<code_diff>"
               cat "${RUNNER_TEMP}/pr.diff"
@@ -197,6 +193,17 @@ jobs:
           git -C "${pr_src}" checkout -q --detach FETCH_HEAD
           chmod -R a-w "${pr_src}" .agent .github
 
+      - name: 'Configure Gemini CLI settings'
+        if: steps.resolve_review.outputs.has_reviewers == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .gemini
+          jq --arg pr_src "${RUNNER_TEMP}/pr-src" \
+             --arg review_out "${RUNNER_TEMP}/review-out" \
+             '.context.includeDirectories = [$pr_src, $review_out]' \
+             .github/config/infra/owner_review_settings.json > .gemini/settings.json
+          chmod a-w .gemini/settings.json
+
       - name: 'Review with Gemini CLI'
         id: gemini_review
         if: steps.resolve_review.outputs.has_reviewers == 'true'
@@ -206,25 +213,6 @@ jobs:
         with:
           gemini_api_key: ${{ secrets.GEMINI_ACTIONS_API_KEY }}
           gemini_model: 'gemini-3.8-flash'
-          settings: |-
-            {
-              "context": {
-                "includeDirectories": [
-                  "${{ runner.temp }}/pr-src",
-                  "${{ runner.temp }}/review-out"
-                ],
-                "loadMemoryFromIncludeDirectories": false
-              },
-              "tools": {
-                "core": [
-                  "list_directory",
-                  "read_file",
-                  "glob",
-                  "grep_search",
-                  "write_file"
-                ]
-              }
-            }
           prompt: ${{ steps.resolve_review.outputs.prompt }}
 
       - name: 'Format Comment'
