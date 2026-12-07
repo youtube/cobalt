@@ -37,6 +37,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/hang_watcher.h"
 #include "build/build_config.h"
 #include "cobalt/browser/features.h"
 #include "cobalt/browser/switches.h"
@@ -265,6 +266,13 @@ bool CanSplashScreenPlayVideo(std::optional<bool> can_play_video_for_testing) {
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 }
 
+// Whether the main page is hidden while the video splash screen is shown.
+bool HidesMainPageDuringSplashScreen(bool is_video_splash_screen) {
+  return is_video_splash_screen &&
+         base::FeatureList::IsEnabled(
+             cobalt::features::kHideMainPageDuringVideoSplashScreen);
+}
+
 // Owning pointer. We can not use unique_ptr as a global. That introduces a
 // static constructor/destructor.
 // Acquired in Shell::Init(), released in Shell::Shutdown().
@@ -419,6 +427,10 @@ void Shell::OnReveal() {
   CHECK(g_platform);
   if (!g_platform->IsVisible()) {
     g_platform->OnReveal();
+  } else {
+    // Resume HangWatcher even if already visible (e.g. reveal arriving before
+    // a pending conceal ACK flipped is_visible_ to false).
+    base::HangWatcher::Resume();
   }
 }
 
@@ -520,6 +532,10 @@ void Shell::Initialize(std::unique_ptr<ShellPlatformDelegate> platform,
   DCHECK(!g_platform);
   g_platform = platform.release();
   g_platform->Initialize(GetShellDefaultSize(), is_visible);
+  if (!is_visible) {
+    // Hidden startup (preload) starts suspended until OnReveal().
+    base::HangWatcher::Suspend();
+  }
 }
 
 // static
@@ -1339,7 +1355,7 @@ void Shell::ScheduleSwitchToMainWebContents() {
           << "ms, remaining delay: " << remaining_delay.InMilliseconds()
           << "ms.";
   if (web_contents_) {
-    if (is_video_splash_screen_) {
+    if (HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
       // Send hidden event to WebApp if it's video-based splash screen.
       web_contents_->WasHidden();
     }
@@ -1378,7 +1394,8 @@ void Shell::SwitchToMainWebContents(
     if (web_contents_) {
       CHECK(GetPlatform());
       GetPlatform()->UpdateContents(this);
-      if (GetPlatform()->IsVisible() || is_video_splash_screen_) {
+      if (GetPlatform()->IsVisible() ||
+          HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
         web_contents_->WasShown();
       }
       if (web_contents()->GetRenderWidgetHostView()) {

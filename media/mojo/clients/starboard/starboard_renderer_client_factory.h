@@ -36,8 +36,7 @@ class MojoRendererFactory;
 // Creates StarboardRendererClient and binds
 // media::mojom::StarboardRendererExtension and
 // mojom::StarboardRendererClientExtension to StarboardRenderer.
-class MEDIA_EXPORT StarboardRendererClientFactory final
-    : public RendererFactory {
+class StarboardRendererClientFactory final : public RendererFactory {
  public:
   using GetGpuFactoriesCB =
       base::RepeatingCallback<GpuVideoAcceleratorFactories*()>;

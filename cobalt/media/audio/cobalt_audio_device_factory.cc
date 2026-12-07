@@ -23,6 +23,7 @@
 #include "base/task/thread_pool.h"
 #include "cobalt/media/audio/audio_helpers.h"
 #include "cobalt/media/audio/cobalt_audio_renderer_sink.h"
+#include "cobalt/media/audio/starboard_audio_sink_api.h"
 
 namespace media {
 
@@ -68,7 +69,7 @@ CobaltAudioDeviceFactory::NewAudioRendererSink(
     const blink::LocalFrameToken& frame_token,
     const media::AudioSinkParameters& params) {
   return base::MakeRefCounted<media::CobaltAudioRendererSink>(
-      GetAudioSinkTaskRunner());
+      GetAudioSinkTaskRunner(), GetDefaultStarboardAudioSinkApi());
 }
 
 OutputDeviceInfo CobaltAudioDeviceFactory::GetOutputDeviceInfo(
