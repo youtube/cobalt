@@ -28,6 +28,8 @@ _FILE_DIR = os.path.dirname(__file__)
 _BUILD_ID_PATTERN = '^(Build-Id: |BUILD_NUMBER=)([1-9][0-9]{6,})$'
 _GIT_REV_PATTERN = '^GitOrigin-RevId: ([0-9a-f]{40})$'
 _COBALT_VERSION_PATTERN = '^#define COBALT_VERSION "(.*)"$'
+_ENV_BUILD_ID_VAR = 'COBALT_BUILD_VERSION_NUMBER'
+_NUMERIC_BUILD_ID_PATTERN = '^[1-9][0-9]{6,}$'
 
 
 def get_build_id(cwd=_FILE_DIR):
@@ -35,7 +37,19 @@ def get_build_id(cwd=_FILE_DIR):
   return build_id
 
 
+def get_build_id_from_env():
+  env_build_id = os.environ.get(_ENV_BUILD_ID_VAR, '').strip()
+  if env_build_id and re.fullmatch(_NUMERIC_BUILD_ID_PATTERN, env_build_id):
+    return env_build_id
+  return None
+
+
 def _get_build_id_and_git_rev(cwd, build_rev):
+  # Precomputed build ID supplied by CI (avoids full git history fetch on
+  # build runners).
+  env_build_id = get_build_id_from_env()
+  if env_build_id is not None:
+    return env_build_id, build_rev
   # Internal repository
   build_id, git_rev = get_build_id_and_git_rev_from_commits(cwd=cwd)
   if build_id is None:

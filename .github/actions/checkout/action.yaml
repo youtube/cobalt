@@ -19,6 +19,9 @@ inputs:
   squash_merge:
     description: Whether to squash merge pull requests onto base ref.
     default: "false"
+  exclude_web_tests:
+    description: Whether to exclude third_party/blink/web_tests via cone sparse-checkout on cold clones.
+    default: "false"
 
 runs:
   using: "composite"
@@ -30,7 +33,7 @@ runs:
         FETCH_DEPTH: ${{ inputs.fetch_depth }}
       shell: bash
       run: |
-        set -ex
+        set -euo pipefail
 
         if [ ! -d "${DEST_PATH}/.git" ]; then
           retry() {
@@ -47,54 +50,521 @@ runs:
             depth_arg+=(--depth "${FETCH_DEPTH}")
           fi
 
+          # Use --no-checkout so cold workspaces (e.g. tvOS or DEPS-changed builds)
+          # do not download and materialize main before Checkout Ref switches to
+          # the target commit or PR merge ref.
           retry git clone \
+            --no-tags \
+            --no-checkout \
             --filter=blob:none \
-            "${depth_arg[@]}" \
+            ${depth_arg[@]+"${depth_arg[@]}"} \
             "${REPO_URL}" \
             "${DEST_PATH}"
         else
           echo "Repository already exists at ${DEST_PATH}. Skipping clone."
         fi
 
-        git config --global --add safe.directory "$(cd "${DEST_PATH}" && pwd)"
+        abs_dest="$(cd "${DEST_PATH}" && pwd)"
+        global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+        if [ ! -f "${global_cfg}" ] || ! grep -Fxq $'\tdirectory = '"${abs_dest}" "${global_cfg}" 2>/dev/null; then
+          safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+          if ! grep -Fxq "${abs_dest}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${abs_dest}"
+          fi
+        fi
 
     - name: Checkout Ref
       env:
         REF: ${{ inputs.ref }}
         DEST_PATH: ${{ inputs.path }}
+        FETCH_DEPTH: ${{ inputs.fetch_depth }}
         GITHUB_BASE_REF: ${{ github.base_ref }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         SQUASH_MERGE: ${{ inputs.squash_merge }}
+        EXCLUDE_WEB_TESTS: ${{ inputs.exclude_web_tests }}
       shell: bash
       run: |
-        set -ex
+        set -euo pipefail
+
+        retry() {
+          for delay in 0 5 15 30; do
+            sleep "${delay}"
+            "$@" && return
+          done
+          return 1
+        }
+
+        head_sha="$(git -C "${DEST_PATH}" rev-parse --verify HEAD^{commit} 2>/dev/null || true)"
+
+        # Configure cone-mode sparse-checkout + sparse index on cold clones when
+        # exclude_web_tests=true, omitting ~180k Blink web_tests files (~900 MiB)
+        # while retaining the 10 shared unit-test data subdirs (~1,453 files)
+        # referenced by non-webtest BUILD.gn `data` rules.
+        configure_web_tests_sparse_cone() {
+          local target_sha="$1"
+          python3 - "${DEST_PATH}" "${target_sha}" <<'PY'
+        import subprocess, sys
+        from pathlib import Path
+
+        repo = Path(sys.argv[1])
+        sha = sys.argv[2]
+
+        def ls_dirs(tree_spec):
+            res = subprocess.run(
+                ["git", "ls-tree", "-d", "--name-only", tree_spec],
+                cwd=repo, check=True, capture_output=True, text=True,
+            )
+            return [line for line in res.stdout.splitlines() if line]
+
+        top_dirs = [d for d in ls_dirs(sha) if d != "third_party"]
+        tp_dirs = [f"third_party/{d}" for d in ls_dirs(f"{sha}:third_party") if d != "blink"]
+        blink_dirs = [f"third_party/blink/{d}" for d in ls_dirs(f"{sha}:third_party/blink") if d != "web_tests"]
+
+        kept_web_test_subdirs = [
+            # //third_party/blink/renderer/platform:blink_platform_unittests_data
+            "third_party/blink/web_tests/images/resources",
+            "third_party/blink/web_tests/images/bmp-suite",
+            "third_party/blink/web_tests/external/wpt/fonts",
+            "third_party/blink/web_tests/external/wpt/css/css-fonts/resources",
+            "third_party/blink/web_tests/third_party",
+            # //third_party/blink/renderer/core:unit_tests_data
+            "third_party/blink/web_tests/svg/animations",
+            "third_party/blink/web_tests/svg/stroke",
+            "third_party/blink/web_tests/svg/foreignObject",
+            "third_party/blink/web_tests/svg/clip-path",
+            # Shared test harness helpers
+            "third_party/blink/web_tests/resources",
+        ]
+        extra_dirs = []
+        for sub in kept_web_test_subdirs:
+            chk = subprocess.run(
+                ["git", "cat-file", "-t", f"{sha}:{sub}"],
+                cwd=repo, capture_output=True, text=True,
+            )
+            if chk.returncode == 0 and chk.stdout.strip() == "tree":
+                extra_dirs.append(sub)
+
+        cone_dirs = top_dirs + tp_dirs + blink_dirs + extra_dirs
+        subprocess.run(
+            ["git", "sparse-checkout", "init", "--cone", "--sparse-index"],
+            cwd=repo, check=True,
+        )
+        subprocess.run(
+            ["git", "sparse-checkout", "set", "--stdin"],
+            cwd=repo, input="\n".join(cone_dirs) + "\n", text=True, check=True,
+        )
+        subprocess.run(
+            ["git", "config", "cobalt.excludeWebTests", "true"],
+            cwd=repo, check=True,
+        )
+        PY
+        }
+
+        # Fast incremental tree switch from HEAD to TARGET on large OverlayFS repos.
+        # Standard `git checkout` stats all ~600k working-tree files across cold
+        # fuse-overlayfs dentries (~32-46s). On an existing workspace whose index
+        # already matches HEAD, we diff HEAD..TARGET in O(changed subtrees), stream
+        # only changed blobs via `git cat-file --batch`, update `.git/index`
+        # concurrently in a single pass (`update-index --index-info` with index v4),
+        # and advance HEAD via `update-ref`. Falls back cleanly to `read-tree -m -u`
+        # (with `checkout -f -q` dirty-state recovery) on cold clones, sparse-cone
+        # workspaces, partial-clone promisors with >10 changed files, submodules,
+        # or large diffs.
+        fast_switch_tree() {
+          local target_sha="$1"
+
+          if [ -n "${head_sha}" ] && [ -f "${DEST_PATH}/.git/index" ]; then
+            if [ "${EXCLUDE_WEB_TESTS:-false}" != "true" ] && \
+               grep -Fqi "excludewebtests = true" "${DEST_PATH}/.git/config" 2>/dev/null; then
+              echo "Notice: disabling exclude_web_tests sparse-checkout for full-tree workspace..."
+              if git -C "${DEST_PATH}" -c checkout.workers=0 -c core.checkStat=minimal -c core.trustctime=false \
+                sparse-checkout disable; then
+                git -C "${DEST_PATH}" config --unset cobalt.excludeWebTests 2>/dev/null || true
+              fi
+            fi
+
+            if [ "${head_sha}" = "${target_sha}" ]; then
+              return 0
+            fi
+
+            py_rc=0
+            python3 - "${DEST_PATH}" "${head_sha}" "${target_sha}" <<'PY' || py_rc=$?
+        import os, shutil, subprocess, sys, threading
+        from pathlib import Path
+
+        # Exit codes:
+        #   0: switched cleanly in-place
+        #   3: clean pre-mutation bailout (index & worktree untouched -> safe for read-tree -m -u)
+        #   2: mid-mutation error (index/worktree may be partial -> force checkout -f -q)
+        repo = Path(sys.argv[1])
+        head_sha = sys.argv[2]
+        target_sha = sys.argv[3]
+
+        cfg_path = repo / ".git" / "config"
+        cfg_text = cfg_path.read_text(encoding="utf-8", errors="replace").lower() if cfg_path.exists() else ""
+        wt_cfg_path = repo / ".git" / "config.worktree"
+        if wt_cfg_path.exists():
+            cfg_text += "\n" + wt_cfg_path.read_text(encoding="utf-8", errors="replace").lower()
+
+        def ensure_fuse_safe_config():
+            if "checkstat = minimal" not in cfg_text:
+                subprocess.run(["git", "config", "core.checkStat", "minimal"], cwd=repo, check=False)
+            if "trustctime = false" not in cfg_text:
+                subprocess.run(["git", "config", "core.trustctime", "false"], cwd=repo, check=False)
+
+        diff_raw = subprocess.run(
+            ["git", "diff-tree", "-r", "--no-renames", "--raw", "-z", head_sha, target_sha],
+            cwd=repo, check=True, capture_output=True,
+        ).stdout
+
+        if not diff_raw:
+            ensure_fuse_safe_config()
+            subprocess.run(["git", "update-ref", "--no-deref", "HEAD", target_sha], cwd=repo, check=True)
+            sys.exit(0)
+
+        parts = diff_raw.split(b"\0")
+        to_write = []
+        to_delete = []
+        idx_chunks = []
+        i = 0
+        while i + 1 < len(parts):
+            meta = parts[i]
+            if not meta:
+                break
+            path_b = parts[i + 1]
+            i += 2
+            fields = meta.decode("ascii").lstrip(":").split()
+            old_mode, new_mode, _, new_oid, status = fields[:5]
+            if old_mode == "160000" or new_mode == "160000":
+                sys.exit(3)
+            path_str = path_b.decode("utf-8", "surrogateescape")
+            if status == "D":
+                to_delete.append(path_str)
+                idx_chunks.append(b"0 0000000000000000000000000000000000000000\t" + path_b + b"\0")
+            else:
+                to_write.append((new_mode, new_oid, path_str))
+                idx_chunks.append(f"{new_mode} {new_oid}\t".encode("ascii") + path_b + b"\0")
+
+        # On sparse checkouts, let `read-tree -m -u` enforce sparse-cone rules cleanly.
+        # If this workspace uses our exclude_web_tests cone and the target commit adds
+        # a brand-new directory outside third_party/blink/web_tests/, expand the cone
+        # first so newly added top-level / third_party / blink directories materialize.
+        if "sparsecheckout = true" in cfg_text:
+            sparse_file = repo / ".git" / "info" / "sparse-checkout"
+            if "excludewebtests = true" in cfg_text and sparse_file.exists():
+                sparse_lines = set(sparse_file.read_text(encoding="utf-8", errors="replace").splitlines())
+                missing_cone_dirs = set()
+                for _, _, rel in to_write:
+                    p = Path(rel).parts
+                    if len(p) <= 1:
+                        continue
+                    if p[0] != "third_party":
+                        cone = p[0]
+                    elif len(p) == 2:
+                        continue
+                    elif p[1] != "blink":
+                        cone = f"third_party/{p[1]}"
+                    elif len(p) == 3:
+                        continue
+                    elif p[2] != "web_tests":
+                        cone = f"third_party/blink/{p[2]}"
+                    else:
+                        continue
+                    if f"/{cone}/" not in sparse_lines:
+                        missing_cone_dirs.add(cone)
+                if missing_cone_dirs:
+                    subprocess.run(
+                        [
+                            "git",
+                            "-c", "core.preloadIndex=false",
+                            "-c", "core.checkStat=minimal",
+                            "-c", "core.trustctime=false",
+                            "sparse-checkout", "add", "--stdin",
+                        ],
+                        cwd=repo,
+                        input="\n".join(sorted(missing_cone_dirs)) + "\n",
+                        text=True,
+                        check=False,
+                    )
+            sys.exit(3)
+
+        if len(to_write) + len(to_delete) > 5000:
+            sys.exit(3)
+
+        # On partial clones (`promisor = true`), avoid serial per-blob promisor fetches
+        # in `git cat-file --batch`; fall back to `read-tree -m -u` batch fetch instead.
+        if "promisor = true" in cfg_text and len(to_write) > 10:
+            sys.exit(3)
+
+        # Update .git/index concurrently while streaming changed blobs to working tree.
+        idx_payload = b"".join(idx_chunks)
+        ui_cmd = [
+            "git",
+            "-c", "core.preloadIndex=false",
+            "-c", "core.checkStat=minimal",
+            "-c", "core.trustctime=false",
+            "-c", "index.skipHash=true",
+            "update-index",
+            "--index-version", "4",
+            "-z", "--index-info",
+        ]
+        ui_proc = subprocess.Popen(
+            ui_cmd, cwd=repo,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+
+        def feed_stdin(proc, data):
+            try:
+                proc.stdin.write(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        feeder = threading.Thread(target=feed_stdin, args=(ui_proc, idx_payload), daemon=True)
+        feeder.start()
+
+        ui_done = False
+        try:
+            repo_resolved = repo.resolve()
+            for rel in to_delete:
+                full = repo / rel
+                if full.is_symlink() or full.exists():
+                    if full.is_dir() and not full.is_symlink():
+                        shutil.rmtree(full)
+                    else:
+                        full.unlink()
+                parent = full.parent
+                while parent != repo and parent != repo_resolved:
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+
+            if to_write:
+                cat_in = "".join(f"{oid}\n" for _, oid, _ in to_write).encode("ascii")
+                cat_proc = subprocess.Popen(
+                    ["git", "cat-file", "--batch"],
+                    cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                )
+                cat_feeder = threading.Thread(target=feed_stdin, args=(cat_proc, cat_in), daemon=True)
+                cat_feeder.start()
+                cat_ok = False
+                try:
+                    for mode, _, rel in to_write:
+                        hdr = cat_proc.stdout.readline().decode("ascii").strip().split()
+                        if len(hdr) < 3 or hdr[1] != "blob":
+                            cat_proc.kill()
+                            sys.exit(2)
+                        size = int(hdr[2])
+                        data = cat_proc.stdout.read(size)
+                        nl = cat_proc.stdout.read(1)
+                        if len(data) != size or nl != b"\n":
+                            cat_proc.kill()
+                            sys.exit(2)
+                        full = repo / rel
+                        # Handle file-to-directory replacement along parent chain.
+                        cur = repo
+                        for part in Path(rel).parts[:-1]:
+                            cur = cur / part
+                            if cur.is_symlink() or (cur.exists() and not cur.is_dir()):
+                                cur.unlink()
+                        full.parent.mkdir(parents=True, exist_ok=True)
+                        if full.is_symlink() or full.exists():
+                            if full.is_dir() and not full.is_symlink():
+                                shutil.rmtree(full)
+                            else:
+                                full.unlink()
+                        if mode == "120000":
+                            os.symlink(data, full)
+                        else:
+                            full.write_bytes(data)
+                            if mode == "100755":
+                                os.chmod(full, 0o755)
+                    cat_ok = True
+                finally:
+                    if not cat_ok and cat_proc.poll() is None:
+                        cat_proc.kill()
+                    if cat_proc.stdout and not cat_proc.stdout.closed:
+                        cat_proc.stdout.close()
+                    cat_feeder.join()
+                    cat_rc = cat_proc.wait()
+                if cat_rc != 0:
+                    sys.exit(2)
+
+            # Persist FUSE-safe stat config concurrently while update-index finishes writing.
+            # Leave core.preloadIndex at default so downstream warm/stock git commands
+            # do not regress when FUSE dentries are warm or on non-overlay workspaces.
+            ensure_fuse_safe_config()
+
+            # Drain stderr directly instead of calling ui_proc.communicate(): in Python 3.11,
+            # communicate() calls self.stdin.flush() even after the feeder thread closed stdin,
+            # raising ValueError("flush of closed file").
+            ui_err = ui_proc.stderr.read()
+            ui_proc.stderr.close()
+            feeder.join()
+            ui_rc = ui_proc.wait()
+            ui_done = True
+            if ui_rc != 0:
+                sys.stderr.write(ui_err.decode("utf-8", "replace"))
+                sys.exit(2)
+        finally:
+            if not ui_done:
+                if ui_proc.stderr and not ui_proc.stderr.closed:
+                    try:
+                        ui_proc.stderr.read()
+                    finally:
+                        ui_proc.stderr.close()
+                feeder.join()
+                ui_proc.wait()
+
+        subprocess.run(["git", "update-ref", "--no-deref", "HEAD", target_sha], cwd=repo, check=True)
+        PY
+            if [ "${py_rc}" -eq 0 ]; then
+              head_sha="${target_sha}"
+              return 0
+            fi
+
+            if [ "${py_rc}" -eq 3 ]; then
+              echo "Falling back to git read-tree for ${target_sha}..."
+              if git -C "${DEST_PATH}" -c core.preloadIndex=false -c core.checkStat=minimal -c core.trustctime=false \
+                read-tree -m -u HEAD "${target_sha}"; then
+                git -C "${DEST_PATH}" update-ref --no-deref HEAD "${target_sha}"
+                head_sha="${target_sha}"
+                return 0
+              fi
+              echo "Notice: read-tree refused dirty state; recovering with forced checkout for ${target_sha}..."
+            else
+              echo "Notice: incremental switch failed mid-mutation (rc=${py_rc}); recovering with forced checkout for ${target_sha}..."
+            fi
+            git -C "${DEST_PATH}" -c checkout.workers=0 -c core.checkStat=minimal -c core.trustctime=false \
+              checkout -f -q "${target_sha}"
+            head_sha="${target_sha}"
+            return 0
+          fi
+
+          # Cold clone path (no .git/index yet): write v4 index directly and apply
+          # opt-in cone sparse-checkout excluding third_party/blink/web_tests if requested.
+          if [ ! -f "${DEST_PATH}/.git/index" ]; then
+            git -C "${DEST_PATH}" config index.version 4 || true
+            if [ "${EXCLUDE_WEB_TESTS:-false}" = "true" ] && \
+               [ "$(git -C "${DEST_PATH}" cat-file -t "${target_sha}:third_party/blink/web_tests" 2>/dev/null || true)" = "tree" ]; then
+              configure_web_tests_sparse_cone "${target_sha}" || {
+                echo "Notice: sparse-checkout setup failed; falling back to full checkout."
+                git -C "${DEST_PATH}" sparse-checkout disable 2>/dev/null || true
+                git -C "${DEST_PATH}" config --unset cobalt.excludeWebTests 2>/dev/null || true
+              }
+            fi
+          fi
+
+          git -C "${DEST_PATH}" -c checkout.workers=0 -c core.checkStat=minimal -c core.trustctime=false \
+            checkout -q "${target_sha}"
+          head_sha="${target_sha}"
+        }
+
+        neg_args=()
+        if [ -n "${head_sha}" ]; then
+          neg_args+=(--negotiation-tip=HEAD)
+        fi
 
         if [ "${SQUASH_MERGE}" = "true" ] && [ -n "${GITHUB_BASE_REF}" ]; then
-          retry() {
-            for delay in 0 5 15 30; do
-              sleep "${delay}"
-              "$@" && return
-            done
-            return 1
-          }
+          # Fast path: use GitHub's server-computed PR merge ref (refs/pull/<N>/merge)
+          # whenever available and verified to contain the exact PR head commit as parent 2.
+          used_server_merge=false
+          if [ -n "${PR_NUMBER}" ]; then
+            expected_pr_head="${PR_HEAD_SHA:-${REF}}"
+            merge_depth_arg=()
+            if [ -f "${DEST_PATH}/.git/shallow" ] && [ "${FETCH_DEPTH}" -ne 0 ]; then
+              merge_depth="${FETCH_DEPTH}"
+              if [ "${merge_depth}" -lt 2 ]; then
+                merge_depth=2
+              fi
+              merge_depth_arg+=(--depth "${merge_depth}")
+            fi
+            if retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules ${neg_args[@]+"${neg_args[@]}"} ${merge_depth_arg[@]+"${merge_depth_arg[@]}"} \
+              origin "refs/pull/${PR_NUMBER}/merge"; then
+              merge_revs="$(git -C "${DEST_PATH}" rev-parse FETCH_HEAD^{commit} FETCH_HEAD^2 2>/dev/null || true)"
+              merge_sha="${merge_revs%%$'\n'*}"
+              merge_parent2="${merge_revs#*$'\n'}"
+              if [ "${merge_parent2}" = "${merge_revs}" ]; then
+                merge_parent2=""
+              fi
+              if [ -n "${merge_sha}" ] && [ "${merge_parent2}" = "${expected_pr_head}" ]; then
+                fast_switch_tree "${merge_sha}"
+                used_server_merge=true
+              else
+                echo "Notice: refs/pull/${PR_NUMBER}/merge parent 2 (${merge_parent2}) != expected PR head (${expected_pr_head}); falling back to local squash merge."
+              fi
+            fi
+          fi
 
-          retry git -C "${DEST_PATH}" fetch --depth=500 origin "${GITHUB_BASE_REF}" "${REF}"
-          commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" "${REF}")
-          author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" "${REF}")
-          author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" "${REF}")
-          author_name="${author_name:-${COMMIT_AUTHOR_NAME:-github-actions[bot]}}"
-          author_email="${author_email:-${COMMIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}}"
+          if [ "${used_server_merge}" != "true" ]; then
+            retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules --depth=500 \
+              origin "${GITHUB_BASE_REF}" "${REF}"
+            commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" "${REF}")
+            author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" "${REF}")
+            author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" "${REF}")
+            author_name="${author_name:-${COMMIT_AUTHOR_NAME:-github-actions[bot]}}"
+            author_email="${author_email:-${COMMIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}}"
 
-          git -C "${DEST_PATH}" checkout "origin/${GITHUB_BASE_REF}"
-          git -C "${DEST_PATH}" \
-            -c "user.name=${author_name}" \
-            -c "user.email=${author_email}" \
-            merge --squash "${REF}"
-          git -C "${DEST_PATH}" \
-            -c "user.name=${author_name}" \
-            -c "user.email=${author_email}" \
-            commit --quiet --allow-empty \
-            --date="${commit_date}" \
-            --message "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+            # Prefer in-memory 3-way merge (`git merge-tree --write-tree`, Git 2.38+)
+            # to avoid full working-tree scans over fuse-overlayfs during fallback.
+            base_sha=$(git -C "${DEST_PATH}" rev-parse --verify "origin/${GITHUB_BASE_REF}^{commit}")
+            if merged_tree_out=$(git -C "${DEST_PATH}" merge-tree --write-tree "${base_sha}" "${REF}" 2>/dev/null) && merged_tree="${merged_tree_out%%$'\n'*}" && [[ "${merged_tree}" =~ ^[0-9a-f]{40}$ ]]; then
+              squash_sha=$(
+                GIT_AUTHOR_NAME="${author_name}" \
+                GIT_AUTHOR_EMAIL="${author_email}" \
+                GIT_AUTHOR_DATE="${commit_date}" \
+                GIT_COMMITTER_NAME="${author_name}" \
+                GIT_COMMITTER_EMAIL="${author_email}" \
+                GIT_COMMITTER_DATE="${commit_date}" \
+                git -C "${DEST_PATH}" commit-tree "${merged_tree}" -p "${base_sha}" \
+                  -m "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+              )
+              fast_switch_tree "${squash_sha}"
+            else
+              fast_switch_tree "${base_sha}"
+              git -C "${DEST_PATH}" \
+                -c core.checkStat=minimal \
+                -c core.trustctime=false \
+                -c "user.name=${author_name}" \
+                -c "user.email=${author_email}" \
+                merge --squash "${REF}"
+              git -C "${DEST_PATH}" \
+                -c core.checkStat=minimal \
+                -c core.trustctime=false \
+                -c "user.name=${author_name}" \
+                -c "user.email=${author_email}" \
+                commit --quiet --allow-empty \
+                --date="${commit_date}" \
+                --message "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+            fi
+          fi
         else
-          git -C "${DEST_PATH}" checkout "${REF}"
+          target_sha="$(git -C "${DEST_PATH}" rev-parse --verify "${REF}^{commit}" 2>/dev/null || true)"
+          if [ -z "${target_sha}" ]; then
+            depth_arg=()
+            if [ "${FETCH_DEPTH}" -ne 0 ] && { [ "${#neg_args[@]}" -eq 0 ] || [ -f "${DEST_PATH}/.git/shallow" ]; }; then
+              depth_arg+=(--depth "${FETCH_DEPTH}")
+            fi
+            retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules ${neg_args[@]+"${neg_args[@]}"} ${depth_arg[@]+"${depth_arg[@]}"} \
+              origin "${REF}"
+            target_sha="$(git -C "${DEST_PATH}" rev-parse --verify FETCH_HEAD^{commit})"
+          fi
+          fast_switch_tree "${target_sha}"
         fi

@@ -14,8 +14,17 @@ inputs:
 
 outputs:
   cache_hit:
-    description: "Whether the golden workspace cache was hit on the node SSD."
+    description: "Whether an existing verified golden workspace was reused from the node SSD (false on cold GCS hydration or miss)."
     value: ${{ steps.resolve-snapshot.outputs.cache_hit }}
+  overlay_mounted:
+    description: "Whether an OverlayFS golden workspace was mounted (from local SSD or fresh GCS hydration)."
+    value: ${{ steps.resolve-snapshot.outputs.overlay_mounted }}
+  hydrated_from_gcs:
+    description: "Whether the golden workspace snapshot was downloaded and extracted from GCS."
+    value: ${{ steps.hydrate-snapshot.outputs.hydrated_from_gcs }}
+  cache_source:
+    description: "Source of the mounted workspace: ssd, gcs, or none."
+    value: ${{ steps.resolve-snapshot.outputs.cache_source }}
 
 runs:
   using: "composite"
@@ -39,41 +48,11 @@ runs:
         # trap never ran). Runners are one job per VM, so none is in flight
         # here; the 2h age filter (hydration takes minutes) is a safety margin.
         find /runner-cache -maxdepth 1 -name 'staging.*' -mmin +120 -exec rm -rf {} + 2>/dev/null || true
-
-    - name: Purge Legacy Unpartitioned Golden Workspace
-      id: purge-legacy
-      shell: bash
-      run: |
         # Purge legacy unpartitioned golden workspace
         if [ -w "/runner-cache" ] && [ -d "/runner-cache/golden-workspace/src" ]; then
           echo "Notice: Purging legacy unpartitioned golden workspace..."
           rm -rf /runner-cache/golden-workspace
         fi
-
-    - name: Check SSD Cache Hit
-      id: detect-cache
-      shell: bash
-      env:
-        PLATFORM: ${{ inputs.platform }}
-      run: |
-        cache_hit=false
-        LOWER_DIR="/runner-cache/golden-workspace/${PLATFORM}"
-        if [ -d "${LOWER_DIR}" ]; then
-          cache_hit=true
-        fi
-        echo "cache_hit=${cache_hit}" >> "${GITHUB_OUTPUT}"
-
-        echo "Logging workspace cache status to Cloud Logging..."
-        LOG_PAYLOAD=$(jq -n \
-          --arg workflow "${GITHUB_WORKFLOW}" \
-          --arg job "${GITHUB_JOB}" \
-          --arg runner "${RUNNER_NAME:-runner}" \
-          --arg run_id "${GITHUB_RUN_ID}" \
-          --arg url "https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-          --arg platform "${PLATFORM}" \
-          --argjson cache_hit "${cache_hit}" \
-          '{workflow: $workflow, job: $job, runner: $runner, run_id: $run_id, url: $url, platform: $platform, cache_hit: $cache_hit}')
-        gcloud logging write github-actions-runners "${LOG_PAYLOAD}" --payload-type=json || true
 
     - name: Hydrate Snapshot from GCS
       id: hydrate-snapshot
@@ -85,7 +64,13 @@ runs:
         # v2: snapshots hydrated into a reused staging dir may be corrupt.
         CACHE_VERSION: "2"
       run: |
+        emit_outputs() {
+          echo "ssd_hit=$1" >> "${GITHUB_OUTPUT}"
+          echo "hydrated_from_gcs=$2" >> "${GITHUB_OUTPUT}"
+        }
+
         if [ ! -w "/runner-cache" ]; then
+          emit_outputs false false
           exit 0
         fi
 
@@ -103,11 +88,31 @@ runs:
           rm -rf "${old}"
         }
 
-        # The workspace checkout is owned by the host runner UID inside the container.
-        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-        git fetch -q origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
+        add_safe_dir() {
+          local dir="$1"
+          local global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+          if [ -f "${global_cfg}" ] && grep -Fxq $'\tdirectory = '"${dir}" "${global_cfg}" 2>/dev/null; then
+            return 0
+          fi
+          local safe_dirs
+          safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+          if ! grep -Fxq "${dir}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${dir}"
+          fi
+        }
 
-        EXPECTED=$(git log -1 --format=%s "${REF}" || true)
+        # The workspace checkout is owned by the host runner UID inside the container.
+        add_safe_dir "${GITHUB_WORKSPACE}"
+        git -c fetch.writeCommitGraph=false -c gc.auto=0 \
+          fetch -q --depth="${MAX_HISTORY_COMMITS}" --no-tags --no-recurse-submodules \
+          origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
+
+        # Read the bounded trust-anchor history into a variable instead of piping
+        # `git log` into `grep -Fxq`. Under `set -o pipefail`, `grep -q` exits on
+        # the first match and closes the pipe, killing `git log` with SIGPIPE (141)
+        # once the ref history grows past a pipe buffer and breaking SSD cache hits.
+        ALLOWED_DIGESTS=$(git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" 2>/dev/null || true)
+        EXPECTED="${ALLOWED_DIGESTS%%$'\n'*}"
 
         # Discard a snapshot on SSD that is from an older CACHE_VERSION, has no
         # .digest, or still holds a git lock: it may have been extracted into a
@@ -123,14 +128,18 @@ runs:
 
         # If cache exists on SSD, check if its digest is authenticated in the ref history
         if [ -f "${LOWER_DIR}/.digest" ]; then
-          LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest")
-          if [ -n "${LOCAL_DIGEST}" ] && git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" | grep -Fxq "${LOCAL_DIGEST}"; then
+          LOCAL_DIGEST=$(tr -d '[:space:]' < "${LOWER_DIR}/.digest")
+          if [ -n "${LOCAL_DIGEST}" ] && [ -n "${ALLOWED_DIGESTS}" ] && grep -Fxq "${LOCAL_DIGEST}" <<< "${ALLOWED_DIGESTS}"; then
             echo "Golden workspace for ${PLATFORM} on SSD is valid (${LOCAL_DIGEST:0:12})."
-            # Only replace a valid snapshot if DEPS changed and a newer one exists.
-            if cmp -s DEPS "${LOWER_DIR}/src/DEPS" || [ "${LOCAL_DIGEST}" = "${EXPECTED}" ]; then
+            # Reuse an older valid SSD snapshot only if DEPS matches AND the
+            # snapshot already contains cached hook outputs (.hooks_ran); otherwise
+            # upgrade once to EXPECTED so runners do not stay pinned on pre-hooks
+            # snapshots across pushes to main.
+            if [ "${LOCAL_DIGEST}" = "${EXPECTED}" ] || { cmp -s DEPS "${LOWER_DIR}/src/DEPS" && [ -f "${LOWER_DIR}/.hooks_ran" ]; }; then
+              emit_outputs true false
               exit 0
             fi
-            echo "Notice: DEPS differs from the SSD snapshot; fetching latest (${EXPECTED:0:12})..."
+            echo "Notice: SSD snapshot differs from DEPS or predates cached runhooks; fetching latest (${EXPECTED:0:12})..."
           else
             echo "Notice: Golden workspace on SSD is stale or unverified; re-hydrating..."
             discard_lower
@@ -139,6 +148,7 @@ runs:
 
         if [ -z "${EXPECTED}" ]; then
           echo "Notice: No golden workspace snapshot ref found for ${PLATFORM}."
+          emit_outputs false false
           exit 0
         fi
 
@@ -150,23 +160,47 @@ runs:
         trap 'rm -rf "${STAGING_DIR}"' EXIT
 
         echo "Downloading, extracting, and verifying golden workspace for ${PLATFORM} (${EXPECTED:0:12})..."
-        COMPUTED=$(gcloud storage cat "gs://${BUCKET}/${PLATFORM}/${EXPECTED}.tar.zst" \
-          | tee >(tar --no-same-owner --use-compress-program="zstd -d -T0" -xf - -C "${STAGING_DIR}") \
-          | sha256sum | awk '{print $1}') || true
-        wait || true
+        # Hash via a FIFO in STAGING_DIR while tar runs as the foreground pipeline
+        # sink so both extraction errors (e.g. ENOSPC, corrupt zstd) and checksum
+        # mismatches fail closed without background process-substitution races.
+        SHA_FIFO="${STAGING_DIR}/.sha.fifo"
+        SHA_OUT="${STAGING_DIR}/.computed_sha"
+        mkfifo "${SHA_FIFO}"
+        sha256sum < "${SHA_FIFO}" | awk '{print $1}' > "${SHA_OUT}" &
+        SHA_PID=$!
 
-        if [ "${COMPUTED}" != "${EXPECTED}" ]; then
-          echo "::warning::Golden workspace checksum verification failed!"
+        EXTRACT_OK=false
+        if gcloud storage cat "gs://${BUCKET}/${PLATFORM}/${EXPECTED}.tar.zst" \
+          | tee "${SHA_FIFO}" \
+          | tar --no-same-owner --use-compress-program="zstd -d -T0" -xf - -C "${STAGING_DIR}"; then
+          EXTRACT_OK=true
+        fi
+        wait "${SHA_PID}" || true
+        COMPUTED=$(cat "${SHA_OUT}" 2>/dev/null || true)
+        rm -f "${SHA_FIFO}" "${SHA_OUT}"
+
+        if [ "${EXTRACT_OK}" != "true" ] || [ "${COMPUTED}" != "${EXPECTED}" ]; then
+          echo "::warning::Golden workspace extraction or checksum verification failed (extract_ok=${EXTRACT_OK})!"
           rm -rf "${STAGING_DIR}"
+          emit_outputs false false
           exit 0
         fi
 
-        # Refresh git stat cache so extracted files match index
-        git -C "${STAGING_DIR}/src" update-index --refresh -q || true
+        # Bake FUSE-safe stat config into the hydrated lowerdir snapshot so warm
+        # OverlayFS mounts do not copy-up src/.git/config on every job, and
+        # refresh git stat cache in parallel on local SSD with index v4.
+        if [ -d "${STAGING_DIR}/src/.git" ]; then
+          git -C "${STAGING_DIR}/src" config core.checkStat minimal || true
+          git -C "${STAGING_DIR}/src" config core.trustctime false || true
+          git -C "${STAGING_DIR}/src" -c core.preloadIndex=true -c index.threads=0 \
+            update-index --index-version 4 --refresh -q || true
+        fi
 
-        # Seed vpython cache directory on the runner from snapshot
-        mkdir -p /runner-cache/vpython
-        cp -rn "${STAGING_DIR}/vpython/." /runner-cache/vpython/ || true
+        # Seed vpython cache directory on the runner if bundled in snapshot
+        if [ -d "${STAGING_DIR}/vpython" ]; then
+          mkdir -p /runner-cache/vpython
+          cp -rn "${STAGING_DIR}/vpython/." /runner-cache/vpython/ || true
+        fi
 
         echo "${EXPECTED}" > "${STAGING_DIR}/.digest"
         echo "${CACHE_VERSION}" > "${STAGING_DIR}/.cache_version"
@@ -175,12 +209,15 @@ runs:
         discard_lower
         mv "${STAGING_DIR}" "${LOWER_DIR}"
         echo "Extracted and verified golden workspace for ${PLATFORM} to ${LOWER_DIR}"
+        emit_outputs false true
 
     - name: Resolve Active Snapshot Directory
       id: resolve-snapshot
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
+        SSD_HIT: ${{ steps.hydrate-snapshot.outputs.ssd_hit }}
+        HYDRATED_FROM_GCS: ${{ steps.hydrate-snapshot.outputs.hydrated_from_gcs }}
       run: |
         lower_dir=""
         LOWER_DIR="/runner-cache/golden-workspace/${PLATFORM}"
@@ -194,14 +231,43 @@ runs:
           fi
         fi
 
+        hydrated="${HYDRATED_FROM_GCS:-false}"
         if [ -n "${lower_dir}" ]; then
-          echo "lower_dir=${lower_dir}" >> "${GITHUB_OUTPUT}"
-          echo "cache_hit=true" >> "${GITHUB_OUTPUT}"
+          overlay_mounted=true
+          if [ "${SSD_HIT}" = "true" ]; then
+            cache_hit=true
+            cache_source="ssd"
+          else
+            cache_hit=false
+            cache_source="gcs"
+          fi
         else
-          echo "lower_dir=" >> "${GITHUB_OUTPUT}"
-          echo "cache_hit=false" >> "${GITHUB_OUTPUT}"
+          overlay_mounted=false
+          cache_hit=false
+          cache_source="none"
           echo "Golden workspace not found on SSD or GCS. Proceeding with cold workspace."
         fi
+
+        echo "lower_dir=${lower_dir}" >> "${GITHUB_OUTPUT}"
+        echo "cache_hit=${cache_hit}" >> "${GITHUB_OUTPUT}"
+        echo "overlay_mounted=${overlay_mounted}" >> "${GITHUB_OUTPUT}"
+        echo "cache_source=${cache_source}" >> "${GITHUB_OUTPUT}"
+        echo "Workspace cache status: source=${cache_source} ssd_hit=${cache_hit} hydrated_from_gcs=${hydrated} overlay_mounted=${overlay_mounted}"
+
+        echo "Logging workspace cache status to Cloud Logging..."
+        LOG_PAYLOAD=$(jq -n \
+          --arg workflow "${GITHUB_WORKFLOW}" \
+          --arg job "${GITHUB_JOB}" \
+          --arg runner "${RUNNER_NAME:-runner}" \
+          --arg run_id "${GITHUB_RUN_ID}" \
+          --arg url "https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+          --arg platform "${PLATFORM}" \
+          --argjson cache_hit "${cache_hit}" \
+          --argjson hydrated_from_gcs "${hydrated}" \
+          --argjson overlay_mounted "${overlay_mounted}" \
+          --arg cache_source "${cache_source}" \
+          '{workflow: $workflow, job: $job, runner: $runner, run_id: $run_id, url: $url, platform: $platform, cache_hit: $cache_hit, hydrated_from_gcs: $hydrated_from_gcs, overlay_mounted: $overlay_mounted, cache_source: $cache_source}')
+        gcloud logging write github-actions-runners "${LOG_PAYLOAD}" --payload-type=json || true
 
     - name: Mount OverlayFS Layer
       if: steps.resolve-snapshot.outputs.lower_dir != ''
@@ -220,6 +286,33 @@ runs:
         echo "Mounting OverlayFS (${LOWER_DIR}) to ${MERGED_DIR}..."
         fuse-overlayfs -o lowerdir="${LOWER_DIR}",upperdir="${UPPER_DIR}",workdir="${WORK_DIR}" "${MERGED_DIR}"
 
-        git config --global --add safe.directory "${MERGED_DIR}"
-        git config --global --add safe.directory "${MERGED_DIR}/src"
-        git config --global --add safe.directory "${MERGED_DIR}/depot_tools"
+        global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+        safe_dirs_loaded=false
+        safe_dirs=""
+        for dir in "${MERGED_DIR}" "${MERGED_DIR}/src" "${MERGED_DIR}/depot_tools"; do
+          if [ -f "${global_cfg}" ] && grep -Fxq $'\tdirectory = '"${dir}" "${global_cfg}" 2>/dev/null; then
+            continue
+          fi
+          if [ "${safe_dirs_loaded}" != "true" ]; then
+            safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+            safe_dirs_loaded=true
+          fi
+          if ! grep -Fxq "${dir}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${dir}"
+          fi
+        done
+
+        # fuse-overlayfs assigns synthetic st_dev/st_ino values that differ from
+        # the underlying lowerdir filesystem. Setting core.checkStat=minimal and
+        # core.trustctime=false prevents Git from treating lowerdir files as
+        # stat-dirty without regressing parallel lstat() walks on fresh mounts.
+        # Skip writing when already baked into the hydrated lowerdir snapshot to
+        # avoid redundant FUSE copy-ups of src/.git/config on every warm hit.
+        if [ -f "${MERGED_DIR}/src/.git/config" ]; then
+          if ! grep -Fqi "checkstat = minimal" "${MERGED_DIR}/src/.git/config"; then
+            git -C "${MERGED_DIR}/src" config core.checkStat minimal
+          fi
+          if ! grep -Fqi "trustctime = false" "${MERGED_DIR}/src/.git/config"; then
+            git -C "${MERGED_DIR}/src" config core.trustctime false
+          fi
+        fi

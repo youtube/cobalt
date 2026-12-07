@@ -76,6 +76,8 @@ runs:
       shell: bash
 
     - name: Run gclient config
+      id: gclient-config
+      if: inputs.run_sync == 'true'
       env:
         RBE_INSTANCE: ${{ inputs.rbe_instance }}
         REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
@@ -88,40 +90,48 @@ runs:
             --name=src \
             --custom-var="rbe_instance=\"${RBE_INSTANCE}\"" \
             "${REPOSITORY}"
+          echo "modified=true" >> "${GITHUB_OUTPUT}"
         else
           echo ".gclient already exists. Skipping gclient config."
+          echo "modified=false" >> "${GITHUB_OUTPUT}"
         fi
       shell: bash
 
-    - name: Set target OS
+    - name: Configure target OS and CPU
+      if: inputs.run_sync == 'true'
       shell: bash
       working-directory: cobalt
       env:
-        PLATFORM: ${{ matrix.platform }}
+        PLATFORM: ${{ inputs.platform || matrix.platform }}
+        GCLIENT_MODIFIED: ${{ steps.gclient-config.outputs.modified }}
       run: |
+        modified="${GCLIENT_MODIFIED}"
+
         if ! grep -q "target_os" .gclient; then
           if [[ "${PLATFORM}" == *"android"* || "${PLATFORM}" == *"aosp"* ]]; then
             echo "target_os=['android']" >> .gclient
+            modified="true"
           elif [[ "${PLATFORM}" == *"tvos"* ]]; then
             echo "target_os=['ios']" >> .gclient
+            modified="true"
           fi
         fi
-        gclient validate
 
-    - name: Set target CPU
-      shell: bash
-      working-directory: cobalt
-      env:
-        PLATFORM: ${{ matrix.platform }}
-      run: |
         if ! grep -q "target_cpu" .gclient; then
           if [[ "${PLATFORM}" == *"evergreen-arm64"* || "${PLATFORM}" == "aosp-arm64" ]]; then
             echo "target_cpu=['x64', 'arm64']" >> .gclient
+            modified="true"
           elif [[ "${PLATFORM}" == *"evergreen-arm"* || "${PLATFORM}" == "aosp-arm" ]]; then
             echo "target_cpu=['x64', 'arm']" >> .gclient
+            modified="true"
           fi
         fi
-        gclient validate
+
+        if [[ "${modified}" == "true" ]]; then
+          gclient validate
+        else
+          echo ".gclient unchanged. Skipping gclient validate."
+        fi
 
     - name: Check Golden Workspace DEPS Match
       id: check-deps
@@ -130,16 +140,33 @@ runs:
       working-directory: cobalt
       env:
         PLATFORM: ${{ inputs.platform || matrix.platform }}
+        USE_CACHE: ${{ inputs.use_cache }}
       run: |
         set -euo pipefail
         deps_match=false
+        hooks_cached=false
         LOWER_DIR="/runner-cache/golden-workspace/${PLATFORM}"
 
-        if cmp -s "${LOWER_DIR}/src/DEPS" src/DEPS && cmp -s "${LOWER_DIR}/.gclient" .gclient; then
-          echo "Golden workspace DEPS and .gclient match. Skipping gclient sync."
+        # Require both use_cache=true and a matching .digest file in the active
+        # workspace (present only when OverlayFS mounted LOWER_DIR) so a cold
+        # unmounted workspace never skips gclient sync/runhooks due to a stale
+        # snapshot remaining on the runner SSD. Gate skipping runhooks on
+        # .hooks_ran so pre-existing snapshots published before runhooks moved
+        # ahead of snapshot publish still execute hooks cleanly during rollout.
+        if [ "${USE_CACHE}" = "true" ] && [ -n "${PLATFORM}" ] && [ -f "${LOWER_DIR}/.digest" ] \
+          && cmp -s "${LOWER_DIR}/.digest" .digest \
+          && cmp -s "${LOWER_DIR}/src/DEPS" src/DEPS \
+          && cmp -s "${LOWER_DIR}/.gclient" .gclient; then
           deps_match=true
+          if [ -f "${LOWER_DIR}/.hooks_ran" ] && cmp -s "${LOWER_DIR}/.hooks_ran" .hooks_ran; then
+            echo "Golden workspace DEPS, .gclient, and runhooks match. Skipping gclient sync and runhooks."
+            hooks_cached=true
+          else
+            echo "Golden workspace DEPS and .gclient match (pre-hooks snapshot). Skipping gclient sync; running gclient runhooks."
+          fi
         fi
         echo "deps_match=${deps_match}" >> "${GITHUB_OUTPUT}"
+        echo "hooks_cached=${hooks_cached}" >> "${GITHUB_OUTPUT}"
 
     - name: Clean dirty sub-repositories
       shell: bash
@@ -177,12 +204,22 @@ runs:
           --delete_unversioned_trees \
           --revision "${REF}"
 
+    - name: Run gclient runhooks
+      if: inputs.run_sync == 'true' && steps.check-deps.outputs.hooks_cached != 'true'
+      working-directory: cobalt
+      run: |
+        gclient runhooks --verbose
+        printf '%s\n' "1" > .hooks_ran
+      shell: bash
+
     - name: Publish Golden Workspace Snapshot
-      # Publish only when a sync actually happened (DEPS or .gclient changed, or
-      # no usable snapshot existed), and only from one config per platform: the
-      # snapshot is taken before the build, so its content is config-independent.
+      # Publish when a sync or hook refresh happened (DEPS/.gclient changed,
+      # pre-hooks snapshot upgraded, or no usable snapshot existed), and only
+      # from one config per platform: the snapshot is taken after runhooks and
+      # before the build, so its content is config-independent and captures hook
+      # outputs.
       id: publish-snapshot
-      if: inputs.run_sync == 'true' && steps.check-deps.outputs.deps_match != 'true' && matrix.config == 'devel' && github.event_name == 'push' && (github.repository == 'youtube/cobalt' || github.repository == 'youtube/cobalt_sandbox')
+      if: inputs.run_sync == 'true' && (steps.check-deps.outputs.deps_match != 'true' || steps.check-deps.outputs.hooks_cached != 'true') && matrix.config == 'devel' && github.event_name == 'push' && (github.repository == 'youtube/cobalt' || github.repository == 'youtube/cobalt_sandbox')
       shell: bash
       working-directory: cobalt
       env:
@@ -193,8 +230,22 @@ runs:
         TARGET_URI="gs://${BUCKET}/${PLATFORM}"
         trap 'rm -f "${ARCHIVE}"' EXIT
 
+        # Compact .git/index to v4 and bake FUSE-safe stat config before archiving
+        # so golden snapshots are smaller (~33 MB saved) and immediately FUSE-ready.
+        if [ -d "src/.git" ]; then
+          git -C src config core.checkStat minimal || true
+          git -C src config core.trustctime false || true
+          git -C src -c core.preloadIndex=false -c core.checkStat=minimal -c core.trustctime=false \
+            update-index --index-version 4 || true
+        fi
+
+        tar_inputs=(src depot_tools .gclient)
+        if [ -f ".hooks_ran" ]; then
+          tar_inputs+=(.hooks_ran)
+        fi
+
         DIGEST=$(tar --sort=name --mtime='1970-01-01 00:00:00Z' --owner=0 --group=0 --numeric-owner \
-          -cf - src depot_tools .gclient | zstd -T0 -3 -q | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
+          -cf - "${tar_inputs[@]}" | zstd -T0 -3 -q | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
 
         SNAPSHOT_GCS="${TARGET_URI}/${DIGEST}.tar.zst"
         if ! gcloud storage ls "${SNAPSHOT_GCS}" >/dev/null 2>&1; then
@@ -212,10 +263,3 @@ runs:
         path: ${{ runner.temp }}/golden/${{ inputs.platform || matrix.platform }}
         retention-days: 1
         overwrite: true
-
-    - name: Run gclient runhooks
-      if: inputs.run_sync == 'true'
-      working-directory: cobalt
-      run: |
-        gclient runhooks --verbose
-      shell: bash
