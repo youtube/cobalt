@@ -38,6 +38,7 @@ struct HelperConfig {
   int status_fd = -1;
   int release_fd = -1;
   int delay_ms = 0;
+  bool blocked_once = false;
 };
 
 HelperConfig g_config;
@@ -84,18 +85,22 @@ void OnSbEvent(const SbEvent* event) {
       break;
     case kSbEventTypeConceal:
       WriteByte(g_config.status_fd, 'c');
-      if (g_config.mode == "block_on_conceal") {
+      if (g_config.mode == "block_on_conceal" && !g_config.blocked_once) {
+        g_config.blocked_once = true;
         WriteByte(g_config.status_fd, 'B');
         char release = 0;
         ReadByte(g_config.release_fd, &release);
       }
       break;
     case kSbEventTypeFreeze:
-      if (g_config.mode == "block_on_freeze") {
+      if (g_config.mode == "block_on_freeze" && !g_config.blocked_once) {
+        g_config.blocked_once = true;
         WriteByte(g_config.status_fd, 'B');
         char release = 0;
         ReadByte(g_config.release_fd, &release);
-      } else if (g_config.mode == "delay_freeze" && g_config.delay_ms > 0) {
+      } else if (g_config.mode == "delay_freeze" && g_config.delay_ms > 0 &&
+                 !g_config.blocked_once) {
+        g_config.blocked_once = true;
         std::this_thread::sleep_for(
             std::chrono::milliseconds(g_config.delay_ms));
       }
@@ -203,11 +208,10 @@ int main(int argc, char** argv) {
   const bool start_immediate = (g_config.mode != "unstarted");
   const bool emit_dispatch_done = (g_config.mode == "unstarted");
 
-  int result = 0;
-  {
-    HelperQueueApplication app(&OnSbEvent, start_immediate, emit_dispatch_done);
-    result = app.Run(argc, argv);
-  }
+  // Keep |app| alive until UninstallSuspendSignalHandlers() joins SignalHandlTh
+  // (matching SbRunStarboardMain's teardown order in run_starboard_main.cc).
+  HelperQueueApplication app(&OnSbEvent, start_immediate, emit_dispatch_done);
+  const int result = app.Run(argc, argv);
 
   starboard::UninstallSuspendSignalHandlers();
   return result;
