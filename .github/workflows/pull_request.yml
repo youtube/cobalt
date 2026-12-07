@@ -191,6 +191,7 @@ jobs:
           git -C "${pr_src}" -c "http.extraheader=${auth_header}" \
             fetch -q --depth=1 --no-tags "https://github.com/${REPO}.git" "refs/pull/${PR_NUM}/head"
           git -C "${pr_src}" checkout -q --detach FETCH_HEAD
+          rm -rf "${pr_src}/.git"
           chmod -R a-w "${pr_src}" .agent .github
 
       - name: 'Configure Gemini CLI settings'
@@ -198,6 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .gemini
+          rm -f .gemini/settings.json
           jq --arg pr_src "${RUNNER_TEMP}/pr-src" \
              --arg review_out "${RUNNER_TEMP}/review-out" \
              '.context.includeDirectories = [$pr_src, $review_out]' \
