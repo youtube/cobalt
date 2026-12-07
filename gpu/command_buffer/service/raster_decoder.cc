@@ -151,8 +151,6 @@ namespace {
 
 base::AtomicSequenceNumber g_raster_decoder_id;
 
-<<<<<<< ours
-=======
 #if BUILDFLAG(IS_COBALT)
 // An ImageProvider that resolves cc::PaintImages directly from the GPU
 // ServiceTransferCache using the transfer cache IDs collected during
@@ -198,17 +196,6 @@ class GpuTransferCacheImageProvider : public cc::ImageProvider {
   const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map_;
 };
 #endif  // BUILDFLAG(IS_COBALT)
-
-// Controls whether we may yield during rasterization.
-BASE_FEATURE(kGpuYieldRasterization, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Controls how many ops are rastered before checking if we should yield.
-const base::FeatureParam<int> kGpuYieldRasterizationOpCount(
-    &kGpuYieldRasterization,
-    "gpu_yield_rasterization_op_count",
-    500);
-
->>>>>>> theirs
 // This class prevents any GL errors that occur when it is in scope from
 // being reported to the client.
 class ScopedGLErrorSuppressor {
@@ -837,25 +824,16 @@ class RasterDecoderImpl final : public RasterDecoder,
                              GLboolean visible,
                              GLfloat hdr_headroom,
                              const volatile GLbyte* key);
-<<<<<<< ours
   void DoRasterCHROMIUM(GLuint raster_shm_id,
                         GLuint raster_shm_offset,
                         GLuint raster_shm_size,
                         GLuint font_shm_id,
                         GLuint font_shm_offset,
                         GLuint font_shm_size);
-=======
-  error::Error DoRasterCHROMIUM(GLuint raster_shm_id,
-                                GLuint raster_shm_offset,
-                                GLuint raster_shm_size,
-                                GLuint font_shm_id,
-                                GLuint font_shm_offset,
-                                GLuint font_shm_size);
 #if BUILDFLAG(IS_COBALT)
-  error::Error DoRasterCHROMIUMInProcess(
+  void DoRasterCHROMIUMInProcess(
       std::unique_ptr<InProcessRasterPayload> payload);
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
   void DoEndRasterCHROMIUM();
   void DoFlushTileRasterGraphiteCommandsCHROMIUM();
   void DoCreateTransferCacheEntryINTERNAL(GLuint entry_type,
@@ -3176,14 +3154,10 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 
     paint_buffer = paint_buffer.subspan(skip);
   }
-<<<<<<< ours
-=======
-
-  return error::kNoError;
+#if BUILDFLAG(IS_COBALT)
 }
 
-#if BUILDFLAG(IS_COBALT)
-error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
+void RasterDecoderImpl::DoRasterCHROMIUMInProcess(
     std::unique_ptr<InProcessRasterPayload> payload) {
   // |scoped_shared_image_raster_write_| is only used by RawDraw, which is not
   // used in Cobalt. Skip the handling for it in DoRasterCHROMIUMInProcess.
@@ -3194,7 +3168,7 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
     if (!payload->playback_rect.IsEmpty() &&
         !raster_bounds.intersect(
             gfx::RectToSkIRect(payload->playback_rect))) {
-      return error::kNoError;
+      return;
     }
 
     int save_count = raster_canvas_->getSaveCount();
@@ -3260,25 +3234,7 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
 
     raster_canvas_->restoreToCount(save_count);
   }
-
-  return error::kNoError;
-}
 #endif  // BUILDFLAG(IS_COBALT)
-
-error::Error RasterDecoderImpl::HandleRasterCHROMIUM(
-    uint32_t immediate_data_size,
-    const volatile void* cmd_data) {
-  const volatile raster::cmds::RasterCHROMIUM& c =
-      *static_cast<const volatile raster::cmds::RasterCHROMIUM*>(cmd_data);
-  GLuint raster_shm_id = static_cast<GLuint>(c.raster_shm_id);
-  GLuint raster_shm_offset = static_cast<GLuint>(c.raster_shm_offset);
-  GLuint raster_shm_size = static_cast<GLuint>(c.raster_shm_size);
-  GLuint font_shm_id = static_cast<GLuint>(c.font_shm_id);
-  GLuint font_shm_offset = static_cast<GLuint>(c.font_shm_offset);
-  GLuint font_shm_size = static_cast<GLuint>(c.font_shm_size);
-  return DoRasterCHROMIUM(raster_shm_id, raster_shm_offset, raster_shm_size,
-                          font_shm_id, font_shm_offset, font_shm_size);
->>>>>>> theirs
 }
 
 void RasterDecoderImpl::DoEndRasterCHROMIUM() {
