@@ -140,7 +140,7 @@ if (current_toolchain == starboard_toolchain) {
     testonly = true
 
     deps = [
-      "//starboard:starboard_with_main",
+      "//starboard:starboard_group",
       "//starboard/common",
       "//testing/gmock",
       "//testing/gtest",
@@ -160,6 +160,7 @@ if (current_toolchain == starboard_toolchain) {
       ]
       if (use_asan) {
         sources += [ "dl_iterate_phdr_override_test.cc" ]
+        deps += [ ":evergreen_info" ]
       }
       deps += [
         ":copy_elf_loader_testdata",

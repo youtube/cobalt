@@ -33,12 +33,7 @@ if (!is_cobalt) {
       deps += [ "//$starboard_path/platform_targets" ]
     }
 
-    if (platform_tests_path == "") {
-      deps += [
-        ":starboard_platform_tests($starboard_toolchain)",
-        ":starboard_platform_tests_install($starboard_toolchain)",
-      ]
-    } else {
+    if (platform_tests_path != "") {
       deps += [ platform_tests_path ]
     }
 
@@ -217,6 +212,7 @@ if (current_toolchain == starboard_toolchain) {
     deps = [ ":starboard" ]
   }
 
+<<<<<<< ours
   if (platform_tests_path == "") {
     # If 'starboard_platform_tests' is not defined by the platform, then an
     # empty 'starboard_platform_tests' target is defined.
@@ -241,6 +237,13 @@ if (current_toolchain == starboard_toolchain) {
   }
 
   if (is_cobalt_hermetic_build) {
+=======
+  # Where Starboard is built in the default toolchain, on Android and tvOS,
+  # `test()` packages the tests for the device. Otherwise, the default
+  # toolchain defines a group of the same name below, which gives the
+  # executable a label that ninja can build.
+  if (is_starboard) {
+>>>>>>> theirs
     _starboard_unittests_target_type = "executable"
   } else {
     _starboard_unittests_target_type = "source_set"
