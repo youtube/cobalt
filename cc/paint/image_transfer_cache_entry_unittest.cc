@@ -52,6 +52,11 @@
 #include "ui/gl/init/create_gr_gl_interface.h"
 #include "ui/gl/init/gl_factory.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/functional/callback_helpers.h"
+#include "base/test/bind.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 namespace {
 
@@ -451,6 +456,40 @@ TEST(ImageTransferCacheEntryTestNoYUV, CPUImageAddMipsLater) {
   EXPECT_EQ(pre_mip_image, service_entry.image());
 }
 
+#if BUILDFLAG(IS_COBALT)
+// Clearing one owner's payloads must keep other owners' in-flight payloads.
+TEST(ImageTransferCacheEntryInProcessTest, ClearInProcessRegistryIsPerOwner) {
+  SkBitmap bitmap;
+  bitmap.allocPixels(SkImageInfo::MakeN32Premul(4, 4));
+  ClientImageTransferCacheEntry client_entry(
+      ClientImageTransferCacheEntry::Image(&bitmap.pixmap()),
+      /*needs_mips=*/false);
+  const uint32_t size = client_entry.SerializedSizeInProcess();
+  auto destroyed_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
+  auto live_storage = PaintOpWriter::AllocateAlignedBuffer<uint8_t>(size);
+
+  int destroyed_context = 1;
+  int live_context = 2;
+  bool destroyed_payload_freed = false;
+  bool live_payload_freed = false;
+  ASSERT_TRUE(client_entry.SerializeInProcess(
+      base::span(destroyed_storage.get(), size), &destroyed_context,
+      base::ScopedClosureRunner(base::BindLambdaForTesting(
+          [&] { destroyed_payload_freed = true; }))));
+  ASSERT_TRUE(client_entry.SerializeInProcess(
+      base::span(live_storage.get(), size), &live_context,
+      base::ScopedClosureRunner(
+          base::BindLambdaForTesting([&] { live_payload_freed = true; }))));
+
+  ClientImageTransferCacheEntry::ClearInProcessRegistry(&destroyed_context);
+  EXPECT_TRUE(destroyed_payload_freed);
+  EXPECT_FALSE(live_payload_freed);
+
+  // Still registered until its own owner is cleared.
+  ClientImageTransferCacheEntry::ClearInProcessRegistry(&live_context);
+  EXPECT_TRUE(live_payload_freed);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 
 }  // namespace

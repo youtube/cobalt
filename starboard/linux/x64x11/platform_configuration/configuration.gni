@@ -12,7 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import(
-    "//starboard/linux/x64x11/shared/platform_configuration/configuration.gni")
+if (current_toolchain == default_toolchain &&
+    build_with_separate_cobalt_toolchain) {
+  import("//starboard/build/config/modular/x64/configuration.gni")
+  platform_tests_path =
+      "//starboard/linux/shared:starboard_platform_tests($starboard_toolchain)"
+  cobalt_font_package = "standard"
+} else {
+  import("//starboard/linux/shared/platform_configuration/configuration.gni")
+
+  sb_evergreen_compatible_use_libunwind = use_evergreen
+
+  sabi_path = "//starboard/sabi/x64/sysv/sabi-v$sb_api_version.json"
+}
 
 gl_type = "angle"

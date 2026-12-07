@@ -17,6 +17,8 @@
 #include <utility>
 
 #include "base/compiler_specific.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/notreached.h"
@@ -116,7 +118,8 @@ class ProxyMediaResource : public MediaResource {
 };
 
 // A RendererClient implementation that intercepts statistics updates to post
-// them directly to the bypass bridge.
+// them directly to the bypass bridge and cancels bypass media time updates on
+// terminal renderer events (OnError / OnEnded), matching MojoRendererService.
 //
 // Lifetime and Ownership: Owned by StarboardRendererWrapper and exists for the
 // duration of the active media bypass session.
@@ -127,17 +130,30 @@ class ProxyMediaResource : public MediaResource {
 class ProxyRendererClient final : public RendererClient {
  public:
   ProxyRendererClient(RendererClient* client,
-                      scoped_refptr<MojoRendererBypassBridge> bridge)
-      : client_(client), bridge_(bridge) {
+                      scoped_refptr<MojoRendererBypassBridge> bridge,
+                      base::RepeatingClosure stop_time_updates_cb)
+      : client_(client),
+        bridge_(std::move(bridge)),
+        stop_time_updates_cb_(std::move(stop_time_updates_cb)) {
     DCHECK(client);
   }
   ~ProxyRendererClient() = default;
 
-  void OnError(PipelineStatus status) override { client_->OnError(status); }
+  void OnError(PipelineStatus status) override {
+    if (stop_time_updates_cb_) {
+      stop_time_updates_cb_.Run();
+    }
+    client_->OnError(status);
+  }
   void OnFallback(PipelineStatus fallback) override {
     client_->OnFallback(fallback);
   }
-  void OnEnded() override { client_->OnEnded(); }
+  void OnEnded() override {
+    if (stop_time_updates_cb_) {
+      stop_time_updates_cb_.Run();
+    }
+    client_->OnEnded();
+  }
   void OnStatisticsUpdate(const PipelineStatistics& stats) override {
     if (bridge_) {
       bridge_->PostStatisticsUpdate(stats);
@@ -169,6 +185,7 @@ class ProxyRendererClient final : public RendererClient {
  private:
   raw_ptr<RendererClient> client_;
   scoped_refptr<MojoRendererBypassBridge> bridge_;
+  base::RepeatingClosure stop_time_updates_cb_;
 };
 
 StarboardRendererWrapper::StarboardRendererWrapper(
@@ -262,6 +279,9 @@ void StarboardRendererWrapper::Initialize(MediaResource* media_resource,
   GetRenderer()->SetEncryptedMediaInitDataCB(
       base::BindRepeating(&StarboardRendererWrapper::OnEncryptedMediaInitData,
                           weak_factory_.GetWeakPtr()));
+  GetRenderer()->SetUrlPlayerMetadataCB(
+      base::BindRepeating(&StarboardRendererWrapper::OnUrlPlayerMetadata,
+                          weak_factory_.GetWeakPtr()));
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
   base::ScopedClosureRunner scoped_init_cb(
@@ -287,25 +307,20 @@ void StarboardRendererWrapper::Initialize(MediaResource* media_resource,
 
 void StarboardRendererWrapper::Flush(base::OnceClosure flush_cb) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  StopMediaTimePolling();
+  CancelPeriodicMediaTimeUpdates();
   GetRenderer()->Flush(std::move(flush_cb));
 }
 
 void StarboardRendererWrapper::StartPlayingFrom(base::TimeDelta time) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   GetRenderer()->StartPlayingFrom(time);
-  StartMediaTimePollingIfNeeded();
+  SchedulePeriodicMediaTimeUpdates();
 }
 
 void StarboardRendererWrapper::SetPlaybackRate(double playback_rate) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   playback_rate_ = playback_rate;
   GetRenderer()->SetPlaybackRate(playback_rate);
-  if (playback_rate_ > 0) {
-    StartMediaTimePollingIfNeeded();
-  } else {
-    StopMediaTimePolling();
-  }
 }
 
 void StarboardRendererWrapper::SetVolume(float volume) {
@@ -537,9 +552,17 @@ void StarboardRendererWrapper::InitializeWithBypassBridge(
 }
 
 #if BUILDFLAG(IS_IOS_TVOS)
-void StarboardRendererWrapper::SetSourceUrl(const std::string& source_url) {
+void StarboardRendererWrapper::InitializeWithUrl(
+    const std::string& url,
+    InitializeWithUrlCallback callback) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  GetRenderer()->SetSourceUrl(source_url);
+  if (url.empty()) {
+    LOG(ERROR) << "[UrlPlayer] " << __func__ << ": Empty source URL.";
+    std::move(callback).Run(false);
+    return;
+  }
+  GetRenderer()->SetSourceUrl(url);
+  std::move(callback).Run(true);
 }
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
@@ -593,8 +616,11 @@ void StarboardRendererWrapper::ContinueInitialization(
           base::Unretained(this)));
 
   if (bypass_bridge_) {
-    proxy_renderer_client_ =
-        std::make_unique<ProxyRendererClient>(client, bypass_bridge_);
+    proxy_renderer_client_ = std::make_unique<ProxyRendererClient>(
+        client, bypass_bridge_,
+        base::BindRepeating(
+            &StarboardRendererWrapper::CancelPeriodicMediaTimeUpdates,
+            weak_factory_.GetWeakPtr()));
     client = proxy_renderer_client_.get();
   }
 
@@ -603,32 +629,50 @@ void StarboardRendererWrapper::ContinueInitialization(
       client, std::move(init_cb));
 }
 
-void StarboardRendererWrapper::PollMediaTime() {
+void StarboardRendererWrapper::UpdateMediaTime(bool force) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   if (!bypass_bridge_) {
     return;
   }
-  base::TimeDelta media_time = GetRenderer()->GetMediaTime();
-  base::TimeDelta max_time = media_time + 2 * kTimeUpdateInterval;
+
+  const base::TimeDelta media_time = GetRenderer()->GetMediaTime();
+  if (!force && media_time == last_media_time_) {
+    return;
+  }
+
+  base::TimeDelta max_time = media_time;
+  // Allow some slop to account for delays in scheduling time update tasks.
+  // Matches MojoRendererService::UpdateMediaTime().
+  if (time_update_timer_.IsRunning() && playback_rate_ > 0) {
+    max_time += 2 * kTimeUpdateInterval;
+  }
+
   bypass_bridge_->PostTimeUpdate(media_time, max_time, base::TimeTicks::Now());
+  last_media_time_ = media_time;
 }
 
-void StarboardRendererWrapper::StartMediaTimePollingIfNeeded() {
+void StarboardRendererWrapper::CancelPeriodicMediaTimeUpdates() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   if (!bypass_bridge_) {
     return;
   }
-  if (playback_rate_ > 0 && !time_update_timer_.IsRunning()) {
-    time_update_timer_.Start(FROM_HERE, kTimeUpdateInterval, this,
-                             &StarboardRendererWrapper::PollMediaTime);
-  }
+  time_update_timer_.Stop();
+  UpdateMediaTime(/*force=*/false);
 }
 
-void StarboardRendererWrapper::StopMediaTimePolling() {
+void StarboardRendererWrapper::SchedulePeriodicMediaTimeUpdates() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (time_update_timer_.IsRunning()) {
-    time_update_timer_.Stop();
+  if (!bypass_bridge_) {
+    return;
   }
+  // Stop first, so that the forced update below never carries the allowance
+  // even if this is called while the timer is still running.
+  time_update_timer_.Stop();
+  UpdateMediaTime(/*force=*/true);
+  time_update_timer_.Start(
+      FROM_HERE, kTimeUpdateInterval,
+      base::BindRepeating(&StarboardRendererWrapper::UpdateMediaTime,
+                          weak_factory_.GetWeakPtr(), /*force=*/false));
 }
 
 void StarboardRendererWrapper::OnPaintVideoHoleFrameByStarboard(
@@ -667,6 +711,13 @@ void StarboardRendererWrapper::OnBufferedTimeRangesChange(
     base::TimeDelta length) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   client_extension_remote_->OnBufferedTimeRangesChange(start, length);
+}
+
+void StarboardRendererWrapper::OnUrlPlayerMetadata(
+    base::TimeDelta duration,
+    const gfx::Size& natural_size) {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  client_extension_remote_->OnUrlPlayerMetadata(duration, natural_size);
 }
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 

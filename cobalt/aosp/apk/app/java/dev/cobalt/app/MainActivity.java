@@ -19,11 +19,18 @@ import static dev.cobalt.util.Log.TAG;
 import android.app.Activity;
 import android.app.Service;
 import android.graphics.PixelFormat;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.Window;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+import androidx.annotation.RequiresApi;
 import dev.cobalt.coat.BaseCobaltActivity;
 import dev.cobalt.coat.BaseStarboardBridge;
 import dev.cobalt.coat.CobaltService;
@@ -68,6 +75,17 @@ public class MainActivity extends BaseCobaltActivity {
     // the cache and assert, until they can be forwarded to libcobalt.
     UmaRecorderHolder.setNonNativeDelegate(new DiscardingUmaRecorder());
   }
+
+  // Uptime (ms) of the last physical/hardware back key event that dispatchKeyEvent() forwarded
+  // to Starboard, or 0 if there is none. On Android 13+ (API >= 33) with predictive back enabled,
+  // a physical back press can reach the app both as key events and as an OnBackInvokedCallback,
+  // and the callback may run after the ACTION_UP has already been dispatched. To avoid
+  // double-triggering back navigation in the web app (which maps back to Escape), the callback
+  // ignores invocations that arrive within PHYSICAL_BACK_KEY_WINDOW_MS.
+  private static final long PHYSICAL_BACK_KEY_WINDOW_MS = 500;
+  private long mLastPhysicalBackKeyTime;
+
+  private Object mBackInvokedCallback;
 
   @NativeMethods
   interface Natives {
@@ -180,6 +198,87 @@ public class MainActivity extends BaseCobaltActivity {
 
     mVideoSurfaceView = new VideoSurfaceView(this);
     setContentView(mVideoSurfaceView);
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      mBackInvokedCallback = OnBackInvokedHelper.register(this);
+    }
+  }
+
+  /**
+   * Forwards predictive back (OnBackInvokedCallback) to Starboard as a BACK key press, so BACK
+   * doesn't finish the Activity. It is isolated in a {@code @RequiresApi(api = 33)} because it's
+   * the minimum level required for using the OnBackInvokedCallback to handle predictive back
+   * events. The helper class itself is stateless and never instantiated; each registered {@link
+   * Callback} lives from MainActivity.onCreate() until MainActivity.onDestroy().
+   */
+  @RequiresApi(api = 33)
+  private static class OnBackInvokedHelper {
+    private static final Handler sHandler = new Handler(Looper.getMainLooper());
+
+    // Delay before the ACTION_UP, so the web page's focus manager doesn't see the key-up before
+    // a page transition finishes.
+    private static final long KEY_UP_DELAY_MS = 100;
+
+    private static final class Callback implements OnBackInvokedCallback {
+      private final MainActivity mActivity;
+      private Runnable mPendingKeyUp;
+
+      Callback(MainActivity activity) {
+        mActivity = activity;
+      }
+
+      @Override
+      public void onBackInvoked() {
+        long lastPhysicalBackKeyTime = mActivity.mLastPhysicalBackKeyTime;
+        if (lastPhysicalBackKeyTime != 0
+            && SystemClock.uptimeMillis() - lastPhysicalBackKeyTime < PHYSICAL_BACK_KEY_WINDOW_MS) {
+          return; // dispatchKeyEvent() already forwards this press.
+        }
+        // Flush the previous press's ACTION_UP first, so a quick double BACK reaches Starboard
+        // as two DOWN/UP pairs instead of DOWN, DOWN, UP, UP.
+        if (cancelPendingKeyUp()) {
+          mActivity.sendBackKey(KeyEvent.ACTION_UP);
+        }
+        mActivity.sendBackKey(KeyEvent.ACTION_DOWN);
+        mPendingKeyUp =
+            () -> {
+              mPendingKeyUp = null;
+              if (!mActivity.isDestroyed() && !mActivity.isFinishing()) {
+                mActivity.sendBackKey(KeyEvent.ACTION_UP);
+              }
+            };
+        sHandler.postDelayed(mPendingKeyUp, KEY_UP_DELAY_MS);
+      }
+
+      /** Cancels the pending ACTION_UP, if any. Returns whether one was pending. */
+      boolean cancelPendingKeyUp() {
+        if (mPendingKeyUp == null) {
+          return false;
+        }
+        sHandler.removeCallbacks(mPendingKeyUp);
+        mPendingKeyUp = null;
+        return true;
+      }
+    }
+
+    static Object register(MainActivity activity) {
+      Callback callback = new Callback(activity);
+      activity
+          .getOnBackInvokedDispatcher()
+          .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+      return callback;
+    }
+
+    static void unregister(MainActivity activity, Object callback) {
+      Callback cb = (Callback) callback;
+      // Drop the pending ACTION_UP so the main looper doesn't keep the destroyed Activity alive.
+      cb.cancelPendingKeyUp();
+      activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(cb);
+    }
+  }
+
+  private void sendBackKey(int action) {
+    MainActivityJni.get().nativeSendKeyEvent(KeyEvent.KEYCODE_BACK, action, 0, 0);
   }
 
   /**
@@ -214,6 +313,7 @@ public class MainActivity extends BaseCobaltActivity {
 
   @Override
   protected void onPause() {
+    mLastPhysicalBackKeyTime = 0;
     // Blurred, not concealed, the surface is still alive.
     MainActivityJni.get().nativeSendBlurEvent();
     super.onPause();
@@ -237,6 +337,10 @@ public class MainActivity extends BaseCobaltActivity {
     if (isFinishing()) {
       MainActivityJni.get().nativeSendStopEvent();
     }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && mBackInvokedCallback != null) {
+      OnBackInvokedHelper.unregister(this, mBackInvokedCallback);
+      mBackInvokedCallback = null;
+    }
     super.onDestroy();
   }
 
@@ -249,6 +353,11 @@ public class MainActivity extends BaseCobaltActivity {
                 event.getAction(),
                 event.getUnicodeChar(),
                 event.getMetaState());
+    // Only a press Starboard actually received should suppress the predictive back callback.
+    // During cold start, before ApplicationAOSP exists, nativeSendKeyEvent() returns false.
+    if (handled && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+      mLastPhysicalBackKeyTime = SystemClock.uptimeMillis();
+    }
     return handled || super.dispatchKeyEvent(event);
   }
 

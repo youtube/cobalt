@@ -31,10 +31,40 @@ if (starboard_target_type == "") {
 }
 
 template("starboard_platform_target") {
+  group("${target_name}_deps") {
+    visibility = [ ":*" ]
+
+    all_dependent_configs = [
+      "//starboard/build/config/sabi",
+      "//starboard/build/config:starboard",
+    ]
+
+    # iOS links the library statically, so it needs no rpath.
+    if (target_os != "ios") {
+      all_dependent_configs +=
+          [ "//build/config/gcc:rpath_for_built_shared_libraries" ]
+    }
+
+    public_deps = [
+      "//starboard/common",
+      "//starboard/egl_and_gles",
+      "//starboard/shared/starboard:feature_list",
+    ]
+    if (!sb_is_evergreen) {
+      public_deps += [ "//$starboard_path:starboard_platform" ]
+    }
+    if (is_cobalt_hermetic_build) {
+      # Include the POSIX ABI wrappers that translate the calls of the
+      # musl-based Cobalt code.
+      public_deps +=
+          [ "//starboard/shared/modular:starboard_layer_posix_abi_wrappers" ]
+    }
+  }
+
   target(starboard_target_type, target_name) {
     forward_variables_from(invoker, [ "extra_configs" ])
     visibility = [
-      ":starboard_group",
+      ":*",
       ":starboard_group($default_toolchain)",
     ]
 
@@ -46,24 +76,6 @@ template("starboard_platform_target") {
       configs += extra_configs
     }
 
-    all_dependent_configs = [
-      "//starboard/build/config/sabi",
-      "//starboard/build/config:starboard",
-    ]
-
-    public_deps = [
-      "//starboard/common",
-      "//starboard/egl_and_gles",
-      "//starboard/shared/starboard:feature_list",
-    ]
-    if (!sb_is_evergreen) {
-      public_deps += [ "//$starboard_path:starboard_platform" ]
-    }
-    if (sb_is_modular) {
-      # For modular builds (including Evergreen), include POSIX ABI wrappers that
-      # handle cross-compatibility with musl-based Cobalt code.
-      public_deps +=
-          [ "//starboard/shared/modular:starboard_layer_posix_abi_wrappers" ]
-    }
+    public_deps = [ ":${target_name}_deps" ]
   }
 }

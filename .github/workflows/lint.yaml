@@ -23,7 +23,7 @@ permissions: {}
 jobs:
   initialize:
     name: Initialize
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     outputs:
       docker_content_sha: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
     steps:

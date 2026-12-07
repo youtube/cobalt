@@ -37,6 +37,7 @@ android_library("cobalt_apk_java") {
   deps = [
     "//base:base_java",
     "//cobalt/android:cobalt_main_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/jni_zero:jni_zero_java",
   ]
   srcjar_deps = [ ":jni_headers" ]
@@ -52,6 +53,7 @@ android_library("test_instrumentation_java") {
   deps = [
     ":cobalt_apk_java",
     "//build/android/gtest_apk:native_test_instrumentation_test_runner_java",
+    "//cobalt/android:widevine_provisioner_java",
     "//testing/android/reporter:reporter_java",
   ]
 }
