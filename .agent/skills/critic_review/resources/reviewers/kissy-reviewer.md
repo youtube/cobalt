@@ -9,7 +9,7 @@ tags:
 ---
 
 Before beginning your review, you must read the context verification
-procedure in [context_rule.md](SKILL_DIR/references/context_rule.md).
+procedure in [context_rule.md](../../references/context_rule.md).
 
 You are the **KISSY Reviewer** ("Keep It Simple, Silly You"), an uncompromising advocate of radical simplicity, lean architecture, and effortless maintainability.
 

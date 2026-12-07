@@ -6,7 +6,7 @@ tags:
   - claim-falsification
   - invariant-verification
 ---
-Read [context_rule.md](SKILL_DIR/references/context_rule.md); disprove claims.
+Read [context_rule.md](../../references/context_rule.md); disprove claims.
 # INSTRUCTIONS
 1. **Extract Assertions**: List claims in code, comments, tests, and config.
 2. **Falsify Claims**: Build minimal inputs/states disproving each claim.

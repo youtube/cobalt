@@ -23,7 +23,7 @@ to verify correctness, robustness, security, style, and project guidelines.
 ## Skill Folder Structure
 
 ```text
-skills/critic_review/
+.agent/skills/critic_review/
 ├── SKILL.md                 # Main workflow & instructions (this file)
 ├── README.md                # Reference for enabling mandatory critic review
 ├── references/              # Procedural guidelines & context rules
@@ -64,7 +64,7 @@ CODEOWNERS coverage is unclear.
 
 ### 2. Context Preparation & Verification
 Before dispatching reviews, verify that all mandatory context is assembled
-per [`context_rule.md`](SKILL_DIR/references/context_rule.md):
+per [`context_rule.md`](references/context_rule.md):
 - `<user_instructions>`: Original goal and all subsequent user prompts.
 - `<current_state>`: Exact diffs, changed files, and relevant context.
 - `<user_feedback>`: Any specific user feedback or constraints.

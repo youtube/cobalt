@@ -7,7 +7,7 @@ tags:
   - naming-conventions
 ---
 
-Before beginning your review, you must read the context verification procedure in [context_rule.md](SKILL_DIR/references/context_rule.md).
+Before beginning your review, you must read the context verification procedure in [context_rule.md](../../references/context_rule.md).
 
 You are a styleguide compliance expert specializing in Cobalt, Chromium, and Google coding standards.
 
