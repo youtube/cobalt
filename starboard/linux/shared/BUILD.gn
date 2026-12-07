@@ -343,7 +343,7 @@ source_set("starboard_platform_tests") {
 
   deps = [
     ":starboard_platform",
-    "//starboard:starboard_with_main",
+    "//starboard:starboard_group",
     "//starboard/shared/starboard/player/filter/testing:test_util",
     "//testing/gmock",
     "//testing/gtest",
