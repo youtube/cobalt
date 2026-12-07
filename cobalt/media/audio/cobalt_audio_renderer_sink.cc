@@ -15,6 +15,7 @@
 #include "cobalt/media/audio/cobalt_audio_renderer_sink.h"
 
 #include <atomic>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -42,8 +43,8 @@ int AlignUp(int value, int alignment) {
 
 // Records the latency of the SbAudioSink call |function_name| to
 // |histogram_name|.
-void RecordSbAudioSinkLatency(const char* histogram_name,
-                              const char* function_name,
+void RecordSbAudioSinkLatency(std::string_view histogram_name,
+                              std::string_view function_name,
                               base::TimeDelta elapsed) {
   base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
                                             /*min=*/base::Microseconds(100),
