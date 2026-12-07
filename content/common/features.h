@@ -69,6 +69,8 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kCancelCompositionWhenWindowLosesFocus);
 #endif  // BUILDFLAG(IS_MAC)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCDPScreenshotNewSurface);
 #if BUILDFLAG(IS_COBALT)
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kCobaltAllowCriticalMemoryPressureHandlingInForeground);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden);
 #endif  // BUILDFLAG(IS_COBALT)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCodeCacheDeletionWithoutFilter);

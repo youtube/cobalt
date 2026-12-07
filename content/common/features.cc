@@ -155,6 +155,13 @@ BASE_FEATURE(kCancelCompositionWhenWindowLosesFocus,
 BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+// When enabled, allows CRITICAL memory pressure notifications to be forwarded
+// to V8 isolates even while the renderer is in the foreground instead of
+// downgrading them to MODERATE.
+BASE_FEATURE(kCobaltAllowCriticalMemoryPressureHandlingInForeground,
+             "CobaltAllowCriticalMemoryPressureHandlingInForeground",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // When enabled, RenderThreadImpl::EstablishGpuChannelSync() returns nullptr
 // immediately while the renderer process is hidden instead of blocking the
 // renderer main thread waiting for GPU channel establishment during background
