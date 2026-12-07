@@ -84,6 +84,7 @@ Integration Test Guidelines:
   4. Verify `.github/AUTOROLL` cursor file content matches expected state.
 """
 
+import contextlib
 import io
 import json
 import os
@@ -91,6 +92,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 # Add current directory to path
@@ -1215,6 +1217,104 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(cb, self.git('branch', '--list', cb).stdout)
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
+
+
+class TestConflictPRReviewers(unittest.TestCase):
+  """Unit tests for requesting original authors on conflict PRs."""
+
+  def test_get_original_author_from_pr(self):
+    msg = ('CONFLICTED Cherry pick PR #42: Fix\n\n'
+           'Refer to original PR: #42\n\n'
+           '(cherry picked from commit abc1234)')
+    with patch.object(lib, 'get_out', return_value='alice\n') as mock_get:
+      self.assertEqual(lib.get_original_author('youtube/cobalt', msg), 'alice')
+    mock_get.assert_called_once_with([
+        'gh', 'api', 'repos/youtube/cobalt/pulls/42', '--jq',
+        'select(.user.type == "User") | .user.login // empty'
+    ])
+
+  def test_get_original_author_falls_back_to_last_cherry_pick_sha(self):
+    msg = ('CONFLICTED Cherry pick PR #42: Reland\n\n'
+           'Refer to original PR: #42\n\n'
+           'Quoted earlier: (cherry picked from commit 1111111)\n\n'
+           '(cherry picked from commit 2222222)')
+    with patch.object(lib, 'get_out', side_effect=['', 'bob\n']) as mock_get:
+      self.assertEqual(lib.get_original_author('youtube/cobalt', msg), 'bob')
+    self.assertEqual(mock_get.call_args_list, [
+        mock.call([
+            'gh', 'api', 'repos/youtube/cobalt/pulls/42', '--jq',
+            'select(.user.type == "User") | .user.login // empty'
+        ]),
+        mock.call([
+            'gh', 'api', 'repos/youtube/cobalt/commits/2222222', '--jq',
+            'select(.author.type == "User") | .author.login // empty'
+        ]),
+    ])
+
+  def test_get_original_author_direct_commit_ignores_quoted_pr_in_body(self):
+    msg = ('CONFLICTED Cherry pick commit deadbeef: Direct\n\n'
+           'Refer to original commit: deadbeef\n\n'
+           'Refer to original PR: #999\n\n'
+           '(cherry picked from commit deadbeef)')
+    with patch.object(lib, 'get_out', return_value='carol\n') as mock_get:
+      self.assertEqual(lib.get_original_author('youtube/cobalt', msg), 'carol')
+    mock_get.assert_called_once_with([
+        'gh', 'api', 'repos/youtube/cobalt/commits/deadbeef', '--jq',
+        'select(.author.type == "User") | .author.login // empty'
+    ])
+
+  def test_add_original_author_reviewer_adds_author(self):
+    msg = 'Refer to original PR: #42\n(cherry picked from commit abc1234)'
+    ok = subprocess.CompletedProcess([], 0, '', '')
+    with patch.object(
+        lib, 'get_out', side_effect=[msg, 'alice\n']), patch.object(
+            subprocess, 'run', return_value=ok) as mock_run:
+      lib.add_original_author_reviewer('youtube/cobalt', '900', 'conflict-br',
+                                       ['linxinan-yt', 'oxve', 'briantting'])
+    mock_run.assert_called_once_with([
+        'gh', 'api', '-X', 'POST',
+        'repos/youtube/cobalt/pulls/900/requested_reviewers', '-f',
+        'reviewers[]=alice'
+    ],
+                                     capture_output=True,
+                                     text=True,
+                                     check=False)
+
+  def test_add_original_author_reviewer_skips_excluded_case_insensitive(self):
+    msg = 'Refer to original PR: #42'
+    with patch.object(
+        lib, 'get_out',
+        side_effect=[msg, 'Oxve\n']), patch.object(subprocess,
+                                                   'run') as mock_run:
+      lib.add_original_author_reviewer('youtube/cobalt', '900', 'conflict-br',
+                                       ['oxve'])
+    mock_run.assert_not_called()
+
+  def test_add_original_author_reviewer_warns_on_http_422(self):
+    msg = 'Refer to original PR: #42'
+    err = subprocess.CompletedProcess(
+        [], 1, '', 'gh: Reviews may only be requested from collaborators '
+        '(HTTP 422)')
+    stdout_buf = io.StringIO()
+    with patch.object(
+        lib, 'get_out', side_effect=[msg, 'external-dev\n']), patch.object(
+            subprocess, 'run',
+            return_value=err), contextlib.redirect_stdout(stdout_buf):
+      lib.add_original_author_reviewer('youtube/cobalt', '900', 'conflict-br',
+                                       ['oxve'])
+    self.assertIn('::warning::', stdout_buf.getvalue())
+    self.assertIn('external-dev', stdout_buf.getvalue())
+
+  def test_add_original_author_reviewer_raises_on_non_422_error(self):
+    msg = 'Refer to original PR: #42'
+    err = subprocess.CompletedProcess([], 1, '',
+                                      'gh: Bad credentials (HTTP 401)')
+    with patch.object(
+        lib, 'get_out', side_effect=[msg, 'alice\n']), patch.object(
+            subprocess, 'run', return_value=err):
+      with self.assertRaises(subprocess.CalledProcessError):
+        lib.add_original_author_reviewer('youtube/cobalt', '900', 'conflict-br',
+                                         ['oxve'])
 
 
 if __name__ == '__main__':

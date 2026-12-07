@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Library for autoroller scripts."""
+import argparse
 from collections import defaultdict
 import enum
 import json
@@ -79,15 +80,20 @@ def get_commits(branch, start):
   return commits
 
 
+_CHERRY_PICK_SHA_RE = r'\(cherry picked from commit ([0-9a-fA-F]+)\)'
+_ORIGINAL_PR_PREFIX_RE = (r'Refer to (?:the )?original PR: '
+                          r'(?:https://github\.com/[^/]+/[^/]+/pull/)?#?')
+_ORIGINAL_HEADER_RE = re.compile(
+    rf'^(?:{_ORIGINAL_PR_PREFIX_RE}(?P<pr>\d+)|'
+    r'Refer to original commit: (?P<sha>[0-9a-fA-F]+))$', re.MULTILINE)
+
+
 def get_rolled_source_items(rev_range):
   """Returns (rolled_shas, rolled_pr_nums) cherry-picked in rev_range."""
   output = get_out(['git', 'log', rev_range, '--format=%B'])
-  shas = set(
-      re.findall(r'\(cherry picked from commit ([0-9a-fA-F]+)\)', output))
+  shas = set(re.findall(_CHERRY_PICK_SHA_RE, output))
   prs = set()
-  pattern = (r'(?:Refer to (?:the )?original PR: '
-             r'(?:https://github\.com/[^/]+/[^/]+/pull/)?#?|'
-             r'Cherry pick PR #)(\d+)')
+  pattern = rf'(?:{_ORIGINAL_PR_PREFIX_RE}|Cherry pick PR #)(\d+)'
   for m in re.finditer(pattern, output):
     prs.add(int(m.group(1)))
   for block in re.findall(
@@ -301,3 +307,70 @@ def apply_and_commit(action,
       '-m', msg
   ])
   return result, unmerged_files
+
+
+def get_original_author(repo, commit_msg):
+  """Returns the GitHub login of the original PR or commit author, or None."""
+  header = _ORIGINAL_HEADER_RE.search(commit_msg)
+  pr_num = header.group('pr') if header else None
+  sha = header.group('sha') if header else None
+  if not sha:
+    sha_matches = re.findall(_CHERRY_PICK_SHA_RE, commit_msg)
+    sha = sha_matches[-1] if sha_matches else None
+
+  queries = []
+  if pr_num:
+    queries.append((f'repos/{repo}/pulls/{pr_num}',
+                    'select(.user.type == "User") | .user.login // empty'))
+  if sha:
+    queries.append((f'repos/{repo}/commits/{sha}',
+                    'select(.author.type == "User") | .author.login // empty'))
+
+  for endpoint, jq_expr in queries:
+    login = get_out(['gh', 'api', endpoint, '--jq', jq_expr]).strip()
+    if login:
+      return login
+  return None
+
+
+def add_original_author_reviewer(repo, pr_number, branch, existing_reviewers):
+  """Requests the original change author as reviewer on a conflict PR."""
+  commit_msg = get_out(['git', 'log', '-1', '--format=%B', branch])
+  author = get_original_author(repo, commit_msg)
+  if not author or author.lower() in {r.lower() for r in existing_reviewers}:
+    return
+
+  result = subprocess.run([
+      'gh', 'api', '-X', 'POST',
+      f'repos/{repo}/pulls/{pr_number}/requested_reviewers', '-f',
+      f'reviewers[]={author}'
+  ],
+                          capture_output=True,
+                          text=True,
+                          check=False)
+  if result.returncode == 0:
+    return
+  if 'HTTP 422' in result.stderr:
+    print(
+        f'::warning::Could not request review from original author '
+        f"'{author}' on PR #{pr_number}: {result.stderr.strip()}",
+        flush=True)
+    return
+  raise subprocess.CalledProcessError(result.returncode, result.args,
+                                      result.stdout, result.stderr)
+
+
+def main(argv=None):
+  parser = argparse.ArgumentParser(
+      description='Add original author as reviewer on a conflict PR.')
+  parser.add_argument('--repo', required=True)
+  parser.add_argument('--pr-number', required=True)
+  parser.add_argument('--branch', required=True)
+  parser.add_argument('--exclude', nargs='*', default=[])
+  args = parser.parse_args(argv)
+  add_original_author_reviewer(args.repo, args.pr_number, args.branch,
+                               args.exclude)
+
+
+if __name__ == '__main__':
+  main()
