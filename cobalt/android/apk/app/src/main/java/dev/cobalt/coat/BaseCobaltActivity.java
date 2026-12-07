@@ -25,7 +25,12 @@ import android.content.pm.PackageManager.NameNotFoundException;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
+import android.util.SparseArray;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.view.ViewParent;
@@ -36,6 +41,8 @@ import dev.cobalt.util.Log;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -303,6 +310,107 @@ public abstract class BaseCobaltActivity extends Activity {
           // where the view would be in a UI layout and to set the surface transform matrix to
           // match the view's size.
           mVideoSurfaceView.setLayoutParams(layoutParams);
+        });
+  }
+
+  // Extra video surfaces for a second punch-out player (e.g. a second
+  // hardware-protected video), one SurfaceView per player, see
+  // starboard/android/shared/video_surface_registry.h. Each sits above the
+  // shared mVideoSurfaceView (setZOrderMediaOverlay) and below the app UI, the
+  // usual picture-in-picture layering. Only accessed on the UI thread.
+  private static final long EXTRA_VIDEO_SURFACE_TIMEOUT_MS = 2000;
+  private final SparseArray<SurfaceView> mExtraVideoSurfaceViews = new SparseArray<>();
+
+  /**
+   * Adds a SurfaceView for extra video surface |id| and returns its Surface, or null. Waits for
+   * the UI thread, so it must not be called on it.
+   */
+  public Surface createExtraVideoSurface(final int id) {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      Log.e(TAG, "createExtraVideoSurface() called on the UI thread");
+      return null;
+    }
+    final CountDownLatch created = new CountDownLatch(1);
+    final Surface[] surface = new Surface[1];
+    runOnUiThread(
+        () -> {
+          if (mVideoSurfaceView == null
+              || !(mVideoSurfaceView.getParent() instanceof FrameLayout parent)) {
+            Log.w(TAG, "No video surface view to add extra video surface " + id + " next to");
+            created.countDown();
+            return;
+          }
+          SurfaceView view = new SurfaceView(this);
+          view.setZOrderMediaOverlay(true);
+          view.getHolder()
+              .addCallback(
+                  new SurfaceHolder.Callback() {
+                    @Override
+                    public void surfaceCreated(SurfaceHolder holder) {
+                      surface[0] = holder.getSurface();
+                      created.countDown();
+                    }
+
+                    @Override
+                    public void surfaceChanged(
+                        SurfaceHolder holder, int format, int width, int height) {}
+
+                    @Override
+                    public void surfaceDestroyed(SurfaceHolder holder) {
+                      Log.i(TAG, "Extra video surface " + id + " destroyed");
+                    }
+                  });
+          // A tiny size until the player sets its bounds, so it never covers the screen.
+          FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
+          params.gravity = Gravity.TOP | Gravity.LEFT;
+          parent.addView(view, parent.indexOfChild(mVideoSurfaceView) + 1, params);
+          mExtraVideoSurfaceViews.put(id, view);
+          Log.i(TAG, "Added extra video surface view " + id);
+        });
+    try {
+      if (!created.await(EXTRA_VIDEO_SURFACE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+        Log.w(TAG, "Timed out waiting for extra video surface " + id);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return surface[0];
+  }
+
+  /** Moves extra video surface |id| to the player's bounds, in screen pixels. */
+  public void setExtraVideoSurfaceBounds(
+      final int id, final int x, final int y, final int width, final int height) {
+    if (width == 0 || height == 0) {
+      return;
+    }
+    runOnUiThread(
+        () -> {
+          SurfaceView view = mExtraVideoSurfaceViews.get(id);
+          if (view == null
+              || !(view.getLayoutParams() instanceof FrameLayout.LayoutParams params)) {
+            return;
+          }
+          params.gravity = Gravity.TOP | Gravity.LEFT;
+          params.setMargins(x, y, 0, 0);
+          params.width = width;
+          params.height = height;
+          view.setLayoutParams(params);
+        });
+  }
+
+  /** Removes extra video surface |id|. Called after its player's decoder is gone. */
+  public void releaseExtraVideoSurface(final int id) {
+    runOnUiThread(
+        () -> {
+          SurfaceView view = mExtraVideoSurfaceViews.get(id);
+          if (view == null) {
+            return;
+          }
+          mExtraVideoSurfaceViews.remove(id);
+          if (view.getParent() instanceof FrameLayout parent) {
+            parent.removeView(view);
+          }
+          Log.i(TAG, "Removed extra video surface view " + id);
         });
   }
 
