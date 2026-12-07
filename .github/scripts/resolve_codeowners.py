@@ -26,42 +26,11 @@ def cmd(args: list[str]) -> str:
   return subprocess.check_output(args, text=True)
 
 
-def match_segments(path_parts: list[str], pat_parts: list[str]) -> bool:
-  if not pat_parts:
-    return not path_parts
-  if pat_parts[0] == '**':
-    if match_segments(path_parts, pat_parts[1:]):
-      return True
-    return bool(path_parts) and match_segments(path_parts[1:], pat_parts)
-  if not path_parts:
-    return False
-  if not fnmatch.fnmatchcase(path_parts[0], pat_parts[0]):
-    return False
-  return match_segments(path_parts[1:], pat_parts[1:])
-
-
 def match(path: str, pat: str) -> bool:
-  p = pat.strip().removeprefix('./')
-  if not p:
-    return False
-  anchored = p.startswith('/') or '/' in p.rstrip('/')
-  p = p.lstrip('/')
-  if p.endswith('/'):
-    d = p.rstrip('/')
-    if not d:
-      return True
-    return path == d or path.startswith(f'{d}/')
-  if '*' not in p and '?' not in p and '[' not in p:
-    if anchored:
-      return path == p or path.startswith(f'{p}/')
-    return (path == p or path.startswith(f'{p}/') or path.endswith(f'/{p}') or
-            f'/{p}/' in path)
-  pat_parts = p.split('/')
-  path_parts = path.split('/')
-  if anchored:
-    return match_segments(path_parts, pat_parts)
-  return fnmatch.fnmatchcase(path_parts[-1], p) or match_segments(
-      path_parts, ['**', *pat_parts])
+  p = pat.strip('/')
+  if path == p or path.startswith(f'{p}/'):
+    return True
+  return fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, f'*/{p}')
 
 
 def load_rules() -> list[tuple[str, list[str]]]:
@@ -88,9 +57,8 @@ def resolve_codeowners(files: list[str], rules: list[tuple[str,
   reviewers = set()
   for f in files:
     for o in owners_for_file(f, rules):
-      t = (
-          o.removeprefix('@youtube/').removesuffix(
-              '-repository-owners').removesuffix('-owners'))
+      t = (o.removeprefix('@youtube/').removesuffix(
+          '-repository-owners').removesuffix('-owners'))
       name = 'cobalt-starboard' if t == 'nplb-filters' else t
       reviewers.add(f'{name}-reviewer.md')
   for r in sorted(reviewers):
@@ -107,28 +75,24 @@ def resolve_paths(files: list[str], rules: list[tuple[str, list[str]]]) -> None:
       if len(parts) < 3:
         continue
       try:
-        meta = yaml.safe_load(parts[1]) or {}
+        meta = yaml.safe_load(parts[1])
       except yaml.YAMLError:
         continue
       if not isinstance(meta, dict):
         continue
-      patterns = meta.get('paths', [])
-      if not isinstance(patterns, list):
+      paths = meta.get('paths', [])
+      if not isinstance(paths, list):
         continue
+      patterns = [p.removeprefix('./') for p in paths if isinstance(p, str)]
       raw_teams = meta.get('codeowner_teams')
       teams = set(raw_teams) if isinstance(raw_teams, list) else set()
       matched = False
       for f in files:
-        for pat in patterns:
-          if not isinstance(pat, str):
-            continue
-          if match(f, pat):
-            owners = owners_for_file(f, rules)
-            if not teams or not owners or not teams.isdisjoint(owners):
-              matched = True
-              break
-        if matched:
-          break
+        if any(fnmatch.fnmatch(f, p) for p in patterns):
+          owners = owners_for_file(f, rules)
+          if not teams or not owners or not teams.isdisjoint(owners):
+            matched = True
+            break
       if matched:
         print(str(md))
 
@@ -146,6 +110,9 @@ def main() -> int:
   files = [
       x.strip().removeprefix('./').lstrip('/') for x in raw_files if x.strip()
   ]
+  if not files:
+    return 0
+
   rules = load_rules()
   if paths_mode:
     resolve_paths(files, rules)
