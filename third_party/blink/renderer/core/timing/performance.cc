@@ -40,11 +40,8 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/default_clock.h"
 #include "base/time/time.h"
-<<<<<<< ours
 #include "base/values.h"
-=======
 #include "build/build_config.h"
->>>>>>> theirs
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/permissions_policy/document_policy_feature.mojom-blink.h"
