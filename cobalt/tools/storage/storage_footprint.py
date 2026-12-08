@@ -379,32 +379,37 @@ def scan_local_entries(dirs: Sequence[str]) -> List[StatEntry]:
   entries: List[StatEntry] = []
   seen_paths: set[str] = set()
 
-  def _record(path: str, st: os.stat_result) -> None:
+  def _record(path: str, st: os.stat_result) -> bool:
     is_dir = stat.S_ISDIR(st.st_mode)
     is_file = stat.S_ISREG(st.st_mode)
     if not (is_dir or is_file):
-      return
+      return False
     if path in seen_paths:
-      return
+      return False
     seen_paths.add(path)
+    blocks = getattr(st, "st_blocks", (st.st_size + 511) // 512)
     entries.append(
         StatEntry(
             path=path,
             is_dir=is_dir,
             is_file=is_file,
             size=st.st_size,
-            allocated=st.st_blocks * 512,
+            allocated=blocks * 512,
             mtime=int(st.st_mtime),
         ))
+    return True
 
   def _walk(root_dir: str) -> None:
+    if root_dir in seen_paths:
+      return
     try:
       st = os.lstat(root_dir)
     except OSError:
       return
     if not stat.S_ISDIR(st.st_mode):
       return
-    _record(root_dir, st)
+    if not _record(root_dir, st):
+      return
     stack = [root_dir]
     while stack:
       current = stack.pop()
@@ -417,8 +422,7 @@ def scan_local_entries(dirs: Sequence[str]) -> List[StatEntry]:
               est = entry.stat(follow_symlinks=False)
             except OSError:
               continue
-            _record(entry.path, est)
-            if stat.S_ISDIR(est.st_mode):
+            if _record(entry.path, est) and stat.S_ISDIR(est.st_mode):
               stack.append(entry.path)
       except OSError:
         continue

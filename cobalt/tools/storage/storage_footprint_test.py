@@ -16,9 +16,12 @@
 
 import json
 import os
+import stat
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 _REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -600,6 +603,72 @@ class EvergreenFootprintTest(unittest.TestCase):
       self.assertLessEqual(len(analysis.moments), 16)
       self.assertEqual(analysis.moments[0].label, "Start")
       self.assertEqual(analysis.moments[-1].label, "End")
+
+  def test_scan_local_entries_avoids_redundant_nested_traversal(self):
+    with tempfile.TemporaryDirectory() as temp_dir:
+      root = os.path.join(temp_dir, "root")
+      sub = os.path.join(root, "nested")
+      os.makedirs(sub, exist_ok=True)
+      with open(os.path.join(sub, "file.bin"), "wb") as f:
+        f.write(b"x" * 1024)
+
+      real_scandir = os.scandir
+
+      def _make_counter(recorded):
+
+        def _counting_scandir(path):
+          recorded.append(os.path.normpath(path))
+          return real_scandir(path)
+
+        return _counting_scandir
+
+      for dirs in ([root, sub, root], [sub, root]):
+        scanned = []
+        with mock.patch.object(
+            os, "scandir", side_effect=_make_counter(scanned)):
+          entries = sf.scan_local_entries(dirs)
+        self.assertEqual(len(scanned), len(set(scanned)))
+        self.assertEqual(sorted(scanned), sorted([root, sub]))
+        self.assertEqual(len(entries), 3)
+
+  def test_scan_local_entries_falls_back_without_st_blocks(self):
+    with tempfile.TemporaryDirectory() as temp_dir:
+      root = os.path.join(temp_dir, "root")
+      os.makedirs(root, exist_ok=True)
+      file_path = os.path.join(root, "data.bin")
+      with open(file_path, "wb") as f:
+        f.write(b"x" * 1000)
+
+      dir_stat = types.SimpleNamespace(
+          st_mode=stat.S_IFDIR | 0o755, st_size=0, st_mtime=100)
+      file_stat = types.SimpleNamespace(
+          st_mode=stat.S_IFREG | 0o644, st_size=1000, st_mtime=200)
+
+      class _FakeEntry:
+        path = file_path
+
+        def is_symlink(self):
+          return False
+
+        def stat(self, follow_symlinks=False):
+          del follow_symlinks
+          return file_stat
+
+      class _FakeScandir:
+
+        def __enter__(self):
+          return iter([_FakeEntry()])
+
+        def __exit__(self, *args):
+          return False
+
+      with mock.patch.object(os, "lstat", return_value=dir_stat):
+        with mock.patch.object(os, "scandir", return_value=_FakeScandir()):
+          entries = sf.scan_local_entries([root])
+
+      by_path = {e.path: e for e in entries}
+      self.assertEqual(by_path[root].allocated, 0)
+      self.assertEqual(by_path[file_path].allocated, 1024)
 
 
 if __name__ == "__main__":
