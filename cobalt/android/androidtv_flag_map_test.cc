@@ -133,7 +133,6 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
       "DisableGpuMemoryBufferCompositorResources,"
       "DisableLessAggressiveParkableString,"
       "EnableActivityLifecycleCoordination,"
-      "EnableCobaltContentLengthAwareMojoPipeSizing,"
       "EnableCobaltDynamicMojoPipeSizing,"
       "EnableCobaltMmapFontCache,"
       "EnableCobaltQuicDeferAckOnlyPackets,"
@@ -173,7 +172,6 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
 
   EXPECT_EQ(
       "CobaltDynamicMojoPipeSizing:subresource_size/1024/media_size/2048,"
-      "CobaltContentLengthAwareMojoPipeSizing,"
       "CobaltQuicDeferAckOnlyPackets,"
       "SmallerInterestArea:size_in_pixels/400/reclaim_delay_s/5,"
       "CobaltMmapFontCache,"
