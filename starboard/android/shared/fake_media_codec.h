@@ -22,6 +22,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "starboard/android/shared/media_codec.h"
@@ -118,8 +120,8 @@ class FakeMediaCodec : public MediaCodec {
 // This class is thread-safe.
 class FakeMediaCodecFactory : public MediaCodec::Factory {
  public:
-  FakeMediaCodecFactory() = default;
-  ~FakeMediaCodecFactory() override = default;
+  FakeMediaCodecFactory();
+  ~FakeMediaCodecFactory() override;
 
   std::unique_ptr<MediaCodec> CreateAudioMediaCodec(
       const AudioStreamInfo& audio_stream_info,
@@ -136,6 +138,46 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
       const jni_zero::JavaRef<jobject>& j_media_crypto,
       const SbMediaColorMetadata* color_metadata,
       const MediaCodec::VideoPlatformOptions& platform_options) override;
+
+  // Counts towards video_codec_create_count() and consumes the failures set
+  // by set_video_codec_creation_failures_remaining(), like
+  // CreateVideoMediaCodec().
+  NonNullResult<std::unique_ptr<MediaCodec::PreparedVideoCodec>>
+  PrepareVideoMediaCodec(
+      SbMediaVideoCodec video_codec,
+      const Size& frame_size_hint,
+      int fps,
+      const std::optional<Size>& max_frame_size,
+      const jni_zero::JavaRef<jobject>& j_surface,
+      const SbMediaColorMetadata* color_metadata,
+      const MediaCodec::VideoPlatformOptions& platform_options) override;
+  NonNullResult<std::unique_ptr<MediaCodec>> AttachVideoMediaCodec(
+      std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec,
+      MediaCodec::Handler* handler) override;
+
+  // While set, PrepareVideoMediaCodec() calls don't return, which holds the
+  // codec creations "in flight". Unsetting it lets them return.
+  void set_block_video_codec_prepare(bool block);
+  // Waits until PrepareVideoMediaCodec() has been called |count| times in
+  // total, whether or not the calls have returned.
+  bool WaitForVideoCodecPrepareCalls(int count, int timeout_ms);
+  // Waits until |count| PrepareVideoMediaCodec() calls have returned in total.
+  bool WaitForVideoCodecPrepareReturns(int count, int timeout_ms);
+  // Waits until |count| codecs returned by PrepareVideoMediaCodec() have been
+  // destroyed without being attached, i.e. their MediaCodec was released.
+  bool WaitForPreparedVideoCodecsReleased(int count, int timeout_ms);
+  int released_prepared_video_codec_count() const;
+  // Makes AttachVideoMediaCodec() fail, like a MediaCodec that fails to start.
+  void set_fail_video_codec_attach(bool fail);
+  // The next |count| AttachVideoMediaCodec() calls fail to simulate transient
+  // MediaCodec start errors.
+  void set_video_codec_attach_failures_remaining(int count);
+  // "prepare", "attach" and "release" (of a prepared codec that wasn't
+  // attached) in the order they happened, across threads.
+  std::vector<std::string> prepared_video_codec_events() const;
+  // The threads the last "prepare" and "release" event happened on.
+  std::thread::id last_video_codec_prepare_thread() const;
+  std::thread::id last_prepared_video_codec_release_thread() const;
 
   FakeMediaCodec* last_created_audio_codec() const {
     return last_created_audio_codec_;
@@ -156,6 +198,11 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   }
 
  private:
+  class FakePreparedVideoCodec;
+  // State of the prepared video codecs, which can outlive the factory.
+  struct PreparedVideoCodecState;
+
+  const std::shared_ptr<PreparedVideoCodecState> prepared_video_codec_state_;
   std::atomic<FakeMediaCodec*> last_created_audio_codec_{nullptr};
   std::atomic<FakeMediaCodec*> last_created_video_codec_{nullptr};
   std::atomic<int> video_codec_create_count_{0};

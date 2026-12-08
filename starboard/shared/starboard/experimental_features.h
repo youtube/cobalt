@@ -201,6 +201,14 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaAndroidVideoDecoderImprovements(
         "Media.AndroidVideoDecoderImprovements");
 
+// When set, the Android video decoder creates and configures the MediaCodec of
+// a clear (not encrypted), non-tunneled punch-out stream on a helper thread,
+// instead of on the player worker thread. The worker thread starts the codec
+// once it is ready, and video input written in the meantime is held back until
+// then. Other streams are not affected.
+inline constexpr ExperimentalFeatureKey<bool> kMediaAsyncVideoCodecCreation(
+    "Media.AsyncVideoCodecCreation");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 

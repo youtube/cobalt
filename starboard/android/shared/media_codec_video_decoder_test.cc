@@ -43,6 +43,7 @@
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/job_thread.h"
 #include "starboard/testing/scoped_feature_list.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -296,10 +297,17 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
       std::optional<int> tunnel_mode_audio_session_id = {},
       bool use_android_overlay = true,
       int codec_creation_failures = 0) {
-    auto factory = std::make_unique<FakeMediaCodecFactory>();
-    fake_factory_ = factory.get();  // Save raw pointer before moving!
+    // The decoder shares the factory with its codec creations in flight on
+    // the helper thread, and so does the test, to inspect it after the decoder
+    // is destroyed.
+    if (!fake_factory_holder_ || !reuse_fake_factory_) {
+      fake_factory_holder_ = std::make_shared<FakeMediaCodecFactory>();
+      created_factories_.push_back(fake_factory_holder_);
+    }
+    fake_factory_ = fake_factory_holder_.get();
     fake_factory_->set_video_codec_creation_failures_remaining(
         codec_creation_failures);
+    fake_factory_->set_block_video_codec_prepare(block_video_codec_prepare_);
 
     MediaCodecVideoDecoder::StreamConfig stream_config{
         initial_stream_info ? *initial_stream_info : kDefaultVideoStreamInfo,
@@ -317,7 +325,7 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     MediaCodecVideoDecoder::PlatformOptions platform_options;
 
     return MediaCodecVideoDecoder::CreateForTesting(
-        std::move(factory),  // Transfer ownership
+        fake_factory_holder_,
         use_fake_video_surface_ ? &fake_video_surface_ : nullptr, &job_queue_,
         stream_config, tunnel_config, pipeline_config, platform_options);
   }
@@ -577,7 +585,17 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
   int render_count_ = 0;
   std::function<void()> on_render_cb_;
   JobQueue job_queue_;
+  // The factory of the decoder created last, kept alive by
+  // |fake_factory_holder_|.
   FakeMediaCodecFactory* fake_factory_ = nullptr;
+  std::shared_ptr<FakeMediaCodecFactory> fake_factory_holder_;
+  std::vector<std::shared_ptr<FakeMediaCodecFactory>> created_factories_;
+  // If set, the next decoder uses the factory of the previous one.
+  bool reuse_fake_factory_ = false;
+  // If set, the codec creations of the next decoder on the helper thread stay
+  // in flight until the factory is unblocked. See
+  // FakeMediaCodecFactory::set_block_video_codec_prepare().
+  bool block_video_codec_prepare_ = false;
   int gles_context_runner_count_ = 0;
   // Punch-out decoders pass it to VideoSurface::CleanUp() on destruction.
   SbDecodeTargetGraphicsContextProvider fake_graphics_context_provider_{
@@ -1875,6 +1893,891 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_FALSE(error_called_);
 }
 #endif  // !BUILDFLAG(IS_STARBOARD)
+
+// Tests of |kMediaAsyncVideoCodecCreation|, with which the decoder creates its
+// MediaCodec on a helper thread and takes it over on the decoder thread, i.e.
+// the test thread, when the job queue is pumped.
+class MediaCodecVideoDecoderAsyncCreationTest
+    : public MediaCodecVideoDecoderTest {
+ protected:
+  static constexpr int kWaitTimeoutMs = 2000;
+
+  void TearDown() override {
+    // Let the helper thread, which all decoders share, finish and release any
+    // orphaned codecs so state cannot leak across tests.
+    for (const auto& factory : created_factories_) {
+      factory->set_block_video_codec_prepare(false);
+    }
+    decoder_.reset();
+    MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+    job_queue_.RunUntilIdle();
+    EXPECT_FALSE(MediaCodecVideoDecoder::HasOrphanedCodecsForTesting());
+  }
+
+  static ExperimentalFeatures AsyncCreationFeatures(int retry_count = 0) {
+    return ExperimentalFeatures(ExperimentalFeatures::Map{
+        {std::string(kMediaAsyncVideoCodecCreation.key()), int64_t{1}},
+        {std::string(kMediaVideoCodecCreationRetryCount.key()),
+         static_cast<int64_t>(retry_count)},
+        {std::string(kMediaVideoCodecCreationRetryDelayMs.key()),
+         int64_t{10}}});
+  }
+
+  // Creates a decoder with |kMediaAsyncVideoCodecCreation| set. Its codec
+  // creation stays in flight until UnblockCodecCreation() if |hold_creation|
+  // is set.
+  void CreateAsyncDecoder(
+      bool hold_creation,
+      bool use_android_overlay = true,
+      int codec_creation_failures = 0,
+      int retry_count = 0,
+      const VideoStreamInfo* initial_stream_info = nullptr) {
+    block_video_codec_prepare_ = hold_creation;
+    CreateDecoder(/*max_video_capabilities=*/"", initial_stream_info,
+                  AsyncCreationFeatures(retry_count),
+                  /*enable_flush_during_seek=*/false,
+                  /*tunnel_mode_audio_session_id=*/std::nullopt,
+                  use_android_overlay, codec_creation_failures);
+  }
+
+  void UnblockCodecCreation() {
+    fake_factory_->set_block_video_codec_prepare(false);
+  }
+
+  // Lets the helper thread finish the codec creation in flight after
+  // |delay_ms|, while the test thread is blocked. Join the returned thread.
+  std::thread UnblockCodecCreationAfter(int delay_ms) {
+    return std::thread([factory = fake_factory_holder_, delay_ms] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+      factory->set_block_video_codec_prepare(false);
+    });
+  }
+
+  // Pumps the job queue until the decoder has taken over its codec.
+  bool WaitForCodec() {
+    return PumpJobQueueUntil([this] { return GetFakeVideoCodec() != nullptr; },
+                             kWaitTimeoutMs);
+  }
+
+  std::vector<std::string> codec_events() const {
+    return fake_factory_->prepared_video_codec_events();
+  }
+};
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       FeatureOffCreatesCodecInConstructor) {
+  CreateDecoder();
+
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_TRUE(codec_events().empty());
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       ConstructorReturnsBeforeCodecExists) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_NE(fake_factory_->last_video_codec_prepare_thread(),
+            std::this_thread::get_id());
+  // Nothing reaches the decoder before the codec is handed over.
+  PumpJobQueueFor(50);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+  PumpJobQueueFor(50);
+
+  // The codec is created once.
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "attach"}));
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       InputsWrittenWhileCreationIsInFlightAreDeliveredInOrder) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(33'000, 1024),
+                               CreateDummyVideoInputBuffer(66'000, 1024)});
+  // The decoder keeps asking for input while the creation is in flight.
+  EXPECT_EQ(need_more_input_count(), 2);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 3);
+  ASSERT_EQ(queued_inputs.size(), 3U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_EQ(queued_inputs[1].pts, 33'000);
+  EXPECT_EQ(queued_inputs[2].pts, 66'000);
+
+  // Inputs written afterwards go to the codec directly.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(99'000, 1024)});
+  queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 99'000);
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       PendingInputsAreLimitedWhileCreationIsInFlight) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+
+  // The decoder stops asking for input once it holds as many inputs as the
+  // codec input queue is allowed to (512).
+  for (int i = 0; i < 520; ++i) {
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(i * 33'000, 1024)});
+  }
+  EXPECT_EQ(need_more_input_count(), 511);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       EndOfStreamWrittenWhileCreationIsInFlightIsForwarded) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->WriteEndOfStream();
+  EXPECT_EQ(eos_frame_count(), 0);
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+
+  ExpectSingleInputAndSingleEndOfStream(GetFakeVideoCodec());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       EndOfStreamWithoutInputCancelsCreationInFlight) {
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  InitializeDecoder();
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_TRUE(fake_video_surface_.held());
+
+  // EOS before any input ends the stream directly; no codec is needed.
+  decoder_->WriteEndOfStream();
+  EXPECT_EQ(eos_frame_count(), 1);
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(
+      fake_factory_->WaitForPreparedVideoCodecsReleased(1, kWaitTimeoutMs));
+  PumpJobQueueFor(50);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release"}));
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       ResetWhileCreationIsInFlightThenNewInput) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+
+  // Returns without waiting for the creation in flight.
+  decoder_->Reset();
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 0);
+
+  // The input after the reset starts another creation, which runs after the
+  // cancelled one has been released.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(100'000, 1024)});
+  EXPECT_FALSE(fake_factory_->WaitForVideoCodecPrepareCalls(2, 50));
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release",
+                                                      "prepare", "attach"}));
+  // The input written before the reset is dropped.
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 100'000);
+  EXPECT_FALSE(GetFakeVideoCodec()->WaitForInputQueue(1, 50));
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       ResetAfterCreationIsDoneButBeforeHandover) {
+  CreateAsyncDecoder(/*hold_creation=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  // Drain the helper thread without pumping |job_queue_|: creation has
+  // completed and posted its handover job, so Reset()'s Cancel() must take the
+  // post-done release branch.
+  MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+  ASSERT_EQ(codec_events(), (std::vector<std::string>{"prepare"}));
+  ASSERT_EQ(fake_factory_->released_prepared_video_codec_count(), 0);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+
+  decoder_->Reset();
+  // Drain the release job that Cancel() scheduled on the helper thread.
+  MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 1);
+  // The codec is released on the helper thread, not on the decoder thread.
+  EXPECT_EQ(fake_factory_->last_prepared_video_codec_release_thread(),
+            fake_factory_->last_video_codec_prepare_thread());
+  EXPECT_NE(fake_factory_->last_prepared_video_codec_release_thread(),
+            std::this_thread::get_id());
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release"}));
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(100'000, 1024)});
+  ASSERT_TRUE(WaitForCodec());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 100'000);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       DestructionWhileCreationIsInFlightReleasesCodecOnHelperThread) {
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_TRUE(fake_video_surface_.held());
+
+  // Returns without waiting for the creation in flight.
+  decoder_.reset();
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 0);
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(
+      fake_factory_->WaitForPreparedVideoCodecsReleased(1, kWaitTimeoutMs));
+  EXPECT_EQ(fake_factory_->last_prepared_video_codec_release_thread(),
+            fake_factory_->last_video_codec_prepare_thread());
+  EXPECT_NE(fake_factory_->last_prepared_video_codec_release_thread(),
+            std::this_thread::get_id());
+
+  // The helper thread doesn't use the destroyed decoder.
+  PumpJobQueueFor(50);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release"}));
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       DestructionAfterCreationIsDoneButBeforeHandoverReleasesCodec) {
+  CreateAsyncDecoder(/*hold_creation=*/false);
+  InitializeDecoder();
+  // Drain the helper thread without pumping |job_queue_|: creation has
+  // completed and posted its handover job, so destruction's Cancel() must take
+  // the post-done release branch.
+  MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+  ASSERT_EQ(codec_events(), (std::vector<std::string>{"prepare"}));
+  ASSERT_EQ(fake_factory_->released_prepared_video_codec_count(), 0);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+
+  decoder_.reset();
+
+  // Drain the release job that Cancel() scheduled on the helper thread.
+  MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 1);
+  EXPECT_EQ(fake_factory_->last_prepared_video_codec_release_thread(),
+            fake_factory_->last_video_codec_prepare_thread());
+  EXPECT_NE(fake_factory_->last_prepared_video_codec_release_thread(),
+            std::this_thread::get_id());
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release"}));
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       DestructionBeforeCreationStartsSkipsIt) {
+  // The first decoder keeps the helper thread busy.
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  auto first_decoder = std::move(decoder_);
+
+  reuse_fake_factory_ = true;
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  decoder_.reset();
+
+  UnblockCodecCreation();
+  job_queue_.RunUntilIdle();
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return GetFakeVideoCodec() != nullptr; }, kWaitTimeoutMs));
+  PumpJobQueueFor(50);
+  // No codec was created for the second decoder.
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "attach"}));
+  first_decoder.reset();
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       SurfaceDestroyedWhileCreationIsInFlightWaitsForCodecRelease) {
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_TRUE(fake_video_surface_.held());
+
+  std::thread unblocker = UnblockCodecCreationAfter(/*delay_ms=*/50);
+  DestroyVideoSurface();
+  // The codec configured with the destroyed surface has been released when
+  // the decoder reports that it stopped using the surface.
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 1);
+  unblocker.join();
+
+  // As without a creation in flight, no error is reported, and no codec is
+  // created afterwards.
+  PumpJobQueueFor(50);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       SurfaceDestroyedFromNonDecoderThreadWhileCreationIsInFlight) {
+  struct ScopedDecoderOnThread {
+    std::unique_ptr<JobThread> thread;
+    std::shared_ptr<FakeMediaCodecFactory> factory;
+    std::unique_ptr<MediaCodecVideoDecoder> decoder;
+
+    ~ScopedDecoderOnThread() {
+      if (factory) {
+        factory->set_block_video_codec_prepare(false);
+      }
+      if (decoder && thread) {
+        thread->ScheduleAndWait([this] { decoder.reset(); });
+      }
+      if (thread) {
+        thread->Stop();
+      }
+    }
+  };
+
+  ScopedDecoderOnThread scoped;
+  scoped.thread = JobThread::Create("test_decoder");
+  scoped.factory = std::make_shared<FakeMediaCodecFactory>();
+  scoped.factory->set_block_video_codec_prepare(true);
+  created_factories_.push_back(scoped.factory);
+
+  scoped_refptr<InputBuffer> input_buffer =
+      CreateDummyVideoInputBuffer(0, 1024);
+  scoped.thread->ScheduleAndWait([&] {
+    MediaCodecVideoDecoder::StreamConfig stream_config{
+        kDefaultVideoStreamInfo,
+        /*drm_system=*/kSbDrmSystemInvalid, kSbPlayerOutputModePunchOut,
+        /*decode_target_graphics_context_provider=*/
+        &fake_graphics_context_provider_,
+        /*surface_view=*/nullptr};
+    MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
+    MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+    pipeline_config.experimental_features = AsyncCreationFeatures();
+    MediaCodecVideoDecoder::PlatformOptions platform_options;
+
+    auto result = MediaCodecVideoDecoder::CreateForTesting(
+        scoped.factory, &fake_video_surface_, scoped.thread->job_queue(),
+        stream_config, tunnel_config, pipeline_config, platform_options);
+    ASSERT_TRUE(result);
+    scoped.decoder = std::move(result.value());
+    scoped.decoder->Initialize(
+        [](VideoDecoder::Status, const scoped_refptr<VideoFrame>&) {},
+        [this](SbPlayerError error, const std::string&) {
+          error_called_ = true;
+          error_count_++;
+          last_error_ = error;
+        });
+    scoped.decoder->WriteInputBuffers({input_buffer});
+  });
+
+  ASSERT_NE(scoped.decoder, nullptr);
+  ASSERT_TRUE(scoped.factory->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_TRUE(fake_video_surface_.held());
+  EXPECT_FALSE(input_buffer->HasOneRef());
+
+  std::atomic<bool> saw_orphaned_codec{false};
+  std::atomic<bool> returned_before_unblock{false};
+  std::atomic<int> released_before_unblock{-1};
+  std::atomic<bool> surface_destroyed_returned{false};
+  std::thread unblocker([&] {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kWaitTimeoutMs);
+    while (!MediaCodecVideoDecoder::HasOrphanedCodecsForTesting() &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    saw_orphaned_codec.store(
+        MediaCodecVideoDecoder::HasOrphanedCodecsForTesting());
+    returned_before_unblock.store(surface_destroyed_returned.load());
+    released_before_unblock.store(
+        scoped.factory->released_prepared_video_codec_count());
+    scoped.factory->set_block_video_codec_prepare(false);
+  });
+
+  // Called on the test thread, which is not |scoped.thread| (the decoder
+  // thread), exercising the cross-thread UI wait path.
+  scoped.decoder->OnSurfaceDestroyed();
+  surface_destroyed_returned.store(true);
+  fake_video_surface_.Release();
+  unblocker.join();
+
+  EXPECT_TRUE(saw_orphaned_codec.load());
+  EXPECT_FALSE(returned_before_unblock.load());
+  EXPECT_EQ(released_before_unblock.load(), 0);
+  EXPECT_EQ(scoped.factory->released_prepared_video_codec_count(), 1);
+  EXPECT_FALSE(MediaCodecVideoDecoder::HasOrphanedCodecsForTesting());
+  EXPECT_TRUE(input_buffer->HasOneRef());
+  scoped.thread->ScheduleAndWait([] {});
+  EXPECT_EQ(scoped.factory->prepared_video_codec_events(),
+            (std::vector<std::string>{"prepare", "release"}));
+  EXPECT_EQ(scoped.factory->last_created_video_codec(), nullptr);
+  EXPECT_EQ(scoped.factory->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest, CreationFailureIsReported) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/false,
+                     /*codec_creation_failures=*/1);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                kWaitTimeoutMs));
+  EXPECT_EQ(error_count_, 1);
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  // The surface is available to other players.
+  EXPECT_FALSE(fake_video_surface_.held());
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       CreationFailureBeforeInitializeIsReportedByInitialize) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/1);
+  ASSERT_TRUE(
+      fake_factory_->WaitForVideoCodecPrepareReturns(1, kWaitTimeoutMs));
+  PumpJobQueueFor(100);
+  EXPECT_FALSE(error_called_);
+
+  InitializeDecoder();
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                kWaitTimeoutMs));
+  EXPECT_EQ(error_count_, 1);
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest, CreationFailureIsRetried) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/false,
+                     /*codec_creation_failures=*/2, /*retry_count=*/3);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  ASSERT_TRUE(WaitForCodec());
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 3);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "prepare",
+                                                      "prepare", "attach"}));
+  // The decoder holds the surface across the retries.
+  EXPECT_TRUE(fake_video_surface_.held());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       CreationRetriesExhaustedReportsDecodeError) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/10, /*retry_count=*/2);
+  InitializeDecoder();
+
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                kWaitTimeoutMs));
+  PumpJobQueueFor(100);
+  EXPECT_EQ(error_count_, 1);
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+  // The first attempt and two retries.
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 3);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       ResetWhileRetryIsInFlightCancelsIt) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/1, /*retry_count=*/3);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  // Hold the retry in flight, once the first attempt has failed.
+  ASSERT_TRUE(
+      fake_factory_->WaitForVideoCodecPrepareReturns(1, kWaitTimeoutMs));
+  fake_factory_->set_block_video_codec_prepare(true);
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return fake_factory_->video_codec_create_count() == 2; },
+      kWaitTimeoutMs));
+
+  decoder_->Reset();
+  UnblockCodecCreation();
+  ASSERT_TRUE(
+      fake_factory_->WaitForPreparedVideoCodecsReleased(1, kWaitTimeoutMs));
+  PumpJobQueueFor(100);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       FailureToStartCodecIsReportedAndCodecIsReleased) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+  fake_factory_->set_fail_video_codec_attach(true);
+  UnblockCodecCreation();
+
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                kWaitTimeoutMs));
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release"}));
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       AttachFailureWithRetryBudgetIsRetriedAndSucceeds) {
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/false,
+                     /*codec_creation_failures=*/0, /*retry_count=*/2);
+  // Set before pumping |job_queue_| so the first handover fails attach/start.
+  fake_factory_->set_video_codec_attach_failures_remaining(1);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  ASSERT_TRUE(WaitForCodec());
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release",
+                                                      "prepare", "attach"}));
+  EXPECT_TRUE(fake_video_surface_.held());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       HdrFirstInputReplacesCreationInFlight) {
+  CreateAsyncDecoder(/*hold_creation=*/true);
+  InitializeDecoder();
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+
+  // The codec in flight is configured without the HDR metadata, so another one
+  // is created, as a codec created by the constructor is replaced.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &kHdrVideoStreamInfo, /*is_key_frame=*/true)});
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release",
+                                                      "prepare", "attach"}));
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->primaries, kSbMediaPrimaryIdBt2020);
+  EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       HdrFirstInputAfterRetryResetsRetryBudget) {
+  // Retry budget is 1: the constructor's initial non-HDR attempt fails and
+  // consumes the entire retry budget to launch retry attempt #2.
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/1, /*retry_count=*/1);
+  InitializeDecoder();
+  MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting();
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  // Hold retry attempt #2 in flight so |codec_creation_retry_job_| is cleared
+  // while the retry's async creation is running.
+  fake_factory_->set_block_video_codec_prepare(true);
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return fake_factory_->video_codec_create_count() == 2; },
+      kWaitTimeoutMs));
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(2, kWaitTimeoutMs));
+
+  // First input is HDR: tears down the in-flight non-HDR retry creation and
+  // starts a fresh HDR initialization episode, which must get a full retry
+  // budget of 1.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &kHdrVideoStreamInfo, /*is_key_frame=*/true)});
+  // 1 failure is consumed by the cancelled in-flight retry (#2) when unblocked
+  // and 1 failure hits the initial HDR creation (#3), requiring the reset retry
+  // budget to schedule HDR retry (#4).
+  fake_factory_->set_video_codec_creation_failures_remaining(2);
+  UnblockCodecCreation();
+
+  ASSERT_TRUE(WaitForCodec());
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 4);
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->primaries, kSbMediaPrimaryIdBt2020);
+  EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       CapabilityChangedErrorCancelsCreationInFlight) {
+  VideoStreamInfo initial_info = kDefaultVideoStreamInfo;
+  initial_info.frame_size = {1280, 720};
+  block_video_codec_prepare_ = true;
+  CreateDecoder("width=1280; height=720", &initial_info,
+                AsyncCreationFeatures());
+  InitializeDecoder();
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+
+  VideoStreamInfo oversized_info = kDefaultVideoStreamInfo;
+  oversized_info.frame_size = {1920, 1080};
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &oversized_info, /*is_key_frame=*/true)});
+  ASSERT_TRUE(error_called_.load());
+  EXPECT_EQ(last_error_, kSbPlayerErrorCapabilityChanged);
+
+  // The errored decoder must not take over the codec afterwards.
+  UnblockCodecCreation();
+  ASSERT_TRUE(
+      fake_factory_->WaitForPreparedVideoCodecsReleased(1, kWaitTimeoutMs));
+  PumpJobQueueFor(50);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(error_count_, 1);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       Av1WithFpsCheckCreatesCodecAfterThreeInputs) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/0, /*retry_count=*/0,
+                     &kAv1VideoStreamInfo);
+  InitializeDecoder();
+
+  // As without the feature, the codec is not created before the fps is known.
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kAv1VideoStreamInfo)});
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(33'000, 1024, &kAv1VideoStreamInfo)});
+  EXPECT_FALSE(fake_factory_->WaitForVideoCodecPrepareCalls(1, 50));
+
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(66'000, 1024, &kAv1VideoStreamInfo)});
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_NE(fake_factory_->last_video_codec_prepare_thread(),
+            std::this_thread::get_id());
+  // A fourth input and the end of stream are held back as well.
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(99'000, 1024, &kAv1VideoStreamInfo)});
+  decoder_->WriteEndOfStream();
+  EXPECT_EQ(need_more_input_count(), 4);
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 5);
+  ASSERT_EQ(queued_inputs.size(), 5U);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(queued_inputs[i].pts, i * 33'000);
+  }
+  EXPECT_NE(queued_inputs[4].flags & MediaCodec::kBufferFlagEndOfStream, 0);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       Av1WithoutFpsCheckCreatesCodecInConstructor) {
+  // With "Media.EnableAv1StartupOptimization", the codec is created in the
+  // constructor on devices whose AV1 decoder isn't capped at 30 fps for 8K.
+  auto* cache = MediaCapabilitiesCache::GetInstance();
+  cache->SetAv1OptEnabled(true);
+  const bool needs_fps_check = cache->IsAv18kCappedAt30();
+  if (needs_fps_check) {
+    cache->SetAv1OptEnabled(false);
+    GTEST_SKIP() << "The AV1 decoder of this device needs the fps check.";
+  }
+
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/true,
+                     /*codec_creation_failures=*/0, /*retry_count=*/0,
+                     &kAv1VideoStreamInfo);
+  cache->SetAv1OptEnabled(false);
+  InitializeDecoder();
+
+  // The creation starts in the constructor, off the decoder thread.
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  EXPECT_NE(fake_factory_->last_video_codec_prepare_thread(),
+            std::this_thread::get_id());
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kAv1VideoStreamInfo)});
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       TunnelModeCreatesCodecInConstructor) {
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr, AsyncCreationFeatures(),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/1);
+
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_TRUE(codec_events().empty());
+}
+
+// Two players in a row render to the same surface: the codec of the second
+// one can only be configured with it once the codec of the first one is
+// released.
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       NextDecoderCreatesCodecAfterOrphanedCodecIsReleased) {
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  decoder_.reset();
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  // The next decoder is created without waiting, and takes the surface.
+  reuse_fake_factory_ = true;
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  InitializeDecoder();
+  EXPECT_TRUE(fake_video_surface_.held());
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  // Its codec creation doesn't start while the codec of the first decoder is
+  // being created.
+  EXPECT_FALSE(fake_factory_->WaitForVideoCodecPrepareCalls(2, 100));
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(WaitForCodec());
+  EXPECT_EQ(codec_events(), (std::vector<std::string>{"prepare", "release",
+                                                      "prepare", "attach"}));
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       SynchronousCreationWaitsForOrphanedCodecToBeReleased) {
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+  decoder_.reset();
+  auto first_factory = fake_factory_holder_;
+
+  // The next decoder creates its codec on the decoder thread, e.g. because it
+  // plays encrypted content, or the feature has been turned off.
+  std::thread unblocker = UnblockCodecCreationAfter(/*delay_ms=*/50);
+  CreateDecoderForVideoSurfaceView();
+  EXPECT_EQ(first_factory->released_prepared_video_codec_count(), 1);
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  unblocker.join();
+}
+
+#if !BUILDFLAG(IS_STARBOARD)
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       DestructionSkipsSurfaceCleanUpWhileCodecIsOrphaned) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+
+  CreateAsyncDecoder(/*hold_creation=*/true, /*use_android_overlay=*/false);
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(1, kWaitTimeoutMs));
+
+  // The decoder hasn't rendered to the surface, and the clean-up can't draw to
+  // it while the codec in flight may be connected: it is skipped.
+  decoder_.reset();
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 0);
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 0);
+
+  UnblockCodecCreation();
+  ASSERT_TRUE(
+      fake_factory_->WaitForPreparedVideoCodecsReleased(1, kWaitTimeoutMs));
+}
+
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       DestructionCleansUpRenderedSurfaceAfterOrphanedCodecIsReleased) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+
+  CreateAsyncDecoder(/*hold_creation=*/false, /*use_android_overlay=*/false);
+  InitializeDecoderWithDrawing();
+  ASSERT_TRUE(WaitForCodec());
+  EXPECT_THAT(DecodeFrame(/*index=*/0, /*timestamp=*/10000), Optional(true));
+
+  // A seek without flush tears the codec down, and the next input starts
+  // creating another one.
+  decoder_->Reset();
+  fake_factory_->set_block_video_codec_prepare(true);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20000, 1024)});
+  ASSERT_TRUE(fake_factory_->WaitForVideoCodecPrepareCalls(2, kWaitTimeoutMs));
+
+  // The surface shows a frame of this decoder, so it is cleaned up, once the
+  // codec in flight has been released.
+  std::thread unblocker = UnblockCodecCreationAfter(/*delay_ms=*/50);
+  decoder_.reset();
+  EXPECT_EQ(fake_factory_->released_prepared_video_codec_count(), 1);
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
+  unblocker.join();
+}
+#endif  // !BUILDFLAG(IS_STARBOARD)
+
+// Destroys and resets decoders at arbitrary points of the codec creation.
+TEST_F(MediaCodecVideoDecoderAsyncCreationTest,
+       RepeatedCreationAndCancellationAtArbitraryTimes) {
+  reuse_fake_factory_ = true;
+  for (int i = 0; i < 60; ++i) {
+    SCOPED_TRACE(::testing::Message() << "i=" << i);
+    CreateAsyncDecoder(/*hold_creation=*/false,
+                       /*use_android_overlay=*/i % 2 == 0);
+    InitializeDecoder();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+    if (i % 3 == 0) {
+      std::this_thread::yield();
+    } else if (i % 3 == 1) {
+      std::this_thread::sleep_for(std::chrono::microseconds(50 * (i % 7)));
+    }
+    if (i % 4 == 0) {
+      job_queue_.RunUntilIdle();
+    }
+    if (i % 5 == 0) {
+      decoder_->Reset();
+      decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+    }
+    if (i % 6 == 5) {
+      ASSERT_TRUE(WaitForCodec());
+      auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+      ASSERT_EQ(queued_inputs.size(), 1U);
+    }
+    decoder_.reset();
+    ASSERT_FALSE(error_called_);
+  }
+  job_queue_.RunUntilIdle();
+
+  // Every codec that was created has been attached to a decoder or released.
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] {
+        int prepared = 0;
+        int attached_or_released = 0;
+        for (const auto& event : codec_events()) {
+          if (event == "prepare") {
+            ++prepared;
+          } else {
+            ++attached_or_released;
+          }
+        }
+        return prepared == attached_or_released;
+      },
+      kWaitTimeoutMs));
+}
 
 }  // namespace
 }  // namespace starboard

@@ -115,7 +115,12 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       int max_video_input_size,
       int64_t flush_delay_usec,
       bool use_dual_threads,
-      const VideoExperimentalOptions& experimental_options);
+      const VideoExperimentalOptions& experimental_options,
+      // When not null, the codec to start and use instead of creating one. It
+      // has been created and configured from the arguments above by
+      // MediaCodec::Factory::PrepareVideoMediaCodec() of |media_codec_factory|,
+      // possibly on another thread. See |kMediaAsyncVideoCodecCreation|.
+      std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec = nullptr);
 
   MediaCodecDecoder(PassKey<MediaCodecDecoder>,
                     MediaCodec::Factory& media_codec_factory,
@@ -148,6 +153,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       int64_t flush_delay_usec,
       bool use_dual_threads,
       const VideoExperimentalOptions& experimental_options,
+      std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec,
       std::string* error_message);
   ~MediaCodecDecoder();
 
