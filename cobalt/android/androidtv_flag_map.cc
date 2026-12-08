@@ -37,7 +37,6 @@
 #include "content/public/common/content_switches.h"
 #include "gpu/command_buffer/service/gpu_switches.h"
 #include "net/base/features.h"
-#include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/switches.h"
 
@@ -225,22 +224,6 @@ void ExpandAndroidTvFlags(const AndroidTvFlagMap& flag_map,
                         ::switches::kDecodedImageWorkingSetBudgetBytes);
   append_switch_if_set(flags::kEnableScalingClippedImages,
                        ::switches::kEnableClippedImageScaling);
-
-  std::vector<std::string> mojo_pipe_params;
-  add_numeric_param(
-      mojo_pipe_params, flags::kCobaltDynamicMojoPipeSubresourceSize,
-      network::features::kCobaltDynamicMojoPipeSizingSubresourceSize.name);
-  add_numeric_param(
-      mojo_pipe_params, flags::kCobaltDynamicMojoPipeMediaSize,
-      network::features::kCobaltDynamicMojoPipeSizingMediaSize.name);
-  if (flag_map.Has(flags::kEnableCobaltDynamicMojoPipeSizing) ||
-      !mojo_pipe_params.empty()) {
-    std::string feature = network::features::kCobaltDynamicMojoPipeSizing.name;
-    if (!mojo_pipe_params.empty()) {
-      base::StrAppend(&feature, {":", base::JoinString(mojo_pipe_params, "/")});
-    }
-    enable_features.push_back(std::move(feature));
-  }
 
   enable_feature_if_set(flags::kEnableCobaltQuicDeferAckOnlyPackets,
                         net::features::kCobaltQuicDeferAckOnlyPackets.name);
