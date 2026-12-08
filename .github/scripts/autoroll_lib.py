@@ -35,9 +35,9 @@ def _matches_path_pattern(path, pattern):
   """Returns True if `path` matches a prefix or glob `pattern`."""
   if any(c in pattern for c in '*?['):
     if pattern.startswith('**/'):
-      return (fnmatch.fnmatch(path, pattern) or
-              fnmatch.fnmatch(path, pattern[3:]))
-    return fnmatch.fnmatch(path, pattern)
+      return (fnmatch.fnmatchcase(path, pattern) or
+              fnmatch.fnmatchcase(path, pattern[3:]))
+    return fnmatch.fnmatchcase(path, pattern)
   norm = pattern.rstrip('/')
   return path == norm or path.startswith(norm + '/')
 

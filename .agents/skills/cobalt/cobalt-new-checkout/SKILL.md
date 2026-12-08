@@ -22,8 +22,9 @@ workspace/
   └── src/                        <- Repository checkout root
       └── .agents/
           └── skills/
-              └── cobalt-new-checkout/
-                  └── scripts/
+              └── cobalt/
+                  └── cobalt-new-checkout/
+                      └── scripts/
                       └── cobalt_new_checkout.py  <- Setup automation orchestrator
 ```
 
