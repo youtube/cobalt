@@ -140,10 +140,9 @@ TEST_F(ParseVideoCodecTest, LongFormAv2) {
 
 TEST_F(ParseVideoCodecTest, PartialFormAv2) {
   // Unlike AV1, optional AV2 fields can be omitted one at a time.
-  ASSERT_TRUE(Parse("av02.31.08M.08.1"));
+  ASSERT_TRUE(Parse("av02.31.08M.08.3"));
   EXPECT_EQ(profile_, 31);
-  ASSERT_TRUE(Parse("av02.0.08M.10.1.00"));
-  ASSERT_TRUE(Parse("av02.0.08M.10.2.00"));
+  ASSERT_TRUE(Parse("av02.0.08M.10.4.25"));
   ASSERT_TRUE(Parse("av02.0.08M.10.3.20.09"));
   EXPECT_EQ(color_primary_id_, kSbMediaPrimaryIdBt2020);
   EXPECT_EQ(transfer_id_, kSbMediaTransferIdBt709);
@@ -153,12 +152,11 @@ TEST_F(ParseVideoCodecTest, Av2Levels) {
   // seq_level_idx uses the same x.y -> |xy| mapping as AV1.
   ASSERT_TRUE(Parse("av02.0.00M.08"));
   EXPECT_EQ(level_, 20);
-  ASSERT_TRUE(Parse("av02.0.23M.08"));
+  ASSERT_TRUE(Parse("av02.0.23H.08"));
   EXPECT_EQ(level_, 73);
-  ASSERT_TRUE(Parse("av02.0.24H.08"));
-  EXPECT_EQ(level_, 80);
-  ASSERT_TRUE(Parse("av02.0.31H.08"));
-  EXPECT_EQ(level_, 93);
+  // 24-30 are reserved and 31 is unconstrained, which can't be expressed.
+  EXPECT_FALSE(Parse("av02.0.24H.08"));
+  EXPECT_FALSE(Parse("av02.0.31H.08"));
 }
 
 TEST_F(ParseVideoCodecTest, InvalidAv2) {
@@ -172,11 +170,17 @@ TEST_F(ParseVideoCodecTest, InvalidAv2) {
   EXPECT_FALSE(Parse("av02.0.08m.10"));          // Tier is case sensitive.
   EXPECT_FALSE(Parse("av02.6.08M.10"));          // Invalid profile.
   EXPECT_FALSE(Parse("av02.000.08M.10"));        // Profile is 1 or 2 digits.
-  EXPECT_FALSE(Parse("av02.0.32M.10"));          // Level > 31.
+  EXPECT_FALSE(Parse("av02.+0.08M.10"));         // Signed profile.
+  EXPECT_FALSE(Parse("av02.0.32M.10"));          // Level > 23.
   EXPECT_FALSE(Parse("av02.0.08X.10"));          // Invalid tier.
   EXPECT_FALSE(Parse("av02.0.08M.09"));          // Invalid bit depth.
+  EXPECT_FALSE(Parse("av02.0.08M.10.0"));        // Channel count 0.
+  EXPECT_FALSE(Parse("av02.0.08M.10.03"));       // Channel count is 1 digit.
   EXPECT_FALSE(Parse("av02.0.08M.10.5"));        // Channel count > 4.
-  EXPECT_FALSE(Parse("av02.0.08M.10.1.22"));     // Monochrome must be 00.
+  EXPECT_FALSE(Parse("av02.0.08M.10.1"));        // Monochrome.
+  EXPECT_FALSE(Parse("av02.0.08M.10.2.00"));     // Monochrome.
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.00"));     // 4:4:4.
+  EXPECT_FALSE(Parse("av02.0.08M.10.3.10"));     // 4:2:2.
   EXPECT_FALSE(Parse("av02.0.08M.10.3.32"));     // Invalid subsampling type.
   EXPECT_FALSE(Parse("av02.0.08M.10.3.26"));     // Invalid sample location.
   EXPECT_FALSE(Parse("av02.0.08M.10.3.22.9"));   // Primaries is 2 digits.
@@ -397,6 +401,10 @@ TEST_F(ParseVideoCodecTest, EmbeddedNullCharacter) {
   // absorbed into it.
   EXPECT_FALSE(Parse(std::string_view("avc1.\00040028", 11)));     // Profile.
   EXPECT_FALSE(Parse(std::string_view("avc1.64\000\00028", 11)));  // Flags.
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+  EXPECT_FALSE(Parse(std::string_view("av02.0.08M.10\0", 14)));
+  EXPECT_FALSE(Parse(std::string_view("av02.0.08M.1\0", 13)));  // Bit depth.
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 }
 
 TEST_F(ParseVideoCodecTest, NonAsciiCharacters) {
@@ -408,6 +416,10 @@ TEST_F(ParseVideoCodecTest, NonAsciiCharacters) {
   EXPECT_FALSE(Parse("hvc1.1.\xff.L93.B0"));
   EXPECT_FALSE(Parse("hvc1.1.2.L9\xb3.B0"));
   EXPECT_FALSE(Parse("hvc1.1.2.L93.\xc2\xb0"));
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+  EXPECT_FALSE(Parse("av02.0.08M.1\xb0"));
+  EXPECT_FALSE(Parse("av02.0.0\xb8M.10"));
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 }
 
 }  // namespace

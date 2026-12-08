@@ -287,8 +287,10 @@ bool IsAv2CodecString(std::string_view codec) {
          StartsWith(codec, "av2e.");
 }
 
-// This function parses an AV2 codec string as specified by
-// https://aomediacodec.github.io/av2-isobmff/main/#codecsparam:
+// This function parses an AV2 codec string in the format that Chromium's
+// media::ParseAv2CodecId() parses, which follows the av2-isobmff draft before
+// it simplified the codecs parameter string:
+// https://github.com/AOMediaCodec/av2-isobmff/blob/b10ee5eda308b120bd333bfd0e31a6d0f1e915f4/index.bs#L807
 //
 //   <4CC>.<profile>.<level><tier>.<bitDepth>[.<channelCount>
 //       [.<chromaSubsampling>[.<colorPrimaries>[.<transferCharacteristics>
@@ -296,16 +298,20 @@ bool IsAv2CodecString(std::string_view codec) {
 //
 // e.g. "av02.0.08M.10" or "av02.0.08M.10.3.22.09.16.09.0".
 //
-// The structure and the profile, level, tier, bit depth, channel count,
-// chroma subsampling and range checks match Chromium's
-// media::ParseAv2CodecId(). Color primaries, transfer characteristics and
-// matrix coefficients use the same ranges as ParseAv1Info() instead. Unlike
-// ParseAv1Info(), optional fields may be omitted individually.
+// The structure and the profile, tier, bit depth and range checks match
+// Chromium's parser. Like ParseAv1Info(), levels above 23 (24-30 are reserved
+// and 31 is unconstrained) and chroma subsampling other than 4:2:0 are
+// rejected, as ParsedVideoCodec can't express them; monochrome, which
+// ParseAv1Info() allows, is rejected too. Color primaries, transfer
+// characteristics and matrix coefficients use the same ranges as
+// ParseAv1Info(). Unlike ParseAv1Info(), optional fields may be omitted
+// individually.
 //
 // |info.profile| is the raw AV2 seq_profile_idc (0-5 or 31), and |info.level|
-// maps seq_level_idx 0-31 to |xy| the same way as ParseAv1Info(), so indices
-// 24-31 map to 80-83 and 90-93.
-// TODO(b/505744317): Confirm the level mapping against the AV2 spec.
+// maps seq_level_idx 0-23 to |xy| the same way as ParseAv1Info().
+// TODO(b/505744317): Move to the current av2-isobmff codecs parameter string
+// (`<4CC>.<profile><level><tier>`, with `av02` and `avI2` sample entries) when
+// Chromium does, and confirm the level mapping against the AV2 spec.
 // Compiled in all builds so it doesn't bit-rot, but only called when
 // BUILDFLAG(STARBOARD_ENABLE_AV2) is set.
 [[maybe_unused]] std::optional<ParsedVideoCodec> ParseAv2Info(
@@ -365,7 +371,7 @@ bool IsAv2CodecString(std::string_view codec) {
   }
   info.profile = *profile;
 
-  // 3. Parse level, 00-31, and tier, 'M' or 'H'.
+  // 3. Parse level, 00-23, and tier, 'M' or 'H'.
   const std::string_view level_and_tier = fields[kLevelAndTier];
   if (level_and_tier.size() != 3 ||
       (level_and_tier[2] != 'M' && level_and_tier[2] != 'H')) {
@@ -373,7 +379,7 @@ bool IsAv2CodecString(std::string_view codec) {
   }
   std::optional<int> level_value =
       read_decimal(level_and_tier.substr(0, 2), 2, 2);
-  if (!level_value || *level_value > 31) {
+  if (!level_value || *level_value > 23) {
     return std::nullopt;
   }
   info.level = (*level_value / 4 + 2) * 10 + (*level_value % 4);
@@ -389,27 +395,24 @@ bool IsAv2CodecString(std::string_view codec) {
   info.transfer_id = kSbMediaTransferIdBt709;
   info.matrix_id = kSbMediaMatrixIdBt709;
 
-  // 5. Parse channel count, 1-4. 1 and 2 are monochrome.
+  // 5. Parse channel count, 1-4. 1 and 2 are monochrome, which is rejected.
   if (num_fields <= kChannelCount) {
     return info;
   }
   std::optional<int> channel_count = read_decimal(fields[kChannelCount], 1, 1);
-  if (!channel_count || *channel_count < 1 || *channel_count > 4) {
+  if (!channel_count || *channel_count < 3 || *channel_count > 4) {
     return std::nullopt;
   }
-  const bool is_monochrome = *channel_count <= 2;
 
   // 6. Parse chroma subsampling: the type (0 = 444, 1 = 422, 2 = 420) then
-  //    the sample location (0-5). Monochrome must be "00". This value is
+  //    the sample location (0-5). Only 4:2:0 is supported. This value is
   //    validated but not returned.
   if (num_fields <= kChromaSubsampling) {
     return info;
   }
   std::optional<int> subsampling =
       read_decimal(fields[kChromaSubsampling], 2, 2);
-  if (!subsampling ||
-      (is_monochrome ? *subsampling != 0
-                     : (*subsampling / 10 > 2 || *subsampling % 10 > 5))) {
+  if (!subsampling || *subsampling / 10 != 2 || *subsampling % 10 > 5) {
     return std::nullopt;
   }
 
