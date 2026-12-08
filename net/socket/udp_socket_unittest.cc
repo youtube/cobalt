@@ -39,11 +39,8 @@
 #include "net/log/net_log_source.h"
 #include "net/log/test_net_log.h"
 #include "net/log/test_net_log_util.h"
-<<<<<<< HEAD
-#include "net/socket/extra_socket_defines.h"
-=======
 #include "net/net_buildflags.h"
->>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
+#include "net/socket/extra_socket_defines.h"
 #include "net/socket/socket_test_util.h"
 #include "net/socket/udp_client_socket.h"
 #include "net/socket/udp_server_socket.h"
