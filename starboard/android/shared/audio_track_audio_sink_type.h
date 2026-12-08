@@ -160,9 +160,9 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   void AudioThreadFunc();
   // Called on the audio thread after it has flushed for a Flush() request.
-  // Unblocks Flush() and waits until Resume() is called or the sink is
-  // destroyed. Returns false if the sink is being destroyed.
-  bool NotifyFlushedAndWaitForResume();
+  // Unblocks Flush() and returns when Resume() is called or the sink is being
+  // destroyed.
+  void NotifyFlushedAndWaitForResume();
   void SpawnThread();
 
   int WriteData(const void* buffer, int size, int64_t sync_time);
