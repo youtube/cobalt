@@ -311,6 +311,7 @@ source_set("common") {
     "//cobalt/shell:pak",
     "//cobalt/utility",
     "//components/memory_system",
+    "//components/viz/client",
     "//content/public/app",
     "//gpu/command_buffer/service",
     "//gpu/config",
