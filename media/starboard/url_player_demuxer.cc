@@ -51,16 +51,8 @@ void UrlPlayerDemuxerStream::Read(uint32_t count, ReadCB read_cb) {
 
 // Empty: the platform player decodes the audio, so the codec is unknown.
 AudioDecoderConfig UrlPlayerDemuxerStream::audio_decoder_config() {
-<<<<<<< ours
-  return AudioDecoderConfig(
-      AudioCodec::kAAC, kSampleFormatS16,
-      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_STEREO>(),
-      /*samples_per_second=*/44100, /*extra_data=*/{},
-      EncryptionScheme::kUnencrypted);
-=======
   CHECK_EQ(type_, AUDIO);
   return AudioDecoderConfig();
->>>>>>> theirs
 }
 
 // Unknown codec: the platform player decodes the video. The size is the one
