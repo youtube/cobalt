@@ -562,4 +562,11 @@ test("cobalt_unittests") {
       "//net:test_support",
     ]
   }
+
+  if (!cobalt_is_release_build) {
+    deps += [
+      "//cobalt/browser:proxy_server_support",
+      "//services/proxy_resolver/public/mojom",
+    ]
+  }
 }
