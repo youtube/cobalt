@@ -67,7 +67,6 @@ class CobaltContentBrowserClient;
 class CobaltMetricsServiceClient;
 class CobaltMetricsServicesManagerClient;
 class GlobalFeatures;
-class StabilityPmaFlushController;
 
 // Cleans up legacy/orphaned cache directories ("Cache", "Code Cache",
 // "ShaderCache", "GrShaderCache") under |user_data_dir| using
@@ -114,17 +113,6 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   void PostMainMessageLoopRun() override;
   void PostDestroyThreads() override;
 
-  // Requests an asynchronous stability PMA snapshot flush when
-  // `kCobaltStabilityPmaPeriodicFlush` is active.
-  void RequestStabilityPmaFlush();
-  // Schedules a short-delay fallback stability PMA flush on exit, coalesced
-  // with `PauseStabilityPmaFlushTimer()` / `RequestStabilityPmaFlush()`.
-  void RequestExitStabilityPmaFlush();
-  // Pauses/resumes the periodic stability PMA flush timer on blur/focus so
-  // backgrounded sessions do not wake the UI thread unnecessarily.
-  void PauseStabilityPmaFlushTimer();
-  void ResumeStabilityPmaFlushTimer();
-
 // TODO(cobalt, b/383301493): we should consider moving any ATV-specific
 // behaviors into an ATV implementation of BrowserMainParts. For example, see
 // Chrome's ChromeBrowserMainPartsAndroid.
@@ -169,7 +157,6 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
       android_os_signal_evaluator_;
 #endif
 
-  std::unique_ptr<StabilityPmaFlushController> stability_pma_flush_controller_;
   base::WeakPtrFactory<CobaltBrowserMainParts> weak_ptr_factory_{this};
 };
 

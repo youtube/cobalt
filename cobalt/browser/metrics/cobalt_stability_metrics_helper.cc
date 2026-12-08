@@ -16,24 +16,18 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "base/atomicops.h"
-#include "base/compiler_specific.h"
-#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
-#include "base/files/important_file_writer.h"
 #include "base/files/memory_mapped_file.h"
 #include "base/functional/bind.h"
-#include "base/hash/hash.h"
 #include "base/memory/ref_counted.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/persistent_histogram_allocator.h"
@@ -58,74 +52,6 @@ struct PmaFileInfo {
 void RecordPriorPmaFileAction(StabilityPmaFileAction action) {
   base::UmaHistogramEnumeration("Cobalt.StabilityMetrics.PriorPmaFileAction",
                                 action);
-}
-
-// Copies [0..used()) of |allocator| into |out| using relaxed atomic 32-bit
-// loads so concurrent histogram increments (`NoBarrier_AtomicIncrement`) and
-// metadata updates do not cause C++/TSan data races. Loops up to 4 passes if
-// `used()` grows mid-copy (refreshing SharedMetadata on growth and falling back
-// to the full segment size on the final pass) so `SharedMetadata::freeptr` and
-// tail block `next` pointers stay consistent and within snapshot bounds.
-bool CopyAllocatorSnapshot(const base::GlobalHistogramAllocator* allocator,
-                           std::vector<uint8_t>* out) {
-  constexpr size_t kMinHeaderBytes = 64;
-  constexpr size_t kAlignBytes =
-      base::PersistentMemoryAllocator::kAllocAlignment;
-  static_assert(kMinHeaderBytes % sizeof(base::subtle::Atomic32) == 0);
-  static_assert(kAlignBytes % sizeof(base::subtle::Atomic32) == 0);
-
-  const void* raw_data = allocator->data();
-  const size_t total_size = allocator->size() & ~(kAlignBytes - 1);
-  if (!raw_data || total_size < kMinHeaderBytes) {
-    return false;
-  }
-
-  const auto* words =
-      static_cast<const volatile base::subtle::Atomic32*>(raw_data);
-  auto copy_words = [&](size_t start_byte, size_t end_byte) {
-    const size_t start_word = start_byte / sizeof(base::subtle::Atomic32);
-    const size_t end_word = end_byte / sizeof(base::subtle::Atomic32);
-    for (size_t i = start_word; i < end_word; ++i) {
-      const base::subtle::Atomic32 word =
-          base::subtle::NoBarrier_Load(UNSAFE_BUFFERS(words + i));
-      UNSAFE_BUFFERS(
-          std::memcpy(out->data() + i * sizeof(word), &word, sizeof(word)));
-    }
-  };
-
-  out->clear();
-  size_t copied = 0;
-  for (int pass = 0; pass < 4; ++pass) {
-    size_t used =
-        (pass == 3) ? total_size : std::min(allocator->used(), total_size);
-    used &= ~(kAlignBytes - 1);
-    if (used < kMinHeaderBytes) {
-      return false;
-    }
-    if (used > copied) {
-      out->resize(used);
-      copy_words(copied, used);
-      if (copied > 0) {
-        // Refresh SharedMetadata ([0..64)) so `freeptr` and `tailptr` do not
-        // stay stale from pass 0 when `used()` grew mid-copy.
-        copy_words(0, kMinHeaderBytes);
-      }
-      copied = used;
-    }
-    if (std::min(allocator->used(), total_size) <= copied) {
-      break;
-    }
-  }
-  return out->size() >= kMinHeaderBytes;
-}
-
-std::optional<size_t> HashAllocatorContents(
-    const base::GlobalHistogramAllocator* allocator) {
-  std::vector<uint8_t> snapshot;
-  if (!CopyAllocatorSnapshot(allocator, &snapshot)) {
-    return std::nullopt;
-  }
-  return base::FastHash(snapshot);
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -355,103 +281,49 @@ base::TimeDelta GetStabilityPmaFlushInterval() {
   return base::Seconds(interval_sec);
 }
 
-bool FlushStabilityPmaIfChanged(base::GlobalHistogramAllocator* allocator,
-                                std::optional<size_t>* last_flushed_hash,
-                                bool force) {
-  if (!allocator || !allocator->HasPersistentLocation()) {
-    return false;
-  }
-
-  std::vector<uint8_t> snapshot;
-  if (!CopyAllocatorSnapshot(allocator, &snapshot)) {
-    return false;
-  }
-
-  const size_t pre_write_hash = base::FastHash(snapshot);
-  if (!force && last_flushed_hash && *last_flushed_hash == pre_write_hash) {
-    return false;
-  }
-
-  // Write the immutable snapshot rather than calling
-  // GlobalHistogramAllocator::WriteToPersistentLocation() on live memory,
-  // avoiding concurrent allocation races during temp-file creation/write.
-  std::string_view contents(reinterpret_cast<const char*>(snapshot.data()),
-                            snapshot.size());
-  if (!base::ImportantFileWriter::WriteFileAtomically(
-          allocator->GetPersistentLocation(), contents,
-          "PersistentHistogramAllocator")) {
-    return false;
-  }
-  if (last_flushed_hash) {
-    // Re-hash after WriteFileAtomically(): ImportantFileWriter records
-    // `ImportantFile.WriteDuration.PersistentHistogramAllocator` into the
-    // active GlobalHistogramAllocator at the end of the write. Storing the
-    // post-write hash prevents that self-emitted histogram from triggering an
-    // infinite periodic flush loop while idle; final shutdown passes
-    // `force = true` so any sample recorded mid-write is still persisted.
-    *last_flushed_hash = HashAllocatorContents(allocator);
-  }
-  return true;
-}
-
-// Coordinates coalesced pending/forced PMA flush requests, cancellation, and
-// snapshot-hash deduplication between StabilityPmaFlushController and its
-// background flush tasks.
+// Coordinates coalesced flush requests and cancellation between
+// StabilityPmaFlushController (UI sequence) and its background flush tasks.
 //
-// Lifetime/Ownership: Ref-counted via base::RefCountedThreadSafe. Owned by
-// StabilityPmaFlushController on the UI sequence and also retained by in-flight
-// flush tasks posted to background_task_runner_ so tasks outliving the
-// controller observe Cancel() safely without dereferencing the controller.
+// Lifetime/Ownership: Ref-counted via base::RefCountedThreadSafe. Retained by
+// StabilityPmaFlushController and by posted background flush tasks so tasks
+// outliving the controller observe Cancel() safely.
 //
-// Threading Model: Thread-safe. TryMarkFlushPending() and Cancel() are called
-// on the controller's UI sequence, while RunFlushOnBackgroundSequence() runs on
-// background_task_runner_. pending_flags_ and cancelled_ are synchronized via
-// atomics; last_flushed_hash_ is accessed exclusively on
-// background_task_runner_.
-class StabilityPmaFlushController::FlusherState
-    : public base::RefCountedThreadSafe<FlusherState> {
+// Threading Model: Thread-safe via atomic `pending_` and `cancelled_` flags.
+class StabilityPmaFlushController::FlushState
+    : public base::RefCountedThreadSafe<FlushState> {
  public:
-  FlusherState() = default;
+  FlushState() = default;
 
-  bool TryMarkFlushPending(bool force) {
-    const uint8_t bits = kPendingBit | (force ? kForceBit : 0u);
-    const uint8_t prev =
-        pending_flags_.fetch_or(bits, std::memory_order_acq_rel);
-    return (prev & kPendingBit) == 0u;
+  bool TryMarkPending() {
+    return !pending_.exchange(true, std::memory_order_acq_rel);
   }
 
   void Cancel() { cancelled_.store(true, std::memory_order_release); }
 
-  void RunFlushOnBackgroundSequence(base::GlobalHistogramAllocator* allocator) {
-    // Atomically claim and clear both pending and force bits together so a
-    // forced pause/shutdown request arriving concurrently either rides this
-    // execution (ordered before exchange) or posts a follow-up task (ordered
-    // after exchange), avoiding any lost-wakeup window.
-    const uint8_t prev = pending_flags_.exchange(0u, std::memory_order_acq_rel);
-    const bool force = (prev & kForceBit) != 0u;
-    if (cancelled_.load(std::memory_order_acquire)) {
+  void RunFlush(base::GlobalHistogramAllocator* allocator) {
+    // Clear `pending_` before writing so any request arriving during the write
+    // queues one follow-up flush on the same sequence.
+    pending_.store(false, std::memory_order_release);
+    if (cancelled_.load(std::memory_order_acquire) || !allocator ||
+        !allocator->HasPersistentLocation()) {
       return;
     }
-    FlushStabilityPmaIfChanged(allocator, &last_flushed_hash_, force);
+    allocator->WriteToPersistentLocation();
   }
 
  private:
-  friend class base::RefCountedThreadSafe<FlusherState>;
-  ~FlusherState() = default;
+  friend class base::RefCountedThreadSafe<FlushState>;
+  ~FlushState() = default;
 
-  static constexpr uint8_t kPendingBit = 1u << 0;
-  static constexpr uint8_t kForceBit = 1u << 1;
-
-  std::atomic<uint8_t> pending_flags_{0u};
+  std::atomic<bool> pending_{false};
   std::atomic<bool> cancelled_{false};
-  // Accessed exclusively on the single background SequencedTaskRunner.
-  std::optional<size_t> last_flushed_hash_;
 };
 
 StabilityPmaFlushController::StabilityPmaFlushController(
     base::GlobalHistogramAllocator* allocator,
     base::TimeDelta initial_delay,
     base::TimeDelta flush_interval,
+    bool initially_paused,
     scoped_refptr<base::SequencedTaskRunner> background_task_runner)
     : allocator_(allocator),
       initial_delay_(initial_delay),
@@ -462,12 +334,12 @@ StabilityPmaFlushController::StabilityPmaFlushController(
               : base::ThreadPool::CreateSequencedTaskRunner(
                     {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
                      base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
-      state_(base::MakeRefCounted<FlusherState>()) {}
+      state_(base::MakeRefCounted<FlushState>()),
+      paused_(initially_paused) {}
 
 StabilityPmaFlushController::~StabilityPmaFlushController() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   timer_.Stop();
-  exit_flush_timer_.Stop();
   state_->Cancel();
 }
 
@@ -487,7 +359,6 @@ void StabilityPmaFlushController::OnAppPaused() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   paused_ = true;
   timer_.Stop();
-  exit_flush_timer_.Stop();
 }
 
 void StabilityPmaFlushController::OnAppResumed() {
@@ -507,54 +378,33 @@ void StabilityPmaFlushController::OnAppResumed() {
 
 void StabilityPmaFlushController::RequestFlush() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  exit_flush_timer_.Stop();
+  if (!allocator_ || !allocator_->HasPersistentLocation()) {
+    return;
+  }
   initial_flush_completed_ = true;
-  // Force lifecycle flushes (pause/exit) so samples recorded concurrently
-  // during an earlier atomic write's fsync are never skipped by post-write
-  // hash deduplication; periodic timer ticks keep `force = false`.
-  RequestFlushInternal(/*force=*/true);
+  if (state_->TryMarkPending()) {
+    // Safe: `allocator_` is either the leaked process-wide
+    // GlobalHistogramAllocator or cancelled in ~StabilityPmaFlushController().
+    background_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&FlushState::RunFlush, state_,
+                                  base::Unretained(allocator_.get())));
+  }
   if (!paused_ && timer_.IsRunning()) {
     timer_.Start(FROM_HERE, flush_interval_, this,
                  &StabilityPmaFlushController::OnTimerFired);
   }
 }
 
-void StabilityPmaFlushController::RequestExitFlush() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!allocator_ || !allocator_->HasPersistentLocation()) {
-    return;
-  }
-  exit_flush_timer_.Start(FROM_HERE, kExitStabilityPmaFlushDelay, this,
-                          &StabilityPmaFlushController::RequestFlush);
-}
-
-void StabilityPmaFlushController::StopTimerAndRequestFinalFlush() {
+void StabilityPmaFlushController::StopAndFlush() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   paused_ = true;
   timer_.Stop();
-  exit_flush_timer_.Stop();
-  RequestFlushInternal(/*force=*/true);
-}
-
-void StabilityPmaFlushController::RequestFlushInternal(bool force) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!allocator_ || !allocator_->HasPersistentLocation()) {
-    return;
-  }
-  if (!state_->TryMarkFlushPending(force)) {
-    return;
-  }
-  // Safe: `allocator_` is either the leaked process-wide
-  // GlobalHistogramAllocator or cancelled in ~StabilityPmaFlushController().
-  background_task_runner_->PostTask(
-      FROM_HERE, base::BindOnce(&FlusherState::RunFlushOnBackgroundSequence,
-                                state_, base::Unretained(allocator_.get())));
+  RequestFlush();
 }
 
 void StabilityPmaFlushController::OnTimerFired() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  initial_flush_completed_ = true;
-  RequestFlushInternal(/*force=*/false);
+  RequestFlush();
   if (!paused_) {
     timer_.Start(FROM_HERE, flush_interval_, this,
                  &StabilityPmaFlushController::OnTimerFired);

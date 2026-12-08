@@ -674,11 +674,7 @@ CobaltBrowserMainParts::CobaltBrowserMainParts(
     : ShellBrowserMainParts(deep_link, is_visible),
       browser_client_(browser_client) {}
 
-CobaltBrowserMainParts::~CobaltBrowserMainParts() {
-  if (browser_client_) {
-    browser_client_->OnBrowserMainPartsShutdown();
-  }
-}
+CobaltBrowserMainParts::~CobaltBrowserMainParts() = default;
 
 int CobaltBrowserMainParts::PreCreateThreads() {
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
@@ -734,14 +730,13 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   }
   LogStabilityMetricsCapacity("PreMainMessageLoopRun");
 
+  StabilityPmaFlushController* pma_flusher = nullptr;
   if (base::FeatureList::IsEnabled(
-          features::kCobaltStabilityPmaPeriodicFlush)) {
+          features::kCobaltStabilityPmaPeriodicFlush) &&
+      browser_client_) {
     if (auto* allocator = base::GlobalHistogramAllocator::Get();
         allocator && allocator->HasPersistentLocation()) {
-      stability_pma_flush_controller_ =
-          std::make_unique<StabilityPmaFlushController>(
-              allocator, kInitialStabilityPmaFlushDelay,
-              GetStabilityPmaFlushInterval());
+      pma_flusher = browser_client_->InitStabilityPmaFlushController(allocator);
     }
   }
 
@@ -752,11 +747,11 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
     base::OnceClosure clear_task =
         base::BindOnce(&ClearOtherStabilityMetricsPmaFiles, metrics_dir,
                        kBrowserStabilityMetricsName, base::GetCurrentProcId());
-    if (stability_pma_flush_controller_) {
+    if (pma_flusher) {
       // Serialize prior-session PMA and orphaned temp-file cleanup ahead of
       // any snapshot flush on the same SequencedTaskRunner.
-      stability_pma_flush_controller_->background_task_runner()->PostTask(
-          FROM_HERE, std::move(clear_task));
+      pma_flusher->background_task_runner()->PostTask(FROM_HERE,
+                                                      std::move(clear_task));
     } else {
       base::ThreadPool::PostTask(
           FROM_HERE,
@@ -900,8 +895,8 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   StartStorageMigration();
   ScheduleCobaltStorageMetricsRecording();
 
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->Start();
+  if (pma_flusher) {
+    pma_flusher->Start();
   }
 
   return result;
@@ -976,40 +971,11 @@ void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
   }
 }
 
-void CobaltBrowserMainParts::RequestStabilityPmaFlush() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->RequestFlush();
-  }
-}
-
-void CobaltBrowserMainParts::RequestExitStabilityPmaFlush() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->RequestExitFlush();
-  }
-}
-
-void CobaltBrowserMainParts::PauseStabilityPmaFlushTimer() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->OnAppPaused();
-  }
-}
-
-void CobaltBrowserMainParts::ResumeStabilityPmaFlushTimer() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->OnAppResumed();
-  }
-}
-
 void CobaltBrowserMainParts::PostMainMessageLoopRun() {
-  if (stability_pma_flush_controller_) {
-    stability_pma_flush_controller_->StopTimerAndRequestFinalFlush();
-  }
   if (browser_client_) {
-    browser_client_->OnBrowserMainPartsShutdown();
+    if (auto* flusher = browser_client_->stability_pma_flush_controller()) {
+      flusher->StopAndFlush();
+    }
     browser_client_->CancelDeferredAfterStartupTasks();
   }
 #if BUILDFLAG(IS_ANDROID)
@@ -1022,12 +988,12 @@ void CobaltBrowserMainParts::PostMainMessageLoopRun() {
 }
 
 void CobaltBrowserMainParts::PostDestroyThreads() {
-  stability_pma_flush_controller_.reset();
-#if BUILDFLAG(IS_ANDROID)
   if (browser_client_) {
+    browser_client_->DestroyStabilityPmaFlushController();
+#if BUILDFLAG(IS_ANDROID)
     browser_client_->ReleaseThreadPoolBestEffortFence();
-  }
 #endif  // BUILDFLAG(IS_ANDROID)
+  }
   GlobalFeatures::GetInstance()->Shutdown();
   ShellBrowserMainParts::PostDestroyThreads();
 }

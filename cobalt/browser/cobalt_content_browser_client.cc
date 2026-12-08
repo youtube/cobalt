@@ -56,6 +56,7 @@
 #include "cobalt/browser/h5vcc_settings_impl.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
 #include "cobalt/browser/metrics/cobalt_metrics_services_manager_client.h"
+#include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/mojom/h5vcc_settings.mojom.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/browser/user_agent/user_agent_platform_info.h"
@@ -784,7 +785,6 @@ CobaltContentBrowserClient::CreateBrowserMainParts(
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   auto browser_main_parts =
       std::make_unique<CobaltBrowserMainParts>(deep_link_, is_visible_, this);
-  cobalt_browser_main_parts_ = browser_main_parts.get();
   set_browser_main_parts(browser_main_parts.get());
   return browser_main_parts;
 }
@@ -1255,8 +1255,8 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
 }
 
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
-  if (cobalt_browser_main_parts_) {
-    cobalt_browser_main_parts_->PauseStabilityPmaFlushTimer();
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->OnAppPaused();
   }
   auto start_time = std::make_unique<base::ElapsedTimer>();
   FlushCookiesAndLocalStorage(base::BindOnce(
@@ -1273,7 +1273,9 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         // completes so it does not contend on half-duplex eMMC with
         // OnPause.FlushDuration.
         if (auto* client = CobaltContentBrowserClient::Get()) {
-          client->RequestStabilityPmaFlush();
+          if (auto* flusher = client->stability_pma_flush_controller()) {
+            flusher->RequestFlush();
+          }
         }
       },
       std::move(start_time)));
@@ -1301,30 +1303,37 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
   }
 }
 
-void CobaltContentBrowserClient::RequestStabilityPmaFlush() {
+StabilityPmaFlushController*
+CobaltContentBrowserClient::InitStabilityPmaFlushController(
+    base::GlobalHistogramAllocator* allocator) {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (cobalt_browser_main_parts_) {
-    cobalt_browser_main_parts_->RequestStabilityPmaFlush();
+  stability_pma_flush_controller_ =
+      std::make_unique<StabilityPmaFlushController>(
+          allocator, kInitialStabilityPmaFlushDelay,
+          GetStabilityPmaFlushInterval(), /*initially_paused=*/!is_visible_);
+  return stability_pma_flush_controller_.get();
+}
+
+void CobaltContentBrowserClient::DestroyStabilityPmaFlushController() {
+  if (stability_pma_flush_controller_) {
+    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+    stability_pma_flush_controller_.reset();
   }
 }
 
-void CobaltContentBrowserClient::RequestExitStabilityPmaFlush() {
-  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (cobalt_browser_main_parts_) {
-    cobalt_browser_main_parts_->RequestExitStabilityPmaFlush();
+StabilityPmaFlushController*
+CobaltContentBrowserClient::stability_pma_flush_controller() {
+  if (stability_pma_flush_controller_) {
+    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   }
+  return stability_pma_flush_controller_.get();
 }
 
 void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
-  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (cobalt_browser_main_parts_) {
-    cobalt_browser_main_parts_->ResumeStabilityPmaFlushTimer();
+  if (stability_pma_flush_controller_) {
+    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+    stability_pma_flush_controller_->OnAppResumed();
   }
-}
-
-void CobaltContentBrowserClient::OnBrowserMainPartsShutdown() {
-  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  cobalt_browser_main_parts_ = nullptr;
 }
 
 void CobaltContentBrowserClient::DispatchBlur() {
