@@ -385,6 +385,49 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbAudioSinkDestroy"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard audio sink destruction latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbAudioSinkDestroy() Starboard call made by
+    CobaltAudioRendererSink (WebAudio / Chromium AudioRendererSink path).
+    SbAudioSinkDestroy() waits for the sink's audio thread to finish. Recorded
+    for every Starboard audio sink the renderer sink destroys: when it is
+    stopped (e.g. AudioContext suspend() or close()), flushed, or destroyed
+    while it still has a Starboard sink. When the CobaltAsyncAudioSinkCreate
+    feature is enabled, the call runs on a background sequence instead of the
+    renderer main thread. Doesn't include the audio sinks SbPlayer creates and
+    destroys inside Starboard. Unlike the BM_AudioSinkDestroy benchmark, which
+    destroys an idle sink, this includes sinks destroyed while playing.
+  </summary>
+</histogram>
+
+<histogram
+    name="Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard audio sink setup latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbAudioSinkGetMinBufferSizeInFrames() Starboard
+    call that CobaltAudioRendererSink (WebAudio / Chromium AudioRendererSink
+    path) makes once each time it is started, just before it creates its
+    Starboard audio sink. When the CobaltAsyncAudioSinkCreate feature is
+    enabled, the call runs on a background sequence instead of the renderer main
+    thread. Doesn't include calls made inside Starboard, such as the one some
+    platforms make within SbAudioSinkCreate(). The first call in the process can
+    be much slower than later ones (around 60 ms instead of 5 ms on some
+    devices), but this isn't split into first and subsequent calls: on device
+    the first call was slow in only some runs, and other Starboard code (such as
+    SbPlayer's own audio sinks) may already have warmed up the platform audio
+    stack, so the first call recorded here isn't reliably cold.
+  </summary>
+</histogram>
+
 <histogram
     name="Cobalt.Media.LatencyTiming.SbPlayerCreateToInitialized{Occurrence}"
     units="microseconds" expires_after="never">
