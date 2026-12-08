@@ -75,9 +75,6 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
       // Set default raster threads to 2 for smoother performance.
       {::switches::kNumRasterThreads, "2"},
       {blink::switches::kJavaScriptFlags,
-       // Disable decommitting pooled pages to prevent virtual memory
-       // fragmentation.
-       "--no-decommit-pooled-pages,"
        // Disable v8 concurrent marking by default.
        "--no-concurrent-marking"},
       // Enable precise memory info so we can make accurate client-side
