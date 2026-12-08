@@ -143,6 +143,20 @@ void ClearNativeWindow(void* raw_context) {
   EGL_CALL(eglDestroySurface(display, surface));
 }
 
+// Clears |native_window| on the calling thread.
+void ClearNativeWindowOnCallingThread(ANativeWindow* native_window) {
+  EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  // Ensure the process's EGL display is initialized and stays alive across the
+  // clear. Android's EGL reference-counts eglInitialize()/eglTerminate() per
+  // display, so this does not affect other users.
+  if (eglInitialize(display, nullptr, nullptr)) {
+    ClearNativeWindow(native_window);
+    eglTerminate(display);
+  } else {
+    SB_LOG(ERROR) << "Failed to initialize EGL display to clear video window";
+  }
+}
+
 }  // namespace
 
 void JNI_VideoSurfaceView_OnVideoSurfaceChanged(
@@ -210,10 +224,15 @@ void VideoSurfaceHolder::CleanUpVideoSurface(
     return;
   }
 
-  SB_CHECK(gpu_provider);
-  gpu_provider->gles_context_runner(gpu_provider, &ClearNativeWindow,
-                                    g_native_video_window);
-  SB_LOG(INFO) << "Video surface has been cleared.";
+  if (gpu_provider) {
+    gpu_provider->gles_context_runner(gpu_provider, &ClearNativeWindow,
+                                      g_native_video_window);
+  } else {
+    // TODO(b/593642503): Temporarily just clear the video surface on the
+    // calling thread when |gpu_provider| is null. Verify whether we can always
+    // clear it on the calling thread.
+    ClearNativeWindowOnCallingThread(g_native_video_window);
+  }
 }
 
 void VideoSurfaceHolder::SetVideoSurfaceVisible(bool visible) {

@@ -41,11 +41,3 @@ static_library("starboard_platform") {
     sources += [ "public_system_properties.cc" ]
   }
 }
-
-if (sb_is_modular && !sb_is_evergreen) {
-  static_library("starboard_platform_with_main") {
-    check_includes = false
-    configs += [ "//starboard/build/config:starboard_implementation" ]
-    public_deps = [ ":starboard_platform" ]
-  }
-}
