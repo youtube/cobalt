@@ -622,44 +622,46 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   ASSERT_TRUE(histogram);
   histogram->Add(10);
 
-  StabilityPmaFlushController controller(
-      allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
-      /*initially_paused=*/false,
-      base::SequencedTaskRunner::GetCurrentDefault());
-  controller.Start();
+  {
+    StabilityPmaFlushController controller(
+        allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+    controller.Start();
 
-  // Before +18 s, no file has been written (0-10 s cold start and Android +15 s
-  // initial UMA log stay write-free).
-  task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay -
-                                 base::Seconds(1));
-  EXPECT_FALSE(base::PathExists(pma_file));
+    // Before +18 s, no file has been written (0-10 s cold start and Android
+    // +15 s initial UMA log stay write-free).
+    task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay -
+                                   base::Seconds(1));
+    EXPECT_FALSE(base::PathExists(pma_file));
 
-  // At +18 s, initial flush writes the snapshot.
-  task_environment.FastForwardBy(base::Seconds(1));
-  EXPECT_TRUE(base::PathExists(pma_file));
-  histogram_tester.ExpectTotalCount(
-      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+    // At +18 s, initial flush writes the snapshot.
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
 
-  // Back-to-back flush requests coalesce into a single disk write.
-  histogram->Add(20);
-  controller.RequestFlush();
-  controller.RequestFlush();
-  task_environment.RunUntilIdle();
-  histogram_tester.ExpectTotalCount(
-      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 2);
+    // Back-to-back flush requests coalesce into a single disk write.
+    histogram->Add(20);
+    controller.RequestFlush();
+    controller.RequestFlush();
+    task_environment.RunUntilIdle();
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 2);
 
-  // Periodic 300 s timer flushes new samples.
-  histogram->Add(30);
-  task_environment.FastForwardBy(base::Seconds(300));
-  histogram_tester.ExpectTotalCount(
-      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 3);
+    // Periodic 300 s timer flushes new samples.
+    histogram->Add(30);
+    task_environment.FastForwardBy(base::Seconds(300));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 3);
 
-  // StopAndFlush() persists final samples.
-  histogram->Add(40);
-  controller.StopAndFlush();
-  task_environment.RunUntilIdle();
-  histogram_tester.ExpectTotalCount(
-      "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
+    // StopAndFlush() persists final samples.
+    histogram->Add(40);
+    controller.StopAndFlush();
+    task_environment.RunUntilIdle();
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
+  }
 
   base::GlobalHistogramAllocator::ReleaseForTesting();
 
@@ -698,43 +700,46 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   ASSERT_TRUE(histogram);
   histogram->Add(11);
 
-  // Preloaded (initially_paused = true) sessions do not flush until focused.
-  StabilityPmaFlushController controller(
-      allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
-      /*initially_paused=*/true,
-      base::SequencedTaskRunner::GetCurrentDefault());
-  controller.Start();
-  task_environment.FastForwardBy(base::Seconds(600));
-  EXPECT_FALSE(base::PathExists(pma_file));
+  {
+    // Preloaded (initially_paused = true) sessions do not flush until focused.
+    StabilityPmaFlushController controller(
+        allocator, kInitialStabilityPmaFlushDelay, base::Seconds(300),
+        /*initially_paused=*/true,
+        base::SequencedTaskRunner::GetCurrentDefault());
+    controller.Start();
+    task_environment.FastForwardBy(base::Seconds(600));
+    EXPECT_FALSE(base::PathExists(pma_file));
 
-  // Focusing starts the initial flush delay.
-  controller.OnAppResumed();
-  task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay);
-  ASSERT_TRUE(base::PathExists(pma_file));
+    // Focusing starts the initial flush delay.
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay);
+    ASSERT_TRUE(base::PathExists(pma_file));
 
-  // Pause stops the periodic timer so backgrounded sessions do not write.
-  controller.OnAppPaused();
-  ASSERT_TRUE(base::DeleteFile(pma_file));
-  histogram->Add(22);
-  task_environment.FastForwardBy(base::Seconds(900));
-  EXPECT_FALSE(base::PathExists(pma_file));
+    // Pause stops the periodic timer so backgrounded sessions do not write.
+    controller.OnAppPaused();
+    ASSERT_TRUE(base::DeleteFile(pma_file));
+    histogram->Add(22);
+    task_environment.FastForwardBy(base::Seconds(900));
+    EXPECT_FALSE(base::PathExists(pma_file));
 
-  // Resume restarts the 300 s periodic countdown (not the 18 s initial delay).
-  controller.OnAppResumed();
-  task_environment.FastForwardBy(base::Seconds(299));
-  EXPECT_FALSE(base::PathExists(pma_file));
+    // Resume restarts the 300 s periodic countdown (not the 18 s initial
+    // delay).
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(base::Seconds(299));
+    EXPECT_FALSE(base::PathExists(pma_file));
 
-  // An explicit flush at t = 299 s writes immediately and resets the 300 s
-  // countdown so no redundant timer tick fires 1 s later.
-  controller.RequestFlush();
-  task_environment.RunUntilIdle();
-  ASSERT_TRUE(base::PathExists(pma_file));
-  ASSERT_TRUE(base::DeleteFile(pma_file));
-  histogram->Add(33);
-  task_environment.FastForwardBy(base::Seconds(299));
-  EXPECT_FALSE(base::PathExists(pma_file));
-  task_environment.FastForwardBy(base::Seconds(1));
-  EXPECT_TRUE(base::PathExists(pma_file));
+    // An explicit flush at t = 299 s writes immediately and resets the 300 s
+    // countdown so no redundant timer tick fires 1 s later.
+    controller.RequestFlush();
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::DeleteFile(pma_file));
+    histogram->Add(33);
+    task_environment.FastForwardBy(base::Seconds(299));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+  }
 
   base::GlobalHistogramAllocator::ReleaseForTesting();
 
