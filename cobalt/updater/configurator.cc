@@ -14,12 +14,12 @@
 
 #include "cobalt/updater/configurator.h"
 
-#include <cctype>
 #include <set>
 #include <utility>
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/version.h"
 #include "cobalt/updater/network_fetcher.h"
@@ -38,6 +38,7 @@
 #include "components/update_client/unzipper.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "starboard/common/system_property.h"
+#include "starboard/loader_app/loader_app_switches.h"
 #include "starboard/system.h"
 #include "url/gurl.h"
 
@@ -50,11 +51,6 @@ const char kUpdaterJSONDefaultUrlQA[] =
     "https://omaha-qa.sandbox.google.com/service/update2/json";
 const char kUpdaterJSONDefaultUrl[] =
     "https://tools.google.com/service/update2/json";
-
-// Whether to request, download, and install uncompressed (rather than
-// compressed) Evergreen binaries.
-constexpr char kUseUncompressedUpdates[] = "use_uncompressed_updates";
-constexpr char kLoaderUseMemoryMappedFile[] = "loader_use_mmap_file";
 
 // Uses the QA update server to test the changes to the configuration of the
 // PROD update server.
@@ -103,9 +99,9 @@ Configurator::Configurator(
     SetChannel(persisted_channel);
   }
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          kLoaderUseMemoryMappedFile) ||
+          loader_app::kLoaderUseMemoryMappedFile) ||
       base::CommandLine::ForCurrentProcess()->HasSwitch(
-          kUseUncompressedUpdates)) {
+          loader_app::kUseUncompressedUpdates)) {
     use_compressed_updates_.store(false);
   } else {
     use_compressed_updates_.store(true);
@@ -303,14 +299,14 @@ std::string Configurator::GetAppGuidHelper(const std::string& updater_channel,
   // This matches to all static channels for C27 and newer in the format
   // of XXltsY.
   bool is_static = false;
-  if (updater_channel.size() >= 6 && std::isdigit(updater_channel[0]) &&
-      std::isdigit(updater_channel[1]) &&
+  if (updater_channel.size() >= 6 && base::IsAsciiDigit(updater_channel[0]) &&
+      base::IsAsciiDigit(updater_channel[1]) &&
       updater_channel.compare(2, 3, "lts") == 0) {
     int major = (updater_channel[0] - '0') * 10 + (updater_channel[1] - '0');
     if (major >= 27) {
       is_static = true;
       for (size_t i = 5; i < updater_channel.size(); ++i) {
-        if (!std::isdigit(updater_channel[i])) {
+        if (!base::IsAsciiDigit(updater_channel[i])) {
           is_static = false;
           break;
         }

@@ -20,6 +20,7 @@ import static dev.cobalt.util.Log.TAG;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -28,8 +29,10 @@ import android.hardware.input.InputManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.view.InputDevice;
 import android.view.Surface;
 import android.view.Window;
@@ -57,7 +60,9 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import org.chromium.base.CommandLine;
+import org.chromium.base.memory.CobaltMemoryInfoBridge;
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
@@ -163,9 +168,13 @@ public class BaseStarboardBridge {
       "com.google.android.feature.AMATI_EXPERIENCE";
   private final boolean mIsAmatiDevice;
   private static final TimeZone DEFAULT_TIME_ZONE = TimeZone.getTimeZone("America/Los_Angeles");
+  private static final Pattern IANA_AREA_LOCATION =
+      Pattern.compile(
+          "(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/.+");
   private final long mTimeNanosecondsPerMicrosecond = 1000;
   private static final String YTS_CERT_SCOPE_SYSTEM_PROPERTY = "ro.vendor.youtube.cert_scope";
   private static final String DEFAULT_DEVICE_NAME = "Android";
+  private static final int INVALID_GRAPHICS_MEMORY_KB = -1;
   private static volatile Boolean sWasLowMemoryKilledForTesting;
   private final Natives mNatives = BaseStarboardBridgeJni.get();
 
@@ -194,6 +203,11 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = false;
     mNativeApp = 0;
     sInstance = this;
+    mNatives.initializeFilesForTesting(
+        getAssetsFromContext(),
+        getFilesCanonicalPath(),
+        getCacheCanonicalPath(),
+        getNativeLibraryDir());
   }
 
   public BaseStarboardBridge(
@@ -242,6 +256,9 @@ public class BaseStarboardBridge {
     long currentMonotonicTime();
 
     long startNativeStarboard(
+        AssetManager assetManager, String filesDir, String cacheDir, String nativeLibraryDir);
+
+    void initializeFilesForTesting(
         AssetManager assetManager, String filesDir, String cacheDir, String nativeLibraryDir);
 
     boolean initJNI(BaseStarboardBridge starboardBridge);
@@ -530,7 +547,7 @@ public class BaseStarboardBridge {
   }
 
   @CalledByNative
-  void raisePlatformError(int errorType, long data, String url, boolean disableDismiss) {}
+  void raisePlatformError(int errorType, long data, String url) {}
 
   @CalledByNative
   public boolean isPlatformErrorShowing() {
@@ -683,7 +700,22 @@ public class BaseStarboardBridge {
     if (calendar != null) {
       timeZone = calendar.getTimeZone();
     }
-    return timeZone.getID();
+    String id = timeZone.getID();
+
+    if (Build.VERSION.SDK_INT >= 36) {
+      String ianaId = android.icu.util.TimeZone.getIanaID(id);
+      return android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId) ? id : ianaId;
+    }
+
+    // Map legacy aliases such as "US/Pacific" to their canonical ID. Only IDs
+    // outside AREA/LOCATION are mapped, because getCanonicalID() returns CLDR's
+    // IDs, which still use the old names of renamed IANA zones.
+    if (IANA_AREA_LOCATION.matcher(id).matches()) {
+      return id;
+    }
+
+    String canonicalId = android.icu.util.TimeZone.getCanonicalID(id);
+    return canonicalId != null ? canonicalId : id;
   }
 
   @CalledByNative
@@ -1238,6 +1270,29 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected void setStartupDiagnosisInfo(String key, String value) {}
+
+  /**
+   * Returns the "summary.graphics" value of ActivityManager memory info for this process, in KB, or
+   * INVALID_GRAPHICS_MEMORY_KB if it can't be read.
+   */
+  @CalledByNative
+  public int getUsedGraphicsMemoryKb() {
+    ActivityManager activityManager =
+        (ActivityManager) mAppContext.getSystemService(Context.ACTIVITY_SERVICE);
+    if (activityManager == null) {
+      return INVALID_GRAPHICS_MEMORY_KB;
+    }
+    try {
+      Debug.MemoryInfo[] infos = activityManager.getProcessMemoryInfo(new int[] {Process.myPid()});
+      if (infos == null || infos.length == 0 || infos[0] == null) {
+        return INVALID_GRAPHICS_MEMORY_KB;
+      }
+      return CobaltMemoryInfoBridge.getGraphicsMemoryKb(infos[0]);
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Unable to read process memory info", e);
+      return INVALID_GRAPHICS_MEMORY_KB;
+    }
+  }
 
   @CalledByNative
   public boolean getWasLowMemoryKilled() {

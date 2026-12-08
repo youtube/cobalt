@@ -15,9 +15,19 @@
 #ifndef COBALT_BROWSER_COBALT_CONTENT_BROWSER_CLIENT_H_
 #define COBALT_BROWSER_COBALT_CONTENT_BROWSER_CLIENT_H_
 
+#include <atomic>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
+#include "base/containers/circular_deque.h"
+#include "base/location.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/synchronization/lock.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/thread_annotations.h"
+#include "base/timer/timer.h"
 #include "cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client.h"
 #include "cobalt/common/cobalt_thread_checker.h"
 #include "cobalt/media/service/mojom/platform_window_provider.mojom.h"
@@ -31,6 +41,10 @@
 #if BUILDFLAG(IS_STARBOARD)
 #include "ui/ozone/platform/starboard/platform_window_starboard.h"
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+namespace base {
+class CommandLine;
+}  // namespace base
 
 class PrefService;
 
@@ -60,6 +74,9 @@ namespace cobalt {
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
+#if BUILDFLAG(IS_STARBOARD)
+class MediaSessionExtensionBridge;
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
                                           GlobalFeatures* global_features);
@@ -103,6 +120,12 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
   // ShellContentBrowserClient overrides.
+  void PostAfterStartupTask(
+      const base::Location& from_here,
+      const scoped_refptr<base::SequencedTaskRunner>& task_runner,
+      base::OnceClosure task) override;
+  bool IsBrowserStartupComplete() override;
+  void SetBrowserStartupIsCompleteForTesting() override;
   std::unique_ptr<content::VideoOverlayWindow>
   CreateWindowForVideoPictureInPicture(
       content::VideoPictureInPictureWindowController* controller) override;
@@ -205,14 +228,75 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   void DispatchBlur();
   void DispatchFocus();
 
+  // Holds an explicit
+  // `base::ThreadPoolInstance::ScopedBestEffortExecutionFence` when
+  // `kCobaltDeferAfterStartupTasks` is enabled (used on Android where upstream
+  // `BrowserMainLoop::scoped_best_effort_execution_fence_` is not instantiated)
+  // and queues its release through `PostAfterStartupTask()`.
+  void HoldThreadPoolBestEffortFenceIfDeferred();
+
+  // Releases any active `thread_pool_best_effort_fence_` on the sequence where
+  // it was armed. Safe to call multiple times or during shutdown.
+  void ReleaseThreadPoolBestEffortFence();
+
+  // Arms the bounded failsafe timer
+  // (`CobaltDeferAfterStartupTasks_failsafe_delay`, clamped to [0ms, 9500ms])
+  // when `kCobaltDeferAfterStartupTasks` is enabled so pages or tests that
+  // never call `h5vcc.system.notifyMainReady()` still release `BEST_EFFORT`
+  // tasks ahead of +10s startup metrics.
+  void StartAfterStartupTaskFailsafeTimer();
+
+  // Signals that the primary web app has reached interactive readiness
+  // (`h5vcc.system.notifyMainReady()`), releasing queued `PostAfterStartupTask`
+  // callbacks and Chromium's `BrowserTaskExecutor` / `ThreadPool`
+  // `BEST_EFFORT` startup gates.
+  void OnBrowserStartupComplete() override;
+
+  // Discards any unexecuted `PostAfterStartupTask` callbacks during browser
+  // shutdown without running them, destroying cross-sequence closures on their
+  // target `task_runner` while threads are still alive.
+  void CancelDeferredAfterStartupTasks();
+
   void AddPendingWindowReceiver(
       mojo::PendingReceiver<cobalt::media::mojom::PlatformWindowProvider>
           receiver);
-  uint64_t GetSbWindowHandle() const { return cached_sb_window_; }
+  uint64_t GetSbWindowHandle() const override;
 
-  // Computes the maximum HTTP cache size in bytes based on the platform's
-  // total cache directory budget.
-  static uint32_t ComputeDefaultHttpCacheSize(uint32_t total_dir_budget_bytes);
+  // Outcome of additive DIR_CACHE quota validation on non-Android platforms.
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused. Must match
+  // CobaltCacheQuotaAllocationOutcome in
+  // tools/metrics/histograms/metadata/cobalt/enums.xml.
+  enum class CacheQuotaAllocationOutcome {
+    kExactMatch = 0,
+    kUnderBudgetAddedToHttp = 1,
+    kOverBudgetResetToDefaults = 2,
+    kUnsupportedPlatformBudget = 3,
+    kMaxValue = kUnsupportedPlatformBudget,
+  };
+
+  struct CacheQuotas {
+    uint32_t http_cache_bytes = 0;
+    uint32_t js_code_cache_bytes = 0;
+    uint32_t gpu_shader_cache_bytes = 0;
+    uint32_t excess_bytes = 0;
+    uint32_t platform_budget_bytes = 0;
+    CacheQuotaAllocationOutcome outcome =
+        CacheQuotaAllocationOutcome::kExactMatch;
+  };
+
+  // Resolves non-Android DIR_CACHE quotas additively against
+  // `total_dir_budget_bytes`. Budgets below 24 MiB are treated as 24 MiB with
+  // an error log. If the sum exceeds the effective budget, all configurable
+  // quotas reset to defaults; any remaining excess below the effective budget
+  // is added to the HTTP cache quota.
+  static CacheQuotas ResolveCacheQuotas(uint32_t total_dir_budget_bytes,
+                                        bool is_visible,
+                                        const base::CommandLine& command_line,
+                                        bool log_warnings_and_errors = true);
+
+  void SetStartupCacheQuotas(const CacheQuotas& quotas);
+  CacheQuotas GetResolvedCacheQuotas() const;
 
   // Populates `network_context_params->http_cache_max_size` using the platform
   // default, `kCobaltHttpCacheQuota` Finch configuration, and any explicit
@@ -220,7 +304,8 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   static void ConfigureHttpCacheMaxSize(
       bool in_memory,
       uint32_t total_dir_budget_bytes,
-      network::mojom::NetworkContextParams* network_context_params);
+      network::mojom::NetworkContextParams* network_context_params,
+      bool is_visible = false);
 
   // Populates `network_context_params->initial_ssl_config` with Cobalt's
   // disabled TLS cipher suites.
@@ -238,19 +323,54 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
 #endif  // !BUILDFLAG(IS_ANDROIDTV)
 
  private:
+  // Represents a deferred task queued via `PostAfterStartupTask()` prior to
+  // interactive startup readiness. Instances are owned by
+  // `CobaltContentBrowserClient` inside `after_startup_tasks_` under
+  // `after_startup_tasks_lock_` (callable from any thread) and are eventually
+  // posted to or destroyed on their designated `task_runner`.
+  struct AfterStartupTask {
+    AfterStartupTask(const base::Location& from_here,
+                     scoped_refptr<base::SequencedTaskRunner> task_runner,
+                     base::OnceClosure task);
+    AfterStartupTask(AfterStartupTask&&) noexcept;
+    AfterStartupTask& operator=(AfterStartupTask&&) noexcept;
+    ~AfterStartupTask();
+
+    base::Location from_here;
+    scoped_refptr<base::SequencedTaskRunner> task_runner;
+    base::OnceClosure task;
+  };
+
+  bool ShouldDeferAfterStartupTasks() const;
+  void MarkBrowserStartupComplete();
+
   void DispatchEvent(const std::string&, base::OnceClosure);
   void OnSbWindowCreated(SbWindow window);
   void OnSbWindowDestroyed(SbWindow window);
   const std::optional<int64_t> startup_timestamp_;
   const std::string deep_link_;
   bool is_visible_;
+  std::optional<CacheQuotas> startup_cache_quotas_;
 
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
+#if BUILDFLAG(IS_STARBOARD)
+  // Connects the main WebContents' MediaSession to the platform's Starboard
+  // MediaSession extension, if the platform provides one.
+  std::unique_ptr<MediaSessionExtensionBridge> media_session_bridge_;
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   uint64_t cached_sb_window_ = 0;
   std::vector<
       mojo::PendingReceiver<cobalt::media::mojom::PlatformWindowProvider>>
       pending_window_receivers_;
+
+  std::atomic<bool> browser_startup_complete_{false};
+  base::Lock after_startup_tasks_lock_;
+  base::circular_deque<AfterStartupTask> after_startup_tasks_
+      GUARDED_BY(after_startup_tasks_lock_);
+  std::optional<base::ThreadPoolInstance::ScopedBestEffortExecutionFence>
+      thread_pool_best_effort_fence_;
+  base::OneShotTimer after_startup_task_failsafe_timer_;
 
   COBALT_THREAD_CHECKER(thread_checker_);
 

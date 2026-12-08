@@ -13,13 +13,15 @@
 // limitations under the License.
 
 #include <limits>
+#include <string_view>
 
 #include "starboard/common/time.h"
+#include "starboard/media.h"
 #include "starboard/nplb/drm_helpers.h"
-#include "starboard/nplb/player_creation_param_helpers.h"
 #include "starboard/nplb/player_test_fixture.h"
 #include "starboard/nplb/player_test_util.h"
 #include "starboard/nplb/posix_compliance/posix_thread_helpers.h"
+#include "starboard/shared/starboard/player/video_dmp_reader.h"
 #include "starboard/testing/fake_graphics_context_provider.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -367,18 +369,28 @@ class SecondaryPlayerTestThread : public AbstractTestThread {
 TEST_P(SbPlayerWriteSampleTest, SecondaryPlayerTest) {
   // The secondary player should at least support h264 at 480p, 30fps and with
   // a drm system.
-  const char* kMaxVideoCapabilities = "width=640; height=480; framerate=30;";
+  static constexpr std::string_view kMaxVideoCapabilities =
+      "width=640; height=480; framerate=30;";
   const char* kSecondaryTestFile = "beneath_the_canopy_135_avc.dmp";
   const char* key_system = GetParam().key_system;
+
+  // TODO(crbug.com/592287492): Android only supports punch-out, which Widevine
+  // L1 requires, in the main player. Until Starboard can give secondary players
+  // their own punch-out surface, play the secondary video with Widevine L3,
+  // which can decode to a texture.
+  if (IsWidevineKeySystem(key_system)) {
+    starboard::VideoDmpReader dmp_reader(
+        kSecondaryTestFile, starboard::VideoDmpReader::kEnableReadOnDemand);
+    if (SbMediaCanPlayMimeAndKeySystem(dmp_reader.video_mime_type().c_str(),
+                                       kWidevineL3KeySystem) &&
+        IsWidevineKeySystemProvisioned(kWidevineL3KeySystem)) {
+      key_system = kWidevineL3KeySystem;
+    }
+  }
 
   SbPlayerTestConfig secondary_player_config(nullptr, kSecondaryTestFile,
                                              kSbPlayerOutputModeInvalid,
                                              key_system, kMaxVideoCapabilities);
-  PlayerCreationParam creation_param =
-      CreatePlayerCreationParam(secondary_player_config);
-  secondary_player_config.output_mode = GetPreferredOutputMode(creation_param);
-
-  ASSERT_NE(secondary_player_config.output_mode, kSbPlayerOutputModeInvalid);
 
   SecondaryPlayerTestThread primary_player_thread(
       GetParam(), &fake_graphics_context_provider_);

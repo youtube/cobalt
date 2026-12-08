@@ -27,6 +27,7 @@
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_export.h"
 #include "media/base/starboard/url_player_media_resource.h"
+#include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 
 namespace media {
@@ -36,11 +37,18 @@ namespace media {
 MEDIA_EXPORT bool IsHlsUrl(const GURL& url);
 
 // Placeholder stream to satisfy the stream-based pipeline initialization.
-// Owned by UrlPlayerDemuxer. Created and accessed on the media thread.
+// It is not sent to MojoRenderer, and Read() is never called. The platform
+// player decodes the media, so the codecs are unknown; only the video size is
+// known, for videoWidth/videoHeight at loadedmetadata. Owned by
+// UrlPlayerDemuxer. Created and accessed on the media thread.
 class MEDIA_EXPORT UrlPlayerDemuxerStream : public DemuxerStream {
  public:
   explicit UrlPlayerDemuxerStream(Type type);
   ~UrlPlayerDemuxerStream() override;
+
+  void set_natural_size(const gfx::Size& natural_size) {
+    natural_size_ = natural_size;
+  }
 
   // DemuxerStream implementation.
   void Read(uint32_t count, ReadCB read_cb) override;
@@ -51,6 +59,7 @@ class MEDIA_EXPORT UrlPlayerDemuxerStream : public DemuxerStream {
 
  private:
   const Type type_;
+  gfx::Size natural_size_{1, 1};
 };
 
 // Demuxer placeholder for URL player. Carries the media URL and exposes
@@ -90,6 +99,8 @@ class MEDIA_EXPORT UrlPlayerDemuxer : public Demuxer,
 
   // UrlPlayerMediaResource implementation.
   GURL GetMediaUrl() const override;
+  void OnPlatformMetadata(base::TimeDelta duration,
+                          const gfx::Size& natural_size) override;
   void OnPlatformDurationChange(base::TimeDelta duration) override;
   void OnPlatformBufferedRangesChange(base::TimeDelta start,
                                       base::TimeDelta length) override;
