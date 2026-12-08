@@ -44,7 +44,6 @@
 
 namespace base {
 class CommandLine;
-class GlobalHistogramAllocator;
 }  // namespace base
 
 class PrefService;
@@ -253,8 +252,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // callbacks and Chromium's `BrowserTaskExecutor` / `ThreadPool`
   // `BEST_EFFORT` startup gates.
   void OnBrowserStartupComplete() override;
-  StabilityPmaFlushController* InitStabilityPmaFlushController(
-      base::GlobalHistogramAllocator* allocator);
+  StabilityPmaFlushController* InitStabilityPmaFlushController();
   void DestroyStabilityPmaFlushController();
   StabilityPmaFlushController* stability_pma_flush_controller();
   void ResumeStabilityPmaFlushTimer();
@@ -357,6 +355,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   const std::optional<int64_t> startup_timestamp_;
   const std::string deep_link_;
   bool is_visible_;
+  bool stability_pma_paused_;
   std::optional<CacheQuotas> startup_cache_quotas_;
 
   std::unique_ptr<StabilityPmaFlushController> stability_pma_flush_controller_;

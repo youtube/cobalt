@@ -610,7 +610,7 @@ int CobaltBrowserMainParts::PreEarlyInitialization() {
         if (base::FeatureList::IsEnabled(
                 features::kCobaltStabilityPmaPeriodicFlush)) {
           // Keep the 128 KiB stability PMA in RAM and persist atomic snapshots
-          // periodically and on pause/exit via WriteToPersistentLocation(),
+          // periodically and on pause/shutdown via ImportantFileWriter,
           // avoiding continuous MAP_SHARED kworker writeback and cold-start
           // 32-pwrite allocation (b/288205896).
           base::GlobalHistogramAllocator::CreateWithLocalMemory(
@@ -736,7 +736,7 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
       browser_client_) {
     if (auto* allocator = base::GlobalHistogramAllocator::Get();
         allocator && allocator->HasPersistentLocation()) {
-      pma_flusher = browser_client_->InitStabilityPmaFlushController(allocator);
+      pma_flusher = browser_client_->InitStabilityPmaFlushController();
     }
   }
 

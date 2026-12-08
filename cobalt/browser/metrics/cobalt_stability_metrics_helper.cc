@@ -22,12 +22,17 @@
 #include <utility>
 #include <vector>
 
+#include "base/atomicops.h"
+#include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/files/memory_mapped_file.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/persistent_histogram_allocator.h"
@@ -246,8 +251,13 @@ void ClearOtherStabilityMetricsPmaFiles(
                   histogram.get());
             }
           }
-          ++merged_files_count;
-          RecordPriorPmaFileAction(StabilityPmaFileAction::kMergedAndDeleted);
+          if (allocator.memory_allocator()->IsCorrupt()) {
+            RecordPriorPmaFileAction(
+                StabilityPmaFileAction::kCorruptOrUnacceptableDeleted);
+          } else {
+            ++merged_files_count;
+            RecordPriorPmaFileAction(StabilityPmaFileAction::kMergedAndDeleted);
+          }
         }
       } else {
         RecordPriorPmaFileAction(
@@ -281,6 +291,51 @@ base::TimeDelta GetStabilityPmaFlushInterval() {
   return base::Seconds(interval_sec);
 }
 
+bool WriteStabilityPmaSnapshot(
+    const base::GlobalHistogramAllocator* allocator) {
+  if (!allocator || !allocator->HasPersistentLocation()) {
+    return false;
+  }
+  const void* raw_data = allocator->data();
+  const size_t total_bytes =
+      allocator->size() &
+      ~(base::PersistentMemoryAllocator::kAllocAlignment - 1);
+  if (!raw_data || total_bytes == 0) {
+    return false;
+  }
+
+  static_assert(base::PersistentMemoryAllocator::kAllocAlignment %
+                    sizeof(base::subtle::Atomic32) ==
+                0);
+  // Copy the full allocator segment (128 KiB) via 32-bit atomic acquire loads
+  // into a local buffer before WriteFileAtomically(). This avoids both TSan
+  // data races from reading live allocator memory during write() and truncated
+  // tail `block->next` pointers if concurrent allocations grow `used()` while
+  // the temp file is opened and written, while acquiring MakeIterable() links
+  // on weakly ordered architectures (ARM64).
+  const size_t word_count = total_bytes / sizeof(base::subtle::Atomic32);
+  std::vector<base::subtle::Atomic32> snapshot(word_count);
+  const auto src =
+      UNSAFE_BUFFERS(base::span<const volatile base::subtle::Atomic32>(
+          static_cast<const volatile base::subtle::Atomic32*>(raw_data),
+          word_count));
+  for (size_t i = 0; i < word_count; ++i) {
+    snapshot[i] = base::subtle::Acquire_Load(&src[i]);
+  }
+
+  std::string_view contents(reinterpret_cast<const char*>(snapshot.data()),
+                            total_bytes);
+  if (!base::ImportantFileWriter::WriteFileAtomically(
+          allocator->GetPersistentLocation(), contents,
+          "PersistentHistogramAllocator")) {
+    LOG(ERROR) << "Could not write \"" << allocator->Name()
+               << "\" persistent histograms to file: "
+               << allocator->GetPersistentLocation().value();
+    return false;
+  }
+  return true;
+}
+
 // Coordinates coalesced flush requests and cancellation between
 // StabilityPmaFlushController (UI sequence) and its background flush tasks.
 //
@@ -300,15 +355,15 @@ class StabilityPmaFlushController::FlushState
 
   void Cancel() { cancelled_.store(true, std::memory_order_release); }
 
-  void RunFlush(base::GlobalHistogramAllocator* allocator) {
-    // Clear `pending_` before writing so any request arriving during the write
-    // queues one follow-up flush on the same sequence.
-    pending_.store(false, std::memory_order_release);
-    if (cancelled_.load(std::memory_order_acquire) || !allocator ||
-        !allocator->HasPersistentLocation()) {
+  void RunFlush() {
+    // Clear `pending_` with acquire-release ordering before writing so any
+    // coalesced request happens-before the snapshot read, and any request
+    // arriving during the write queues one follow-up flush on the sequence.
+    pending_.exchange(false, std::memory_order_acq_rel);
+    if (cancelled_.load(std::memory_order_acquire)) {
       return;
     }
-    allocator->WriteToPersistentLocation();
+    WriteStabilityPmaSnapshot(base::GlobalHistogramAllocator::Get());
   }
 
  private:
@@ -320,13 +375,11 @@ class StabilityPmaFlushController::FlushState
 };
 
 StabilityPmaFlushController::StabilityPmaFlushController(
-    base::GlobalHistogramAllocator* allocator,
     base::TimeDelta initial_delay,
     base::TimeDelta flush_interval,
     bool initially_paused,
     scoped_refptr<base::SequencedTaskRunner> background_task_runner)
-    : allocator_(allocator),
-      initial_delay_(initial_delay),
+    : initial_delay_(initial_delay),
       flush_interval_(flush_interval),
       background_task_runner_(
           background_task_runner
@@ -345,7 +398,9 @@ StabilityPmaFlushController::~StabilityPmaFlushController() {
 
 void StabilityPmaFlushController::Start() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!allocator_ || !allocator_->HasPersistentLocation() || started_) {
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  if (!allocator || !allocator->HasPersistentLocation() || started_ ||
+      stopped_) {
     return;
   }
   started_ = true;
@@ -363,11 +418,12 @@ void StabilityPmaFlushController::OnAppPaused() {
 
 void StabilityPmaFlushController::OnAppResumed() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!paused_) {
+  if (!paused_ || stopped_) {
     return;
   }
   paused_ = false;
-  if (!started_ || !allocator_ || !allocator_->HasPersistentLocation()) {
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  if (!started_ || !allocator || !allocator->HasPersistentLocation()) {
     return;
   }
   const base::TimeDelta delay =
@@ -378,16 +434,33 @@ void StabilityPmaFlushController::OnAppResumed() {
 
 void StabilityPmaFlushController::RequestFlush() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!allocator_ || !allocator_->HasPersistentLocation()) {
+  if (stopped_) {
+    return;
+  }
+  RequestFlushInternal();
+}
+
+void StabilityPmaFlushController::StopAndFlush() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stopped_) {
+    return;
+  }
+  stopped_ = true;
+  paused_ = true;
+  timer_.Stop();
+  RequestFlushInternal();
+}
+
+void StabilityPmaFlushController::RequestFlushInternal() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  if (!allocator || !allocator->HasPersistentLocation()) {
     return;
   }
   initial_flush_completed_ = true;
   if (state_->TryMarkPending()) {
-    // Safe: `allocator_` is either the leaked process-wide
-    // GlobalHistogramAllocator or cancelled in ~StabilityPmaFlushController().
     background_task_runner_->PostTask(
-        FROM_HERE, base::BindOnce(&FlushState::RunFlush, state_,
-                                  base::Unretained(allocator_.get())));
+        FROM_HERE, base::BindOnce(&FlushState::RunFlush, state_));
   }
   if (!paused_ && timer_.IsRunning()) {
     timer_.Start(FROM_HERE, flush_interval_, this,
@@ -395,17 +468,10 @@ void StabilityPmaFlushController::RequestFlush() {
   }
 }
 
-void StabilityPmaFlushController::StopAndFlush() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  paused_ = true;
-  timer_.Stop();
-  RequestFlush();
-}
-
 void StabilityPmaFlushController::OnTimerFired() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   RequestFlush();
-  if (!paused_) {
+  if (!paused_ && !stopped_) {
     timer_.Start(FROM_HERE, flush_interval_, this,
                  &StabilityPmaFlushController::OnTimerFired);
   }

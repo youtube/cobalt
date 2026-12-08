@@ -18,7 +18,6 @@
 #include <string>
 
 #include "base/files/file_path.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/process/process_handle.h"
 #include "base/sequence_checker.h"
@@ -92,9 +91,14 @@ inline constexpr base::TimeDelta kInitialStabilityPmaFlushDelay =
 // `kCobaltStabilityPmaPeriodicFlush`, clamped to [30 s, 3600 s].
 base::TimeDelta GetStabilityPmaFlushInterval();
 
-// Schedules periodic and lifecycle (pause/shutdown) atomic flushes of a
-// local-memory GlobalHistogramAllocator via WriteToPersistentLocation() on a
-// dedicated BEST_EFFORT blocking sequence.
+// Copies the full allocator segment using 32-bit atomic acquire loads and
+// writes it atomically to `allocator->GetPersistentLocation()`. Must be called
+// on a blocking sequence.
+bool WriteStabilityPmaSnapshot(const base::GlobalHistogramAllocator* allocator);
+
+// Schedules periodic and lifecycle (pause/shutdown) atomic flushes of the
+// process-wide local-memory GlobalHistogramAllocator on a dedicated
+// BEST_EFFORT blocking sequence.
 //
 // Lifetime/Ownership: Owned by CobaltContentBrowserClient and destroyed in
 // CobaltBrowserMainParts::PostDestroyThreads() after ThreadPool shutdown drains
@@ -104,8 +108,7 @@ base::TimeDelta GetStabilityPmaFlushInterval();
 // blocking file writes execute on `background_task_runner_`.
 class StabilityPmaFlushController {
  public:
-  StabilityPmaFlushController(base::GlobalHistogramAllocator* allocator,
-                              base::TimeDelta initial_delay,
+  StabilityPmaFlushController(base::TimeDelta initial_delay,
                               base::TimeDelta flush_interval,
                               bool initially_paused = false,
                               scoped_refptr<base::SequencedTaskRunner>
@@ -141,9 +144,9 @@ class StabilityPmaFlushController {
  private:
   class FlushState;
 
+  void RequestFlushInternal();
   void OnTimerFired();
 
-  const raw_ptr<base::GlobalHistogramAllocator> allocator_;
   const base::TimeDelta initial_delay_;
   const base::TimeDelta flush_interval_;
   scoped_refptr<base::SequencedTaskRunner> background_task_runner_;
@@ -152,6 +155,7 @@ class StabilityPmaFlushController {
   bool started_ = false;
   bool initial_flush_completed_ = false;
   bool paused_ = false;
+  bool stopped_ = false;
   SEQUENCE_CHECKER(sequence_checker_);
 };
 

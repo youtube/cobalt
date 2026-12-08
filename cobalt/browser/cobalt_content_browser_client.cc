@@ -554,7 +554,8 @@ CobaltContentBrowserClient::CobaltContentBrowserClient(
     bool is_visible)
     : startup_timestamp_(startup_timestamp),
       deep_link_(deep_link),
-      is_visible_(is_visible) {
+      is_visible_(is_visible),
+      stability_pma_paused_(!is_visible) {
   COBALT_DETACH_FROM_THREAD(thread_checker_);
 #if BUILDFLAG(IS_STARBOARD)
   // TODO: b/476434249 - Revisit if Cobalt supports multiple tabs/windows.
@@ -1255,6 +1256,7 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
 }
 
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
+  stability_pma_paused_ = true;
   if (stability_pma_flush_controller_) {
     stability_pma_flush_controller_->OnAppPaused();
   }
@@ -1304,13 +1306,12 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
 }
 
 StabilityPmaFlushController*
-CobaltContentBrowserClient::InitStabilityPmaFlushController(
-    base::GlobalHistogramAllocator* allocator) {
+CobaltContentBrowserClient::InitStabilityPmaFlushController() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_flush_controller_ =
       std::make_unique<StabilityPmaFlushController>(
-          allocator, kInitialStabilityPmaFlushDelay,
-          GetStabilityPmaFlushInterval(), /*initially_paused=*/!is_visible_);
+          kInitialStabilityPmaFlushDelay, GetStabilityPmaFlushInterval(),
+          /*initially_paused=*/stability_pma_paused_);
   return stability_pma_flush_controller_.get();
 }
 
@@ -1330,6 +1331,7 @@ CobaltContentBrowserClient::stability_pma_flush_controller() {
 }
 
 void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
+  stability_pma_paused_ = false;
   if (stability_pma_flush_controller_) {
     CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     stability_pma_flush_controller_->OnAppResumed();

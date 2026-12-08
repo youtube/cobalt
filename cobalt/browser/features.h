@@ -301,9 +301,10 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 
 // Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
 // allocator with a local-memory 128 KiB PMA persisted atomically via
-// GlobalHistogramAllocator::WriteToPersistentLocation() after startup (+18 s),
-// every `CobaltStabilityPmaPeriodicFlush_interval_sec` seconds (clamped to
-// [30, 3600]) while foregrounded, and on pause/shutdown (b/288205896).
+// ImportantFileWriter::WriteFileAtomically() from an atomic snapshot after
+// startup (+18 s), every `CobaltStabilityPmaPeriodicFlush_interval_sec`
+// seconds (clamped to [30, 3600]) while foregrounded, and on pause/shutdown
+// (b/288205896).
 BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
