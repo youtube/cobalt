@@ -14,6 +14,7 @@
 
 #include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 
+#include <array>
 #include <atomic>
 #include <optional>
 #include <string>
@@ -533,7 +534,10 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   ASSERT_TRUE(WriteStabilityPmaSnapshot(allocator));
   std::optional<int64_t> written_size = base::GetFileSize(prior_file);
   ASSERT_TRUE(written_size.has_value());
-  EXPECT_EQ(*written_size, 128 * 1024);
+  EXPECT_GT(*written_size, 0);
+  EXPECT_LT(*written_size, 128 * 1024);
+  EXPECT_EQ(*written_size % base::PersistentMemoryAllocator::kAllocAlignment,
+            0u);
   base::GlobalHistogramAllocator::ReleaseForTesting();
 
   ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
@@ -1071,42 +1075,61 @@ TEST_F(CobaltStabilityMetricsHelperTest,
     h->Add(i + 1);
   }
 
-  base::WaitableEvent writer_started;
-  base::WaitableEvent writer_done;
+  constexpr int kWriterThreads = 3;
+  std::array<base::WaitableEvent, kWriterThreads> writers_started;
+  std::array<base::WaitableEvent, kWriterThreads> writers_done;
   std::atomic<bool> stop_writing{false};
-  base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock()},
-      base::BindOnce(
-          [](base::WaitableEvent* started, base::WaitableEvent* done,
-             std::atomic<bool>* stop, std::string hist_prefix) {
-            for (int i = 0; i < 40 && !stop->load(std::memory_order_relaxed);
-                 ++i) {
-              base::HistogramBase* h = base::LinearHistogram::FactoryGet(
-                  hist_prefix + "Alloc." + base::NumberToString(i), 1, 100, 100,
-                  base::HistogramBase::kUmaTargetedHistogramFlag);
-              if (h) {
-                h->Add((i % 50) + 1);
+  for (int t = 0; t < kWriterThreads; ++t) {
+    base::ThreadPool::PostTask(
+        FROM_HERE, {base::MayBlock()},
+        base::BindOnce(
+            [](int thread_idx, base::WaitableEvent* started,
+               base::WaitableEvent* done, std::atomic<bool>* stop,
+               std::string hist_prefix) {
+              for (int i = 0; i < 30 && !stop->load(std::memory_order_relaxed);
+                   ++i) {
+                base::HistogramBase* h = base::LinearHistogram::FactoryGet(
+                    hist_prefix + "T" + base::NumberToString(thread_idx) + "." +
+                        base::NumberToString(i),
+                    1, 100, 100,
+                    base::HistogramBase::kUmaTargetedHistogramFlag);
+                if (h) {
+                  h->Add((i % 50) + 1);
+                }
+                if (i == 2) {
+                  started->Signal();
+                }
               }
-              if (i == 2) {
-                started->Signal();
-              }
-            }
-            started->Signal();
-            done->Signal();
-          },
-          &writer_started, &writer_done, &stop_writing, prefix));
+              started->Signal();
+              done->Signal();
+            },
+            t, &writers_started[t], &writers_done[t], &stop_writing, prefix));
+  }
 
-  writer_started.Wait();
-  // Flush while `used() < size()` and allocations are actively growing.
+  for (auto& started : writers_started) {
+    started.Wait();
+  }
+  // Flush while `used() < size()` and multiple writers allocate and invoke
+  // MakeIterable() concurrently.
   EXPECT_LT(allocator->used(), allocator->size());
+  bool captured_mid_snapshot = false;
   for (int i = 0; i < 6; ++i) {
-    ASSERT_TRUE(WriteStabilityPmaSnapshot(allocator));
-    if (i == 0) {
+    if (WriteStabilityPmaSnapshot(allocator) && !captured_mid_snapshot) {
+      std::optional<int64_t> mid_size = base::GetFileSize(pma_file);
+      ASSERT_TRUE(mid_size.has_value());
+      EXPECT_GT(*mid_size, 0);
+      EXPECT_LE(*mid_size, 128 * 1024);
+      EXPECT_EQ(*mid_size % base::PersistentMemoryAllocator::kAllocAlignment,
+                0u);
       ASSERT_TRUE(base::CopyFile(pma_file, mid_snapshot));
+      captured_mid_snapshot = true;
     }
   }
+  EXPECT_TRUE(captured_mid_snapshot);
   stop_writing.store(true, std::memory_order_relaxed);
-  writer_done.Wait();
+  for (auto& done : writers_done) {
+    done.Wait();
+  }
   ASSERT_TRUE(WriteStabilityPmaSnapshot(allocator));
   EXPECT_LT(allocator->used(), allocator->size());
 
@@ -1174,6 +1197,76 @@ TEST_F(CobaltStabilityMetricsHelperTest,
       StabilityPmaFileAction::kCorruptOrUnacceptableDeleted, 1);
   histogram_tester.ExpectUniqueSample(
       "Cobalt.StabilityMetrics.PriorPmaFilesMergedCount", 0, 1);
+}
+
+TEST_F(
+    CobaltStabilityMetricsHelperTest,
+    StabilityPmaFlushController_DisableRecordingDeletesStaleWithoutRearming) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700001400), /*pid=*/9007);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.FlushControllerDisableRecording", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(5);
+
+  {
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    // Initial log close arms the 150 s midpoint timer and writes a snapshot.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.FastForwardBy(base::Seconds(150));
+    ASSERT_TRUE(base::PathExists(pma_file));
+
+    // Mirror MetricsService::DisableRecording(): OnRecordingDisabled(), then
+    // ProvideCurrentSessionData(), then OnDidCreateMetricsLog(). The stale
+    // snapshot must be deleted without arming another midpoint flush.
+    controller.OnMetricsRecordingDisabled();
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Pause/resume while recording remains disabled must not arm the timer.
+    controller.OnAppPaused();
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Re-enabling recording while foregrounded re-arms the 150 s midpoint.
+    controller.OnMetricsRecordingEnabled();
+    task_environment.FastForwardBy(base::Seconds(149));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+
+    // Disabling recording mid-window cancels a pending midpoint timer.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(100));
+    controller.OnMetricsRecordingDisabled();
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+  }
 }
 
 }  // namespace

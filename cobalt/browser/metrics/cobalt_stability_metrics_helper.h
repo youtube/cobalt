@@ -87,8 +87,12 @@ void ClearOtherStabilityMetricsPmaFiles(
 // `upload_interval`, computed as `clamp(upload_interval / 2, 30 s, 30 m)`.
 base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval);
 
-// Writes the full aligned allocator segment atomically to
-// `allocator->GetPersistentLocation()`. Must be called on a blocking sequence.
+// Writes the aligned used prefix of `allocator` atomically to
+// `allocator->GetPersistentLocation()`, copying words with acquire loads and
+// validating the copy with a read-only PersistentMemoryAllocator iterator
+// (retrying up to a bounded cap on concurrent-allocation corruption). Returns
+// false if writing fails or retries are exhausted. Must be called on a blocking
+// sequence.
 bool WriteStabilityPmaSnapshot(const base::GlobalHistogramAllocator* allocator);
 
 // Schedules upload-driven midpoint and lifecycle (pause/shutdown) atomic
@@ -127,6 +131,16 @@ class StabilityPmaFlushController {
   // prior UMA log has closed and no close is currently in progress).
   void OnAppResumed();
 
+  // Notifies the controller that MetricsService enabled recording. If a prior
+  // upload interval is known and the app is foregrounded with no log close in
+  // progress, re-arms the one-shot midpoint timer.
+  void OnMetricsRecordingEnabled();
+
+  // Notifies the controller that MetricsService disabled recording, stopping
+  // any armed midpoint timer and preventing OnMetricsLogClosed() /
+  // OnAppResumed() from arming a new one until recording is re-enabled.
+  void OnMetricsRecordingDisabled();
+
   // Notifies the controller that MetricsService has started closing the
   // current UMA log (stops the midpoint timer and tracks any concurrent flush
   // during async log finalization).
@@ -158,6 +172,7 @@ class StabilityPmaFlushController {
   base::OneShotTimer timer_;
   std::optional<base::TimeDelta> last_midpoint_delay_;
   bool paused_ = false;
+  bool recording_enabled_ = true;
   bool stopped_ = false;
   bool log_close_in_progress_ = false;
   bool flush_during_log_close_ = false;

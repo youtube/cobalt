@@ -305,7 +305,7 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // ImportantFileWriter::WriteFileAtomically() at the midpoint of each UMA
 // upload interval (clamped to [30 s, 30 m]) while foregrounded and on
 // pause/shutdown, and deletes stale on-disk snapshots once each UMA log closes
-// (b/288205896).
+// (b/594763927, rel. b/288205896).
 BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
 
 }  // namespace features

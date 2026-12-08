@@ -302,23 +302,27 @@ class StabilityPmaMetricsProvider : public metrics::MetricsProvider {
       delete;
   ~StabilityPmaMetricsProvider() override = default;
 
+  void OnRecordingEnabled() override {
+    if (auto* flusher = GetFlusher()) {
+      flusher->OnMetricsRecordingEnabled();
+    }
+  }
+
+  void OnRecordingDisabled() override {
+    if (auto* flusher = GetFlusher()) {
+      flusher->OnMetricsRecordingDisabled();
+    }
+  }
+
   void ProvideCurrentSessionData(
       metrics::ChromeUserMetricsExtension* uma_proto) override {
-    auto* client = CobaltContentBrowserClient::Get();
-    if (!client) {
-      return;
-    }
-    if (auto* flusher = client->stability_pma_flush_controller()) {
+    if (auto* flusher = GetFlusher()) {
       flusher->OnMetricsLogCloseStarted();
     }
   }
 
   void OnDidCreateMetricsLog() override {
-    auto* client = CobaltContentBrowserClient::Get();
-    if (!client) {
-      return;
-    }
-    auto* flusher = client->stability_pma_flush_controller();
+    auto* flusher = GetFlusher();
     if (!flusher) {
       return;
     }
@@ -330,6 +334,12 @@ class StabilityPmaMetricsProvider : public metrics::MetricsProvider {
       return;
     }
     flusher->OnMetricsLogClosed(service_client->GetUploadInterval());
+  }
+
+ private:
+  static StabilityPmaFlushController* GetFlusher() {
+    auto* client = CobaltContentBrowserClient::Get();
+    return client ? client->stability_pma_flush_controller() : nullptr;
   }
 };
 #endif  // !BUILDFLAG(IS_IOS)
@@ -686,10 +696,11 @@ int CobaltBrowserMainParts::PreEarlyInitialization() {
                 base::GetCurrentProcId());
 
         if (pma_periodic_flush_enabled) {
-          // Keep the 128 KiB stability PMA in RAM and persist atomic snapshots
-          // at UMA upload midpoints and on pause/shutdown via
-          // ImportantFileWriter, avoiding continuous MAP_SHARED kworker
-          // writeback and cold-start 32-pwrite allocation (b/288205896).
+          // Keep the 128 KiB stability PMA in RAM and persist validated atomic
+          // snapshots of its aligned used prefix at UMA upload midpoints and on
+          // pause/shutdown via ImportantFileWriter, avoiding continuous
+          // MAP_SHARED kworker writeback and cold-start 32-pwrite allocation
+          // (b/594763927, rel. b/288205896).
           base::GlobalHistogramAllocator::CreateWithLocalMemory(
               kStabilityMetricsAllocSize, kStabilityMetricsAllocId,
               kBrowserStabilityMetricsName);
