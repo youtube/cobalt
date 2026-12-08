@@ -14,8 +14,9 @@
 
 #include "starboard/android/shared/audio_track_audio_sink_type.h"
 
+#include <unistd.h>
+
 #include <algorithm>
-#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -325,13 +326,6 @@ void AudioTrackAudioSink::AudioThreadFunc() {
   bool release_frames_after_audio_starts = false;
 #endif
 
-  auto wait_interruptible = [this](std::chrono::milliseconds duration) {
-    std::unique_lock lock(mutex_);
-    cv_.wait_for(lock, duration, [this] {
-      return quit_ || flush_state_ != FlushState::kRunning;
-    });
-  };
-
   auto reset_and_flush = [&]() {
     audio_track_->PauseAndFlush();
     frames_in_audio_track = 0;
@@ -479,10 +473,9 @@ void AudioTrackAudioSink::AudioThreadFunc() {
                                     &is_playing, &is_eos_reached, context_);
     {
       std::lock_guard lock(mutex_);
-      // If a flush or shutdown was requested while querying source status,
-      // restart the loop so reset_and_flush() or loop exit runs before any
-      // state transitions or writes.
-      if (quit_ || flush_state_ != FlushState::kRunning) {
+      // If a flush was requested while querying source status, restart the
+      // loop so reset_and_flush() runs before any state transitions or writes.
+      if (flush_state_ != FlushState::kRunning) {
         continue;
       }
       if (playback_rate_ == 0.0) {
@@ -520,7 +513,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // audio regardless of whether audio is playing.
     if ((!is_playing && !allow_audio_writing_on_pause_) ||
         frames_in_buffer == 0) {
-      wait_interruptible(std::chrono::milliseconds(10));
+      usleep(10'000);
       continue;
     }
 
@@ -567,7 +560,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
         WriteData(silence_buffer.data(), silence_frames_per_append, sync_time);
       }
 
-      wait_interruptible(std::chrono::milliseconds(10));
+      usleep(10'000);
       continue;
     }
     SB_DCHECK_GT(expected_written_frames, 0);
@@ -610,10 +603,10 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // be big enough to account for the unstable playback head reported at the
     // beginning of the playback and during underrun.
     if (playback_head_position > 0 && unplayed_frames_in_time > 500'000) {
-      wait_interruptible(std::chrono::milliseconds(40));
+      usleep(40'000);
     } else if (!written_fully) {
       // Only sleep if the buffer is nearly full and the last write is partial.
-      wait_interruptible(std::chrono::milliseconds(10));
+      usleep(10'000);
     }
   }
 
