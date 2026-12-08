@@ -130,6 +130,7 @@ public class MainActivity extends BaseCobaltActivity {
       BaseStarboardBridge starboardBridge =
           createStarboardBridge(getArgsWithDeepLink(getArgs(), startDeepLink), startDeepLink);
       ((BaseStarboardBridge.HostApplication) getApplication()).setStarboardBridge(starboardBridge);
+      starboardBridge.onActivityCreate(this);
     } else if (savedInstanceState == null) {
       // Warm start - Pass the deep link to the running Starboard app.
       getStarboardBridge().handleDeepLink(startDeepLink);
