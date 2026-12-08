@@ -60,7 +60,7 @@
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/devtools/network_service_devtools_observer.h"
 #include "content/browser/download/download_manager_impl.h"
-<<<<<<< ours
+<<<<<<< HEAD
 #include "content/browser/fenced_frame/fenced_frame_url_mapping.h"
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
@@ -69,7 +69,7 @@
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/interest_group/ad_auction_headers_util.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "content/browser/loader/browser_initiated_resource_request.h"
 #include "content/browser/loader/cached_navigation_url_loader.h"
 #include "content/browser/loader/navigation_early_hints_manager.h"
@@ -889,7 +889,7 @@ void PersistOriginTrialsFromHeaders(
       origin, partition_origin, tokens, base::Time::Now(), source_id);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 struct TopicsHeaderValueResult {
   bool topics_eligible = false;
@@ -970,7 +970,7 @@ TopicsHeaderValueResult GetTopicsHeaderValueForNavigationRequest(
 }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 ukm::SourceId GetPageUkmSourceId(FrameTreeNode* frame_tree_node) {
   CHECK(frame_tree_node);
   RenderFrameHost* render_frame_host = frame_tree_node->current_frame_host();
@@ -2226,7 +2226,7 @@ NavigationRequest::NavigationRequest(
         commit_params_->post_content_type = std::move(content_type).value();
       }
     }
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
@@ -2248,7 +2248,7 @@ NavigationRequest::NavigationRequest(
       headers.SetHeader(kAdAuctionRequestHeaderKey, "?1");
     }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   }
 
   begin_params_->headers = headers.ToString();
@@ -6436,7 +6436,7 @@ void NavigationRequest::OnRedirectChecksComplete(
     nav_entry->SetRemoveExtraHeadersOnCrossOriginRedirect(false);
   }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   // The topics a request is allowed to see can change within its redirect
   // chain thus we need to recalculate them. For example, different caller
@@ -6485,7 +6485,7 @@ void NavigationRequest::OnRedirectChecksComplete(
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   if (shared_storage_writable_opted_in_) {
     // On a redirect, the PermissionsPolicy may change the status of this
     // request's Shared Storage eligibility, so we need to re-compute it.
@@ -6935,7 +6935,7 @@ void NavigationRequest::CommitErrorPage(
 
   ReuseRequestNavigationClientForCommitIfNeeded();
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   topics_eligible_ = false;
@@ -6943,7 +6943,7 @@ void NavigationRequest::CommitErrorPage(
 
   ad_auction_headers_eligible_ = false;
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   base::WeakPtr<NavigationRequest> weak_self(weak_factory_.GetWeakPtr());
   ReadyToCommitNavigation(true /* is_error */);
   // The caller above might result in the deletion of `this`. Return immediately
@@ -7121,7 +7121,7 @@ void NavigationRequest::CommitNavigation() {
   commit_params_->storage_key = GetRenderFrameHost()->CalculateStorageKey(
       origin_to_commit, base::OptionalToPtr(nonce));
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (topics_eligible_) {
@@ -7143,7 +7143,7 @@ void NavigationRequest::CommitNavigation() {
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   RenderFrameHostImpl* old_frame_host =
       frame_tree_node_->render_manager()->current_frame_host();
   if (!NavigationTypeUtils::IsSameDocument(common_params_->navigation_type)) {

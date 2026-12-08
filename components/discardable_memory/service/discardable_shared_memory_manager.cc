@@ -810,7 +810,7 @@ void DiscardableSharedMemoryManager::OnReleaseMemory() {
           base::Unretained(this), memory_limit()));
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 void DiscardableSharedMemoryManager::HandleReleaseMemoryOnSequence(int limit) {
   DCHECK(memory_pressure_task_runner_->RunsTasksInCurrentSequence());
 
@@ -842,7 +842,7 @@ void DiscardableSharedMemoryManager::HandleReleaseMemoryOnSequence(int limit) {
       ReduceMemoryUsageUntilWithinBytes(0);
       break;
   }
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
 void DiscardableSharedMemoryManager::FlushMemoryPressureTaskRunnerForTesting(

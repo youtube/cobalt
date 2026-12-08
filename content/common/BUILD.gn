@@ -437,7 +437,7 @@ component("main_frame_counter") {
 
 # See comment at the top of //content/BUILD.gn for how this works.
 group("for_content_tests") {
-<<<<<<< ours
+<<<<<<< HEAD
   visibility = [ "//content/test/*" ]
 =======
   visibility = [
@@ -450,7 +450,7 @@ group("for_content_tests") {
       "//cobalt/testing/browser_tests:*",
     ]
   }
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   if (!is_component_build) {
     public_deps = [ ":common" ]
   }

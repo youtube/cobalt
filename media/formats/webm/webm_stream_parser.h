@@ -81,14 +81,14 @@ class MEDIA_EXPORT WebMStreamParser : public StreamParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
-<<<<<<< ours
+<<<<<<< HEAD
   int ParseInfoAndTracks(base::span<const uint8_t> data);
 =======
   int ParseInfoAndTracks(const uint8_t* data, int size);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   int ParseInfoAndTracksSegmented(int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // Incrementally parses WebM cluster elements. This method also skips
   // CUES elements if they are encountered since we currently don't use the
@@ -97,14 +97,14 @@ class MEDIA_EXPORT WebMStreamParser : public StreamParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
-<<<<<<< ours
+<<<<<<< HEAD
   int ParseCluster(base::span<const uint8_t> data);
 =======
   int ParseCluster(const uint8_t* data, int size);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   int ParseClusterSegmented(int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // Fire the encrypted event through the |encrypted_media_init_data_cb_|.
   void OnEncryptedMediaInitData(const std::string& key_id);

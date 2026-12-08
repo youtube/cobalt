@@ -183,7 +183,7 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
   // Returns -1 if the parse fails.
   // Returns 0 if more data is needed.
   // Returns the number of bytes parsed on success.
-<<<<<<< ours
+<<<<<<< HEAD
   int Parse(base::span<const uint8_t> buf);
 =======
   int Parse(const uint8_t* buf, int size);
@@ -191,7 +191,7 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
   // Same as above, for the `size` bytes at `offset` in `queue`.
   int Parse(SegmentedByteQueue& queue, int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   base::TimeDelta cluster_start_time() const { return cluster_start_time_; }
 

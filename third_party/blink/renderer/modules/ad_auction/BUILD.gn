@@ -4,7 +4,7 @@
 
 import("//third_party/blink/renderer/modules/modules.gni")
 
-<<<<<<< ours
+<<<<<<< HEAD
 blink_modules_sources("ad_auction") {
   sources = [
     "ads.cc",
@@ -56,5 +56,5 @@ if (enable_privacy_sandbox_apis) {
       "//url",
     ]
   }
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }

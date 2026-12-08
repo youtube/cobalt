@@ -1405,7 +1405,7 @@ void WasmTrustedInstanceData::SetRawMemory(uint32_t memory_index,
 }
 
 #if V8_ENABLE_DRUMBRAKE
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 DirectHandle<Tuple2> WasmTrustedInstanceData::GetOrCreateInterpreterObject(
     DirectHandle<WasmInstanceObject> instance) {
@@ -1448,7 +1448,7 @@ DirectHandle<Tuple2> WasmTrustedInstanceData::GetInterpreterObject(
   CHECK(trusted_data->has_interpreter_object());
   return direct_handle(trusted_data->interpreter_object(), isolate);
 }
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #endif  // V8_ENABLE_DRUMBRAKE
 
 DirectHandle<WasmTrustedInstanceData> WasmTrustedInstanceData::New(

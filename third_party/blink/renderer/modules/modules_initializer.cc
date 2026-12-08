@@ -331,12 +331,12 @@ void ModulesInitializer::InitWorkerInspectorAgentSession(
     WorkerGlobalScope* worker_global_scope) const {
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
   session->CreateAndAppend<InspectorIndexedDBAgent>(
-<<<<<<< ours
+<<<<<<< HEAD
       /*inspected_frames=*/nullptr, worker_global_scope);
 =======
       /*inspected_frames=*/nullptr, worker_global_scope, session->V8Session());
 #endif
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
 void ModulesInitializer::OnClearWindowObjectInMainWorld(

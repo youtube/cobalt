@@ -89,7 +89,7 @@ class MEDIA_EXPORT WebMListParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
-<<<<<<< ours
+<<<<<<< HEAD
   int Parse(base::span<const uint8_t> buf);
 =======
   int Parse(const uint8_t* buf, int size);
@@ -97,7 +97,7 @@ class MEDIA_EXPORT WebMListParser {
   // Same as above, for the `size` bytes at `offset` in `queue`.
   int Parse(SegmentedByteQueue& queue, int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // Returns true if the entire list has been parsed.
   bool IsParsingComplete() const;
@@ -134,7 +134,7 @@ class MEDIA_EXPORT WebMListParser {
   int ParseListElement(int header_size,
                        int id,
                        int64_t element_size,
-<<<<<<< ours
+<<<<<<< HEAD
                        base::span<const uint8_t> data);
 =======
                        const uint8_t* data,
@@ -149,7 +149,7 @@ class MEDIA_EXPORT WebMListParser {
                        int offset,
                        int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 
   // Called when starting to parse a new list.
   //

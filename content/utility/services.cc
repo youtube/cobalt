@@ -20,7 +20,7 @@
 #include "content/public/common/content_switches.h"
 #include "content/public/utility/content_utility_client.h"
 #include "content/public/utility/utility_thread.h"
-<<<<<<< ours
+<<<<<<< HEAD
 #include "content/services/devtools_media_encoding_service/devtools_media_encoding_service_impl.h"
 #include "content/services/devtools_media_encoding_service/public/mojom/devtools_media_encoding_service.mojom.h"
 =======
@@ -30,7 +30,7 @@
 #include "content/services/devtools_media_encoding_service/devtools_media_encoding_service_impl.h"  // nogncheck
 #include "content/services/devtools_media_encoding_service/public/mojom/devtools_media_encoding_service.mojom.h"  // nogncheck
 #endif  // !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "device/vr/buildflags/buildflags.h"
 #include "media/base/media_switches.h"
 #include "media/gpu/buildflags.h"
@@ -207,7 +207,7 @@ auto RunNetworkService(
       /*delay_initialization_until_set_client=*/true);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if !BUILDFLAG(IS_COBALT)
 auto RunAuctionWorkletService(
@@ -219,7 +219,7 @@ auto RunAuctionWorkletService(
 #endif  // !BUILDFLAG(IS_COBALT)
 
 #if !BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 auto RunDevToolsMediaEncodingService(
     mojo::PendingReceiver<
         devtools_media_encoding_service::mojom::DevToolsMediaEncodingService>
@@ -433,11 +433,11 @@ void RegisterIOThreadServices(mojo::ServiceFactory& services) {
 }
 
 void RegisterMainThreadServices(mojo::ServiceFactory& services) {
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if !BUILDFLAG(IS_COBALT)
   services.Add(RunAuctionWorkletService);
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   services.Add(RunDevToolsMediaEncodingService);
 #endif  // !BUILDFLAG(IS_COBALT)
   services.Add(RunAudio);

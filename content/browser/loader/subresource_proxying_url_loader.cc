@@ -4,13 +4,13 @@
 
 #include "content/browser/loader/subresource_proxying_url_loader.h"
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 #include "content/browser/browsing_topics/browsing_topics_url_loader_interceptor.h"
 #include "content/browser/interest_group/ad_auction_url_loader_interceptor.h"
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 #include "mojo/public/cpp/bindings/message.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/early_hints.mojom.h"
@@ -29,7 +29,7 @@ SubresourceProxyingURLLoader::SubresourceProxyingURLLoader(
       forwarding_client_(std::move(client)) {
   DCHECK(network_loader_factory);
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
   CHECK(resource_request_.browsing_topics ||
         resource_request_.ad_auction_headers);
@@ -47,7 +47,7 @@ SubresourceProxyingURLLoader::SubresourceProxyingURLLoader(
   }
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   // Make a copy of `resource_request`, because we may need to modify the
   // request.
   network::ResourceRequest new_resource_request = resource_request;

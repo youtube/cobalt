@@ -391,7 +391,7 @@ void AgentSchedulingGroup::CreateFrame(mojom::CreateFrameParamsPtr params) {
       std::move(params->policy_container), params->is_for_nested_main_frame);
 }
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 void AgentSchedulingGroup::CreateSharedStorageWorkletService(
     mojo::PendingReceiver<blink::mojom::SharedStorageWorkletService> receiver,
@@ -404,7 +404,7 @@ void AgentSchedulingGroup::CreateSharedStorageWorkletService(
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 }
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 void AgentSchedulingGroup::BindAssociatedInterfaces(
     mojo::PendingAssociatedRemote<mojom::AgentSchedulingGroupHost> remote_host,
     mojo::PendingAssociatedReceiver<mojom::RouteProvider>

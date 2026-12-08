@@ -241,13 +241,13 @@ component("gl") {
   }
 
   if (use_ozone) {
-<<<<<<< ours
+<<<<<<< HEAD
     if (!is_fuchsia) {
       if (!use_static_angle || is_chromeos) {
 =======
     if (!is_fuchsia && !is_cobalt_hermetic_build) {
       if (!use_static_angle) {
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
         data_deps += [
           "//third_party/angle:libEGL",
           "//third_party/angle:libGLESv2",

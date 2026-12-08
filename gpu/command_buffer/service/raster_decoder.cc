@@ -151,7 +151,7 @@ namespace {
 
 base::AtomicSequenceNumber g_raster_decoder_id;
 
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 #if BUILDFLAG(IS_COBALT)
 // An ImageProvider that resolves cc::PaintImages directly from the GPU
@@ -208,7 +208,7 @@ const base::FeatureParam<int> kGpuYieldRasterizationOpCount(
     "gpu_yield_rasterization_op_count",
     500);
 
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 // This class prevents any GL errors that occur when it is in scope from
 // being reported to the client.
 class ScopedGLErrorSuppressor {
@@ -837,7 +837,7 @@ class RasterDecoderImpl final : public RasterDecoder,
                              GLboolean visible,
                              GLfloat hdr_headroom,
                              const volatile GLbyte* key);
-<<<<<<< ours
+<<<<<<< HEAD
   void DoRasterCHROMIUM(GLuint raster_shm_id,
                         GLuint raster_shm_offset,
                         GLuint raster_shm_size,
@@ -855,7 +855,7 @@ class RasterDecoderImpl final : public RasterDecoder,
   error::Error DoRasterCHROMIUMInProcess(
       std::unique_ptr<InProcessRasterPayload> payload);
 #endif  // BUILDFLAG(IS_COBALT)
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
   void DoEndRasterCHROMIUM();
   void DoFlushTileRasterGraphiteCommandsCHROMIUM();
   void DoCreateTransferCacheEntryINTERNAL(GLuint entry_type,
@@ -3176,7 +3176,7 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 
     paint_buffer = paint_buffer.subspan(skip);
   }
-<<<<<<< ours
+<<<<<<< HEAD
 =======
 
   return error::kNoError;
@@ -3278,7 +3278,7 @@ error::Error RasterDecoderImpl::HandleRasterCHROMIUM(
   GLuint font_shm_size = static_cast<GLuint>(c.font_shm_size);
   return DoRasterCHROMIUM(raster_shm_id, raster_shm_offset, raster_shm_size,
                           font_shm_id, font_shm_offset, font_shm_size);
->>>>>>> theirs
+>>>>>>> parent of dae6ac7283e (CONFLICTED Chromium Cherry pick: Revert Cobalt.)
 }
 
 void RasterDecoderImpl::DoEndRasterCHROMIUM() {
