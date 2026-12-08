@@ -43,7 +43,7 @@ jobs:
             autoroll: .github/AUTOROLL,
             max_commits: 50,
             mode: full,
-            skip_paths: 'agents .agents .claude .gemini .github/instructions/chromium.instructions.md .github/skills .github/README-Copilot.md .github/.gitignore .geminiignore .cursorignore **/AGENTS.md **/GEMINI.md',
+            skip_paths: 'agents .agents/.gitignore .agents/OWNERS .agents/rules .agents/skills .claude .gemini .github/instructions/chromium.instructions.md .github/skills .github/README-Copilot.md .github/.gitignore .geminiignore .cursorignore **/AGENTS.md **/GEMINI.md',
           },
         ]
     steps:

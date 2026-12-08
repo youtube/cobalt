@@ -9,9 +9,8 @@ files: |
     (?x)^(
         (.*/)?cobalt/.*|
         (.*/)?starboard/.*|
-        .agents/skills/cobalt/.*|
-        .agents/rules/cobalt/.*|
-        .agents/commit_message_prompt\.md|
+        .agents/cobalt/.*|
+        .agents/.*\.json|
         .github/.*|
         .pre-commit-config.yaml|
         .pylintrc|
