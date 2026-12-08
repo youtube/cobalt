@@ -4069,7 +4069,7 @@ TEST_P(PartitionAllocTest, FewerMemoryRegionsRecommitAccounting) {
       break;
     }
   }
-  if (!incomplete_regular_bucket) {
+  if (!incomplete_regular_bucket && !incomplete_single_slot_bucket) {
     GTEST_SKIP();
   }
 
@@ -4104,19 +4104,24 @@ TEST_P(PartitionAllocTest, FewerMemoryRegionsRecommitAccounting) {
         }
       };
 
-  const size_t regular_expected =
-      incomplete_regular_bucket->SlotSpanCommittedSize(root);
-  ASSERT_GT(regular_expected, incomplete_regular_bucket->get_bytes_per_span());
-  verify_recommit_cycles(root, incomplete_regular_bucket,
-                         incomplete_regular_bucket->slot_size - extra_size,
-                         regular_expected, regular_expected);
+  size_t max_expected = 0;
+  if (incomplete_regular_bucket) {
+    const size_t regular_expected =
+        incomplete_regular_bucket->SlotSpanCommittedSize(root);
+    ASSERT_GT(regular_expected,
+              incomplete_regular_bucket->get_bytes_per_span());
+    max_expected = regular_expected;
+    verify_recommit_cycles(root, incomplete_regular_bucket,
+                           incomplete_regular_bucket->slot_size - extra_size,
+                           regular_expected, max_expected);
+  }
 
   if (incomplete_single_slot_bucket) {
     const size_t single_expected =
         incomplete_single_slot_bucket->SlotSpanCommittedSize(root);
     ASSERT_GT(single_expected,
               incomplete_single_slot_bucket->get_bytes_per_span());
-    const size_t max_expected = std::max(regular_expected, single_expected);
+    max_expected = std::max(max_expected, single_expected);
     verify_recommit_cycles(
         root, incomplete_single_slot_bucket,
         incomplete_single_slot_bucket->slot_size - extra_size, single_expected,
@@ -4125,6 +4130,9 @@ TEST_P(PartitionAllocTest, FewerMemoryRegionsRecommitAccounting) {
 
   // Control: with fewer_memory_regions disabled, recommits must continue to
   // account for get_bytes_per_span() exactly.
+  PartitionBucket* control_source = incomplete_regular_bucket
+                                        ? incomplete_regular_bucket
+                                        : incomplete_single_slot_bucket;
   partition_alloc::PartitionAllocatorForTesting control_allocator;
   InitializeTestRoot(control_allocator.root(), GetCommonPartitionOptions(),
                      PartitionTestOptions{.use_memory_reclaimer = true,
@@ -4133,7 +4141,7 @@ TEST_P(PartitionAllocTest, FewerMemoryRegionsRecommitAccounting) {
   auto* control_root = control_allocator.root();
   ASSERT_FALSE(control_root->settings.fewer_memory_regions);
   auto* control_bucket =
-      &control_root->buckets[SizeToIndex(incomplete_regular_bucket->slot_size)];
+      &control_root->buckets[SizeToIndex(control_source->slot_size)];
   const size_t control_expected = control_bucket->get_bytes_per_span();
   ASSERT_EQ(control_expected,
             control_bucket->SlotSpanCommittedSize(control_root));
