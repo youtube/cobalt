@@ -42,6 +42,14 @@ inline constexpr char kSbAudioSinkCreateHistogram[] =
 inline constexpr char kSbAudioSinkCreateSubsequentHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkCreate.Subsequent";
 
+// Latency of SbAudioSinkDestroy().
+inline constexpr char kSbAudioSinkDestroyHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbAudioSinkDestroy";
+
+// Latency of SbAudioSinkGetMinBufferSizeInFrames().
+inline constexpr char kSbAudioSinkGetMinBufferSizeInFramesHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames";
+
 // Latency of the Starboard call that creates the player: SbPlayerCreate(), or
 // SbUrlPlayerCreate() for the tvOS URL player. Every call is recorded,
 // including ones that fail to create a valid player. The first call in the
