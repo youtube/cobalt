@@ -1362,8 +1362,10 @@ void Shell::ScheduleSwitchToMainWebContents() {
           << "ms, remaining delay: " << remaining_delay.InMilliseconds()
           << "ms.";
   if (web_contents_) {
-    if (HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
-      // Send hidden event to WebApp if it's video-based splash screen.
+    if (!remaining_delay.is_zero() &&
+        HidesMainPageDuringSplashScreen(is_video_splash_screen_)) {
+      // Hide the main WebContents only while waiting for the remaining video
+      // splash duration so immediate switches avoid a 0ms hidden/visible cycle.
       web_contents_->WasHidden();
     }
     // If the minimum duration has already elapsed, the switch only waited for

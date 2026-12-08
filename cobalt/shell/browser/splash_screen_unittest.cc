@@ -1122,14 +1122,15 @@ class VisibilityChangeRecorder : public WebContentsObserver {
 }  // namespace
 
 // User journey: A user launches Cobalt in the foreground with video splash
-// enabled and the main page finishes loading before the 1500ms minimum splash
-// duration elapses. While waiting for the timer to dismiss the splash screen,
-// the main WebContents must remain visible with no HIDDEN or OCCLUDED
-// transitions.
+// enabled, kHideMainPageDuringVideoSplashScreen disabled, and the main page
+// finishes loading before the 1500ms minimum splash duration elapses. While
+// waiting for the timer to dismiss the splash screen, the main WebContents must
+// remain visible with no HIDDEN or OCCLUDED transitions.
 TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhileWaitingForTimer) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      cobalt::features::kForceVideoSplashScreen);
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen},
+      {cobalt::features::kHideMainPageDuringVideoSplashScreen});
 
   Shell* shell = CreateShellWithSplashScreen();
   VisibilityChangeRecorder recorder(shell->web_contents());
@@ -1154,15 +1155,17 @@ TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhileWaitingForTimer) {
   shell->Close();
 }
 
-// User journey: A user launches Cobalt in the foreground with video splash
-// enabled and the main page finishes loading after the 1500ms minimum splash
-// duration has already elapsed (remaining_delay == 0). Scheduling and executing
-// the immediate switch must not trigger a 0ms hidden/shown cycle on the main
-// WebContents.
+// User journey: A user launches Cobalt in the foreground with video splash and
+// kHideMainPageDuringVideoSplashScreen enabled, and the main page finishes
+// loading after the 1500ms minimum splash duration has already elapsed
+// (remaining_delay == 0). Scheduling and executing the immediate switch must
+// not trigger a 0ms hidden/shown cycle on the main WebContents.
 TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhenMinDurationElapsed) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      cobalt::features::kForceVideoSplashScreen);
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
 
   Shell* shell = CreateShellWithSplashScreen();
   VisibilityChangeRecorder recorder(shell->web_contents());
@@ -1186,14 +1189,17 @@ TEST_F(SplashScreenTest, VideoSplashKeepsMainVisibleWhenMinDurationElapsed) {
   shell->Close();
 }
 
-// User journey: A user launches Cobalt with video splash enabled and the OS
-// conceals the app before the splash screen finishes. Completing the switch to
-// the main WebContents while concealed must not call WasShown() or transition
-// the main WebContents back to VISIBLE.
+// User journey: A user launches Cobalt with video splash and
+// kHideMainPageDuringVideoSplashScreen enabled and the OS conceals the app
+// before the splash screen finishes. Completing the switch to the main
+// WebContents while concealed must not call WasShown() or transition the main
+// WebContents back to VISIBLE.
 TEST_F(SplashScreenTest, ConcealedDuringVideoSplashDoesNotShowMainOnSwitch) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      cobalt::features::kForceVideoSplashScreen);
+  scoped_feature_list.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kHideMainPageDuringVideoSplashScreen},
+      {});
 
   Shell* shell = CreateShellWithSplashScreen();
   CallLoadSplashScreenWebContents(shell);
