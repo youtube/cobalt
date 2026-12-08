@@ -433,6 +433,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       apply_transaction_to_frame_on_surface_cleanup_(
           output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
           ShouldApplyTransactionToFrameOnSurfaceCleanup()),
+      create_codec_with_color_metadata_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaCreateVideoCodecWithColorMetadata)),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
@@ -483,6 +486,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
   }
 
   if (!needs_fps_to_initialize_codec_) {
+    if (create_codec_with_color_metadata_ &&
+        !IsIdentity(stream_config.video_stream_info.color_metadata)) {
+      color_metadata_ = stream_config.video_stream_info.color_metadata;
+    }
     auto result = InitializeCodec(stream_config.video_stream_info);
     if (!result) {
       *error_message =
@@ -507,7 +514,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(ignore_stale_rendered_frames_after_seek_)
                << ", decoder_improvements_flags=" << decoder_improvements_flags_
                << ", apply_transaction_to_frame_on_surface_cleanup="
-               << ToString(apply_transaction_to_frame_on_surface_cleanup_);
+               << ToString(apply_transaction_to_frame_on_surface_cleanup_)
+               << ", create_codec_with_color_metadata="
+               << ToString(create_codec_with_color_metadata_);
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
@@ -648,11 +657,22 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     SB_DCHECK_EQ(video_fps_, 0);
     first_buffer_timestamp_ = input_buffers.front()->timestamp();
 
-    // If color metadata is present and is not an identity mapping, then
-    // teardown the codec so it can be reinitalized with the new metadata.
     const auto& color_metadata =
         input_buffers.front()->video_stream_info().color_metadata;
-    if (!IsIdentity(color_metadata)) {
+    if (create_codec_with_color_metadata_) {
+      // The codec created in the constructor already has the color metadata of
+      // the stream. Only re-create it if the first input has other metadata.
+      if (NeedsCodecTransition(input_buffers.front())) {
+        SB_LOG(INFO) << "Reinitializing codec with the color metadata of the "
+                        "first input.";
+        TeardownCodec();
+      }
+      if (!media_decoder_ && !IsIdentity(color_metadata)) {
+        color_metadata_ = color_metadata;
+      }
+    } else if (!IsIdentity(color_metadata)) {
+      // If color metadata is present and is not an identity mapping, then
+      // teardown the codec so it can be reinitalized with the new metadata.
       SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
       SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
       TeardownCodec();

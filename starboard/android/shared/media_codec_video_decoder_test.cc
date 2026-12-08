@@ -731,6 +731,83 @@ TEST_F(MediaCodecVideoDecoderTest, FlushSeekSameColorKeepsCodec) {
   EXPECT_FALSE(error_called_);
 }
 
+TEST_F(MediaCodecVideoDecoderTest, HdrStreamRecreatesCodecOnFirstInput) {
+  CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo);
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CreateCodecWithColorMetadataCreatesHdrCodecOnce) {
+  CreateDecoder(
+      /*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+      ExperimentalFeatures(
+          {{std::string(kMediaCreateVideoCodecWithColorMetadata.key()),
+            int64_t{1}}}));
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CreateCodecWithColorMetadataCreatesBt601CodecOnce) {
+  VideoStreamInfo bt601_info = kDefaultVideoStreamInfo;
+  bt601_info.color_metadata.primaries = kSbMediaPrimaryIdSmpte170M;
+  bt601_info.color_metadata.matrix = kSbMediaMatrixIdSmpte170M;
+
+  CreateDecoder(
+      /*max_video_capabilities=*/"", &bt601_info,
+      ExperimentalFeatures(
+          {{std::string(kMediaCreateVideoCodecWithColorMetadata.key()),
+            int64_t{1}}}));
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &bt601_info, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CreateCodecWithColorMetadataRecreatesCodecOnMismatch) {
+  CreateDecoder(
+      /*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+      ExperimentalFeatures(
+          {{std::string(kMediaCreateVideoCodecWithColorMetadata.key()),
+            int64_t{1}}}));
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+
+  // The first input is SDR, unlike the stream info given at creation.
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, /*stream_info=*/nullptr, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+  EXPECT_FALSE(error_called_);
+}
+
 TEST_F(MediaCodecVideoDecoderTest, EndOfStreamWithoutInput) {
   CreateDecoder();
 

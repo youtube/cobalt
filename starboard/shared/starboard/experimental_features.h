@@ -201,6 +201,14 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaAndroidVideoDecoderImprovements(
         "Media.AndroidVideoDecoderImprovements");
 
+// When set, the Android MediaCodecVideoDecoder creates the video MediaCodec in
+// its constructor with the color metadata of the stream, instead of creating
+// it without any, and then re-creating it when the first input buffer has
+// color metadata other than BT.709 limited range (e.g. HDR or BT.601).
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaCreateVideoCodecWithColorMetadata(
+        "Media.CreateVideoCodecWithColorMetadata");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 
