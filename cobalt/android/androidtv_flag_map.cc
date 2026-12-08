@@ -242,9 +242,6 @@ void ExpandAndroidTvFlags(const AndroidTvFlagMap& flag_map,
     enable_features.push_back(std::move(feature));
   }
 
-  enable_feature_if_set(
-      flags::kEnableCobaltContentLengthAwareMojoPipeSizing,
-      network::features::kCobaltContentLengthAwareMojoPipeSizing.name);
   enable_feature_if_set(flags::kEnableCobaltQuicDeferAckOnlyPackets,
                         net::features::kCobaltQuicDeferAckOnlyPackets.name);
 

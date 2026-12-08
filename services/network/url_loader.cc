@@ -314,44 +314,6 @@ int32_t PopulateOptions(int32_t initial_options,
   return options;
 }
 
-#if BUILDFLAG(IS_COBALT)
-// The floor for a Content-Length sized data pipe. Mojo backs a data pipe with
-// shared memory allocated at page granularity, so nothing is saved by going
-// below a page, and staying above net::kMaxBytesToSniff preserves the
-// assumption that a body pipe can always hold a full MIME sniffing buffer.
-constexpr uint32_t kCobaltMinDataPipeAllocationSize = 4 * 1024;
-static_assert(kCobaltMinDataPipeAllocationSize >= net::kMaxBytesToSniff,
-              "The smallest data pipe must still fit a MIME-type sniffing "
-              "buffer.");
-
-// Returns the capacity to use for a response body data pipe whose body is
-// `content_length` bytes long, given that `default_capacity` would be used
-// otherwise.
-//
-// Every data pipe is a dirty, un-evictable shared memory allocation, which is
-// expensive on memory constrained TVs: a home screen concurrently loading two
-// dozen ~20 KB thumbnails pins megabytes of capacity that can never be used.
-// Shrinking the pipe to a body that provably fits does not change how many
-// producer/consumer round trips are needed to transfer it, so throughput and
-// back pressure behaviour are unaffected. The capacity is never increased
-// above `default_capacity`. See b/520888239.
-uint32_t GetCobaltContentLengthAwarePipeCapacity(int64_t content_length,
-                                                 uint32_t default_capacity) {
-  // A negative length means the length of the body is not known upfront: the
-  // response is chunked, multipart, or compressed by net (in which case
-  // Content-Length describes the encoded bytes, not what is written into the
-  // pipe). Keep the default capacity for those.
-  if (content_length < 0) {
-    return default_capacity;
-  }
-  const uint64_t capacity =
-      std::max(static_cast<uint64_t>(content_length),
-               static_cast<uint64_t>(kCobaltMinDataPipeAllocationSize));
-  return static_cast<uint32_t>(
-      std::min(capacity, static_cast<uint64_t>(default_capacity)));
-}
-#endif  // BUILDFLAG(IS_COBALT)
-
 }  // namespace
 
 URLLoader::MaybeSyncURLLoaderClient::MaybeSyncURLLoaderClient(
@@ -1252,18 +1214,6 @@ void URLLoader::ContinueOnResponseStarted() {
       if (configured_size > 0) {
         options.capacity_num_bytes = static_cast<uint32_t>(configured_size);
       }
-    }
-
-    // Shrink the pipe to the response body whenever its length is known and
-    // smaller than the capacity chosen above. This applies to every resource
-    // type: media segments are typically larger than the default capacity, so
-    // they keep it, while small subresources stop pinning shared memory they
-    // cannot use.
-    if (base::FeatureList::IsEnabled(
-            features::kCobaltContentLengthAwareMojoPipeSizing)) {
-      options.capacity_num_bytes = GetCobaltContentLengthAwarePipeCapacity(
-          response_ ? response_->content_length : -1,
-          options.capacity_num_bytes);
     }
 #endif  // BUILDFLAG(IS_COBALT)
     MojoResult result =
