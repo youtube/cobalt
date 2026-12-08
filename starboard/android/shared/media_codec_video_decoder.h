@@ -287,6 +287,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // cleared via EGL. It's false when rendering to an AndroidOverlay surface,
   // i.e. |surface_view_|. See |kApplyTransactionToFrameOnSurfaceCleanup|.
   const bool apply_transaction_to_frame_on_surface_cleanup_;
+  // See |kMediaCreateVideoCodecWithColorMetadata|.
+  const bool create_codec_with_color_metadata_;
 
   // On some platforms tunnel mode is only supported in the secure pipeline.  So
   // we create a dummy drm system to force the video playing in secure pipeline
@@ -320,7 +322,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   double playback_rate_ = 1.0;
 
-  // The last enqueued |SbMediaColorMetadata|.
+  // The color metadata the current |media_decoder_| was, or the next one will
+  // be, created with. It's only set when it's not BT.709 limited range.
   std::optional<SbMediaColorMetadata> color_metadata_;
 
   // media_codec_factory_ cannot be null.
