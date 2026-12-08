@@ -10,9 +10,6 @@
 #include "media/filters/source_buffer_stream.h"
 
 #include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -20,18 +17,23 @@
 
 #include "base/functional/bind.h"
 #include "base/trace_event/trace_event.h"
-#if BUILDFLAG(IS_COBALT)
-#include "base/features.h"
-#include "base/numerics/safe_conversions.h"
-#include "base/tracing_buildflags.h"
-#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/demuxer_memory_limit.h"
-#if BUILDFLAG(USE_STARBOARD_MEDIA)
-#include "media/base/media_client.h"
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/base/media_switches.h"
 #include "media/base/stream_parser_buffer.h"
 #include "media/base/timestamp_constants.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+#include <cstdint>
+#include <limits>
+
+#include "base/numerics/safe_conversions.h"
+#include "base/tracing_buildflags.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "media/base/media_client.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace media {
 
@@ -514,7 +516,7 @@ void SourceBufferStream::Append(const BufferQueue& buffers) {
 #if BUILDFLAG(IS_COBALT)
   appended_since_last_seek_ = true;
   if (GetType() == SourceBufferStreamType::kVideo) {
-    const CobaltEvictionConfig& cobalt_config = GetCobaltEvictionConfig();
+    const CobaltEvictionConfig cobalt_config = GetCobaltEvictionConfig();
     if (created_new_range && cobalt_config.reach_horizon > base::TimeDelta() &&
         range_for_next_append_ != ranges_.end()) {
       SourceBufferRange* appended_range = range_for_next_append_->get();
@@ -952,9 +954,9 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
     }
   };
   ScopedGcTrace gc_trace(this, media_time, newDataSize, ranges_size);
-  const CobaltEvictionConfig* cobalt_config =
-      GetType() == SourceBufferStreamType::kVideo ? &GetCobaltEvictionConfig()
-                                                  : nullptr;
+  const CobaltEvictionConfig cobalt_config =
+      GetType() == SourceBufferStreamType::kVideo ? GetCobaltEvictionConfig()
+                                                  : CobaltEvictionConfig();
 #endif  // BUILDFLAG(IS_COBALT)
 
   // Sanity and overflow checks
@@ -971,11 +973,11 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
 
 #if BUILDFLAG(IS_COBALT)
   size_t proactive_bytes_freed = 0;
-  if (cobalt_config && cobalt_config->has_proactive_policy && !end_of_stream_ &&
+  if (cobalt_config.has_proactive_policy && !end_of_stream_ &&
       !ranges_.empty() &&
       ranges_size + newDataSize > kCobaltSmallVideoFloorBytes) {
     proactive_bytes_freed = RunCobaltProactiveEviction(
-        *cobalt_config, media_time, newDataSize, ranges_size);
+        cobalt_config, media_time, newDataSize, ranges_size);
     if (proactive_bytes_freed > 0) {
       ranges_size = GetMemoryUsage();
       gc_trace.bytes_freed = proactive_bytes_freed;
@@ -1002,12 +1004,15 @@ bool SourceBufferStream::GarbageCollectIfNeeded(base::TimeDelta media_time,
   }
 
   // Return if we're under or at the memory limit.
-  if (ranges_size + newDataSize <= effective_memory_limit) {
 #if BUILDFLAG(IS_COBALT)
+  if (ranges_size + newDataSize <= effective_memory_limit) {
     gc_trace.succeeded = true;
-#endif  // BUILDFLAG(IS_COBALT)
     return true;
   }
+#else
+  if (ranges_size + newDataSize <= effective_memory_limit)
+    return true;
+#endif  // BUILDFLAG(IS_COBALT)
 
   size_t bytes_over_hard_memory_limit = 0;
   if (ranges_size + newDataSize > memory_limit_)
@@ -2304,42 +2309,28 @@ bool SourceBufferStream::SetPendingBuffer(
 }
 
 #if BUILDFLAG(IS_COBALT)
-const SourceBufferStream::CobaltEvictionConfig&
+// static
+SourceBufferStream::CobaltEvictionConfig
 SourceBufferStream::GetCobaltEvictionConfig() {
-  if (!base::FeatureList::IsEnabled(base::features::kCobaltMseEviction)) {
-    static constexpr CobaltEvictionConfig kDisabledConfig{};
-    return kDisabledConfig;
-  }
-
-  // In production, kFeatureParamWithCache is enabled and Finch params are
-  // immutable for the process lifetime, so resolving once per video stream
-  // avoids repeated BASE_FEATURE_PARAM::Get() calls on every append.
-  // ScopedFeatureList disables kFeatureParamWithCache whenever params are
-  // overridden in tests, causing a fresh resolve on every call.
-  const bool cache_enabled =
-      base::FeatureList::IsEnabled(base::features::kFeatureParamWithCache);
-  if (cobalt_eviction_config_cached_ && cache_enabled) {
-    return cobalt_eviction_config_;
-  }
-
   CobaltEvictionConfig config;
+  if (!base::FeatureList::IsEnabled(kCobaltMseEviction)) {
+    return config;
+  }
+
   config.back_budget_bytes =
-      MiBToBytesClamped(base::features::kCobaltMseEvictionBackBudgetMb.Get());
-  const int back_ms = base::features::kCobaltMseEvictionBackMs.Get();
+      MiBToBytesClamped(kCobaltMseEvictionBackBudgetMb.Get());
+  const int back_ms = kCobaltMseEvictionBackMs.Get();
   if (back_ms >= 0) {
     config.back_horizon = base::Milliseconds(back_ms);
   }
-  const int reach_ms = base::features::kCobaltMseEvictionReachMs.Get();
+  const int reach_ms = kCobaltMseEvictionReachMs.Get();
   if (reach_ms > 0) {
     config.reach_horizon = base::Milliseconds(reach_ms);
   }
   config.has_proactive_policy = config.back_horizon != kNoTimestamp ||
                                 config.back_budget_bytes > 0 ||
                                 config.reach_horizon > base::TimeDelta();
-
-  cobalt_eviction_config_ = config;
-  cobalt_eviction_config_cached_ = cache_enabled;
-  return cobalt_eviction_config_;
+  return config;
 }
 
 base::TimeDelta SourceBufferStream::ComputeQuantizedBackHorizon(

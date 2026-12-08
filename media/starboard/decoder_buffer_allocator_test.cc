@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "base/check_op.h"
-#include "base/features.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -323,9 +322,8 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
   //    completely untouched.
   {
     base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitWithFeatures(
-        {base::features::kCobaltMseEviction},
-        {base::features::kCobaltMediaPoolBlockRelease});
+    scoped_feature_list.InitWithFeatures({media::kCobaltMseEviction},
+                                         {media::kCobaltMediaPoolBlockRelease});
 
     DecoderBufferAllocator allocator(
         /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
@@ -343,8 +341,7 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 TEST(DecoderBufferAllocatorNonParameterizedTest,
      CobaltMediaPoolBlockReleaseByteSizedRetainAcrossUnits) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      base::features::kCobaltMediaPoolBlockRelease);
+  scoped_feature_list.InitAndEnableFeature(media::kCobaltMediaPoolBlockRelease);
 
   // 8 MiB warm retain target across 1 MiB, 4 MiB, and 16 MiB allocation units:
   //   1 MiB unit -> ceil(8 / 1) = 8 empty blocks retained (+ 1 live = 9 MiB)
@@ -395,8 +392,7 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 TEST(DecoderBufferAllocatorNonParameterizedTest,
      CobaltMediaPoolBlockReleaseGraceDelaysAndPeriodicTaskReleases) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      base::features::kCobaltMediaPoolBlockRelease);
+  scoped_feature_list.InitAndEnableFeature(media::kCobaltMediaPoolBlockRelease);
 
   constexpr int kPlatformInitialCapacity = 21 * 1024 * 1024;
   constexpr int kAllocationUnit = 4 * 1024 * 1024;  // retain_blocks = 2
@@ -469,8 +465,7 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 TEST(DecoderBufferAllocatorNonParameterizedTest,
      CobaltMediaPoolBlockReleaseGuardsAndPrecedence) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      base::features::kCobaltMediaPoolBlockRelease);
+  scoped_feature_list.InitAndEnableFeature(media::kCobaltMediaPoolBlockRelease);
 
   constexpr int kPlatformInitialCapacity = 16 * 1024 * 1024;
   constexpr int kAllocationUnit = 4 * 1024 * 1024;
@@ -548,7 +543,7 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
   {
     scoped_feature_list.Reset();
     scoped_feature_list.InitWithFeatures(
-        {base::features::kCobaltMediaPoolBlockRelease,
+        {media::kCobaltMediaPoolBlockRelease,
          media::kCobaltDecoderBufferDecommitOnMemoryPressure},
         {});
 
@@ -582,6 +577,68 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
         kAllocationUnit);
     EXPECT_EQ(prealloc_allocator.GetCurrentMemoryCapacity(),
               static_cast<size_t>(kPlatformInitialCapacity));
+  }
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     CobaltMediaPoolBlockReleasePeriodicLoopStopsWhilePoolIsReleased) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(media::kCobaltMediaPoolBlockRelease);
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+
+  constexpr int kPlatformInitialCapacity = 16 * 1024 * 1024;
+  constexpr int kAllocationUnit = 4 * 1024 * 1024;
+  constexpr size_t kAllocSize = 3 * 1024 * 1024;
+
+  // 1. The loop starts with the strategy, keeps running during playback, stops
+  //    on the first tick after the on-demand pool is fully released, and
+  //    restarts with the next strategy.
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, kPlatformInitialCapacity,
+        kAllocationUnit);
+    EXPECT_FALSE(allocator.HasPeriodicDecommitLoopForTesting());
+
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    task_environment.FastForwardBy(base::Seconds(11));
+    EXPECT_TRUE(allocator.HasPeriodicDecommitLoopForTesting());
+
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+    task_environment.FastForwardBy(base::Seconds(5));
+    EXPECT_FALSE(allocator.HasPeriodicDecommitLoopForTesting());
+
+    h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+    EXPECT_TRUE(allocator.HasPeriodicDecommitLoopForTesting());
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+  }
+
+  // 2. A loop enabled through h5vcc settings keeps running while the pool is
+  //    released, even when CobaltMediaPoolBlockRelease created the last
+  //    strategy.
+  {
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, kPlatformInitialCapacity,
+        kAllocationUnit);
+    Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
+
+    // SetSetting() applies to the global allocator.
+    DecoderBuffer::Allocator* original_allocator =
+        DecoderBuffer::Allocator::Get();
+    DecoderBuffer::Allocator::Set(nullptr);
+    DecoderBuffer::Allocator::Set(&allocator);
+    EXPECT_TRUE(
+        DecoderBufferAllocator::SetSetting(
+            "DecoderBuffer.EnableConfigurableDecommitStrategyV3", 0x01040402)
+            .has_value());
+    DecoderBuffer::Allocator::Set(nullptr);
+    DecoderBuffer::Allocator::Set(original_allocator);
+
+    allocator.Free(DemuxerStream::VIDEO, h0, kAllocSize);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+    task_environment.FastForwardBy(base::Seconds(11));
+    EXPECT_TRUE(allocator.HasPeriodicDecommitLoopForTesting());
   }
 }
 #endif  // BUILDFLAG(IS_COBALT)

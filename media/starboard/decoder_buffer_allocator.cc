@@ -21,7 +21,6 @@
 #include <utility>
 
 #include "base/feature_list.h"
-#include "base/features.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
@@ -355,6 +354,11 @@ void DecoderBufferAllocator::SetPerBlockReleaseGraceForTesting(
   per_block_release_grace_us_for_testing_ =
       std::max<int64_t>(0, grace.InMicroseconds());
 }
+
+bool DecoderBufferAllocator::HasPeriodicDecommitLoopForTesting() const {
+  base::AutoLock scoped_lock(mutex_);
+  return !!periodic_decommit_state_;
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 // static
@@ -371,6 +375,11 @@ void DecoderBufferAllocator::OnPeriodicDecommitTask(
         released_pool_stats.emplace(allocator->strategy_->GetAllocated(),
                                     after_capacity);
       }
+    } else if (!allocator->h5vcc_periodic_decommit_loop_enabled_) {
+      // The loop only runs for CobaltMediaPoolBlockRelease, and the on-demand
+      // pool is fully released. Stop until the next strategy is created.
+      allocator->periodic_decommit_state_.reset();
+      return;
     }
     allocator->SchedulePeriodicDecommitTask_Locked();
   });
@@ -466,8 +475,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
                                                      allocation_unit_);
     if (strategy_) {
 #if BUILDFLAG(IS_COBALT)
-      if (base::FeatureList::IsEnabled(
-              base::features::kCobaltMediaPoolBlockRelease)) {
+      if (base::FeatureList::IsEnabled(media::kCobaltMediaPoolBlockRelease)) {
         LOG(INFO) << "DecoderBufferAllocator: H5VCC experimental strategy "
                      "takes precedence over CobaltMediaPoolBlockRelease.";
       }
@@ -484,8 +492,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
   }
 
 #if BUILDFLAG(IS_COBALT)
-  if (base::FeatureList::IsEnabled(
-          base::features::kCobaltMediaPoolBlockRelease)) {
+  if (base::FeatureList::IsEnabled(media::kCobaltMediaPoolBlockRelease)) {
     if (!is_memory_pool_allocated_on_demand_) {
       LOG(INFO) << "DecoderBufferAllocator: skipping "
                    "CobaltMediaPoolBlockRelease because platform media pool "
@@ -572,6 +579,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
 
 void DecoderBufferAllocator::EnablePeriodicDecommitLoop() {
   base::AutoLock scoped_lock(mutex_);
+  h5vcc_periodic_decommit_loop_enabled_ = true;
   if (periodic_decommit_state_) {
     return;
   }

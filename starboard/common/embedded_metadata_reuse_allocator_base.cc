@@ -398,17 +398,8 @@ bool EmbeddedMetadataReuseAllocatorBase::TryFreeAt(void* memory,
     } else if (IsFullFallbackBlock(free_block_iter->fallback_allocation_index(),
                                    free_block_iter->address(),
                                    free_block_iter->size())) {
-      size_t full_free_slabs = 0;
-      auto highest_full_free_it = free_blocks_.end();
-      for (auto it = free_blocks_.begin(); it != free_blocks_.end(); ++it) {
-        if (IsFullFallbackBlock(it->fallback_allocation_index(), it->address(),
-                                it->size())) {
-          ++full_free_slabs;
-          highest_full_free_it = it;
-        }
-      }
-      if (full_free_slabs > retain_blocks() &&
-          highest_full_free_it != free_blocks_.end()) {
+      auto highest_full_free_it = FindFullFreeBlockToRelease(free_blocks_);
+      if (highest_full_free_it != free_blocks_.end()) {
         const intptr_t fb_index =
             highest_full_free_it->fallback_allocation_index();
         RemoveFreeBlock(highest_full_free_it);

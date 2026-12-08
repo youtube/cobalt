@@ -141,6 +141,9 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   // sleeping for the production 5 s grace window.
   void SetPerBlockReleaseGraceForTesting(base::TimeDelta grace)
       LOCKS_EXCLUDED(mutex_);
+
+  // Whether a periodic decommit task is currently scheduled.
+  bool HasPeriodicDecommitLoopForTesting() const LOCKS_EXCLUDED(mutex_);
 #endif  // BUILDFLAG(IS_COBALT)
 
  private:
@@ -220,6 +223,9 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   // ignored.
   bool is_decommit_on_pressure_strategy_ GUARDED_BY(mutex_) = false;
   bool periodic_release_loop_needed_ GUARDED_BY(mutex_) = false;
+  // Set by EnablePeriodicDecommitLoop() (h5vcc settings). The periodic loop
+  // then keeps running while |strategy_| is null.
+  bool h5vcc_periodic_decommit_loop_enabled_ GUARDED_BY(mutex_) = false;
 #if BUILDFLAG(IS_COBALT)
   std::optional<int64_t> per_block_release_grace_us_for_testing_
       GUARDED_BY(mutex_);

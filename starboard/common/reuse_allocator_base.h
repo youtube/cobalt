@@ -114,7 +114,29 @@ class ReuseAllocatorBase : public Allocator {
                            const void* address,
                            size_t size) const;
 
-  size_t retain_blocks() const { return retain_blocks_; }
+  // Returns the highest fully-free fallback block in |free_blocks| if more than
+  // |retain_blocks_| of its blocks are fully free, and |free_blocks.end()|
+  // otherwise. Idle blocks kept by ReleaseIdleFallbackBlocks() are not in
+  // |free_blocks| and are not counted: later allocations reuse them before
+  // requesting new blocks, unless they are too small or misaligned for the
+  // block being requested. Until the pool next drains, up to |retain_blocks_|
+  // such idle blocks can therefore be held on top of the |retain_blocks_|
+  // fully-free blocks.
+  template <typename FreeBlockSet>
+  typename FreeBlockSet::iterator FindFullFreeBlockToRelease(
+      FreeBlockSet& free_blocks) const {
+    size_t full_free_blocks = 0;
+    auto highest_full_free_it = free_blocks.end();
+    for (auto it = free_blocks.begin(); it != free_blocks.end(); ++it) {
+      if (IsFullFallbackBlock(it->fallback_allocation_index(), it->address(),
+                              it->size())) {
+        ++full_free_blocks;
+        highest_full_free_it = it;
+      }
+    }
+    return full_free_blocks > retain_blocks_ ? highest_full_free_it
+                                             : free_blocks.end();
+  }
 
   bool release_empty_fallback_blocks() const {
     return release_empty_fallback_blocks_;

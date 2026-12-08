@@ -13,11 +13,9 @@
 #define MEDIA_FILTERS_SOURCE_BUFFER_STREAM_H_
 
 #include <stddef.h>
-#include <stdint.h>
 
 #include <list>
 #include <memory>
-#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -29,9 +27,6 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#if BUILDFLAG(IS_COBALT)
-#include "base/functional/callback.h"
-#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/audio_decoder_config.h"
 #include "media/base/media_export.h"
 #include "media/base/media_log.h"
@@ -39,6 +34,14 @@
 #include "media/base/stream_parser_buffer.h"
 #include "media/base/video_decoder_config.h"
 #include "media/filters/source_buffer_range.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+
+#include <optional>
+
+#include "base/functional/callback.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace media {
 
@@ -550,10 +553,8 @@ class MEDIA_EXPORT SourceBufferStream {
     pool_memory_stats_cb_for_testing_ = std::move(cb);
   }
 
-  // Resolves CobaltMseEviction feature flags and parameters, caching them once
-  // per video stream when kFeatureParamWithCache is enabled (production) while
-  // re-resolving under ScopedFeatureList parameter overrides in tests.
-  const CobaltEvictionConfig& GetCobaltEvictionConfig();
+  // Resolves the CobaltMseEviction feature flag and parameters.
+  static CobaltEvictionConfig GetCobaltEvictionConfig();
 
   // Selects the largest quantized back-horizon rung in {31 s, 21 s, 11 s}
   // whose estimated byte cost fits within |back_budget_bytes| using the
@@ -601,10 +602,6 @@ class MEDIA_EXPORT SourceBufferStream {
   // Distinguishes prebuffering-before-seek from a stale append range left
   // behind by a seek.
   bool appended_since_last_seek_ = false;
-
-  // Cached CobaltMseEviction configuration for this video stream.
-  CobaltEvictionConfig cobalt_eviction_config_;
-  bool cobalt_eviction_config_cached_ = false;
 
   // Largest single video buffer appended to this stream; used to scale
   // ride-the-slack fragmentation headroom to content bitrate/resolution.

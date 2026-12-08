@@ -21,9 +21,6 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#if BUILDFLAG(IS_COBALT)
-#include "base/features.h"
-#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/data_buffer.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/media_log.h"
@@ -5801,34 +5798,49 @@ TEST_F(SourceBufferStreamTest,
 
 #if BUILDFLAG(IS_COBALT)
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionDefaultOffAndParamKeys) {
-  EXPECT_FALSE(
-      base::FeatureList::IsEnabled(base::features::kCobaltMseEviction));
-  EXPECT_FALSE(base::FeatureList::IsEnabled(
-      base::features::kCobaltMediaPoolBlockRelease));
-  EXPECT_EQ(20, base::features::kCobaltMseEvictionBackBudgetMb.Get());
-  EXPECT_EQ(-1, base::features::kCobaltMseEvictionBackMs.Get());
-  EXPECT_EQ(30000, base::features::kCobaltMseEvictionReachMs.Get());
+  EXPECT_FALSE(base::FeatureList::IsEnabled(kCobaltMseEviction));
+  EXPECT_FALSE(base::FeatureList::IsEnabled(kCobaltMediaPoolBlockRelease));
+  EXPECT_EQ(20, kCobaltMseEvictionBackBudgetMb.Get());
+  EXPECT_EQ(-1, kCobaltMseEvictionBackMs.Get());
+  EXPECT_EQ(30000, kCobaltMseEvictionReachMs.Get());
 
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeaturesAndParameters(
-      {{base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_budget_mb", "15"},
-         {"CobaltMseEviction:back_ms", "1000"},
-         {"CobaltMseEviction:reach_ms", "20000"}}},
-       {base::features::kCobaltMediaPoolBlockRelease, {}}},
+      {{kCobaltMseEviction,
+        {{"CobaltMseEviction_back_budget_mb", "15"},
+         {"CobaltMseEviction_back_ms", "1000"},
+         {"CobaltMseEviction_reach_ms", "20000"}}},
+       {kCobaltMediaPoolBlockRelease, {}}},
       {});
 
-  EXPECT_TRUE(base::FeatureList::IsEnabled(base::features::kCobaltMseEviction));
-  EXPECT_TRUE(base::FeatureList::IsEnabled(
-      base::features::kCobaltMediaPoolBlockRelease));
-  EXPECT_EQ(15, base::features::kCobaltMseEvictionBackBudgetMb.Get());
-  EXPECT_EQ(1000, base::features::kCobaltMseEvictionBackMs.Get());
-  EXPECT_EQ(20000, base::features::kCobaltMseEvictionReachMs.Get());
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kCobaltMseEviction));
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kCobaltMediaPoolBlockRelease));
+  EXPECT_EQ(15, kCobaltMseEvictionBackBudgetMb.Get());
+  EXPECT_EQ(1000, kCobaltMseEvictionBackMs.Get());
+  EXPECT_EQ(20000, kCobaltMseEvictionReachMs.Get());
+}
+
+// Local testing overrides the params through --enable-features, which splits
+// each entry at its only ':'.
+TEST_F(SourceBufferStreamTest, CobaltMseEvictionParamsParseFromCommandLine) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  // FeatureParamWithCache is disabled so that Get() does not return a value
+  // cached by an earlier test in this process.
+  scoped_feature_list.InitFromCommandLine(
+      "CobaltMseEviction:CobaltMseEviction_back_budget_mb/12/"
+      "CobaltMseEviction_back_ms/15000/"
+      "CobaltMseEviction_reach_ms/45000",
+      "FeatureParamWithCache");
+
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kCobaltMseEviction));
+  EXPECT_EQ(12, kCobaltMseEvictionBackBudgetMb.Get());
+  EXPECT_EQ(15000, kCobaltMseEvictionBackMs.Get());
+  EXPECT_EQ(45000, kCobaltMseEvictionReachMs.Get());
 }
 
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionOffMatchesStock) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(base::features::kCobaltMseEviction);
+  scoped_feature_list.InitAndDisableFeature(kCobaltMseEviction);
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   const std::vector<uint8_t> payload(256 * 1024, 0x11);
@@ -5857,11 +5869,10 @@ TEST_F(SourceBufferStreamTest,
   // every Cobalt eviction lever is explicitly disabled must match stock.
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:fwd_ms", "25000"},
-       {"CobaltMseEviction:back_ms", "-1"},
-       {"CobaltMseEviction:back_budget_mb", "0"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_fwd_ms", "25000"},
+                           {"CobaltMseEviction_back_ms", "-1"},
+                           {"CobaltMseEviction_back_budget_mb", "0"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   const std::vector<uint8_t> payload(256 * 1024, 0x12);
@@ -5889,7 +5900,7 @@ TEST_F(SourceBufferStreamTest,
   // back_budget_mb=20 ({31s,21s,11s}), reach_ms=30000, hardcoded 12 MiB
   // small-video floor, and hardcoded pool-slack gating.
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({base::features::kCobaltMseEviction},
+  scoped_feature_list.InitWithFeatures({kCobaltMseEviction},
                                        {kMemoryPressureBasedSourceBufferGC});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
@@ -5938,9 +5949,8 @@ TEST_F(SourceBufferStreamTest,
        CobaltMseEvictionBackHorizonLinearPlaybackAndReadAheadAnchor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "11000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "11000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -5970,9 +5980,8 @@ TEST_F(SourceBufferStreamTest,
   // Verify back_ms = 0 evicts everything strictly ending <= media_time.
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "0"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "0"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   EXPECT_TRUE(GarbageCollect(base::Seconds(15), 0));
   CheckExpectedRangesByTimestamp("{ [15000,25000) }");
 }
@@ -5980,9 +5989,8 @@ TEST_F(SourceBufferStreamTest,
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonSmallVideoFloor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6015,9 +6023,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonSmallVideoFloor) {
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonForwardSeek) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "11000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "11000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6057,9 +6064,8 @@ TEST_F(SourceBufferStreamTest,
     SCOPED_TRACE(std::string("reach_ms=") + reach_ms);
     base::test::ScopedFeatureList scoped_feature_list;
     scoped_feature_list.InitAndEnableFeatureWithParameters(
-        base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_ms", "1000"},
-         {"CobaltMseEviction:reach_ms", reach_ms}});
+        kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                             {"CobaltMseEviction_reach_ms", reach_ms}});
 
     ResetStream<>(video_config_);
     SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
@@ -6096,9 +6102,8 @@ TEST_F(SourceBufferStreamTest,
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityBackwardSeek) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_budget_mb", "0"},
-       {"CobaltMseEviction:reach_ms", "30000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                           {"CobaltMseEviction_reach_ms", "30000"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6132,9 +6137,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityBackwardSeek) {
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityRespectsFloor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_budget_mb", "0"},
-       {"CobaltMseEviction:reach_ms", "30000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                           {"CobaltMseEviction_reach_ms", "30000"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6165,9 +6169,8 @@ TEST_F(SourceBufferStreamTest,
   {
     base::test::ScopedFeatureList scoped_feature_list;
     scoped_feature_list.InitAndEnableFeatureWithParameters(
-        base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_budget_mb", "0"},
-         {"CobaltMseEviction:reach_ms", "30000"}});
+        kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                             {"CobaltMseEviction_reach_ms", "30000"}});
 
     SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
     stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6238,9 +6241,8 @@ TEST_F(SourceBufferStreamTest,
   {
     base::test::ScopedFeatureList scoped_feature_list;
     scoped_feature_list.InitAndEnableFeatureWithParameters(
-        base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_budget_mb", "0"},
-         {"CobaltMseEviction:reach_ms", "30000"}});
+        kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                             {"CobaltMseEviction_reach_ms", "30000"}});
 
     ResetStream<>(video_config_);
     SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
@@ -6265,9 +6267,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionPendingSeek) {
   {
     base::test::ScopedFeatureList scoped_feature_list;
     scoped_feature_list.InitAndEnableFeatureWithParameters(
-        base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_ms", "1000"},
-         {"CobaltMseEviction:reach_ms", "0"}});
+        kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                             {"CobaltMseEviction_reach_ms", "0"}});
 
     SetStreamInfo(10, 1);
     stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6305,9 +6306,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionPendingSeek) {
   {
     base::test::ScopedFeatureList scoped_feature_list;
     scoped_feature_list.InitAndEnableFeatureWithParameters(
-        base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_budget_mb", "0"},
-         {"CobaltMseEviction:reach_ms", "30000"}});
+        kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                             {"CobaltMseEviction_reach_ms", "30000"}});
 
     ResetStream<>(video_config_);
     SetStreamInfo(10, 1);
@@ -6346,9 +6346,8 @@ TEST_F(SourceBufferStreamTest,
   // the remaining non-keyframe chunks can complete the seek.
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "3000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "3000"}});
 
   stream_->set_memory_limit(200 * 1024 * 1024);
   SeekToTimestampMs(4000);  // 4s into a 5s GOP starting at 0s.
@@ -6379,9 +6378,8 @@ TEST_F(SourceBufferStreamTest,
        CobaltMseEvictionRewindGapFillMergeDoesNotStallHorizon) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6413,9 +6411,8 @@ TEST_F(SourceBufferStreamTest,
        CobaltMseEvictionReachabilityAndSlackSinglePass) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "30000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "30000"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6461,9 +6458,8 @@ TEST_F(SourceBufferStreamTest,
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionTrackBufferAndClamping) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "2000"},
-       {"CobaltMseEviction:reach_ms", "30000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "2000"},
+                           {"CobaltMseEviction_reach_ms", "30000"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6498,9 +6494,9 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionTrackBufferAndClamping) {
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionOnMemoryPressure) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeaturesAndParameters(
-      {{base::features::kCobaltMseEviction,
-        {{"CobaltMseEviction:back_ms", "2000"},
-         {"CobaltMseEviction:reach_ms", "0"}}},
+      {{kCobaltMseEviction,
+        {{"CobaltMseEviction_back_ms", "2000"},
+         {"CobaltMseEviction_reach_ms", "0"}}},
        {kMemoryPressureBasedSourceBufferGC, {}}},
       {});
 
@@ -6529,9 +6525,8 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionOnMemoryPressure) {
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionSlackRidesCommittedPool) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6585,9 +6580,8 @@ TEST_F(SourceBufferStreamTest,
        CobaltMseEvictionSlackSkipsPoolQueryWhenNoGopEvictable) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "5000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "5000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6638,8 +6632,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [3000,10000) [50000,60000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
-       CobaltMseEvictionConfigCacheRespectsScopedFeatureList) {
+TEST_F(SourceBufferStreamTest, CobaltMseEvictionConfigFollowsFeatureState) {
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
   const std::vector<uint8_t> payload(64 * 1024, 0x75);
@@ -6651,35 +6644,28 @@ TEST_F(SourceBufferStreamTest,
   EXPECT_TRUE(GarbageCollect(base::Seconds(8), 0));
   CheckExpectedRangesByTimestamp("{ [0,10000) }");
 
-  // 2. Feature enabled without param overrides (kFeatureParamWithCache stays
-  //    enabled, populating the per-stream config cache with defaults; ~6.25 MiB
-  //    is below the 12 MiB floor so nothing evicts).
+  // 2. Feature enabled without param overrides (~6.25 MiB is below the 12 MiB
+  //    floor so nothing evicts).
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(base::features::kCobaltMseEviction);
-  EXPECT_TRUE(
-      base::FeatureList::IsEnabled(base::features::kFeatureParamWithCache));
+  scoped_feature_list.InitAndEnableFeature(kCobaltMseEviction);
   EXPECT_TRUE(GarbageCollect(base::Seconds(8), 0));
   EXPECT_TRUE(GarbageCollect(base::Seconds(8), 0));
   CheckExpectedRangesByTimestamp("{ [0,10000) }");
 
-  // 3. Re-enabling with parameters disables kFeatureParamWithCache; the same
-  //    stream must bypass the cached defaults and observe back_ms=5000.
+  // 3. Re-enabling with parameters takes effect on the same stream, which
+  //    must observe back_ms=5000.
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "5000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
-  EXPECT_FALSE(
-      base::FeatureList::IsEnabled(base::features::kFeatureParamWithCache));
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "5000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   EXPECT_TRUE(GarbageCollect(base::Seconds(8), 12 * 1024 * 1024));
   CheckExpectedRangesByTimestamp("{ [3000,10000) }");
 
   // 4. Tightening parameters to back_ms=2000 on the same stream takes effect.
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "2000"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "2000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   EXPECT_TRUE(GarbageCollect(base::Seconds(8), 12 * 1024 * 1024));
   CheckExpectedRangesByTimestamp("{ [6000,10000) }");
 
@@ -6693,9 +6679,8 @@ TEST_F(SourceBufferStreamTest,
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionAudioStreamUntouched) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "1000"},
-       {"CobaltMseEviction:reach_ms", "1000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
+                           {"CobaltMseEviction_reach_ms", "1000"}});
 
   SetAudioStream();
   SetStreamInfo(10, 10);  // 100ms audio frames, all keyframes.
@@ -6716,10 +6701,9 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionAudioStreamUntouched) {
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "-1"},
-       {"CobaltMseEviction:back_budget_mb", "20"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "-1"},
+                           {"CobaltMseEviction_back_budget_mb", "20"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
 
   // 1. Low bitrate (~500 KiB/s, 31 * 500 KiB = 15.1 MiB <= 20 MiB) -> 31s rung.
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
@@ -6783,10 +6767,9 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   // 5. Explicit back_ms >= 0 takes precedence over back_budget_mb.
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "5000"},
-       {"CobaltMseEviction:back_budget_mb", "20"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "5000"},
+                           {"CobaltMseEviction_back_budget_mb", "20"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   ResetStream<>(video_config_);
   SetStreamInfo(10, 1);
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6799,10 +6782,9 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   // 6. back_budget_mb <= 0 with back_ms < 0 disables adaptive back-horizon.
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "-1"},
-       {"CobaltMseEviction:back_budget_mb", "0"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "-1"},
+                           {"CobaltMseEviction_back_budget_mb", "0"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   ResetStream<>(video_config_);
   SetStreamInfo(10, 1);
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6818,10 +6800,9 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   //    31s rung).
   scoped_feature_list.Reset();
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_ms", "-1"},
-       {"CobaltMseEviction:back_budget_mb", "20"},
-       {"CobaltMseEviction:reach_ms", "0"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "-1"},
+                           {"CobaltMseEviction_back_budget_mb", "20"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
   ResetStream<>(video_config_);
   SetStreamInfo(10, 1);
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6853,7 +6834,7 @@ TEST_F(SourceBufferStreamTest,
   // Bare-enable defaults: back_budget_mb=20, reach_ms=30000, hardcoded 12 MiB
   // small-video floor, and hardcoded pool-slack gating.
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({base::features::kCobaltMseEviction},
+  scoped_feature_list.InitWithFeatures({kCobaltMseEviction},
                                        {kMemoryPressureBasedSourceBufferGC});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
@@ -6915,9 +6896,8 @@ TEST_F(
     CobaltMseEvictionAheadPreloadRejectsVodBackwardScrubOversizedSuperseded) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
-      base::features::kCobaltMseEviction,
-      {{"CobaltMseEviction:back_budget_mb", "0"},
-       {"CobaltMseEviction:reach_ms", "30000"}});
+      kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
+                           {"CobaltMseEviction_reach_ms", "30000"}});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
@@ -6977,7 +6957,7 @@ TEST_F(
 
 TEST_F(SourceBufferStreamTest, CobaltMseEvictionAheadPreloadLifecycleSafety) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({base::features::kCobaltMseEviction},
+  scoped_feature_list.InitWithFeatures({kCobaltMseEviction},
                                        {kMemoryPressureBasedSourceBufferGC});
 
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
