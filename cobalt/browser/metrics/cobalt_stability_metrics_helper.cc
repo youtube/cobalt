@@ -292,6 +292,28 @@ base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval) {
   return std::clamp(upload_interval / 2, kMinMidpointDelay, kMaxMidpointDelay);
 }
 
+std::optional<base::TimeDelta> GetStabilityPmaInitialFlushDelay() {
+  const int delay_sec = features::kCobaltStabilityPmaInitialFlushDelaySec.Get();
+  if (delay_sec <= 0) {
+    return std::nullopt;
+  }
+  constexpr base::TimeDelta kMinInitialDelay = base::Seconds(5);
+  constexpr base::TimeDelta kMaxInitialDelay = base::Minutes(5);
+  return std::clamp(base::Seconds(delay_sec), kMinInitialDelay,
+                    kMaxInitialDelay);
+}
+
+std::optional<base::TimeDelta> GetStabilityPmaFixedFlushInterval() {
+  const int interval_sec = features::kCobaltStabilityPmaFlushIntervalSec.Get();
+  if (interval_sec <= 0) {
+    return std::nullopt;
+  }
+  constexpr base::TimeDelta kMinFlushInterval = base::Seconds(10);
+  constexpr base::TimeDelta kMaxFlushInterval = base::Minutes(30);
+  return std::clamp(base::Seconds(interval_sec), kMinFlushInterval,
+                    kMaxFlushInterval);
+}
+
 bool WriteStabilityPmaSnapshot(
     const base::GlobalHistogramAllocator* allocator) {
   if (!allocator || !allocator->HasPersistentLocation()) {
@@ -481,10 +503,18 @@ StabilityPmaFlushController::StabilityPmaFlushController(
                     {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
                      base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
       state_(base::MakeRefCounted<FlushState>()),
-      paused_(initially_paused) {}
+      initial_flush_delay_(GetStabilityPmaInitialFlushDelay()),
+      fixed_flush_interval_(GetStabilityPmaFixedFlushInterval()),
+      initial_flush_pending_(initial_flush_delay_.has_value()),
+      paused_(initially_paused) {
+  if (!paused_ && initial_flush_pending_) {
+    ArmInitialFlushTimer();
+  }
+}
 
 StabilityPmaFlushController::~StabilityPmaFlushController() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_flush_timer_.Stop();
   timer_.Stop();
   state_->Cancel();
 }
@@ -492,6 +522,7 @@ StabilityPmaFlushController::~StabilityPmaFlushController() {
 void StabilityPmaFlushController::OnAppPaused() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   paused_ = true;
+  initial_flush_timer_.Stop();
   timer_.Stop();
 }
 
@@ -501,11 +532,18 @@ void StabilityPmaFlushController::OnAppResumed() {
     return;
   }
   paused_ = false;
-  if (!recording_enabled_ || !last_midpoint_delay_.has_value() ||
-      log_close_in_progress_) {
+  if (!recording_enabled_) {
     return;
   }
-  ArmMidpointTimer(*last_midpoint_delay_);
+  if (initial_flush_pending_) {
+    ArmInitialFlushTimer();
+  }
+  if (log_close_in_progress_) {
+    return;
+  }
+  if (std::optional<base::TimeDelta> delay = GetEffectivePeriodicDelay()) {
+    ArmPeriodicTimer(*delay);
+  }
 }
 
 void StabilityPmaFlushController::OnMetricsRecordingEnabled() {
@@ -514,15 +552,24 @@ void StabilityPmaFlushController::OnMetricsRecordingEnabled() {
     return;
   }
   recording_enabled_ = true;
-  if (paused_ || !last_midpoint_delay_.has_value() || log_close_in_progress_) {
+  if (paused_) {
     return;
   }
-  ArmMidpointTimer(*last_midpoint_delay_);
+  if (initial_flush_pending_) {
+    ArmInitialFlushTimer();
+  }
+  if (log_close_in_progress_) {
+    return;
+  }
+  if (std::optional<base::TimeDelta> delay = GetEffectivePeriodicDelay()) {
+    ArmPeriodicTimer(*delay);
+  }
 }
 
 void StabilityPmaFlushController::OnMetricsRecordingDisabled() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   recording_enabled_ = false;
+  initial_flush_timer_.Stop();
   timer_.Stop();
 }
 
@@ -559,7 +606,9 @@ void StabilityPmaFlushController::OnMetricsLogClosed(
   }
 
   if (!paused_ && recording_enabled_) {
-    ArmMidpointTimer(*last_midpoint_delay_);
+    if (std::optional<base::TimeDelta> delay = GetEffectivePeriodicDelay()) {
+      ArmPeriodicTimer(*delay);
+    }
   }
 }
 
@@ -581,10 +630,21 @@ void StabilityPmaFlushController::StopAndFlush() {
   }
   stopped_ = true;
   paused_ = true;
+  initial_flush_pending_ = false;
   log_close_in_progress_ = false;
   flush_during_log_close_ = false;
+  initial_flush_timer_.Stop();
   timer_.Stop();
   RequestFlushInternal();
+}
+
+std::optional<base::TimeDelta>
+StabilityPmaFlushController::GetEffectivePeriodicDelay() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!last_midpoint_delay_.has_value()) {
+    return std::nullopt;
+  }
+  return fixed_flush_interval_.value_or(*last_midpoint_delay_);
 }
 
 void StabilityPmaFlushController::RequestFlushInternal() {
@@ -599,7 +659,21 @@ void StabilityPmaFlushController::RequestFlushInternal() {
   }
 }
 
-void StabilityPmaFlushController::ArmMidpointTimer(base::TimeDelta delay) {
+void StabilityPmaFlushController::ArmInitialFlushTimer() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!initial_flush_delay_.has_value()) {
+    return;
+  }
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  if (!allocator || !allocator->HasPersistentLocation()) {
+    return;
+  }
+  initial_flush_timer_.Start(
+      FROM_HERE, *initial_flush_delay_, this,
+      &StabilityPmaFlushController::OnInitialFlushTimerFired);
+}
+
+void StabilityPmaFlushController::ArmPeriodicTimer(base::TimeDelta delay) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto* allocator = base::GlobalHistogramAllocator::Get();
   if (!allocator || !allocator->HasPersistentLocation()) {
@@ -609,9 +683,19 @@ void StabilityPmaFlushController::ArmMidpointTimer(base::TimeDelta delay) {
                &StabilityPmaFlushController::OnTimerFired);
 }
 
+void StabilityPmaFlushController::OnInitialFlushTimerFired() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_flush_pending_ = false;
+  RequestFlush();
+}
+
 void StabilityPmaFlushController::OnTimerFired() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   RequestFlush();
+  if (fixed_flush_interval_.has_value() && !paused_ && recording_enabled_ &&
+      !stopped_ && !log_close_in_progress_) {
+    ArmPeriodicTimer(*fixed_flush_interval_);
+  }
 }
 
 #if BUILDFLAG(IS_ANDROID)

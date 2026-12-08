@@ -306,7 +306,18 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // upload interval (clamped to [30 s, 30 m]) while foregrounded and on
 // pause/shutdown, and deletes stale on-disk snapshots once each UMA log closes
 // (b/594763927, rel. b/288205896).
+//
+// Optional Finch experiment parameters (both default to 0):
+// - `CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec`: when > 0
+//   (clamped to [5 s, 300 s]), schedules one foreground startup snapshot at
+//   that delay to protect early crashes prior to the first midpoint flush.
+// - `CobaltStabilityPmaPeriodicFlush_flush_interval_sec`: when > 0 (clamped to
+//   [10 s, 1800 s]), overrides the one-shot midpoint delay with a repeating
+//   periodic flush interval between UMA log closes (still deleting stale
+//   snapshots on log close and pausing when backgrounded or recording is off).
 BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
 }  // namespace features
 }  // namespace cobalt

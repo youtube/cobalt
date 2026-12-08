@@ -291,5 +291,19 @@ BASE_FEATURE(kCobaltStabilityPmaPeriodicFlush,
              "CobaltStabilityPmaPeriodicFlush",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Finch flattens params across features into one namespace, so param names are
+// prefixed with the feature name (go/cobalt-finch-setup#naming-style-guide).
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaInitialFlushDelaySec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec",
+                   0);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaFlushIntervalSec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
+                   0);
+
 }  // namespace features
 }  // namespace cobalt

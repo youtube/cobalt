@@ -1267,6 +1267,285 @@ TEST_F(
     task_environment.FastForwardBy(base::Minutes(10));
     EXPECT_FALSE(base::PathExists(pma_file));
   }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       GetStabilityPmaParamOverrides_DefaultsAndClamps) {
+  // Feature disabled or params unset -> default upload-driven midpoint mode.
+  EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), std::nullopt);
+  EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), std::nullopt);
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(
+        features::kCobaltStabilityPmaPeriodicFlush);
+    EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), std::nullopt);
+    EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), std::nullopt);
+  }
+
+  // Negative and zero values disable overrides.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "-5"},
+         {features::kCobaltStabilityPmaFlushIntervalSec.name, "0"}});
+    EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), std::nullopt);
+    EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), std::nullopt);
+  }
+
+  // Lower bounds clamp to 5 s (initial) and 10 s (periodic).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "1"},
+         {features::kCobaltStabilityPmaFlushIntervalSec.name, "5"}});
+    EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), base::Seconds(5));
+    EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), base::Seconds(10));
+  }
+
+  // In-range values pass through verbatim.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "15"},
+         {features::kCobaltStabilityPmaFlushIntervalSec.name, "60"}});
+    EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), base::Seconds(15));
+    EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), base::Seconds(60));
+  }
+
+  // Upper bounds clamp to 5 m (initial) and 30 m (periodic).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "999"},
+         {features::kCobaltStabilityPmaFlushIntervalSec.name, "9999"}});
+    EXPECT_EQ(GetStabilityPmaInitialFlushDelay(), base::Minutes(5));
+    EXPECT_EQ(GetStabilityPmaFixedFlushInterval(), base::Minutes(30));
+  }
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_InitialFlushDelayEarlyCrashAndPreload) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700001500), /*pid=*/9008);
+  base::FilePath crash_copy =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700001501), /*pid=*/9009);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.InitialFlushDelayEarlyCrash", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(12);
+
+  // 1. Foreground launch with 10 s initial flush delay fires before any log
+  // close, protecting early crashes; subsequent Log #1 close deletes the stale
+  // snapshot and arms the normal 150 s midpoint timer.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "10"}});
+
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    task_environment.FastForwardBy(base::Seconds(9));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Seconds(1));
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+    ASSERT_TRUE(base::CopyFile(pma_file, crash_copy));
+
+    // One-shot: does not fire again without a log close.
+    task_environment.FastForwardBy(base::Seconds(30));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+    // Log #1 close deletes stale initial snapshot and arms 150 s midpoint.
+    controller.OnMetricsLogCloseStarted();
+    ASSERT_TRUE(histogram->SnapshotDelta());
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Seconds(149));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::DeleteFile(pma_file));
+  }
+
+  // 2. Initial flush delay longer than Log #1 close (30 s > 21 s) survives Log
+  // #1 close and persists post-Log-#1 deltas before the 150 s midpoint.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "30"}});
+
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    task_environment.FastForwardBy(base::Seconds(21));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Seconds(8));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::DeleteFile(pma_file));
+  }
+
+  // 3. Preloaded (initially_paused = true) sessions wait until resumed, and
+  // disabling metrics recording prevents arming the initial flush timer.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaInitialFlushDelaySec.name, "10"}});
+
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/true,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    task_environment.FastForwardBy(base::Minutes(5));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    controller.OnMetricsRecordingDisabled();
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(base::Minutes(5));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    controller.OnMetricsRecordingEnabled();
+    task_environment.FastForwardBy(base::Seconds(9));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::DeleteFile(pma_file));
+  }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  // Verify the early-crash snapshot captured at t = 10 s merges cleanly.
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.InitialFlushDelayEarlyCrash");
+  ASSERT_TRUE(merged);
+  EXPECT_EQ(merged->SnapshotSamples()->GetCount(12), 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_FixedFlushIntervalRepeatsBetweenUploads) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700001600), /*pid=*/9013);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.FixedFlushInterval", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(42);
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltStabilityPmaPeriodicFlush,
+        {{features::kCobaltStabilityPmaFlushIntervalSec.name, "30"}});
+
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    // Without a log close (e.g. unsampled cohort), no periodic writes occur.
+    task_environment.FastForwardBy(base::Minutes(5));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // After Log #1 closes, flushes repeat every 30 s within the 5 m upload
+    // window instead of firing only once at the 150 s midpoint.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Seconds(29));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+    task_environment.FastForwardBy(base::Seconds(60));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 3);
+
+    // Log #2 close deletes the stale snapshot and resets the 30 s timer.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Pausing stops repeating flushes; resuming restarts the 30 s interval.
+    task_environment.FastForwardBy(base::Seconds(15));
+    controller.OnAppPaused();
+    task_environment.FastForwardBy(base::Minutes(5));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(base::Seconds(29));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
+
+    // Disabling metrics recording stops further repeating flushes.
+    controller.OnMetricsRecordingDisabled();
+    task_environment.FastForwardBy(base::Minutes(5));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
+  }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
 }
 
 }  // namespace

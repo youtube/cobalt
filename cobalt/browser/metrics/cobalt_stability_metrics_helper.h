@@ -87,6 +87,17 @@ void ClearOtherStabilityMetricsPmaFiles(
 // `upload_interval`, computed as `clamp(upload_interval / 2, 30 s, 30 m)`.
 base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval);
 
+// Returns the optional one-shot startup flush delay configured via
+// `kCobaltStabilityPmaInitialFlushDelaySec` (clamped to [5 s, 300 s]), or
+// `std::nullopt` when disabled (`<= 0`, the default).
+std::optional<base::TimeDelta> GetStabilityPmaInitialFlushDelay();
+
+// Returns the optional repeating flush interval override configured via
+// `kCobaltStabilityPmaFlushIntervalSec` (clamped to [10 s, 30 m]), or
+// `std::nullopt` when auto upload-driven midpoint mode (`<= 0`, default) is
+// active.
+std::optional<base::TimeDelta> GetStabilityPmaFixedFlushInterval();
+
 // Writes the aligned used prefix of `allocator` atomically to
 // `allocator->GetPersistentLocation()`, copying words with acquire loads and
 // validating the copy with a read-only PersistentMemoryAllocator iterator
@@ -95,10 +106,10 @@ base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval);
 // sequence.
 bool WriteStabilityPmaSnapshot(const base::GlobalHistogramAllocator* allocator);
 
-// Schedules upload-driven midpoint and lifecycle (pause/shutdown) atomic
-// flushes of the process-wide local-memory GlobalHistogramAllocator on a
-// dedicated BEST_EFFORT blocking sequence, and deletes stale on-disk snapshots
-// once each UMA log closes.
+// Schedules upload-driven midpoint (or Finch-configured periodic/startup) and
+// lifecycle (pause/shutdown) atomic flushes of the process-wide local-memory
+// GlobalHistogramAllocator on a dedicated BEST_EFFORT blocking sequence, and
+// deletes stale on-disk snapshots once each UMA log closes.
 //
 // Lifetime/Ownership: Owned by CobaltContentBrowserClient and destroyed in
 // CobaltBrowserMainParts::PostDestroyThreads() after ThreadPool shutdown drains
@@ -124,53 +135,64 @@ class StabilityPmaFlushController {
     return background_task_runner_;
   }
 
-  // Pauses the midpoint timer while the app is blurred/backgrounded.
+  // Pauses any pending startup or periodic/midpoint flush timers while the app
+  // is blurred/backgrounded.
   void OnAppPaused();
 
-  // Resumes the midpoint timer when the app regains focus/foreground (if a
-  // prior UMA log has closed and no close is currently in progress).
+  // Resumes any pending startup or periodic/midpoint flush timers when the app
+  // regains focus/foreground (subject to recording state and active log close).
   void OnAppResumed();
 
-  // Notifies the controller that MetricsService enabled recording. If a prior
-  // upload interval is known and the app is foregrounded with no log close in
-  // progress, re-arms the one-shot midpoint timer.
+  // Notifies the controller that MetricsService enabled recording. Re-arms any
+  // pending startup flush timer and, if a prior UMA log has closed with no
+  // close in progress, re-arms the periodic/midpoint flush timer when
+  // foregrounded.
   void OnMetricsRecordingEnabled();
 
   // Notifies the controller that MetricsService disabled recording, stopping
-  // any armed midpoint timer and preventing OnMetricsLogClosed() /
-  // OnAppResumed() from arming a new one until recording is re-enabled.
+  // any armed startup or periodic/midpoint flush timers and preventing
+  // OnMetricsLogClosed() / OnAppResumed() from arming new ones until recording
+  // is re-enabled.
   void OnMetricsRecordingDisabled();
 
   // Notifies the controller that MetricsService has started closing the
-  // current UMA log (stops the midpoint timer and tracks any concurrent flush
-  // during async log finalization).
+  // current UMA log (stops the periodic/midpoint timer and tracks any
+  // concurrent flush during async log finalization).
   void OnMetricsLogCloseStarted();
 
   // Notifies the controller that MetricsService has finished closing a UMA log
   // and opened the next log. Ignored if no matching OnMetricsLogCloseStarted()
   // occurred (e.g. initial startup OpenNewLog()). If a flush occurred during
   // the async close, overwrites the snapshot with post-close deltas; otherwise
-  // deletes any stale on-disk snapshot. Arms a one-shot midpoint timer for the
-  // new window when foregrounded.
+  // deletes any stale on-disk snapshot. Arms the midpoint (one-shot) or
+  // Finch-configured periodic timer for the new window when foregrounded and
+  // recording is enabled.
   void OnMetricsLogClosed(base::TimeDelta upload_interval);
 
   // Requests an asynchronous, coalesced flush on the background sequence.
   void RequestFlush();
 
-  // Stops the midpoint timer and queues a final BLOCK_SHUTDOWN flush.
+  // Stops all flush timers and queues a final BLOCK_SHUTDOWN flush.
   void StopAndFlush();
 
  private:
   class FlushState;
 
+  std::optional<base::TimeDelta> GetEffectivePeriodicDelay() const;
   void RequestFlushInternal();
-  void ArmMidpointTimer(base::TimeDelta delay);
+  void ArmInitialFlushTimer();
+  void ArmPeriodicTimer(base::TimeDelta delay);
+  void OnInitialFlushTimerFired();
   void OnTimerFired();
 
   scoped_refptr<base::SequencedTaskRunner> background_task_runner_;
   scoped_refptr<FlushState> state_;
+  base::OneShotTimer initial_flush_timer_;
   base::OneShotTimer timer_;
+  std::optional<base::TimeDelta> initial_flush_delay_;
+  std::optional<base::TimeDelta> fixed_flush_interval_;
   std::optional<base::TimeDelta> last_midpoint_delay_;
+  bool initial_flush_pending_ = false;
   bool paused_ = false;
   bool recording_enabled_ = true;
   bool stopped_ = false;
