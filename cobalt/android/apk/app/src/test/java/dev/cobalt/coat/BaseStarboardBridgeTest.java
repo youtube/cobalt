@@ -784,6 +784,62 @@ public class BaseStarboardBridgeTest {
     }
   }
 
+  // User journey: a test activity enables setForceKeepScreenOnForTesting(true) so long non-video
+  // test runs do not let the device sleep mid-flight. FLAG_KEEP_SCREEN_ON must remain enabled on
+  // onActivityStart() with zero active players, stay enabled after a media test removes its last
+  // active player, clear when the activity stops, re-apply when started again, and clear once
+  // force-keep-screen-on is disabled with no active players.
+  @Test
+  public void setForceKeepScreenOnForTesting_keepsScreenOnAcrossStartAndPlayerRemoval() {
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+
+    Activity activity = startActivity();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.addActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.removeActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStop(activity);
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.onActivityStart(activity);
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(true);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+  }
+
+  // User journey: disabling force-keep-screen-on while media is actively playing must preserve
+  // FLAG_KEEP_SCREEN_ON until the last active player stops.
+  @Test
+  public void
+      setForceKeepScreenOnForTesting_disabledWhilePlaying_preservesKeepScreenOnUntilPlayerRemoved() {
+    bridge.setForceKeepScreenOnForTesting(true);
+    Activity activity = startActivity();
+    bridge.addActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.setForceKeepScreenOnForTesting(false);
+    ShadowLooper.idleMainLooper();
+    assertTrue(isKeepScreenOnSet(activity));
+
+    bridge.removeActivePlayer(1L);
+    ShadowLooper.idleMainLooper();
+    assertFalse(isKeepScreenOnSet(activity));
+  }
+
   // User journey: when an app or test Activity is active in the foreground and native code
   // requests shutdown via SbSystemRequestStop(), requestStop() finishes the active Activity once.
   @Test
