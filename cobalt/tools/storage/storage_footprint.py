@@ -34,6 +34,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -115,6 +116,103 @@ COBALT_STORAGE_PATH(AppData, "files", AndroidFiles)
 COBALT_STORAGE_PATH(AppData, "no_backup", AndroidNoBackup)
 COBALT_STORAGE_PATH(AppData, "databases", AndroidDbAndPrefs)
 COBALT_STORAGE_PATH(AppData, "shared_prefs", AndroidDbAndPrefs)
+COBALT_STORAGE_PATH(AppData, "", OtherAppData)
+"""
+
+# Evergreen / Starboard bucket table: keeps UserData aligned with Chromium
+# buckets while classifying Starboard-redirected DirCache entries
+# (CacheStorage, WebStorage, prefs) and isolated HOME siblings (Crashpad,
+# native_stability, Widevine, DIAL UDN, Evergreen slots/updater).
+EVERGREEN_BUCKET_TABLE_TEXT = """
+// Chromium persistent storage in UserData ($HOME/.cobalt_files/<app_key>).
+COBALT_STORAGE_BUCKET(Cookies)
+COBALT_STORAGE_BUCKET(LocalStorage)
+COBALT_STORAGE_BUCKET(IndexedDB)
+COBALT_STORAGE_BUCKET(ServiceWorker)
+COBALT_STORAGE_BUCKET(QuotaManager)
+COBALT_STORAGE_BUCKET(DIPS)
+COBALT_STORAGE_BUCKET(NetworkState)
+COBALT_STORAGE_BUCKET(BlobStorage)
+COBALT_STORAGE_BUCKET(StabilityPma)
+COBALT_STORAGE_BUCKET(CleanupTargets)
+COBALT_STORAGE_BUCKET(OtherUserData)
+// Per-app caches in DirCache ($HOME/.cache/cobalt/<app_key>).
+COBALT_STORAGE_BUCKET(HttpCache)
+COBALT_STORAGE_BUCKET(CodeCacheJs)
+COBALT_STORAGE_BUCKET(CodeCacheWasm)
+COBALT_STORAGE_BUCKET(CacheStorage)
+COBALT_STORAGE_BUCKET(DirCacheQuota)
+COBALT_STORAGE_BUCKET(GrShaderCache)
+COBALT_STORAGE_BUCKET(ShaderCache)
+COBALT_STORAGE_BUCKET(FontCache)
+COBALT_STORAGE_BUCKET(ConfigAndMetrics)
+COBALT_STORAGE_BUCKET(OtherCache)
+// Sibling files inside isolated $HOME outside UserData and DirCache.
+COBALT_STORAGE_BUCKET(Crashpad)
+COBALT_STORAGE_BUCKET(NativeStability)
+COBALT_STORAGE_BUCKET(Widevine)
+COBALT_STORAGE_BUCKET(DialUdn)
+COBALT_STORAGE_BUCKET(EvergreenUpdater)
+COBALT_STORAGE_BUCKET(EvergreenSlots)
+COBALT_STORAGE_BUCKET(EvergreenStore)
+COBALT_STORAGE_BUCKET(LegacyStorageRecord)
+COBALT_STORAGE_BUCKET(OtherCacheRoot)
+COBALT_STORAGE_BUCKET(OtherAppData)
+
+COBALT_STORAGE_PATH(UserData, "Cookies", Cookies)
+COBALT_STORAGE_PATH(UserData, "Network/Cookies", Cookies)
+COBALT_STORAGE_PATH(UserData, "Local Storage", LocalStorage)
+COBALT_STORAGE_PATH(UserData, "IndexedDB", IndexedDB)
+COBALT_STORAGE_PATH(UserData, "Service Worker", ServiceWorker)
+COBALT_STORAGE_PATH(UserData, "WebStorage", QuotaManager)
+COBALT_STORAGE_PATH(UserData, "DIPS", DIPS)
+COBALT_STORAGE_PATH(UserData, "Network Persistent State", NetworkState)
+COBALT_STORAGE_PATH(UserData, "TransportSecurity", NetworkState)
+COBALT_STORAGE_PATH(UserData, "Reporting and NEL", NetworkState)
+COBALT_STORAGE_PATH(UserData, "Network", NetworkState)
+COBALT_STORAGE_PATH(UserData, "blob_storage", BlobStorage)
+COBALT_STORAGE_PATH(UserData, "BrowserStabilityMetrics", StabilityPma)
+COBALT_STORAGE_PATH(UserData, "Cache", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "Code Cache", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "ShaderCache", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "GrShaderCache", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "old_Cache_000", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "old_Code Cache_000", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "old_ShaderCache_000", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "old_GrShaderCache_000", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "SCT Auditing Pending Reports", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "Trust Tokens", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "SharedStorage", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "Shared Dictionary", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "Session Storage", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "VideoDecodeStats", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "shared_proto_db", CleanupTargets)
+COBALT_STORAGE_PATH(UserData, "", OtherUserData)
+
+COBALT_STORAGE_PATH(DirCache, "Cache", HttpCache)
+COBALT_STORAGE_PATH(DirCache, "Code Cache/js", CodeCacheJs)
+COBALT_STORAGE_PATH(DirCache, "Code Cache/wasm", CodeCacheWasm)
+COBALT_STORAGE_PATH(DirCache, "Service Worker", CacheStorage)
+COBALT_STORAGE_PATH(DirCache, "WebStorage", DirCacheQuota)
+COBALT_STORAGE_PATH(DirCache, "GrShaderCache", GrShaderCache)
+COBALT_STORAGE_PATH(DirCache, "ShaderCache", ShaderCache)
+COBALT_STORAGE_PATH(DirCache, "font_unique_name_table.pb", FontCache)
+COBALT_STORAGE_PATH(DirCache, "font_cache", FontCache)
+COBALT_STORAGE_PATH(DirCache, "Experiment Config", ConfigAndMetrics)
+COBALT_STORAGE_PATH(DirCache, "Metrics Config", ConfigAndMetrics)
+COBALT_STORAGE_PATH(DirCache, "Variations", ConfigAndMetrics)
+COBALT_STORAGE_PATH(DirCache, "migration_completed.txt", ConfigAndMetrics)
+COBALT_STORAGE_PATH(DirCache, "", OtherCache)
+
+COBALT_STORAGE_PATH(AppData, ".cache/cobalt/crashpad_database", Crashpad)
+COBALT_STORAGE_PATH(AppData, ".cache/cobalt/native_stability", NativeStability)
+COBALT_STORAGE_PATH(AppData, ".cache/cobalt/wvcdm.dat", Widevine)
+COBALT_STORAGE_PATH(AppData, ".cache/cobalt/upnp_udn", DialUdn)
+COBALT_STORAGE_PATH(AppData, ".cobalt_storage/cobalt_updater", EvergreenUpdater)
+COBALT_STORAGE_PATH(AppData, ".cobalt_storage/installation_1", EvergreenSlots)
+COBALT_STORAGE_PATH(AppData, ".cobalt_storage", EvergreenStore)
+COBALT_STORAGE_PATH(AppData, ".starboard.storage", LegacyStorageRecord)
+COBALT_STORAGE_PATH(AppData, ".cache/cobalt", OtherCacheRoot)
 COBALT_STORAGE_PATH(AppData, "", OtherAppData)
 """
 
@@ -215,6 +313,20 @@ def load_bucket_table(path: Optional[str] = None) -> BucketTable:
     return parse_bucket_table(f.read())
 
 
+def evergreen_bucket_table(app_key: str = "") -> BucketTable:
+  """Returns the bucket table for Linux/Starboard Evergreen isolated runs."""
+  text = EVERGREEN_BUCKET_TABLE_TEXT
+  if app_key:
+    safe_key = app_key.replace('"', "")
+    extra_rule = (
+        f'COBALT_STORAGE_PATH(AppData, ".starboard.{safe_key}.storage", '
+        "LegacyStorageRecord)\n")
+    marker = ('COBALT_STORAGE_PATH(AppData, ".starboard.storage", '
+              'LegacyStorageRecord)\n')
+    text = text.replace(marker, extra_rule + marker, 1)
+  return parse_bucket_table(text)
+
+
 # ---------------------------------------------------------------------------
 # Collection and aggregation
 # ---------------------------------------------------------------------------
@@ -262,6 +374,60 @@ def parse_stat_entries(output: str) -> List[StatEntry]:
   return entries
 
 
+def scan_local_entries(dirs: Sequence[str]) -> List[StatEntry]:
+  """Walks local dirs via os.scandir/lstat (skipping symlinks)."""
+  entries: List[StatEntry] = []
+  seen_paths: set[str] = set()
+
+  def _record(path: str, st: os.stat_result) -> None:
+    is_dir = stat.S_ISDIR(st.st_mode)
+    is_file = stat.S_ISREG(st.st_mode)
+    if not (is_dir or is_file):
+      return
+    if path in seen_paths:
+      return
+    seen_paths.add(path)
+    entries.append(
+        StatEntry(
+            path=path,
+            is_dir=is_dir,
+            is_file=is_file,
+            size=st.st_size,
+            allocated=st.st_blocks * 512,
+            mtime=int(st.st_mtime),
+        ))
+
+  def _walk(root_dir: str) -> None:
+    try:
+      st = os.lstat(root_dir)
+    except OSError:
+      return
+    if not stat.S_ISDIR(st.st_mode):
+      return
+    _record(root_dir, st)
+    stack = [root_dir]
+    while stack:
+      current = stack.pop()
+      try:
+        with os.scandir(current) as it:
+          for entry in it:
+            try:
+              if entry.is_symlink():
+                continue
+              est = entry.stat(follow_symlinks=False)
+            except OSError:
+              continue
+            _record(entry.path, est)
+            if stat.S_ISDIR(est.st_mode):
+              stack.append(entry.path)
+      except OSError:
+        continue
+
+  for d in dirs:
+    _walk(os.path.normpath(d))
+  return entries
+
+
 @dataclass(frozen=True)
 class RootSpec:
   """A measured root: its device path and its key in the folder tree."""
@@ -282,6 +448,33 @@ def android_roots(package: str) -> List[RootSpec]:
   ]
 
 
+def evergreen_roots(
+    home_dir: str,
+    app_key: str,
+    user_data_dir: Optional[str] = None,
+) -> List[RootSpec]:
+  """The roots of a Linux Evergreen run inside an isolated HOME directory."""
+  home = os.path.normpath(home_dir)
+  if user_data_dir:
+    ud_path = os.path.normpath(user_data_dir)
+    if ud_path == home:
+      ud_rel = ""
+    elif ud_path.startswith(home + "/"):
+      ud_rel = ud_path[len(home) + 1:]
+    else:
+      ud_rel = "external_user_data"
+  else:
+    ud_rel = f".cobalt_files/{app_key}"
+    ud_path = os.path.join(home, ".cobalt_files", app_key)
+  cache_rel = f".cache/cobalt/{app_key}"
+  cache_path = os.path.join(home, ".cache", "cobalt", app_key)
+  return [
+      RootSpec("AppData", home, ""),
+      RootSpec("UserData", ud_path, ud_rel),
+      RootSpec("DirCache", cache_path, cache_rel),
+  ]
+
+
 def _is_under(rel: str, root_rel: str) -> bool:
   return (not root_rel and not rel.startswith("user_de")) or rel == root_rel \
       or rel.startswith(root_rel + "/")
@@ -289,7 +482,7 @@ def _is_under(rel: str, root_rel: str) -> bool:
 
 def _folder_key(entry_path: str, roots: Sequence[RootSpec]) -> Optional[str]:
   """Returns the path of an entry in the folder tree, or None if outside."""
-  for root in roots:
+  for root in sorted(roots, key=lambda r: -len(r.device_path)):
     if entry_path == root.device_path:
       return root.rel
     if entry_path.startswith(root.device_path + "/"):
@@ -449,7 +642,11 @@ class FootprintTimeline:
         "roots": {
             r.name: r.device_path for r in self._roots
         },
+        "root_rels": {
+            r.name: r.rel for r in self._roots
+        },
         "buckets": list(table.all_buckets()),
+        "bucket_rules": [[r.root, r.path, r.bucket] for r in table.rules],
         "budgets_bytes": BUDGETS_BYTES,
         "folder_fields": ["allocated_bytes", "logical_bytes", "files"],
         "file_fields": ["path", "allocated_bytes", "logical_bytes"],
@@ -636,10 +833,17 @@ def _key_moments(timeline: Timeline, times: List[float]) -> List[Moment]:
       if index is not None and index != len(times) - 1:
         moments.append(Moment(f"{label} after launch", index))
   phases = _phases(timeline)
+  phase_ends: List[Moment] = []
   for i, phase in enumerate(phases[:-1]):
     index = last_before(phases[i + 1]["t"])
     if index is not None and index > 0:
-      moments.append(Moment(f"end of {phase['detail']}", index))
+      phase_ends.append(Moment(f"end of {phase['detail']}", index))
+  # Keep wide multi-session timelines scannable (at most 12 phase checkpoints).
+  if len(phase_ends) > 12:
+    step = (len(phase_ends) - 1) / 11.0
+    picked = sorted({round(j * step) for j in range(12)})
+    phase_ends = [phase_ends[j] for j in picked]
+  moments.extend(phase_ends)
   moments.append(Moment("End", len(times) - 1))
   # Drop moments that point at the same sample as an earlier one.
   seen = set()
@@ -779,9 +983,12 @@ def find_issues(analysis: Analysis) -> List[Finding]:
               "budget", [f"Largest buckets: {top}."] if top else []))
 
   # 2. Space that kCobaltStorageCleanup would reclaim.
+  root_rels = _root_rels(analysis)
+  ud_rel = root_rels.get("UserData", "app_content_shell/content_shell")
+  cache_rel = root_rels.get("DirCache", "cache")
   cleanup = rows.get("CleanupTargets")
   if cleanup and cleanup.series[-1] > 0:
-    paths = _top_children(end, "app_content_shell/content_shell", 50)
+    paths = _top_children(end, ud_rel, 50)
     targets = [
         f"{p.rsplit('/', 1)[-1]} {fmt_size(b)}" for p, b in paths
         if _bucket_of_path(analysis, p) == "CleanupTargets" and b
@@ -871,9 +1078,9 @@ def find_issues(analysis: Analysis) -> List[Finding]:
   for row in rows.values():
     if row.name.startswith("Other") and row.series[-1] >= 256 << 10:
       folder = {
-          "OtherUserData": "app_content_shell/content_shell",
-          "OtherCache": "cache",
-          "OtherAppData": ""
+          "OtherUserData": ud_rel,
+          "OtherCache": cache_rel,
+          "OtherAppData": root_rels.get("AppData", ""),
       }.get(row.name)
       top = []
       if folder is not None:
@@ -952,13 +1159,51 @@ def find_issues(analysis: Analysis) -> List[Finding]:
   return findings
 
 
+_DEFAULT_ROOT_RELS = {
+    "AppData": "",
+    "UserData": "app_content_shell/content_shell",
+    "DirCache": "cache",
+    USER_DE: "user_de",
+}
+
+
+def _root_rels(analysis: Analysis) -> Dict[str, str]:
+  """Relative folder keys for each root (defaults to legacy Android layout)."""
+  header_rels = analysis.timeline.header.get("root_rels")
+  if isinstance(header_rels, dict) and header_rels:
+    return {str(k): str(v) for k, v in header_rels.items()}
+  return dict(_DEFAULT_ROOT_RELS)
+
+
+def _root_labels(analysis: Analysis) -> Dict[str, str]:
+  rels = _root_rels(analysis)
+  labels: Dict[str, str] = {}
+  for name, rel in rels.items():
+    if name == USER_DE:
+      labels[rel] = "UserDe root (lab only)"
+    else:
+      labels[rel] = f"{name} root"
+  return labels
+
+
+def _root_title(analysis: Analysis, root_name: str) -> str:
+  platform = analysis.timeline.header.get("platform", "")
+  if root_name == "AppData" and platform and platform != "android":
+    return "AppData: other files inside isolated HOME"
+  return ROOT_TITLES.get(root_name, root_name)
+
+
 def _bucket_of_path(analysis: Analysis, folder_path: str) -> str:
   """The bucket of a folder or file path (relative to AppData)."""
   table = _table_for(analysis)
   if folder_path == "user_de" or folder_path.startswith("user_de/"):
     return USER_DE
-  for root_name, rel in (("UserData", "app_content_shell/content_shell"),
-                         ("DirCache", "cache")):
+  rels = _root_rels(analysis)
+  ordered = [(name, rels[name])
+             for name in ("UserData", "DirCache")
+             if name in rels and rels[name]]
+  ordered.sort(key=lambda item: -len(item[1]))
+  for root_name, rel in ordered:
     if folder_path == rel:
       return table.classify(root_name, "")
     if folder_path.startswith(rel + "/"):
@@ -970,7 +1215,17 @@ _TABLE_CACHE: Dict[str, BucketTable] = {}
 
 
 def _table_for(analysis: Analysis) -> BucketTable:
-  del analysis  # The table of this checkout is the reference.
+  header = analysis.timeline.header
+  raw_rules = header.get("bucket_rules")
+  raw_buckets = header.get("buckets")
+  if isinstance(raw_rules, list) and raw_rules and isinstance(
+      raw_buckets, list):
+    cache_key = json.dumps(raw_rules, separators=(",", ":"))
+    if cache_key not in _TABLE_CACHE:
+      buckets = tuple(b for b in raw_buckets if b != USER_DE)
+      rules = tuple(BucketRule(r[0], r[1], r[2]) for r in raw_rules)
+      _TABLE_CACHE[cache_key] = BucketTable(buckets=buckets, rules=rules)
+    return _TABLE_CACHE[cache_key]
   if "default" not in _TABLE_CACHE:
     _TABLE_CACHE["default"] = load_bucket_table()
   return _TABLE_CACHE["default"]
@@ -1094,8 +1349,8 @@ def _markdown_row(analysis: Analysis, row: Row, bold: bool = False) -> str:
   name = row.name
   if row.is_group and row.name in ROOT_TITLES:
     budget = BUDGETS_BYTES.get(row.name)
-    name = ROOT_TITLES[row.name] + (f" (budget {fmt_size(budget)})"
-                                    if budget else "")
+    name = _root_title(analysis, row.name) + (f" (budget {fmt_size(budget)})"
+                                              if budget else "")
   cells = [fmt_size(row.series[m.index]) for m in analysis.moments]
   peak, peak_t = _peak_text(analysis, row)
   peak = f"{peak} ({peak_t})" if peak_t else peak
@@ -1108,14 +1363,12 @@ def _markdown_row(analysis: Analysis, row: Row, bold: bool = False) -> str:
   return "| " + " | ".join([name] + values) + " |"
 
 
-_ROOT_FOLDERS = ("", "app_content_shell/content_shell", "cache", "user_de")
-
-
 def largest_folders(analysis: Analysis, limit: int) -> List[Dict[str, Any]]:
   """Folders ranked by the size of the files directly inside them."""
   end = analysis.timeline.samples[-1]
   start = analysis.timeline.samples[0]
   folders = end.get("folders", {})
+  root_folders = set(_root_rels(analysis).values())
   result = []
   for path, values in folders.items():
     children = sum(v[0] for p, v in folders.items() if _is_child(p, path))
@@ -1131,7 +1384,7 @@ def largest_folders(analysis: Analysis, limit: int) -> List[Dict[str, Any]]:
         "files":
             values[2],
         # Files at the top of a root belong to several buckets.
-        "bucket": ("several" if path in _ROOT_FOLDERS else
+        "bucket": ("several" if path in root_folders else
                    f"`{_bucket_of_path(analysis, path)}`"),
     })
   result.sort(key=lambda f: (-f["own"], f["path"]))
@@ -1368,7 +1621,7 @@ def _html_moments_table(analysis: Analysis) -> str:
 
   for subtotal, rows in analysis.groups:
     budget = BUDGETS_BYTES.get(subtotal.name)
-    title = ROOT_TITLES.get(subtotal.name, subtotal.name)
+    title = _root_title(analysis, subtotal.name)
     description = title.split(": ", 1)[-1] if ": " in title else ""
     if budget:
       description += f", budget {fmt_size(budget)}"
@@ -1599,22 +1852,15 @@ def _html_io_chart(analysis: Analysis) -> str:
   return "".join(out)
 
 
-_ROOT_LABELS = {
-    "": "AppData root",
-    "app_content_shell/content_shell": "UserData root",
-    "cache": "DirCache root",
-    "user_de": "UserDe root (lab only)",
-}
-
-
 def _folder_label(analysis: Analysis, folders: Dict[str, List[int]],
                   path: str) -> str:
   """The bucket of a folder, its root name, or 'several buckets'."""
-  if path in _ROOT_LABELS:
-    return _ROOT_LABELS[path]
+  root_labels = _root_labels(analysis)
+  if path in root_labels:
+    return root_labels[path]
   bucket = _bucket_of_path(analysis, path)
   for child in folders:
-    if _is_child(child, path) and (child in _ROOT_LABELS or
+    if _is_child(child, path) and (child in root_labels or
                                    _bucket_of_path(analysis, child) != bucket):
       return "several buckets"
   return bucket
@@ -1722,7 +1968,7 @@ def _html_tree(analysis: Analysis) -> str:
                    "</span></div>")
     if not inner:
       return f"<div class='row leaf'>{line}</div>"
-    is_open = depth < 2 or path in _ROOT_LABELS or size >= 0.1 * total
+    is_open = depth < 2 or path in _root_labels(analysis) or size >= 0.1 * total
     return (f"<details{' open' if is_open else ''}><summary class='row'>"
             f"{line}</summary>{''.join(inner)}</details>")
 
