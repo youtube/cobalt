@@ -9,7 +9,9 @@ files: |
     (?x)^(
         (.*/)?cobalt/.*|
         (.*/)?starboard/.*|
-        .agent/.*|
+        .agents/skills/cobalt/.*|
+        .agents/rules/cobalt/.*|
+        .agents/commit_message_prompt\.md|
         .github/.*|
         .pre-commit-config.yaml|
         .pylintrc|
@@ -41,8 +43,12 @@ repos:
             )
     -   id: check-yaml
     -   id: end-of-file-fixer
+        # Mirrored from Chromium by Copybara.
+        exclude: &chromium_mirrored '^\.github/(skills/|instructions/chromium\.instructions\.md$|README-Copilot\.md$|\.gitignore$)'
     -   id: mixed-line-ending
+        exclude: *chromium_mirrored
     -   id: trailing-whitespace
+        exclude: *chromium_mirrored
 -   repo: https://github.com/rhysd/actionlint
     rev: 03d0035246f3e81f36aed592ffb4bebf33a03106
     hooks:
