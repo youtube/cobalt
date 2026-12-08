@@ -14,7 +14,12 @@
 
 #include "gpu/config/skia_limits.h"
 
+#include <stddef.h>
+
+#include "base/base_switches.h"
+#include "base/command_line.h"
 #include "base/feature_list.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -24,13 +29,28 @@ namespace {
 
 constexpr size_t kOneMb = 1024 * 1024;
 
+// Returns the Ganesh resource cache budget that
+// DetermineGrCacheLimitsFromAvailableMemory() picks in low-end device mode,
+// which Cobalt turns on by default. base::SysInfo::IsLowEndDevice() checks
+// --enable-low-end-device-mode on every call, so the switch takes effect here.
+size_t LowEndGaneshResourceCacheBytes() {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitch(
+      switches::kEnableLowEndDeviceMode);
+  size_t max_resource_cache_bytes = 0;
+  size_t max_glyph_cache_texture_bytes = 0;
+  DetermineGrCacheLimitsFromAvailableMemory(&max_resource_cache_bytes,
+                                            &max_glyph_cache_texture_bytes);
+  return max_resource_cache_bytes;
+}
+
 TEST(CobaltGaneshResourceCacheLimitTest, DisabledByDefaultKeeps2Mb) {
   base::test::ScopedFeatureList scoped_features;
   scoped_features.InitWithEmptyFeatureAndFieldTrialLists();
 
   EXPECT_FALSE(base::FeatureList::IsEnabled(
       ::features::kCobaltGaneshResourceCacheLimit));
-  EXPECT_EQ(GetCobaltLowEndGaneshResourceCacheBytes(), 2 * kOneMb);
+  EXPECT_EQ(LowEndGaneshResourceCacheBytes(), 2 * kOneMb);
 }
 
 TEST(CobaltGaneshResourceCacheLimitTest, EnabledDefaultsTo16Mb) {
@@ -38,16 +58,19 @@ TEST(CobaltGaneshResourceCacheLimitTest, EnabledDefaultsTo16Mb) {
   scoped_features.InitAndEnableFeature(
       ::features::kCobaltGaneshResourceCacheLimit);
 
-  EXPECT_EQ(GetCobaltLowEndGaneshResourceCacheBytes(), 16 * kOneMb);
+  EXPECT_EQ(LowEndGaneshResourceCacheBytes(), 16 * kOneMb);
 }
 
-TEST(CobaltGaneshResourceCacheLimitTest, UsesFeatureParam) {
+// Verifies that low-end Cobalt devices read the Ganesh resource cache budget
+// from kCobaltGaneshResourceCacheLimit through
+// DetermineGrCacheLimitsFromAvailableMemory().
+TEST(CobaltGaneshResourceCacheLimitTest, UsesFeatureParamInLowEndMode) {
   base::test::ScopedFeatureList scoped_features;
   scoped_features.InitAndEnableFeatureWithParameters(
       ::features::kCobaltGaneshResourceCacheLimit,
       {{::features::kCobaltGaneshResourceCacheLimitMb.name, "8"}});
 
-  EXPECT_EQ(GetCobaltLowEndGaneshResourceCacheBytes(), 8 * kOneMb);
+  EXPECT_EQ(LowEndGaneshResourceCacheBytes(), 8 * kOneMb);
 }
 
 TEST(CobaltGaneshResourceCacheLimitTest, NonPositiveParamKeeps2Mb) {
@@ -57,7 +80,7 @@ TEST(CobaltGaneshResourceCacheLimitTest, NonPositiveParamKeeps2Mb) {
         ::features::kCobaltGaneshResourceCacheLimit,
         {{::features::kCobaltGaneshResourceCacheLimitMb.name, value}});
 
-    EXPECT_EQ(GetCobaltLowEndGaneshResourceCacheBytes(), 2 * kOneMb) << value;
+    EXPECT_EQ(LowEndGaneshResourceCacheBytes(), 2 * kOneMb) << value;
   }
 }
 
@@ -69,8 +92,7 @@ TEST(CobaltGaneshResourceCacheLimitTest, ParamIsCappedAt256Mb) {
         ::features::kCobaltGaneshResourceCacheLimit,
         {{::features::kCobaltGaneshResourceCacheLimitMb.name, value}});
 
-    EXPECT_EQ(GetCobaltLowEndGaneshResourceCacheBytes(), 256 * kOneMb)
-        << value;
+    EXPECT_EQ(LowEndGaneshResourceCacheBytes(), 256 * kOneMb) << value;
   }
 }
 
