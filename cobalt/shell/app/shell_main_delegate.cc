@@ -27,6 +27,7 @@
 #include "base/cpu.h"
 #include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/files/memory_mapped_file.h"
 #include "base/lazy_instance.h"
 #include "base/logging.h"
 #include "base/path_service.h"
@@ -53,6 +54,7 @@
 #include "content/public/common/url_constants.h"
 #include "ipc/ipc_buildflags.h"
 #include "net/cookies/cookie_monster.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 
 #if BUILDFLAG(IPC_MESSAGE_LOG_ENABLED)
@@ -266,6 +268,22 @@ void ShellMainDelegate::InitializeResourceBundle() {
       std::move(android_pak_file), pak_region, ui::k100Percent);
 #elif BUILDFLAG(IS_APPLE)
   ui::ResourceBundle::InitSharedInstanceWithPakPath(GetResourcesPakFilePath());
+#elif BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  // InitSharedInstanceWithPakPath() opens the pak twice, and on AOSP each open
+  // copies it out of the APK. Open it once and share it, as the IS_ANDROID code
+  // above does.
+  base::FilePath pak_file;
+  bool r = base::PathService::Get(base::DIR_ASSETS, &pak_file);
+  DCHECK(r);
+  pak_file = pak_file.Append(FILE_PATH_LITERAL("cobalt_shell.pak"));
+  base::File pak(pak_file, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  ui::ResourceBundle::InitSharedInstanceWithPakFileRegion(
+      pak.Duplicate(), base::MemoryMappedFile::Region::kWholeFile);
+  ui::ResourceBundle::GetSharedInstance().AddDataPackFromFileRegion(
+      std::move(pak), base::MemoryMappedFile::Region::kWholeFile,
+      ui::k100Percent);
+  // InitSharedInstanceWithPakPath() also sets the ICU default locale.
+  l10n_util::GetApplicationLocale(std::string());
 #else
   base::FilePath pak_file;
   bool r = base::PathService::Get(base::DIR_ASSETS, &pak_file);
