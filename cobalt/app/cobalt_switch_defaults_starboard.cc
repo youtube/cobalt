@@ -125,9 +125,6 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
       // playback before user interaction.
       {::switches::kAutoplayPolicy, "no-user-gesture-required"},
       {blink::switches::kJavaScriptFlags,
-       // Disable decommitting pooled pages to prevent virtual memory
-       // fragmentation.
-       "--no-decommit-pooled-pages "
        // Disable v8 concurrent marking by default.
        "--no-concurrent-marking"},
   };
