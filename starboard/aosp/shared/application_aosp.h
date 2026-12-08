@@ -95,10 +95,12 @@ class ApplicationAOSP : public QueueApplication {
   // CobaltActivity, which AOSP doesn't have.
   void Initialize() override;
 
-  // Start only when there's a surface for SbWindowCreate(). Otherwise the app
-  // went to the background while Cobalt was loading, and OnSurfaceCreated()
-  // starts it when the app comes back. Until then RunLoop() keeps reading the
-  // event queue, so a Stop can still end it.
+  // Start immediately when there's a surface for SbWindowCreate(), or when
+  // --gtest_list_tests is enabled (which only enumerates tests and never
+  // creates a window). Otherwise the app went to the background while Cobalt
+  // was loading, and OnSurfaceCreated() starts it when the app comes back.
+  // Until then RunLoop() keeps reading the event queue, so a Stop can still
+  // end it.
   bool IsStartImmediate() override;
 
   // AOSP has no native event queue for the to poll, Android delivers
