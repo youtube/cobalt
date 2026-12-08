@@ -423,9 +423,6 @@ vars = {
   # and whatever else without interference from each other.
   'android_sdk_platforms_version': '_YHemUrK49JrE7Mctdf5DDNOHu1VKBx_PTcWnZ-cbOAC',
   # Three lines of non-changing comments so that
-  # the commit queue can handle CLs rolling feed
-  # and whatever else without interference from each other.
-  # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling agents-internal
   # and whatever else without interference from each other.
   'agents_internal_revision': 'd2d5adf5a243d90aba25902a46fc32e7a4f5ab99',
@@ -433,6 +430,9 @@ vars = {
   # the commit queue can handle CLs rolling agents-public
   # and whatever else without interference from each other.
   'agents_public_revision': '73470db4a7810560ec92e8aa27ff3c6a8a36bea5',
+  # Three lines of non-changing comments so that
+  # the commit queue can handle CLs rolling feed
+  # and whatever else without interference from each other.
   'dawn_revision': '1fde167ae683982d77b9ca7e1308bf9f498291e8',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
