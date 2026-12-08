@@ -37,7 +37,10 @@ namespace media {
 MEDIA_EXPORT bool IsHlsUrl(const GURL& url);
 
 // Placeholder stream to satisfy the stream-based pipeline initialization.
-// Owned by UrlPlayerDemuxer. Created and accessed on the media thread.
+// It is not sent to MojoRenderer, and Read() is never called. The platform
+// player decodes the media, so the codecs are unknown; only the video size is
+// known, for videoWidth/videoHeight at loadedmetadata. Owned by
+// UrlPlayerDemuxer. Created and accessed on the media thread.
 class MEDIA_EXPORT UrlPlayerDemuxerStream : public DemuxerStream {
  public:
   explicit UrlPlayerDemuxerStream(Type type);
