@@ -127,13 +127,10 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
       "AllowCriticalMemoryPressureHandlingInForeground,"
       "AreaBasedVideoBufferBudget,"
       "AvoidCCReuseResource,"
-      "CobaltDynamicMojoPipeMediaSize=2048,"
-      "CobaltDynamicMojoPipeSubresourceSize=1024,"
       "DecodedImageWorkingSetBudgetBytes=1000000,"
       "DisableGpuMemoryBufferCompositorResources,"
       "DisableLessAggressiveParkableString,"
       "EnableActivityLifecycleCoordination,"
-      "EnableCobaltDynamicMojoPipeSizing,"
       "EnableCobaltMmapFontCache,"
       "EnableCobaltQuicDeferAckOnlyPackets,"
       "EnableModerateMemoryPressure,"
@@ -171,7 +168,6 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
       cmd_line.HasSwitch(switches::kEnableActivityLifecycleCoordination));
 
   EXPECT_EQ(
-      "CobaltDynamicMojoPipeSizing:subresource_size/1024/media_size/2048,"
       "CobaltQuicDeferAckOnlyPackets,"
       "SmallerInterestArea:size_in_pixels/400/reclaim_delay_s/5,"
       "CobaltMmapFontCache,"
@@ -189,13 +185,6 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
       "--bytecode-old-time=10,"
       "--no-sparkplug",
       cmd_line.GetSwitchValueASCII(blink::switches::kJavaScriptFlags));
-}
-
-TEST(AndroidTvFlagMapTest, MojoPipeSizingWithoutParams) {
-  const base::CommandLine cmd_line =
-      ExpandWith("EnableCobaltDynamicMojoPipeSizing");
-  EXPECT_EQ("CobaltDynamicMojoPipeSizing",
-            cmd_line.GetSwitchValueASCII(::switches::kEnableFeatures));
 }
 
 TEST(AndroidTvFlagMapTest, NonNumericValuesFallBackToDefaults) {
