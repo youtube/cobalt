@@ -477,32 +477,21 @@ TEST_F(
 }
 
 TEST_F(CobaltStabilityMetricsHelperTest,
-       GetStabilityPmaFlushInterval_DefaultAndClamped) {
-  EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(300));
+       GetStabilityPmaMidpointDelay_HalvesAndClamps) {
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Minutes(5)), base::Seconds(150));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Minutes(10)), base::Minutes(5));
 
-  {
-    base::test::ScopedFeatureList params_list;
-    params_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltStabilityPmaPeriodicFlush,
-        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "5"}});
-    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(30));
-  }
+  // Lower clamp at 30 s.
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::TimeDelta()), base::Seconds(30));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Seconds(-10)),
+            base::Seconds(30));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Seconds(10)), base::Seconds(30));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Seconds(59)), base::Seconds(30));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Seconds(60)), base::Seconds(30));
 
-  {
-    base::test::ScopedFeatureList params_list;
-    params_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltStabilityPmaPeriodicFlush,
-        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "99999"}});
-    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(3600));
-  }
-
-  {
-    base::test::ScopedFeatureList params_list;
-    params_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltStabilityPmaPeriodicFlush,
-        {{"CobaltStabilityPmaPeriodicFlush_interval_sec", "120"}});
-    EXPECT_EQ(GetStabilityPmaFlushInterval(), base::Seconds(120));
-  }
+  // Upper clamp at 30 m.
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Minutes(60)), base::Minutes(30));
+  EXPECT_EQ(GetStabilityPmaMidpointDelay(base::Hours(2)), base::Minutes(30));
 }
 
 TEST_F(CobaltStabilityMetricsHelperTest,
@@ -605,7 +594,54 @@ TEST_F(CobaltStabilityMetricsHelperTest,
 }
 
 TEST_F(CobaltStabilityMetricsHelperTest,
-       StabilityPmaFlushController_InitialPeriodicCoalescedAndFinalFlush) {
+       StabilityPmaFlushController_IgnoresStartupLogCreatedWithoutClose) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000850), /*pid=*/9000);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  {
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    // Initial startup OpenNewLog() calls OnDidCreateMetricsLog() without a
+    // preceding ProvideCurrentSessionData() close; it must neither delete nor
+    // arm a midpoint timer.
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Even if a snapshot is already on disk, an unmatched OnMetricsLogClosed()
+    // must not delete it or arm a midpoint timer.
+    controller.RequestFlush();
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+  }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_MidpointDeleteOnUploadAndStopAndFlush) {
   base::test::TaskEnvironment task_environment(
       base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   base::HistogramTester histogram_tester;
@@ -629,69 +665,230 @@ TEST_F(CobaltStabilityMetricsHelperTest,
 
   {
     StabilityPmaFlushController controller(
-        kInitialStabilityPmaFlushDelay, base::Seconds(300),
         /*initially_paused=*/false,
         base::SequencedTaskRunner::GetCurrentDefault());
-    controller.Start();
 
-    // Before +18 s, no file has been written (0-10 s cold start and Android
-    // +15 s initial UMA log stay write-free).
-    task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay -
-                                   base::Seconds(1));
+    // Closing the initial UMA log arms a one-shot midpoint timer (5 m / 2 =
+    // 150 s) without writing during startup.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
     EXPECT_FALSE(base::PathExists(pma_file));
 
-    // At +18 s, initial flush writes the snapshot.
+    task_environment.FastForwardBy(base::Seconds(149));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // At +150 s, the one-shot midpoint flush writes the snapshot.
     task_environment.FastForwardBy(base::Seconds(1));
-    EXPECT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::PathExists(pma_file));
     histogram_tester.ExpectTotalCount(
         "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
 
-    // Back-to-back flush requests coalesce into a single disk write.
-    histogram->Add(20);
-    controller.RequestFlush();
-    controller.RequestFlush();
+    // Without another log close, the timer does not repeat.
+    task_environment.FastForwardBy(base::Minutes(10));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+    // Closing the next UMA log consumes sample 10, deletes the stale on-disk
+    // snapshot, and preserves MEMORY_INITIALIZED in live RAM so later snapshots
+    // remain mergeable.
+    controller.OnMetricsLogCloseStarted();
+    ASSERT_TRUE(histogram->SnapshotDelta());
+    controller.OnMetricsLogClosed(base::Minutes(5));
     task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+    EXPECT_EQ(allocator->memory_allocator()->GetMemoryState(),
+              base::PersistentMemoryAllocator::MEMORY_INITIALIZED);
+
+    // Next midpoint flush writes post-upload sample 20 to a fresh snapshot.
+    histogram->Add(20);
+    task_environment.FastForwardBy(base::Seconds(150));
+    ASSERT_TRUE(base::PathExists(pma_file));
     histogram_tester.ExpectTotalCount(
         "ImportantFile.WriteDuration.PersistentHistogramAllocator", 2);
 
-    // Periodic 300 s timer flushes new samples.
+    // StopAndFlush() persists final sample 30 once and ignores subsequent
+    // calls (including log-close notifications that must not delete it).
     histogram->Add(30);
-    task_environment.FastForwardBy(base::Seconds(300));
+    controller.StopAndFlush();
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
     histogram_tester.ExpectTotalCount(
         "ImportantFile.WriteDuration.PersistentHistogramAllocator", 3);
 
-    // StopAndFlush() persists final samples once and ignores subsequent calls.
-    histogram->Add(40);
-    controller.StopAndFlush();
-    task_environment.RunUntilIdle();
-    histogram_tester.ExpectTotalCount(
-        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
-
     controller.RequestFlush();
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
     controller.StopAndFlush();
     controller.OnAppResumed();
-    task_environment.FastForwardBy(base::Seconds(600));
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_TRUE(base::PathExists(pma_file));
     histogram_tester.ExpectTotalCount(
-        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 4);
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 3);
   }
 
   base::GlobalHistogramAllocator::ReleaseForTesting();
 
-  // Verify every flushed sample (10, 20, 30, 40) survives in the .pma file.
+  // Verify the later snapshot merges cleanly (not skipped as MEMORY_DELETED)
+  // and contains only post-upload samples (20 and 30, not already-logged 10).
   ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
                                      /*current_pid=*/9999);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFileAction",
+      StabilityPmaFileAction::kMergedAndDeleted, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFilesMergedCount", 1, 1);
   base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
       "Cobalt.Test.FlushControllerSamples");
   ASSERT_TRUE(merged);
   std::unique_ptr<base::HistogramSamples> samples = merged->SnapshotSamples();
-  EXPECT_EQ(samples->GetCount(10), 1);
+  EXPECT_EQ(samples->GetCount(10), 0);
   EXPECT_EQ(samples->GetCount(20), 1);
   EXPECT_EQ(samples->GetCount(30), 1);
-  EXPECT_EQ(samples->GetCount(40), 1);
 }
 
 TEST_F(CobaltStabilityMetricsHelperTest,
-       StabilityPmaFlushController_PauseResumePreloadAndTimerReset) {
+       StabilityPmaFlushController_FlushDuringLogCloseOverwritesStaleSnapshot) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000950), /*pid=*/9010);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.FlushDuringLogClose", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(10);
+
+  {
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    // Start an async log close, then flush while sample 10 is still unlogged.
+    controller.OnMetricsLogCloseStarted();
+    controller.RequestFlush();
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+
+    // Async SnapshotDeltasAndFinalizeLog() consumes sample 10; a new sample 20
+    // arrives before OnDidCreateMetricsLog() fires.
+    ASSERT_TRUE(histogram->SnapshotDelta());
+    histogram->Add(20);
+
+    // OnMetricsLogClosed() must overwrite the mid-close snapshot rather than
+    // deleting it or leaving stale pre-snapshot sample 10 on disk.
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 2);
+  }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.StabilityMetrics.PriorPmaFileAction",
+      StabilityPmaFileAction::kMergedAndDeleted, 1);
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.FlushDuringLogClose");
+  ASSERT_TRUE(merged);
+  std::unique_ptr<base::HistogramSamples> samples = merged->SnapshotSamples();
+  EXPECT_EQ(samples->GetCount(10), 0);
+  EXPECT_EQ(samples->GetCount(20), 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_CoalescedFlushBeatsQueuedDeleteViaFlushGen) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  base::HistogramTester histogram_tester;
+
+  base::FilePath pma_file =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000975), /*pid=*/9011);
+  base::FilePath saved_snapshot =
+      base::GlobalHistogramAllocator::ConstructFilePathForUploadDir(
+          metrics_dir(), kExpectedAllocatorName,
+          base::Time::FromTimeT(1700000976), /*pid=*/9012);
+
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(128 * 1024, 1,
+                                                        kExpectedAllocatorName);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  ASSERT_TRUE(allocator);
+  allocator->SetPersistentLocation(pma_file);
+
+  base::HistogramBase* histogram = base::LinearHistogram::FactoryGet(
+      "Cobalt.Test.CoalescedBeatsDelete", 1, 100, 100,
+      base::HistogramBase::kUmaTargetedHistogramFlag);
+  ASSERT_TRUE(histogram);
+  histogram->Add(10);
+
+  {
+    StabilityPmaFlushController controller(
+        /*initially_paused=*/false,
+        base::SequencedTaskRunner::GetCurrentDefault());
+
+    // Queue Flush #1 (flush_gen_ = 1, flush_pending_ = true) without running
+    // the background queue yet.
+    controller.RequestFlush();
+
+    // Complete a log close while Flush #1 is still queued -> posts
+    // DeleteStaleSnapshot(expected_flush_gen = 1) right behind RunFlush.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+
+    // A second flush arrives before RunFlush runs: it bumps flush_gen_ to 2
+    // before exchanging flush_pending_, coalescing into the queued RunFlush.
+    histogram->Add(30);
+    controller.RequestFlush();
+
+    // Draining executes the single coalesced RunFlush (writing sample 30) and
+    // then DeleteStaleSnapshot(1), which sees flush_gen_ == 2 != 1 and skips
+    // unlinking the fresh snapshot.
+    task_environment.RunUntilIdle();
+    ASSERT_TRUE(base::PathExists(pma_file));
+    histogram_tester.ExpectTotalCount(
+        "ImportantFile.WriteDuration.PersistentHistogramAllocator", 1);
+    ASSERT_TRUE(base::CopyFile(pma_file, saved_snapshot));
+
+    // A subsequent clean log close with no intervening flush matches
+    // flush_gen_ == 2 and deletes pma_file.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+  }
+
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+
+  ClearOtherStabilityMetricsPmaFiles(metrics_dir(), kExpectedAllocatorName,
+                                     /*current_pid=*/9999);
+  base::HistogramBase* merged = base::StatisticsRecorder::FindHistogram(
+      "Cobalt.Test.CoalescedBeatsDelete");
+  ASSERT_TRUE(merged);
+  std::unique_ptr<base::HistogramSamples> samples = merged->SnapshotSamples();
+  EXPECT_EQ(samples->GetCount(10), 1);
+  EXPECT_EQ(samples->GetCount(30), 1);
+}
+
+TEST_F(CobaltStabilityMetricsHelperTest,
+       StabilityPmaFlushController_PauseResumeAndPreload) {
   base::test::TaskEnvironment task_environment(
       base::test::TaskEnvironment::TimeSource::MOCK_TIME);
 
@@ -713,44 +910,77 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   histogram->Add(11);
 
   {
-    // Preloaded (initially_paused = true) sessions do not flush until focused.
+    // Preloaded (initially_paused = true) sessions do not arm the midpoint
+    // timer on log close until focused.
     StabilityPmaFlushController controller(
-        kInitialStabilityPmaFlushDelay, base::Seconds(300),
         /*initially_paused=*/true,
         base::SequencedTaskRunner::GetCurrentDefault());
-    controller.Start();
-    task_environment.FastForwardBy(base::Seconds(600));
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.FastForwardBy(base::Minutes(10));
     EXPECT_FALSE(base::PathExists(pma_file));
 
-    // Focusing starts the initial flush delay.
+    // Focusing arms the one-shot midpoint timer (5 m / 2 = 150 s).
     controller.OnAppResumed();
-    task_environment.FastForwardBy(kInitialStabilityPmaFlushDelay);
-    ASSERT_TRUE(base::PathExists(pma_file));
-
-    // Pause stops the periodic timer so backgrounded sessions do not write.
-    controller.OnAppPaused();
-    ASSERT_TRUE(base::DeleteFile(pma_file));
-    histogram->Add(22);
-    task_environment.FastForwardBy(base::Seconds(900));
-    EXPECT_FALSE(base::PathExists(pma_file));
-
-    // Resume restarts the 300 s periodic countdown (not the 18 s initial
-    // delay).
-    controller.OnAppResumed();
-    task_environment.FastForwardBy(base::Seconds(299));
-    EXPECT_FALSE(base::PathExists(pma_file));
-
-    // An explicit flush at t = 299 s writes immediately and resets the 300 s
-    // countdown so no redundant timer tick fires 1 s later.
-    controller.RequestFlush();
-    task_environment.RunUntilIdle();
-    ASSERT_TRUE(base::PathExists(pma_file));
-    ASSERT_TRUE(base::DeleteFile(pma_file));
-    histogram->Add(33);
-    task_environment.FastForwardBy(base::Seconds(299));
+    task_environment.FastForwardBy(base::Seconds(149));
     EXPECT_FALSE(base::PathExists(pma_file));
     task_environment.FastForwardBy(base::Seconds(1));
-    EXPECT_TRUE(base::PathExists(pma_file));
+    ASSERT_TRUE(base::PathExists(pma_file));
+
+    // Log close deletes the stale snapshot and re-arms the 150 s timer;
+    // pausing mid-window stops the timer so backgrounded sessions do not write.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    task_environment.FastForwardBy(base::Seconds(100));
+    controller.OnAppPaused();
+    histogram->Add(22);
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Log closes occurring while paused update the midpoint delay (6 m / 2 =
+    // 180 s) without arming the timer.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(6));
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    // Resuming arms the one-shot timer with the latest 180 s midpoint delay.
+    controller.OnAppResumed();
+    task_environment.FastForwardBy(base::Seconds(179));
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(1));
+    ASSERT_TRUE(base::PathExists(pma_file));
+
+    // OnMetricsLogCloseStarted() cancels an armed midpoint timer until the
+    // matching OnMetricsLogClosed() completes.
+    controller.OnMetricsLogCloseStarted();
+    controller.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.RunUntilIdle();
+    EXPECT_FALSE(base::PathExists(pma_file));
+    task_environment.FastForwardBy(base::Seconds(100));
+    controller.OnMetricsLogCloseStarted();
+    task_environment.FastForwardBy(base::Minutes(5));
+    EXPECT_FALSE(base::PathExists(pma_file));
+  }
+
+  {
+    // A preloaded session resumed before any UMA log has closed does not arm a
+    // timer until the first log closes.
+    StabilityPmaFlushController early_resume(
+        /*initially_paused=*/true,
+        base::SequencedTaskRunner::GetCurrentDefault());
+    early_resume.OnAppResumed();
+    task_environment.FastForwardBy(base::Minutes(10));
+    EXPECT_FALSE(base::PathExists(pma_file));
+
+    histogram->Add(33);
+    early_resume.OnMetricsLogCloseStarted();
+    early_resume.OnMetricsLogClosed(base::Minutes(5));
+    task_environment.FastForwardBy(base::Seconds(150));
+    ASSERT_TRUE(base::PathExists(pma_file));
   }
 
   base::GlobalHistogramAllocator::ReleaseForTesting();
@@ -792,9 +1022,7 @@ TEST_F(CobaltStabilityMetricsHelperTest,
   std::unique_ptr<StabilityPmaFlushController> controller;
   {
     base::test::TaskEnvironment task_environment;
-    controller = std::make_unique<StabilityPmaFlushController>(
-        kInitialStabilityPmaFlushDelay, base::Seconds(300));
-    controller->Start();
+    controller = std::make_unique<StabilityPmaFlushController>();
     controller->StopAndFlush();
   }
   controller.reset();

@@ -291,11 +291,5 @@ BASE_FEATURE(kCobaltStabilityPmaPeriodicFlush,
              "CobaltStabilityPmaPeriodicFlush",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE_PARAM(int,
-                   kCobaltStabilityPmaFlushIntervalSec,
-                   &kCobaltStabilityPmaPeriodicFlush,
-                   "CobaltStabilityPmaPeriodicFlush_interval_sec",
-                   300);
-
 }  // namespace features
 }  // namespace cobalt

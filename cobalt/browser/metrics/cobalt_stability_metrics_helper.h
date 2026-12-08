@@ -15,6 +15,8 @@
 #ifndef COBALT_BROWSER_METRICS_COBALT_STABILITY_METRICS_HELPER_H_
 #define COBALT_BROWSER_METRICS_COBALT_STABILITY_METRICS_HELPER_H_
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -81,38 +83,30 @@ void ClearOtherStabilityMetricsPmaFiles(
     const std::string& expected_allocator_name,
     base::ProcessId current_pid = base::kNullProcessId);
 
-// Initial delay after PreMainMessageLoopRun() before the first stability PMA
-// flush (+18 s: after +10 s StartupWriteKB and Android's +15 s initial UMA log,
-// and before +30 s delayed storage cleanup).
-inline constexpr base::TimeDelta kInitialStabilityPmaFlushDelay =
-    base::Seconds(18);
+// Returns the one-shot midpoint flush delay for a UMA log window of length
+// `upload_interval`, computed as `clamp(upload_interval / 2, 30 s, 30 m)`.
+base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval);
 
-// Returns the configured periodic flush interval for
-// `kCobaltStabilityPmaPeriodicFlush`, clamped to [30 s, 3600 s].
-base::TimeDelta GetStabilityPmaFlushInterval();
-
-// Copies the full allocator segment using 32-bit atomic acquire loads and
-// writes it atomically to `allocator->GetPersistentLocation()`. Must be called
-// on a blocking sequence.
+// Writes the full aligned allocator segment atomically to
+// `allocator->GetPersistentLocation()`. Must be called on a blocking sequence.
 bool WriteStabilityPmaSnapshot(const base::GlobalHistogramAllocator* allocator);
 
-// Schedules periodic and lifecycle (pause/shutdown) atomic flushes of the
-// process-wide local-memory GlobalHistogramAllocator on a dedicated
-// BEST_EFFORT blocking sequence.
+// Schedules upload-driven midpoint and lifecycle (pause/shutdown) atomic
+// flushes of the process-wide local-memory GlobalHistogramAllocator on a
+// dedicated BEST_EFFORT blocking sequence, and deletes stale on-disk snapshots
+// once each UMA log closes.
 //
 // Lifetime/Ownership: Owned by CobaltContentBrowserClient and destroyed in
 // CobaltBrowserMainParts::PostDestroyThreads() after ThreadPool shutdown drains
 // any final BLOCK_SHUTDOWN flush.
 //
 // Threading Model: All public methods must be called on the UI sequence;
-// blocking file writes execute on `background_task_runner_`.
+// blocking file writes and deletes execute on `background_task_runner_`.
 class StabilityPmaFlushController {
  public:
-  StabilityPmaFlushController(base::TimeDelta initial_delay,
-                              base::TimeDelta flush_interval,
-                              bool initially_paused = false,
-                              scoped_refptr<base::SequencedTaskRunner>
-                                  background_task_runner = nullptr);
+  explicit StabilityPmaFlushController(bool initially_paused = false,
+                                       scoped_refptr<base::SequencedTaskRunner>
+                                           background_task_runner = nullptr);
 
   StabilityPmaFlushController(const StabilityPmaFlushController&) = delete;
   StabilityPmaFlushController& operator=(const StabilityPmaFlushController&) =
@@ -120,42 +114,53 @@ class StabilityPmaFlushController {
   ~StabilityPmaFlushController();
 
   // Returns the single blocking SequencedTaskRunner used for stability PMA
-  // disk operations so startup cleanup is serialized before any flush.
+  // disk operations so startup cleanup is serialized before any flush or
+  // stale-snapshot deletion.
   scoped_refptr<base::SequencedTaskRunner> background_task_runner() const {
     return background_task_runner_;
   }
 
-  // Starts the initial and recurring periodic flush timer (unless paused).
-  void Start();
-
-  // Pauses the periodic timer while the app is blurred/backgrounded.
+  // Pauses the midpoint timer while the app is blurred/backgrounded.
   void OnAppPaused();
 
-  // Resumes the periodic timer when the app regains focus/foreground.
+  // Resumes the midpoint timer when the app regains focus/foreground (if a
+  // prior UMA log has closed and no close is currently in progress).
   void OnAppResumed();
 
-  // Requests an asynchronous, coalesced flush on the background sequence and
-  // resets the periodic countdown if running.
+  // Notifies the controller that MetricsService has started closing the
+  // current UMA log (stops the midpoint timer and tracks any concurrent flush
+  // during async log finalization).
+  void OnMetricsLogCloseStarted();
+
+  // Notifies the controller that MetricsService has finished closing a UMA log
+  // and opened the next log. Ignored if no matching OnMetricsLogCloseStarted()
+  // occurred (e.g. initial startup OpenNewLog()). If a flush occurred during
+  // the async close, overwrites the snapshot with post-close deltas; otherwise
+  // deletes any stale on-disk snapshot. Arms a one-shot midpoint timer for the
+  // new window when foregrounded.
+  void OnMetricsLogClosed(base::TimeDelta upload_interval);
+
+  // Requests an asynchronous, coalesced flush on the background sequence.
   void RequestFlush();
 
-  // Stops the periodic timer and queues a final BLOCK_SHUTDOWN flush.
+  // Stops the midpoint timer and queues a final BLOCK_SHUTDOWN flush.
   void StopAndFlush();
 
  private:
   class FlushState;
 
   void RequestFlushInternal();
+  void ArmMidpointTimer(base::TimeDelta delay);
   void OnTimerFired();
 
-  const base::TimeDelta initial_delay_;
-  const base::TimeDelta flush_interval_;
   scoped_refptr<base::SequencedTaskRunner> background_task_runner_;
   scoped_refptr<FlushState> state_;
   base::OneShotTimer timer_;
-  bool started_ = false;
-  bool initial_flush_completed_ = false;
+  std::optional<base::TimeDelta> last_midpoint_delay_;
   bool paused_ = false;
   bool stopped_ = false;
+  bool log_close_in_progress_ = false;
+  bool flush_during_log_close_ = false;
   SEQUENCE_CHECKER(sequence_checker_);
 };
 

@@ -1256,6 +1256,7 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
 }
 
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_paused_ = true;
   if (stability_pma_flush_controller_) {
     stability_pma_flush_controller_->OnAppPaused();
@@ -1310,30 +1311,25 @@ CobaltContentBrowserClient::InitStabilityPmaFlushController() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_flush_controller_ =
       std::make_unique<StabilityPmaFlushController>(
-          kInitialStabilityPmaFlushDelay, GetStabilityPmaFlushInterval(),
           /*initially_paused=*/stability_pma_paused_);
   return stability_pma_flush_controller_.get();
 }
 
 void CobaltContentBrowserClient::DestroyStabilityPmaFlushController() {
-  if (stability_pma_flush_controller_) {
-    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-    stability_pma_flush_controller_.reset();
-  }
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  stability_pma_flush_controller_.reset();
 }
 
 StabilityPmaFlushController*
 CobaltContentBrowserClient::stability_pma_flush_controller() {
-  if (stability_pma_flush_controller_) {
-    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  }
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   return stability_pma_flush_controller_.get();
 }
 
 void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_paused_ = false;
   if (stability_pma_flush_controller_) {
-    CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     stability_pma_flush_controller_->OnAppResumed();
   }
 }

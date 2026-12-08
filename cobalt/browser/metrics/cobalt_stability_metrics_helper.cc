@@ -16,15 +16,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "base/atomicops.h"
-#include "base/compiler_specific.h"
-#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
@@ -40,6 +38,7 @@
 #include "base/process/process_handle.h"
 #include "base/strings/strcat.h"
 #include "base/task/thread_pool.h"
+#include "base/thread_annotations.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "cobalt/browser/features.h"
@@ -282,13 +281,10 @@ void ClearOtherStabilityMetricsPmaFiles(
   }
 }
 
-base::TimeDelta GetStabilityPmaFlushInterval() {
-  constexpr int kMinFlushIntervalSec = 30;
-  constexpr int kMaxFlushIntervalSec = 3600;
-  const int interval_sec =
-      std::clamp(features::kCobaltStabilityPmaFlushIntervalSec.Get(),
-                 kMinFlushIntervalSec, kMaxFlushIntervalSec);
-  return base::Seconds(interval_sec);
+base::TimeDelta GetStabilityPmaMidpointDelay(base::TimeDelta upload_interval) {
+  constexpr base::TimeDelta kMinMidpointDelay = base::Seconds(30);
+  constexpr base::TimeDelta kMaxMidpointDelay = base::Minutes(30);
+  return std::clamp(upload_interval / 2, kMinMidpointDelay, kMaxMidpointDelay);
 }
 
 bool WriteStabilityPmaSnapshot(
@@ -304,29 +300,18 @@ bool WriteStabilityPmaSnapshot(
     return false;
   }
 
-  static_assert(base::PersistentMemoryAllocator::kAllocAlignment %
-                    sizeof(base::subtle::Atomic32) ==
-                0);
-  // Copy the full allocator segment (128 KiB) via 32-bit atomic acquire loads
-  // into a local buffer before WriteFileAtomically(). This avoids both TSan
-  // data races from reading live allocator memory during write() and truncated
-  // tail `block->next` pointers if concurrent allocations grow `used()` while
-  // the temp file is opened and written, while acquiring MakeIterable() links
-  // on weakly ordered architectures (ARM64).
-  const size_t word_count = total_bytes / sizeof(base::subtle::Atomic32);
-  std::vector<base::subtle::Atomic32> snapshot(word_count);
-  const auto src =
-      UNSAFE_BUFFERS(base::span<const volatile base::subtle::Atomic32>(
-          static_cast<const volatile base::subtle::Atomic32*>(raw_data),
-          word_count));
-  for (size_t i = 0; i < word_count; ++i) {
-    snapshot[i] = base::subtle::Acquire_Load(&src[i]);
-  }
-
-  std::string_view contents(reinterpret_cast<const char*>(snapshot.data()),
-                            total_bytes);
+  // Write the full aligned allocator segment directly, matching upstream
+  // GlobalHistogramAllocator::WriteToPersistentLocation() except writing
+  // `size()` rather than `used()` so concurrent allocations cannot grow
+  // `used()` past the written byte count and leave dangling tail links.
+  // Reading live allocator memory concurrently with non-atomic histogram
+  // initialization writes is not TSan-free, and a rare multi-writer race
+  // around MakeIterable() could produce a corrupt block chain; next-session
+  // ClearOtherStabilityMetricsPmaFiles() catches any such corruption via its
+  // post-loop IsCorrupt() check and deletes the file cleanly.
   if (!base::ImportantFileWriter::WriteFileAtomically(
-          allocator->GetPersistentLocation(), contents,
+          allocator->GetPersistentLocation(),
+          {static_cast<const char*>(raw_data), total_bytes},
           "PersistentHistogramAllocator")) {
     LOG(ERROR) << "Could not write \"" << allocator->Name()
                << "\" persistent histograms to file: "
@@ -336,52 +321,86 @@ bool WriteStabilityPmaSnapshot(
   return true;
 }
 
-// Coordinates coalesced flush requests and cancellation between
-// StabilityPmaFlushController (UI sequence) and its background flush tasks.
+// Coordinates coalesced flush requests, stale-snapshot deletions, and
+// cancellation between StabilityPmaFlushController (UI sequence) and its
+// background tasks.
 //
 // Lifetime/Ownership: Ref-counted via base::RefCountedThreadSafe. Retained by
-// StabilityPmaFlushController and by posted background flush tasks so tasks
-// outliving the controller observe Cancel() safely.
+// StabilityPmaFlushController and by posted background tasks so tasks outliving
+// the controller observe Cancel() safely.
 //
-// Threading Model: Thread-safe via atomic `pending_` and `cancelled_` flags.
+// Threading Model: `flush_gen_`, `flush_pending_`, and `cancelled_` are atomic
+// across UI and background sequences; `file_on_disk_` is accessed exclusively
+// on the background sequence.
 class StabilityPmaFlushController::FlushState
     : public base::RefCountedThreadSafe<FlushState> {
  public:
-  FlushState() = default;
+  FlushState() { DETACH_FROM_SEQUENCE(background_sequence_checker_); }
 
-  bool TryMarkPending() {
-    return !pending_.exchange(true, std::memory_order_acq_rel);
+  uint64_t current_flush_gen() const {
+    return flush_gen_.load(std::memory_order_acquire);
+  }
+
+  // Bumps `flush_gen_` before exchanging `flush_pending_` so that a coalesced
+  // flush synchronizes-with `RunFlush()`'s release-acquire clear and
+  // invalidates any already-queued `DeleteStaleSnapshot()` behind it.
+  bool TryQueueFlush() {
+    flush_gen_.fetch_add(1, std::memory_order_acq_rel);
+    return !flush_pending_.exchange(true, std::memory_order_acq_rel);
   }
 
   void Cancel() { cancelled_.store(true, std::memory_order_release); }
 
   void RunFlush() {
-    // Clear `pending_` with acquire-release ordering before writing so any
-    // coalesced request happens-before the snapshot read, and any request
+    DCHECK_CALLED_ON_VALID_SEQUENCE(background_sequence_checker_);
+    // Clear `flush_pending_` with acquire-release ordering before writing so
+    // any coalesced request happens-before the snapshot read, and any request
     // arriving during the write queues one follow-up flush on the sequence.
-    pending_.exchange(false, std::memory_order_acq_rel);
+    flush_pending_.exchange(false, std::memory_order_acq_rel);
     if (cancelled_.load(std::memory_order_acquire)) {
       return;
     }
-    WriteStabilityPmaSnapshot(base::GlobalHistogramAllocator::Get());
+    if (WriteStabilityPmaSnapshot(base::GlobalHistogramAllocator::Get())) {
+      file_on_disk_ = true;
+    }
+  }
+
+  void DeleteStaleSnapshot(uint64_t expected_flush_gen) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(background_sequence_checker_);
+    if (cancelled_.load(std::memory_order_acquire) || !file_on_disk_) {
+      return;
+    }
+    if (flush_gen_.load(std::memory_order_acquire) != expected_flush_gen) {
+      return;
+    }
+    auto* allocator = base::GlobalHistogramAllocator::Get();
+    if (!allocator || !allocator->HasPersistentLocation()) {
+      return;
+    }
+    // Unlink only the stale on-disk snapshot via base::DeleteFile() — NOT
+    // GlobalHistogramAllocator::DeletePersistentLocation(), which sets
+    // MEMORY_DELETED in live RAM and would cause all later snapshots written
+    // during this session to be skipped on next launch.
+    if (base::DeleteFile(allocator->GetPersistentLocation())) {
+      file_on_disk_ = false;
+    }
   }
 
  private:
   friend class base::RefCountedThreadSafe<FlushState>;
   ~FlushState() = default;
 
-  std::atomic<bool> pending_{false};
+  std::atomic<uint64_t> flush_gen_{0};
+  std::atomic<bool> flush_pending_{false};
   std::atomic<bool> cancelled_{false};
+  bool file_on_disk_ GUARDED_BY_CONTEXT(background_sequence_checker_) = false;
+  SEQUENCE_CHECKER(background_sequence_checker_);
 };
 
 StabilityPmaFlushController::StabilityPmaFlushController(
-    base::TimeDelta initial_delay,
-    base::TimeDelta flush_interval,
     bool initially_paused,
     scoped_refptr<base::SequencedTaskRunner> background_task_runner)
-    : initial_delay_(initial_delay),
-      flush_interval_(flush_interval),
-      background_task_runner_(
+    : background_task_runner_(
           background_task_runner
               ? std::move(background_task_runner)
               : base::ThreadPool::CreateSequencedTaskRunner(
@@ -396,20 +415,6 @@ StabilityPmaFlushController::~StabilityPmaFlushController() {
   state_->Cancel();
 }
 
-void StabilityPmaFlushController::Start() {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  auto* allocator = base::GlobalHistogramAllocator::Get();
-  if (!allocator || !allocator->HasPersistentLocation() || started_ ||
-      stopped_) {
-    return;
-  }
-  started_ = true;
-  if (!paused_) {
-    timer_.Start(FROM_HERE, initial_delay_, this,
-                 &StabilityPmaFlushController::OnTimerFired);
-  }
-}
-
 void StabilityPmaFlushController::OnAppPaused() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   paused_ = true;
@@ -422,20 +427,56 @@ void StabilityPmaFlushController::OnAppResumed() {
     return;
   }
   paused_ = false;
-  auto* allocator = base::GlobalHistogramAllocator::Get();
-  if (!started_ || !allocator || !allocator->HasPersistentLocation()) {
+  if (!last_midpoint_delay_.has_value() || log_close_in_progress_) {
     return;
   }
-  const base::TimeDelta delay =
-      initial_flush_completed_ ? flush_interval_ : initial_delay_;
-  timer_.Start(FROM_HERE, delay, this,
-               &StabilityPmaFlushController::OnTimerFired);
+  ArmMidpointTimer(*last_midpoint_delay_);
+}
+
+void StabilityPmaFlushController::OnMetricsLogCloseStarted() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stopped_) {
+    return;
+  }
+  timer_.Stop();
+  if (!log_close_in_progress_) {
+    log_close_in_progress_ = true;
+    flush_during_log_close_ = false;
+  }
+}
+
+void StabilityPmaFlushController::OnMetricsLogClosed(
+    base::TimeDelta upload_interval) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (stopped_ || !log_close_in_progress_) {
+    return;
+  }
+  log_close_in_progress_ = false;
+  const bool had_flush_during_close =
+      std::exchange(flush_during_log_close_, false);
+  last_midpoint_delay_ = GetStabilityPmaMidpointDelay(upload_interval);
+
+  if (had_flush_during_close) {
+    RequestFlushInternal();
+  } else if (auto* allocator = base::GlobalHistogramAllocator::Get();
+             allocator && allocator->HasPersistentLocation()) {
+    background_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&FlushState::DeleteStaleSnapshot, state_,
+                                  state_->current_flush_gen()));
+  }
+
+  if (!paused_) {
+    ArmMidpointTimer(*last_midpoint_delay_);
+  }
 }
 
 void StabilityPmaFlushController::RequestFlush() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (stopped_) {
     return;
+  }
+  if (log_close_in_progress_) {
+    flush_during_log_close_ = true;
   }
   RequestFlushInternal();
 }
@@ -447,6 +488,8 @@ void StabilityPmaFlushController::StopAndFlush() {
   }
   stopped_ = true;
   paused_ = true;
+  log_close_in_progress_ = false;
+  flush_during_log_close_ = false;
   timer_.Stop();
   RequestFlushInternal();
 }
@@ -457,24 +500,25 @@ void StabilityPmaFlushController::RequestFlushInternal() {
   if (!allocator || !allocator->HasPersistentLocation()) {
     return;
   }
-  initial_flush_completed_ = true;
-  if (state_->TryMarkPending()) {
+  if (state_->TryQueueFlush()) {
     background_task_runner_->PostTask(
         FROM_HERE, base::BindOnce(&FlushState::RunFlush, state_));
   }
-  if (!paused_ && timer_.IsRunning()) {
-    timer_.Start(FROM_HERE, flush_interval_, this,
-                 &StabilityPmaFlushController::OnTimerFired);
+}
+
+void StabilityPmaFlushController::ArmMidpointTimer(base::TimeDelta delay) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto* allocator = base::GlobalHistogramAllocator::Get();
+  if (!allocator || !allocator->HasPersistentLocation()) {
+    return;
   }
+  timer_.Start(FROM_HERE, delay, this,
+               &StabilityPmaFlushController::OnTimerFired);
 }
 
 void StabilityPmaFlushController::OnTimerFired() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   RequestFlush();
-  if (!paused_ && !stopped_) {
-    timer_.Start(FROM_HERE, flush_interval_, this,
-                 &StabilityPmaFlushController::OnTimerFired);
-  }
 }
 
 #if BUILDFLAG(IS_ANDROID)

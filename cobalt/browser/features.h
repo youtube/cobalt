@@ -300,13 +300,13 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kCobaltDeferAfterStartupTasksFailsafeDelay);
 
 // Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
-// allocator with a local-memory 128 KiB PMA persisted atomically via
-// ImportantFileWriter::WriteFileAtomically() from an atomic snapshot after
-// startup (+18 s), every `CobaltStabilityPmaPeriodicFlush_interval_sec`
-// seconds (clamped to [30, 3600]) while foregrounded, and on pause/shutdown
+// allocator with a local-memory 128 KiB PMA on !BUILDFLAG(IS_IOS) (tvOS lacks
+// pause/resume lifecycle wiring). Persists atomic snapshots via
+// ImportantFileWriter::WriteFileAtomically() at the midpoint of each UMA
+// upload interval (clamped to [30 s, 30 m]) while foregrounded and on
+// pause/shutdown, and deletes stale on-disk snapshots once each UMA log closes
 // (b/288205896).
 BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
-BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
 }  // namespace features
 }  // namespace cobalt
