@@ -35,8 +35,8 @@ import org.robolectric.annotation.Config;
 /**
  * Unit tests for {@link MediaCodecBridge}.
  *
- * <p>This test suite verifies decoder framework detection logic (Codec2 vs OpenMAX vs unknown)
- * used for UMA telemetry, and operating-rate estimation gating.
+ * <p>This test suite verifies decoder framework detection logic (Codec2 vs OpenMAX vs unknown) used
+ * for UMA telemetry, and operating-rate estimation gating.
  *
  * <p>Lifetime and ownership: Instantiated and owned by the JUnit test runner for the duration of
  * test execution.
