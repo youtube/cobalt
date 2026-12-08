@@ -297,13 +297,12 @@ void AudioTrackAudioSink::Resume() {
   cv_.notify_all();
 }
 
-bool AudioTrackAudioSink::NotifyFlushedAndWaitForResume() {
+void AudioTrackAudioSink::NotifyFlushedAndWaitForResume() {
   std::unique_lock lock(mutex_);
   flush_requested_ = false;
   waiting_for_resume_ = true;
   cv_.notify_all();
   cv_.wait(lock, [this] { return quit_ || !waiting_for_resume_; });
-  return !quit_;
 }
 
 // TODO: Break down the function into manageable pieces.
@@ -348,9 +347,9 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     if (flush_requested_) {
       reset_and_flush();
       accumulated_written_frames = 0;
-      if (!NotifyFlushedAndWaitForResume()) {
-        break;
-      }
+      // Returns on Resume(), or when the sink is destroyed, in which case the
+      // loop exits on |quit_|.
+      NotifyFlushedAndWaitForResume();
       continue;
     }
 
