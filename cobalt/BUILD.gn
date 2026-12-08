@@ -394,6 +394,11 @@ test("cobalt_unittests") {
     "//cobalt/shell/browser/h5vcc_scheme_url_loader_factory_unittest.cc",
     "//cobalt/shell/browser/picture_in_picture/picture_in_picture_window_manager_unittest.cc",
     "//cobalt/shell/browser/splash_cache_unittest.cc",
+<<<<<<< ours
+=======
+    "//cobalt/shell/browser/splash_video_webm_indexer_unittest.cc",
+    "//components/services/storage/dom_storage/dom_storage_database_unittest.cc",
+>>>>>>> theirs
     "//components/services/storage/service_worker/service_worker_storage_unittest.cc",
   ]
 
@@ -439,6 +444,7 @@ test("cobalt_unittests") {
   if (!is_android) {
     sources += [
       "//cobalt/shell/browser/lifecycle_unittest.cc",
+      "//cobalt/shell/browser/native_splash_video_player_unittest.cc",
       "//cobalt/shell/browser/splash_screen_metrics_unittest.cc",
       "//cobalt/shell/browser/splash_screen_unittest.cc",
     ]
@@ -526,6 +532,7 @@ test("cobalt_unittests") {
     deps += [
       "//cobalt/media/audio:unit_tests",
       "//cobalt/media/service:unit_tests",
+      "//content/renderer/media/cobalt:unit_tests",
     ]
   }
 

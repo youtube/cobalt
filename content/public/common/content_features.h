@@ -230,6 +230,9 @@ enum class MBIMode {
   kEnabledPerSiteInstance,
 };
 CONTENT_EXPORT extern const base::FeatureParam<MBIMode> kMBIModeParam;
+#if BUILDFLAG(IS_COBALT)
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kNativeVideoSplashScreen);
+#endif  // BUILDFLAG(IS_COBALT)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNavigationConfidenceEpsilon);
 CONTENT_EXPORT extern const base::FeatureParam<double>
     kNavigationConfidenceEpsilonValue;
