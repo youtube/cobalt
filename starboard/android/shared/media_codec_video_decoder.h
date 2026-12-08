@@ -322,7 +322,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   double playback_rate_ = 1.0;
 
-  // The last enqueued |SbMediaColorMetadata|.
+  // The color metadata the current |media_decoder_| was, or the next one will
+  // be, created with. It's only set when it's not BT.709 limited range.
   std::optional<SbMediaColorMetadata> color_metadata_;
 
   // media_codec_factory_ cannot be null.

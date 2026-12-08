@@ -779,6 +779,9 @@ TEST_F(MediaCodecVideoDecoderTest,
           {{std::string(kMediaCreateVideoCodecWithColorMetadata.key()),
             int64_t{1}}}));
   ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->primaries, kSbMediaPrimaryIdSmpte170M);
 
   InitializeDecoder();
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
@@ -805,6 +808,29 @@ TEST_F(MediaCodecVideoDecoderTest,
 
   EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
   EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CreateCodecWithColorMetadataUsesMetadataOfFirstInputOnMismatch) {
+  CreateDecoder(
+      /*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(
+          {{std::string(kMediaCreateVideoCodecWithColorMetadata.key()),
+            int64_t{1}}}));
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+
+  // The first input is HDR, unlike the stream info given at creation.
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
   EXPECT_FALSE(error_called_);
 }
 
