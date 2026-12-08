@@ -82,8 +82,9 @@
 #include "url/origin.h"
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+#include "base/functional/callback_helpers.h"
 #include "cobalt/browser/proxy_server_support.h"
-#include "content/public/common/content_switches.h"
+#include "content/public/browser/render_process_host.h"
 #include "gin/public/isolate_holder.h"
 #include "gin/test/v8_test.h"
 #include "net/base/net_errors.h"
@@ -1454,14 +1455,22 @@ TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
 class CobaltContentBrowserClientProxyPacTest : public gin::V8Test {};
 
 TEST_F(CobaltContentBrowserClientProxyPacTest,
-       ResolvesPacScriptWithPreInitializedV8) {
+       DefersUntilV8InitializedAndResolvesPacScript) {
   ASSERT_TRUE(gin::IsolateHolder::Initialized());
 
   base::test::ScopedCommandLine scoped_command_line;
-  scoped_command_line.GetProcessCommandLine()->AppendSwitch(
-      ::switches::kSingleProcess);
+  // Set --lang before SetRunRendererInProcess(true) so it does not query
+  // GetContentClient()->browser()->GetApplicationLocale() in this unit test.
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
+                                                                 "en-US");
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
       "proxy-pac-url", "http://localhost:10610/google/pac");
+
+  const bool was_in_process =
+      content::RenderProcessHost::run_renderer_in_process();
+  content::RenderProcessHost::SetRunRendererInProcess(true);
+  base::ScopedClosureRunner reset_in_process(base::BindOnce(
+      &content::RenderProcessHost::SetRunRendererInProcess, was_in_process));
 
   auto params = network::mojom::NetworkContextParams::New();
   browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
@@ -1495,6 +1504,19 @@ TEST_F(CobaltContentBrowserClientProxyPacTest,
     base::test::TestFuture<int32_t, net::ProxyInfo> future;
   };
 
+  int v8_init_checks = 0;
+  bool v8_ready = false;
+  base::RunLoop deferred_loop;
+  browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+    if (++v8_init_checks == 2) {
+      deferred_loop.Quit();
+    }
+    return v8_ready && gin::IsolateHolder::Initialized();
+  }));
+  base::ScopedClosureRunner reset_v8_override(
+      base::BindOnce(&browser::SetIsV8InitializedForTesting,
+                     base::RepeatingCallback<bool()>()));
+
   mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> factory(
       std::move(params->proxy_resolver_factory));
   mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
@@ -1510,6 +1532,16 @@ TEST_F(CobaltContentBrowserClientProxyPacTest,
       factory_client_receiver(&factory_client);
   factory->CreateResolver(kPacScript, resolver.BindNewPipeAndPassReceiver(),
                           factory_client_receiver.BindNewPipeAndPassRemote());
+
+  // Verify CreateResolver defers and retries across the 10ms delay while V8 is
+  // not yet initialized in --single-process mode.
+  deferred_loop.Run();
+  EXPECT_GE(v8_init_checks, 2);
+  EXPECT_FALSE(factory_client.future.IsReady());
+
+  // Once V8 is initialized, the next delayed retry proceeds and creates the
+  // resolver without re-initializing V8.
+  v8_ready = true;
   ASSERT_EQ(factory_client.future.Get(), net::OK);
 
   {

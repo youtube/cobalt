@@ -15,6 +15,8 @@
 #ifndef COBALT_BROWSER_PROXY_SERVER_SUPPORT_H_
 #define COBALT_BROWSER_PROXY_SERVER_SUPPORT_H_
 
+#include "base/functional/callback_forward.h"
+
 namespace network {
 namespace mojom {
 class NetworkContextParams;
@@ -29,6 +31,10 @@ namespace browser {
 // builds.
 void ConfigureProxyFromCommandLineIfNeeded(
     network::mojom::NetworkContextParams* network_context_params);
+
+// Overrides the V8 initialization check used to defer PAC resolver creation in
+// --single-process mode. Pass a null callback to restore the default check.
+void SetIsV8InitializedForTesting(base::RepeatingCallback<bool()> callback);
 
 }  // namespace browser
 }  // namespace cobalt

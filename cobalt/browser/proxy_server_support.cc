@@ -20,8 +20,10 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "content/public/browser/render_process_host.h"
@@ -44,6 +46,16 @@ namespace browser {
 namespace {
 
 constexpr base::TimeDelta kWaitForV8InitRetryDelay = base::Milliseconds(10);
+
+base::RepeatingCallback<bool()>& GetIsV8InitializedOverride() {
+  static base::NoDestructor<base::RepeatingCallback<bool()>> callback;
+  return *callback;
+}
+
+bool IsV8Initialized() {
+  const auto& override_cb = GetIsV8InitializedOverride();
+  return override_cb ? override_cb.Run() : gin::IsolateHolder::Initialized();
+}
 
 class CobaltMojoProxyResolverFactory
     : public proxy_resolver::mojom::ProxyResolverFactory {
@@ -74,7 +86,7 @@ class CobaltMojoProxyResolverFactory
     // in-process renderer thread so ProxyResolverV8 reuses the process's V8
     // configuration without racing or mutating V8 flags.
     if (content::RenderProcessHost::run_renderer_in_process() &&
-        !gin::IsolateHolder::Initialized()) {
+        !IsV8Initialized()) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
           FROM_HERE,
           base::BindOnce(&CobaltMojoProxyResolverFactory::CreateResolver,
@@ -99,6 +111,10 @@ class CobaltMojoProxyResolverFactory
 };
 
 }  // namespace
+
+void SetIsV8InitializedForTesting(base::RepeatingCallback<bool()> callback) {
+  GetIsV8InitializedOverride() = std::move(callback);
+}
 
 void ConfigureProxyFromCommandLineIfNeeded(
     network::mojom::NetworkContextParams* network_context_params) {
