@@ -27,9 +27,12 @@ def cmd(args: list[str]) -> str:
 
 
 def match(path: str, pat: str) -> bool:
+  anchored = pat.startswith('/')
   p = pat.strip('/')
   if path == p or path.startswith(f'{p}/'):
     return True
+  if anchored:
+    return fnmatch.fnmatch(path, p)
   return fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, f'*/{p}')
 
 
@@ -45,20 +48,22 @@ def load_rules() -> list[tuple[str, list[str]]]:
   return rules
 
 
-def owners_for_file(path: str, rules: list[tuple[str, list[str]]]) -> list[str]:
+def owners_for_file(path: str,
+                    rules: list[tuple[str, list[str]]]) -> list[str] | None:
   for pat, owners in reversed(rules):
     if match(path, pat):
       return owners
-  return []
+  return None
 
 
 def resolve_codeowners(files: list[str], rules: list[tuple[str,
                                                            list[str]]]) -> None:
   reviewers = set()
   for f in files:
-    for o in owners_for_file(f, rules):
-      t = (o.removeprefix('@youtube/').removesuffix(
-          '-repository-owners').removesuffix('-owners'))
+    for o in owners_for_file(f, rules) or ():
+      t = (
+          o.removeprefix('@youtube/').removesuffix(
+              '-repository-owners').removesuffix('-owners'))
       name = 'cobalt-starboard' if t == 'nplb-filters' else t
       reviewers.add(f'{name}-reviewer.md')
   for r in sorted(reviewers):
@@ -90,7 +95,7 @@ def resolve_paths(files: list[str], rules: list[tuple[str, list[str]]]) -> None:
       for f in files:
         if any(fnmatch.fnmatch(f, p) for p in patterns):
           owners = owners_for_file(f, rules)
-          if not teams or not owners or not teams.isdisjoint(owners):
+          if not teams or owners is None or not teams.isdisjoint(owners):
             matched = True
             break
       if matched:
