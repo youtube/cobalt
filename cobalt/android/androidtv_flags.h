@@ -69,11 +69,6 @@ inline constexpr char kDisableLessAggressiveParkableString[] =
 inline constexpr char kEnableActivityLifecycleCoordination[] =
     "EnableActivityLifecycleCoordination";
 
-// Shrinks Mojo data pipes to the response Content-Length when known.
-// See b/520888239.
-inline constexpr char kEnableCobaltContentLengthAwareMojoPipeSizing[] =
-    "EnableCobaltContentLengthAwareMojoPipeSizing";
-
 // Enables dynamic Mojo data pipe sizing.
 // See b/520888239.
 inline constexpr char kEnableCobaltDynamicMojoPipeSizing[] =
