@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
@@ -248,11 +249,22 @@ IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelBrowserTest,
   EXPECT_NE(resumed_context_provider, nullptr);
 }
 
-using RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest =
-    RenderThreadHiddenGpuChannelBrowserTestBase;
+class RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest
+    : public RenderThreadHiddenGpuChannelBrowserTestBase {
+ public:
+  RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest() {
+    feature_list_.InitAndDisableFeature(
+        features::kCobaltSkipSyncGpuChannelWhenHidden);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
 
 IN_PROC_BROWSER_TEST_F(RenderThreadHiddenGpuChannelDefaultDisabledBrowserTest,
                        DisabledByDefaultRestoresSyncChannelWhileHidden) {
+  EXPECT_EQ(features::kCobaltSkipSyncGpuChannelWhenHidden.default_state,
+            base::FEATURE_DISABLED_BY_DEFAULT);
   ASSERT_TRUE(
       content::NavigateToURL(shell()->web_contents(), GURL("about:blank")));
 
