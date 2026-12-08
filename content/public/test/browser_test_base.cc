@@ -112,18 +112,6 @@
 #include "ui/base/ui_base_paths.h"
 #endif
 
-#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
-#include "base/test/test_suite.h"
-#include "content/public/browser/browser_main_runner.h"
-#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
-        // BUILDFLAG(IS_STARBOARD))
-
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-#include <tuple>
-
-#include "base/debug/leak_annotations.h"
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-
 #if BUILDFLAG(IS_MAC)
 #include "content/browser/sandbox_parameters_mac.h"
 #include "net/test/test_data_directory.h"
@@ -151,6 +139,18 @@
 #include "base/files/file_util.h"
 #include "base/test/test_reg_util_win.h"
 #endif  // BUILDFLAG(IS_WIN)
+
+#if BUILDFLAG(IS_COBALT)
+#if BUILDFLAG(IS_ANDROID)
+#include <tuple>
+
+#include "base/debug/leak_annotations.h"
+#endif  // BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#include "base/test/test_suite.h"
+#include "content/public/browser/browser_main_runner.h"
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace content {
 

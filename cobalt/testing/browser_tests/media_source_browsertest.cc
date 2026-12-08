@@ -345,7 +345,7 @@ class ScopedOrderTrackingSbPlayerInterface {
     media::StarboardRenderer::FlushAndSuspendActiveRenderers(
         drain_loop.QuitClosure());
     drain_loop.Run();
-    if (!Shell::GetPlatform() || Shell::GetPlatform()->IsVisible()) {
+    if (Shell::GetPlatform() && Shell::GetPlatform()->IsVisible()) {
       media::StarboardRenderer::ResumeActiveRenderers();
     }
   }
@@ -642,6 +642,10 @@ IN_PROC_BROWSER_TEST_F(
         /*destroy_delay=*/base::Milliseconds(50));
     ASSERT_EQ(true, EvalJs(shell(), kStartMseVideoScript));
     WaitForEventCount("SbPlayerCreate", 1);
+    // Verify the player is still active before leaving the scope so the
+    // post-scope assertion proves ~ScopedOrderTrackingSbPlayerInterface()
+    // triggered teardown.
+    EXPECT_EQ(GetEvents(), std::vector<std::string>{"SbPlayerCreate"});
   }
 
   const std::vector<std::string> expected = {"SbPlayerCreate",

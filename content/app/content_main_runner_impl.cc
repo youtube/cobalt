@@ -1354,9 +1354,9 @@ void ContentMainRunnerImpl::Shutdown() {
   // threads (Chrome_IOThread, Chrome_InProcGpuThread,
   // Chrome_InProcRendererThread) remain active until process exit. Keep
   // BrowserTaskExecutor (which owns CrBrowserMain's SequenceLocalStorageMap
-  // and Mojo SequenceLocalSyncEventWatcher state), MojoIpcSupport, and
-  // DiscardableSharedMemoryManager alive so background threads do not hit
-  // use-after-free during teardown.
+  // and Mojo SequenceLocalSyncEventWatcher state), MojoIpcSupport,
+  // DiscardableSharedMemoryManager, and any AtExitManager alive so background
+  // threads do not hit use-after-free during teardown.
   if (is_browser_main_loop_started_ &&
       !BrowserMainRunner::ExitedMainMessageLoop()) {
     if (mojo_ipc_support_) {
@@ -1371,7 +1371,10 @@ void ContentMainRunnerImpl::Shutdown() {
       ANNOTATE_LEAKING_OBJECT_PTR(discardable_shared_memory_manager_.get());
       std::ignore = discardable_shared_memory_manager_.release();
     }
-    exit_manager_.reset(nullptr);
+    if (exit_manager_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(exit_manager_.get());
+      std::ignore = exit_manager_.release();
+    }
     delegate_ = nullptr;
     is_shutdown_ = true;
     return;
