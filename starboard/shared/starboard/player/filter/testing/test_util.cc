@@ -161,7 +161,8 @@ std::vector<const char*> GetSupportedAudioTestFiles(
     // on platforms that claim to support it.
     if (audio_file_info.audio_codec == kSbMediaAudioCodecAac &&
         audio_file_info.num_channels > 2 &&
-        SbMediaCanPlayMimeAndKeySystem(audio_file_info.mime_type.c_str(), "") ==
+        SbMediaCanPlayMimeAndKeySystem(audio_file_info.mime_type.c_str(),
+                                       /*key_system=*/"") ==
             kSbMediaSupportTypeNotSupported) {
       continue;
     }
