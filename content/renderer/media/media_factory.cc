@@ -143,6 +143,12 @@
 #include "media/mojo/clients/starboard/starboard_renderer_client_factory.h"
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "base/feature_list.h"
+#include "content/public/common/content_features.h"
+#include "content/renderer/media/cobalt/video_hole_web_media_player.h"
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+
 namespace {
 
 // This limit is much higher than it needs to be right now, because the logic
@@ -402,6 +408,20 @@ std::unique_ptr<blink::WebMediaPlayer> MediaFactory::CreateMediaPlayer(
   // Render thread may not exist in tests, returning nullptr if it does not.
   if (!render_thread)
     return nullptr;
+
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Cobalt's built-in pages can punch a hole for video that Cobalt plays
+  // natively, e.g., the splash screen video.
+  if (base::FeatureList::IsEnabled(features::kNativeVideoSplashScreen)) {
+    if (auto video_hole_player = VideoHoleWebMediaPlayer::MaybeCreate(
+            GURL(url),
+            web_frame ? GURL(web_frame->GetDocument().Url()) : GURL(), client,
+            render_frame_->GetTaskRunner(blink::TaskType::kInternalMedia),
+            render_thread->compositor_task_runner())) {
+      return video_hole_player;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // There may be many media elements on a page. Creating OS output streams for
   // each can be very expensive, so we create an audio output sink which can be

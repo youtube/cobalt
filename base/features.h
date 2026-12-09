@@ -82,6 +82,12 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8MaxOldSpaceSizeMb);
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8InitialOldSpaceSize);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8InitialOldSpaceSizeMb);
 
+// When enabled, gates V8's --heap-growing-percent flag via Finch feature and
+// parameter, specifying the heap growing factor as (1 + percent / 100).
+// Defaults to 0 (unset, preserving V8's default dynamic/conservative factor).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8HeapGrowingPercent);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8HeapGrowingPercentValue);
+
 // When enabled, V8 runs with --optimize-for-size, favoring memory reduction over
 // execution speed. Enabled by default on Android to preserve existing status
 // quo, and disabled by default on 3P (non-Android) platforms to unlock locked
