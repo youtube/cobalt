@@ -40,6 +40,12 @@ import dev.cobalt.media.VideoSurfaceViewJni;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.ProcessExitReasonHelper;
 import java.util.Collections;
+<<<<<<< ours
+=======
+import java.util.SimpleTimeZone;
+import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicReference;
+>>>>>>> theirs
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -555,6 +561,265 @@ public class BaseStarboardBridgeTest {
     assertTrue(isKeepScreenOnSet(activity));
   }
 
+<<<<<<< ours
+=======
+  @Test
+  public void captionSettingsChangeListener_lifecycleAndCallbacksForwardToNative() {
+    Activity activity = mock(Activity.class);
+    bridge.onActivityCreate(activity);
+
+    // Starting before applicationStarted() registers the listener but does not call native yet.
+    bridge.onActivityStart(activity);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    verify(mockNatives, never()).sendCaptionSettingsChangedEvent();
+
+    // Once native applicationStarted() is signaled, all CaptioningChangeListener callbacks forward.
+    bridge.applicationStarted();
+    bridge.mCaptioningChangeListener.onEnabledChanged(true);
+    bridge.mCaptioningChangeListener.onUserStyleChanged(null);
+    bridge.mCaptioningChangeListener.onFontScaleChanged(1.5f);
+    verify(mockNatives, times(3)).sendCaptionSettingsChangedEvent();
+
+    // Stopping the activity unregisters the listener; re-starting syncs current state immediately.
+    bridge.onActivityStop(activity);
+    assertFalse(bridge.isCaptionListenerRegisteredForTesting());
+
+    bridge.onActivityStart(activity);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    verify(mockNatives, times(4)).sendCaptionSettingsChangedEvent();
+
+    // After applicationStopping(), callbacks no longer forward to native.
+    bridge.applicationStopping();
+    bridge.mCaptioningChangeListener.onEnabledChanged(false);
+    verify(mockNatives, times(4)).sendCaptionSettingsChangedEvent();
+  }
+
+  @Test
+  public void captionSettingsChangeListener_overlappingActivities_preservesRegistration() {
+    Activity activity1 = mock(Activity.class);
+    Activity activity2 = mock(Activity.class);
+    bridge.applicationStarted();
+
+    bridge.onActivityCreate(activity1);
+    bridge.onActivityStart(activity1);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    verify(mockNatives, times(1)).sendCaptionSettingsChangedEvent();
+
+    // Starting activity2 while activity1 is active keeps listener registered without duplicate
+    // sync.
+    bridge.onActivityCreate(activity2);
+    bridge.onActivityStart(activity2);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    verify(mockNatives, times(1)).sendCaptionSettingsChangedEvent();
+
+    // Stopping stale activity1 while activity2 is active keeps listener registered.
+    bridge.onActivityStop(activity1);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+
+    // Stopping activity2 unregisters listener.
+    bridge.onActivityStop(activity2);
+    assertFalse(bridge.isCaptionListenerRegisteredForTesting());
+
+    // Also verify legacy mode (without coordination switch) ignores stale activity onStop.
+    BaseStarboardBridge.setActivityLifecycleCoordinationEnabledForTesting(false);
+    bridge.onActivityStart(activity1);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    bridge.onActivityStart(activity2);
+    bridge.onActivityStop(activity1);
+    assertTrue(bridge.isCaptionListenerRegisteredForTesting());
+    bridge.onActivityStop(activity2);
+    assertFalse(bridge.isCaptionListenerRegisteredForTesting());
+  }
+
+  @Test
+  public void openCobaltService_onBackgroundLooper_routesLifecycleCallbacksToServiceLooper()
+      throws Exception {
+    HandlerThread serviceThread = new HandlerThread("CobaltPlatformServiceTest");
+    serviceThread.start();
+    try {
+      Looper serviceLooper = serviceThread.getLooper();
+      Handler serviceHandler = new Handler(serviceLooper);
+      AtomicReference<Looper> resumeLooper = new AtomicReference<>();
+      AtomicReference<Looper> suspendLooper = new AtomicReference<>();
+      AtomicReference<Looper> closeLooper = new AtomicReference<>();
+
+      final TestLifecycleCobaltService service =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void beforeStartOrResume() {
+              super.beforeStartOrResume();
+              resumeLooper.set(Looper.myLooper());
+            }
+
+            @Override
+            public void beforeSuspend() {
+              super.beforeSuspend();
+              suspendLooper.set(Looper.myLooper());
+            }
+
+            @Override
+            public void close() {
+              super.close();
+              closeLooper.set(Looper.myLooper());
+            }
+          };
+
+      bridge.registerCobaltService(
+          new CobaltService.Factory() {
+            @Override
+            public CobaltService createCobaltService(long nativeService) {
+              return service;
+            }
+
+            @Override
+            public String getServiceName() {
+              return "bgService";
+            }
+          });
+
+      serviceHandler.post(() -> bridge.openCobaltService(501L, "bgService"));
+      Shadows.shadowOf(serviceLooper).idle();
+
+      Activity activity = mock(Activity.class);
+      bridge.onActivityCreate(activity);
+      bridge.onActivityStart(activity);
+      Shadows.shadowOf(serviceLooper).idle();
+      assertEquals(1, service.startOrResumeCount);
+      assertEquals(serviceLooper, resumeLooper.get());
+
+      bridge.onActivityStop(activity);
+      Shadows.shadowOf(serviceLooper).idle();
+      assertEquals(1, service.suspendCount);
+      assertEquals(serviceLooper, suspendLooper.get());
+
+      // Calling closeAllCobaltService() (e.g. from H5vccSystemImpl teardown) followed by
+      // onActivityDestroy() must maintain service thread execution without falling back to UI
+      // thread.
+      bridge.closeAllCobaltService();
+      bridge.onActivityDestroy(activity);
+      Shadows.shadowOf(serviceLooper).idle();
+      assertEquals(1, service.closeCount);
+      assertEquals(serviceLooper, closeLooper.get());
+    } finally {
+      serviceThread.quitSafely();
+      serviceThread.join(5000);
+    }
+  }
+
+  @Test
+  public void openCobaltService_updatesServiceHandlerWhenLooperChangesOrQuits() throws Exception {
+    HandlerThread serviceThread1 = new HandlerThread("CobaltPlatformServiceTest1");
+    HandlerThread serviceThread2 = new HandlerThread("CobaltPlatformServiceTest2");
+    serviceThread1.start();
+    serviceThread2.start();
+    try {
+      Looper looper1 = serviceThread1.getLooper();
+      Looper looper2 = serviceThread2.getLooper();
+      Handler handler1 = new Handler(looper1);
+      Handler handler2 = new Handler(looper2);
+      AtomicReference<Looper> resumeLooper = new AtomicReference<>();
+
+      final TestLifecycleCobaltService service1 = new TestLifecycleCobaltService();
+      final TestLifecycleCobaltService service2 =
+          new TestLifecycleCobaltService() {
+            @Override
+            public void beforeStartOrResume() {
+              super.beforeStartOrResume();
+              resumeLooper.set(Looper.myLooper());
+            }
+
+            @Override
+            public void beforeSuspend() {
+              super.beforeSuspend();
+              throw new RuntimeException("simulated beforeSuspend failure");
+            }
+          };
+
+      bridge.registerCobaltService(
+          new CobaltService.Factory() {
+            @Override
+            public CobaltService createCobaltService(long nativeService) {
+              return nativeService == 601L ? service1 : service2;
+            }
+
+            @Override
+            public String getServiceName() {
+              return "switchService";
+            }
+          });
+
+      // Open service1 on looper1 and service2 on looper2 simultaneously, then close service1.
+      handler1.post(() -> bridge.openCobaltService(601L, "switchService"));
+      Shadows.shadowOf(looper1).idle();
+      handler2.post(() -> bridge.openCobaltService(602L, "switchService"));
+      Shadows.shadowOf(looper2).idle();
+
+      Activity activity = mock(Activity.class);
+      bridge.onActivityCreate(activity);
+      bridge.onActivityStart(activity);
+      Shadows.shadowOf(looper1).idle();
+      Shadows.shadowOf(looper2).idle();
+      assertEquals(1, service1.startOrResumeCount);
+      assertEquals(1, service2.startOrResumeCount);
+      assertEquals(looper2, resumeLooper.get());
+
+      handler1.post(() -> bridge.closeCobaltService(601L));
+      Shadows.shadowOf(looper1).idle();
+      assertEquals(1, service1.closeCount);
+
+      // Verify beforeSuspend catches exceptions on the background service looper.
+      bridge.onActivityStop(activity);
+      Shadows.shadowOf(looper2).idle();
+      assertEquals(1, service2.suspendCount);
+
+      // Quit looper2 before onActivityDestroy and verify closeAllCobaltService falls back
+      // synchronously when handler.post returns false.
+      serviceThread2.quitSafely();
+      serviceThread2.join(5000);
+      bridge.onActivityDestroy(activity);
+      assertEquals(1, service2.closeCount);
+    } finally {
+      serviceThread1.quitSafely();
+      serviceThread1.join(5000);
+      serviceThread2.quitSafely();
+      serviceThread2.join(5000);
+    }
+  }
+
+  // Verifies that when an Android device (API < 36) is configured with a legacy
+  // timezone alias, a renamed modern IANA zone, or an unmapped/custom timezone,
+  // Cobalt reports a standard IANA identifier without downgrading modern zone
+  // names or dropping unmapped fallback IDs.
+  @Test
+  @Config(sdk = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+  public void getTimeZoneId_mapsLegacyAliasesAndPreservesModernIanaIds() {
+    TimeZone originalTimeZone = TimeZone.getDefault();
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("US/Pacific"));
+      assertEquals("America/Los_Angeles", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+      assertEquals("Etc/UTC", bridge.getTimeZoneId());
+
+      // Modern IANA IDs must not be downgraded to older CLDR canonical IDs.
+      TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+      assertEquals("Asia/Kolkata", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("Europe/Kyiv"));
+      assertEquals("Europe/Kyiv", bridge.getTimeZoneId());
+
+      // Custom offset and unrecognized IDs fall back to the original ID rather than null.
+      TimeZone.setDefault(TimeZone.getTimeZone("GMT+05:30"));
+      assertEquals("GMT+05:30", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(new SimpleTimeZone(0, "Bogus"));
+      assertEquals("Bogus", bridge.getTimeZoneId());
+    } finally {
+      TimeZone.setDefault(originalTimeZone);
+    }
+  }
+
+>>>>>>> theirs
   private Activity startActivity() {
     Activity activity = Robolectric.buildActivity(Activity.class).create().get();
     bridge.onActivityCreate(activity);

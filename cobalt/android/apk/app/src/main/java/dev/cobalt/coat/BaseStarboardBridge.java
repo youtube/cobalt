@@ -50,7 +50,6 @@ import dev.cobalt.util.ProcessExitReasonHelper;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -143,7 +142,13 @@ public class BaseStarboardBridge {
   private static final String AMATI_EXPERIENCE_FEATURE =
       "com.google.android.feature.AMATI_EXPERIENCE";
   private final boolean mIsAmatiDevice;
+<<<<<<< ours
   private static final TimeZone DEFAULT_TIME_ZONE = TimeZone.getTimeZone("America/Los_Angeles");
+=======
+  private static final Pattern IANA_AREA_LOCATION =
+      Pattern.compile(
+          "(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/.+");
+>>>>>>> theirs
   private final long mTimeNanosecondsPerMicrosecond = 1000;
   private static final String YTS_CERT_SCOPE_SYSTEM_PROPERTY = "ro.vendor.youtube.cert_scope";
   private static final String DEFAULT_DEVICE_NAME = "Android";
@@ -596,6 +601,7 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   String getTimeZoneId() {
+<<<<<<< ours
     Locale locale = Locale.getDefault();
     Calendar calendar = Calendar.getInstance(locale);
     TimeZone timeZone = DEFAULT_TIME_ZONE;
@@ -603,6 +609,26 @@ public class BaseStarboardBridge {
       timeZone = calendar.getTimeZone();
     }
     return timeZone.getID();
+=======
+    String id = TimeZone.getDefault().getID();
+
+    if (Build.VERSION.SDK_INT >= 36) {
+      String ianaId = android.icu.util.TimeZone.getIanaID(id);
+      return (ianaId == null || android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId))
+          ? id
+          : ianaId;
+    }
+
+    // Map legacy aliases such as "US/Pacific" to their canonical ID. Only IDs
+    // outside AREA/LOCATION are mapped, because getCanonicalID() returns CLDR's
+    // IDs, which still use the old names of renamed IANA zones.
+    if (IANA_AREA_LOCATION.matcher(id).matches()) {
+      return id;
+    }
+
+    String canonicalId = android.icu.util.TimeZone.getCanonicalID(id);
+    return canonicalId != null ? canonicalId : id;
+>>>>>>> theirs
   }
 
   @CalledByNative
