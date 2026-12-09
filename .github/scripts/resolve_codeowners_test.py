@@ -120,6 +120,40 @@ class ResolveCodeownersTest(unittest.TestCase):
         [],
     )
 
+  def test_explicit_no_owner_rule(self):
+    codeowners = "/starboard/\n"
+    reviewers = {
+        "cobalt-starboard-reviewer.md":
+            ("---\n"
+             "name: cobalt-starboard-reviewer\n"
+             "paths:\n"
+             "  - './starboard/**'\n"
+             "  - './cobalt/**'\n"
+             "codeowner_teams:\n"
+             "  - '@youtube/cobalt-starboard-owners'\n"
+             "---\n"
+             "Prompt body.\n"),
+    }
+    self.assertEqual(
+        self._run(codeowners, ["--paths", "starboard/foo.cc"], reviewers),
+        [],
+    )
+    self.assertEqual(
+        self._run(codeowners, ["--paths", "cobalt/bar.cc"], reviewers),
+        [".github/reviewers/cobalt-starboard-reviewer.md"],
+    )
+
+  def test_root_anchored_pattern_does_not_match_nested_path(self):
+    codeowners = "/cobalt/build/*.py @youtube/cobalt-ci-owners\n"
+    self.assertEqual(
+        self._run(codeowners, ["cobalt/build/foo.py"]),
+        ["cobalt-ci-reviewer.md"],
+    )
+    self.assertEqual(
+        self._run(codeowners, ["third_party/cobalt/build/foo.py"]),
+        [],
+    )
+
 
 if __name__ == "__main__":
   unittest.main()
