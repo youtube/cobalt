@@ -1,0 +1,259 @@
+[
+  {
+    "name": "g1_churn_aac.base",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "base",
+    "screen_baseline": true
+  },
+  {
+    "name": "g1_churn_aac.A",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "experimental_features": "Media.DeferFirstAudioWriteForVideo=1",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "A",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.B",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "experimental_features": "Media.AsyncAudioCodecCreation=1",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "B",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.P2",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "experimental_features": "Media.VideoPrerollTimeoutMode=2",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "P2",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.C",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "max_video_resolution": "1920x1920",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "C",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.D",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "experimental_features": "Media.ForceDualThreads=1,Media.EnableCodecThreadImprovements=1",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "D",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.B_D",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "experimental_features": "Media.AsyncAudioCodecCreation=1,Media.ForceDualThreads=1,Media.EnableCodecThreadImprovements=1",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "B_D",
+    "screen_baseline": false
+  },
+  {
+    "name": "g1_churn_aac.base_again",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "screen_group": "g1_churn_aac",
+    "screen_arm": "base_again",
+    "screen_baseline": false
+  },
+  {
+    "name": "g2_churn_opus.base",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "screen_group": "g2_churn_opus",
+    "screen_arm": "base",
+    "screen_baseline": true
+  },
+  {
+    "name": "g2_churn_opus.B",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "experimental_features": "Media.AsyncAudioCodecCreation=1",
+    "screen_group": "g2_churn_opus",
+    "screen_arm": "B",
+    "screen_baseline": false
+  },
+  {
+    "name": "g2_churn_opus.P2",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "experimental_features": "Media.VideoPrerollTimeoutMode=2",
+    "screen_group": "g2_churn_opus",
+    "screen_arm": "P2",
+    "screen_baseline": false
+  },
+  {
+    "name": "g2_churn_opus.C",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "max_video_resolution": "1920x1920",
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "screen_group": "g2_churn_opus",
+    "screen_arm": "C",
+    "screen_baseline": false
+  },
+  {
+    "name": "g2_churn_opus.N_gap0",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "experimental_features": "Media.NdkAudioMode=1",
+    "screen_group": "g2_churn_opus",
+    "screen_arm": "N_gap0",
+    "screen_baseline": false
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.base",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "base",
+    "screen_baseline": true
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.A",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "experimental_features": "Media.DeferFirstAudioWriteForVideo=1",
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "A",
+    "screen_baseline": false
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.B",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "experimental_features": "Media.AsyncAudioCodecCreation=1",
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "B",
+    "screen_baseline": false
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.P1",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "experimental_features": "Media.VideoPrerollTimeoutMode=1",
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "P1",
+    "screen_baseline": false
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.P2",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "experimental_features": "Media.VideoPrerollTimeoutMode=2",
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "P2",
+    "screen_baseline": false
+  },
+  {
+    "name": "g3_churn_aac_slow_feed.B_P2",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "feed_first_write_delay_ms": 150,
+    "feed_samples_per_write": 12,
+    "feed_write_interval_ms": 10,
+    "experimental_features": "Media.AsyncAudioCodecCreation=1,Media.VideoPrerollTimeoutMode=2",
+    "screen_group": "g3_churn_aac_slow_feed",
+    "screen_arm": "B_P2",
+    "screen_baseline": false
+  },
+  {
+    "name": "g4_start_aac.base",
+    "iterations": 12,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "playback_ms": 2000,
+    "screen_group": "g4_start_aac",
+    "screen_arm": "base",
+    "screen_baseline": true
+  },
+  {
+    "name": "g4_start_aac.B",
+    "iterations": 12,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "playback_ms": 2000,
+    "experimental_features": "Media.AsyncAudioCodecCreation=1",
+    "screen_group": "g4_start_aac",
+    "screen_arm": "B",
+    "screen_baseline": false
+  },
+  {
+    "name": "g4_start_aac.P2",
+    "iterations": 12,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp",
+    "playback_ms": 2000,
+    "experimental_features": "Media.VideoPrerollTimeoutMode=2",
+    "screen_group": "g4_start_aac",
+    "screen_arm": "P2",
+    "screen_baseline": false
+  },
+  {
+    "name": "g5_churn_opus_ndk.audiotrack_gap300",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "gap_ms": 300,
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "screen_group": "g5_churn_opus_ndk",
+    "screen_arm": "audiotrack_gap300",
+    "screen_baseline": true
+  },
+  {
+    "name": "g5_churn_opus_ndk.N_gap300",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "gap_ms": 300,
+    "audio": "beneath_the_canopy_opus_stereo.dmp",
+    "experimental_features": "Media.NdkAudioMode=1",
+    "screen_group": "g5_churn_opus_ndk",
+    "screen_arm": "N_gap300",
+    "screen_baseline": false
+  }
+]

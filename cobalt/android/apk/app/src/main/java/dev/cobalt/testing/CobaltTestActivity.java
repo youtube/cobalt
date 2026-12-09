@@ -27,10 +27,12 @@ import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
+import java.util.concurrent.atomic.AtomicLong;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.JNIUtils;
 import org.chromium.base.metrics.UmaRecorderHolder;
 import org.chromium.native_test.NativeUnitTest;
+import org.jni_zero.CalledByNative;
 
 /**
  * CobaltTestActivity is a custom activity used to run native unit tests on Android, in place of
@@ -73,6 +75,29 @@ public class CobaltTestActivity extends Activity {
   private boolean mStarted;
   private boolean mTestsPosted;
 
+  // Packed surface-return trigger state for SbPlayerEnduranceTest
+  // (--endurance_start_trigger=surface), updated on the UI thread via a
+  // SurfaceHolder.Callback registered after VideoSurfaceView's own callback:
+  //   bit 0: 1 while the active SurfaceHolder has a live surface.
+  //   bit 1: 1 once surfaceDestroyed has been observed at least once.
+  //   bits 2..62: monotonic count of surfaceCreated events after a loss
+  //               (surface return generation).
+  private static final long SURFACE_STATE_LIVE_BIT = 1L;
+  private static final long SURFACE_STATE_EVER_LOST_BIT = 1L << 1;
+  private static final int SURFACE_STATE_GENERATION_SHIFT = 2;
+  private static final AtomicLong sSurfaceTriggerState = new AtomicLong(0L);
+  private static volatile SurfaceHolder sActiveSurfaceHolder;
+
+  /**
+   * Returns the packed surface-return trigger state for native endurance tests.
+   *
+   * <p>Thread-safe; may be called from any attached native thread.
+   */
+  @CalledByNative
+  public static long getSurfaceTriggerState() {
+    return sSurfaceTriggerState.get();
+  }
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     ContextUtils.initApplicationContext(getApplicationContext());
@@ -111,12 +136,27 @@ public class CobaltTestActivity extends Activity {
 
     // Run the tests once the surface is created.
     VideoSurfaceView videoSurfaceView = new VideoSurfaceView(this);
+    sActiveSurfaceHolder = videoSurfaceView.getHolder();
     videoSurfaceView
         .getHolder()
         .addCallback(
             new SurfaceHolder.Callback() {
               @Override
               public void surfaceCreated(SurfaceHolder holder) {
+                if (holder == sActiveSurfaceHolder) {
+                  sSurfaceTriggerState.updateAndGet(
+                      state -> {
+                        long next = state | SURFACE_STATE_LIVE_BIT;
+                        if ((state & SURFACE_STATE_EVER_LOST_BIT) != 0L) {
+                          long gen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
+                          next =
+                              (gen << SURFACE_STATE_GENERATION_SHIFT)
+                                  | SURFACE_STATE_EVER_LOST_BIT
+                                  | SURFACE_STATE_LIVE_BIT;
+                        }
+                        return next;
+                      });
+                }
                 mVideoSurfaceCreated = true;
                 maybePostTests();
               }
@@ -125,7 +165,12 @@ public class CobaltTestActivity extends Activity {
               public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
               @Override
-              public void surfaceDestroyed(SurfaceHolder holder) {}
+              public void surfaceDestroyed(SurfaceHolder holder) {
+                if (holder == sActiveSurfaceHolder) {
+                  sSurfaceTriggerState.updateAndGet(
+                      state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
+                }
+              }
             });
     setContentView(videoSurfaceView);
   }

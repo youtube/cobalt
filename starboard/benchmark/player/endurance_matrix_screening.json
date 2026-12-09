@@ -1,0 +1,28 @@
+[
+  {
+    "name": "churn_aac",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp"
+  },
+  {
+    "name": "churn_opus",
+    "iterations": 40,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_opus_stereo.dmp"
+  },
+  {
+    "name": "seek5",
+    "iterations": 20,
+    "seeks": 5,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp"
+  },
+  {
+    "name": "play20s",
+    "iterations": 6,
+    "playback_ms": 20000,
+    "video": "vertical_1080p_24_fps_399_av1.dmp",
+    "audio": "beneath_the_canopy_aac_stereo.dmp"
+  }
+]
