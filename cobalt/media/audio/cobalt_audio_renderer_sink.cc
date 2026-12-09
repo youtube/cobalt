@@ -15,6 +15,7 @@
 #include "cobalt/media/audio/cobalt_audio_renderer_sink.h"
 
 #include <atomic>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -25,6 +26,7 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "cobalt/media/audio/audio_helpers.h"
+#include "cobalt/media/audio/starboard_audio_sink_api.h"
 #include "media/base/audio_glitch_info.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 
@@ -39,6 +41,18 @@ int AlignUp(int value, int alignment) {
   return decremented_value + alignment - (decremented_value % alignment);
 }
 
+// Records the latency of the SbAudioSink call |function_name| to
+// |histogram_name|.
+void RecordSbAudioSinkLatency(std::string_view histogram_name,
+                              std::string_view function_name,
+                              base::TimeDelta elapsed) {
+  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
+                                            /*min=*/base::Microseconds(100),
+                                            /*max=*/base::Seconds(1),
+                                            /*buckets=*/50);
+  LOG(INFO) << function_name << " took " << elapsed.InMicroseconds() << "us";
+}
+
 // Records the latency of an SbAudioSinkCreate() call. Every call after the
 // first one in the process (e.g. from another AudioContext or Flush()) is
 // recorded in the Subsequent variant.
@@ -46,18 +60,33 @@ void RecordSbAudioSinkCreateLatency(base::TimeDelta elapsed) {
   static std::atomic<bool> first_call_pending{true};
 
   const bool is_first_call = first_call_pending.exchange(false);
-  base::UmaHistogramCustomMicrosecondsTimes(
-      is_first_call ? kSbAudioSinkCreateHistogram
-                    : kSbAudioSinkCreateSubsequentHistogram,
-      elapsed,
-      /*min=*/base::Microseconds(100), /*max=*/base::Seconds(1),
-      /*buckets=*/50);
-  LOG(INFO) << (is_first_call ? "First" : "Subsequent")
-            << " SbAudioSinkCreate() took " << elapsed.InMicroseconds() << "us";
+  RecordSbAudioSinkLatency(is_first_call
+                               ? kSbAudioSinkCreateHistogram
+                               : kSbAudioSinkCreateSubsequentHistogram,
+                           is_first_call ? "First SbAudioSinkCreate()"
+                                         : "Subsequent SbAudioSinkCreate()",
+                           elapsed);
+}
+
+// Wraps SbAudioSinkGetMinBufferSizeInFrames() and records its latency to UMA.
+int GetMinBufferSizeInFramesWithUmaLatency(
+    StarboardAudioSinkApi* starboard_audio_sink_api,
+    int channels,
+    SbMediaAudioSampleType sample_type,
+    int sampling_frequency_hz) {
+  base::ElapsedTimer timer;
+  int min_buffer_size_in_frames =
+      starboard_audio_sink_api->GetMinBufferSizeInFrames(channels, sample_type,
+                                                         sampling_frequency_hz);
+  RecordSbAudioSinkLatency(kSbAudioSinkGetMinBufferSizeInFramesHistogram,
+                           "SbAudioSinkGetMinBufferSizeInFrames()",
+                           timer.Elapsed());
+  return min_buffer_size_in_frames;
 }
 
 // Wraps SbAudioSinkCreate() and records its latency to UMA.
 SbAudioSink CreateSbAudioSinkWithUmaLatency(
+    StarboardAudioSinkApi* starboard_audio_sink_api,
     int channels,
     int sampling_frequency_hz,
     SbMediaAudioSampleType audio_sample_type,
@@ -68,7 +97,7 @@ SbAudioSink CreateSbAudioSinkWithUmaLatency(
     SbAudioSinkConsumeFramesFunc consume_frames_func,
     void* context) {
   base::ElapsedTimer timer;
-  SbAudioSink audio_sink = SbAudioSinkCreate(
+  SbAudioSink audio_sink = starboard_audio_sink_api->Create(
       channels, sampling_frequency_hz, audio_sample_type,
       audio_frame_storage_type, frame_buffers, frames_per_channel,
       update_source_status_func, consume_frames_func, context);
@@ -78,12 +107,19 @@ SbAudioSink CreateSbAudioSinkWithUmaLatency(
 }  // namespace
 
 void SbAudioSinkDeleter::operator()(SbAudioSink sink) const {
-  SbAudioSinkDestroy(sink);
+  base::ElapsedTimer timer;
+  api->Destroy(sink);
+  RecordSbAudioSinkLatency(kSbAudioSinkDestroyHistogram, "SbAudioSinkDestroy()",
+                           timer.Elapsed());
 }
 
 CobaltAudioRendererSink::CobaltAudioRendererSink(
-    scoped_refptr<base::SequencedTaskRunner> sink_task_runner)
-    : sink_task_runner_(std::move(sink_task_runner)) {}
+    scoped_refptr<base::SequencedTaskRunner> sink_task_runner,
+    StarboardAudioSinkApi* starboard_audio_sink_api)
+    : sink_task_runner_(std::move(sink_task_runner)),
+      starboard_audio_sink_api_(starboard_audio_sink_api) {
+  CHECK(starboard_audio_sink_api_);
+}
 
 CobaltAudioRendererSink::~CobaltAudioRendererSink() = default;
 
@@ -163,8 +199,9 @@ void CobaltAudioRendererSink::StartInternal() {
 
   frames_per_channel_ = std::max(
       AlignUp(
-          SbAudioSinkGetMinBufferSizeInFrames(
-              params_.channels(), output_sample_type_, params_.sample_rate()) +
+          GetMinBufferSizeInFramesWithUmaLatency(
+              starboard_audio_sink_api_, params_.channels(),
+              output_sample_type_, params_.sample_rate()) +
               frames_per_render_buffer * kDefaultFramesPerRenderBufferPadding,
           frames_per_render_buffer),
       frames_per_render_buffer * kDefaultFramesPerRenderBufferPaddingMax);
@@ -221,11 +258,14 @@ void CobaltAudioRendererSink::FlushInternal() {
 
 CobaltAudioRendererSink::AudioSinkUniquePtr
 CobaltAudioRendererSink::CreateAudioSink(int sampling_frequency_hz) {
-  return AudioSinkUniquePtr(CreateSbAudioSinkWithUmaLatency(
-      params_.channels(), sampling_frequency_hz, output_sample_type_,
-      kSbMediaAudioFrameStorageTypeInterleaved, &output_frame_buffers_[0],
-      frames_per_channel_, &CobaltAudioRendererSink::UpdateSourceStatusFunc,
-      &CobaltAudioRendererSink::ConsumeFramesFunc, /*context=*/this));
+  return AudioSinkUniquePtr(
+      CreateSbAudioSinkWithUmaLatency(
+          starboard_audio_sink_api_, params_.channels(), sampling_frequency_hz,
+          output_sample_type_, kSbMediaAudioFrameStorageTypeInterleaved,
+          &output_frame_buffers_[0], frames_per_channel_,
+          &CobaltAudioRendererSink::UpdateSourceStatusFunc,
+          &CobaltAudioRendererSink::ConsumeFramesFunc, /*context=*/this),
+      SbAudioSinkDeleter{starboard_audio_sink_api_});
 }
 
 bool CobaltAudioRendererSink::SetVolume(double volume) {

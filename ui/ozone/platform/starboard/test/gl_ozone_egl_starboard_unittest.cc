@@ -16,6 +16,7 @@
 
 #include <cstring>
 
+#include "base/auto_reset.h"
 #include "starboard/egl.h"
 #include "starboard/gles.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -46,6 +47,38 @@ SbEglCastsToProperFunctionPointerType FakeGetProcAddress(const char* name) {
 
 void FakeGlClear(SbGlBitfield mask) {}
 
+// Holds fake EGL_NO_DISPLAY query results and call counts for Starboard ANGLE
+// detection unit tests.
+struct FakeClientQueryState {
+  const char* extensions = nullptr;
+  const char* version = nullptr;
+  int version_query_count = 0;
+  int get_error_count = 0;
+};
+
+FakeClientQueryState* g_fake_query_state = nullptr;
+
+SbEglInt32 FakeGetError() {
+  if (g_fake_query_state) {
+    ++g_fake_query_state->get_error_count;
+  }
+  return SB_EGL_BAD_DISPLAY;
+}
+
+const char* FakeClientQueryString(SbEglDisplay display, SbEglInt32 name) {
+  if (display != SB_EGL_NO_DISPLAY || !g_fake_query_state) {
+    return nullptr;
+  }
+  if (name == SB_EGL_EXTENSIONS) {
+    return g_fake_query_state->extensions;
+  }
+  if (name == SB_EGL_VERSION) {
+    ++g_fake_query_state->version_query_count;
+    return g_fake_query_state->version;
+  }
+  return nullptr;
+}
+
 }  // namespace
 
 // Verifies that Starboard EGL client extension parsing matches the exact
@@ -60,6 +93,87 @@ TEST(GLOzoneEGLStarboardTest, DetectsAngleClientExtension) {
       "EGL_ANGLE_platform_angle"));
   EXPECT_TRUE(GLOzoneEGLStarboard::HasAnglePlatformExtension(
       "EGL_EXT_client_extensions EGL_ANGLE_platform_angle EGL_KHR_debug"));
+}
+
+// Verifies that Starboard EGL client version parsing recognizes ANGLE version
+// strings while rejecting Android 10+ META-EGL and non-ANGLE drivers.
+TEST(GLOzoneEGLStarboardTest, DetectsAngleEglVersion) {
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion(nullptr));
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion(""));
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion("1.4"));
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion("1.5"));
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion("1.5 Android META-EGL"));
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsAngleEglVersion("1.5 TRIANGLE"));
+  EXPECT_TRUE(GLOzoneEGLStarboard::IsAngleEglVersion(
+      "1.5 (ANGLE 2.1.0 git hash: unknown hash)"));
+  EXPECT_TRUE(GLOzoneEGLStarboard::IsAngleEglVersion("1.4 (ANGLE 2.1.0.0)"));
+}
+
+// Verifies that when Evergreen Cobalt initializes graphics on Android 10+
+// devices (whose META-EGL loader advertises EGL_ANGLE_platform_angle alongside
+// "1.5 Android META-EGL"), IsStarboardEglANGLE returns false so Cobalt loads
+// its bundled ANGLE, while still returning true on a genuine Starboard ANGLE
+// implementation and avoiding EGL_VERSION queries on legacy EGL 1.4 drivers.
+TEST(GLOzoneEGLStarboardTest, DistinguishesAngleFromAndroidMetaEgl) {
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(nullptr));
+
+  SbEglInterface egl = {};
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+
+  egl.eglQueryString = &FakeClientQueryString;
+  egl.eglGetError = &FakeGetError;
+  FakeClientQueryState state;
+  base::AutoReset<FakeClientQueryState*> scoped_state(&g_fake_query_state,
+                                                      &state);
+
+  // Android 10+ META-EGL advertises EGL_ANGLE_platform_angle without being
+  // ANGLE itself.
+  state.extensions =
+      "EGL_EXT_client_extensions EGL_ANGLE_platform_angle EGL_KHR_debug";
+  state.version = "1.5 Android META-EGL";
+  state.version_query_count = 0;
+  state.get_error_count = 0;
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+  EXPECT_EQ(state.version_query_count, 1);
+  EXPECT_EQ(state.get_error_count, 0);
+
+  // Genuine Starboard ANGLE (e.g. desktop Linux modular builds).
+  state.version = "1.5 (ANGLE 2.1.0 git hash: unknown hash)";
+  state.version_query_count = 0;
+  state.get_error_count = 0;
+  EXPECT_TRUE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+  EXPECT_EQ(state.version_query_count, 1);
+  EXPECT_EQ(state.get_error_count, 0);
+
+  // Legacy EGL 1.4 without EGL_ANGLE_platform_angle short-circuits before
+  // querying EGL_VERSION on EGL_NO_DISPLAY.
+  state.extensions = "EGL_EXT_client_extensions";
+  state.version = nullptr;
+  state.version_query_count = 0;
+  state.get_error_count = 0;
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+  EXPECT_EQ(state.version_query_count, 0);
+  EXPECT_EQ(state.get_error_count, 0);
+
+  // Legacy EGL 1.4 lacking EGL_EXT_client_extensions returns nullptr for
+  // client extensions and drains EGL_BAD_DISPLAY via eglGetError().
+  state.extensions = nullptr;
+  state.version = nullptr;
+  state.version_query_count = 0;
+  state.get_error_count = 0;
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+  EXPECT_EQ(state.version_query_count, 0);
+  EXPECT_EQ(state.get_error_count, 1);
+
+  // Driver advertising EGL_ANGLE_platform_angle but rejecting EGL_NO_DISPLAY
+  // EGL_VERSION drains EGL_BAD_DISPLAY via eglGetError().
+  state.extensions = "EGL_EXT_client_extensions EGL_ANGLE_platform_angle";
+  state.version = nullptr;
+  state.version_query_count = 0;
+  state.get_error_count = 0;
+  EXPECT_FALSE(GLOzoneEGLStarboard::IsStarboardEglANGLE(&egl));
+  EXPECT_EQ(state.version_query_count, 1);
+  EXPECT_EQ(state.get_error_count, 1);
 }
 
 // Verifies the Starboard EGL/GLES entry point lookup: SbEglInterface first,
