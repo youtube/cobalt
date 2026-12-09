@@ -15,7 +15,10 @@
 #ifndef COBALT_BROWSER_PROXY_SERVER_SUPPORT_H_
 #define COBALT_BROWSER_PROXY_SERVER_SUPPORT_H_
 
+#include <optional>
+
 #include "base/functional/callback_forward.h"
+#include "base/time/time.h"
 
 namespace network {
 namespace mojom {
@@ -40,6 +43,10 @@ void ConfigureProxyFromCommandLineIfNeeded(
 // Overrides the V8 initialization check used to defer PAC resolver creation in
 // --single-process mode. Pass a null callback to restore the default check.
 void SetIsV8InitializedForTesting(base::RepeatingCallback<bool()> callback);
+
+// Overrides the timeout for waiting on V8 initialization in --single-process
+// mode. Pass std::nullopt to restore the default timeout.
+void SetV8InitWaitTimeoutForTesting(std::optional<base::TimeDelta> timeout);
 
 }  // namespace browser
 }  // namespace cobalt

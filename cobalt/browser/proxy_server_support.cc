@@ -14,7 +14,9 @@
 
 #include "cobalt/browser/proxy_server_support.h"
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -32,6 +34,7 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+#include "net/base/net_errors.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/proxy_resolution/proxy_config_with_annotation.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -46,15 +49,26 @@ namespace browser {
 namespace {
 
 constexpr base::TimeDelta kWaitForV8InitRetryDelay = base::Milliseconds(10);
+constexpr base::TimeDelta kWaitForV8InitTimeout = base::Seconds(10);
 
 base::RepeatingCallback<bool()>& GetIsV8InitializedOverride() {
   static base::NoDestructor<base::RepeatingCallback<bool()>> callback;
   return *callback;
 }
 
+std::optional<base::TimeDelta>& GetV8InitWaitTimeoutOverride() {
+  static std::optional<base::TimeDelta> timeout;
+  return timeout;
+}
+
 bool IsV8Initialized() {
   const auto& override_cb = GetIsV8InitializedOverride();
   return override_cb ? override_cb.Run() : gin::IsolateHolder::Initialized();
+}
+
+base::TimeDelta GetV8InitWaitTimeout() {
+  const auto& override_timeout = GetV8InitWaitTimeoutOverride();
+  return override_timeout.value_or(kWaitForV8InitTimeout);
 }
 
 class CobaltMojoProxyResolverFactory
@@ -87,15 +101,27 @@ class CobaltMojoProxyResolverFactory
     // configuration without racing or mutating V8 flags.
     if (content::RenderProcessHost::run_renderer_in_process() &&
         !IsV8Initialized()) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-          FROM_HERE,
-          base::BindOnce(&CobaltMojoProxyResolverFactory::CreateResolver,
-                         weak_factory_.GetWeakPtr(), pac_script,
-                         std::move(receiver), std::move(client)),
-          kWaitForV8InitRetryDelay);
+      mojo::Remote<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+          remote_client(std::move(client));
+      if (!remote_client.is_connected()) {
+        return;
+      }
+      const base::TimeTicks deadline =
+          base::TimeTicks::Now() + GetV8InitWaitTimeout();
+      PostCreateResolverRetry(pac_script, std::move(receiver),
+                              std::move(remote_client), deadline);
       return;
     }
 
+    ForwardCreateResolver(pac_script, std::move(receiver), std::move(client));
+  }
+
+ private:
+  void ForwardCreateResolver(
+      const std::string& pac_script,
+      mojo::PendingReceiver<proxy_resolver::mojom::ProxyResolver> receiver,
+      mojo::PendingRemote<
+          proxy_resolver::mojom::ProxyResolverFactoryRequestClient> client) {
     if (!factory_) {
       factory_ = std::make_unique<proxy_resolver::ProxyResolverFactoryImpl>(
           remote_.BindNewPipeAndPassReceiver());
@@ -104,7 +130,47 @@ class CobaltMojoProxyResolverFactory
     remote_->CreateResolver(pac_script, std::move(receiver), std::move(client));
   }
 
- private:
+  void PostCreateResolverRetry(
+      const std::string& pac_script,
+      mojo::PendingReceiver<proxy_resolver::mojom::ProxyResolver> receiver,
+      mojo::Remote<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+          remote_client,
+      base::TimeTicks deadline) {
+    const base::TimeDelta remaining = deadline - base::TimeTicks::Now();
+    if (remaining <= base::TimeDelta()) {
+      LOG(WARNING) << "Timed out waiting for V8 initialization before creating "
+                      "PAC proxy resolver.";
+      remote_client->ReportResult(net::ERR_TIMED_OUT);
+      return;
+    }
+
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            &CobaltMojoProxyResolverFactory::RetryCreateResolverAfterV8Init,
+            weak_factory_.GetWeakPtr(), pac_script, std::move(receiver),
+            std::move(remote_client), deadline),
+        std::min(kWaitForV8InitRetryDelay, remaining));
+  }
+
+  void RetryCreateResolverAfterV8Init(
+      const std::string& pac_script,
+      mojo::PendingReceiver<proxy_resolver::mojom::ProxyResolver> receiver,
+      mojo::Remote<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+          remote_client,
+      base::TimeTicks deadline) {
+    if (!remote_client.is_connected()) {
+      return;
+    }
+    if (IsV8Initialized()) {
+      ForwardCreateResolver(pac_script, std::move(receiver),
+                            remote_client.Unbind());
+      return;
+    }
+    PostCreateResolverRetry(pac_script, std::move(receiver),
+                            std::move(remote_client), deadline);
+  }
+
   std::unique_ptr<proxy_resolver::ProxyResolverFactoryImpl> factory_;
   mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> remote_;
   base::WeakPtrFactory<CobaltMojoProxyResolverFactory> weak_factory_{this};
@@ -114,6 +180,10 @@ class CobaltMojoProxyResolverFactory
 
 void SetIsV8InitializedForTesting(base::RepeatingCallback<bool()> callback) {
   GetIsV8InitializedOverride() = std::move(callback);
+}
+
+void SetV8InitWaitTimeoutForTesting(std::optional<base::TimeDelta> timeout) {
+  GetV8InitWaitTimeoutOverride() = timeout;
 }
 
 void ConfigureProxyFromCommandLineIfNeeded(
