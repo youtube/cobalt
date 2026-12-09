@@ -182,6 +182,49 @@ BASE_EXPORT BASE_DECLARE_FEATURE(
 // (--enable-features=CobaltReduceStarboardThreadStackSize).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltReduceStarboardThreadStackSize);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+// When enabled, activates adaptive MSE video buffer eviction policies in
+// SourceBufferStream (quantized {31 s, 21 s, 11 s} back-horizon ladder with
+// 12 MiB small-video retention floor, pool-slack gating, and unreachable
+// disjoint-range pruning with bounded +100 s ahead-preload protection).
+// Disabled by default; when disabled, stock Chromium MSE eviction applies
+// verbatim. Parameters remain Finch-overridable under the "CobaltMseEviction:"
+// prefix to match h5vcc.experiments featureParam keys.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMseEviction);
+// Byte budget in MiB for the adaptive quantized {31 s, 21 s, 11 s} video
+// back-horizon ladder when back_ms < 0. Non-positive disables adaptive
+// back-horizon eviction.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionBackBudgetMb);
+// Optional fixed back-horizon override in ms: evict whole GOPs ending before
+// |playhead - back_ms|. Negative (default) uses the adaptive quantized
+// {31 s, 21 s, 11 s} ladder driven by back_budget_mb; non-negative overrides
+// with a fixed horizon.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionBackMs);
+// Reachability horizon in ms: drop buffered ranges the playhead cannot reach
+// within this duration (including ranges ahead left by a backward seek).
+// Non-positive disables reachability eviction.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltMseEvictionReachMs);
+
+// When enabled together with kCobaltMseEviction, activates the OS
+// memory-pressure back-horizon ladder in SourceBufferStream and registers
+// DemuxerManager's MemoryPressureListener without enabling stock
+// kMemoryPressureBasedSourceBufferGC: MODERATE steps down one rung with an
+// 11 s floor, CRITICAL immediately rescues back-buffer to 1 s (bypassing the
+// 12 MiB floor, pool-slack gating, and ahead-preload protection while
+// preserving the forward buffer), and stale signals decay back to NONE.
+// Intended for platforms with calibrated OS pressure monitors (e.g. Android TV
+// with kEnableCobaltMemoryPressureEvaluator). Has no effect unless
+// kCobaltMseEviction is also enabled. Disabled by default.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMseEvictionPressureLadder);
+
+// When enabled, activates grace-delayed (5 s) per-block release of empty
+// fallback slabs in DecoderBufferAllocator during active playback (retaining
+// at least 8 MiB of warm slabs and starting with on-demand 0 initial capacity).
+// Only applies when the platform media pool is allocated on demand with a
+// positive allocation unit; H5VCC experimental strategies take precedence.
+// Disabled by default; when disabled, stock Starboard pool behavior applies
+// verbatim.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMediaPoolBlockRelease);
 #endif  // BUILDFLAG(IS_COBALT)
 
 BASE_EXPORT BASE_DECLARE_FEATURE(kFeatureParamWithCache);

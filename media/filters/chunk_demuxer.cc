@@ -16,6 +16,11 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/feature_list.h"
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "media/base/audio_decoder_config.h"
 #include "media/base/demuxer.h"
 #include "media/base/media_tracks.h"
@@ -36,6 +41,14 @@
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace {
+
+#if BUILDFLAG(IS_COBALT)
+bool IsCobaltPressureLadderEnabled() {
+  return base::FeatureList::IsEnabled(base::features::kCobaltMseEviction) &&
+         base::FeatureList::IsEnabled(
+             base::features::kCobaltMseEvictionPressureLadder);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Helper to attempt construction of a StreamParser specific to |content_type|
 // and |codecs|.
@@ -220,10 +233,19 @@ void ChunkDemuxerStream::OnMemoryPressure(
   // TODO(sebmarchand): Check if MEMORY_PRESSURE_LEVEL_MODERATE should also be
   // ignored.
   if (memory_pressure_level ==
-      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
   base::AutoLock auto_lock(lock_);
+#if BUILDFLAG(IS_COBALT)
+  if (!stream_) {
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   return stream_->OnMemoryPressure(media_time, memory_pressure_level,
                                    force_instant_gc);
 }
@@ -1017,7 +1039,11 @@ void ChunkDemuxer::OnMemoryPressure(
   // TODO(sebmarchand): Check if MEMORY_PRESSURE_LEVEL_MODERATE should also be
   // ignored.
   if (memory_pressure_level ==
-      base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE
+#if BUILDFLAG(IS_COBALT)
+      && !IsCobaltPressureLadderEnabled()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     return;
   }
   base::AutoLock auto_lock(lock_);

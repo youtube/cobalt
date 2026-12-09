@@ -17,11 +17,18 @@
 #include <sys/mman.h>  // For MADV_COLD
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 #include "base/feature_list.h"
+#include "base/features.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/numerics/safe_conversions.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/trace_event/trace_event.h"
+#include "base/tracing_buildflags.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
@@ -37,6 +44,15 @@ namespace media {
 namespace {
 
 constexpr base::TimeDelta kDefaultPeriodicDecommitInterval = base::Seconds(5);
+
+#if BUILDFLAG(IS_COBALT)
+// Byte-sized warm retention target and grace period for
+// kCobaltMediaPoolBlockRelease: retains ceil(8 MiB / allocation_unit) blocks
+// (at least 1) warm across fast Shorts/seek transitions while releasing excess
+// empty slabs back to the OS after 5 s.
+constexpr size_t kCobaltMediaPoolReleaseRetainBytes = 8 * 1024 * 1024;
+constexpr int64_t kCobaltMediaPoolReleaseGraceUs = 5 * 1000 * 1000;
+#endif  // BUILDFLAG(IS_COBALT)
 
 // The current default AllocatorStrategy is EmbeddedMetadataReuseAllocatorBase.
 // To see more context as to why this is the case, see b/487332929.
@@ -138,6 +154,12 @@ DecoderBuffer::Allocator::Handle DecoderBufferAllocator::Allocate(
   base::AutoLock scoped_lock(mutex_);
 
   EnsureStrategyIsCreated();
+  if (periodic_release_loop_needed_ && !periodic_decommit_state_ &&
+      base::ThreadPoolInstance::Get()) {
+    periodic_decommit_state_ =
+        base::MakeRefCounted<PeriodicDecommitState>(this);
+    SchedulePeriodicDecommitTask_Locked();
+  }
 
   void* p = strategy_->Allocate(type, size);
   CHECK(p);
@@ -325,16 +347,41 @@ base::expected<void, std::string> DecoderBufferAllocator::SetSetting(
   return base::unexpected(name + " isn't a supported setting.");
 }
 
+#if BUILDFLAG(IS_COBALT)
+void DecoderBufferAllocator::SetPerBlockReleaseGraceForTesting(
+    base::TimeDelta grace) {
+  base::AutoLock scoped_lock(mutex_);
+  DCHECK(!strategy_);
+  per_block_release_grace_us_for_testing_ =
+      std::max<int64_t>(0, grace.InMicroseconds());
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 // static
 void DecoderBufferAllocator::OnPeriodicDecommitTask(
     scoped_refptr<PeriodicDecommitState> state) {
-  state->RunIfValid([](DecoderBufferAllocator* allocator) {
+  std::optional<std::pair<size_t, size_t>> released_pool_stats;
+  state->RunIfValid([&released_pool_stats](DecoderBufferAllocator* allocator) {
     base::AutoLock scoped_lock(allocator->mutex_);
     if (allocator->strategy_) {
+      const size_t before_capacity = allocator->strategy_->GetCapacity();
       allocator->strategy_->TryToDecommitOneBlock();
+      const size_t after_capacity = allocator->strategy_->GetCapacity();
+      if (after_capacity != before_capacity) {
+        released_pool_stats.emplace(allocator->strategy_->GetAllocated(),
+                                    after_capacity);
+      }
     }
     allocator->SchedulePeriodicDecommitTask_Locked();
   });
+#if BUILDFLAG(ENABLE_BASE_TRACING)
+  if (released_pool_stats.has_value()) {
+    TRACE_COUNTER("media", "CobaltMse.PoolAllocatedBytes",
+                  base::saturated_cast<int64_t>(released_pool_stats->first));
+    TRACE_COUNTER("media", "CobaltMse.PoolCapacityBytes",
+                  base::saturated_cast<int64_t>(released_pool_stats->second));
+  }
+#endif  // BUILDFLAG(ENABLE_BASE_TRACING)
 }
 
 // static
@@ -409,11 +456,22 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
 
   is_strategy_switch_pending_ = false;
   is_decommit_on_pressure_strategy_ = false;
+  periodic_release_loop_needed_ = false;
 
+  // Strategy precedence:
+  //   H5VCC experimental (V3) > CobaltMediaPoolBlockRelease >
+  //   CobaltDecoderBufferDecommitOnMemoryPressure > Stock.
   if (!experimental_strategy_create_cb_.is_null()) {
     strategy_ = experimental_strategy_create_cb_.Run(initial_capacity_,
                                                      allocation_unit_);
     if (strategy_) {
+#if BUILDFLAG(IS_COBALT)
+      if (base::FeatureList::IsEnabled(
+              base::features::kCobaltMediaPoolBlockRelease)) {
+        LOG(INFO) << "DecoderBufferAllocator: H5VCC experimental strategy "
+                     "takes precedence over CobaltMediaPoolBlockRelease.";
+      }
+#endif  // BUILDFLAG(IS_COBALT)
       if (is_suspended_) {
         strategy_->SetSuspended(true);
       }
@@ -424,6 +482,57 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
     LOG(WARNING) << "Failed to create the requested DecoderBufferAllocator "
                     "strategy. Falling back to default.";
   }
+
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltMediaPoolBlockRelease)) {
+    if (!is_memory_pool_allocated_on_demand_) {
+      LOG(INFO) << "DecoderBufferAllocator: skipping "
+                   "CobaltMediaPoolBlockRelease because platform media pool "
+                   "is not allocated on demand.";
+    } else if (allocation_unit_ <= 0) {
+      LOG(WARNING) << "DecoderBufferAllocator: skipping "
+                      "CobaltMediaPoolBlockRelease because allocation_unit is "
+                   << allocation_unit_ << ".";
+    } else {
+      if (base::FeatureList::IsEnabled(
+              media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
+        LOG(INFO) << "DecoderBufferAllocator: CobaltMediaPoolBlockRelease "
+                     "takes precedence over "
+                     "CobaltDecoderBufferDecommitOnMemoryPressure.";
+      }
+      const size_t unit = static_cast<size_t>(allocation_unit_);
+      const size_t retain_blocks = std::max<size_t>(
+          1, (kCobaltMediaPoolReleaseRetainBytes - 1) / unit + 1);
+      const int64_t grace_us = per_block_release_grace_us_for_testing_.value_or(
+          kCobaltMediaPoolReleaseGraceUs);
+      Strategy::ExperimentConfig strategy_config;
+      strategy_config.initial_capacity = 0;
+      strategy_config.allocation_increment = unit;
+      strategy_config.retain_blocks = retain_blocks;
+      strategy_config.allocate_with_page_alignment = true;
+      strategy_config.release_empty_fallback_blocks = true;
+      strategy_config.per_block_release_grace_us = grace_us;
+      strategy_ =
+          std::make_unique<DefaultReuseAllocatorStrategy>(strategy_config);
+      if (grace_us > 0) {
+        periodic_release_loop_needed_ = true;
+        if (!periodic_decommit_state_ && base::ThreadPoolInstance::Get()) {
+          periodic_decommit_state_ =
+              base::MakeRefCounted<PeriodicDecommitState>(this);
+          SchedulePeriodicDecommitTask_Locked();
+        }
+      }
+      LOG(INFO)
+          << "DecoderBufferAllocator is using DefaultReuseAllocatorStrategy "
+             "with CobaltMediaPoolBlockRelease. initial_capacity: 0"
+          << ", allocation_increment: " << unit
+          << ", retain_blocks: " << retain_blocks
+          << ", release_grace_us: " << grace_us;
+      return;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
