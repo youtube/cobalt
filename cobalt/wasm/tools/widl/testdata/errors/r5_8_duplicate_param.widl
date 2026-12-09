@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.8]
+interface r5_8_duplicate_param {
+MODULE_IMPORT void send(uint32_t x, double x);
+}

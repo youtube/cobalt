@@ -1,0 +1,14 @@
+// expect: 8: error: [R5.3]
+// expect: 9: error: [R5.3]
+// expect: 10: error: [R5.3]
+// expect: 11: error: [R5.3]
+// expect: 12: error: [R5.3]
+// expect: 13: error: [R5.3]
+interface r5_3_invalid_camel_enum {
+enum HTTPServer { A = 0 };
+enum XRay { A = 0 };
+enum Size2D { A = 0 };
+enum S { A = 0 };
+enum videoCodec { A = 0 };
+enum Video_Codec { A = 0 };
+}

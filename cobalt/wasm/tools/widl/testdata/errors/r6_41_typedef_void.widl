@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.41]
+interface r6_41_typedef_void {
+typedef void Unit;
+}

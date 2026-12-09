@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.12]
+#include "a.widl"
+interface b {
+const uint32_t X = a::Box::VAL;
+}

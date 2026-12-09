@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.11]
+interface r5_11_qualify_current_interface {
+typedef uint32_t Handle;
+MODULE_IMPORT void destroy(r5_11_qualify_current_interface::Handle h);
+}

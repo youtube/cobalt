@@ -1,0 +1,3 @@
+interface a {
+enum State { OK = 1 };
+}

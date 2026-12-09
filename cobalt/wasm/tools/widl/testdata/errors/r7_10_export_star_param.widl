@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.10]
+interface r7_10_export_star_param {
+MODULE_EXPORT void on_read(uint32_t* out);
+}

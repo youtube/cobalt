@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.1]
+interface r4_1_control_char_outside {
+const uint32_t X = 1;
+}

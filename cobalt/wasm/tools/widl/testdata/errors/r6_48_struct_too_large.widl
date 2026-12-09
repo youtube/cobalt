@@ -1,0 +1,7 @@
+// expect: 3: error: [R6.48]
+interface r6_48_struct_too_large {
+struct TooBig {
+  int64_t head;
+  ARRAY(uint8_t, (1 << 32) - 15) body;
+};
+}

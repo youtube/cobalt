@@ -1,0 +1,13 @@
+// R6.13: the typedef decides the kind of the constant expression, as the
+// type that it names does.
+// expect: 10: error: [R6.13]
+// expect: 11: error: [R6.13]
+// expect: 12: error: [R6.13]
+#include "runtime.widl"
+interface r6_13_const_of_a_typedef_wrong_expression {
+typedef uint32_t Handle;
+typedef double Seconds;
+const Handle A = 1.5;
+const Seconds B = 1 << 2;
+const Handle C = "one";
+}

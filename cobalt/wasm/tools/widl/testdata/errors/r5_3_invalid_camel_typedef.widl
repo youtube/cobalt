@@ -1,0 +1,14 @@
+// expect: 8: error: [R5.3]
+// expect: 9: error: [R5.3]
+// expect: 10: error: [R5.3]
+// expect: 11: error: [R5.3]
+// expect: 12: error: [R5.3]
+// expect: 13: error: [R5.3]
+interface r5_3_invalid_camel_typedef {
+typedef uint32_t HTTPServer;
+typedef uint32_t XRay;
+typedef uint32_t Size2D;
+typedef uint32_t S;
+typedef uint32_t videoCodec;
+typedef uint32_t Video_Codec;
+}
