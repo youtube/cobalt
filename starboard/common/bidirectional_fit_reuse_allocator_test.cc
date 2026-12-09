@@ -185,6 +185,30 @@ class BidirectionalFitReuseAllocatorTest : public ::testing::Test {
     fallback_allocator_.reset(fallback_allocator.release());
   }
 
+  void ResetAllocatorWithPerBlockRelease(size_t allocation_increment,
+                                         size_t retain_blocks,
+                                         int64_t grace_delay_us) {
+    void* tmp = nullptr;
+    std::ignore = posix_memalign(&tmp, Allocator::kMinAlignment, kBufferSize);
+    buffer_.reset(static_cast<uint8_t*>(tmp));
+
+    auto fallback_allocator =
+        std::make_unique<MockDecommitAllocator>(buffer_.get(), kBufferSize);
+    mock_fallback_allocator_ = fallback_allocator.get();
+
+    allocator_ =
+        std::make_unique<BidirectionalFitReuseAllocator<ReuseAllocatorBase>>(
+            mock_fallback_allocator_, /*initial_capacity=*/0,
+            /*small_allocation_threshold=*/512, allocation_increment,
+            /*enable_decommit_on_idle=*/false, retain_blocks,
+            /*conservative_decommit_blocks=*/0,
+            /*aggressive_decommit_on_suspend=*/false,
+            /*memset_on_reclaim=*/false, /*mark_as_cold_on_reclaim=*/false);
+    allocator_->SetReleaseEmptyFallbackBlocks(true, grace_delay_us);
+
+    fallback_allocator_.reset(fallback_allocator.release());
+  }
+
   std::unique_ptr<uint8_t, AlignedMemoryDeleter> buffer_;
   std::unique_ptr<FixedNoFreeAllocator> fallback_allocator_;
   MockDecommitAllocator* mock_fallback_allocator_ = nullptr;
@@ -746,6 +770,108 @@ TYPED_TEST(BidirectionalFitReuseAllocatorTest,
             Allocator::DecommitMode::kAggressive);
   EXPECT_EQ(this->mock_fallback_allocator_->decommits[1].mode,
             Allocator::DecommitMode::kAggressive);
+}
+
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           PerBlockReleaseImmediateRespectsRetainBlocks) {
+  constexpr size_t kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+
+  this->ResetAllocatorWithPerBlockRelease(kSlabSize, /*retain_blocks=*/1,
+                                          /*grace_delay_us=*/0);
+
+  void* b0 = this->allocator_->Allocate(kAllocSize);
+  void* b1 = this->allocator_->Allocate(kAllocSize);
+  void* b2 = this->allocator_->Allocate(kAllocSize);
+  void* b3 = this->allocator_->Allocate(kAllocSize);
+  ASSERT_NE(b0, nullptr);
+  ASSERT_NE(b1, nullptr);
+  ASSERT_NE(b2, nullptr);
+  ASSERT_NE(b3, nullptr);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 4 * kSlabSize);
+
+  // Keep b0 live while emptying slabs 1, 2, 3 during active playback.
+  // Slab 1 stays retained (1 <= retain_blocks=1).
+  this->allocator_->Free(b1);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 4 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  // Slabs 2 and 3 exceed retain_blocks=1 and release immediately (Decommit +
+  // Free), even though FixedNoFreeAllocator backed them at contiguous
+  // addresses (confirming cross-slab merging is prevented).
+  this->allocator_->Free(b2);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 3 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].mode,
+            Allocator::DecommitMode::kAggressive);
+
+  this->allocator_->Free(b3);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 2 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 2U);
+
+  // Re-allocating reuses the retained empty slab without growing capacity.
+  void* b4 = this->allocator_->Allocate(kAllocSize);
+  ASSERT_NE(b4, nullptr);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 2 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 2U);
+
+  // Draining to zero retains 1 slab and releases the other.
+  this->allocator_->Free(b4);
+  this->allocator_->Free(b0);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 1 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 3U);
+}
+
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           PerBlockReleaseGraceDelayReusesBeforeExpiryAndReleasesAfter) {
+  constexpr size_t kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+  constexpr int64_t kGraceUs = 60'000'000;  // 60 s (immune to test jitter).
+
+  this->ResetAllocatorWithPerBlockRelease(kSlabSize, /*retain_blocks=*/1,
+                                          kGraceUs);
+
+  void* b0 = this->allocator_->Allocate(kAllocSize);
+  void* b1 = this->allocator_->Allocate(kAllocSize);
+  void* b2 = this->allocator_->Allocate(kAllocSize);
+  void* b3 = this->allocator_->Allocate(kAllocSize);
+  ASSERT_NE(b0, nullptr);
+  ASSERT_NE(b1, nullptr);
+  ASSERT_NE(b2, nullptr);
+  ASSERT_NE(b3, nullptr);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 4 * kSlabSize);
+
+  const int64_t before_free_us = CurrentMonotonicTime();
+  this->allocator_->Free(b1);
+  this->allocator_->Free(b2);
+  this->allocator_->Free(b3);
+  // Flush deferred frees and stage excess slabs 2 & 3 at |before_free_us|.
+  this->allocator_->TryToDecommitOneBlock(before_free_us);
+  const int64_t after_stage_us = CurrentMonotonicTime();
+
+  // Before grace delay expires: nothing released yet.
+  this->allocator_->TryToDecommitOneBlock(before_free_us + kGraceUs - 1);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 4 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  // Re-allocating 2 slabs before grace expires reuses retained slab 1 and
+  // staged hot slab 2 with zero decommits and zero capacity growth.
+  void* r1 = this->allocator_->Allocate(kAllocSize);
+  void* r2 = this->allocator_->Allocate(kAllocSize);
+  ASSERT_NE(r1, nullptr);
+  ASSERT_NE(r2, nullptr);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 4 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  // Once grace delay expires, the remaining unused staged slab (slab 3) is
+  // released back to the fallback allocator.
+  this->allocator_->TryToDecommitOneBlock(after_stage_us + kGraceUs);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 3 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+
+  this->allocator_->Free(r2);
+  this->allocator_->Free(r1);
+  this->allocator_->Free(b0);
 }
 
 }  // namespace starboard

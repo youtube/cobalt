@@ -40,9 +40,11 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
   // Constructs a strategy with explicit decommit configurations.
   explicit BidirectionalFitDecoderBufferAllocatorStrategy(
       const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
-      : fallback_allocator_(config.enable_decommit_on_idle ||
-                                config.enable_decommit_only_on_memory_pressure,
-                            config.allocate_with_page_alignment),
+      : fallback_allocator_(
+            config.enable_decommit_on_idle ||
+                config.enable_decommit_only_on_memory_pressure ||
+                config.release_empty_fallback_blocks,
+            config.allocate_with_page_alignment),
         bidirectional_fit_allocator_(
             &fallback_allocator_,
             config.initial_capacity,
@@ -54,7 +56,12 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
             config.aggressive_decommit_on_suspend,
             config.memset_on_reclaim,
             config.mark_as_cold_on_reclaim,
-            config.enable_decommit_only_on_memory_pressure) {}
+            config.enable_decommit_only_on_memory_pressure) {
+    if (config.release_empty_fallback_blocks) {
+      bidirectional_fit_allocator_.SetReleaseEmptyFallbackBlocks(
+          true, config.per_block_release_grace_us);
+    }
+  }
 
   void* Allocate(DemuxerStream::Type type, size_t size) override {
     return bidirectional_fit_allocator_.Allocate(size);

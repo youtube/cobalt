@@ -66,6 +66,16 @@ class ReuseAllocatorBase : public Allocator {
   // Decommits one pending idle block once the grace delay has elapsed.
   void TryToDecommitOneBlock(int64_t now_us = CurrentMonotonicTime());
 
+  // Enables or disables returning empty fallback blocks to
+  // |fallback_allocator_| during active playback. When enabled, empty blocks
+  // beyond |retain_blocks_| are staged and released (Decommit(kAggressive) +
+  // Free) after |grace_delay_us| (0 = immediately).
+  void SetReleaseEmptyFallbackBlocks(bool release_empty_fallback_blocks,
+                                     int64_t grace_delay_us = 0) {
+    release_empty_fallback_blocks_ = release_empty_fallback_blocks;
+    per_block_release_grace_us_ = grace_delay_us > 0 ? grace_delay_us : 0;
+  }
+
  protected:
   // TODO(b/454441375): Refactor positional boolean parameters into an Options
   // struct to prevent argument ordering mistakes.
@@ -98,13 +108,72 @@ class ReuseAllocatorBase : public Allocator {
   // Reclaims all backing allocations to the base idle pool (subclass-driven).
   void ReclaimFallbackBlocks();
 
+  // Returns true if |[address, address + size)| spans the entire active
+  // fallback block at |fallback_index|.
+  bool IsFullFallbackBlock(intptr_t fallback_index,
+                           const void* address,
+                           size_t size) const;
+
+  // Returns the highest fully-free fallback block in |free_blocks| if more than
+  // |retain_blocks_| of its blocks are fully free, and |free_blocks.end()|
+  // otherwise. Idle blocks kept by ReleaseIdleFallbackBlocks() are not in
+  // |free_blocks| and are not counted: later allocations reuse them before
+  // requesting new blocks, unless they are too small or misaligned for the
+  // block being requested. Until the pool next drains, up to |retain_blocks_|
+  // such idle blocks can therefore be held on top of the |retain_blocks_|
+  // fully-free blocks.
+  template <typename FreeBlockSet>
+  typename FreeBlockSet::iterator FindFullFreeBlockToRelease(
+      FreeBlockSet& free_blocks) const {
+    size_t full_free_blocks = 0;
+    auto highest_full_free_it = free_blocks.end();
+    for (auto it = free_blocks.begin(); it != free_blocks.end(); ++it) {
+      if (IsFullFallbackBlock(it->fallback_allocation_index(), it->address(),
+                              it->size())) {
+        ++full_free_blocks;
+        highest_full_free_it = it;
+      }
+    }
+    return full_free_blocks > retain_blocks_ ? highest_full_free_it
+                                             : free_blocks.end();
+  }
+
+  bool release_empty_fallback_blocks() const {
+    return release_empty_fallback_blocks_;
+  }
+
+  int64_t per_block_release_grace_us() const {
+    return per_block_release_grace_us_;
+  }
+
+  bool has_pending_releases() const { return has_pending_releases_; }
+
+  // Stages an empty fallback block for release (or releases it immediately if
+  // |per_block_release_grace_us_| is 0 or the app is suspended).
+  void StageFallbackBlockForRelease(intptr_t fallback_index, int64_t now_us);
+
+  // Releases staged empty fallback blocks whose grace delay has elapsed.
+  // Returns the number of blocks released.
+  size_t ReleaseExpiredFallbackBlocks(int64_t now_us);
+
+  // Handles whole-pool drain to zero allocated bytes when per-block release is
+  // enabled, retaining up to |retain_blocks_| blocks and staging/releasing the
+  // rest.
+  void ReleaseIdleFallbackBlocks(int64_t now_us);
+
+  // Subclass hook to flush deferred frees before checking/releasing empty
+  // blocks (e.g. during periodic decommit or suspend).
+  virtual void FlushPendingFrees(int64_t now_us) {}
+
   // Enumerates fallback backing allocations. Templated to allow zero-cost
   // compiler inlining for capturing lambdas and avoid std::function overhead.
   template <typename Func>
   void EnumerateFallbackAllocations(Func callback) const {
     for (size_t i = 0; i < fallback_allocations_.size(); ++i) {
-      callback(static_cast<intptr_t>(i), fallback_allocations_[i].address,
-               fallback_allocations_[i].size);
+      if (fallback_allocations_[i].address != nullptr) {
+        callback(static_cast<intptr_t>(i), fallback_allocations_[i].address,
+                 fallback_allocations_[i].size);
+      }
     }
   }
 
@@ -122,16 +191,27 @@ class ReuseAllocatorBase : public Allocator {
     kIdleFreed,
     // Reclaimed to base pool, successfully decommitted via MADV_DONTNEED.
     kIdleDecommitted,
+    // Empty during playback, awaiting per-block release grace delay before
+    // Decommit(kAggressive) + Free. Still committed in RAM for zero-fault
+    // reuse if needed before grace expires.
+    kIdlePendingRelease,
+    // Freed back to fallback_allocator_; slot may be reused.
+    kReleased,
   };
 
   struct FallbackAllocation {
     void* address;
     size_t size;
     BlockState state = kActiveInUse;
+    int64_t idle_since_us = 0;
 
     FallbackAllocation(void* init_address, size_t init_size)
         : address(init_address), size(init_size) {}
   };
+
+  // Immediately decommits and frees a single fallback block back to
+  // |fallback_allocator_| and decrements |capacity_|.
+  void ReleaseFallbackBlock(intptr_t fallback_index);
 
   // We will allocate from the given allocator whenever we can't find pre-used
   // memory to allocate.
@@ -174,6 +254,11 @@ class ReuseAllocatorBase : public Allocator {
 
   // Whether the application is currently suspended.
   bool is_suspended_ = false;
+
+  // Per-block release of empty fallback blocks during active playback.
+  bool release_empty_fallback_blocks_ = false;
+  int64_t per_block_release_grace_us_ = 0;
+  bool has_pending_releases_ = false;
 };
 
 }  // namespace starboard
