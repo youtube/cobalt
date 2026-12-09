@@ -63,7 +63,7 @@ jobs:
       PLATFORM: ${{ inputs.platform }}
     if: |
       github.event.action != 'labeled' ||
-      (github.event.pull_request.merged == false && (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test'))
+      (github.event.pull_request.merged == false && (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test' || github.event.label.name == 'runcheck'))
     timeout-minutes: 10
     steps:
       - name: Restore CI Essentials
