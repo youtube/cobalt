@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
@@ -49,6 +50,8 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 
 constexpr auto kDefaultTimeout = std::chrono::milliseconds(3000);
+constexpr int kSuspendSignals[] = {SIGUSR1, SIGUSR2, SIGCONT,
+                                   SIGTSTP, SIGPWR,  SIGWINCH};
 
 // -----------------------------------------------------------------------------
 // Layer 1: Deterministic in-process unit tests for FreezeDone() + Application.
@@ -151,6 +154,22 @@ class SystemRequestFreezeTest : public ::testing::Test {
     harness_ = std::make_unique<InProcessHarnessState>();
     g_harness = harness_.get();
     prev_stop_handler_ = SetFreezeDoneStopHandlerForTesting(&RecordStopCall);
+    // Ignore process-wide suspend signal dispositions while swapping g_instance
+    // so incidental signals (e.g. SIGWINCH from a terminal resize) cannot reach
+    // TestQueueApplication via the runner's live SignalHandlTh.
+    // pthread_sigmask() only affects this thread (which already inherits these
+    // signals blocked), and UninstallSuspendSignalHandlers() cannot be reversed
+    // because SignalHandlerThread is a one-shot static thread. This still
+    // assumes no suspend handler is mid-execution during SetUp().
+    struct sigaction ignore_action = {};
+    ignore_action.sa_handler = SIG_IGN;
+    ::sigemptyset(&ignore_action.sa_mask);
+    for (size_t i = 0; i < saved_suspend_actions_.size(); ++i) {
+      ASSERT_EQ(::sigaction(kSuspendSignals[i], &ignore_action,
+                            &saved_suspend_actions_[i]),
+                0);
+      saved_suspend_action_count_ = i + 1;
+    }
     scoped_instance_reset_ =
         std::make_unique<Application::ScopedInstanceResetForTesting>();
   }
@@ -158,6 +177,10 @@ class SystemRequestFreezeTest : public ::testing::Test {
   void TearDown() override {
     StopAndJoinIfRunning();
     scoped_instance_reset_.reset();
+    for (size_t i = 0; i < saved_suspend_action_count_; ++i) {
+      ::sigaction(kSuspendSignals[i], &saved_suspend_actions_[i], nullptr);
+    }
+    saved_suspend_action_count_ = 0;
     SetFreezeDoneStopHandlerForTesting(prev_stop_handler_);
     g_harness = nullptr;
     harness_.reset();
@@ -319,6 +342,9 @@ class SystemRequestFreezeTest : public ::testing::Test {
 
   std::unique_ptr<InProcessHarnessState> harness_;
   FreezeDoneStopHandler prev_stop_handler_ = nullptr;
+  std::array<struct sigaction, std::size(kSuspendSignals)>
+      saved_suspend_actions_{};
+  size_t saved_suspend_action_count_ = 0;
   std::unique_ptr<Application::ScopedInstanceResetForTesting>
       scoped_instance_reset_;
   std::thread worker_;
@@ -581,6 +607,22 @@ TEST_F(SystemRequestFreezeTest,
   EXPECT_EQ(CurrentAppState(), Application::kStateStarted);
 }
 
+// Handing off a wake request via ScopedWakeOrStopSignal::Focus() releases the
+// guard's pending count inside lifecycle_inject_mutex_, so a subsequent Freeze
+// must still invoke the stop handler even before ~ScopedWakeOrStopSignal runs.
+TEST_F(SystemRequestFreezeTest,
+       ScopedWakeOrStopSignalHandoffAllowsSubsequentFreezeToStop) {
+  StartApp();
+  {
+    Application::ScopedWakeOrStopSignal guard(Application::Get());
+    guard.Focus(nullptr, nullptr);
+    SbSystemRequestFreeze();
+    ASSERT_TRUE(WaitUntilQueueDrained());
+    EXPECT_EQ(StopCallCount(), 1);
+    EXPECT_EQ(CurrentAppState(), Application::kStateFrozen);
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Layer 2: Real-POSIX-signal subprocess tests (InstallSuspendSignalHandlers,
 // SignalHandlTh, SIGTSTP/SIGCONT/SIGPWR, and real raise(SIGSTOP)).
@@ -672,7 +714,8 @@ class SuspendSignalsFreezeRaceTest : public ::testing::Test {
     return path.substr(0, slash + 1) + "suspend_signals_test_helper";
   }
 
-  void SpawnHelper(const std::string& mode, int delay_ms = 0) {
+  void SpawnHelper(const std::string& mode,
+                   bool install_crash_signals = false) {
     const std::string helper_path = HelperBinaryPath();
     ASSERT_FALSE(helper_path.empty());
     ASSERT_EQ(::access(helper_path.c_str(), X_OK), 0)
@@ -703,7 +746,10 @@ class SuspendSignalsFreezeRaceTest : public ::testing::Test {
     ::sigemptyset(&empty_mask);
     sigset_t default_sigs;
     ::sigemptyset(&default_sigs);
-    for (int sig : {SIGUSR1, SIGUSR2, SIGCONT, SIGTSTP, SIGPWR, SIGWINCH}) {
+    for (int sig : kSuspendSignals) {
+      ::sigaddset(&default_sigs, sig);
+    }
+    for (int sig : {SIGHUP, SIGINT, SIGTERM}) {
       ::sigaddset(&default_sigs, sig);
     }
     ASSERT_EQ(::posix_spawnattr_setsigmask(&attr, &empty_mask), 0);
@@ -717,16 +763,18 @@ class SuspendSignalsFreezeRaceTest : public ::testing::Test {
         "--status-fd=" + std::to_string(child_status_fd.get());
     std::string release_arg =
         "--release-fd=" + std::to_string(child_release_fd.get());
-    std::string delay_arg = "--delay-ms=" + std::to_string(delay_ms);
+    std::string install_crash_arg = "--install-crash-signals";
 
     std::vector<char*> argv = {
         const_cast<char*>(helper_path.c_str()),
         const_cast<char*>(mode_arg.c_str()),
         const_cast<char*>(status_arg.c_str()),
         const_cast<char*>(release_arg.c_str()),
-        const_cast<char*>(delay_arg.c_str()),
-        nullptr,
     };
+    if (install_crash_signals) {
+      argv.push_back(const_cast<char*>(install_crash_arg.c_str()));
+    }
+    argv.push_back(nullptr);
 
     pid_t pid = -1;
     const int spawn_rc = ::posix_spawn(&pid, helper_path.c_str(), nullptr,
@@ -945,49 +993,66 @@ TEST_F(SuspendSignalsFreezeRaceTest, SigTstpWhileUnstartedDoesNotStopProcess) {
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// Case 5 (real signals): A caller that sends SIGTSTP, sleeps briefly (20 ms),
-// and sends SIGCONT without waiting for kernel 'T' state while Freeze work
-// takes ~250 ms must not leave the child wedged in SIGSTOP.
+// Case 5 (real signals): SIGCONT arriving while kSbEventTypeConceal is still
+// executing (before entering kSbEventTypeFreeze) must resume cleanly instead of
+// leaving the child wedged in SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest,
-       CallerSigTstpShortSleepSigContWithoutWaitingForStoppedState) {
-  SpawnHelper("delay_freeze", /*delay_ms=*/250);
+       SigContDuringConcealDoesNotLeaveProcessStopped) {
+  SpawnHelper("block_on_conceal");
   ASSERT_TRUE(WaitForByteOrStateChange('S').got_byte);
 
   ASSERT_EQ(::kill(child_->pid(), SIGTSTP), 0);
-  // Wait for 'z' so SignalHandlTh is proven live and has received SIGTSTP
-  // (preventing SIGCONT(18) from overtaking SIGTSTP(20) if both were pending
-  // during thread startup), while still sending SIGCONT mid-Freeze without
-  // waiting for kernel 'T' state.
-  ASSERT_TRUE(WaitForByteOrStateChange('z').got_byte)
-      << "SignalHandlTh did not enqueue Freeze after SIGTSTP";
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  ASSERT_TRUE(WaitForByteOrStateChange('B').got_byte)
+      << "Child did not enter kSbEventTypeConceal";
+
   ASSERT_EQ(::kill(child_->pid(), SIGCONT), 0);
+  ASSERT_TRUE(WaitForByteOrStateChange('q').got_byte)
+      << "SignalHandlTh did not enqueue Focus after SIGCONT";
+
+  ReleaseChild();
 
   auto resumed = WaitForByteOrStateChange('F');
   EXPECT_FALSE(resumed.stopped)
-      << "Child wedged in stopped state (signal " << resumed.stop_signal
-      << ") after caller sent SIGTSTP + 20ms sleep + SIGCONT (bytes="
+      << "Child unexpectedly entered stopped state (signal "
+      << resumed.stop_signal
+      << ") instead of resuming SIGCONT queued during Conceal (bytes="
       << resumed.observed_bytes << ")";
   ASSERT_TRUE(resumed.got_byte)
-      << "Child did not resume to Focus after SIGTSTP + short sleep + SIGCONT "
-         "(timed_out="
+      << "Child did not dispatch Focus after SIGCONT (timed_out="
       << resumed.timed_out << ", bytes=" << resumed.observed_bytes << ")";
-  // Confirm the test actually exercised the mid-freeze race (SIGCONT queued
-  // 'q' before Freeze finished 'f').
-  const size_t q_pos = resumed.observed_bytes.find('q');
-  const size_t f_pos = resumed.observed_bytes.find('f');
-  EXPECT_NE(q_pos, std::string::npos) << "bytes=" << resumed.observed_bytes;
-  EXPECT_NE(f_pos, std::string::npos) << "bytes=" << resumed.observed_bytes;
-  if (q_pos != std::string::npos && f_pos != std::string::npos) {
-    EXPECT_LT(q_pos, f_pos)
-        << "Expected SIGCONT ('q') to arrive before Freeze completed ('f') "
-           "(bytes="
-        << resumed.observed_bytes << ")";
-  }
 
   ASSERT_EQ(::kill(child_->pid(), SIGPWR), 0);
   auto exited = WaitForByteOrStateChange('\0');
   ASSERT_TRUE(exited.exited);
+  EXPECT_EQ(exited.exit_code, 0);
+}
+
+// SIGTERM handled by crash_signals while kSbEventTypeFreeze is still executing
+// must allow the process to exit cleanly instead of stopping in SIGSTOP.
+TEST_F(SuspendSignalsFreezeRaceTest,
+       SigTermDuringFreezeExitsInsteadOfStopping) {
+  SpawnHelper("block_on_freeze", /*install_crash_signals=*/true);
+  ASSERT_TRUE(WaitForByteOrStateChange('S').got_byte);
+
+  ASSERT_EQ(::kill(child_->pid(), SIGTSTP), 0);
+  ASSERT_TRUE(WaitForByteOrStateChange('B').got_byte)
+      << "Child did not enter kSbEventTypeFreeze";
+
+  ASSERT_EQ(::kill(child_->pid(), SIGTERM), 0);
+  ASSERT_TRUE(WaitForByteOrStateChange('p').got_byte)
+      << "Stop handler did not enqueue Stop after SIGTERM";
+
+  ReleaseChild();
+
+  auto exited = WaitForByteOrStateChange('\0');
+  EXPECT_FALSE(exited.stopped)
+      << "Child unexpectedly entered stopped state (signal "
+      << exited.stop_signal
+      << ") instead of processing queued SIGTERM shutdown (bytes="
+      << exited.observed_bytes << ")";
+  ASSERT_TRUE(exited.exited)
+      << "Child did not exit cleanly after SIGTERM (timed_out="
+      << exited.timed_out << ", bytes=" << exited.observed_bytes << ")";
   EXPECT_EQ(exited.exit_code, 0);
 }
 

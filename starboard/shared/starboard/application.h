@@ -168,7 +168,9 @@ class SB_EXPORT_ANDROID Application {
 
   // Temporarily clears the global singleton instance so unit tests running
   // under a Starboard test harness (which already owns an Application) can
-  // construct and run an isolated test Application instance.
+  // construct and run an isolated test Application instance. Callers must
+  // ensure no signal handler is concurrently running against |g_instance|
+  // during the swap.
   class ScopedInstanceResetForTesting {
    public:
     ScopedInstanceResetForTesting();
@@ -272,10 +274,14 @@ class SB_EXPORT_ANDROID Application {
   // that Freeze was enqueued. Must be called on the main Starboard thread.
   bool ShouldSuspendAfterFreeze() const;
 
-  // RAII guard for signal handlers (e.g. SIGCONT / SIGPWR) that brackets the
-  // entire handler (including any logging before Focus() or Stop() is called)
-  // so no concurrent Freeze() can suspend the process while the wake/stop
-  // signal is still being handled. Lock-free and async-signal-safe.
+  // RAII guard for signal handlers (e.g. SIGCONT / SIGPWR / SIGTERM) that
+  // brackets the handler (including any logging before Focus() or Stop() is
+  // called) so a concurrent Freeze() cannot suspend the process while the
+  // wake/stop signal is still being handled. The constructor and destructor
+  // are lock-free and async-signal-safe; Focus() and Stop() acquire
+  // |lifecycle_inject_mutex_| (matching Application::Focus() / Stop()) to hand
+  // off this guard's pending count so it is released immediately after
+  // |wake_or_stop_epoch_| advances.
   class ScopedWakeOrStopSignal {
    public:
     explicit ScopedWakeOrStopSignal(Application* app);
@@ -283,6 +289,9 @@ class SB_EXPORT_ANDROID Application {
 
     ScopedWakeOrStopSignal(const ScopedWakeOrStopSignal&) = delete;
     ScopedWakeOrStopSignal& operator=(const ScopedWakeOrStopSignal&) = delete;
+
+    void Focus(void* context, EventHandledCallback callback);
+    void Stop(int error_level);
 
    private:
     Application* app_;
@@ -465,8 +474,10 @@ class SB_EXPORT_ANDROID Application {
   // Injects a lifecycle event that wakes the app from Frozen or stops it,
   // bracketing Inject() with |pending_wake_or_stop_injects_| and
   // |wake_or_stop_epoch_| updates so ShouldSuspendAfterFreeze() cannot miss
-  // concurrent wake/stop requests.
-  void InjectWakeOrStop(Event* event);
+  // concurrent wake/stop requests. When |adopt_pending_count| is true, the
+  // caller (ScopedWakeOrStopSignal) already incremented
+  // |pending_wake_or_stop_injects_| and transfers its decrement into the lock.
+  void InjectWakeOrStop(Event* event, bool adopt_pending_count = false);
 
   // The error_level set by the last call to Stop().
   int error_level_;
@@ -490,7 +501,11 @@ class SB_EXPORT_ANDROID Application {
   // newer wakeup or shutdown has been requested. |lifecycle_inject_mutex_|
   // serializes queue insertion with |wake_or_stop_epoch_| reads/updates across
   // Freeze() and InjectWakeOrStop() so epoch order always matches FIFO queue
-  // order; ShouldSuspendAfterFreeze() remains lock-free.
+  // order; ShouldSuspendAfterFreeze() remains lock-free. Because this mutex is
+  // non-recursive, delivering SIGHUP/SIGINT/SIGTERM to a thread other than
+  // SignalHandlTh while it is inside Freeze() or InjectWakeOrStop() remains
+  // unsafe (sharing the pre-existing constraint on QueueApplication's
+  // event_queue_ mutex).
   std::mutex lifecycle_inject_mutex_;
   std::atomic<int> pending_wake_or_stop_injects_{0};
   std::atomic<uint64_t> wake_or_stop_epoch_{0};

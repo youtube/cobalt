@@ -188,7 +188,6 @@ Application::ScopedWakeOrStopSignal::ScopedWakeOrStopSignal(Application* app)
     : app_(app) {
   if (app_) {
     app_->pending_wake_or_stop_injects_.fetch_add(1, std::memory_order_seq_cst);
-    app_->wake_or_stop_epoch_.fetch_add(1, std::memory_order_seq_cst);
   }
 }
 
@@ -198,13 +197,31 @@ Application::ScopedWakeOrStopSignal::~ScopedWakeOrStopSignal() {
   }
 }
 
-void Application::InjectWakeOrStop(Event* event) {
-  pending_wake_or_stop_injects_.fetch_add(1, std::memory_order_seq_cst);
-  {
-    std::lock_guard lock(lifecycle_inject_mutex_);
-    Inject(event);
-    wake_or_stop_epoch_.fetch_add(1, std::memory_order_seq_cst);
+void Application::ScopedWakeOrStopSignal::Focus(void* context,
+                                                EventHandledCallback callback) {
+  if (Application* app = app_) {
+    app_ = nullptr;
+    app->InjectWakeOrStop(new Event(kSbEventTypeFocus, context, callback),
+                          /*adopt_pending_count=*/true);
   }
+}
+
+void Application::ScopedWakeOrStopSignal::Stop(int error_level) {
+  if (Application* app = app_) {
+    app_ = nullptr;
+    Event* event = new Event(kSbEventTypeStop, NULL, NULL);
+    event->error_level = error_level;
+    app->InjectWakeOrStop(event, /*adopt_pending_count=*/true);
+  }
+}
+
+void Application::InjectWakeOrStop(Event* event, bool adopt_pending_count) {
+  if (!adopt_pending_count) {
+    pending_wake_or_stop_injects_.fetch_add(1, std::memory_order_seq_cst);
+  }
+  std::lock_guard lock(lifecycle_inject_mutex_);
+  Inject(event);
+  wake_or_stop_epoch_.fetch_add(1, std::memory_order_seq_cst);
   pending_wake_or_stop_injects_.fetch_sub(1, std::memory_order_seq_cst);
 }
 
