@@ -3,7 +3,8 @@ description: Processes test results to produce a test summary and upload results
 inputs:
   target_name:
     description: "The test target name."
-    required: true
+    required: false
+    default: ''
   datadog_api_key:
     description: "Path to directory where test results are saved."
     default: ''
@@ -17,7 +18,7 @@ inputs:
   num_gtest_shards:
     description: Number of gtest shards run.
     required: false
-    default: '1'
+    default: ''
   check_failures:
     description: "Whether to validate shard counts and fail on test failures."
     required: false
@@ -34,12 +35,12 @@ runs:
         show: "fail"
 
     - name: Populate GitHub Summary
-      if: ${{ fromJson(steps.test-summary.outputs.failed) > 0 }}
-      run: cat test-report-summary.md >> "${GITHUB_STEP_SUMMARY}"
+      if: steps.test-summary.outputs.failed > 0
+      run: cat test-report-summary.md >> $GITHUB_STEP_SUMMARY
       shell: bash
 
     - name: Check Failed Tests
-      if: ${{ !cancelled() && inputs.check_failures == 'true' }}
+      if: ${{ !cancelled() && inputs.check_failures != 'false' }}
       env:
         TESTS_FAILED: ${{ steps.test-summary.outputs.failed }}
         TESTS_PASSED: ${{ steps.test-summary.outputs.passed }}
@@ -49,8 +50,17 @@ runs:
         LOG_GLOB: ${{ inputs.log_glob }}
         TARGET_NAME: ${{ inputs.target_name }}
         GTEST_SHARDS: ${{ inputs.num_gtest_shards }}
+        CHECK_FAILURES: ${{ inputs.check_failures }}
       run: |
         set -euo pipefail
+        if [[ "${CHECK_FAILURES}" != "true" ]]; then
+          echo "::error::Invalid check_failures value '${CHECK_FAILURES}'; expected 'true' or 'false'."
+          exit 1
+        fi
+        if [[ -z "${TARGET_NAME}" || -z "${LOG_GLOB}" || -z "${GTEST_SHARDS}" ]]; then
+          echo "::error::target_name, log_glob, and num_gtest_shards are required when check_failures is 'true'."
+          exit 1
+        fi
         # Check test status.
         if [ "${RUNNER_DEBUG:-0}" = "1" ]; then
           set -x
@@ -141,14 +151,10 @@ runs:
         RESULTS_GLOB: ${{ inputs.results_glob }}
       run: |
         set -ex
-        shopt -s nullglob
         # Enable globstar shell option for globstar paths e.g. /**/*.xml
         # globstar is not supported on macOS default bash (3.2), so we only enable it on non-macOS platforms.
         if [[ "$OSTYPE" != "darwin"* ]]; then
           shopt -s globstar
         fi
-        result_xmls=(${RESULTS_GLOB})
-        if [ ${#result_xmls[@]} -gt 0 ]; then
-          ./datadog-ci junit upload --service "${DD_SERVICE}" "${result_xmls[@]}"
-        fi
+        ./datadog-ci junit upload --service "${DD_SERVICE}" ${RESULTS_GLOB}
       shell: bash

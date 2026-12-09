@@ -20,7 +20,7 @@ runs:
         TARGETS: ${{ inputs.targets }}
         RESULTS_DIR: ${{ inputs.results_dir }}
       run: |
-        set -ex
+        set -euxo pipefail
         FILTER_DIR="${GITHUB_WORKSPACE}/retry_filters_artifact"
         rm -rf "${FILTER_DIR}"
         mkdir -p "${FILTER_DIR}"
@@ -79,7 +79,10 @@ runs:
         shopt -s globstar nullglob
         while read -r test_target outcome; do
           [ -n "${test_target}" ] || continue
-          test_target="${test_target#*:}"
+          if [[ "${outcome}" != "success" && "${outcome}" != "failure" ]]; then
+            echo "::error::Invalid outcome '${outcome}' for target '${test_target}'."
+            exit 1
+          fi
           xml_files=("${RESULTS_DIR}"/**/"${test_target}"*.xml)
           if [ ${#xml_files[@]} -gt 0 ]; then
             has_shard_xmls="false"

@@ -969,7 +969,12 @@ jobs:
       - on-host-test
       - internal-test
       - browser-test-on-host
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.initialize.outputs.expected_tests_json != '[]' || needs.browser-test-on-host.result == 'success' || needs.browser-test-on-host.result == 'failure') }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && (
+        needs.initialize.outputs.expected_tests_json != '[]' ||
+        needs.browser-test-on-host.result == 'success' ||
+        needs.browser-test-on-host.result == 'failure'
+      ) }}
     permissions: {}
     runs-on: ubuntu-latest
     name: ${{ matrix.name }}_failed_tests
@@ -1008,6 +1013,7 @@ jobs:
           BROWSER_TEST_TARGETS_JSON: ${{ needs.initialize.outputs.browser_test_targets_json }}
           NUM_GTEST_SHARDS: ${{ needs.initialize.outputs.num_gtest_shards }}
           FILTER_DIR: ${{ steps.prepare-test-filters.outputs.filter_dir }}
+        shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob globstar
@@ -1018,8 +1024,29 @@ jobs:
             browser_targets_json="[]"
           fi
 
-          results_globs=()
-          failed_log_globs=()
+          targets_tsv=$(jq -r \
+            --argjson browser "${browser_targets_json}" \
+            --argjson num_gtest_shards "${NUM_GTEST_SHARDS}" \
+            '
+            (
+              .[] | [
+                .target,
+                (.shards // (if .test_type == "gtest" or .test_type == "junit" then $num_gtest_shards else 1 end)),
+                .required,
+                "false"
+              ]
+            ),
+            (
+              $browser[] | [., 1, "true", "true"]
+            ) | @tsv
+            ' <<< "${EXPECTED_TESTS_JSON}")
+          if [[ -z "${targets_tsv}" ]]; then
+            echo "::error::No expected or browser test targets resolved for failed-tests."
+            exit 1
+          fi
+
+          result_xmls=()
+          failed_logs=()
           retry_targets=()
           failed_required=()
           failed_optional=()
@@ -1028,7 +1055,7 @@ jobs:
           while IFS=$'\t' read -r target shards required is_browser; do
             name="${target#*:}"
 
-            if [[ "${is_browser}" == "0" ]]; then
+            if [[ "${is_browser}" == "false" ]]; then
               test_filter=$(python3 cobalt/devinfra/github/test_filter.py \
                 --filter-dir "${FILTER_DIR}" \
                 --target "${name}")
@@ -1039,65 +1066,58 @@ jobs:
             fi
 
             xmls=(results/**/"${name}"*.xml)
-            if [[ "${is_browser}" == "1" ]]; then
-              target_log_globs=("results/**/${name}*log.txt")
-              logs=(results/**/"${name}"*log.txt)
-            else
-              target_log_globs=(
-                "results/**/${name}*log.txt"
-                "results/**/${name}*cobalt.log"
-                "results/**/${name}*yts.log"
-                "results/**/${name}*logcat.txt"
-                "results/**/${name}*symbolized_crash.txt"
-              )
-              logs=(
-                results/**/"${name}"*log.txt
-                results/**/"${name}"*cobalt.log
-                results/**/"${name}"*yts.log
-                results/**/"${name}"*logcat.txt
-                results/**/"${name}"*symbolized_crash.txt
-              )
-            fi
+            logs=(
+              results/**/"${name}"*log.txt
+              results/**/"${name}"*cobalt.log
+              results/**/"${name}"*yts.log
+              results/**/"${name}"*logcat.txt
+              results/**/"${name}"*symbolized_crash.txt
+            )
 
             outcome="success"
             reasons=()
+            xmls_parseable="true"
             if (( ${#xmls[@]} != shards )); then
               outcome="failure"
               reasons+=("expected ${shards} XML(s), found ${#xmls[@]}")
             fi
-            if (( ${#xmls[@]} > 0 )) && ! python3 cobalt/tools/junit_mini_parser.py "${xmls[@]}" > test_failures.json; then
-              outcome="failure"
-              reasons+=("failing test(s)")
-              jq -r '
-                .failing_tests | to_entries[] |
-                .key, (
-                  .value[] |
-                  "  [  FAILED  ] \(.name)",
-                  (.message | select(. != "") | split("\n")[] | "    \(.)")
-                ),
-                ""
-              ' test_failures.json
+            if (( ${#xmls[@]} > 0 )); then
+              parser_rc=0
+              failures_json=$(python3 cobalt/tools/junit_mini_parser.py "${xmls[@]}") || parser_rc=$?
+              if (( parser_rc != 0 )); then
+                outcome="failure"
+                if (( parser_rc == 1 )) && jq -e '.failing_tests' <<< "${failures_json}" >/dev/null 2>&1; then
+                  reasons+=("failing test(s)")
+                  jq -r '
+                    .failing_tests | to_entries[] |
+                    .key, (
+                      .value[] |
+                      "  [  FAILED  ] \(.name)",
+                      (.message | select(. != "") | split("\n")[] | "    \(.)")
+                    ),
+                    ""
+                  ' <<< "${failures_json}"
+                else
+                  xmls_parseable="false"
+                  reasons+=("malformed XML / parser error (exit ${parser_rc})")
+                fi
+              fi
             fi
-            rm -f test_failures.json
 
-            target_failed=0
-            if [[ "${outcome}" == "failure" ]]; then
-              target_failed=1
-            fi
             if (( ${#logs[@]} == 0 )); then
-              target_failed=1
+              outcome="failure"
               reasons+=("no log files collected")
             fi
 
-            results_globs+=("results/**/${name}*.xml")
-            if [[ "${is_browser}" == "0" ]]; then
+            if [[ "${xmls_parseable}" == "true" ]]; then
+              result_xmls+=("${xmls[@]}")
+            fi
+            if [[ "${is_browser}" == "false" ]]; then
               retry_targets+=("${name} ${outcome}")
             fi
 
-            if (( target_failed == 1 )); then
-              if (( ${#logs[@]} > 0 )); then
-                failed_log_globs+=("${target_log_globs[@]}")
-              fi
+            if (( ${#reasons[@]} > 0 )); then
+              failed_logs+=("${logs[@]}")
               reason_str=$(printf '%s; ' "${reasons[@]}")
               reason_str="${reason_str%; }"
               summary_rows+=("| \`${target}\` | ${required} | ${reason_str} |")
@@ -1107,40 +1127,23 @@ jobs:
                 failed_required+=("${target}")
               fi
             fi
-          done < <(jq -r \
-            --argjson browser "${browser_targets_json}" \
-            --argjson num_gtest_shards "${NUM_GTEST_SHARDS}" \
-            '
-            (
-              .[] | [
-                .target,
-                (.shards // (if .test_type == "gtest" or .test_type == "junit" then $num_gtest_shards else 1 end)),
-                .required,
-                "0"
-              ]
-            ),
-            (
-              $browser[] | [., 1, "true", "1"]
-            ) | @tsv
-            ' <<< "${EXPECTED_TESTS_JSON}")
+          done <<< "${targets_tsv}"
 
-          {
-            echo "results_glob<<EOF_RESULTS"
-            if (( ${#results_globs[@]} > 0 )); then
-              printf '%s\n' "${results_globs[@]}"
-            fi
-            echo "EOF_RESULTS"
-            echo "failed_log_glob<<EOF_FAILED_LOGS"
-            if (( ${#failed_log_globs[@]} > 0 )); then
-              printf '%s\n' "${failed_log_globs[@]}"
-            fi
-            echo "EOF_FAILED_LOGS"
-            echo "retry_targets<<EOF_RETRY"
-            if (( ${#retry_targets[@]} > 0 )); then
-              printf '%s\n' "${retry_targets[@]}"
-            fi
-            echo "EOF_RETRY"
-          } >> "${GITHUB_OUTPUT}"
+          write_output() {
+            local key="$1"
+            shift
+            {
+              echo "${key}<<EOF_${key}"
+              if (( $# > 0 )); then
+                printf '%s\n' "$@"
+              fi
+              echo "EOF_${key}"
+            } >> "${GITHUB_OUTPUT}"
+          }
+
+          write_output results_glob "${result_xmls[@]}"
+          write_output failed_log_glob "${failed_logs[@]}"
+          write_output retry_targets "${retry_targets[@]}"
 
           if (( ${#summary_rows[@]} > 0 )); then
             {
@@ -1160,12 +1163,10 @@ jobs:
             echo "::error::Required test targets failed: ${failed_required[*]}"
             exit 1
           fi
-        shell: bash
       - name: Test Results
         if: ${{ !cancelled() && steps.find-failed-tests.outputs.results_glob != '' }}
         uses: ./.github/actions/process_test_results
         with:
-          target_name: ${{ matrix.name }}_failed_tests
           results_glob: ${{ steps.find-failed-tests.outputs.results_glob }}
           datadog_api_key: ${{ secrets.datadog_api_key }}
           check_failures: 'false'
