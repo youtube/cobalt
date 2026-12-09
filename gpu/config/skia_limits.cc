@@ -10,9 +10,37 @@
 #include "build/build_config.h"
 #include "components/miracle_parameter/common/public/miracle_parameter.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+
+#include "base/feature_list.h"
+#include "gpu/config/gpu_finch_features.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace gpu {
 
 namespace {
+
+#if BUILDFLAG(IS_COBALT)
+// Returns the Ganesh resource cache budget that Cobalt uses in low-end device
+// mode: 2 MB, or the features::kCobaltGaneshResourceCacheLimitMb value while
+// features::kCobaltGaneshResourceCacheLimit is enabled.
+size_t GetCobaltLowEndGaneshResourceCacheBytes() {
+  constexpr size_t kOneMb = 1024 * 1024;
+  constexpr size_t kLowEndCobaltMaxResourceCacheBytes = 2 * kOneMb;
+  if (base::FeatureList::IsEnabled(
+          ::features::kCobaltGaneshResourceCacheLimit)) {
+    const int limit_mb = ::features::kCobaltGaneshResourceCacheLimitMb.Get();
+    if (limit_mb > 0) {
+      // Values above 256 MB, the upstream high-end default, are capped. This
+      // also keeps the byte count within a 32-bit size_t.
+      constexpr int kMaxLimitMb = 256;
+      return static_cast<size_t>(std::min(limit_mb, kMaxLimitMb)) * kOneMb;
+    }
+  }
+  return kLowEndCobaltMaxResourceCacheBytes;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 BASE_FEATURE(kGrCacheLimitsFeature,
              "GrCacheLimitsFeature",
@@ -94,8 +122,7 @@ void DetermineGrCacheLimitsFromAvailableMemory(
 #if !BUILDFLAG(IS_NACL)
   if (base::SysInfo::IsLowEndDevice()) {
 #if BUILDFLAG(IS_COBALT)
-    constexpr size_t kLowEndCobaltMaxResourceCacheBytes = 2 * 1024 * 1024;
-    *max_resource_cache_bytes = kLowEndCobaltMaxResourceCacheBytes;
+    *max_resource_cache_bytes = GetCobaltLowEndGaneshResourceCacheBytes();
 #else
     *max_resource_cache_bytes = GetMaxLowEndGaneshResourceCacheBytes();
 #endif
