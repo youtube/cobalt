@@ -59,5 +59,34 @@ TEST(DrmSessionIdMapperTest, IsMediaDrmSessionIdForProvisioningRequired) {
   EXPECT_FALSE(mapper.IsMediaDrmSessionIdForProvisioningRequired());
 }
 
+TEST(DrmSessionIdMapperTest, RemoveBridgeSessionWhenUnprovisioned) {
+  DrmSessionIdMapper mapper;
+  EXPECT_FALSE(mapper.RemoveBridgeSession("unknown_id"));
+
+  std::string eme_id = mapper.CreateOrGetBridgeEmeSessionId();
+  EXPECT_TRUE(mapper.IsMediaDrmSessionIdForProvisioningRequired());
+  EXPECT_FALSE(mapper.RemoveBridgeSession("other_id"));
+  EXPECT_TRUE(mapper.IsMediaDrmSessionIdForProvisioningRequired());
+
+  EXPECT_TRUE(mapper.RemoveBridgeSession(eme_id));
+  EXPECT_FALSE(mapper.IsMediaDrmSessionIdForProvisioningRequired());
+  EXPECT_EQ(mapper.GetMediaDrmSessionId(eme_id), eme_id);
+  EXPECT_FALSE(mapper.RemoveBridgeSession(eme_id));
+
+  std::string next_eme_id = mapper.CreateOrGetBridgeEmeSessionId();
+  EXPECT_NE(next_eme_id, eme_id);
+}
+
+TEST(DrmSessionIdMapperTest, RemoveBridgeSessionAfterProvisioning) {
+  DrmSessionIdMapper mapper;
+  std::string eme_id = mapper.CreateOrGetBridgeEmeSessionId();
+  const std::string media_drm_id = "media_drm_session_id";
+  mapper.RegisterMediaDrmSessionIdForProvisioning(media_drm_id);
+
+  EXPECT_TRUE(mapper.RemoveBridgeSession(eme_id));
+  EXPECT_EQ(mapper.GetEmeSessionId(media_drm_id), media_drm_id);
+  EXPECT_EQ(mapper.GetMediaDrmSessionId(eme_id), eme_id);
+}
+
 }  // namespace
 }  // namespace starboard

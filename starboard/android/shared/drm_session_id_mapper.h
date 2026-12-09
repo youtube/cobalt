@@ -43,6 +43,9 @@ class DrmSessionIdMapper {
   bool IsMediaDrmSessionIdForProvisioningRequired() const;
   void RegisterMediaDrmSessionIdForProvisioning(
       std::string_view media_drm_session_id);
+  // Removes the bridge session mapping if |eme_session_id| matches it.
+  // Returns true if a bridge session mapping was removed.
+  bool RemoveBridgeSession(std::string_view eme_session_id);
 
  private:
   struct SessionIdMap {

@@ -73,4 +73,15 @@ void DrmSessionIdMapper::RegisterMediaDrmSessionIdForProvisioning(
   bridge_session_id_map_->media_drm_id = media_drm_session_id;
 }
 
+bool DrmSessionIdMapper::RemoveBridgeSession(std::string_view eme_session_id) {
+  if (bridge_session_id_map_.has_value() &&
+      bridge_session_id_map_->eme_id == eme_session_id) {
+    SB_LOG(INFO) << __func__
+                 << " removed bridge session: eme_id=" << eme_session_id;
+    bridge_session_id_map_.reset();
+    return true;
+  }
+  return false;
+}
+
 }  // namespace starboard

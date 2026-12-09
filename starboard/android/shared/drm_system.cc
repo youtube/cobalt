@@ -133,29 +133,45 @@ void DrmSystem::GenerateSessionUpdateRequest(
 
 void DrmSystem::CloseSession(std::string_view session_id) {
   SB_CHECK(thread_checker_.CalledOnValidThread());
+  if (session_id.empty()) {
+    return;
+  }
+
+  std::string media_drm_session_id;
+  std::vector<std::unique_ptr<SessionUpdateRequest>> remaining_requests;
   {
     std::lock_guard scoped_lock(mutex_);
     auto iter = cached_drm_key_ids_.find(session_id);
     if (iter != cached_drm_key_ids_.end()) {
       cached_drm_key_ids_.erase(iter);
     }
+
+    media_drm_session_id =
+        std::string(session_id_mapper_.GetMediaDrmSessionId(session_id));
+    bool removed_bridge_session =
+        session_id_mapper_.RemoveBridgeSession(session_id);
+    if (removed_bridge_session && media_drm_session_id.empty() &&
+        !deferred_session_update_requests_.empty()) {
+      // Drop the deferred request associated with this unprovisioned bridge
+      // session and re-drive any subsequent queued requests.
+      remaining_requests.swap(deferred_session_update_requests_);
+      remaining_requests.erase(remaining_requests.begin());
+    }
   }
 
-  std::string media_drm_session_id = [this, session_id] {
-    std::lock_guard lock(mutex_);
-    return std::string(session_id_mapper_.GetMediaDrmSessionId(session_id));
-  }();
-  if (media_drm_session_id.empty()) {
-    // Skip closing the session because it's a provisioning session, which
-    // doesn't have a corresponding session in MediaDrm.
-    return;
+  if (!media_drm_session_id.empty()) {
+    media_drm_bridge_->CloseSession(media_drm_session_id);
   }
-  media_drm_bridge_->CloseSession(media_drm_session_id);
 
   // Notify the client that the session has been closed. MediaDrm does not
-  // deliver a close event of its own, so do it here.
+  // deliver a close event of its own, so do it here, including for
+  // unprovisioned bridge sessions that have no MediaDrm session yet.
   callbacks_.session_closed(this, context_, session_id.data(),
                             static_cast<int>(session_id.size()));
+
+  for (auto& request : remaining_requests) {
+    GenerateSessionUpdateRequest(std::move(request));
+  }
 }
 
 DrmSystem::DecryptStatus DrmSystem::Decrypt(InputBuffer* buffer) {
