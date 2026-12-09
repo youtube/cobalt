@@ -15,23 +15,29 @@
   limitations under the License.
 -->
 
+<!-- The parts of an apk's manifest that depend on its module: the arguments of
+     its loader, read by MainActivity, and the gtest entry points of test apks.
+-->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.cobalt.coat">
+    {% if testonly == 'true' %}
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+    {% endif %}
 
-    <application android:requestLegacyExternalStorage="true">
-        <meta-data android:name="dev.cobalt.testing.EvergreenLibrary"
-                   android:value="{{evergreen_library}}"/>
-        <meta-data android:name="dev.cobalt.testing.EvergreenContent"
-                   android:value="{{evergreen_content}}"/>
-
+    <application{% if testonly == 'true' %} android:requestLegacyExternalStorage="true"{% endif %}>
+        <meta-data android:name="dev.cobalt.app.LoaderArgs"
+                   android:value="{{loader_args}}"/>
+        {% if testonly == 'true' %}
         <activity android:name="dev.cobalt.testing.CobaltTestActivity"
                   android:process=":test_process"
                   android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|uiMode"
                   android:exported="true">
         </activity>
+        {% endif %}
     </application>
+    {% if testonly == 'true' %}
     <instrumentation android:name="dev.cobalt.testing.CobaltInstrumentationTestRunner"
         android:targetPackage="dev.cobalt.coat"
         android:label="Cobalt gtest instrumentation entry point" />
+    {% endif %}
 </manifest>
