@@ -42,6 +42,7 @@
 #include "starboard/benchmark/player/player_benchmark_helper.h"
 #if defined(__ANDROID__)
 #include "starboard/android/shared/video_window.h"
+#include "starboard/shared/starboard/feature_list.h"
 #include "starboard/testing/scoped_feature_list.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
@@ -1710,6 +1711,11 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         << "Malformed Starboard feature override '" << key << "=" << value
         << "' (expected SbFeature.<Name>=0 or 1)";
 #if defined(__ANDROID__)
+    // IsEnabledByName() SB_CHECKs that the feature exists, so a misspelled
+    // name aborts the test here instead of being silently ignored.
+    const bool was_enabled = features::FeatureList::IsEnabledByName(name);
+    SB_LOG(INFO) << "Endurance Starboard feature " << name << " was "
+                 << (was_enabled ? "enabled" : "disabled");
     if (value == 1) {
       scoped_starboard_features.InitAndEnableFeature(name);
     } else {

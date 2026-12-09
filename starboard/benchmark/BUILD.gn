@@ -107,6 +107,7 @@ test("player_benchmarks") {
   if (is_android) {
     deps += [
       "//cobalt/android:cobalt_testing_java",
+      "//starboard/shared/starboard:feature_list",
       "//starboard/testing:scoped_feature_list",
       "//third_party/jni_zero:jni_zero",
     ]
