@@ -8,6 +8,7 @@
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
   ],
   "_reasons": {
-    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.",
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport": "The CI device, an NVIDIA Shield, has no AV1 decoder."
   }
 }
