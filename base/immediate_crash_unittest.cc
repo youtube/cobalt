@@ -62,8 +62,13 @@ using Instruction = uint16_t;
 // Actually BX LR, canonical encoding:
 constexpr Instruction kRet = 0x4770;
 
+#if BUILDFLAG(IS_STARBOARD)
+// UDF #0
+constexpr Instruction kRequiredBody[] = {0xde00};
+#else
 // BKPT #0; UDF #0
 constexpr Instruction kRequiredBody[] = {0xbe00, 0xde00};
+#endif  // BUILDFLAG(IS_STARBOARD)
 constexpr Instruction kOptionalFooter[] = {};
 #endif  // defined(OFFICIAL_BUILD)
 
