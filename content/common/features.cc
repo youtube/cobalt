@@ -160,7 +160,12 @@ BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_DISABLED_BY_DEFAULT);
 // renderer main thread waiting for GPU channel establishment during background
 // EGL teardown.
 BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
+<<<<<<< ours
              base::FEATURE_DISABLED_BY_DEFAULT);
+=======
+             "CobaltSkipSyncGpuChannelWhenHidden",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+>>>>>>> theirs
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.
