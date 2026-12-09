@@ -1,0 +1,14 @@
+// expect: 8: error: [R5.3]
+// expect: 9: error: [R5.3]
+// expect: 10: error: [R5.3]
+// expect: 11: error: [R5.3]
+// expect: 12: error: [R5.3]
+// expect: 13: error: [R5.3]
+interface r5_3_invalid_camel_callback {
+typedef bool HTTPServer();
+typedef bool XRay();
+typedef bool Size2D();
+typedef bool S();
+typedef bool videoCodec();
+typedef bool Video_Codec();
+}

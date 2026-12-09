@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "interfaces": [
+    {
+      "name": "runtime",
+      "namespace": "cobalt_runtime",
+      "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
+      "imports": [
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+      ],
+      "exports": [
+        {"name": "cobalt_runtime_run_i", "raw_function": "cobalt_runtime_run_i", "params": ["i32"], "results": ["i32"], "raw_params": ["id"]},
+        {"name": "cobalt_runtime_run_vi", "raw_function": "cobalt_runtime_run_vi", "params": ["i32", "i32"], "results": [], "raw_params": ["id", "a0"]}
+      ]
+    },
+    {
+      "name": "player",
+      "namespace": "cobalt_player",
+      "raw_header": "cobalt/wasm/gen/host/player_raw.h",
+      "imports": [
+        {"name": "create", "raw_function": "cobalt_player_create", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["surface_token", "surface_token_len", "on_error"]},
+        {"name": "destroy", "raw_function": "cobalt_player_destroy", "params": ["i32"], "results": [], "raw_params": ["player"]},
+        {"name": "write_sample", "raw_function": "cobalt_player_write_sample", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["player", "sample"]},
+        {"name": "get_info", "raw_function": "cobalt_player_get_info", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["player", "info"]},
+        {"name": "get_video_size", "raw_function": "cobalt_player_get_video_size", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["player", "video_size"]},
+        {"name": "get_state", "raw_function": "cobalt_player_get_state", "params": ["i32"], "results": ["i32"], "raw_params": ["player"]}
+      ],
+      "exports": [
+        {"name": "cobalt_player_on_suspend", "raw_function": "cobalt_player_on_suspend", "params": ["i32"], "results": [], "raw_params": ["will_resume"]}
+      ]
+    },
+    {
+      "name": "demo",
+      "namespace": "cobalt_demo",
+      "raw_header": "cobalt/wasm/gen/host/demo_raw.h",
+      "imports": [
+        {"name": "get_name", "raw_function": "cobalt_demo_get_name", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["item", "name", "name_count"]},
+        {"name": "set_tags", "raw_function": "cobalt_demo_set_tags", "params": ["i32", "i32"], "results": [], "raw_params": ["tags", "tags_count"]},
+        {"name": "set_playlist", "raw_function": "cobalt_demo_set_playlist", "params": ["i32"], "results": [], "raw_params": ["playlist"]},
+        {"name": "set_library", "raw_function": "cobalt_demo_set_library", "params": ["i32"], "results": [], "raw_params": ["library"]},
+        {"name": "watch", "raw_function": "cobalt_demo_watch", "params": ["i32", "i32"], "results": [], "raw_params": ["on_ready", "on_stats"]}
+      ],
+      "exports": [
+        {"name": "cobalt_demo_on_deep_link", "raw_function": "cobalt_demo_on_deep_link", "params": ["i32"], "results": ["i32"], "raw_params": ["payload_size"]},
+        {"name": "cobalt_demo_on_tags", "raw_function": "cobalt_demo_on_tags", "params": ["i32"], "results": [], "raw_params": ["payload_size"]},
+        {"name": "cobalt_demo_on_message", "raw_function": "cobalt_demo_on_message", "params": ["i32"], "results": ["i32"], "raw_params": ["payload_size"]},
+        {"name": "cobalt_demo_on_sample", "raw_function": "cobalt_demo_on_sample", "params": ["i32"], "results": [], "raw_params": ["payload_size"]},
+        {"name": "cobalt_demo_on_library", "raw_function": "cobalt_demo_on_library", "params": ["i32"], "results": [], "raw_params": ["payload_size"]}
+      ]
+    }
+  ]
+}

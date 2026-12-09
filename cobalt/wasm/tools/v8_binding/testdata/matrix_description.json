@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "interfaces": [
+    {
+      "name": "zeta",
+      "namespace": "cobalt_zeta",
+      "raw_header": "zeta/zeta_raw.h",
+      "imports": [
+        {"name": "mix_i64", "raw_function": "cobalt_zeta_raw_mix_i64", "params": ["i32", "i64", "f32", "f64"], "results": ["i64"], "raw_params": ["info", "v8", "options", "receiver"]},
+        {"name": "noop", "raw_function": "cobalt_zeta_noop", "params": [], "results": [], "raw_params": []},
+        {"name": "get_i32", "raw_function": "cobalt_zeta_get_i32", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "get_f32", "raw_function": "cobalt_zeta_get_f32", "params": ["f32"], "results": ["f32"], "raw_params": ["context"]},
+        {"name": "get_f64", "raw_function": "cobalt_zeta_get_f64", "params": ["f64"], "results": ["f64"], "raw_params": ["isolate"]},
+        {"name": "init", "raw_function": "cobalt_zeta_init", "params": ["i32"], "results": [], "raw_params": ["call"]}
+      ],
+      "exports": [
+        {"name": "zeta_sum_f64", "raw_function": "cobalt_zeta_custom_sum", "params": ["i32", "i64", "f32", "f64"], "results": ["f64"], "raw_params": ["call", "args", "result", "v8"]},
+        {"name": "zeta_ping", "raw_function": "cobalt_zeta_ping", "params": [], "results": [], "raw_params": []}
+      ]
+    },
+    {
+      "name": "alpha_imports",
+      "namespace": "cobalt_alpha_imports",
+      "raw_header": "alpha/imports_only_raw.h",
+      "imports": [
+        {"name": "init", "raw_function": "cobalt_alpha_imports_init", "params": [], "results": [], "raw_params": []},
+        {"name": "delete", "raw_function": "cobalt_alpha_imports_delete", "params": ["i64"], "results": [], "raw_params": ["isolate"]}
+      ],
+      "exports": []
+    },
+    {
+      "name": "beta_exports",
+      "namespace": "cobalt_beta_exports",
+      "raw_header": "beta/exports_only_raw.h",
+      "imports": [],
+      "exports": [
+        {"name": "beta_get_i32", "raw_function": "cobalt_beta_exports_get_i32", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "beta_get_i64", "raw_function": "cobalt_beta_exports_get_i64", "params": ["i64"], "results": ["i64"], "raw_params": ["info"]},
+        {"name": "beta_get_f32", "raw_function": "cobalt_beta_exports_get_f32", "params": ["f32"], "results": ["f32"], "raw_params": ["options"]},
+        {"name": "beta_notify", "raw_function": "cobalt_beta_exports_notify", "params": ["i32", "f64"], "results": [], "raw_params": ["receiver", "context"]}
+      ]
+    },
+    {
+      "name": "empty_only",
+      "namespace": "cobalt_empty_only",
+      "raw_header": "empty/unused_raw.h",
+      "imports": [],
+      "exports": []
+    },
+    {
+      "name": "linux",
+      "namespace": "cobalt_linux",
+      "raw_header": "zeta/zeta_raw.h",
+      "imports": [
+        {"name": "size_t", "raw_function": "cobalt_linux_size_t", "params": ["i32"], "results": ["i32"], "raw_params": ["raw"]}
+      ],
+      "exports": []
+    }
+  ]
+}

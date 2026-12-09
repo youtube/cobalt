@@ -1,0 +1,13 @@
+#include "runtime.widl"
+// expect: 8: error: [R5.18]
+// expect: 9: error: [R5.18]
+// expect: 10: error: [R5.18]
+// expect: 11: error: [R5.18]
+// expect: 12: error: [R5.18]
+interface r5_18_callback_fixed_locals {
+typedef void Cb1(ARRAY(string) instance);
+typedef void Cb2(ARRAY(string) export_scope);
+typedef void Cb3(ARRAY(string) payload);
+typedef void Cb4(ARRAY(string) header);
+typedef void Cb5(ARRAY(string) id);
+}
