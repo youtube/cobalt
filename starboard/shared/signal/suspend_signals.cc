@@ -36,6 +36,7 @@ namespace {
 
 const std::initializer_list<int> kAllSignals = {SIGUSR1, SIGUSR2, SIGCONT,
                                                 SIGTSTP, SIGPWR,  SIGWINCH};
+const std::initializer_list<int> kStopSignals = {SIGHUP, SIGINT, SIGTERM};
 
 int SignalMask(std::initializer_list<int> signal_ids, int action) {
   sigset_t mask;
@@ -54,11 +55,15 @@ void SetSignalHandler(int signal_id, SignalHandlerFunction handler) {
   action.sa_handler = handler;
   action.sa_flags = 0;
   ::sigemptyset(&action.sa_mask);
-  // Atomically block all suspend signals on handler entry (and restore the
-  // mask on sigreturn) so signals like SIGCONT or SIGPWR cannot nest inside
-  // Freeze(SIGTSTP) and invert queue order.
+  // Atomically block all suspend and stop signals on handler entry (and restore
+  // the mask on sigreturn) so signals like SIGCONT, SIGPWR, or SIGTERM cannot
+  // nest inside suspend handlers and invert queue order or self-deadlock on
+  // Application::lifecycle_inject_mutex_.
   if (handler != SIG_DFL && handler != SIG_IGN) {
     for (auto masked_signal : kAllSignals) {
+      ::sigaddset(&action.sa_mask, masked_signal);
+    }
+    for (auto masked_signal : kStopSignals) {
       ::sigaddset(&action.sa_mask, masked_signal);
     }
   }
@@ -85,9 +90,7 @@ void Focus(int signal_id) {
   Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
   // TODO: Unfreeze or Focus based on state before frozen?
-  if (app) {
-    app->Focus(nullptr, nullptr);
-  }
+  guard.Focus(nullptr, nullptr);
 }
 
 void Freeze(int signal_id) {
@@ -101,9 +104,7 @@ void Stop(int signal_id) {
   auto* app = Application::GetIfExists();
   Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
-  if (app) {
-    app->Stop(0);
-  }
+  guard.Stop(0);
 }
 
 void LowMemory(int signal_id) {
@@ -136,6 +137,10 @@ class SignalHandlerThread : public ::starboard::Thread {
   SignalHandlerThread() : Thread("SignalHandlTh") {}
 
   void Run() override {
+    // Keep process-wide stop signals off SignalHandlTh so they cannot nest with
+    // suspend handlers in either direction and self-deadlock on
+    // Application::lifecycle_inject_mutex_.
+    SignalMask(kStopSignals, SIG_BLOCK);
     SignalMask(kAllSignals, SIG_UNBLOCK);
     while (!WaitForJoin(std::numeric_limits<int64_t>::max())) {
     }

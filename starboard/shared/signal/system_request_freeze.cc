@@ -62,6 +62,10 @@ void FreezeDone(void* /*context*/) {
   // application android thread for android platforms. Which may not
   // be the correct expected behavior, since application android is
   // for listening the callbacks from android main thread.
+  // Note: a narrow, irreducible POSIX user-space TOCTOU window remains between
+  // ShouldSuspendAfterFreeze() returning true above and raise(SIGSTOP) entering
+  // the kernel; a wake or stop signal delivered in those few instructions can
+  // still be handled before the stop takes effect.
   g_stop_handler.load(std::memory_order_acquire)();
 }
 

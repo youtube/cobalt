@@ -22,12 +22,11 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <chrono>
 #include <optional>
 #include <string>
-#include <thread>
 
 #include "starboard/event.h"
+#include "starboard/shared/signal/crash_signals.h"
 #include "starboard/shared/signal/suspend_signals.h"
 #include "starboard/shared/starboard/queue_application.h"
 
@@ -37,7 +36,7 @@ struct HelperConfig {
   std::string mode = "normal";
   int status_fd = -1;
   int release_fd = -1;
-  int delay_ms = 0;
+  bool install_crash_signals = false;
   bool blocked_once = false;
 };
 
@@ -98,11 +97,6 @@ void OnSbEvent(const SbEvent* event) {
         WriteByte(g_config.status_fd, 'B');
         char release = 0;
         ReadByte(g_config.release_fd, &release);
-      } else if (g_config.mode == "delay_freeze" && g_config.delay_ms > 0 &&
-                 !g_config.blocked_once) {
-        g_config.blocked_once = true;
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(g_config.delay_ms));
       }
       WriteByte(g_config.status_fd, 'f');
       break;
@@ -198,11 +192,14 @@ int main(int argc, char** argv) {
       g_config.status_fd = atoi(value.c_str());
     } else if (ParseArgValue(argv[i], "--release-fd=", &value)) {
       g_config.release_fd = atoi(value.c_str());
-    } else if (ParseArgValue(argv[i], "--delay-ms=", &value)) {
-      g_config.delay_ms = atoi(value.c_str());
+    } else if (strcmp(argv[i], "--install-crash-signals") == 0) {
+      g_config.install_crash_signals = true;
     }
   }
 
+  if (g_config.install_crash_signals) {
+    starboard::InstallCrashSignalHandlers();
+  }
   starboard::InstallSuspendSignalHandlers();
 
   const bool start_immediate = (g_config.mode != "unstarted");
@@ -214,5 +211,8 @@ int main(int argc, char** argv) {
   const int result = app.Run(argc, argv);
 
   starboard::UninstallSuspendSignalHandlers();
+  if (g_config.install_crash_signals) {
+    starboard::UninstallCrashSignalHandlers();
+  }
   return result;
 }
