@@ -133,6 +133,9 @@ void DrmSystem::GenerateSessionUpdateRequest(
 
 void DrmSystem::CloseSession(std::string_view session_id) {
   SB_CHECK(thread_checker_.CalledOnValidThread());
+  if (session_id.empty()) {
+    return;
+  }
   {
     std::lock_guard scoped_lock(mutex_);
     auto iter = cached_drm_key_ids_.find(session_id);
@@ -145,15 +148,17 @@ void DrmSystem::CloseSession(std::string_view session_id) {
     std::lock_guard lock(mutex_);
     return std::string(session_id_mapper_.GetMediaDrmSessionId(session_id));
   }();
-  if (media_drm_session_id.empty()) {
-    // Skip closing the session because it's a provisioning session, which
-    // doesn't have a corresponding session in MediaDrm.
-    return;
+  // A provisioning session has no corresponding session in MediaDrm until its
+  // deferred request is generated after provisioning, so there is nothing to
+  // close there yet.
+  if (!media_drm_session_id.empty()) {
+    media_drm_bridge_->CloseSession(media_drm_session_id);
   }
-  media_drm_bridge_->CloseSession(media_drm_session_id);
 
   // Notify the client that the session has been closed. MediaDrm does not
-  // deliver a close event of its own, so do it here.
+  // deliver a close event of its own, so do it here. This includes
+  // provisioning sessions: the client was given their session ID, so it
+  // expects the close to be reported like any other.
   callbacks_.session_closed(this, context_, session_id.data(),
                             static_cast<int>(session_id.size()));
 }
