@@ -173,6 +173,16 @@ BASE_FEATURE_PARAM(int,
                    16);
 #endif
 
+BASE_FEATURE(kCobaltV8HeapGrowingPercent,
+             "CobaltV8HeapGrowingPercent",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltV8HeapGrowingPercentValue,
+                   &kCobaltV8HeapGrowingPercent,
+                   "heap_growing_percent",
+                   0);
+
 // Enabled by default on Android to preserve existing production behavior, and
 // disabled by default on 3P (non-Android) platforms to avoid V8 MemorySaverMode
 // clamping the young generation semi-space to 1 MB and stalling UI navigation.
