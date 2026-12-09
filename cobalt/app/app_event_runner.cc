@@ -39,6 +39,7 @@
 #include "build/build_config.h"
 #include "cobalt/app/app_event_delegate.h"
 #include "cobalt/shell/common/shell_switches.h"
+#include "components/viz/client/frame_eviction_manager.h"
 
 #if BUILDFLAG(USE_EVERGREEN)
 #include "cobalt/updater/updater_module.h"
@@ -260,6 +261,12 @@ class AppEventRunnerImpl : public AppEventRunner,
               if (!runner->is_visible()) {
                 base::MemoryPressureListener::NotifyMemoryPressure(
                     base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+                // FrameEvictionManager no longer listens to memory
+                // pressure (crrev.com/c/7390407). Evict hidden frames
+                // here so viz does not redraw stale frames on reveal
+                // whose resources were lost while concealed.
+                viz::FrameEvictionManager::GetInstance()
+                    ->PurgeAllUnlockedFrames();
                 // Chromium's memory pressure listeners are invoked
                 // asynchronously on all threads. Explicitly calling
                 // ReclaimAll here forces PartitionAlloc to
