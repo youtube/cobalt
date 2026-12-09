@@ -3697,7 +3697,6 @@ source_set("browser") {
     deps -= [
       "//components/browsing_topics/common",
       "//content/browser/aggregation_service/proto:aggregatable_report_proto",
-      "//content/browser/interest_group:interest_group_proto",
     ]
   }
 

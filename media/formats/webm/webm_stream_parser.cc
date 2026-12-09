@@ -606,8 +606,7 @@ int WebMStreamParser::ParseInfoAndTracksSegmented(int offset, int size) {
   }
 
   WebMInfoParser info_parser;
-  result = info_parser.Parse(info_data->data(),
-                             base::checked_cast<int>(info_data->size()));
+  result = info_parser.Parse(*info_data);
 
   if (result <= 0) {
     return result;
@@ -647,8 +646,7 @@ int WebMStreamParser::ParseInfoAndTracksSegmented(int offset, int size) {
   }
 
   WebMTracksParser tracks_parser(media_log_.get());
-  result = tracks_parser.Parse(tracks_data->data(),
-                               base::checked_cast<int>(tracks_data->size()));
+  result = tracks_parser.Parse(*tracks_data);
 
   if (result <= 0) {
     return result;

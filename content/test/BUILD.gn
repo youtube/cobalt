@@ -3884,8 +3884,6 @@ test("content_unittests") {
                                        ])
     sources = []
     sources = _filtered_sources
-
-    deps -= [ "//content/browser/interest_group:interest_group_proto" ]
   }
 }
 

@@ -9,12 +9,6 @@
 #include "base/scoped_observation.h"
 #include "content/browser/devtools/protocol/target_auto_attacher.h"
 #include "content/browser/devtools/service_worker_devtools_manager.h"
-<<<<<<< ours
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-#include "content/browser/interest_group/debuggable_auction_worklet_tracker.h"
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
 
 namespace content {
 
@@ -25,15 +19,7 @@ class RenderFrameHostImpl;
 class ServiceWorkerDevToolsAgentHost;
 
 class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
-<<<<<<< ours
                           public ServiceWorkerDevToolsManager::Observer {
-=======
-                          public ServiceWorkerDevToolsManager::Observer
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-                          , public DebuggableAuctionWorkletTracker::Observer
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-{
->>>>>>> theirs
  public:
   explicit FrameAutoAttacher(DevToolsRendererChannel* renderer_channel);
   ~FrameAutoAttacher() override;
@@ -51,16 +37,6 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
                      bool* should_pause_on_start) override;
   void WorkerDestroyed(ServiceWorkerDevToolsAgentHost* host) override;
 
-<<<<<<< ours
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  // DebuggableAuctionWorkletTracker::Observer implementation.
-  void AuctionWorkletCreated(DebuggableAuctionWorklet* worklet,
-                             bool& should_pause_on_start) override;
-
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-
->>>>>>> theirs
   void ReattachServiceWorkers();
   void UpdateFrames();
 
@@ -68,13 +44,6 @@ class FrameAutoAttacher : public protocol::RendererAutoAttacherBase,
   raw_ptr<RenderFrameHostImpl> render_frame_host_ = nullptr;
   base::ScopedObservation<ServiceWorkerDevToolsManager, FrameAutoAttacher>
       service_worker_devtools_manager_observation_{this};
-<<<<<<< ours
-=======
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-  base::ScopedObservation<DebuggableAuctionWorkletTracker, FrameAutoAttacher>
-      debuggable_auction_worklet_worklet_devtools_manager_observation_{this};
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
->>>>>>> theirs
 };
 
 }  // namespace content
