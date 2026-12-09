@@ -224,7 +224,7 @@ const base::FeatureParam<int> kCobaltFreezeOnBackgroundDelayMs{
 
 BASE_FEATURE(kCobaltFlushStorageOnFreeze,
              "CobaltFlushStorageOnFreeze",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltProcessStateSummary,
