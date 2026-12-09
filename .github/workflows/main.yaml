@@ -1004,48 +1004,121 @@ jobs:
         with:
           pattern: ${{ matrix.platform }}_${{ matrix.name }}_*_results[-_][0-9]*
           path: results/
-      - name: Find Failed Tests
-        id: find
+      - name: List Expected Targets
+        id: expected-targets
         env:
           EXPECTED_TESTS_JSON: ${{ needs.initialize.outputs.expected_tests_json }}
-          BROWSER_TEST_TARGETS_JSON: ${{ (needs.browser-test-on-host.result == 'success' || needs.browser-test-on-host.result == 'failure') && needs.initialize.outputs.browser_test_targets_json || '[]' }}
+          BROWSER_TEST_RESULT: ${{ needs.browser-test-on-host.result }}
+          BROWSER_TEST_TARGETS_JSON: ${{ needs.initialize.outputs.browser_test_targets_json }}
           NUM_GTEST_SHARDS: ${{ needs.initialize.outputs.num_gtest_shards }}
           FILTER_DIR: ${{ steps.prepare-test-filters.outputs.filter_dir }}
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s globstar nullglob
-          targets_txt=$(jq -r --argjson n "${NUM_GTEST_SHARDS}" --argjson browser "${BROWSER_TEST_TARGETS_JSON}" '
-            (.[] | "\(.target) \(.shards // (if .test_type == "gtest" or .test_type == "junit" then $n else 1 end)) \(.required) false"),
-            ($browser[] | "\(.) 1 true true")' <<< "${EXPECTED_TESTS_JSON}")
-          failed=0 num_results=0 xmls=() logs=() outcomes=()
-          while read -r target shards required is_browser; do
-            [ -n "${target}" ] || continue
+
+          browser_targets="[]"
+          if [[ "${BROWSER_TEST_RESULT}" == "success" || "${BROWSER_TEST_RESULT}" == "failure" ]]; then
+            browser_targets="${BROWSER_TEST_TARGETS_JSON}"
+          fi
+
+          raw_targets=$(jq -r \
+            --argjson shards "${NUM_GTEST_SHARDS}" \
+            --argjson browser "${browser_targets}" \
+            '
+            (
+              .[] | [
+                .target,
+                (.shards // (if .test_type == "gtest" or .test_type == "junit" then $shards else 1 end)),
+                .required
+              ]
+            ),
+            (
+              $browser[] | [., 1, true]
+            ) | @tsv
+            ' <<< "${EXPECTED_TESTS_JSON}")
+
+          active_targets=()
+          num_results=0
+          while IFS=$'\t' read -r target shards required; do
+            if [[ -z "${target}" ]]; then
+              continue
+            fi
             name="${target#*:}"
-            if [[ "${is_browser}" == "false" && "$(python3 cobalt/devinfra/github/test_filter.py --filter-dir "${FILTER_DIR}" --target "${name}")" == "-*" ]]; then
+            test_filter=$(python3 cobalt/devinfra/github/test_filter.py \
+              --filter-dir "${FILTER_DIR}" \
+              --target "${name}")
+            if [[ "${test_filter}" == "-*" ]]; then
               echo "${name} was skipped due to test filter."
+              continue
+            fi
+            active_targets+=("${name} ${shards} ${required}")
+            num_results=$((num_results + shards))
+          done <<< "${raw_targets}"
+
+          {
+            echo "num_results=${num_results}"
+            if (( ${#active_targets[@]} > 0 )); then
+              echo "targets<<EOF"
+              printf '%s\n' "${active_targets[@]}"
+              echo "EOF"
+            fi
+          } >> "${GITHUB_OUTPUT}"
+      - name: Find Failed Tests
+        id: find
+        if: ${{ steps.expected-targets.outputs.targets != '' }}
+        env:
+          TARGETS: ${{ steps.expected-targets.outputs.targets }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+
+          failed=0
+          xmls=()
+          logs=()
+          outcomes=()
+
+          while read -r name shards required; do
+            if [[ -z "${name}" ]]; then
               continue
             fi
             target_xmls=(results/**/"${name}"*.xml)
             xmls+=("${target_xmls[@]}")
-            num_results=$((num_results + shards))
+
             if (( ${#target_xmls[@]} == shards )) && ! grep -q -e '<failure' -e '<error' "${target_xmls[@]}"; then
-              if [[ "${is_browser}" == "false" ]]; then outcomes+=("${name} success"); fi
+              outcomes+=("${name} success")
               continue
             fi
-            if [[ "${is_browser}" == "false" ]]; then outcomes+=("${name} failure"); fi
+
+            outcomes+=("${name} failure")
             logs+=(results/**/"${name}"*{log.txt,.log,logcat.txt,symbolized_crash.txt})
-            if [[ "${required}" == "true" ]]; then level=error failed=1; else level=warning; fi
+            if [[ "${required}" == "true" ]]; then
+              level="error"
+              failed=1
+            else
+              level="warning"
+            fi
             msg="${name} has failed tests or missing results (found ${#target_xmls[@]} of ${shards} result xmls)."
             echo "::${level}::${msg}"
             echo "- **${level}**: ${msg}" >> "${GITHUB_STEP_SUMMARY}"
-          done <<< "${targets_txt}"
-          {
-            echo "num_results=${num_results}"
-            if (( ${#xmls[@]} )); then echo "xmls<<EOF"; printf '%s\n' "${xmls[@]}"; echo "EOF"; fi
-            if (( ${#logs[@]} )); then echo "logs<<EOF"; printf '%s\n' "${logs[@]}"; echo "EOF"; fi
-            if (( ${#outcomes[@]} )); then echo "outcomes<<EOF"; printf '%s\n' "${outcomes[@]}"; echo "EOF"; fi
-          } >> "${GITHUB_OUTPUT}"
+          done <<< "${TARGETS}"
+
+          write_output() {
+            local key="$1"
+            shift
+            if (( $# == 0 )); then
+              return 0
+            fi
+            {
+              echo "${key}<<EOF"
+              printf '%s\n' "$@"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          }
+
+          write_output xmls "${xmls[@]}"
+          write_output logs "${logs[@]}"
+          write_output outcomes "${outcomes[@]}"
           exit "${failed}"
       - name: Test Results
         if: ${{ !cancelled() && steps.find.outputs.xmls != '' }}
@@ -1056,7 +1129,7 @@ jobs:
           results_glob: ${{ steps.find.outputs.xmls }}
           log_glob: ${{ steps.find.outputs.logs }}
           datadog_api_key: ${{ secrets.datadog_api_key }}
-          num_gtest_shards: ${{ steps.find.outputs.num_results }}
+          num_gtest_shards: ${{ steps.expected-targets.outputs.num_results }}
       - name: Failed Test Logs
         if: ${{ !cancelled() && steps.find.outputs.logs != '' }}
         uses: ./.github/actions/print_logs
