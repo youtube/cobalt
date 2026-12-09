@@ -157,11 +157,11 @@ std::vector<const char*> GetSupportedAudioTestFiles(
       continue;
     }
 
-    // Filter multichannel files unless the platform claims to support them,
-    // using the same check as the NPLB player tests. Support for some
-    // multichannel formats (e.g. AAC 5.1) is optional, so they should only be
-    // tested on platforms that claim to support them.
-    if (audio_file_info.num_channels > 2 &&
+    // AAC 5.1 is no longer part of the platform requirements, so only test it
+    // on platforms that claim to support it, using the same check as the NPLB
+    // player tests.
+    if (audio_file_info.audio_codec == kSbMediaAudioCodecAac &&
+        audio_file_info.num_channels > 2 &&
         SbMediaCanPlayMimeAndKeySystem(audio_file_info.mime_type.c_str(), "") ==
             kSbMediaSupportTypeNotSupported) {
       continue;
