@@ -981,7 +981,6 @@ jobs:
     env:
       TEST_RESULTS_KEY: ${{ matrix.platform }}_${{ matrix.name }}_test_results
     strategy:
-      fail-fast: false
       matrix:
         platform: ${{ fromJson(needs.initialize.outputs.platforms) }}
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
@@ -1006,181 +1005,68 @@ jobs:
           pattern: ${{ matrix.platform }}_${{ matrix.name }}_*_results[-_][0-9]*
           path: results/
       - name: Find Failed Tests
-        id: find-failed-tests
+        id: find
         env:
           EXPECTED_TESTS_JSON: ${{ needs.initialize.outputs.expected_tests_json }}
-          BROWSER_TEST_RESULT: ${{ needs.browser-test-on-host.result }}
-          BROWSER_TEST_TARGETS_JSON: ${{ needs.initialize.outputs.browser_test_targets_json }}
+          BROWSER_TEST_TARGETS_JSON: ${{ (needs.browser-test-on-host.result == 'success' || needs.browser-test-on-host.result == 'failure') && needs.initialize.outputs.browser_test_targets_json || '[]' }}
           NUM_GTEST_SHARDS: ${{ needs.initialize.outputs.num_gtest_shards }}
           FILTER_DIR: ${{ steps.prepare-test-filters.outputs.filter_dir }}
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob globstar
-
-          if [[ "${BROWSER_TEST_RESULT}" == "success" || "${BROWSER_TEST_RESULT}" == "failure" ]]; then
-            browser_targets_json="${BROWSER_TEST_TARGETS_JSON}"
-          else
-            browser_targets_json="[]"
-          fi
-
-          targets_tsv=$(jq -r \
-            --argjson browser "${browser_targets_json}" \
-            --argjson num_gtest_shards "${NUM_GTEST_SHARDS}" \
-            '
-            (
-              .[] | [
-                .target,
-                (.shards // (if .test_type == "gtest" or .test_type == "junit" then $num_gtest_shards else 1 end)),
-                .required,
-                "false"
-              ]
-            ),
-            (
-              $browser[] | [., 1, "true", "true"]
-            ) | @tsv
-            ' <<< "${EXPECTED_TESTS_JSON}")
-          if [[ -z "${targets_tsv}" ]]; then
-            echo "::error::No expected or browser test targets resolved for failed-tests."
-            exit 1
-          fi
-
-          result_xmls=()
-          failed_logs=()
-          retry_targets=()
-          failed_required=()
-          failed_optional=()
-          summary_rows=()
-
-          while IFS=$'\t' read -r target shards required is_browser; do
+          shopt -s globstar nullglob
+          targets_txt=$(jq -r --argjson n "${NUM_GTEST_SHARDS}" --argjson browser "${BROWSER_TEST_TARGETS_JSON}" '
+            (.[] | "\(.target) \(.shards // (if .test_type == "gtest" or .test_type == "junit" then $n else 1 end)) \(.required) false"),
+            ($browser[] | "\(.) 1 true true")' <<< "${EXPECTED_TESTS_JSON}")
+          failed=0 num_results=0 xmls=() logs=() outcomes=()
+          while read -r target shards required is_browser; do
+            [ -n "${target}" ] || continue
             name="${target#*:}"
-
-            if [[ "${is_browser}" == "false" ]]; then
-              test_filter=$(python3 cobalt/devinfra/github/test_filter.py \
-                --filter-dir "${FILTER_DIR}" \
-                --target "${name}")
-              if [[ "${test_filter}" == "-*" ]]; then
-                echo "${name} was skipped due to test filter."
-                continue
-              fi
+            if [[ "${is_browser}" == "false" && "$(python3 cobalt/devinfra/github/test_filter.py --filter-dir "${FILTER_DIR}" --target "${name}")" == "-*" ]]; then
+              echo "${name} was skipped due to test filter."
+              continue
             fi
-
-            xmls=(results/**/"${name}"*.xml)
-            logs=(
-              results/**/"${name}"*log.txt
-              results/**/"${name}"*cobalt.log
-              results/**/"${name}"*yts.log
-              results/**/"${name}"*logcat.txt
-              results/**/"${name}"*symbolized_crash.txt
-            )
-
-            outcome="success"
-            reasons=()
-            xmls_parseable="true"
-            if (( ${#xmls[@]} != shards )); then
-              outcome="failure"
-              reasons+=("expected ${shards} XML(s), found ${#xmls[@]}")
+            target_xmls=(results/**/"${name}"*.xml)
+            xmls+=("${target_xmls[@]}")
+            num_results=$((num_results + shards))
+            if (( ${#target_xmls[@]} == shards )) && ! grep -q -e '<failure' -e '<error' "${target_xmls[@]}"; then
+              if [[ "${is_browser}" == "false" ]]; then outcomes+=("${name} success"); fi
+              continue
             fi
-            if (( ${#xmls[@]} > 0 )); then
-              parser_rc=0
-              failures_json=$(python3 cobalt/tools/junit_mini_parser.py "${xmls[@]}") || parser_rc=$?
-              if (( parser_rc != 0 )); then
-                outcome="failure"
-                if (( parser_rc == 1 )) && jq -e '.failing_tests' <<< "${failures_json}" >/dev/null 2>&1; then
-                  reasons+=("failing test(s)")
-                  jq -r '
-                    .failing_tests | to_entries[] |
-                    .key, (
-                      .value[] |
-                      "  [  FAILED  ] \(.name)",
-                      (.message | select(. != "") | split("\n")[] | "    \(.)")
-                    ),
-                    ""
-                  ' <<< "${failures_json}"
-                else
-                  xmls_parseable="false"
-                  reasons+=("malformed XML / parser error (exit ${parser_rc})")
-                fi
-              fi
-            fi
-
-            if (( ${#logs[@]} == 0 )); then
-              outcome="failure"
-              reasons+=("no log files collected")
-            fi
-
-            if [[ "${xmls_parseable}" == "true" ]]; then
-              result_xmls+=("${xmls[@]}")
-            fi
-            if [[ "${is_browser}" == "false" ]]; then
-              retry_targets+=("${name} ${outcome}")
-            fi
-
-            if (( ${#reasons[@]} > 0 )); then
-              failed_logs+=("${logs[@]}")
-              reason_str=$(printf '%s; ' "${reasons[@]}")
-              reason_str="${reason_str%; }"
-              summary_rows+=("| \`${target}\` | ${required} | ${reason_str} |")
-              if [[ "${required}" == "false" ]]; then
-                failed_optional+=("${target}")
-              else
-                failed_required+=("${target}")
-              fi
-            fi
-          done <<< "${targets_tsv}"
-
-          write_output() {
-            local key="$1"
-            shift
-            {
-              echo "${key}<<EOF_${key}"
-              if (( $# > 0 )); then
-                printf '%s\n' "$@"
-              fi
-              echo "EOF_${key}"
-            } >> "${GITHUB_OUTPUT}"
-          }
-
-          write_output results_glob "${result_xmls[@]}"
-          write_output failed_log_glob "${failed_logs[@]}"
-          write_output retry_targets "${retry_targets[@]}"
-
-          if (( ${#summary_rows[@]} > 0 )); then
-            {
-              echo "### Failed Targets"
-              echo "| Target | Required | Reason |"
-              echo "| :--- | :---: | :--- |"
-              printf '%s\n' "${summary_rows[@]}"
-              echo ""
-            } >> "${GITHUB_STEP_SUMMARY}"
-          fi
-
-          if (( ${#failed_optional[@]} > 0 )); then
-            echo "::warning::Non-required test targets failed: ${failed_optional[*]}"
-          fi
-
-          if (( ${#failed_required[@]} > 0 )); then
-            echo "::error::Required test targets failed: ${failed_required[*]}"
-            exit 1
-          fi
+            if [[ "${is_browser}" == "false" ]]; then outcomes+=("${name} failure"); fi
+            logs+=(results/**/"${name}"*{log.txt,.log,logcat.txt,symbolized_crash.txt})
+            if [[ "${required}" == "true" ]]; then level=error failed=1; else level=warning; fi
+            msg="${name} has failed tests or missing results (found ${#target_xmls[@]} of ${shards} result xmls)."
+            echo "::${level}::${msg}"
+            echo "- **${level}**: ${msg}" >> "${GITHUB_STEP_SUMMARY}"
+          done <<< "${targets_txt}"
+          {
+            echo "num_results=${num_results}"
+            if (( ${#xmls[@]} )); then echo "xmls<<EOF"; printf '%s\n' "${xmls[@]}"; echo "EOF"; fi
+            if (( ${#logs[@]} )); then echo "logs<<EOF"; printf '%s\n' "${logs[@]}"; echo "EOF"; fi
+            if (( ${#outcomes[@]} )); then echo "outcomes<<EOF"; printf '%s\n' "${outcomes[@]}"; echo "EOF"; fi
+          } >> "${GITHUB_OUTPUT}"
+          exit "${failed}"
       - name: Test Results
-        if: ${{ !cancelled() && steps.find-failed-tests.outputs.results_glob != '' }}
+        if: ${{ !cancelled() && steps.find.outputs.xmls != '' }}
+        continue-on-error: true
         uses: ./.github/actions/process_test_results
         with:
-          results_glob: ${{ steps.find-failed-tests.outputs.results_glob }}
+          target_name: ${{ matrix.platform }}
+          results_glob: ${{ steps.find.outputs.xmls }}
+          log_glob: ${{ steps.find.outputs.logs }}
           datadog_api_key: ${{ secrets.datadog_api_key }}
-          check_failures: 'false'
+          num_gtest_shards: ${{ steps.find.outputs.num_results }}
       - name: Failed Test Logs
-        if: ${{ !cancelled() && steps.find-failed-tests.outputs.failed_log_glob != '' }}
+        if: ${{ !cancelled() && steps.find.outputs.logs != '' }}
         uses: ./.github/actions/print_logs
         with:
-          log_glob: ${{ steps.find-failed-tests.outputs.failed_log_glob }}
-          symbolize: 'false'
+          log_glob: ${{ steps.find.outputs.logs }}
       - name: Generate Retry Filter
-        if: ${{ !cancelled() && steps.find-failed-tests.outputs.retry_targets != '' }}
+        if: ${{ !cancelled() && steps.find.outputs.outcomes != '' }}
         uses: ./.github/actions/generate_retry_filter
         with:
-          targets: ${{ steps.find-failed-tests.outputs.retry_targets }}
+          targets: ${{ steps.find.outputs.outcomes }}
           test_results_key: ${{ env.TEST_RESULTS_KEY }}
 
   validate-result:
