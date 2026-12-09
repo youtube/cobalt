@@ -138,12 +138,6 @@ repos:
         language: python
         files: '^starboard/[^/]+\.h$'
         stages: [push]
-    -   id: download-resources
-        name: download resources
-        entry: python ./download_resources.py
-        language: python
-        stages: [post-checkout]
-        always_run: true
     -   id: test-download-from-gcs-helper
         name: test download from gcs helper
         entry: python
