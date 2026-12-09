@@ -14,7 +14,6 @@
 
 #include "starboard/shared/starboard/player/filter/stub_video_decoder.h"
 
-#include <limits>
 #include <string>
 
 #include "starboard/common/media.h"
@@ -34,8 +33,8 @@ size_t StubVideoDecoder::GetPrerollFrameCount() const {
   return 1;
 }
 
-int64_t StubVideoDecoder::GetPrerollTimeout() const {
-  return std::numeric_limits<int64_t>::max();
+std::optional<int64_t> StubVideoDecoder::GetPrerollDeadlineUs() const {
+  return std::nullopt;
 }
 
 size_t StubVideoDecoder::GetMaxNumberOfCachedFrames() const {
