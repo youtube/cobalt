@@ -158,8 +158,7 @@ std::vector<const char*> GetSupportedAudioTestFiles(
     }
 
     // AAC 5.1 is no longer part of the platform requirements, so only test it
-    // on platforms that claim to support it, using the same check as the NPLB
-    // player tests.
+    // on platforms that claim to support it.
     if (audio_file_info.audio_codec == kSbMediaAudioCodecAac &&
         audio_file_info.num_channels > 2 &&
         SbMediaCanPlayMimeAndKeySystem(audio_file_info.mime_type.c_str(), "") ==
