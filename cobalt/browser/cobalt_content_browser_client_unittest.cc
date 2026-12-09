@@ -30,6 +30,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/metrics/field_trial_param_associator.h"
+#include "base/metrics/persistent_histogram_allocator.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
@@ -54,6 +55,7 @@
 #include "cobalt/browser/h5vcc_platform_service/h5vcc_platform_service_manager_impl.h"
 #include "cobalt/browser/h5vcc_platform_service/platform_service_impl.h"
 #include "cobalt/browser/h5vcc_platform_service/public/mojom/h5vcc_platform_service.mojom.h"
+#include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/browser/shell_test_support.h"
 #include "cobalt/shell/common/shell_paths.h"
@@ -1832,6 +1834,104 @@ TEST(CobaltAfterStartupTaskTest,
   EXPECT_TRUE(ten_second_metrics_ran);
 }
 
+void WaitForPmaBackgroundRunner(
+    scoped_refptr<base::SequencedTaskRunner> runner) {
+  base::RunLoop run_loop;
+  runner->PostTaskAndReply(FROM_HERE, base::DoNothing(),
+                           run_loop.QuitClosure());
+  run_loop.Run();
+}
+
+TEST(CobaltStabilityPmaClientTest, HiddenPreloadStartsPausedUntilResumed) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("preload.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/false);
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  EXPECT_EQ(client.stability_pma_flush_controller(), controller);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.ResumeStabilityPmaFlushTimer();
+  task_environment.FastForwardBy(base::Seconds(149));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+  task_environment.FastForwardBy(base::Seconds(1));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST(CobaltStabilityPmaClientTest,
+     PauseBeforeAndAfterInitUpdatesControllerState) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("pause.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/true);
+  // Pausing before controller initialization must carry paused state forward.
+  client.FlushCookiesAndLocalStorageOnPause();
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Focusing clears paused state and arms the midpoint timer (150 s).
+  client.DispatchFocus();
+  task_environment.FastForwardBy(base::Seconds(100));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Pausing after init stops the pending midpoint timer and queues a flush once
+  // cookie flushing completes (synchronous here with no StoragePartition).
+  client.FlushCookiesAndLocalStorageOnPause();
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+  ASSERT_TRUE(base::DeleteFile(pma_file));
+
+  // Wait past the old midpoint deadline while paused to verify it was stopped.
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
 #if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
 class CobaltContentBrowserClientFieldTrialConfigTest
     : public CobaltContentBrowserClientTest {
@@ -2012,6 +2112,5 @@ TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
   }
 }
 #endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
-
 }  // namespace
 }  // namespace cobalt
