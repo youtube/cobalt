@@ -373,7 +373,7 @@ jobs:
               ' "${targets_file}")
 
             # Filter expected test targets to the exact (test_type, runs_on)
-            # pairs executed by active runner jobs that feed failed-tests.
+            # pairs executed by active runner jobs that feed test-results.
             expected_tests=$(jq -c \
               --arg run_on_device_test "${run_on_device_test}" \
               --arg run_on_host_test "${TEST_ON_HOST}" \
@@ -961,7 +961,7 @@ jobs:
           config: qa
           test_artifacts_key: ${{ env.TEST_ARTIFACTS_KEY }}
 
-  failed-tests:
+  test-results:
     needs:
       - initialize
       - build
@@ -1151,7 +1151,7 @@ jobs:
       - on-host-test
       - web-tests
       - internal-test
-      - failed-tests
+      - test-results
       - browser-test-on-host
       - chromedriver-smoketest
       - linux-e2e-test
