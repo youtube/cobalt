@@ -1638,7 +1638,7 @@ TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
   {
     base::test::ScopedCommandLine scoped_command_line;
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-        "proxy-pac-url", "not a valid url");
+        browser::kProxyPacUrlSwitch, "not a valid url");
     auto params = network::mojom::NetworkContextParams::New();
     browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
     EXPECT_FALSE(params->initial_proxy_config.has_value());
@@ -1651,9 +1651,9 @@ TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
     constexpr char kPacUrl[] = "http://localhost:10610/google/pac";
     base::test::ScopedCommandLine scoped_command_line;
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-        "proxy-pac-url", kPacUrl);
+        browser::kProxyPacUrlSwitch, kPacUrl);
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-        "proxy-server", "localhost:8080");
+        browser::kProxyServerSwitch, "localhost:8080");
     auto params = network::mojom::NetworkContextParams::New();
     browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
     ASSERT_TRUE(params->initial_proxy_config.has_value());
@@ -1668,9 +1668,9 @@ TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
   {
     base::test::ScopedCommandLine scoped_command_line;
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-        "proxy-server", "localhost:8080");
+        browser::kProxyServerSwitch, "localhost:8080");
     scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-        "proxy-bypass-list", "localhost");
+        browser::kProxyBypassListSwitch, "localhost");
     auto params = network::mojom::NetworkContextParams::New();
     browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
     ASSERT_TRUE(params->initial_proxy_config.has_value());
@@ -1695,7 +1695,7 @@ TEST_F(CobaltContentBrowserClientProxyPacTest,
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
                                                                  "en-US");
   scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
-      "proxy-pac-url", "http://localhost:10610/google/pac");
+      browser::kProxyPacUrlSwitch, "http://localhost:10610/google/pac");
 
   const bool was_in_process =
       content::RenderProcessHost::run_renderer_in_process();

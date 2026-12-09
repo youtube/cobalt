@@ -26,6 +26,11 @@ class NetworkContextParams;
 namespace cobalt {
 namespace browser {
 
+inline constexpr char kProxyPacUrlSwitch[] = "proxy-pac-url";
+inline constexpr char kProxyServerSwitch[] = "proxy-server";
+inline constexpr char kProxySwitch[] = "proxy";
+inline constexpr char kProxyBypassListSwitch[] = "proxy-bypass-list";
+
 // Conditionally parses proxy configuration from the command line and sets it on
 // the NetworkContextParams. This is meant solely for non-official QA/Dev
 // builds.

@@ -121,8 +121,9 @@ void ConfigureProxyFromCommandLineIfNeeded(
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
 
-  if (command_line.HasSwitch("proxy-pac-url")) {
-    std::string pac_url_str = command_line.GetSwitchValueASCII("proxy-pac-url");
+  if (command_line.HasSwitch(kProxyPacUrlSwitch)) {
+    std::string pac_url_str =
+        command_line.GetSwitchValueASCII(kProxyPacUrlSwitch);
     GURL pac_url(pac_url_str);
     if (pac_url.is_valid()) {
       net::ProxyConfig proxy_config =
@@ -137,23 +138,24 @@ void ConfigureProxyFromCommandLineIfNeeded(
       LOG(INFO) << "Configuring Cobalt to use PAC URL: " << pac_url.spec();
       return;
     }
-    LOG(WARNING) << "Ignoring invalid --proxy-pac-url value: " << pac_url_str;
+    LOG(WARNING) << "Ignoring invalid --" << kProxyPacUrlSwitch
+                 << " value: " << pac_url_str;
   }
 
   std::string proxy_server;
-  if (command_line.HasSwitch("proxy-server")) {
-    proxy_server = command_line.GetSwitchValueASCII("proxy-server");
-  } else if (command_line.HasSwitch("proxy")) {
-    proxy_server = command_line.GetSwitchValueASCII("proxy");
+  if (command_line.HasSwitch(kProxyServerSwitch)) {
+    proxy_server = command_line.GetSwitchValueASCII(kProxyServerSwitch);
+  } else if (command_line.HasSwitch(kProxySwitch)) {
+    proxy_server = command_line.GetSwitchValueASCII(kProxySwitch);
   }
 
   if (!proxy_server.empty()) {
     net::ProxyConfig proxy_config;
     proxy_config.proxy_rules().ParseFromString(proxy_server);
 
-    if (command_line.HasSwitch("proxy-bypass-list")) {
+    if (command_line.HasSwitch(kProxyBypassListSwitch)) {
       std::string bypass_list =
-          command_line.GetSwitchValueASCII("proxy-bypass-list");
+          command_line.GetSwitchValueASCII(kProxyBypassListSwitch);
       proxy_config.proxy_rules().bypass_rules.ParseFromString(bypass_list);
     }
 
