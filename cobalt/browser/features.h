@@ -110,6 +110,10 @@ extern const base::Feature kDisableSplashScreen;
 // Forces the display of a video as the splash screen.
 extern const base::Feature kForceVideoSplashScreen;
 
+// Hides the main page from when it has loaded until the video splash screen
+// switches to it. Enabled by default.
+BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
+
 // Enables reading the splash screen assets that the WebApp cached with the
 // Cache API of the splash domain (splash.webm, splash.png). When disabled, the
 // splash screen uses its built-in assets without reading the cache. Disabled by
@@ -224,12 +228,6 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // across sessions.
 BASE_DECLARE_FEATURE(kCobaltStabilityMetricsDeduplication);
 
-// Preconnects to the initial launch URL origin during PreMainMessageLoopRun()
-// while WebContents creation is deferred to ShellManager.launchShell(), so DNS
-// resolution and TCP/TLS handshakes overlap with browser/UI startup before the
-// first navigation starts.
-BASE_DECLARE_FEATURE(kCobaltStartupPreconnect);
-
 // Also writes HttpServerProperties to disk when the app is paused, instead of
 // leaving it to its 60 s write-coalescing timer, which a background kill does
 // not honor.
@@ -300,6 +298,26 @@ BASE_DECLARE_FEATURE_PARAM(bool, kCobaltV8CodeCacheBypassHeatCheck);
 BASE_DECLARE_FEATURE(kCobaltDeferAfterStartupTasks);
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kCobaltDeferAfterStartupTasksFailsafeDelay);
+
+// Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
+// allocator with a local-memory 128 KiB PMA on !BUILDFLAG(IS_IOS) (tvOS lacks
+// pause/resume lifecycle wiring). Persists atomic snapshots via
+// ImportantFileWriter::WriteFileAtomically() at the midpoint of each UMA
+// upload interval (clamped to [30 s, 30 m]) while foregrounded and on
+// pause/shutdown, and deletes stale on-disk snapshots once each UMA log closes
+// (b/594763927, rel. b/288205896).
+//
+// Optional Finch experiment parameters (both default to 0):
+// - `CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec`: when > 0
+//   (clamped to [5 s, 300 s]), schedules one foreground startup snapshot at
+//   that delay to protect early crashes prior to the first midpoint flush.
+// - `CobaltStabilityPmaPeriodicFlush_flush_interval_sec`: when > 0 (clamped to
+//   [10 s, 1800 s]), overrides the one-shot midpoint delay with a repeating
+//   periodic flush interval between UMA log closes (still deleting stale
+//   snapshots on log close and pausing when backgrounded or recording is off).
+BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
 }  // namespace features
 }  // namespace cobalt

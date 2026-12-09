@@ -194,6 +194,12 @@ target(link_target_type, "renderer") {
       sources -= [ "media/inspector_media_event_handler.cc" ]
       sources += [ "media/cobalt/inspector_media_event_handler_stub.h" ]
     }
+    if (use_starboard_media) {
+      sources += [
+        "media/cobalt/video_hole_web_media_player.cc",
+        "media/cobalt/video_hole_web_media_player.h",
+      ]
+    }
   }
 
   if (is_linux || is_chromeos) {
@@ -340,6 +346,9 @@ target(link_target_type, "renderer") {
     deps += [
       "//cobalt/media/audio:audio_decoder",
     ]
+    if (use_starboard_media) {
+      deps += [ "//cobalt/shell:url_constants" ]
+    }
   }
 
   if (is_android) {
@@ -597,6 +606,7 @@ group("for_content_tests") {
     visibility += [
       "//cobalt/testing:*",
       "//cobalt/testing/browser_tests:*",
+      "//content/renderer/media/cobalt:unit_tests",
     ]
   }
 

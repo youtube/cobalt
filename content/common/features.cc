@@ -129,13 +129,20 @@ BASE_FEATURE(kCDPScreenshotNewSurface,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+// When enabled, allows CRITICAL memory pressure notifications to be forwarded
+// to V8 isolates even while the renderer is in the foreground instead of
+// downgrading them to MODERATE.
+BASE_FEATURE(kCobaltAllowCriticalMemoryPressureHandlingInForeground,
+             "CobaltAllowCriticalMemoryPressureHandlingInForeground",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // When enabled, RenderThreadImpl::EstablishGpuChannelSync() returns nullptr
 // immediately while the renderer process is hidden instead of blocking the
 // renderer main thread waiting for GPU channel establishment during background
 // EGL teardown.
 BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
              "CobaltSkipSyncGpuChannelWhenHidden",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.

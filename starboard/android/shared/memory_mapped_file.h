@@ -1,4 +1,4 @@
-// Copyright 2018 The Cobalt Authors. All Rights Reserved.
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,21 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef STARBOARD_SHARED_LIBJPEG_JPEG_IMAGE_DECODER_H_
-#define STARBOARD_SHARED_LIBJPEG_JPEG_IMAGE_DECODER_H_
-
-#include <cstddef>
-#include <cstdint>
-
-#include "starboard/decode_target.h"
+#ifndef STARBOARD_ANDROID_SHARED_MEMORY_MAPPED_FILE_H_
+#define STARBOARD_ANDROID_SHARED_MEMORY_MAPPED_FILE_H_
 
 namespace starboard {
 
-SbDecodeTarget Decode(SbDecodeTargetGraphicsContextProvider* context_provider,
-                      SbDecodeTargetFormat decode_target_format,
-                      const uint8_t* data,
-                      size_t size);
+// Whether the asset at `path` is stored uncompressed and page aligned in the
+// APK, so that MemoryMapFile can map it.
+bool CanMapAsset(const char* path);
+
+// Returns the CobaltExtensionMemoryMappedFileApi. It maps APK assets straight
+// from the APK, so they must be stored uncompressed and page aligned.
+const void* GetMemoryMappedFileApi();
 
 }  // namespace starboard
 
-#endif  // STARBOARD_SHARED_LIBJPEG_JPEG_IMAGE_DECODER_H_
+#endif  // STARBOARD_ANDROID_SHARED_MEMORY_MAPPED_FILE_H_
