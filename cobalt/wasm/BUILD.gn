@@ -1,0 +1,62 @@
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//cobalt/wasm/gen/host/sources.gni")
+import("//cobalt/wasm/gen/v8/sources.gni")
+
+# The host side of the Cobalt Wasm IDL (cobalt_wasm_idl_spec.md). The files of
+# the directory `gen` are generated from the IDL files of `idl`, by
+# tools/regen.py, and are checked in. Each `sources.gni` there has the list of
+# the generated files of its directory, so a new interface needs no change to
+# this file.
+
+# The host binding, for every engine: the support code, and the generated
+# files of every interface.
+source_set("host") {
+  sources = [
+    "host/core/arena.cc",
+    "host/core/arena.h",
+    "host/core/guest_memory.cc",
+    "host/core/guest_memory.h",
+    "host/core/payload.cc",
+    "host/core/payload.h",
+    "host/core/runtime_take.cc",
+    "host/core/wasm_env.cc",
+    "host/core/wasm_env.h",
+    "host/core/wasm_resource.cc",
+    "host/core/wasm_resource.h",
+    "host/core/wire.h",
+  ]
+  sources += cobalt_wasm_gen_host_sources
+
+  public_deps = [ "//base" ]
+}
+
+# The engine layer for V8, and the generated engine binding for V8
+# (cobalt_wasm_idl_engine_binding.md). It defines the raw functions of the
+# exports, which the host binding declares and calls.
+source_set("v8") {
+  sources = [
+    "v8/v8_wasm_env.cc",
+    "v8/v8_wasm_env.h",
+    "v8/v8_wasm_values.h",
+  ]
+  sources += cobalt_wasm_gen_v8_sources
+
+  public_deps = [
+    ":host",
+    "//base",
+    "//v8",
+  ]
+}

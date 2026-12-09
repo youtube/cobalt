@@ -1,0 +1,7 @@
+specific_include_rules = {
+  # The engine layer for V8 (v8/), and the generated engine binding for V8
+  # (gen/v8/).
+  "v8_.*\\.(cc|h)": [
+    "+v8/include",
+  ],
+}
