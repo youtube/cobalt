@@ -178,12 +178,12 @@ class MEDIA_EXPORT WebMClusterParser : public WebMParserClient {
   // Resets the parser state so it can accept a new cluster.
   void Reset();
 
-  // Parses a WebM cluster element in |buf|.
+  // Parses a WebM cluster element in `buf`.
   //
   // Returns -1 if the parse fails.
   // Returns 0 if more data is needed.
   // Returns the number of bytes parsed on success.
-  int Parse(const uint8_t* buf, int size);
+  int Parse(base::span<const uint8_t> buf);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   // Same as above, for the `size` bytes at `offset` in `queue`.
   int Parse(SegmentedByteQueue& queue, int offset, int size);

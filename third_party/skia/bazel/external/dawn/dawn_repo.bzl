@@ -18,12 +18,19 @@ def _dawn_repo_impl(repo_ctx):
 
     repo_ctx.execute(["git", "reset", "--hard", "FETCH_HEAD"])
 
-    # Patch src/utils/BUILD.bazel because the way Dawn's flags (and Tint's flags) work, it is
-    # annoying for Skia to select the flags to enable platform specific code.
-    utils_build_path = repo_ctx.path("src/utils/BUILD.bazel")
-    content = repo_ctx.read(utils_build_path)
-    content = content.replace('"//src/utils:dawn_build_is_win_true"', '"@platforms//os:windows"')
-    repo_ctx.file(utils_build_path, content)
+    # On Windows, the checked-in headers conflict with the generated headers (Windows doesn't
+    # sandbox like Linux/Mac). Dawn is planning on deleting these anyway, so we do it until then.
+    for h in [
+        "src/tint/lang/core/enums.h",
+        "src/tint/lang/core/intrinsic/ctor_conv.h",
+        "src/tint/lang/glsl/builtin_fn.h",
+        "src/tint/lang/hlsl/builtin_fn.h",
+        "src/tint/lang/msl/builtin_fn.h",
+        "src/tint/lang/spirv/builtin_fn.h",
+        "src/tint/lang/wgsl/enums.h",
+        "src/tint/lang/wgsl/intrinsic/ctor_conv.h",
+    ]:
+        repo_ctx.delete(h)
 
     python_bin = repo_ctx.which("python3")
     if not python_bin:
@@ -31,37 +38,16 @@ def _dawn_repo_impl(repo_ctx):
     if not python_bin:
         fail("Could not find python binary on the host")
 
-    # Currently running into issues on Windows with Tint's generated files. This rewrites the use
-    # paths to use the checked-in ones until we can fix that. TODO(b/256860862)
-    patch_script = """
-import os
-for root, dirs, files in os.walk("src/tint"):
-    if "BUILD.bazel" in files:
-        build_path = os.path.join(root, "BUILD.bazel")
-        rel_dir = root.replace("\\\\", "/")
-        with open(build_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        target_double = f'"//src/tint:gen/{rel_dir}/'
-        target_single = f"\'//src/tint:gen/{rel_dir}/"
-        new_content = content.replace(target_double, '"').replace(target_single, "\'")
-        if new_content != content:
-            with open(build_path, "w", encoding="utf-8") as f:
-                f.write(new_content)
-"""
-    res = repo_ctx.execute([python_bin, "-c", patch_script])
-    if res.return_code != 0:
-        fail("Failed to patch Tint BUILD.bazel files: " + res.stderr)
-
     # Copy the BUILD.bazel from Skia
-    repo_ctx.execute(["rm", "-f", "BUILD.bazel", "dawn_files.bzl"])
+    repo_ctx.delete("BUILD.bazel")
+    repo_ctx.delete("dawn_files.bzl")
     repo_ctx.symlink(repo_ctx.path(repo_ctx.attr.build_file), "BUILD.bazel")
 
     # Run the generator to create dawn_files.bzl
     generator_path = repo_ctx.path(repo_ctx.attr.generator_py)
 
-    # We must explicitly watch the generator script because external command executions via
-    # repo_ctx.execute do not automatically register file content dependencies, which would
-    # cause changes to the python script to be ignored by Bazel's cache.
+    # We must explicitly watch the generator script and BUILD.bazel file because Bazel doesn't
+    # magically know they affect the resulting checkout.
     repo_ctx.watch(repo_ctx.attr.generator_py)
     repo_ctx.watch(repo_ctx.attr.build_file)
 

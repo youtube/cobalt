@@ -81,7 +81,7 @@ class MEDIA_EXPORT WebMStreamParser : public StreamParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
-  int ParseInfoAndTracks(const uint8_t* data, int size);
+  int ParseInfoAndTracks(base::span<const uint8_t> data);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   int ParseInfoAndTracksSegmented(int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
@@ -93,7 +93,7 @@ class MEDIA_EXPORT WebMStreamParser : public StreamParser {
   // Returns < 0 if the parse fails.
   // Returns 0 if more data is needed.
   // Returning > 0 indicates success & the number of bytes parsed.
-  int ParseCluster(const uint8_t* data, int size);
+  int ParseCluster(base::span<const uint8_t> data);
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   int ParseClusterSegmented(int offset, int size);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)

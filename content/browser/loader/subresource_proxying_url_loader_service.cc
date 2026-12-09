@@ -86,42 +86,26 @@ void SubresourceProxyingURLLoaderService::CreateLoaderAndStart(
     const net::MutableNetworkTrafficAnnotationTag& traffic_annotation) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
+#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
   if (!PrefetchURLLoaderServiceContext::IsPrefetchRequest(
           resource_request_in) &&
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-      !resource_request_in.browsing_topics &&
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-      !resource_request_in.ad_auction_headers) {
+      !resource_request_in.browsing_topics) {
     loader_factory_receivers_.ReportBadMessage(
         "Unexpected `resource_request_in` in "
         "SubresourceProxyingURLLoaderService::CreateLoaderAndStart(): it's not "
-        "a prefetch or browsing_topics or ad_auction_headers request.");
+        "a prefetch or browsing_topics request.");
     return;
   }
 
   if (PrefetchURLLoaderServiceContext::IsPrefetchRequest(resource_request_in) &&
-      (
-#if BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-       resource_request_in.browsing_topics ||
-#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
-       resource_request_in.ad_auction_headers)) {
+      resource_request_in.browsing_topics) {
     loader_factory_receivers_.ReportBadMessage(
         "Unexpected `resource_request_in` in "
         "SubresourceProxyingURLLoaderService::CreateLoaderAndStart(): prefetch "
-        "cannot be set at the same time with browsing_topics or "
-        "ad_auction_headers.");
+        "cannot be set at the same time with browsing_topics.");
     return;
   }
 
-#if !BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) || !CHROMIUM_MILESTONE_LE_153
-  if (resource_request_in.browsing_topics) {
-    loader_factory_receivers_.ReportBadMessage(
-        "Unexpected `resource_request_in` in "
-        "SubresourceProxyingURLLoaderService::CreateLoaderAndStart(): "
-        "browsing_topics is set when Topics API is disabled.");
-    return;
-  }
-#else
   if (resource_request_in.browsing_topics &&
       !base::FeatureList::IsEnabled(network::features::kBrowsingTopics)) {
     loader_factory_receivers_.ReportBadMessage(
@@ -130,16 +114,7 @@ void SubresourceProxyingURLLoaderService::CreateLoaderAndStart(
         "browsing_topics is set when Topics API is disabled.");
     return;
   }
-#endif  // !BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) || !CHROMIUM_MILESTONE_LE_153
-
-  if (resource_request_in.ad_auction_headers &&
-      !base::FeatureList::IsEnabled(network::features::kInterestGroupStorage)) {
-    loader_factory_receivers_.ReportBadMessage(
-        "Unexpected `resource_request_in` in "
-        "SubresourceProxyingURLLoaderService::CreateLoaderAndStart(): "
-        "ad_auction_headers is set when InterestGroupStorage is disabled.");
-    return;
-  }
+#endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS) && CHROMIUM_MILESTONE_LE_153
 
   if (PrefetchURLLoaderServiceContext::IsPrefetchRequest(resource_request_in)) {
     prefetch_url_loader_service_context_->CreatePrefetchLoaderAndStart(

@@ -96,6 +96,7 @@ component("modules") {
     "//third_party/blink/renderer/modules/document_metadata",
     "//third_party/blink/renderer/modules/document_picture_in_picture",
     "//third_party/blink/renderer/modules/donottrack",
+    "//third_party/blink/renderer/modules/global_privacy_control",
     "//third_party/blink/renderer/modules/encoding",
     "//third_party/blink/renderer/modules/encryptedmedia",
     "//third_party/blink/renderer/modules/eventsource",
@@ -298,8 +299,6 @@ source_set("modules_testing") {
   sources = [
     "accessibility/testing/internals_accessibility.cc",
     "accessibility/testing/internals_accessibility.h",
-    "ad_auction/testing/internals_protected_audience.cc",
-    "ad_auction/testing/internals_protected_audience.h",
     "content_extraction/testing/internals_content_extraction.cc",
     "content_extraction/testing/internals_content_extraction.h",
     "credentialmanagement/testing/internals_fed_cm.cc",
@@ -515,6 +514,7 @@ source_set("unit_tests") {
     "animationworklet/worklet_animation_test.cc",
     "background_fetch/background_fetch_icon_loader_test.cc",
     "background_fetch/background_fetch_manager_test.cc",
+    "bluetooth/bluetooth_unittest.cc",
     "bluetooth/bluetooth_uuid_unittest.cc",
     "broadcastchannel/broadcast_channel_unittest.cc",
     "cache_storage/cache_test.cc",
@@ -710,6 +710,7 @@ source_set("unit_tests") {
     "sensor/sensor_test_utils.h",
     "service_worker/service_worker_container_test.cc",
     "service_worker/service_worker_event_queue_test.cc",
+    "service_worker/service_worker_global_scope_test.cc",
     "service_worker/service_worker_installed_scripts_manager_test.cc",
     "service_worker/service_worker_router_type_converter_test.cc",
     "service_worker/thread_safe_script_container_test.cc",
@@ -860,7 +861,6 @@ source_set("unit_tests") {
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/core:unit_test_support",
     "//third_party/blink/renderer/core:unit_tests",
-    "//third_party/blink/renderer/modules/ad_auction:unit_tests",
     "//third_party/blink/renderer/modules/breakout_box:unit_tests",
     "//third_party/blink/renderer/modules/clipboard:unit_tests",
     "//third_party/blink/renderer/modules/file_system_access:unit_tests",
@@ -893,7 +893,6 @@ source_set("unit_tests") {
   ]
 
   # If in the future privacy sandbox components are removed from the code base, ignore this if block.
-  # If in the future privacy sandbox components are removed from the code base, ignore this if block.
   if (!enable_privacy_sandbox_apis) {
     sources -= [
       "credentialmanagement/authentication_credentials_container_test.cc",
@@ -907,7 +906,6 @@ source_set("unit_tests") {
       "payments/secure_payment_confirmation_helper_test.cc",
     ]
     deps -= [
-      "//third_party/blink/renderer/modules/ad_auction:unit_tests",
       "//third_party/blink/renderer/modules/storage_access:unit_tests",
     ]
   }
@@ -920,6 +918,7 @@ source_set("unit_tests") {
       "//third_party/blink/renderer/modules/webgpu:unit_tests",
     ]
     sources -= [
+      "bluetooth/bluetooth_unittest.cc",
       "bluetooth/bluetooth_uuid_unittest.cc",
       "nfc/nfc_proxy_test.cc",
       "xr/xr_rigid_transform_test.cc",

@@ -310,10 +310,10 @@ class NodeInfo {
                                    const NodeInfo* node_info,
                                    const PossibleMaps& possible_maps);
 
-  void SetPossibleMaps(const PossibleMaps& possible_maps,
-                       bool any_map_is_unstable, NodeType possible_type,
-                       compiler::JSHeapBroker* broker,
-                       const KnownNodeAspects& known_node_aspects) {
+  V8_NODISCARD bool SetPossibleMaps(
+      const PossibleMaps& possible_maps, bool any_map_is_unstable,
+      NodeType possible_type, compiler::JSHeapBroker* broker,
+      const KnownNodeAspects& known_node_aspects) {
     if (V8_UNLIKELY(v8_flags.trace_maglev_kna)) {
       TraceSetPossibleMaps(known_node_aspects, this, possible_maps);
     }
@@ -336,6 +336,7 @@ class NodeInfo {
     }
 #endif
     IntersectType(possible_type);
+    return !IsEmptyNodeType(type_);
   }
 
   // "Stale" means that 1. we've seen unstable maps, and 2. a side effect may
@@ -401,6 +402,12 @@ class KnownNodeAspects {
       bool is_tracing_enabled);
   void ClearUnstableNodeAspects(bool is_tracing_enabled);
 
+  // Returns the node info for `object` if its possible maps are known and not
+  // stale, otherwise nullptr. Cached [Elements] facts survive an elements-kind
+  // transition only for such objects: stale or unknown maps mean the object
+  // may alias a transition source, whose elements store can be reallocated.
+  const NodeInfo* TryGetInfoWithFreshMaps(ValueNode* object) const;
+
   void OnSideEffect() {
     // A side effect could change existing objects' maps. For stable maps we
     // know this hasn't happened (because we added a dependency on the maps
@@ -430,6 +437,7 @@ class KnownNodeAspects {
   void ClearAll() {
     loaded_constant_properties_.clear();
     loaded_properties_.clear();
+    loaded_tagged_keyed_properties_.clear();
     loaded_context_constants_.clear();
     loaded_context_slots_.clear();
     available_expressions_.clear();
@@ -622,6 +630,31 @@ class KnownNodeAspects {
     return false;
   }
 
+  // Cache of LoadFixedArrayElement results keyed by (elements, index). Any
+  // write that does not pass PreservesTaggedKeyedProperties clears it.
+  LoadFixedArrayElement* TryFindTaggedKeyedProperty(ValueNode* elements,
+                                                    ValueNode* index) {
+    auto it = loaded_tagged_keyed_properties_.find(
+        {elements->UnwrapIdentities(), index->UnwrapIdentities()});
+    if (it == loaded_tagged_keyed_properties_.end()) return nullptr;
+    return it->second->UnwrapIdentities()->TryCast<LoadFixedArrayElement>();
+  }
+  void RecordTaggedKeyedProperty(ValueNode* elements, ValueNode* index,
+                                 LoadFixedArrayElement* load) {
+    std::pair<ValueNode*, ValueNode*> key{elements->UnwrapIdentities(),
+                                          index->UnwrapIdentities()};
+    auto it = loaded_tagged_keyed_properties_.find(key);
+    if (it != loaded_tagged_keyed_properties_.end()) {
+      it->second = load;
+      return;
+    }
+    if (loaded_tagged_keyed_properties_.size() >= kMaxTaggedKeyedProperties) {
+      return;
+    }
+    loaded_tagged_keyed_properties_.emplace(key, load);
+  }
+  void ClearTaggedKeyedProperties() { loaded_tagged_keyed_properties_.clear(); }
+
   void increment_effect_epoch() {
     if (effect_epoch_ < kEffectEpochOverflow) effect_epoch_++;
   }
@@ -758,6 +791,10 @@ class KnownNodeAspects {
 
     increment_effect_epoch();
 
+    if constexpr (!PreservesTaggedKeyedProperties(Node::opcode_of<NodeT>)) {
+      loaded_tagged_keyed_properties_.clear();
+    }
+
     if constexpr (Node::opcode_of<NodeT> == Opcode::kMaybeGrowFastElements) {
       if (ClearLoadedPropertiesForKey(broker->length_string())) {
         if (V8_UNLIKELY(v8_flags.trace_maglev_kna && is_tracing_enabled)) {
@@ -801,6 +838,7 @@ class KnownNodeAspects {
   explicit KnownNodeAspects(Zone* zone)
       : loaded_constant_properties_(zone),
         loaded_properties_(zone),
+        loaded_tagged_keyed_properties_(zone),
         loaded_context_constants_(zone),
         loaded_context_slots_(zone),
         available_expressions_(zone),
@@ -873,6 +911,12 @@ class KnownNodeAspects {
   LoadedPropertyMap loaded_constant_properties_;
   // Flushed after side-effecting calls.
   LoadedPropertyMap loaded_properties_;
+  // (elements, index) -> LoadFixedArrayElement. Flushed by any write that
+  // does not pass PreservesTaggedKeyedProperties. Bounded by
+  // kMaxTaggedKeyedProperties, since the map is copied at every clone.
+  static constexpr size_t kMaxTaggedKeyedProperties = 100;
+  ZoneMap<std::pair<ValueNode*, ValueNode*>, ValueNode*>
+      loaded_tagged_keyed_properties_;
   // Unconditionally valid across side-effecting calls.
   ZoneMap<std::tuple<ValueNode*, int>, ValueNode*> loaded_context_constants_;
   // Flushed after side-effecting calls.
@@ -966,7 +1010,14 @@ class KnownMapsMerger {
         }
       }
       if (intersect_set_.is_empty()) {
+        // TODO(marja): Refactor to return false here explicitly.
         node_type_ = EmptyNodeType();
+      } else if (RequestedMapsAdmitSmis()) {
+        // Smis pass a map check against the HeapNumber map, so the check does
+        // not prove that the object is a heap object. InsertMap accounts for
+        // this, but the HeapNumber map might have been filtered out above (or
+        // might not be a known possible map at all), so re-apply it here.
+        node_type_ = maglev::UnionType(node_type_, NodeType::kSmi);
       }
     } else {
       // A missing entry here means the universal set, i.e., we don't know
@@ -980,12 +1031,15 @@ class KnownMapsMerger {
     }
   }
 
-  void UpdateKnownNodeAspects(ValueNode* object,
-                              KnownNodeAspects& known_node_aspects) {
+  // Returns false if the object now has the empty type, true otherwise.
+  V8_NODISCARD bool UpdateKnownNodeAspects(
+      ValueNode* object, KnownNodeAspects& known_node_aspects) {
     // Update known maps.
     auto node_info = known_node_aspects.GetOrCreateInfoFor(broker_, object);
-    node_info->SetPossibleMaps(intersect_set_, any_map_is_unstable_, node_type_,
-                               broker_, known_node_aspects);
+    if (!node_info->SetPossibleMaps(intersect_set_, any_map_is_unstable_,
+                                    node_type_, broker_, known_node_aspects)) {
+      return false;
+    }
     // Make sure known_node_aspects.side_effects_require_invalidation is updated
     // in case any_map_is_unstable changed to true for this object
     // -- this can happen if this was an intersection with the universal set
@@ -1011,6 +1065,7 @@ class KnownMapsMerger {
       // TODO(victorgomes): Add a DCHECK_SLOW that checks if the maps already
       // exist in the CompilationDependencySet.
     }
+    return true;
   }
 
   bool known_maps_are_subset_of_requested_maps() const {
@@ -1023,6 +1078,12 @@ class KnownMapsMerger {
   }
 
   NodeType node_type() const { return node_type_; }
+
+  bool RequestedMapsAdmitSmis() const {
+    return std::any_of(
+        requested_maps_.begin(), requested_maps_.end(),
+        [](compiler::MapRef map) { return map.IsHeapNumberMap(); });
+  }
 
  private:
   compiler::JSHeapBroker* broker_;

@@ -459,6 +459,7 @@ OPENSSL_EXPORT int CBS_parse_generalized_time(const CBS *cbs, struct tm *out_tm,
 OPENSSL_EXPORT int CBS_parse_utc_time(const CBS *cbs, struct tm *out_tm,
                                       int allow_timezone_offset);
 
+
 // CRYPTO ByteBuilder.
 //
 // `CBB` objects allow one to build length-prefixed serialisations. A `CBB`
@@ -637,6 +638,10 @@ OPENSSL_EXPORT int CBB_add_u32(CBB *cbb, uint32_t value);
 // CBB_add_u32le appends a 32-bit, little-endian number from `value` to `cbb`.
 // It returns one on success and zero otherwise.
 OPENSSL_EXPORT int CBB_add_u32le(CBB *cbb, uint32_t value);
+
+// CBB_add_u48 appends a 48-bit, big-endian number from `value` to `cbb`. It
+// returns one on success and zero otherwise.
+OPENSSL_EXPORT int CBB_add_u48(CBB *cbb, uint64_t value);
 
 // CBB_add_u64 appends a 64-bit, big-endian number from `value` to `cbb`. It
 // returns one on success and zero otherwise.

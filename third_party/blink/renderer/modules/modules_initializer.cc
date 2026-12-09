@@ -315,7 +315,7 @@ void ModulesInitializer::InitInspectorAgentSession(
     Page* page) const {
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
   session->CreateAndAppend<InspectorIndexedDBAgent>(
-      inspected_frames, /*worker_global_scope=*/nullptr, session->V8Session());
+      inspected_frames, /*worker_global_scope=*/nullptr);
   session->CreateAndAppend<DeviceOrientationInspectorAgent>(inspected_frames);
   session->CreateAndAppend<InspectorDOMStorageAgent>(inspected_frames);
   session->CreateAndAppend<InspectorAccessibilityAgent>(inspected_frames,
@@ -331,7 +331,7 @@ void ModulesInitializer::InitWorkerInspectorAgentSession(
     WorkerGlobalScope* worker_global_scope) const {
 #if BUILDFLAG(ENABLE_DEVTOOLS_BACKEND)
   session->CreateAndAppend<InspectorIndexedDBAgent>(
-      /*inspected_frames=*/nullptr, worker_global_scope, session->V8Session());
+      /*inspected_frames=*/nullptr, worker_global_scope);
 #endif
 }
 

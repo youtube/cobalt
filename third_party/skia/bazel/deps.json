@@ -9,7 +9,7 @@
     },
     {
       "build_file": "//bazel/external/dawn:BUILD.bazel",
-      "commit": "ea7f96fc628ed541d905a7e073de251d1cf9ec14",
+      "commit": "1e897275172a23f27b0022fa6beae3084ed54a9b",
       "name": "dawn",
       "remote": "https://dawn.googlesource.com/dawn.git"
     },
@@ -197,7 +197,7 @@
       "remote": "https://skia.googlesource.com/external/github.com/KhronosGroup/SPIRV-Headers.git"
     },
     {
-      "commit": "d34072656009319e6c39368121d6cba4a790b889",
+      "commit": "a665e21f3061f34064b39937cf00fe8d8769f4ef",
       "name": "spirv_tools",
       "remote": "https://skia.googlesource.com/external/github.com/KhronosGroup/SPIRV-Tools.git"
     },
@@ -209,19 +209,19 @@
     },
     {
       "build_file": "//bazel/external/vulkan_headers:BUILD.bazel",
-      "commit": "e3b1eec08173d6b825cd3ac88c885a63b621504a",
+      "commit": "d314eae73fdc90847bb8304a86ee7c6a8ee023b6",
       "name": "vulkan_headers",
       "remote": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Headers"
     },
     {
       "build_file": "//bazel/external/vulkan_tools:BUILD.bazel",
-      "commit": "2a863f5ae6ee77baa882648581aab70530c2aefe",
+      "commit": "286299bb6b732e4b22771cfb9d7d421542d40501",
       "name": "vulkan_tools",
       "remote": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Tools"
     },
     {
       "build_file": "//bazel/external/vulkan_utility_libraries:BUILD.bazel",
-      "commit": "c279fa4350059faac3d2365df0538977e7e5b097",
+      "commit": "e9585c3e3d41ab608ee3b098ce4721d357308fc8",
       "name": "vulkan_utility_libraries",
       "remote": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Utility-Libraries"
     },
@@ -245,7 +245,7 @@
       "remote": "https://skia.googlesource.com/external/github.com/google/brotli.git"
     },
     {
-      "commit": "27f40589d91de466e489a93999e7ac087ca5a5bb",
+      "commit": "ff6e8ce3e932c16cebd1611c8fc42c45080a0e55",
       "name": "abseil_cpp",
       "remote": "https://chromium.googlesource.com/chromium/src/third_party/abseil-cpp"
     },

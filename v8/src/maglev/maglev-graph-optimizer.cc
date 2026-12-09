@@ -459,8 +459,9 @@ std::optional<Range> MaglevGraphOptimizer::GetRange(ValueNode* node) {
   return refined.is_empty() ? range : refined;
 }
 
-void MaglevGraphOptimizer::RecordBoundsCheckRefinement(ValueNode* index,
-                                                       ValueNode* length) {
+void MaglevGraphOptimizer::RecordBoundsCheckRefinement(
+    AssertCondition condition, ValueNode* index, ValueNode* length) {
+  if (condition != AssertCondition::kUnsignedLessThan) return;
   if (!ranges_) return;
   if (IsConstantNode(index->opcode())) return;
   Range length_range = ranges_->Get(reducer_.current_block(), length);
@@ -880,7 +881,7 @@ ProcessResult MaglevGraphOptimizer::VisitCheckInt32Condition(
     }
   }
 
-  RecordBoundsCheckRefinement(lhs, rhs);
+  RecordBoundsCheckRefinement(node->condition(), lhs, rhs);
   return ProcessResult::kContinue;
 }
 
@@ -933,7 +934,9 @@ ProcessResult MaglevGraphOptimizer::ProcessCheckMaps(NodeT* node,
     node->set_check_type(reducer_.GetCheckType(known_info->type()));
   }
 
-  merger.UpdateKnownNodeAspects(object, known_node_aspects());
+  if (!merger.UpdateKnownNodeAspects(object, known_node_aspects())) {
+    return DeoptAndTruncate(DeoptimizeReason::kWrongValue);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -1545,9 +1548,9 @@ ProcessResult MaglevGraphOptimizer::VisitCall(Call* node,
     int depth = node->exception_handler_info()->ShouldLazyDeopt()
                     ? 0
                     : node->exception_handler_info()->depth() + 1;
-    catch_details = {node->exception_handler_info()->catch_block_ref_address(),
-                     !node->exception_handler_info()->ShouldLazyDeopt(), true,
-                     depth};
+    catch_details = {
+        node->exception_handler_info()->catch_block_ref_address(), nullptr,
+        !node->exception_handler_info()->ShouldLazyDeopt(), true, depth};
   }
 
   int bytecode_length = shared.GetBytecodeArray(broker()).length();
@@ -1847,8 +1850,12 @@ ProcessResult MaglevGraphOptimizer::VisitGetTemplateObject(
 
 ProcessResult MaglevGraphOptimizer::VisitHasInPrototypeChain(
     HasInPrototypeChain* node, const ProcessingState& state) {
-  REPLACE_AND_RETURN_IF_DONE(reducer_.TryBuildFastHasInPrototypeChain(
-      node->input_node(0), node->prototype()));
+  if (compiler::OptionalHeapObjectRef prototype =
+          reducer_.TryGetConstant<HeapObject>(
+              node->input_node(HasInPrototypeChain::kPrototypeIndex))) {
+    REPLACE_AND_RETURN_IF_DONE(reducer_.TryBuildFastHasInPrototypeChain(
+        node->input_node(HasInPrototypeChain::kObjectIndex), *prototype));
+  }
   return ProcessResult::kContinue;
 }
 
@@ -1937,6 +1944,13 @@ ProcessResult MaglevGraphOptimizer::VisitLoadFixedArrayElement(
     REPLACE_AND_RETURN_IF_DONE(
         reducer_.TryBuildLoadFixedArrayElementConstantIndex(
             node->ElementsInput().node(), cst.value(), node->load_type()));
+  }
+  if (LoadFixedArrayElement* cached =
+          known_node_aspects().TryFindTaggedKeyedProperty(
+              node->ElementsInput().node(), node->IndexInput().node())) {
+    if (cached != node && cached->load_type() == node->load_type()) {
+      return ReplaceWith(cached);
+    }
   }
   return ProcessResult::kContinue;
 }
@@ -2140,6 +2154,11 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedSmiSizedInt32(
   if (auto cst = reducer_.TryGetInt32Constant(node->input_node(0))) {
     if (Smi::IsValid(cst.value())) {
       return ReplaceWith(reducer_.GetInt32Constant(cst.value()));
+    }
+  }
+  if (auto range = GetRange(node->input_node(0))) {
+    if (Range::Smi().contains(*range)) {
+      return ReplaceWith(node->input_node(0));
     }
   }
   return ProcessResult::kContinue;
@@ -2478,14 +2497,6 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedSmiTagHoleyFloat64(
   return ProcessResult::kContinue;
 }
 
-ProcessResult MaglevGraphOptimizer::VisitCheckedNumberOrOddballToHoleyFloat64(
-    CheckedNumberOrOddballToHoleyFloat64* node, const ProcessingState& state) {
-  REPLACE_AND_RETURN_IF_DONE(GetUntaggedValueWithRepresentation(
-      node->input_node(0), UseRepresentation::kHoleyFloat64,
-      node->conversion_type()));
-  return ProcessResult::kContinue;
-}
-
 #define UNTAGGING_CASE(Node, Repr, ConvType)                         \
   ProcessResult MaglevGraphOptimizer::Visit##Node(                   \
       Node* node, const ProcessingState& state) {                    \
@@ -2495,11 +2506,7 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedNumberOrOddballToHoleyFloat64(
   }
 UNTAGGING_CASE(UnsafeSmiUntag, Int32, {})
 UNTAGGING_CASE(CheckedNumberToInt32, Int32, {})
-UNTAGGING_CASE(TruncateCheckedNumberOrOddballToInt32, TruncatedInt32,
-               node->conversion_type())
 UNTAGGING_CASE(TruncateUnsafeNumberOrOddballToInt32, TruncatedInt32,
-               node->conversion_type())
-UNTAGGING_CASE(CheckedNumberOrOddballToFloat64, Float64,
                node->conversion_type())
 UNTAGGING_CASE(UnsafeNumberOrOddballToFloat64, Float64, node->conversion_type())
 UNTAGGING_CASE(UnsafeNumberToFloat64, Float64,
@@ -2507,6 +2514,30 @@ UNTAGGING_CASE(UnsafeNumberToFloat64, Float64,
 UNTAGGING_CASE(UnsafeNumberOrOddballToHoleyFloat64, HoleyFloat64,
                node->conversion_type())
 #undef UNTAGGING_CASE
+
+// Checked tagged-input conversions whose check is already implied by the known
+// type of their input are downgraded in-place to their unsafe equivalent.
+#define DOWNGRADABLE_UNTAGGING_CASE(Node, UnsafeNode, Repr, ConvType)     \
+  ProcessResult MaglevGraphOptimizer::Visit##Node(                        \
+      Node* node, const ProcessingState& state) {                         \
+    REPLACE_AND_RETURN_IF_DONE(GetUntaggedValueWithRepresentation(        \
+        node->input_node(0), UseRepresentation::k##Repr, ConvType));      \
+    if (reducer_.CheckType(node->input_node(0),                           \
+                           GetAllowedTypeFromConversionType(ConvType))) { \
+      node->OverwriteWith(Opcode::k##UnsafeNode);                         \
+    }                                                                     \
+    return ProcessResult::kContinue;                                      \
+  }
+DOWNGRADABLE_UNTAGGING_CASE(TruncateCheckedNumberOrOddballToInt32,
+                            TruncateUnsafeNumberOrOddballToInt32,
+                            TruncatedInt32, node->conversion_type())
+DOWNGRADABLE_UNTAGGING_CASE(CheckedNumberOrOddballToFloat64,
+                            UnsafeNumberOrOddballToFloat64, Float64,
+                            node->conversion_type())
+DOWNGRADABLE_UNTAGGING_CASE(CheckedNumberOrOddballToHoleyFloat64,
+                            UnsafeNumberOrOddballToHoleyFloat64, HoleyFloat64,
+                            node->conversion_type())
+#undef DOWNGRADABLE_UNTAGGING_CASE
 
 ProcessResult MaglevGraphOptimizer::VisitCheckedSmiUntag(
     CheckedSmiUntag* node, const ProcessingState& state) {
@@ -2544,6 +2575,9 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedSmiUntag(
   //   return ProcessResult::kTruncateBlock;
   // }
   // DCHECK(maybe_input.IsFail());
+  if (reducer_.CheckType(node->input_node(0), NodeType::kSmi)) {
+    node->OverwriteWith(Opcode::kUnsafeSmiUntag);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -2554,18 +2588,19 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedNumberToFloat64(
       TaggedToFloat64ConversionType::kOnlyNumber);
   if (maybe_alt.IsDoneWithValue()) {
     ValueNode* alt = maybe_alt.value();
-    if (alt->Is<CheckedNumberOrOddballToFloat64>() ||
-        alt->Is<UnsafeNumberOrOddballToFloat64>()) {
-      // The alternative check is weaker then the current node. We should not
-      // elide it.
-      // TODO(victorgomes): consider having a to_number alternative?
-      return ProcessResult::kContinue;
+    // If the alternative check is weaker then the current node, then
+    // we should not elide it.
+    // TODO(victorgomes): consider having a to_number alternative?
+    if (!alt->Is<CheckedNumberOrOddballToFloat64>() &&
+        !alt->Is<UnsafeNumberOrOddballToFloat64>()) {
+      return ReplaceWith(alt);
     }
-    return ReplaceWith(alt);
   } else if (maybe_alt.IsDoneWithAbort()) {
     return ProcessResult::kTruncateBlock;
   }
-  DCHECK(maybe_alt.IsFail());
+  if (reducer_.CheckType(node->input_node(0), NodeType::kNumber)) {
+    node->OverwriteWith(Opcode::kUnsafeNumberToFloat64);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -3155,6 +3190,22 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64Compare(
     return ReplaceWith(reducer_.GetBooleanConstant(result.value()));
   }
   return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitFloat64SameValue(
+    Float64SameValue* node, const ProcessingState& state) {
+  auto left = reducer_.TryGetFloat64OrHoleyFloat64Constant(
+      UseRepresentation::kFloat64, node->input_node(0),
+      TaggedToFloat64ConversionType::kOnlyNumber);
+  if (!left) return ProcessResult::kContinue;
+
+  auto right = reducer_.TryGetFloat64OrHoleyFloat64Constant(
+      UseRepresentation::kFloat64, node->input_node(1),
+      TaggedToFloat64ConversionType::kOnlyNumber);
+  if (!right) return ProcessResult::kContinue;
+
+  return ReplaceWith(reducer_.GetBooleanConstant(
+      Object::SameNumberValue(left->get_scalar(), right->get_scalar())));
 }
 
 ProcessResult MaglevGraphOptimizer::VisitFloat64ToBoolean(
@@ -3751,6 +3802,9 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateCheckedNumberAsSafeIntToInt32(
   // TODO(b/424157317): Optimize.
   if (node->input_node(0)->Is<Int32ToNumber>()) {
     return ReplaceWith(node->input_node(0)->input_node(0));
+  }
+  if (reducer_.CheckType(node->input_node(0), NodeType::kNumber)) {
+    node->OverwriteWith(Opcode::kTruncateUnsafeNumberAsSafeIntToInt32);
   }
   return ProcessResult::kContinue;
 }
