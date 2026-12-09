@@ -43,11 +43,11 @@ target(_benchmark_type, "benchmark") {
 
 # Runs every Google Benchmark linked into the same test binary from inside a
 # single gtest. The gtest is what makes the benchmarks below work on Android
-# TV: the player, audio sink and DRM system there need the Java side of the
-# Starboard implementation, and the player an activity with a video surface,
-# which only the test APK and the standard test runner provide. The same
-# binaries work on other platforms where benchmarks are enabled (such as
-# Linux), where they can be run directly from the shell.
+# TV: the player, audio sink and DRM system need the Java side of the Starboard
+# implementation, and the player an activity with a video surface, which only
+# the test APK and the standard test runner provide. The same binaries work on
+# other platforms where benchmarks are enabled (such as Linux), where they can
+# be run directly from the shell.
 #
 # Any --benchmark_* flag on the command line is passed through to Google
 # Benchmark, e.g.:
