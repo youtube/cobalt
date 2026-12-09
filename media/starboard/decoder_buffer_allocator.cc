@@ -81,6 +81,10 @@ DecoderBufferAllocator::DecoderBufferAllocator(
   base::UmaHistogramExactLinear(kBufferAllocationUnitHistogram,
                                 allocation_unit_mib,
                                 kMaxBufferAllocationUnitMiB + 1);
+  const int initial_capacity_mib =
+      initial_capacity_ > 0 ? std::max(1, initial_capacity_ / kBytesPerMiB) : 0;
+  base::UmaHistogramMemoryMB(kInitialBufferCapacityHistogram,
+                             initial_capacity_mib);
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
