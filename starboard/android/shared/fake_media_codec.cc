@@ -56,6 +56,10 @@ jint FakeMediaCodec::QueueInputBuffer(jint index,
   std::lock_guard lock(mutex_);
   SB_CHECK_GE(index, 0);
   SB_CHECK_LT(index, kNumBuffers);
+  ++queue_input_buffer_attempts_;
+  if (queue_input_buffer_status_ != 0) {
+    return queue_input_buffer_status_;
+  }
 
   QueuedInput input;
   input.index = index;
@@ -111,6 +115,8 @@ bool FakeMediaCodec::Restart() {
 
 jint FakeMediaCodec::Flush() {
   std::lock_guard lock(mutex_);
+  queue_input_buffer_status_ = MEDIA_CODEC_OK;
+  queue_input_buffer_attempts_ = 0;
   queued_inputs_.clear();
   released_outputs_.clear();
   return 0;
@@ -124,6 +130,16 @@ std::optional<AudioOutputFormatResult> FakeMediaCodec::GetAudioOutputFormat() {
   return AudioOutputFormatResult{44100, 2};
 }
 
+void FakeMediaCodec::set_queue_input_buffer_status(jint status) {
+  std::lock_guard lock(mutex_);
+  queue_input_buffer_status_ = status;
+}
+
+size_t FakeMediaCodec::queue_input_buffer_attempts() const {
+  std::lock_guard lock(mutex_);
+  return queue_input_buffer_attempts_;
+}
+
 void FakeMediaCodec::SimulateInputBufferAvailable(int index) {
   handler_->OnMediaCodecInputBufferAvailable(index);
 }
@@ -134,6 +150,10 @@ void FakeMediaCodec::SimulateOutputAvailable(int index,
                                              int64_t pts,
                                              int size) {
   handler_->OnMediaCodecOutputBufferAvailable(index, flags, offset, pts, size);
+}
+
+void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
+  handler_->OnMediaCodecFirstTunnelFrameReady();
 }
 
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
@@ -191,6 +211,11 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
   }
   video_codec_create_count_++;
+  if (video_codec_creation_failures_remaining_ > 0) {
+    --video_codec_creation_failures_remaining_;
+    SB_LOG(INFO) << "[FakeMediaCodec] Simulating video codec creation failure";
+    return Failure("Simulated MediaCodec creation failure");
+  }
   auto fake =
       std::make_unique<FakeMediaCodec>(handler, &last_created_video_codec_);
   last_created_video_codec_ = fake.get();

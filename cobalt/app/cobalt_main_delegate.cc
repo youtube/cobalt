@@ -23,6 +23,7 @@
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/process/current_process.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/threading/hang_watcher.h"
 #include "base/time/time.h"
 #include "build/buildflag.h"
@@ -41,10 +42,12 @@
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
 #include "cobalt/browser/hang_watcher_delegate_impl.h"
 #endif
+#if !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #include "cobalt/app/cobalt_crash_reporter_client.h"
+#include "components/crash/core/app/crashpad.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #include "cobalt/gpu/cobalt_content_gpu_client.h"
 #include "cobalt/renderer/cobalt_content_renderer_client.h"
-#include "components/crash/core/app/crashpad.h"
 #include "components/memory_system/initializer.h"
 #include "components/memory_system/parameters.h"
 #include "content/public/app/initialize_mojo_core.h"
@@ -62,6 +65,10 @@
 #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_ANDROID)
 #include "base/base_switches.h"
 #include "v8/include/v8-wasm-trap-handler-posix.h"
+#endif
+
+#if !BUILDFLAG(IS_ANDROID)
+#include "starboard/configuration_constants.h"
 #endif
 
 #if BUILDFLAG(IS_STARBOARD)
@@ -109,6 +116,37 @@ CobaltMainDelegate::~CobaltMainDelegate() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 }
 
+#if BUILDFLAG(IS_STARBOARD)
+// static
+void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
+    base::CommandLine* command_line,
+    bool is_visible,
+    std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas) {
+  // Preload launches compile the startup shaders off the user's path.
+  if (is_visible ||
+      command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache)) {
+    return;
+  }
+  command_line->RemoveSwitch(switches::kDisableGpuShaderDiskCache);
+  // GrShaderCache only.
+  command_line->AppendSwitch(switches::kGpuShaderDiskCacheGrOnly);
+  // Chromium's gpu::GetDefaultGpuDiskCacheSize() reads --gpu-disk-cache-size-kb
+  // directly from the process command line rather than querying
+  // ContentBrowserClient. Rewrite the switch with the resolved quota (for
+  // example, resetting an absent, over-budget, or invalid value to 2048 KB so
+  // Chromium does not fall back to its 6 MiB default).
+  const CobaltContentBrowserClient::CacheQuotas quotas =
+      resolved_quotas.has_value()
+          ? *resolved_quotas
+          : CobaltContentBrowserClient::ResolveCacheQuotas(
+                kSbMaxSystemPathCacheDirectorySize, is_visible, *command_line);
+  const uint32_t gpu_kb = quotas.gpu_shader_cache_bytes / 1024;
+  command_line->RemoveSwitch(switches::kGpuDiskCacheSizeKB);
+  command_line->AppendSwitchASCII(switches::kGpuDiskCacheSizeKB,
+                                  base::NumberToString(gpu_kb));
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
+
 std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 #if BUILDFLAG(IS_ANDROIDTV)
@@ -118,7 +156,8 @@ std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
   cl->AppendSwitch(switches::kEnableAggressiveDOMStorageFlushing);
   // Disabled unconditionally here, exactly as before kCobaltGpuShaderDiskCache
   // existed, so the control arm is unchanged. PostEarlyInitialization() removes
-  // the switch again only when the feature is enabled.
+  // the switch again only when the feature is enabled or, on Starboard, for
+  // preload launches.
   cl->AppendSwitch(switches::kDisableGpuShaderDiskCache);
   return content::ShellMainDelegate::BasicStartupComplete();
 }
@@ -173,6 +212,25 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
     base::CommandLine::ForCurrentProcess()->RemoveSwitch(
         switches::kDisableGpuShaderDiskCache);
   }
+#else
+  // PostEarlyInitialization() also runs in child processes (where
+  // browser_client_ is null). In the browser process, resolve quotas once
+  // (logging any warnings/errors) and cache the pre-mutation result before
+  // Starboard's ApplyPreloadGpuShaderDiskCache() rewrites
+  // --gpu-disk-cache-size-kb so later browser-side quota readers and startup
+  // UMAs observe the same allocation result.
+  std::optional<CobaltContentBrowserClient::CacheQuotas> startup_quotas;
+  if (browser_client_) {
+    startup_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kSbMaxSystemPathCacheDirectorySize, is_visible_,
+        *base::CommandLine::ForCurrentProcess(),
+        /*log_warnings_and_errors=*/true);
+    browser_client_->SetStartupCacheQuotas(*startup_quotas);
+  }
+#if BUILDFLAG(IS_STARBOARD)
+  ApplyPreloadGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(),
+                                 is_visible_, startup_quotas);
+#endif  // BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_ANDROID)
 
   if (!ShouldInitializeMojo(invoked_in)) {
@@ -247,6 +305,7 @@ std::variant<int, content::MainFunctionParams> CobaltMainDelegate::RunProcess(
   return 0;
 }
 
+#if !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 void CobaltMainDelegate::PreSandboxStartup() {
 #if BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
   const bool initialize_crashpad = true;
@@ -288,6 +347,7 @@ void CobaltMainDelegate::PreSandboxStartup() {
 
   ShellMainDelegate::PreSandboxStartup();
 }
+#endif  // !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 
 void CobaltMainDelegate::Shutdown() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);

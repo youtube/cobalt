@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 #include "base/base_switches.h"
 #include "base/command_line.h"
@@ -27,17 +28,22 @@
 #include "base/functional/callback.h"
 #include "base/hash/hash.h"
 #include "base/i18n/rtl.h"
+#include "base/memory/raw_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
+#include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/trace_event/trace_event.h"
 #include "cobalt/browser/client_hint_headers/cobalt_header_value_provider.h"
 #include "cobalt/browser/cobalt_browser_interface_binders.h"
 #include "cobalt/browser/cobalt_browser_main_parts.h"
@@ -69,6 +75,7 @@
 #include "components/prefs/pref_service_factory.h"
 #include "components/variations/pref_names.h"
 #include "components/variations/service/variations_service.h"
+#include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/overlay_window.h"
 #include "content/public/browser/render_frame_host.h"
@@ -77,17 +84,29 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/content_constants.h"
 #include "content/public/common/content_switch_dependent_feature_overrides.h"
 #include "gpu/config/gpu_finch_features.h"
+#include "gpu/config/gpu_switches.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+#include "net/ssl/ssl_cipher_suite_names.h"
 #include "services/network/public/cpp/features.h"
 #include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/ssl_config.mojom.h"
 #include "services/service_manager/public/cpp/binder_registry.h"
+#include "starboard/configuration_constants.h"
+#include "storage/browser/quota/quota_device_info_helper.h"
+#include "storage/browser/quota/quota_features.h"
+#include "storage/browser/quota/quota_settings.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "third_party/blink/public/mojom/v8_cache_options.mojom-shared.h"
+#include "third_party/boringssl/src/include/openssl/ssl.h"
 
 #if BUILDFLAG(IS_STARBOARD)
 #include "cobalt/browser/h5vcc_system/h5vcc_system_impl_base.h"
+#include "cobalt/browser/media_session/media_session_extension_bridge.h"
 #endif
 
 #if BUILDFLAG(USE_EVERGREEN)
@@ -114,8 +133,6 @@
 #include "cobalt/browser/proxy_server_support.h"
 #endif
 
-#include "starboard/configuration_constants.h"
-
 namespace cobalt {
 
 namespace {
@@ -129,6 +146,152 @@ constexpr base::FilePath::CharType kNetworkPersistentStateFilename[] =
     FILE_PATH_LITERAL("Network Persistent State");
 constexpr base::FilePath::CharType kTransportSecurityPersisterFilename[] =
     FILE_PATH_LITERAL("TransportSecurity");
+
+constexpr int kMiB = 1024 * 1024;
+
+// Default DIR_CACHE quota budgets on non-Android platforms (summing to 24 MiB:
+// 9 MiB HTTP + 5 MiB JS + 1 MiB Wasm + 6 MiB CacheStorage + 2 MiB GPU + 1 MiB
+// headroom). See ResolveCacheQuotas().
+constexpr uint32_t kDefaultHttpCacheBytes = 9u * kMiB;
+constexpr int kMinHttpCacheQuotaBytes = 1 * kMiB;
+constexpr int kMaxHttpCacheQuotaBytes = 1024 * kMiB;
+constexpr uint32_t kGeneratedCodeCacheBytes = 5u * kMiB;
+constexpr int kMinCodeCacheQuotaBytes = 1 * kMiB;
+constexpr int kMaxCodeCacheQuotaBytes = 1024 * kMiB;
+constexpr uint32_t kPreloadGrShaderDiskCacheBytes = 2u * kMiB;
+// Directory headroom for index files, persistent metrics, and metadata
+// (matching Cobalt 25's 1 << 20 reserve).
+constexpr uint32_t kCacheDirectoryHeadroomBytes = 1u * kMiB;
+constexpr uint32_t kMinPlatformCacheBudgetBytes = 24u * kMiB;
+
+uint32_t GetConfiguredGeneratedCodeCacheBytes() {
+  if (base::FeatureList::IsEnabled(features::kCobaltCodeCacheOptimization)) {
+    return static_cast<uint32_t>(
+        std::clamp(features::kCobaltGeneratedCodeCacheSizeBytes.Get(),
+                   kMinCodeCacheQuotaBytes, kMaxCodeCacheQuotaBytes));
+  }
+  return kGeneratedCodeCacheBytes;
+}
+
+bool IsPreloadGpuShaderDiskCacheEnabled(const base::CommandLine& command_line) {
+#if BUILDFLAG(IS_STARBOARD)
+  // On Starboard, preload launches enable GrShaderCache in DIR_CACHE (2 MiB
+  // default) unless --disable-preload-gpu-shader-disk-cache is passed. Count
+  // this reservation on all Starboard launches so visible runs do not
+  // oversubscribe DIR_CACHE while cached shaders from a prior preload remain
+  // on disk.
+  return !command_line.HasSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+#else
+  // Non-Starboard non-Android platforms (such as tvOS) do not use Starboard's
+  // preload GrShaderCache path, so no GPU shader cache quota is reserved.
+  return false;
+#endif
+}
+
+uint32_t GetConfiguredHttpCacheBytes(const base::CommandLine& command_line,
+                                     bool log_warnings_and_errors) {
+  uint32_t http_bytes = kDefaultHttpCacheBytes;
+  if (base::FeatureList::IsEnabled(features::kCobaltHttpCacheQuota)) {
+    http_bytes = static_cast<uint32_t>(
+        std::clamp(features::kCobaltMaxHttpCacheSizeBytes.Get(),
+                   kMinHttpCacheQuotaBytes, kMaxHttpCacheQuotaBytes));
+  }
+  if (command_line.HasSwitch(switches::kMaxHttpCacheSize)) {
+    const std::string size_str =
+        command_line.GetSwitchValueASCII(switches::kMaxHttpCacheSize);
+    int parsed_size = 0;
+    if (base::StringToInt(size_str, &parsed_size) && parsed_size > 0) {
+      http_bytes = static_cast<uint32_t>(parsed_size);
+    } else if (log_warnings_and_errors) {
+      LOG(WARNING) << "Ignoring invalid --" << switches::kMaxHttpCacheSize
+                   << "=" << size_str;
+    }
+  }
+  return http_bytes;
+}
+
+uint32_t GetConfiguredGpuShaderCacheBytes(bool gpu_preload_enabled,
+                                          bool is_visible,
+                                          const base::CommandLine& command_line,
+                                          bool log_warnings_and_errors) {
+  uint32_t gpu_bytes =
+      gpu_preload_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
+  if (gpu_preload_enabled && !is_visible &&
+      command_line.HasSwitch(::switches::kGpuDiskCacheSizeKB)) {
+    const std::string size_kb_str =
+        command_line.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB);
+    size_t parsed_kb = 0;
+    if (base::StringToSizeT(size_kb_str, &parsed_kb) && parsed_kb > 0) {
+      if (parsed_kb <= (UINT32_MAX / 1024)) {
+        gpu_bytes = static_cast<uint32_t>(parsed_kb * 1024);
+      } else {
+        gpu_bytes = UINT32_MAX;
+      }
+    } else if (log_warnings_and_errors) {
+      LOG(WARNING) << "Ignoring invalid --" << ::switches::kGpuDiskCacheSizeKB
+                   << "=" << size_kb_str;
+    }
+  }
+  return gpu_bytes;
+}
+
+void ReconcileCacheQuotas(uint64_t effective_budget,
+                          uint32_t default_gpu_bytes,
+                          bool log_warnings_and_errors,
+                          CobaltContentBrowserClient::CacheQuotas* quotas) {
+  using Outcome = CobaltContentBrowserClient::CacheQuotaAllocationOutcome;
+
+  constexpr uint64_t kFixedBytes =
+      static_cast<uint64_t>(content::kGeneratedWasmCodeCacheBytes) +
+      CobaltContentBrowserClient::kCacheStorageQuotaBytes +
+      kCacheDirectoryHeadroomBytes;
+
+  uint64_t http_bytes = quotas->http_cache_bytes;
+  uint64_t js_bytes = quotas->js_code_cache_bytes;
+  uint64_t gpu_bytes = quotas->gpu_shader_cache_bytes;
+  uint64_t sum = http_bytes + js_bytes + gpu_bytes + kFixedBytes;
+  Outcome outcome = Outcome::kExactMatch;
+
+  if (sum > effective_budget) {
+    outcome = Outcome::kOverBudgetResetToDefaults;
+    if (log_warnings_and_errors) {
+      LOG(ERROR) << "Configured DIR_CACHE quotas sum to " << sum
+                 << " bytes (HTTP=" << http_bytes << ", JS=" << js_bytes
+                 << ", GPU=" << gpu_bytes << ", fixed=" << kFixedBytes
+                 << "), exceeding budget of " << effective_budget
+                 << " bytes; resetting configurable quotas to defaults.";
+    }
+    http_bytes = kDefaultHttpCacheBytes;
+    js_bytes = kGeneratedCodeCacheBytes;
+    gpu_bytes = default_gpu_bytes;
+    sum = http_bytes + js_bytes + gpu_bytes + kFixedBytes;
+  } else if (sum < effective_budget) {
+    outcome = Outcome::kUnderBudgetAddedToHttp;
+    if (log_warnings_and_errors) {
+      LOG(WARNING) << "Configured DIR_CACHE quotas sum to " << sum
+                   << " bytes, which is less than budget of "
+                   << effective_budget << " bytes; adding excess "
+                   << (effective_budget - sum) << " bytes to HTTP cache.";
+    }
+  }
+
+  // Kept outside the `else if` above because resetting to defaults after an
+  // over-budget configuration can still leave `sum < effective_budget` (for
+  // example on > 24 MiB platforms or when GPU preload is disabled).
+  uint64_t excess_bytes = 0;
+  if (sum < effective_budget) {
+    excess_bytes = effective_budget - sum;
+    http_bytes += excess_bytes;
+  }
+
+  quotas->http_cache_bytes = base::saturated_cast<uint32_t>(http_bytes);
+  quotas->js_code_cache_bytes = base::saturated_cast<uint32_t>(js_bytes);
+  quotas->gpu_shader_cache_bytes = base::saturated_cast<uint32_t>(gpu_bytes);
+  quotas->excess_bytes = base::saturated_cast<uint32_t>(excess_bytes);
+  if (quotas->outcome != Outcome::kUnsupportedPlatformBudget) {
+    quotas->outcome = outcome;
+  }
+}
 
 #if !BUILDFLAG(IS_ANDROIDTV)
 // This value is expected by offline data processing and should not be changed.
@@ -178,6 +341,71 @@ void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
 }
 
 #if BUILDFLAG(IS_ANDROID)
+class FreezeStorageFlushObserver : public CobaltLifecycleManagerObserver,
+                                   public content::WebContentsObserver {
+ public:
+  static FreezeStorageFlushObserver* GetInstance() {
+    static base::NoDestructor<FreezeStorageFlushObserver> instance;
+    return instance.get();
+  }
+
+  void FreezeAndFlush(CobaltContentBrowserClient* client,
+                      content::WebContents* web_contents) {
+    if (!client) {
+      return;
+    }
+    if (!web_contents) {
+      client->FlushCookiesAndLocalStorage(base::DoNothing());
+      return;
+    }
+    client_ = client;
+    pending_web_contents_ = web_contents;
+    Observe(web_contents);
+    if (!observing_) {
+      CobaltLifecycleManager::GetInstance()->AddObserver(this);
+      observing_ = true;
+    }
+    CobaltLifecycleManager::GetInstance()->StartWaitingForAck(
+        web_contents, PendingAck::kFreeze);
+    web_contents->SetPageFrozen(true);
+  }
+
+  // CobaltLifecycleManagerObserver:
+  void OnAllFramesVisible(content::WebContents* web_contents) override {}
+
+  void OnAllFramesFrozen(content::WebContents* web_contents) override {
+    if (web_contents != pending_web_contents_) {
+      return;
+    }
+    FlushAndReset();
+  }
+
+  // content::WebContentsObserver:
+  void WebContentsDestroyed() override { FlushAndReset(); }
+
+ private:
+  friend class base::NoDestructor<FreezeStorageFlushObserver>;
+  FreezeStorageFlushObserver() = default;
+  ~FreezeStorageFlushObserver() override = default;
+
+  void FlushAndReset() {
+    CobaltContentBrowserClient* client = client_;
+    pending_web_contents_ = nullptr;
+    Observe(nullptr);
+    if (observing_) {
+      CobaltLifecycleManager::GetInstance()->RemoveObserver(this);
+      observing_ = false;
+    }
+    if (client) {
+      client->FlushCookiesAndLocalStorage(base::DoNothing());
+    }
+  }
+
+  raw_ptr<CobaltContentBrowserClient> client_ = nullptr;
+  raw_ptr<content::WebContents> pending_web_contents_ = nullptr;
+  bool observing_ = false;
+};
+
 static void JNI_CobaltContentBrowserClient_FlushCookiesAndLocalStorage(
     JNIEnv*) {
   auto* client = CobaltContentBrowserClient::Get();
@@ -185,6 +413,20 @@ static void JNI_CobaltContentBrowserClient_FlushCookiesAndLocalStorage(
     return;
   }
   client->FlushCookiesAndLocalStorage(base::DoNothing());
+}
+
+static void JNI_CobaltContentBrowserClient_FreezeAndFlushCookiesAndLocalStorage(
+    JNIEnv*,
+    const base::android::JavaParamRef<jobject>& jweb_contents) {
+  auto* client = CobaltContentBrowserClient::Get();
+  if (!client) {
+    return;
+  }
+  content::WebContents* web_contents =
+      jweb_contents ? content::WebContents::FromJavaWebContents(jweb_contents)
+                    : nullptr;
+  FreezeStorageFlushObserver::GetInstance()->FreezeAndFlush(client,
+                                                            web_contents);
 }
 
 static void JNI_CobaltContentBrowserClient_DispatchBlur(JNIEnv*) {
@@ -212,6 +454,17 @@ static jint JNI_CobaltContentBrowserClient_GetFreezeOnBackgroundDelayMs(
     JNIEnv*) {
   return std::max(0, features::kCobaltFreezeOnBackgroundDelayMs.Get());
 }
+
+static jboolean JNI_CobaltContentBrowserClient_IsFlushStorageOnFreezeEnabled(
+    JNIEnv*) {
+  return base::FeatureList::IsEnabled(features::kCobaltFlushStorageOnFreeze);
+}
+
+static jboolean
+JNI_CobaltContentBrowserClient_IsPlatformServicesOffUiThreadEnabled(JNIEnv*) {
+  return base::FeatureList::IsEnabled(
+      features::kCobaltPlatformServicesOffUiThread);
+}
 #endif  // BUILDFLAG(IS_ANDROID)
 
 std::string GetCobaltUserAgent() {
@@ -238,6 +491,62 @@ blink::UserAgentMetadata GetCobaltUserAgentMetadata() {
   return metadata;
 }
 
+std::optional<storage::QuotaSettings> CalculateCobaltCacheQuotaSettings(
+    const base::FilePath& cache_path,
+    storage::QuotaDeviceInfoHelper* device_info_helper) {
+  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
+                                                base::BlockingType::MAY_BLOCK);
+
+  int64_t total = device_info_helper->AmountOfTotalDiskSpace(cache_path);
+  if (total <= 0) {
+    LOG(ERROR) << "Unable to compute QuotaSettings for cache path: "
+               << cache_path;
+    return std::nullopt;
+  }
+
+  // CacheStorage gets a fixed slice of the Starboard cache directory budget.
+  // Quotas are validated additively against the platform budget in
+  // ResolveCacheQuotas().
+  // Cobalt only needs to cache data from a single origin (youtube.com), so
+  // allocate the full 6 MiB CacheStorage budget to the per-origin quota.
+  // However, QuotaTemporaryStorageEvictor triggers whole-bucket eviction when
+  // global usage exceeds `pool_size * kUsageRatioToStartEviction` (0.7), which
+  // would wipe CacheStorage and unregister the Service Worker above ~4.2 MiB if
+  // `pool_size == per_storage_key_quota`. Sizing `pool_size` to 2x the per-key
+  // quota ensures `per_storage_key_quota` is the binding write limit and
+  // single-origin usage never crosses the 70% pool eviction threshold.
+  int64_t storage_key_quota =
+      std::min(total, static_cast<int64_t>(
+                          CobaltContentBrowserClient::kCacheStorageQuotaBytes));
+  int64_t pool_size = storage_key_quota *
+                      CobaltContentBrowserClient::kCacheStoragePoolToQuotaRatio;
+
+  const int64_t kMustRemainAvailableFixed =
+      static_cast<int64_t>(storage::features::kMustRemainAvailableBytes.Get());
+  const double kMustRemainAvailableRatio =
+      storage::features::kMustRemainAvailableRatio.Get();
+
+  storage::QuotaSettings settings;
+  settings.pool_size = pool_size;
+  settings.per_storage_key_quota = storage_key_quota;
+  settings.session_only_per_storage_key_quota = storage_key_quota;
+  // Disable disk-pressure eviction. QuotaTemporaryStorageEvictor evicts whole
+  // buckets when free space on the cache volume drops below
+  // `should_remain_available`. Chromium's default (10% of the volume, capped
+  // at 2 GiB) is 2.4 MiB on a 24 MiB cache partition, more than the
+  // kCacheDirectoryHeadroomBytes left free by the cache directory budget (see
+  // ResolveCacheQuotas()). With the default, a full but within-budget
+  // cache directory would evict YouTube's only bucket, deleting CacheStorage
+  // and unregistering the Service Worker.
+  settings.should_remain_available = 0;
+  settings.must_remain_available =
+      std::min(kMustRemainAvailableFixed,
+               static_cast<int64_t>(total * kMustRemainAvailableRatio));
+  settings.refresh_interval = base::Seconds(60);
+
+  return settings;
+}
+
 CobaltContentBrowserClient::CobaltContentBrowserClient(
     std::optional<int64_t> startup_timestamp,
     const std::string& deep_link,
@@ -257,7 +566,33 @@ CobaltContentBrowserClient::CobaltContentBrowserClient(
 #endif  // BUILDFLAG(IS_STARBOARD)
 }
 
+// Modeled on upstream `ChromeContentBrowserClient::PostAfterStartupTask()`
+// (`chrome/browser/after_startup_task_utils.cc`) and
+// `AwContentBrowserClient::PostAfterStartupTask()`
+// (`android_webview/browser/aw_content_browser_client.cc`). Base
+// `ContentBrowserClient` (inherited by `ShellContentBrowserClient`) posts
+// immediately at t=0ms; here we queue onto a lock-protected per-instance deque
+// until `h5vcc.system.notifyMainReady()` or the failsafe timer fires.
+CobaltContentBrowserClient::AfterStartupTask::AfterStartupTask(
+    const base::Location& from_here,
+    scoped_refptr<base::SequencedTaskRunner> task_runner,
+    base::OnceClosure task)
+    : from_here(from_here),
+      task_runner(std::move(task_runner)),
+      task(std::move(task)) {}
+
+CobaltContentBrowserClient::AfterStartupTask::AfterStartupTask(
+    AfterStartupTask&&) noexcept = default;
+
+CobaltContentBrowserClient::AfterStartupTask&
+CobaltContentBrowserClient::AfterStartupTask::operator=(
+    AfterStartupTask&&) noexcept = default;
+
+CobaltContentBrowserClient::AfterStartupTask::~AfterStartupTask() = default;
+
 CobaltContentBrowserClient::~CobaltContentBrowserClient() {
+  CancelDeferredAfterStartupTasks();
+  ReleaseThreadPoolBestEffortFence();
 #if BUILDFLAG(IS_STARBOARD)
   ui::PlatformWindowStarboard::ClearWindowCreatedCallback();
   ui::PlatformWindowStarboard::ClearWindowDestroyedCallback();
@@ -270,6 +605,131 @@ CobaltContentBrowserClient* CobaltContentBrowserClient::Get() {
       content::ShellContentBrowserClient::Get());
 }
 
+bool CobaltContentBrowserClient::ShouldDeferAfterStartupTasks() const {
+  if (browser_startup_complete_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  return base::FeatureList::GetInstance() &&
+         base::FeatureList::IsEnabled(features::kCobaltDeferAfterStartupTasks);
+}
+
+void CobaltContentBrowserClient::PostAfterStartupTask(
+    const base::Location& from_here,
+    const scoped_refptr<base::SequencedTaskRunner>& task_runner,
+    base::OnceClosure task) {
+  CHECK(task);
+  CHECK(task_runner);
+  if (!ShouldDeferAfterStartupTasks()) {
+    task_runner->PostTask(from_here, std::move(task));
+    return;
+  }
+
+  {
+    base::AutoLock lock(after_startup_tasks_lock_);
+    if (!browser_startup_complete_.load(std::memory_order_relaxed)) {
+      after_startup_tasks_.emplace_back(from_here, task_runner,
+                                        std::move(task));
+      return;
+    }
+  }
+  task_runner->PostTask(from_here, std::move(task));
+}
+
+bool CobaltContentBrowserClient::IsBrowserStartupComplete() {
+  return !ShouldDeferAfterStartupTasks();
+}
+
+void CobaltContentBrowserClient::SetBrowserStartupIsCompleteForTesting() {
+  MarkBrowserStartupComplete();
+}
+
+void CobaltContentBrowserClient::HoldThreadPoolBestEffortFenceIfDeferred() {
+  if (!ShouldDeferAfterStartupTasks() || !base::ThreadPoolInstance::Get() ||
+      thread_pool_best_effort_fence_.has_value()) {
+    return;
+  }
+  thread_pool_best_effort_fence_.emplace();
+  PostAfterStartupTask(
+      FROM_HERE, base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindOnce(
+          &CobaltContentBrowserClient::ReleaseThreadPoolBestEffortFence,
+          weak_factory_.GetWeakPtr()));
+}
+
+void CobaltContentBrowserClient::ReleaseThreadPoolBestEffortFence() {
+  if (base::ThreadPoolInstance::Get()) {
+    thread_pool_best_effort_fence_.reset();
+  }
+}
+
+void CobaltContentBrowserClient::StartAfterStartupTaskFailsafeTimer() {
+  if (!ShouldDeferAfterStartupTasks()) {
+    return;
+  }
+  // `ScheduleCobaltStorageMetricsRecording()`
+  // (`cobalt/browser/metrics/cobalt_storage_metrics_helper.cc`) posts its
+  // startup snapshot on a `ThreadPool` `BEST_EFFORT` runner at +10,000ms
+  // (`kPostStartupStorageMetricsDelay`) so samples land inside Android's +15s
+  // Initial UMA Log. Clamping the failsafe upper bound to 9,500ms leaves a
+  // 500ms buffer before +10s so misconfigured Finch params or pages that never
+  // call `h5vcc.system.notifyMainReady()` cannot delay +10s startup UMAs.
+  constexpr base::TimeDelta kMaxFailsafeDelay = base::Milliseconds(9500);
+  const base::TimeDelta delay =
+      std::clamp(features::kCobaltDeferAfterStartupTasksFailsafeDelay.Get(),
+                 base::TimeDelta(), kMaxFailsafeDelay);
+  scoped_refptr<base::SequencedTaskRunner> runner =
+      content::BrowserThread::IsThreadInitialized(content::BrowserThread::UI)
+          ? content::GetUIThreadTaskRunner({base::TaskPriority::USER_VISIBLE})
+          : base::SequencedTaskRunner::GetCurrentDefault();
+  after_startup_task_failsafe_timer_.SetTaskRunner(std::move(runner));
+  after_startup_task_failsafe_timer_.Start(
+      FROM_HERE, delay,
+      base::BindOnce(&CobaltContentBrowserClient::MarkBrowserStartupComplete,
+                     base::Unretained(this)));
+}
+
+void CobaltContentBrowserClient::OnBrowserStartupComplete() {
+  after_startup_task_failsafe_timer_.Stop();
+  MarkBrowserStartupComplete();
+}
+
+void CobaltContentBrowserClient::CancelDeferredAfterStartupTasks() {
+  after_startup_task_failsafe_timer_.Stop();
+  base::circular_deque<AfterStartupTask> remaining_tasks;
+  {
+    base::AutoLock lock(after_startup_tasks_lock_);
+    browser_startup_complete_.store(true, std::memory_order_release);
+    remaining_tasks.swap(after_startup_tasks_);
+  }
+  for (auto& entry : remaining_tasks) {
+    if (entry.task_runner && !entry.task_runner->RunsTasksInCurrentSequence()) {
+      entry.task_runner->DeleteSoon(
+          entry.from_here,
+          std::make_unique<base::OnceClosure>(std::move(entry.task)));
+    }
+  }
+}
+
+void CobaltContentBrowserClient::MarkBrowserStartupComplete() {
+  base::circular_deque<AfterStartupTask> pending_tasks;
+  {
+    base::AutoLock lock(after_startup_tasks_lock_);
+    if (browser_startup_complete_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    pending_tasks.swap(after_startup_tasks_);
+  }
+
+  TRACE_EVENT_INSTANT1(
+      "startup", "CobaltContentBrowserClient::MarkBrowserStartupComplete",
+      TRACE_EVENT_SCOPE_GLOBAL, "QueuedTaskCount", pending_tasks.size());
+
+  for (auto& entry : pending_tasks) {
+    entry.task_runner->PostTask(entry.from_here, std::move(entry.task));
+  }
+}
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #if BUILDFLAG(IS_ANDROID)
 base::FilePath CobaltContentBrowserClient::GetShaderDiskCacheDirectory() {
   const int path_key =
@@ -282,6 +742,7 @@ base::FilePath CobaltContentBrowserClient::GetShaderDiskCacheDirectory() {
   }
   return base::FilePath();
 }
+#endif  // BUILDFLAG(IS_ANDROID)
 
 base::FilePath CobaltContentBrowserClient::GetGrShaderDiskCacheDirectory() {
   // Only Skia's GrShaderCache is persisted (see kCobaltGpuShaderDiskCache), and
@@ -289,16 +750,20 @@ base::FilePath CobaltContentBrowserClient::GetGrShaderDiskCacheDirectory() {
   // under storage pressure and it does not count against persistent app data,
   // unlike SHELL_DIR_USER_DATA, where Local Storage lives. This does not depend
   // on kCobaltStorageCleanup so that the kCobaltGpuShaderDiskCache treatment
-  // arm always uses the same location.
+  // arm always uses the same location. Starboard: always DIR_CACHE too.
+#if BUILDFLAG(IS_ANDROID)
+  if (!base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
+    return base::FilePath();
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
   base::FilePath cache_dir;
-  if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache) &&
-      base::PathService::Get(base::DIR_CACHE, &cache_dir) &&
+  if (base::PathService::Get(base::DIR_CACHE, &cache_dir) &&
       !cache_dir.empty()) {
     return cache_dir.Append(FILE_PATH_LITERAL("GrShaderCache"));
   }
   return base::FilePath();
 }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
 std::unique_ptr<content::VideoOverlayWindow>
 CobaltContentBrowserClient::CreateWindowForVideoPictureInPicture(
@@ -318,7 +783,7 @@ CobaltContentBrowserClient::CreateBrowserMainParts(
     bool /* is_integration_test */) {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   auto browser_main_parts =
-      std::make_unique<CobaltBrowserMainParts>(deep_link_, is_visible_);
+      std::make_unique<CobaltBrowserMainParts>(deep_link_, is_visible_, this);
   set_browser_main_parts(browser_main_parts.get());
   return browser_main_parts;
 }
@@ -343,10 +808,21 @@ void CobaltContentBrowserClient::CreateThrottlesForNavigation(
 content::GeneratedCodeCacheSettings
 CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
     content::BrowserContext* context) {
+#if BUILDFLAG(IS_ANDROID)
   // Default compiled javascript quota in Cobalt 25 was 3 MB:
   // https://github.com/youtube/cobalt/blob/3ccdb04a5e36c2597fe7066039037eabf4906ba5/cobalt/network/disk_cache/resource_type.cc#L72
-  // Increased to 5 MB for Cobalt 27+.
-  size_t size = 5 * 1024 * 1024;
+  // Increased to 5 MB for Cobalt 27+, and configurable (default 10 MB) when
+  // kCobaltCodeCacheOptimization is enabled so cold-start JS bytecode writes do
+  // not cross SimpleCache's 90% eviction watermark (Wasm is capped separately
+  // at 1 MB in GeneratedCodeCacheContext::InitializeOnThread).
+  const size_t size = GetConfiguredGeneratedCodeCacheBytes();
+#else
+  // On non-Android platforms, the JS code cache quota (5 MiB default, or
+  // configured via kCobaltCodeCacheOptimization) is validated additively
+  // against kSbMaxSystemPathCacheDirectorySize alongside the other DIR_CACHE
+  // consumers and resets to 5 MiB if the combined sum exceeds the budget.
+  const size_t size = GetResolvedCacheQuotas().js_code_cache_bytes;
+#endif
   base::FilePath cache_path;
   CHECK(base::PathService::Get(base::DIR_CACHE, &cache_path));
   return content::GeneratedCodeCacheSettings(/*enabled=*/true, size,
@@ -354,28 +830,107 @@ CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
 }
 
 // static
-uint32_t CobaltContentBrowserClient::ComputeDefaultHttpCacheSize(
-    uint32_t total_dir_budget_bytes) {
-  // Reserve 12 MB for non-HTTP caches sharing kSbSystemPathCacheDirectory:
-  // - 5 MB for V8 JS code cache (Code Cache)
-  // - 6 MB for Service Worker CacheStorage
-  // - 1 MB non-HTTP-cache directory headroom (matching Cobalt 25's 1 << 20
-  //   reserve for index files, persistent metrics, and metadata)
-  constexpr uint32_t kNonHttpReserveBytes = 12 * 1024 * 1024;
-  constexpr uint32_t kMinHttpCacheBytes = 1 * 1024 * 1024;
+CobaltContentBrowserClient::CacheQuotas
+CobaltContentBrowserClient::ResolveCacheQuotas(
+    uint32_t total_dir_budget_bytes,
+    bool is_visible,
+    const base::CommandLine& command_line,
+    bool log_warnings_and_errors) {
+  CacheQuotas quotas;
+  quotas.platform_budget_bytes = total_dir_budget_bytes;
 
-  if (total_dir_budget_bytes <= kNonHttpReserveBytes + kMinHttpCacheBytes) {
-    // For small platform budgets, ensure we do not return 0 or negative.
-    return std::min(total_dir_budget_bytes, kMinHttpCacheBytes);
+  uint64_t effective_budget = total_dir_budget_bytes;
+  if (total_dir_budget_bytes < kMinPlatformCacheBudgetBytes) {
+    quotas.outcome = CacheQuotaAllocationOutcome::kUnsupportedPlatformBudget;
+    if (log_warnings_and_errors) {
+      LOG(ERROR) << "Unsupported kSbMaxSystemPathCacheDirectorySize ("
+                 << total_dir_budget_bytes << " bytes < "
+                 << kMinPlatformCacheBudgetBytes
+                 << " bytes); assuming 24 MiB is available.";
+    }
+    effective_budget = kMinPlatformCacheBudgetBytes;
   }
 
-  return total_dir_budget_bytes - kNonHttpReserveBytes;
+  const bool gpu_preload_enabled =
+      IsPreloadGpuShaderDiskCacheEnabled(command_line);
+  const uint32_t default_gpu_bytes =
+      gpu_preload_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
+
+  quotas.http_cache_bytes =
+      GetConfiguredHttpCacheBytes(command_line, log_warnings_and_errors);
+  quotas.js_code_cache_bytes = GetConfiguredGeneratedCodeCacheBytes();
+  quotas.gpu_shader_cache_bytes = GetConfiguredGpuShaderCacheBytes(
+      gpu_preload_enabled, is_visible, command_line, log_warnings_and_errors);
+
+  ReconcileCacheQuotas(effective_budget, default_gpu_bytes,
+                       log_warnings_and_errors, &quotas);
+  return quotas;
+}
+
+void CobaltContentBrowserClient::SetStartupCacheQuotas(
+    const CacheQuotas& quotas) {
+  startup_cache_quotas_ = quotas;
+}
+
+CobaltContentBrowserClient::CacheQuotas
+CobaltContentBrowserClient::GetResolvedCacheQuotas() const {
+  if (startup_cache_quotas_.has_value()) {
+    return *startup_cache_quotas_;
+  }
+  return ResolveCacheQuotas(kSbMaxSystemPathCacheDirectorySize, is_visible_,
+                            *base::CommandLine::ForCurrentProcess(),
+                            /*log_warnings_and_errors=*/false);
+}
+
+// static
+void CobaltContentBrowserClient::ConfigureHttpCacheMaxSize(
+    bool in_memory,
+    [[maybe_unused]] uint32_t total_dir_budget_bytes,
+    network::mojom::NetworkContextParams* network_context_params,
+    bool is_visible) {
+#if BUILDFLAG(IS_ANDROID)
+  if (!in_memory) {
+    // Baseline default on Android is 25 MiB (26214400 bytes).
+    // When kCobaltHttpCacheQuota is enabled, Finch configures it (default:
+    // 12582912 bytes / 12 MiB).
+    constexpr int kDefaultAndroidHttpCacheSizeBytes = 25 * kMiB;
+    int http_cache_bytes = kDefaultAndroidHttpCacheSizeBytes;
+    if (base::FeatureList::IsEnabled(features::kCobaltHttpCacheQuota)) {
+      http_cache_bytes =
+          std::clamp(features::kCobaltMaxHttpCacheSizeBytes.Get(),
+                     kMinHttpCacheQuotaBytes, kMaxHttpCacheQuotaBytes);
+    }
+    network_context_params->http_cache_max_size = http_cache_bytes;
+  }
+
+  // Developer command-line override (only applies if explicitly passed).
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kMaxHttpCacheSize)) {
+    std::string size_str =
+        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+            switches::kMaxHttpCacheSize);
+    int parsed_size = 0;
+    if (base::StringToInt(size_str, &parsed_size) && parsed_size >= 0) {
+      network_context_params->http_cache_max_size = parsed_size;
+    }
+  }
+#else
+  if (!in_memory) {
+    const CacheQuotas quotas =
+        ResolveCacheQuotas(total_dir_budget_bytes, is_visible,
+                           *base::CommandLine::ForCurrentProcess());
+    network_context_params->http_cache_max_size =
+        base::saturated_cast<int>(quotas.http_cache_bytes);
+  }
+#endif
 }
 
 std::string CobaltContentBrowserClient::GetApplicationLocale() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 #if BUILDFLAG(IS_ANDROID)
   return base::android::GetDefaultLocaleString();
+#elif BUILDFLAG(IS_IOS_TVOS)
+  return content::ShellContentBrowserClient::GetApplicationLocale();
 #else
   return base::i18n::GetConfiguredLocale();
 #endif
@@ -409,6 +964,15 @@ void CobaltContentBrowserClient::OverrideWebPreferences(
 #endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   content::ShellContentBrowserClient::OverrideWebPreferences(
       web_contents, main_frame_site, prefs);
+  if (base::FeatureList::IsEnabled(features::kCobaltCodeCacheOptimization) &&
+      features::kCobaltV8CodeCacheBypassHeatCheck.Get()) {
+    // Cobalt executes a single trusted first-party web application rather than
+    // random one-off web pages; bypass V8's 2-visit HasHotTimestamp gate so
+    // Launch #1 after an app/JS update caches deferred bytecode (via Blink's
+    // existing PostDelayedIdleTask queue) for Launch #2.
+    prefs->v8_cache_options =
+        blink::mojom::V8CacheOptions::kCodeWithoutHeatCheck;
+  }
 }
 
 content::StoragePartitionConfig
@@ -477,23 +1041,17 @@ void CobaltContentBrowserClient::ConfigureNetworkContextParams(
           ->sct_auditing_pending_reports_file_name =
           base::FilePath(kSCTAuditingPendingReportsFileName);
     }
-
-    network_context_params->http_cache_max_size = base::checked_cast<int>(
-        ComputeDefaultHttpCacheSize(kSbMaxSystemPathCacheDirectorySize));
   }
 
-#if BUILDFLAG(IS_ANDROID)
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kMaxHttpCacheSize)) {
-    std::string size_str =
-        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-            switches::kMaxHttpCacheSize);
-    int parsed_size = 0;
-    if (base::StringToInt(size_str, &parsed_size)) {
-      network_context_params->http_cache_max_size = parsed_size;
+  if (startup_cache_quotas_.has_value()) {
+    if (!in_memory) {
+      network_context_params->http_cache_max_size =
+          base::saturated_cast<int>(startup_cache_quotas_->http_cache_bytes);
     }
+  } else {
+    ConfigureHttpCacheMaxSize(in_memory, kSbMaxSystemPathCacheDirectorySize,
+                              network_context_params, is_visible_);
   }
-#endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
   cobalt::browser::ConfigureProxyFromCommandLineIfNeeded(
@@ -516,6 +1074,7 @@ void CobaltContentBrowserClient::ConfigureNetworkContextParams(
   // per-site basis.
   network_context_params->require_network_anonymization_key = true;
 
+  ConfigureSSLConfig(network_context_params);
   PopulateCobaltExtraRequestHeaders(network_context_params);
 }
 
@@ -526,6 +1085,35 @@ bool CobaltContentBrowserClient::AllowCompressionDictionaryTransport(
   }
   return content::ShellContentBrowserClient::
       AllowCompressionDictionaryTransport(context);
+}
+
+// static
+void CobaltContentBrowserClient::ConfigureSSLConfig(
+    network::mojom::NetworkContextParams* network_context_params) {
+  if (!network_context_params->initial_ssl_config) {
+    network_context_params->initial_ssl_config =
+        network::mojom::SSLConfig::New();
+  }
+  // Disable TLS 1.2 cipher suites classified as obsolete and disallowed on
+  // HTTP/2 by net::IsTLSCipherSuiteAllowedByHTTP2() (static RSA key exchange
+  // without forward secrecy and non-AEAD CBC-mode ciphers).
+  static const base::NoDestructor<std::vector<uint16_t>> kDisabledCipherSuites(
+      []() {
+        std::vector<uint16_t> disabled;
+        bssl::UniquePtr<SSL_CTX> ssl_ctx(SSL_CTX_new(TLS_method()));
+        if (ssl_ctx) {
+          for (const SSL_CIPHER* cipher : SSL_CTX_get_ciphers(ssl_ctx.get())) {
+            const uint16_t id = SSL_CIPHER_get_protocol_id(cipher);
+            if (!net::IsTLSCipherSuiteAllowedByHTTP2(id)) {
+              disabled.push_back(id);
+            }
+          }
+        }
+        return disabled;
+      }());
+  network_context_params->initial_ssl_config->disabled_cipher_suites.insert(
+      network_context_params->initial_ssl_config->disabled_cipher_suites.end(),
+      kDisabledCipherSuites->begin(), kDisabledCipherSuites->end());
 }
 
 // static
@@ -548,6 +1136,34 @@ void CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(
   }
 }
 
+void CobaltContentBrowserClient::GetCacheQuotaSettings(
+    content::BrowserContext* browser_context,
+    const base::FilePath& cache_path,
+    storage::OptionalQuotaSettingsCallback callback) {
+  if (browser_context && browser_context->IsOffTheRecord()) {
+    storage::GetNominalDynamicSettings(cache_path, /*is_incognito=*/true,
+                                       storage::GetDefaultDeviceInfoHelper(),
+                                       std::move(callback));
+    return;
+  }
+
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&CalculateCobaltCacheQuotaSettings, cache_path,
+                     storage::GetDefaultDeviceInfoHelper()),
+      std::move(callback));
+}
+
+// static
+std::optional<storage::QuotaSettings>
+CobaltContentBrowserClient::CalculateCacheQuotaSettingsForTesting(
+    const base::FilePath& cache_path,
+    storage::QuotaDeviceInfoHelper* device_info_helper) {
+  return CalculateCobaltCacheQuotaSettings(cache_path, device_info_helper);
+}
+
 void CobaltContentBrowserClient::OnWebContentsCreated(
     content::WebContents* web_contents) {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
@@ -565,6 +1181,13 @@ void CobaltContentBrowserClient::OnWebContentsCreated(
   // and register its frames (including the main frame) for lifecycle events
   // from the very start.
   CobaltLifecycleManager::GetInstance()->InitializeTracker(web_contents);
+#if BUILDFLAG(IS_STARBOARD)
+  // Reset first so the previous bridge unregisters from the platform before
+  // the new one registers.
+  media_session_bridge_.reset();
+  media_session_bridge_ =
+      MediaSessionExtensionBridge::MaybeCreate(web_contents);
+#endif  // BUILDFLAG(IS_STARBOARD)
 #if BUILDFLAG(USE_EVERGREEN)
   // Create the updater module singleton if not already created.
   auto* storage_partition =
@@ -630,6 +1253,44 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
   }
 }
 
+void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
+  auto start_time = std::make_unique<base::ElapsedTimer>();
+  FlushCookiesAndLocalStorage(base::BindOnce(
+      [](std::unique_ptr<base::ElapsedTimer> timer) {
+        // Note: Cobalt.Storage.OnPause.FlushDuration measures the cookie store
+        // flush completion duration. storage_partition->Flush() initiates
+        // localStorage commit asynchronously on the background database thread
+        // without a completion callback; LocalStorage commit latency and syncs
+        // are monitored separately via
+        // Cobalt.Storage.LocalStorage.CommitDuration.
+        UMA_HISTOGRAM_TIMES("Cobalt.Storage.OnPause.FlushDuration",
+                            timer->Elapsed());
+      },
+      std::move(start_time)));
+  // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
+  // broken-QUIC marks), which is otherwise written on a 60 s timer that a
+  // background kill does not honor. This lives here rather than in
+  // DispatchBlur() so that both the Activity (DispatchBlur) and the Starboard
+  // (AppEventRunner::DoBlur) lifecycle paths reach it; platform targeting is
+  // left to the Finch study.
+  if (base::FeatureList::IsEnabled(
+          features::kCobaltFlushHttpServerPropertiesOnPause)) {
+    FlushHttpServerProperties(base::BindOnce(
+        [](std::unique_ptr<base::ElapsedTimer> timer, bool flushed) {
+          UMA_HISTOGRAM_BOOLEAN(
+              "Cobalt.Storage.OnPause.HttpServerPropertiesFlushed", flushed);
+          // Only time real writes; a no-op flush would record ~0 ms and hide
+          // the tail.
+          if (flushed) {
+            UMA_HISTOGRAM_TIMES(
+                "Cobalt.Storage.OnPause.HttpServerPropertiesFlushDuration",
+                timer->Elapsed());
+          }
+        },
+        std::make_unique<base::ElapsedTimer>()));
+  }
+}
+
 void CobaltContentBrowserClient::DispatchBlur() {
   if (web_contents_observer_) {
     auto* web_contents = web_contents_observer_->web_contents();
@@ -637,13 +1298,7 @@ void CobaltContentBrowserClient::DispatchBlur() {
       web_contents->GetRenderViewHost()->GetWidget()->Blur();
     }
   }
-  auto start_time = std::make_unique<base::ElapsedTimer>();
-  FlushCookiesAndLocalStorage(base::BindOnce(
-      [](std::unique_ptr<base::ElapsedTimer> timer) {
-        UMA_HISTOGRAM_TIMES("Cobalt.Storage.OnPause.FlushDuration",
-                            timer->Elapsed());
-      },
-      std::move(start_time)));
+  FlushCookiesAndLocalStorageOnPause();
 }
 
 void CobaltContentBrowserClient::DispatchFocus() {
@@ -663,6 +1318,10 @@ void CobaltContentBrowserClient::AddPendingWindowReceiver(
   } else {
     pending_window_receivers_.push_back(std::move(receiver));
   }
+}
+
+uint64_t CobaltContentBrowserClient::GetSbWindowHandle() const {
+  return cached_sb_window_;
 }
 
 void CobaltContentBrowserClient::OnSbWindowCreated(SbWindow window) {
@@ -687,35 +1346,54 @@ void CobaltContentBrowserClient::OnSbWindowDestroyed(SbWindow window) {
 #endif
 }
 
-void CobaltContentBrowserClient::FlushCookiesAndLocalStorage(
-    base::OnceClosure callback) {
+content::StoragePartition*
+CobaltContentBrowserClient::GetPrimaryStoragePartition() {
   if (!web_contents_observer_) {
-    std::move(callback).Run();
-    return;
+    return nullptr;
   }
   auto* web_contents = web_contents_observer_->web_contents();
   if (!web_contents) {
-    std::move(callback).Run();
-    return;
+    return nullptr;
   }
   content::RenderFrameHost* rfh = web_contents->GetPrimaryMainFrame();
   if (!rfh) {
-    std::move(callback).Run();
-    return;
+    return nullptr;
   }
-  auto* storage_partition = rfh->GetStoragePartition();
+  return rfh->GetStoragePartition();
+}
+
+void CobaltContentBrowserClient::FlushCookiesAndLocalStorage(
+    base::OnceClosure callback) {
+  content::StoragePartition* storage_partition = GetPrimaryStoragePartition();
   if (!storage_partition) {
     std::move(callback).Run();
     return;
   }
-  // Flushes localStorage.
+  // Flushes localStorage asynchronously on the background database thread.
   storage_partition->Flush();
   auto* cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
   if (!cookie_manager) {
     std::move(callback).Run();
     return;
   }
+  // Flushes cookies; invokes callback upon SQLite commit completion.
   cookie_manager->FlushCookieStore(std::move(callback));
+}
+
+void CobaltContentBrowserClient::FlushHttpServerProperties(
+    base::OnceCallback<void(bool flushed)> callback) {
+  content::StoragePartition* storage_partition = GetPrimaryStoragePartition();
+  if (!storage_partition) {
+    std::move(callback).Run(/*flushed=*/false);
+    return;
+  }
+  network::mojom::NetworkContext* network_context =
+      storage_partition->GetNetworkContext();
+  if (!network_context) {
+    std::move(callback).Run(/*flushed=*/false);
+    return;
+  }
+  network_context->FlushHttpServerProperties(std::move(callback));
 }
 
 void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(

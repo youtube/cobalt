@@ -29,9 +29,7 @@
 # limitations under the License.
 
 static_library("starboard_platform") {
-  configs += [
-    "//starboard/build/config:starboard_implementation",
-  ]
+  configs += [ "//starboard/build/config:starboard_implementation" ]
 
   public_deps = [
     "$rdk_starboard_root/third_party/starboard/rdk/shared:starboard_platform",
@@ -42,12 +40,4 @@ static_library("starboard_platform") {
     "configuration_constants.cc",
     "thread_types_public.h",
   ]
-}
-
-if (sb_is_modular) {
-  static_library("starboard_platform_with_main") {
-    check_includes = false
-    configs += [ "//starboard/build/config:starboard_implementation" ]
-    public_deps = [ ":starboard_platform" ]
-  }
 }

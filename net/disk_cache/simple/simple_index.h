@@ -208,6 +208,16 @@ class NET_EXPORT_PRIVATE SimpleIndex final {
   // Returns the list of all entries key hash.
   std::unique_ptr<HashList> GetAllHashes();
 
+#if BUILDFLAG(IS_COBALT)
+  // Returns at most `max_entries` hashes with last-used time >=
+  // `min_last_used_time` (when non-null), ordered ascending by last-used
+  // timestamp so `SimpleIterator` (`pop_back()`) enumerates Most-Recently-Used
+  // first.
+  std::unique_ptr<HashList> GetMostRecentHashes(
+      size_t max_entries,
+      base::Time min_last_used_time = base::Time());
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Returns number of indexed entries.
   int32_t GetEntryCount() const;
 
@@ -317,6 +327,12 @@ class NET_EXPORT_PRIVATE SimpleIndex final {
   const bool prioritized_caching_enabled_;
   const int caching_prioritization_factor_;
   const uint64_t caching_prioritization_period_in_seconds_;
+
+#if BUILDFLAG(IS_COBALT)
+  // Tracks the deadline by which a postponed disk write must run when
+  // `net::features::kCobaltSimpleCacheIndexBound` is enabled.
+  base::TimeTicks write_to_disk_deadline_;
+#endif  // BUILDFLAG(IS_COBALT)
 
   base::WeakPtrFactory<SimpleIndex> weak_ptr_factory_{this};
 };

@@ -1,9 +1,30 @@
 {
-  "comment": "Disable long-running hardware decoder tests on Android. Enable fast unit tests first.",
+  "comment": "Disable failing and long-running hardware decoder tests on Android.",
   "failing_tests": [
-    "*PlayerComponentsTest*",
-    "*AdaptiveAudioDecoderTest*",
-    "*AudioDecoderTest*",
-    "*VideoDecoderTest*"
+    "AudioDecoderTests/AudioDecoderTest.MultipleInvalidInput/*",
+    "AudioDecoderTests/AudioDecoderTest.MultipleValidInputsAfterInvalidInput/*",
+    "PlayerComponentsTests/PlayerComponentsTest.EOSWithoutInput/*",
+    "PlayerComponentsTests/PlayerComponentsTest.Pause/*",
+    "PlayerComponentsTests/PlayerComponentsTest.Preroll/*_dmp_DecodeToTexture_*",
+    "PlayerComponentsTests/PlayerComponentsTest.Preroll/*_dmp_Punchout_*",
+    "PlayerComponentsTests/PlayerComponentsTest.SeekBackward/*",
+    "PlayerComponentsTests/PlayerComponentsTest.SeekForward/*",
+    "PlayerComponentsTests/PlayerComponentsTest.ShortPlayback/*",
+    "PlayerComponentsTests/PlayerComponentsTest.SunnyDay/*",
+    "VideoDecoderTests/VideoDecoderTest.*/*_Punchout",
+    "VideoDecoderTests/VideoDecoderTest.DecodeFullGOP/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.EndOfStreamWithoutAnyInput/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.GetCurrentDecodeTargetBeforeWriteInputBuffer/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.HoldFramesUntilFull/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.MultipleInputs/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.MultipleInvalidInput/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.MultipleResets/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.MultipleValidInputsAfterInvalidKeyFrame/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.Preroll/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.ResetAfterInput/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.ResetBeforeInput/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.SingleInput/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.SingleInvalidKeyFrame/*_DecodeToTexture",
+    "VideoDecoderTests/VideoDecoderTest.ThreeMoreDecoders/*"
   ]
 }

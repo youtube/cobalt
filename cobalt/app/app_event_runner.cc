@@ -49,6 +49,7 @@
 #include "cobalt/browser/h5vcc_runtime/deep_link_manager.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
 #include "cobalt/shell/browser/shell.h"
+#include "cobalt/shell/browser/shell_platform_delegate.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_runner.h"
 #include "content/public/browser/browser_thread.h"
@@ -57,6 +58,7 @@
 
 #if BUILDFLAG(IS_STARBOARD)
 #include "cobalt/app/cobalt_switch_defaults.h"
+#include "cobalt/renderer/renderer_thread_parker.h"
 #include "services/device/time_zone_monitor/time_zone_monitor_starboard.h"
 #include "ui/ozone/platform/starboard/platform_event_source_starboard.h"
 #endif
@@ -72,6 +74,13 @@ namespace {
 // normal operations to complete, but short enough to avoid unnecessary
 // user-perceived delays.
 constexpr base::TimeDelta kTransitionTimeout = base::Seconds(2);
+
+#if BUILDFLAG(IS_STARBOARD)
+// How long teardown waits for the in-process renderer main thread to park.
+// In testing the thread parked well within this. The limit is kept short so
+// that a thread that cannot park does not delay shutdown for long.
+constexpr base::TimeDelta kRendererParkTimeout = base::Seconds(1);
+#endif  // BUILDFLAG(IS_STARBOARD)
 }  // namespace
 
 namespace {
@@ -95,6 +104,10 @@ class AppEventRunnerImpl : public AppEventRunner,
   PendingAck pending_ack() const override {
     base::AutoLock lock(lock_);
     return pending_ack_;
+  }
+
+  bool HasValidPlatformWindow() const override {
+    return content::Shell::GetPlatform()->HasPlatformWindow();
   }
 
   void InitializeSystem() override {
@@ -147,6 +160,12 @@ class AppEventRunnerImpl : public AppEventRunner,
   void DoStop() override {
     base::ScopedAllowBaseSyncPrimitivesOutsideBlockingScope allow_blocking;
 
+#if BUILDFLAG(IS_STARBOARD)
+    // The in-process renderer main thread is not joined during teardown, so
+    // stop it from running more work before the objects it uses are destroyed.
+    RequestRendererThreadPark();
+#endif  // BUILDFLAG(IS_STARBOARD)
+
     content::Shell::OnStop();
 
     content::Shell::Shutdown();
@@ -156,6 +175,16 @@ class AppEventRunnerImpl : public AppEventRunner,
     if (content_main_delegate_) {
       content_main_delegate_->Shutdown();
     }
+
+#if BUILDFLAG(IS_STARBOARD)
+    // Wait here, not earlier: the shutdown above is what releases a renderer
+    // that is blocked on the browser. On timeout, teardown proceeds anyway.
+    if (!WaitUntilRendererThreadParked(kRendererParkTimeout)) {
+      LOG(WARNING) << "Renderer main thread still busy after "
+                   << kRendererParkTimeout.InMilliseconds()
+                   << " ms; continuing teardown.";
+    }
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 #if !BUILDFLAG(IS_ANDROID)
     // Must be called after content_main_delegate_->Shutdown() to prevent
@@ -186,7 +215,7 @@ class AppEventRunnerImpl : public AppEventRunner,
     content::Shell::OnBlur();
     auto* client = cobalt::CobaltContentBrowserClient::Get();
     if (client) {
-      client->FlushCookiesAndLocalStorage(base::DoNothing());
+      client->FlushCookiesAndLocalStorageOnPause();
     }
 #if BUILDFLAG(IS_STARBOARD)
     if (platform_event_source_) {
@@ -246,7 +275,12 @@ class AppEventRunnerImpl : public AppEventRunner,
 
   void DoReveal() override {
     content::Shell::OnReveal();
-    WaitForAck(PendingAck::kReveal);
+    // Without a platform window, the frames can't become visible, so a reveal
+    // ACK would never come. In that case AppEventDelegate conceals the
+    // application again anyway.
+    if (HasValidPlatformWindow()) {
+      WaitForAck(PendingAck::kReveal);
+    }
   }
 
   void DoFreeze(base::OnceClosure callback) override {

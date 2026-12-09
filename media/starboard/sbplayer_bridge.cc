@@ -15,8 +15,11 @@
 #include "media/starboard/sbplayer_bridge.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iomanip>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/compiler_specific.h"
@@ -28,9 +31,11 @@
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/bind_post_task.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "media/base/starboard/experimental_features.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/timestamp_constants.h"
 #include "media/starboard/buildflags.h"
 #include "media/starboard/starboard_utils.h"
@@ -81,38 +86,78 @@ class ScopedVectorClearer {
   std::vector<T>& vec_;
 };
 
-bool TryRemoveBufferAt(SbPlayerBridge::DecodingBufferQueue* buffer_queue,
-                       uint64_t* cached_bytes_decoded,
-                       DecoderBuffer::Allocator::Handle handle,
-                       size_t index) {
+// Returns whether this is the first call that creates an SbPlayer in the
+// process. Used to record the first call, which may include one-time costs,
+// separately from later ones.
+bool IsFirstSbPlayerCreateInProcess() {
+  static std::atomic<bool> first_call_pending{true};
+  return first_call_pending.exchange(false);
+}
+
+std::string_view GetSbPlayerDestroyHistogram(
+    std::optional<SbPlayerState> last_player_state) {
+  if (!last_player_state) {
+    return kSbPlayerDestroyBeforePrerollingHistogram;
+  }
+  switch (*last_player_state) {
+    case kSbPlayerStateInitialized:
+      // Grouped with players still initializing, as the pipeline seeks right
+      // away.
+      return kSbPlayerDestroyBeforePrerollingHistogram;
+    case kSbPlayerStatePrerolling:
+      return kSbPlayerDestroyPrerollingHistogram;
+    case kSbPlayerStatePresenting:
+      return kSbPlayerDestroyPresentingHistogram;
+    case kSbPlayerStateEndOfStream:
+      return kSbPlayerDestroyEndOfStreamHistogram;
+    case kSbPlayerStateDestroyed:
+      // Never stored by OnPlayerStatus().
+      break;
+  }
+  NOTREACHED();
+}
+
+void RecordLatency(std::string_view histogram_name, base::TimeDelta elapsed) {
+  base::UmaHistogramCustomMicrosecondsTimes(
+      histogram_name, elapsed, /*min=*/base::Milliseconds(1),
+      /*max=*/base::Seconds(10), /*buckets=*/50);
+  LOG(INFO) << histogram_name << " took " << elapsed.InMicroseconds() << " us.";
+}
+
+// Removes the buffer at |index| of |buffer_queue| if it has |handle|. Returns
+// the size of the removed buffer, or std::nullopt if it doesn't match.
+std::optional<uint64_t> TryRemoveBufferAt(
+    SbPlayerBridge::DecodingBufferQueue* buffer_queue,
+    DecoderBuffer::Allocator::Handle handle,
+    size_t index) {
   if (buffer_queue->size() <= index ||
       (*buffer_queue)[index].handle != handle) {
-    return false;
+    return std::nullopt;
   }
-  *cached_bytes_decoded += (*buffer_queue)[index].buffer->size();
+  const uint64_t size = (*buffer_queue)[index].buffer->size();
   if (index == 0) {
     buffer_queue->pop_front();
   } else {
     buffer_queue->erase(buffer_queue->begin() + index);
   }
-  return true;
+  return size;
 }
 
-bool TryRemoveBufferScan(SbPlayerBridge::DecodingBufferQueue* buffer_queue,
-                         uint64_t* cached_bytes_decoded,
-                         DecoderBuffer::Allocator::Handle handle,
-                         size_t start_index) {
-  if (buffer_queue->size() <= start_index) {
-    return false;
-  }
+// Removes the first buffer with |handle| at or after |start_index| of
+// |buffer_queue|. Returns the size of the removed buffer, or std::nullopt if
+// none matches.
+std::optional<uint64_t> TryRemoveBufferScan(
+    SbPlayerBridge::DecodingBufferQueue* buffer_queue,
+    DecoderBuffer::Allocator::Handle handle,
+    size_t start_index) {
   for (size_t i = start_index; i < buffer_queue->size(); ++i) {
     if ((*buffer_queue)[i].handle == handle) {
-      *cached_bytes_decoded += (*buffer_queue)[i].buffer->size();
+      const uint64_t size = (*buffer_queue)[i].buffer->size();
       buffer_queue->erase(buffer_queue->begin() + i);
-      return true;
+      return size;
     }
   }
-  return false;
+  return std::nullopt;
 }
 
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_STARTUP_LATENCY_TRACKING)
@@ -162,6 +207,39 @@ GetStarboardExtensionExperimentalFeatures(
 }
 
 }  // namespace
+
+template <typename CreateFn>
+SbPlayer SbPlayerBridge::CreateWithUmaLatency(CreateFn&& create_fn) {
+  is_first_sb_player_create_ = IsFirstSbPlayerCreateInProcess();
+  last_player_state_.reset();
+  const base::ElapsedTimer timer;
+  sb_player_create_start_time_ = timer.start_time();
+  SbPlayer player = std::forward<CreateFn>(create_fn)();
+  RecordLatency(is_first_sb_player_create_ ? kSbPlayerCreateHistogram
+                                           : kSbPlayerCreateSubsequentHistogram,
+                timer.Elapsed());
+  return player;
+}
+
+void SbPlayerBridge::DestroyPlayer() {
+  CHECK(SbPlayerIsValid(player_));
+  const std::string_view histogram_name =
+      GetSbPlayerDestroyHistogram(last_player_state_);
+
+#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
+  cval_stats_->StartTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
+#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
+  const base::ElapsedTimer timer;
+  sbplayer_interface_->Destroy(player_);
+  // Read right away, so that only Destroy() is measured.
+  const base::TimeDelta elapsed = timer.Elapsed();
+#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
+  cval_stats_->StopTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
+#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
+  player_ = kSbPlayerInvalid;
+
+  RecordLatency(histogram_name, elapsed);
+}
 
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_STARTUP_LATENCY_TRACKING)
 SB_ONCE_INITIALIZE_FUNCTION(StatisticsWrapper, StatisticsWrapper::GetInstance);
@@ -319,13 +397,7 @@ SbPlayerBridge::~SbPlayerBridge() {
   weak_factory_.InvalidateWeakPtrs();
 
   if (SbPlayerIsValid(player_)) {
-#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-    cval_stats_->StartTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
-#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-    sbplayer_interface_->Destroy(player_);
-#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-    cval_stats_->StopTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
-#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
+    DestroyPlayer();
   }
 }
 
@@ -399,16 +471,10 @@ void SbPlayerBridge::WriteBuffers(
   WriteBuffersInternal(type, buffers, &audio_stream_info_, &video_stream_info_);
 }
 
-void SbPlayerBridge::SetBounds(const gfx::Rect& rect) {
+void SbPlayerBridge::SetBounds(int z_index, const gfx::Rect& rect) {
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
 
-  // On certain platforms (e.g., Linux), the Cobalt renderer draws layers from
-  // back to front. A monotonically increasing sequence is used to generate a
-  // unique z-index for each player, ensuring video layers are stacked
-  // correctly.
-  static base::AtomicSequenceNumber s_z_index;
-
-  set_bounds_z_index_ = s_z_index.GetNext();
+  set_bounds_z_index_ = z_index;
   set_bounds_rect_ = rect;
 
   if (state_ == kSuspended) {
@@ -603,21 +669,15 @@ void SbPlayerBridge::Suspend() {
 
   sbplayer_interface_->SetPlaybackRate(player_, 0.0);
 
-  PlayerInfo info{&cached_video_frames_decoded_, &cached_video_frames_dropped_,
-                  nullptr, nullptr, &preroll_timestamp_};
-  GetInfo(&info);
+  // Also updates the frame counters with the final values from |player_|.
+  preroll_timestamp_ = GetInfo().media_time;
+  // The SbPlayer created on Resume() restarts its counters at 0.
+  video_frames_decoded_.OnPlayerDestroyed();
+  video_frames_dropped_.OnPlayerDestroyed();
 
   state_ = kSuspended;
 
-#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-  cval_stats_->StartTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
-#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-  sbplayer_interface_->Destroy(player_);
-#if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-  cval_stats_->StopTimer(MediaTiming::SbPlayerDestroy, pipeline_identifier_);
-#endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-
-  player_ = kSbPlayerInvalid;
+  DestroyPlayer();
 }
 
 void SbPlayerBridge::Resume(SbWindow window) {
@@ -698,10 +758,12 @@ void SbPlayerBridge::CreateUrlPlayer(const std::string& url) {
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
   cval_stats_->StartTimer(MediaTiming::SbPlayerCreate, pipeline_identifier_);
 #endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
-  player_ = sbplayer_interface_->CreateUrlPlayer(
-      url.c_str(), window_, &SbPlayerBridge::PlayerStatusCB,
-      &SbPlayerBridge::EncryptedMediaInitDataEncounteredCB,
-      &SbPlayerBridge::PlayerErrorCB, this);
+  player_ = CreateWithUmaLatency([&] {
+    return sbplayer_interface_->CreateUrlPlayer(
+        url.c_str(), window_, &SbPlayerBridge::PlayerStatusCB,
+        &SbPlayerBridge::EncryptedMediaInitDataEncounteredCB,
+        &SbPlayerBridge::PlayerErrorCB, this);
+  });
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
   cval_stats_->StopTimer(MediaTiming::SbPlayerCreate, pipeline_identifier_);
 #endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
@@ -805,11 +867,13 @@ void SbPlayerBridge::CreatePlayer() {
         &extension_features);
   }
 
-  player_ = sbplayer_interface_->Create(
-      window_, &creation_param, &SbPlayerBridge::DeallocateSampleCB,
-      &SbPlayerBridge::DecoderStatusCB, &SbPlayerBridge::PlayerStatusCB,
-      &SbPlayerBridge::PlayerErrorCB, this,
-      get_decode_target_graphics_context_provider_func_.Run());
+  player_ = CreateWithUmaLatency([&] {
+    return sbplayer_interface_->Create(
+        window_, &creation_param, &SbPlayerBridge::DeallocateSampleCB,
+        &SbPlayerBridge::DecoderStatusCB, &SbPlayerBridge::PlayerStatusCB,
+        &SbPlayerBridge::PlayerErrorCB, this,
+        get_decode_target_graphics_context_provider_func_.Run());
+  });
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
   cval_stats_->StopTimer(MediaTiming::SbPlayerCreate, pipeline_identifier_);
 #endif  // BUILDFLAG(COBALT_MEDIA_ENABLE_CVAL)
@@ -1029,55 +1093,47 @@ SbPlayerOutputMode SbPlayerBridge::GetSbPlayerOutputMode() {
   return output_mode_;
 }
 
-void SbPlayerBridge::GetInfo(PlayerInfo* out_info) {
+uint32_t SbPlayerBridge::MonotonicCounter::Update(uint32_t sb_value) {
+  if (sb_value < last_) {
+    offset_ += last_;
+  }
+  last_ = sb_value;
+  return total();
+}
+
+void SbPlayerBridge::MonotonicCounter::OnPlayerDestroyed() {
+  offset_ += last_;
+  last_ = 0;
+}
+
+SbPlayerBridge::PlayerInfo SbPlayerBridge::GetInfo() {
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
-  DCHECK(out_info);
-  DCHECK(out_info->video_frames_decoded || out_info->video_frames_dropped ||
-         out_info->media_time || out_info->duration);
+
+  PlayerInfo info;
+  info.statistics.total_audio_bytes_decoded = total_audio_bytes_decoded_;
+  info.statistics.total_video_bytes_decoded = total_video_bytes_decoded_;
 
   if (state_ == kSuspended) {
-    if (out_info->video_frames_decoded) {
-      *out_info->video_frames_decoded = cached_video_frames_decoded_;
-    }
-    if (out_info->video_frames_dropped) {
-      *out_info->video_frames_dropped = cached_video_frames_dropped_;
-    }
-    if (out_info->media_time) {
-      *out_info->media_time = preroll_timestamp_;
-    }
-    if (out_info->duration) {
-      *out_info->duration = kNoTimestamp;
-    }
-  } else {
-    DCHECK(SbPlayerIsValid(player_));
-
-    SbPlayerInfo info;
-    sbplayer_interface_->GetInfo(player_, &info);
-
-    if (out_info->media_time) {
-      *out_info->media_time = base::Microseconds(info.current_media_timestamp);
-    }
-    if (out_info->video_frames_decoded) {
-      *out_info->video_frames_decoded = info.total_video_frames;
-    }
-    if (out_info->video_frames_dropped) {
-      *out_info->video_frames_dropped = info.dropped_video_frames;
-    }
-    if (out_info->duration) {
-      if (info.duration == SB_PLAYER_NO_DURATION) {
-        *out_info->duration = kNoTimestamp;
-      } else {
-        *out_info->duration = base::Microseconds(info.duration);
-      }
-    }
+    info.statistics.total_video_frames_decoded = video_frames_decoded_.total();
+    info.statistics.total_video_frames_dropped = video_frames_dropped_.total();
+    info.media_time = preroll_timestamp_;
+    return info;
   }
 
-  if (out_info->audio_bytes_decoded) {
-    *out_info->audio_bytes_decoded = cached_audio_bytes_decoded_;
+  CHECK(SbPlayerIsValid(player_));
+
+  SbPlayerInfo sb_player_info = {};
+  sbplayer_interface_->GetInfo(player_, &sb_player_info);
+
+  info.statistics.total_video_frames_decoded = video_frames_decoded_.Update(
+      static_cast<uint32_t>(sb_player_info.total_video_frames));
+  info.statistics.total_video_frames_dropped = video_frames_dropped_.Update(
+      static_cast<uint32_t>(sb_player_info.dropped_video_frames));
+  info.media_time = base::Microseconds(sb_player_info.current_media_timestamp);
+  if (sb_player_info.duration != SB_PLAYER_NO_DURATION) {
+    info.duration = base::Microseconds(sb_player_info.duration);
   }
-  if (out_info->video_bytes_decoded) {
-    *out_info->video_bytes_decoded = cached_video_bytes_decoded_;
-  }
+  return info;
 }
 
 void SbPlayerBridge::UpdateBounds() {
@@ -1098,10 +1154,7 @@ void SbPlayerBridge::ClearDecoderBufferCache() {
 
 #if BUILDFLAG(COBALT_MEDIA_ENABLE_SUSPEND_RESUME)
   if (state_ != kResuming) {
-    TimeDelta media_time;
-    PlayerInfo info{NULL, NULL, NULL, NULL, &media_time};
-    GetInfo(&info);
-    decoder_buffer_cache_.ClearSegmentsBeforeMediaTime(media_time);
+    decoder_buffer_cache_.ClearSegmentsBeforeMediaTime(GetInfo().media_time);
   }
 
   task_runner_->PostDelayedTask(
@@ -1180,7 +1233,28 @@ void SbPlayerBridge::OnPlayerStatus(SbPlayer player,
     return;
   }
 
+  // Store the player state. Helpful for SbPlayerDestroy UMAs.
+  switch (state) {
+    case kSbPlayerStateInitialized:
+    case kSbPlayerStatePrerolling:
+    case kSbPlayerStatePresenting:
+    case kSbPlayerStateEndOfStream:
+      last_player_state_ = state;
+      break;
+    case kSbPlayerStateDestroyed:
+      break;
+  }
+
   if (state == kSbPlayerStateInitialized) {
+    // Only the first kSbPlayerStateInitialized after the player is created is
+    // recorded, as a later one wouldn't reflect the initialization latency.
+    if (sb_player_create_start_time_) {
+      RecordLatency(is_first_sb_player_create_
+                        ? kSbPlayerCreateToInitializedHistogram
+                        : kSbPlayerCreateToInitializedSubsequentHistogram,
+                    base::TimeTicks::Now() - *sb_player_create_start_time_);
+      sb_player_create_start_time_.reset();
+    }
     if (ticket_ == SB_PLAYER_INITIAL_TICKET) {
       ++ticket_;
     }
@@ -1246,22 +1320,26 @@ void SbPlayerBridge::OnDeallocateSample(const void* sample_buffer) {
     // Check index 0 and 1 of audio and video queues first (empirical profile
     // confirms index 0 covers ~96% and index 1 covers ~4%, so both cover ~100%
     // of the cases).
-    if (TryRemoveBufferAt(&audio_decoding_buffers_,
-                          &cached_audio_bytes_decoded_, handle, 0) ||
-        TryRemoveBufferAt(&video_decoding_buffers_,
-                          &cached_video_bytes_decoded_, handle, 0) ||
-        TryRemoveBufferAt(&audio_decoding_buffers_,
-                          &cached_audio_bytes_decoded_, handle, 1) ||
-        TryRemoveBufferAt(&video_decoding_buffers_,
-                          &cached_video_bytes_decoded_, handle, 1)) {
-      return;
+    for (size_t index : {0u, 1u}) {
+      if (auto size =
+              TryRemoveBufferAt(&audio_decoding_buffers_, handle, index)) {
+        total_audio_bytes_decoded_ += *size;
+        return;
+      }
+      if (auto size =
+              TryRemoveBufferAt(&video_decoding_buffers_, handle, index)) {
+        total_video_bytes_decoded_ += *size;
+        return;
+      }
     }
 
     // Fallback scan for extreme exceptions (index >= 2)
-    if (TryRemoveBufferScan(&audio_decoding_buffers_,
-                            &cached_audio_bytes_decoded_, handle, 2) ||
-        TryRemoveBufferScan(&video_decoding_buffers_,
-                            &cached_video_bytes_decoded_, handle, 2)) {
+    if (auto size = TryRemoveBufferScan(&audio_decoding_buffers_, handle, 2)) {
+      total_audio_bytes_decoded_ += *size;
+      return;
+    }
+    if (auto size = TryRemoveBufferScan(&video_decoding_buffers_, handle, 2)) {
+      total_video_bytes_decoded_ += *size;
       return;
     }
 
@@ -1282,9 +1360,9 @@ void SbPlayerBridge::OnDeallocateSample(const void* sample_buffer) {
 
   DecodingBuffer& decoding_buffer = iter->second;
   if (decoding_buffer.type == kSbMediaTypeAudio) {
-    cached_audio_bytes_decoded_ += decoding_buffer.buffer->size();
+    total_audio_bytes_decoded_ += decoding_buffer.buffer->size();
   } else {
-    cached_video_bytes_decoded_ += decoding_buffer.buffer->size();
+    total_video_bytes_decoded_ += decoding_buffer.buffer->size();
   }
   --decoding_buffer.usage_count;
   DCHECK_GE(decoding_buffer.usage_count, 0);
@@ -1596,15 +1674,15 @@ void SbPlayerBridge::SendColorSpaceHistogram() const {
   const auto& cs_info = video_config_.color_space_info();
 
   if (video_stream_info_.color_metadata.bits_per_channel > 8) {
-    UmaHistogramEnumeration("Cobalt.Media.HDR.Primaries", cs_info.primaries);
-    UmaHistogramEnumeration("Cobalt.Media.HDR.Transfer", cs_info.transfer);
-    UmaHistogramEnumeration("Cobalt.Media.HDR.Matrix", cs_info.matrix);
-    UmaHistogramEnumeration("Cobalt.Media.HDR.Range", cs_info.range);
+    UmaHistogramEnumeration(kHdrPrimariesHistogram, cs_info.primaries);
+    UmaHistogramEnumeration(kHdrTransferHistogram, cs_info.transfer);
+    UmaHistogramEnumeration(kHdrMatrixHistogram, cs_info.matrix);
+    UmaHistogramEnumeration(kHdrRangeHistogram, cs_info.range);
   } else {
-    UmaHistogramEnumeration("Cobalt.Media.SDR.Primaries", cs_info.primaries);
-    UmaHistogramEnumeration("Cobalt.Media.SDR.Transfer", cs_info.transfer);
-    UmaHistogramEnumeration("Cobalt.Media.SDR.Matrix", cs_info.matrix);
-    UmaHistogramEnumeration("Cobalt.Media.SDR.Range", cs_info.range);
+    UmaHistogramEnumeration(kSdrPrimariesHistogram, cs_info.primaries);
+    UmaHistogramEnumeration(kSdrTransferHistogram, cs_info.transfer);
+    UmaHistogramEnumeration(kSdrMatrixHistogram, cs_info.matrix);
+    UmaHistogramEnumeration(kSdrRangeHistogram, cs_info.range);
   }
 }
 

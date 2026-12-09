@@ -15,10 +15,12 @@
 #include "cobalt/browser/cobalt_browser_main_parts.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/base_paths.h"
 #include "base/check.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/features.h"
 #include "base/files/file_util.h"
@@ -36,6 +38,7 @@
 #include "build/buildflag.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/constants/cobalt_pref_names.h"
+#include "cobalt/browser/experiments/experiment_config_manager.h"
 #include "cobalt/browser/features.h"
 #include "cobalt/browser/global_features.h"
 #include "cobalt/browser/h5vcc_native_stability/native_stability_manager.h"
@@ -46,8 +49,10 @@
 #include "cobalt/browser/metrics/cobalt_storage_metrics_helper.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/memory/cobalt_memory_attribution_manager.h"
+#include "cobalt/shell/browser/h5vcc_scheme_url_loader_factory.h"
 #include "cobalt/shell/browser/migrate_storage_record/migration_manager.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
+#include "cobalt/shell/browser/splash_cache.h"
 #include "cobalt/shell/common/shell_paths.h"
 #include "components/metrics/metrics_service.h"
 #include "components/metrics/persistent_histograms.h"
@@ -63,6 +68,16 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "cobalt/memory/android_os_signal_evaluator.h"
+#include "content/public/browser/browser_context.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/common/content_switches.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "net/base/network_anonymization_key.h"
+#include "net/base/schemeful_site.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/mojom/fetch_api.mojom.h"
+#include "services/network/public/mojom/network_context.mojom.h"
+#include "url/gurl.h"
 #endif
 
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
@@ -75,6 +90,16 @@
 #include "media/base/media_client.h"
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_STARBOARD)
+#include <cmath>
+#include <cstring>
+
+#include "base/numerics/safe_conversions.h"
+#include "components/viz/common/frame_sinks/begin_frame_args.h"
+#include "content/public/browser/frame_rate_throttling.h"
+#include "starboard/system.h"
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 #if BUILDFLAG(USE_EVERGREEN)
 #include "starboard/extension/native_stability.h"
@@ -98,6 +123,7 @@
 #include "base/android/build_info.h"
 #include "base/android/jni_android.h"
 #include "cobalt/android/jni_headers/ProcessExitReasonHelper_jni.h"
+#include "cobalt/browser/metrics/cobalt_process_state_summary_manager.h"
 #endif
 
 #if BUILDFLAG(IS_ANDROIDTV)
@@ -278,8 +304,18 @@ int64_t RecordPriorSessionExitReasons(bool deduplication_enabled,
   JNIEnv* env = base::android::AttachCurrentThread();
   Java_ProcessExitReasonHelper_setDeduplicationEnabled(env,
                                                        deduplication_enabled);
-  return Java_ProcessExitReasonHelper_recordHistoricalProcessExitReason(
-      env, last_logged_timestamp_ms);
+  int64_t recorded_timestamp_ms =
+      Java_ProcessExitReasonHelper_recordHistoricalProcessExitReason(
+          env, last_logged_timestamp_ms);
+  int exit_reason = -1;
+  auto summary =
+      CobaltProcessStateSummaryManager::GetInstance()->GetPriorSessionSummary(
+          &exit_reason);
+  if (summary.has_value() &&
+      (exit_reason >= 0 || summary->startup_guard_triggered_kill)) {
+    EmitPriorSessionExitSummaryHistograms(exit_reason, *summary);
+  }
+  return recorded_timestamp_ms;
 }
 #endif
 
@@ -355,7 +391,115 @@ void RunDelayedStorageCleanup() {
   DeleteUnusedChromiumStoragePaths(user_data_dir);
 }
 
+#if BUILDFLAG(IS_ANDROID)
+// Returns the URL the Java layer navigates to from ShellManager.launchShell():
+// the --url switch when present (forwarded from the Activity intent), otherwise
+// the default YouTube TV URL.
+GURL GetStartupUrlForPreconnect(const base::CommandLine& command_line) {
+  if (command_line.HasSwitch(::switches::kBrowserTest) &&
+      !command_line.HasSwitch(switches::kInitialURL)) {
+    return GURL();
+  }
+  return GURL(switches::GetInitialURL(command_line));
+}
+
+// Preconnects one socket to the startup URL origin so DNS resolution and the
+// TCP/TLS handshake overlap with the rest of browser startup.
+void PreconnectToStartupOrigin(content::BrowserContext* browser_context) {
+  if (!browser_context) {
+    return;
+  }
+  const GURL startup_url =
+      GetStartupUrlForPreconnect(*base::CommandLine::ForCurrentProcess());
+  if (!startup_url.is_valid() || !startup_url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+
+  network::mojom::NetworkContext* network_context =
+      browser_context->GetDefaultStoragePartition()->GetNetworkContext();
+  if (!network_context) {
+    return;
+  }
+
+  constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
+      net::DefineNetworkTrafficAnnotation(
+          "cobalt_startup_preconnect",
+          "Preconnects to the initial launch URL origin during Cobalt browser "
+          "startup.");
+  // PreconnectSockets() only uses the scheme, host and port of `startup_url`.
+  network_context->PreconnectSockets(
+      /*num_streams=*/1, startup_url, network::mojom::CredentialsMode::kInclude,
+      net::NetworkAnonymizationKey::CreateSameSite(
+          net::SchemefulSite(startup_url)),
+      net::MutableNetworkTrafficAnnotationTag(kTrafficAnnotation),
+      /*keepalive_config=*/std::nullopt,
+      /*observer_client=*/mojo::NullRemote());
+}
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_STARBOARD)
+// The CobaltExtensionGraphicsApi version that added the minimum frame
+// interval.
+constexpr uint32_t kMinimumFrameIntervalVersion = 2;
+
+// Caps the frame rate at the platform's minimum frame interval, as Cobalt 25
+// did.
+void ApplyMinimumFrameInterval() {
+  const auto* graphics_extension =
+      static_cast<const CobaltExtensionGraphicsApi*>(
+          SbSystemGetExtension(kCobaltExtensionGraphicsName));
+  if (!graphics_extension ||
+      strcmp(graphics_extension->name, kCobaltExtensionGraphicsName) != 0) {
+    return;
+  }
+  // TODO(b/584412770): Use the display's actual refresh interval. This assumes
+  // 60 Hz, and viz drops the throttle on a display that reports another rate.
+  const std::optional<base::TimeDelta> throttled_frame_interval =
+      GetThrottledFrameInterval(graphics_extension,
+                                viz::BeginFrameArgs::DefaultInterval());
+  if (throttled_frame_interval) {
+    // Caps the frame rate: Chromium sends BeginFrames no more often than this.
+    content::StartThrottlingAllFrameSinks(*throttled_frame_interval);
+  }
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
+
 }  // namespace
+
+#if BUILDFLAG(IS_STARBOARD)
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
+std::optional<base::TimeDelta> GetThrottledFrameInterval(
+    const CobaltExtensionGraphicsApi* graphics_extension,
+    base::TimeDelta refresh_interval) {
+  if (!graphics_extension ||
+      graphics_extension->version < kMinimumFrameIntervalVersion ||
+      !graphics_extension->GetMinimumFrameIntervalInMilliseconds ||
+      !refresh_interval.is_positive()) {
+    return std::nullopt;
+  }
+  const float minimum_frame_interval_milliseconds =
+      graphics_extension->GetMinimumFrameIntervalInMilliseconds();
+  // A minimum frame interval that is not positive means the platform sets
+  // none.
+  if (!std::isfinite(minimum_frame_interval_milliseconds) ||
+      minimum_frame_interval_milliseconds <= 0.0f) {
+    return std::nullopt;
+  }
+  // Rounds to the nearest refresh rather than up, so that a value just over a
+  // whole number of refreshes, such as 17 ms at 60 Hz, does not halve the
+  // frame rate.
+  const int refreshes_per_frame =
+      base::ClampRound(base::Milliseconds(minimum_frame_interval_milliseconds) /
+                       refresh_interval);
+  // One frame per refresh is what happens without throttling.
+  if (refreshes_per_frame <= 1) {
+    return std::nullopt;
+  }
+  return refresh_interval * refreshes_per_frame;
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 void DeleteOrphanedUserDataCacheDirectories(const base::FilePath& user_data_dir,
                                             const base::FilePath& cache_dir) {
@@ -498,14 +642,22 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // invokes ShellManager.launchShell() which reaches C++ via JNI.
   // On Linux, we might need the base behavior.
   // go/chrobalt-pre-initialization-storage-migration-pipeline
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID)
+  // Warm up the connection to the startup URL origin while WebContents
+  // creation is still deferred so DNS resolution and TCP/TLS handshakes
+  // overlap with browser/UI initialization, reducing cold-start latency.
+  PreconnectToStartupOrigin(browser_context());
+#else
   ShellBrowserMainParts::InitializeMessageLoopContext();
 #endif
 }
 
-CobaltBrowserMainParts::CobaltBrowserMainParts(const std::string& deep_link,
-                                               bool is_visible)
-    : ShellBrowserMainParts(deep_link, is_visible) {}
+CobaltBrowserMainParts::CobaltBrowserMainParts(
+    const std::string& deep_link,
+    bool is_visible,
+    CobaltContentBrowserClient* browser_client)
+    : ShellBrowserMainParts(deep_link, is_visible),
+      browser_client_(browser_client) {}
 
 CobaltBrowserMainParts::~CobaltBrowserMainParts() = default;
 
@@ -536,11 +688,31 @@ int CobaltBrowserMainParts::PreCreateThreads() {
   base::android::MemoryPressureListenerAndroid::Initialize(
       base::android::AttachCurrentThread());
 #endif
+#if BUILDFLAG(IS_ANDROID)
+  // All Cobalt platforms previously ran `PostAfterStartupTask()` and
+  // `BEST_EFFORT` tasks at t=0ms because base `ContentBrowserClient` did not
+  // defer `BrowserMainLoop::CreateThreads()`'s startup-complete callback
+  // (`content/browser/browser_main_loop.cc:969`). With
+  // `CobaltContentBrowserClient::PostAfterStartupTask()` deferred,
+  // `!BUILDFLAG(IS_ANDROID)` platforms automatically hold `ThreadPool`
+  // `BEST_EFFORT` tasks via `BrowserMainLoop`'s
+  // `scoped_best_effort_execution_fence_` (`browser_main_loop.cc:492,975`),
+  // whereas upstream omits that fence on `BUILDFLAG(IS_ANDROID)`
+  // (`crbug.com/887407`). Hold an explicit `ScopedBestEffortExecutionFence`
+  // here so Android TV achieves the same `ThreadPool` `BEST_EFFORT` deferral.
+  if (browser_client_) {
+    browser_client_->HoldThreadPoolBestEffortFenceIfDeferred();
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
   return ShellBrowserMainParts::PreCreateThreads();
 }
 
 int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   StartMetricsRecording();
+  EnableCobaltIOJankMonitoring();
+  if (browser_client_) {
+    browser_client_->StartAfterStartupTaskFailsafeTimer();
+  }
   LogStabilityMetricsCapacity("PreMainMessageLoopRun");
 
   base::FilePath base_dir;
@@ -589,6 +761,7 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
                     GlobalFeatures::GetInstance()->metrics_local_state()) {
               local_state->SetInt64(kLastLoggedProcessExitTimestampMs,
                                     recorded_timestamp_ms);
+              local_state->CommitPendingWrite();
             }
           }
         }));
@@ -636,6 +809,10 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
                << ". Aborting storage migration.";
     return result;
   }
+
+#if BUILDFLAG(IS_STARBOARD)
+  ApplyMinimumFrameInterval();
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
   // Register Cobalt memory pressure evaluators when enabled via Finch or
@@ -717,9 +894,28 @@ void CobaltBrowserMainParts::OnMigrationComplete() {
   CHECK(sequence_checker_.CalledOnValidSequence());
   LOG(INFO) << "Migration complete. Proceeding with deferred launchShell.";
   migration_finished_ = true;
+  MaybeClearCachedSplashFiles();
   if (pending_task_) {
     std::move(pending_task_).Run();
   }
+}
+
+void CobaltBrowserMainParts::MaybeClearCachedSplashFiles() {
+  // If bad cached splash assets crash Cobalt, the app cannot launch at all.
+  // Finch turns into crash safe mode but only lasts one launch, after which the
+  // regular config reads the same file again. So clear the cached splash assets
+  // in crash safe mode, whatever caused the crashes and regardless of
+  // kEnableCachedSplashFile, as clearing is cheap.
+  // TODO(b/576340659): Revisit this once the cached splash assets prove stable.
+  if (!GlobalFeatures::GetInstance()
+           ->experiment_config_manager()
+           ->IsCrashSafeMode()) {
+    return;
+  }
+  LOG(INFO) << "Clearing cached splash assets in Finch's crash safe mode.";
+  content::ClearCachedSplashFiles(
+      browser_context(),
+      content::H5vccSchemeURLLoaderFactory::GetSplashDomain());
 }
 
 void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
@@ -738,6 +934,9 @@ void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
 }
 
 void CobaltBrowserMainParts::PostMainMessageLoopRun() {
+  if (browser_client_) {
+    browser_client_->CancelDeferredAfterStartupTasks();
+  }
 #if BUILDFLAG(IS_ANDROID)
   android_os_signal_evaluator_.reset();
 #endif
@@ -748,6 +947,11 @@ void CobaltBrowserMainParts::PostMainMessageLoopRun() {
 }
 
 void CobaltBrowserMainParts::PostDestroyThreads() {
+#if BUILDFLAG(IS_ANDROID)
+  if (browser_client_) {
+    browser_client_->ReleaseThreadPoolBestEffortFence();
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
   GlobalFeatures::GetInstance()->Shutdown();
   ShellBrowserMainParts::PostDestroyThreads();
 }

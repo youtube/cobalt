@@ -1,4 +1,5 @@
 include_rules = [
+  "+components/application_locale_storage",
   "+components/keyed_service/content",
   "+components/metrics",
   "+components/network_hints/browser",
@@ -6,6 +7,9 @@ include_rules = [
   "+components/prefs",
   "+components/origin_trials",
   "+components/variations",
+  "+media/base/starboard/sbmedia_interface.h",
+  "+media/base/video_util.h",
+  "+media/formats/webm",
   "+services/device/public/cpp",
   "+services/network/public",
   "+services/service_manager/public/cpp",

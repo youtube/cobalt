@@ -50,6 +50,13 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="1" label="Is hung"/>
 </enum>
 
+<enum name="CobaltCacheQuotaAllocationOutcome">
+  <int value="0" label="Exact match"/>
+  <int value="1" label="Under budget (excess added to HTTP)"/>
+  <int value="2" label="Over budget (reset to defaults)"/>
+  <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
+</enum>
+
 <enum name="CobaltSplashScreenSwitchTrigger">
   <int value="0" label="Minimum splash screen duration elapsed"/>
   <int value="1" label="Splash screen closed itself"/>
@@ -72,11 +79,11 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="6" label="ApplicationAndroidInitialize"/>
   <int value="7" label="PostStarboardBridgeInit"/>
   <int value="8" label="ActivityWindowConfigured"/>
-  <int value="9" label="ActivityOnStart"/>
-  <int value="10" label="ActivityOnResume"/>
-  <int value="11" label="ActivityOnPause"/>
-  <int value="12" label="ActivityOnStop"/>
-  <int value="13" label="ActivityOnDestroy"/>
+  <int value="9" label="PostActivityOnCreate"/>
+  <int value="10" label="PreActivityOnStart"/>
+  <int value="11" label="PostActivityOnStart"/>
+  <int value="12" label="PreActivityOnResume"/>
+  <int value="13" label="PostActivityOnResume"/>
   <int value="14" label="MainDelegateBasicStartupComplete"/>
   <int value="15" label="MainDelegatePreSandboxStartup"/>
   <int value="16" label="MainDelegatePostEarlyInitialization"/>
@@ -145,6 +152,29 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="2" label="Exceeds Max Limit"/>
 </enum>
 
+<enum name="NativeSplashVideoOutcome">
+  <int value="0" label="Started"/>
+  <int value="1" label="First frame presented"/>
+  <int value="2" label="Ended"/>
+  <int value="3" label="Not started: invalid video"/>
+  <int value="4" label="Image shown: VP9 or punch-out unsupported"/>
+  <int value="5" label="Failed: SbPlayerCreate() failed"/>
+  <int value="6" label="Failed: playback error before the first frame"/>
+  <int value="7" label="Cached video rejected: invalid or unsupported"/>
+  <int value="8" label="Failed: playback error after the first frame"/>
+  <int value="9" label="Cached video failed before its first frame"/>
+  <int value="10" label="Stopped: app concealed"/>
+</enum>
+
+<enum name="PlatformServiceSendStatus">
+  <int value="0" label="Success"/>
+  <int value="1" label="Message too large"/>
+  <int value="2" label="Extension not implemented"/>
+  <int value="3" label="Invalid service handle"/>
+  <int value="4" label="Starboard invalid state"/>
+  <int value="5" label="Null response data"/>
+</enum>
+
 <enum name="SentinelWriteResult">
   <int value="0" label="Success"/>
   <int value="1" label="Empty Path"/>
@@ -167,6 +197,19 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="11" label="Evergreen Lite"/>
   <int value="12"
       label="Load system image: Failed to initialize installation manager"/>
+</enum>
+
+<enum name="SmapsReliability">
+  <int value="0" label="Success"/>
+  <int value="1" label="Rollup missing"/>
+  <int value="2" label="Access denied"/>
+  <int value="3" label="Unreliable"/>
+</enum>
+
+<enum name="SplashCacheClearResult">
+  <int value="0" label="No cached files"/>
+  <int value="1" label="Cleared"/>
+  <int value="2" label="Failed"/>
 </enum>
 
 <enum name="SplashScreenFetchedState">

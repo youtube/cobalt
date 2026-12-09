@@ -15,6 +15,7 @@
 #ifndef COBALT_SHELL_BROWSER_SHELL_CONTENT_BROWSER_CLIENT_H_
 #define COBALT_SHELL_BROWSER_SHELL_CONTENT_BROWSER_CLIENT_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,10 @@
 #include "services/network/public/mojom/network_context.mojom-forward.h"
 
 class PrefService;
+
+#if BUILDFLAG(IS_IOS)
+class ApplicationLocaleStorage;
+#endif
 
 namespace content {
 class NavigationThrottleRegistry;
@@ -86,6 +91,9 @@ class ShellContentBrowserClient : public ContentBrowserClient {
       std::optional<int64_t> navigation_id) override;
   void AppendExtraCommandLineSwitches(base::CommandLine* command_line,
                                       int child_process_id) override;
+#if BUILDFLAG(IS_IOS)
+  std::string GetApplicationLocale() override;
+#endif
   std::string GetAcceptLangs(BrowserContext* context) override;
   std::string GetDefaultDownloadName() override;
   std::unique_ptr<WebContentsViewDelegate> GetWebContentsViewDelegate(
@@ -179,7 +187,9 @@ class ShellContentBrowserClient : public ContentBrowserClient {
       cert_verifier::mojom::CertVerifierCreationParams*
           cert_verifier_creation_params) override;
   std::vector<base::FilePath> GetNetworkContextsParentDirectory() override;
-
+#if BUILDFLAG(IS_IOS)
+  std::unique_ptr<ApplicationLocaleStorage> application_locale_storage_;
+#endif
   void GetHyphenationDictionary(
       base::OnceCallback<void(const base::FilePath&)>) override;
   bool HasErrorPage(int http_status_code) override;
@@ -206,6 +216,13 @@ class ShellContentBrowserClient : public ContentBrowserClient {
                                         const url::Origin& app_origin) override;
 
   virtual void CreateFeatureListAndFieldTrials();
+  // Invoked when the primary web application signals interactive startup
+  // readiness (`h5vcc.system.notifyMainReady()`) to release process-wide
+  // deferred startup tasks (distinct from per-window `Shell::OnMainReady()`).
+  virtual void OnBrowserStartupComplete() {}
+  // Returns the app's SbWindow, which the SbPlayers of some platforms need to
+  // show their video, as a handle: 0 if there is none.
+  virtual uint64_t GetSbWindowHandle() const;
   ShellBrowserContext* browser_context();
   ShellBrowserContext* off_the_record_browser_context();
   ShellBrowserMainParts* shell_browser_main_parts();
