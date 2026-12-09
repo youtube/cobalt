@@ -15,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/lazy_instance.h"
 #include "cc/slim/layer.h"
+#include "cobalt/common/ui_plane_visibility_android.h"
 #include "cobalt/shell/android/cobalt_shell_jni_headers/ContentViewRenderView_jni.h"
 #include "content/public/browser/android/compositor.h"
 #include "content/public/browser/web_contents.h"
@@ -61,8 +62,15 @@ static jboolean JNI_ContentViewRenderView_ShouldUseWindowSurfaceControl(
          gfx::SurfaceControl::SupportsSurfacelessControl();
 }
 
+// static
+static jboolean JNI_ContentViewRenderView_IsHideUiPlaneInEglModeEnabled(
+    JNIEnv* env) {
+  return features::IsCobaltHideUiPlaneInEglModeEnabled();
+}
+
 void ContentViewRenderView::Destroy(JNIEnv* env,
                                     const JavaParamRef<jobject>& obj) {
+  SetUiPlaneHiddenRequested(false);
   delete this;
 }
 
@@ -93,11 +101,15 @@ void ContentViewRenderView::OnPhysicalBackingSizeChanged(
 void ContentViewRenderView::SurfaceCreated(JNIEnv* env,
                                            const JavaParamRef<jobject>& obj) {
   current_surface_format_ = 0;
+  ui_plane_hidden_ = false;
+  SetUiPlaneHiddenRequested(false);
   InitCompositor();
 }
 
 void ContentViewRenderView::SurfaceDestroyed(JNIEnv* env,
                                              const JavaParamRef<jobject>& obj) {
+  ui_plane_hidden_ = false;
+  SetUiPlaneHiddenRequested(false);
   // When we switch from Chrome to other app we can't detach child surface
   // controls because it leads to a visible hole: b/157439199. To avoid this we
   // don't detach surfaces if the surface is going to be destroyed, they will be
@@ -150,9 +162,25 @@ void ContentViewRenderView::UpdateLayerTreeHost() {
   // Compositor related classes.
 }
 
+void ContentViewRenderView::DidSwapBuffers(const gfx::Size& swap_size) {
+  if (!features::IsCobaltHideUiPlaneInEglModeEnabled() ||
+      current_surface_format_ == 0) {
+    return;
+  }
+  const bool hidden = IsUiPlaneHiddenRequested();
+  if (hidden != ui_plane_hidden_) {
+    ui_plane_hidden_ = hidden;
+    JNIEnv* env = base::android::AttachCurrentThread();
+    Java_ContentViewRenderView_setUiPlaneHidden(env, java_obj_, hidden);
+  }
+}
+
 void ContentViewRenderView::InitCompositor() {
   if (!compositor_) {
     compositor_.reset(content::Compositor::Create(this, root_window_));
+    if (features::IsCobaltHideUiPlaneInEglModeEnabled()) {
+      compositor_->SetDidSwapBuffersCallbackEnabled(true);
+    }
     // The cc::slim compositor defaults to an opaque white background. We set it
     // to transparent here so that the underlying Android window background
     // (which automatically respects light/dark mode) shows through before the

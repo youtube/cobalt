@@ -57,6 +57,7 @@ class ContentViewRenderView : public content::CompositorClient {
 
   // CompositorClient implementation
   void UpdateLayerTreeHost() override;
+  void DidSwapBuffers(const gfx::Size& swap_size) override;
 
  private:
   ~ContentViewRenderView() override;
@@ -69,6 +70,7 @@ class ContentViewRenderView : public content::CompositorClient {
 
   gfx::NativeWindow root_window_;
   int current_surface_format_;
+  bool ui_plane_hidden_ = false;
 };
 
 }  // namespace cobalt

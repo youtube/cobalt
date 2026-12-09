@@ -92,6 +92,12 @@ BASE_FEATURE(kCobaltKeepWebGLContextsOnBackground,
 BASE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo,
              "CobaltRemoveUiPlaneDuringFullscreenVideo",
              base::FEATURE_DISABLED_BY_DEFAULT);
+// Keeps the default EGL display compositor (NativeViewGLSurfaceEGL) and hides
+// a child UI SurfaceView via SurfaceControl.Transaction.setVisibility(false)
+// during fullscreen Starboard underlay video playback on Android 12+ (API 31+).
+BASE_FEATURE(kCobaltHideUiPlaneInEglMode,
+             "CobaltHideUiPlaneInEglMode",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 // How long to keep the primary plane (UI) buffers after the UI plane is
 // removed, so that brief pauses (e.g. between Closed Captions lines) do not
 // repeatedly free and re-allocate them. 0 frees them immediately.
@@ -863,6 +869,10 @@ bool IsAndroidSurfaceControlEnabled() {
   // 10-11 (createFromWindow) and Android 14+ (window SurfaceControl from Java);
   // see ContentViewRenderView::SurfaceChanged() in cobalt/shell/android.
   const int sdk_int = build_info->sdk_int();
+  if (sdk_int >= base::android::SDK_VERSION_S &&
+      base::FeatureList::IsEnabled(kCobaltHideUiPlaneInEglMode)) {
+    return false;
+  }
   if (((base::android::SDK_VERSION_Q <= sdk_int &&
         sdk_int <= base::android::SDK_VERSION_R) ||
        gfx::SurfaceControl::SupportsSurfacelessControl()) &&
@@ -893,6 +903,13 @@ bool IsAndroidSurfaceControlEnabled() {
   }
 
   return base::FeatureList::IsEnabled(kAndroidSurfaceControl);
+}
+
+bool IsCobaltHideUiPlaneInEglModeEnabled() {
+  const auto* build_info = base::android::BuildInfo::GetInstance();
+  return build_info->sdk_int() >= base::android::SDK_VERSION_S &&
+         base::FeatureList::IsEnabled(kCobaltHideUiPlaneInEglMode) &&
+         !IsAndroidSurfaceControlEnabled();
 }
 
 // Many devices do not support more than 1 image to be acquired from the

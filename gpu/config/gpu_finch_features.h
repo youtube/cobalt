@@ -30,6 +30,7 @@ GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltKeepWebGLContextsOnBackground);
 
 #if BUILDFLAG(IS_ANDROID)
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltHideUiPlaneInEglMode);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                       kCobaltRemoveUiPlaneDestroyBuffersDelay);
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuShaderDiskCache);
@@ -145,6 +146,7 @@ GPU_EXPORT bool EnablePruneOldTransferCacheEntries();
 
 #if BUILDFLAG(IS_ANDROID)
 GPU_EXPORT bool IsAndroidSurfaceControlEnabled();
+GPU_EXPORT bool IsCobaltHideUiPlaneInEglModeEnabled();
 GPU_EXPORT bool LimitAImageReaderMaxSizeToOne();
 GPU_EXPORT bool IncreaseBufferCountForHighFrameRate();
 GPU_EXPORT bool IncreaseBufferCountForWebViewOverlays();
