@@ -17,6 +17,7 @@
 import fnmatch
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import yaml
@@ -26,14 +27,39 @@ def cmd(args: list[str]) -> str:
   return subprocess.check_output(args, text=True)
 
 
+def _glob_to_regex(pat: str) -> str:
+  """Convert a CODEOWNERS glob pattern to a regex string."""
+  parts: list[str] = []
+  i = 0
+  n = len(pat)
+  while i < n:
+    if pat[i:i + 4] == '/**/':
+      parts.append('(?:/.*)?/')
+      i += 4
+    elif pat[i:i + 2] == '**':
+      parts.append('.*')
+      i += 2
+    elif pat[i] == '*':
+      parts.append('[^/]*')
+      i += 1
+    elif pat[i] == '?':
+      parts.append('[^/]')
+      i += 1
+    else:
+      parts.append(re.escape(pat[i]))
+      i += 1
+  return ''.join(parts)
+
+
 def match(path: str, pat: str) -> bool:
   anchored = pat.startswith('/')
   p = pat.strip('/')
   if path == p or path.startswith(f'{p}/'):
     return True
+  regex = _glob_to_regex(p)
   if anchored:
-    return fnmatch.fnmatch(path, p)
-  return fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, f'*/{p}')
+    return re.fullmatch(regex, path) is not None
+  return re.fullmatch(f'(?:.*/)?{regex}', path) is not None
 
 
 def load_rules() -> list[tuple[str, list[str]]]:

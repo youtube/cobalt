@@ -1,7 +1,8 @@
-# Disable dangerous-triggers rule because this workflow uses pull_request_target
-# and issue_comment strictly for PR automation (anchor comment, commit statuses,
-# and read-only owner review) without checking out or executing untrusted code
-# from PR branches.
+# Disable dangerous-triggers rule because ci-shepherd-anchor uses pull_request_target
+# strictly for PR metadata (anchor comment and commit statuses), and owner_review
+# only auto-runs for OWNER/MEMBER/COLLABORATOR on non-draft PRs (or when a
+# maintainer comments /owner-review), checking out PR source read-only without
+# executing untrusted code.
 # actionlint: disable dangerous-triggers
 name: 'Pull Request Automation'
 
@@ -77,10 +78,13 @@ jobs:
   owner_review:
     name: Owner Review
     needs: [ci-shepherd-anchor]
+    timeout-minutes: 15
     if: >
       always() && !cancelled() && (
         (github.event_name == 'pull_request_target' &&
           (github.event.action == 'opened' || github.event.action == 'reopened') &&
+          !github.event.pull_request.draft &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) &&
           !endsWith(github.event.pull_request.user.login, '-bot') &&
           !endsWith(github.event.pull_request.user.login, '[bot]')) ||
         (github.event_name == 'issue_comment' &&
@@ -103,6 +107,7 @@ jobs:
     outputs:
       has_comment: ${{ steps.format_comment.outputs.has_comment }}
       pr_number: ${{ steps.format_comment.outputs.pr_number }}
+      head_sha: ${{ steps.pr_meta.outputs.head_sha }}
       comment_body: ${{ steps.format_comment.outputs.comment_body }}
       review_comments: ${{ steps.format_comment.outputs.review_comments }}
 
@@ -118,13 +123,33 @@ jobs:
             .github
           sparse-checkout-cone-mode: false
 
+      - name: 'Remove workspace .git'
+        run: rm -rf .git
+
       - name: 'Get PR Changed Files'
+        id: pr_meta
         env:
           URL: ${{ github.event.pull_request.url }}${{ github.event.issue.pull_request.url }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_ASSOC: ${{ github.event.pull_request.author_association }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}"
+          if [[ -n "${EVENT_HEAD_SHA}" ]]; then
+            head_sha="${EVENT_HEAD_SHA}"
+            assoc="${EVENT_ASSOC}"
+          else
+            pr_json=$(gh api "${URL}")
+            head_sha=$(printf '%s' "${pr_json}" | jq -r '.head.sha')
+            assoc=$(printf '%s' "${pr_json}" | jq -r '.author_association')
+          fi
+          if [[ "${assoc}" == "OWNER" || "${assoc}" == "MEMBER" || "${assoc}" == "COLLABORATOR" ]]; then
+            echo "is_external_pr=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "is_external_pr=true" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "head_sha=${head_sha}" >> "${GITHUB_OUTPUT}"
           gh api "${URL}/files" --paginate --jq '.[].filename' > "${RUNNER_TEMP}/changed_files.txt"
 
       - name: 'Resolve Reviewers & Prompt'
@@ -133,10 +158,6 @@ jobs:
           set -euo pipefail
           prompt_file="${RUNNER_TEMP}/review_prompt.txt"
           review_in_dir="${RUNNER_TEMP}/review-in"
-          review_out_dir="${RUNNER_TEMP}/review-out"
-          review_file="${review_out_dir}/owner_review.json"
-          mkdir -p "${review_out_dir}"
-          rm -f "${review_file}"
 
           reviewer_paths=$(python3 .github/scripts/resolve_codeowners.py --paths < "${RUNNER_TEMP}/changed_files.txt")
 
@@ -148,14 +169,14 @@ jobs:
               echo ""
               printf '<pr_src>%s</pr_src>\n' "${RUNNER_TEMP}/pr-src"
               printf '<pr_diff>%s</pr_diff>\n' "${review_in_dir}/pr.diff"
-              printf '<review_file>%s</review_file>\n' "${review_file}"
               echo "<reviewers>"
-              for rpath in ${reviewer_paths}; do
+              while IFS= read -r rpath; do
+                [[ -z "${rpath}" ]] && continue
                 echo "---"
                 echo "Reviewer prompt (${rpath}):"
                 cat "${rpath}"
                 echo ""
-              done
+              done <<< "${reviewer_paths}"
               echo "</reviewers>"
             } > "${prompt_file}"
 
@@ -187,7 +208,7 @@ jobs:
         if: steps.resolve_review.outputs.has_reviewers == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
+          HEAD_SHA: ${{ steps.pr_meta.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -200,10 +221,19 @@ jobs:
           git -C "${pr_src}" init -q
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
           git -C "${pr_src}" -c "http.extraheader=${auth_header}" \
-            fetch -q --depth=1 --no-tags "https://github.com/${REPO}.git" "refs/pull/${PR_NUM}/head"
-          git -C "${pr_src}" checkout -q --detach FETCH_HEAD
+            fetch -q --depth=1 --no-tags "https://github.com/${REPO}.git" "${HEAD_SHA}"
+          git -C "${pr_src}" \
+            -c core.symlinks=false \
+            -c core.hooksPath=/dev/null \
+            -c core.fsmonitor=false \
+            -c filter.lfs.smudge= \
+            -c filter.lfs.process= \
+            -c filter.lfs.required=false \
+            -c submodule.recurse=false \
+            checkout -q --detach FETCH_HEAD
           rm -rf "${pr_src}/.git"
           find "${pr_src}" -type l -delete
+          find "${pr_src}" -iname 'GEMINI.md' -delete
           chmod -R a-w "${pr_src}" .agent .github
 
       - name: 'Configure Gemini CLI settings'
@@ -214,14 +244,14 @@ jobs:
           rm -f .gemini/settings.json
           jq --arg pr_src "${RUNNER_TEMP}/pr-src" \
              --arg review_in "${RUNNER_TEMP}/review-in" \
-             --arg review_out "${RUNNER_TEMP}/review-out" \
-             '.context.includeDirectories = [$pr_src, $review_in, $review_out]' \
+             '.context.includeDirectories = [$pr_src, $review_in]' \
              .github/config/infra/owner_review_settings.json > .gemini/settings.json
           chmod a-w .gemini/settings.json
 
       - name: 'Review with Gemini CLI'
         id: gemini_review
         if: steps.resolve_review.outputs.has_reviewers == 'true'
+        timeout-minutes: 10
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
@@ -232,44 +262,25 @@ jobs:
 
       - name: 'Format Comment'
         id: format_comment
+        if: steps.resolve_review.outputs.has_reviewers == 'true'
         env:
           OWNER_REV_RAN: ${{ steps.gemini_review.outcome == 'success' }}
+          IS_EXTERNAL_PR: ${{ steps.pr_meta.outputs.is_external_pr }}
+          GEMINI_SUMMARY: ${{ steps.gemini_review.outputs.summary }}
           PR_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
           set -euo pipefail
           out_file="${RUNNER_TEMP}/comment.md"
           json_file="${RUNNER_TEMP}/comments.json"
-          review_file="${RUNNER_TEMP}/review-out/owner_review.json"
-          echo "[]" > "${json_file}"
-          rm -f "${out_file}"
-          touch "${out_file}"
-
-          if [[ "${OWNER_REV_RAN}" == "true" ]]; then
-            echo "### 🛡️ CODEOWNERS Critic Review" >> "${out_file}"
-            echo "" >> "${out_file}"
-
-            if [ -f "${review_file}" ] && jq -e 'type == "object" and (.summary | type == "string") and (.comments | type == "array")' "${review_file}" >/dev/null 2>&1; then
-              printf '%s\n\n' "$(jq -r .summary "${review_file}")" >> "${out_file}"
-              jq -c --rawfile changed "${RUNNER_TEMP}/changed_files.txt" '
-                ($changed | split("\n") | map(select(length > 0)) | INDEX(.[]; .)) as $valid_paths |
-                [.comments[] | select(
-                  type == "object" and
-                  (.path | type == "string") and
-                  ($valid_paths[.path] != null) and
-                  (.line | type == "number" and . > 0 and (. == floor)) and
-                  (.body | type == "string")
-                ) | {path, line, body}]
-              ' "${review_file}" > "${json_file}"
-            else
-              echo "[]" > "${json_file}"
-              echo "Automated code review could not be generated for this change." >> "${out_file}"
-              echo "" >> "${out_file}"
-            fi
-          fi
+          python3 .github/scripts/format_owner_review.py \
+            --changed-files "${RUNNER_TEMP}/changed_files.txt" \
+            --diff-file "${RUNNER_TEMP}/review-in/pr.diff" \
+            --comment-out "${out_file}" \
+            --comments-out "${json_file}" \
+            --owner-rev-ran "${OWNER_REV_RAN}" \
+            --is-external-pr "${IS_EXTERNAL_PR}"
 
           if [ -s "${out_file}" ]; then
-            echo "> **💡 Triggering reviews:**" >> "${out_file}"
-            echo "> - Comment \`/owner-review\` to trigger CODEOWNERS review." >> "${out_file}"
             echo "has_comment=true" >> "${GITHUB_OUTPUT}"
             echo "pr_number=${PR_NUM}" >> "${GITHUB_OUTPUT}"
             delim="EOF_$(openssl rand -hex 16)"
@@ -299,11 +310,13 @@ jobs:
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
         env:
           PR_NUMBER: ${{ needs.owner_review.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.owner_review.outputs.head_sha }}
           COMMENT_BODY: ${{ needs.owner_review.outputs.comment_body }}
           REVIEW_COMMENTS: ${{ needs.owner_review.outputs.review_comments }}
         with:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
+            const commitId = process.env.HEAD_SHA;
             const body = process.env.COMMENT_BODY;
             let comments = [];
             try {
@@ -316,6 +329,7 @@ jobs:
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   pull_number: prNumber,
+                  commit_id: commitId,
                   body: body,
                   event: 'COMMENT',
                   comments: comments

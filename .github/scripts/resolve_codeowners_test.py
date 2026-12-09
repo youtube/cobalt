@@ -154,6 +154,25 @@ class ResolveCodeownersTest(unittest.TestCase):
         [],
     )
 
+  def test_single_star_and_double_star_directory_semantics(self):
+    codeowners = (
+        "/starboard/\n"
+        "/starboard/*.h @youtube/cobalt-starboard-owners\n"
+        "/cobalt/**/*.mm @youtube/cobalt-tvos\n"
+    )
+    self.assertEqual(
+        self._run(codeowners, ["starboard/foo.h"]),
+        ["cobalt-starboard-reviewer.md"],
+    )
+    self.assertEqual(
+        self._run(codeowners, ["starboard/sub/foo.h"]),
+        [],
+    )
+    self.assertEqual(
+        self._run(codeowners, ["cobalt/foo.mm"]),
+        ["cobalt-tvos-reviewer.md"],
+    )
+
 
 if __name__ == "__main__":
   unittest.main()
