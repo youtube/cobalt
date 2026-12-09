@@ -187,9 +187,16 @@ VideoAU::VideoAU(uint64 offset, size_t size, size_t prepend_size,
 }
 
 bool VideoAU::Read(DataSourceReader* reader, DecoderBuffer* buffer) {
-  size_t au_left = size_;                 // bytes left in the AU
-  uint64 au_offset = offset_;             // offset to read in the reader
-  size_t buf_left = buffer->data_size();  // bytes left in the buffer
+  DCHECK(reader);
+  DCHECK(buffer);
+  if (buffer->data_size() < prepend_size_) {
+    LOG(ERROR) << "buffer is too small for the prepend";
+    return false;
+  }
+  size_t au_left = size_;      // bytes left in the AU
+  uint64 au_offset = offset_;  // offset to read in the reader
+  // bytes left in the buffer after the space reserved for the prepend
+  size_t buf_left = buffer->data_size() - prepend_size_;
   // The current write position in the buffer
   int64_t decoder_buffer_offset = prepend_size_;
 
