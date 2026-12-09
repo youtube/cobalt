@@ -2,7 +2,7 @@ name: lint
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
     branches:
       - main
       - experimental/*
@@ -23,6 +23,7 @@ permissions: {}
 jobs:
   initialize:
     name: Initialize
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.action != 'edited')
     runs-on: [self-hosted, odt-runner]
     outputs:
       docker_content_sha: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
@@ -49,7 +50,7 @@ jobs:
 
   docker-pre-commit-image:
     name: Build Linter Image
-    needs: [initialize]
+    needs: initialize
     runs-on: [self-hosted, odt-runner]
     if: github.event_name == 'push'
     permissions:
@@ -112,7 +113,7 @@ jobs:
 
   check-bug-id:
     name: Bug ID Check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Bug ID Check

@@ -2,7 +2,7 @@ name: Workflow Debug
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - main
       - experimental/*
@@ -17,6 +17,7 @@ permissions: {}
 
 jobs:
   debug:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Dump GitHub context

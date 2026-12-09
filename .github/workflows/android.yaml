@@ -24,6 +24,7 @@ permissions: read-all
 
 jobs:
   chromium_android-arm64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -34,6 +35,7 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   chromium_android-arm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -44,6 +46,7 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   chromium_android-x86:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -55,6 +58,7 @@ jobs:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   # Cobalt specific build configs
   android-arm64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -65,6 +69,7 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   android-arm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -75,6 +80,7 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   android-x86:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write

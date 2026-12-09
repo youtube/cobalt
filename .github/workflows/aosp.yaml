@@ -24,6 +24,7 @@ permissions: read-all
 
 jobs:
   aosp-arm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -34,6 +35,7 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   aosp-arm64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write

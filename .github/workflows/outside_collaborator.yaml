@@ -6,9 +6,7 @@ name: Outside Collaborator
 
 on: # zizmor: ignore[dangerous-triggers]
   pull_request_target:
-    types:
-      - opened
-      - reopened
+    types: [opened, reopened, ready_for_review]
 
 concurrency:
   group: '${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}'
@@ -19,6 +17,7 @@ permissions:
 
 jobs:
   assign-reviewer:
+    if: github.event_name != 'pull_request_target' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
