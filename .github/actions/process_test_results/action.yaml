@@ -12,10 +12,16 @@ inputs:
     required: true
   log_glob:
     description: "Path (or glob) to test result log files."
-    required: true
+    required: false
+    default: ''
   num_gtest_shards:
     description: Number of gtest shards run.
-    required: true
+    required: false
+    default: '1'
+  check_failures:
+    description: "Whether to validate shard counts and fail on test failures."
+    required: false
+    default: 'true'
 runs:
   using: "composite"
   steps:
@@ -25,15 +31,15 @@ runs:
       with:
         paths: ${{ inputs.results_glob }}
         output: test-report-summary.md
-        show: "fail, skip"
+        show: "fail"
 
     - name: Populate GitHub Summary
-      if: steps.test_summary.outputs.failed > 0
-      run: cat test-report-summary.md >> $GITHUB_STEP_SUMMARY
+      if: ${{ fromJson(steps.test-summary.outputs.failed) > 0 }}
+      run: cat test-report-summary.md >> "${GITHUB_STEP_SUMMARY}"
       shell: bash
 
     - name: Check Failed Tests
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && inputs.check_failures == 'true' }}
       env:
         TESTS_FAILED: ${{ steps.test-summary.outputs.failed }}
         TESTS_PASSED: ${{ steps.test-summary.outputs.passed }}
@@ -135,10 +141,14 @@ runs:
         RESULTS_GLOB: ${{ inputs.results_glob }}
       run: |
         set -ex
+        shopt -s nullglob
         # Enable globstar shell option for globstar paths e.g. /**/*.xml
         # globstar is not supported on macOS default bash (3.2), so we only enable it on non-macOS platforms.
         if [[ "$OSTYPE" != "darwin"* ]]; then
           shopt -s globstar
         fi
-        ./datadog-ci junit upload --service "${DD_SERVICE}" ${RESULTS_GLOB}
+        result_xmls=(${RESULTS_GLOB})
+        if [ ${#result_xmls[@]} -gt 0 ]; then
+          ./datadog-ci junit upload --service "${DD_SERVICE}" "${result_xmls[@]}"
+        fi
       shell: bash
