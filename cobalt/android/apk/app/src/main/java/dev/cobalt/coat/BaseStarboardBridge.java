@@ -50,7 +50,6 @@ import dev.cobalt.util.ProcessExitReasonHelper;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -167,7 +166,6 @@ public class BaseStarboardBridge {
   private static final String AMATI_EXPERIENCE_FEATURE =
       "com.google.android.feature.AMATI_EXPERIENCE";
   private final boolean mIsAmatiDevice;
-  private static final TimeZone DEFAULT_TIME_ZONE = TimeZone.getTimeZone("America/Los_Angeles");
   private static final Pattern IANA_AREA_LOCATION =
       Pattern.compile(
           "(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/.+");
@@ -694,17 +692,13 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   String getTimeZoneId() {
-    Locale locale = Locale.getDefault();
-    Calendar calendar = Calendar.getInstance(locale);
-    TimeZone timeZone = DEFAULT_TIME_ZONE;
-    if (calendar != null) {
-      timeZone = calendar.getTimeZone();
-    }
-    String id = timeZone.getID();
+    String id = TimeZone.getDefault().getID();
 
     if (Build.VERSION.SDK_INT >= 36) {
       String ianaId = android.icu.util.TimeZone.getIanaID(id);
-      return android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId) ? id : ianaId;
+      return (ianaId == null || android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId))
+          ? id
+          : ianaId;
     }
 
     // Map legacy aliases such as "US/Pacific" to their canonical ID. Only IDs
