@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "interfaces": [
+    {
+      "name": "runtime",
+      "namespace": "cobalt_runtime",
+      "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
+      "imports": [
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+      ],
+      "exports": [
+        {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
+        {"name": "cobalt_runtime_run_vi", "raw_function": "cobalt_runtime_run_vi", "params": ["i32", "i32"], "results": [], "raw_params": ["id", "a0"]},
+        {"name": "cobalt_runtime_run_vii", "raw_function": "cobalt_runtime_run_vii", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["id", "a0", "a1"]},
+        {"name": "cobalt_runtime_run_viii", "raw_function": "cobalt_runtime_run_viii", "params": ["i32", "i32", "i32", "i32"], "results": [], "raw_params": ["id", "a0", "a1", "a2"]}
+      ]
+    }
+  ]
+}
