@@ -50,6 +50,7 @@ static_library("updater") {
     "//starboard/common",
     "//starboard/loader_app:app_key_files",
     "//starboard/loader_app:drain_file",
+    "//starboard/loader_app:loader_app_switches",
     "//third_party/puffin:libpuffpatch",
     "//third_party/zlib/google:zip",
     "//url",

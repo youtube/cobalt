@@ -73,5 +73,6 @@ source_set("aosp_loader_glue") {
     "//cobalt/aosp:jni_headers",
     "//starboard/android/shared:starboard_platform",
     "//starboard/common",
+    "//starboard/loader_app:loader_app_switches",
   ]
 }

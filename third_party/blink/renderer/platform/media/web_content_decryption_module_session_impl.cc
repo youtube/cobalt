@@ -63,7 +63,8 @@ media::CdmSessionType ConvertSessionType(
   NOTREACHED();
 }
 
-bool SanitizeInitData(media::EmeInitDataType init_data_type,
+bool SanitizeInitData(const std::string& key_system,
+                      media::EmeInitDataType init_data_type,
                       const unsigned char* init_data,
                       size_t init_data_length,
                       std::vector<uint8_t>* sanitized_init_data,
@@ -86,6 +87,13 @@ bool SanitizeInitData(media::EmeInitDataType init_data_type,
 
     case media::EmeInitDataType::CENC:
       sanitized_init_data->assign(init_data, init_data + init_data_length);
+#if BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
+      // Key systems whose name ends with ".sbdl" send the raw 16-byte key ID
+      // instead of a PSSH box. Pass it through as-is to the CDM.
+      if (init_data_length == 16u && base::EndsWith(key_system, ".sbdl")) {
+        return true;
+      }
+#endif  // BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
       if (!media::ValidatePsshInput(*sanitized_init_data)) {
         error_message->assign("Initialization data for CENC is incorrect.");
         return false;
@@ -339,8 +347,8 @@ void WebContentDecryptionModuleSessionImpl::InitializeNewSession(
   //      TypeError.
   std::vector<uint8_t> sanitized_init_data;
   std::string message;
-  if (!SanitizeInitData(eme_init_data_type, init_data, init_data_length,
-                        &sanitized_init_data, &message)) {
+  if (!SanitizeInitData(adapter_->GetKeySystem(), eme_init_data_type, init_data,
+                        init_data_length, &sanitized_init_data, &message)) {
     result.CompleteWithError(kWebContentDecryptionModuleExceptionTypeError, 0,
                              WebString::FromUTF8(message));
     return;
