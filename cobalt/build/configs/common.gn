@@ -102,3 +102,6 @@ enable_vectorized_html_scanning = false
 # Disable Media Remoting (Casting / Remoter Mojo endpoints) for Cobalt.
 enable_media_remoting = false
 enable_media_remoting_rpc = false
+
+# Disable V8 Maglev mid-tier JIT compiler to reduce binary size and JIT memory.
+v8_enable_maglev = false
