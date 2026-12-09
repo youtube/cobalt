@@ -85,9 +85,17 @@ component("jni_zero") {
   ]
   configs += [ ":jni_include_dir" ]
 
+<<<<<<< ours
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
   # enable the diagnostic by removing this line.
   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+=======
+  # The JNI headers are generated in the Android toolchain, which may not
+  # propagate its configs to other toolchains.
+  if (is_cobalt && current_toolchain != android_toolchain) {
+    configs += [ ":jni_include_dir($android_toolchain)" ]
+  }
+>>>>>>> theirs
 
   defines = []
   if (build_with_chromium) {
