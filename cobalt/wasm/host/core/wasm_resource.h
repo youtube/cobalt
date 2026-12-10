@@ -23,6 +23,10 @@ namespace cobalt::wasm {
 // one value here.
 enum class WasmResourceType : uint16_t {
   kUnknown = 0,  // Not the type of a class: no resource has it.
+  kSystemTimer = 1,
+  kDrmSystem = 2,
+  kBufferStore = 3,
+  kPlayer = 4,
 };
 
 // Something that host code creates for an instance, and that the guest names

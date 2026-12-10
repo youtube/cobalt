@@ -1,0 +1,88 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Generated from system.widl. The glue of the interface `system`: the code
+// between the raw functions (`system_raw.h`) and the functions of host code
+// (`system_host.h`). Do not edit.
+//
+// To change this file, change the IDL file and run
+// cobalt/wasm/tools/regen.py.
+
+#include "base/functional/bind.h"
+#include "cobalt/wasm/gen/host/runtime_raw.h"
+#include "cobalt/wasm/gen/host/system_host.h"
+#include "cobalt/wasm/gen/host/system_raw.h"
+#include "cobalt/wasm/host/core/guest_memory.h"
+#include "cobalt/wasm/host/core/wasm_env.h"
+
+namespace cobalt::wasm {
+
+namespace {
+
+// typedef void TimerCallback();
+void RunCobaltSystemTimerCallback(const WasmEnvPtr& env_, uint32_t id_) {
+  WasmEnv* instance_ = env_.get();
+  if (!instance_) {
+    return;
+  }
+  auto export_scope_ = instance_->BeginExport();
+  raw::cobalt_runtime_run_v(*instance_, id_);
+}
+
+}  // namespace
+
+namespace raw {
+
+// MODULE_IMPORT void monotonic_time(Timestamp* time);
+void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
+  auto import_scope_ = env.BeginImport();
+  CobaltSystemTimestamp* time_;
+  if (!GuestValue(env, time, &time_)) {
+    return;
+  }
+  cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
+}
+
+// MODULE_IMPORT void wall_time(Timestamp* time);
+void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
+  auto import_scope_ = env.BeginImport();
+  CobaltSystemTimestamp* time_;
+  if (!GuestValue(env, time, &time_)) {
+    return;
+  }
+  cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);
+}
+
+// MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
+//                                TimerCallback callback);
+uint32_t cobalt_system_set_timer(WasmEnv& env,
+                                 uint32_t delay_ms,
+                                 uint32_t repeat,
+                                 uint32_t callback) {
+  auto import_scope_ = env.BeginImport();
+  return cobalt::wasm::cobalt_system_set_timer(
+      env.GetWeakPtr(), delay_ms, repeat != 0,
+      base::BindRepeating(&RunCobaltSystemTimerCallback, env.GetWeakPtr(),
+                          callback));
+}
+
+// MODULE_IMPORT void cancel_timer(Handle timer);
+void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer) {
+  auto import_scope_ = env.BeginImport();
+  cobalt::wasm::cobalt_system_cancel_timer(env.GetWeakPtr(), timer);
+}
+
+}  // namespace raw
+
+}  // namespace cobalt::wasm

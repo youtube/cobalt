@@ -14,6 +14,7 @@
 
 import("//cobalt/wasm/gen/host/sources.gni")
 import("//cobalt/wasm/gen/v8/sources.gni")
+import("//media/media_options.gni")
 
 # The host side of the Cobalt Wasm IDL (cobalt_wasm_idl_spec.md). The files of
 # the directory `gen` are generated from the IDL files of `idl`, by
@@ -37,10 +38,46 @@ source_set("host") {
     "host/core/wasm_resource.cc",
     "host/core/wasm_resource.h",
     "host/core/wire.h",
+    "host/system/system_host.cc",
+    "host/system/timer.cc",
+    "host/system/timer.h",
   ]
   sources += cobalt_wasm_gen_host_sources
 
   public_deps = [ "//base" ]
+  deps = []
+
+  if (use_starboard_media) {
+    # The host code that asks Starboard media.
+    sources += [
+      "host/common/starboard_conversions.cc",
+      "host/common/starboard_conversions.h",
+      "host/media/buffer_store.cc",
+      "host/media/buffer_store.h",
+      "host/media/buffer_store_host.cc",
+      "host/media/drm_host.cc",
+      "host/media/drm_system.cc",
+      "host/media/drm_system.h",
+      "host/media/media_host.cc",
+      "host/media/player.cc",
+      "host/media/player.h",
+      "host/media/player_host.cc",
+      "host/media/wasm_player_registry.cc",
+      "host/media/wasm_player_registry.h",
+    ]
+    deps += [
+      "//media",
+      "//starboard:starboard_group",
+    ]
+  } else {
+    # There is no Starboard media to ask: the imports are stubs.
+    sources += [
+      "host/stub/buffer_store_stub.cc",
+      "host/stub/drm_stub.cc",
+      "host/stub/media_stub.cc",
+      "host/stub/player_stub.cc",
+    ]
+  }
 }
 
 # The engine layer for V8, and the generated engine binding for V8
