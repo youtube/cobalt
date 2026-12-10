@@ -105,6 +105,7 @@ using ::starboard::StarboardBridge;
 #endif
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "media/base/starboard/sbmedia_interface.h"
 #include "starboard/media.h"
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "starboard/system.h"
@@ -259,8 +260,8 @@ bool CanSplashScreenPlayVideo(std::optional<bool> can_play_video_for_testing) {
     return *can_play_video_for_testing;
   }
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
-  return SbMediaCanPlayMimeAndKeySystem(kSplashVideoType, "") !=
-         kSbMediaSupportTypeNotSupported;
+  return ::media::GetSbMediaInterface()->CanPlayMimeAndKeySystem(
+             kSplashVideoType, "") != kSbMediaSupportTypeNotSupported;
 #else   // BUILDFLAG(USE_STARBOARD_MEDIA)
   return true;
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
