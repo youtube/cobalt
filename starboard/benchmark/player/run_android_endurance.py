@@ -1116,6 +1116,50 @@ def collect_startup_phases(bundle_dir: str) -> Dict[str, Any]:
   return summary
 
 
+# Log lines that tell which SbPlayer implementation created a player: the
+# ExoPlayer based one logs the first two, the default one the third.
+_EXOPLAYER_LIBRARY_INIT_MARKER = 'ExoPlayerImpl: Init'
+_EXOPLAYER_BRIDGE_CREATED_MARKER = 'New instance of ExoPlayerBridge is created'
+_DEFAULT_PLAYER_MARKER = 'video_decoder_poll_interval'
+_EXOPLAYER_RELEASE_TIMEOUT_MARKER = 'ExoPlayer release timed out'
+_LOGCAT_UNEXPECTED_EOF_MARKER = 'logcat: Unexpected EOF!'
+
+
+def count_player_implementation_lines(logcat_path: str) -> Dict[str, Any]:
+  """Counts the logcat lines that show which SbPlayer implementation ran.
+
+  logcat can lose lines, so the counts are a lower bound; a run meant for one
+  implementation is suspect when the other implementation's count is not zero.
+  """
+  counts = {
+      'available': False,
+      'exoplayer_library_init_lines': 0,
+      'exoplayer_bridge_created_lines': 0,
+      'default_player_lines': 0,
+      'exoplayer_release_timeout_lines': 0,
+      'logcat_unexpected_eof': False,
+  }
+  if not os.path.isfile(logcat_path):
+    return counts
+  try:
+    with open(logcat_path, 'r', encoding='utf-8', errors='replace') as log_file:
+      for line in log_file:
+        if _EXOPLAYER_LIBRARY_INIT_MARKER in line:
+          counts['exoplayer_library_init_lines'] += 1
+        elif _EXOPLAYER_BRIDGE_CREATED_MARKER in line:
+          counts['exoplayer_bridge_created_lines'] += 1
+        elif _DEFAULT_PLAYER_MARKER in line:
+          counts['default_player_lines'] += 1
+        elif _EXOPLAYER_RELEASE_TIMEOUT_MARKER in line:
+          counts['exoplayer_release_timeout_lines'] += 1
+        elif _LOGCAT_UNEXPECTED_EOF_MARKER in line:
+          counts['logcat_unexpected_eof'] = True
+  except OSError:
+    return counts
+  counts['available'] = True
+  return counts
+
+
 def count_field_signature_errors(logcat_path: str) -> Dict[str, Any]:
   """Counts logcat lines matching field MediaCodec / OMX failure signatures."""
   by_signature = {name: 0 for name, _, _ in FIELD_SIGNATURE_PATTERNS}
@@ -3671,6 +3715,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
   audio_sink: Optional[Dict[str, Any]] = None
   startup_phases: Optional[Dict[str, Any]] = None
   field_signature_errors: Optional[Dict[str, Any]] = None
+  player_implementation: Optional[Dict[str, Any]] = None
   process_exit_info: Optional[Dict[str, Any]] = None
   if runner_started:
     logcat_file_path = os.path.join(bundle_dir, 'logcat.txt')
@@ -3682,6 +3727,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     audio_sink = collect_audio_sink_facts(bundle_dir)
     startup_phases = collect_startup_phases(bundle_dir)
     field_signature_errors = count_field_signature_errors(logcat_file_path)
+    player_implementation = count_player_implementation_lines(logcat_file_path)
     process_exit_info = classify_process_exit(
         post_exit_info_text,
         pre_text=pre_exit_info_text,
@@ -3814,6 +3860,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
       # far.
       'device_state': device_state,
       'logcat': logcat_info,
+      'player_implementation': player_implementation,
       'audio_sink': audio_sink,
       'startup_phases': startup_phases,
       'media_metrics': media_metrics_summary,

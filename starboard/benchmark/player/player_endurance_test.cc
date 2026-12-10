@@ -38,13 +38,21 @@
 #include <utility>
 #include <vector>
 
+#include "build/build_config.h"
 #include "starboard/benchmark/player/endurance_stress_support.h"
 #include "starboard/benchmark/player/player_benchmark_helper.h"
 #if defined(__ANDROID__)
 #include "starboard/android/shared/video_window.h"
+#include "third_party/jni_zero/jni_zero.h"
+#endif
+// Starboard features can be overridden where the Android player reads them,
+// see starboard/android/shared/player_create.cc.
+#if defined(__ANDROID__) && !BUILDFLAG(IS_STARBOARD)
+#define ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES 1
 #include "starboard/shared/starboard/feature_list.h"
 #include "starboard/testing/scoped_feature_list.h"
-#include "third_party/jni_zero/jni_zero.h"
+#else
+#define ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES 0
 #endif
 #include "starboard/common/log.h"
 #include "starboard/common/thread_platform.h"
@@ -1659,6 +1667,11 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
   const std::string error = ParseOptions(&options);
   ASSERT_TRUE(error.empty()) << error;
 
+#if ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES
+  // Declared before the players, so that the overrides outlive them.
+  features::ScopedFeatureList scoped_starboard_features;
+#endif
+
   const bool has_start_trigger =
       options.start_trigger.mode != StartTriggerMode::kNone;
   std::unique_ptr<FakeGraphicsContextProvider> graphics_provider;
@@ -1699,9 +1712,6 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
   // SbFeature.EnableExoPlayer=1) for the whole test process, for as long as
   // this test runs. All other entries are experimental features.
   constexpr char kSbFeaturePrefix[] = "SbFeature.";
-#if defined(__ANDROID__)
-  features::ScopedFeatureList scoped_starboard_features;
-#endif
   for (const auto& [key, value] : options.experimental_features) {
     if (key.rfind(kSbFeaturePrefix, 0) != 0) {
       continue;
@@ -1710,7 +1720,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     ASSERT_TRUE(!name.empty() && (value == 0 || value == 1))
         << "Malformed Starboard feature override '" << key << "=" << value
         << "' (expected SbFeature.<Name>=0 or 1)";
-#if defined(__ANDROID__)
+#if ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES
     // IsEnabledByName() SB_CHECKs that the feature exists, so a misspelled
     // name aborts the test here instead of being silently ignored.
     const bool was_enabled = features::FeatureList::IsEnabledByName(name);
@@ -1724,9 +1734,21 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     SB_LOG(INFO) << "Endurance Starboard feature override: " << name << "="
                  << value;
 #else
-    FAIL() << "Starboard feature overrides are only supported on Android";
+    FAIL() << "Starboard feature overrides are not supported on this platform";
 #endif
   }
+#if ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES
+  // The Android SbPlayerCreate() silently uses the default player for
+  // decode-to-texture output. Refuse such runs, so that results labelled as
+  // ExoPlayer never come from the default player.
+  if (features::FeatureList::IsEnabledByName("EnableExoPlayer")) {
+    ASSERT_NE(options.output_mode, kSbPlayerOutputModeDecodeToTexture)
+        << "EnableExoPlayer has no effect on decode-to-texture players";
+    ASSERT_NE(options.concurrent_mode, ConcurrentMode::kOverlap)
+        << "EnableExoPlayer has no effect on the decode-to-texture players of "
+           "--endurance_concurrent_mode=overlap";
+  }
+#endif
   if (!options.experimental_features.empty()) {
     ASSERT_TRUE(
         helpers[0]->SetExperimentalFeatures(options.experimental_features))
@@ -3337,8 +3359,15 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
     EXPECT_TRUE(IsSurfaceLostErrorMessage(
         "Failed to initialize video decoder with error: "
         "Video surface does not exist."));
+    EXPECT_TRUE(IsSurfaceLostErrorMessage(
+        "Failed to initialize the ExoPlayer: Could not acquire video surface "
+        "for ExoPlayer"));
+    EXPECT_TRUE(IsSurfaceLostErrorMessage(
+        "ExoPlayer surface is destroyed before playback ended"));
     EXPECT_FALSE(IsSurfaceLostErrorMessage(
         "Failed to initialize video decoder with error: start failed"));
+    EXPECT_FALSE(IsSurfaceLostErrorMessage(
+        "ExoPlayer playback error MediaCodecVideoRenderer error"));
     EXPECT_EQ(ResolveConcurrentIterationStatus(
                   "create_failed", true, false, false, ConcurrentMode::kNone,
                   std::nullopt, /*main_error_is_surface_lost=*/true),

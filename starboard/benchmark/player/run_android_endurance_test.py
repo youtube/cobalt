@@ -3016,6 +3016,47 @@ class StressModesRunnerAndMatrixTest(unittest.TestCase):
       self.assertEqual(inspected['failed_count'], 0)
       self.assertEqual(inspected['expected_stress_count'], 6)
 
+  def test_count_player_implementation_lines(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      missing = endurance.count_player_implementation_lines(
+          os.path.join(tmp, 'missing.txt'))
+      self.assertFalse(missing['available'])
+      self.assertEqual(missing['exoplayer_library_init_lines'], 0)
+
+      exo_path = os.path.join(tmp, 'exo.txt')
+      with open(exo_path, 'w', encoding='utf-8') as f:
+        f.writelines([
+            '12-09 14:00:29.100  3230  3273 I starboard: [player_worker/1:INFO:'
+            'exoplayer_bridge.cc(110)] New instance of ExoPlayerBridge is '
+            'created. We have 1 instances in total.\n',
+            '12-09 14:00:29.130  3230  3273 I ExoPlayerImpl: Init 30bc8dd '
+            '[AndroidXMedia3/1.2.0] [kirkwood, Google TV Streamer, Google, 34]'
+            '\n',
+            '12-09 14:00:29.592  3230  3274 I ExoPlayerImpl: Release 30bc8dd '
+            '[AndroidXMedia3/1.2.0]\n',
+            '12-09 14:50:33.281  5617  7504 E starboard_media: ExoPlayer '
+            'release timed out!\n',
+            'logcat: Unexpected EOF!\n',
+        ])
+      exo = endurance.count_player_implementation_lines(exo_path)
+      self.assertTrue(exo['available'])
+      self.assertEqual(exo['exoplayer_library_init_lines'], 1)
+      self.assertEqual(exo['exoplayer_bridge_created_lines'], 1)
+      self.assertEqual(exo['default_player_lines'], 0)
+      self.assertEqual(exo['exoplayer_release_timeout_lines'], 1)
+      self.assertTrue(exo['logcat_unexpected_eof'])
+
+      default_path = os.path.join(tmp, 'default.txt')
+      with open(default_path, 'w', encoding='utf-8') as f:
+        f.write('12-09 14:58:54.100  6600  6643 I starboard: [player_worker/1:'
+                'INFO:media_codec_decoder.cc(1)] video_decoder_poll_interval('
+                'msec)=1, use_dual_threads=false\n')
+      default = endurance.count_player_implementation_lines(default_path)
+      self.assertEqual(default['default_player_lines'], 1)
+      self.assertEqual(default['exoplayer_library_init_lines'], 0)
+      self.assertEqual(default['exoplayer_bridge_created_lines'], 0)
+      self.assertFalse(default['logcat_unexpected_eof'])
+
   def test_count_field_signature_errors(self):
     with tempfile.TemporaryDirectory() as tmp:
       logcat_path = os.path.join(tmp, 'logcat.txt')

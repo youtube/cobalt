@@ -58,13 +58,23 @@ inline bool IsExpectedStressStatus(const std::string& status) {
 }
 
 // Matches Android Starboard's video-surface-unavailable errors raised when the
-// test activity is in the background (`player_create.cc` and
-// `media_codec_video_decoder.cc`), so they are reported as an expected
-// `surface_lost` status rather than a codec failure.
+// test activity is in the background (`player_create.cc`,
+// `media_codec_video_decoder.cc` and, for the ExoPlayer based player,
+// `exoplayer_bridge.cc`), so they are reported as an expected `surface_lost`
+// status rather than a codec failure, whichever player is in use.
 inline bool IsSurfaceLostErrorMessage(const std::string& message) {
-  return message.find("Video surface is not available now") !=
-             std::string::npos ||
-         message.find("Video surface does not exist") != std::string::npos;
+  constexpr const char* kSurfaceLostMessages[] = {
+      "Video surface is not available now",
+      "Video surface does not exist",
+      "Could not acquire video surface for ExoPlayer",
+      "ExoPlayer surface is destroyed before playback ended",
+  };
+  for (const char* surface_lost_message : kSurfaceLostMessages) {
+    if (message.find(surface_lost_message) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Mode 3 (--endurance_seek_zero_every): gates Seek(0) on the iteration index

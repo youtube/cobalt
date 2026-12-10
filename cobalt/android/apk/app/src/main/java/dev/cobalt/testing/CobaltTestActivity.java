@@ -65,15 +65,20 @@ public class CobaltTestActivity extends Activity {
     }
   }
 
-  private static boolean sUmaRecorderInitialized;
+  // Process-wide state. Android can destroy and recreate this activity within one test process
+  // (for example on a configuration change, or after it was in the background), but the native
+  // test suite and its global initialization must run at most once per process.
+  private static final NativeUnitTest sTest = new NativeUnitTest();
+  private static final Holder<Activity> sActivityHolder = new Holder<>();
+  private static boolean sProcessInitialized;
+  private static boolean sTestsPosted;
+  private static TestStarboardBridge sTestStarboardBridge;
 
-  private final NativeUnitTest mTest = new NativeUnitTest();
   private final Handler mHandler = new Handler(Looper.getMainLooper());
-  private TestStarboardBridge mTestStarboardBridge;
+  private SurfaceHolder mSurfaceHolder;
   private boolean mVideoSurfaceCreated;
   private boolean mDrmProvisioningComplete;
   private boolean mStarted;
-  private boolean mTestsPosted;
 
   // Packed surface-return trigger state for SbPlayerEnduranceTest
   // (--endurance_start_trigger=surface), updated on the UI thread via a
@@ -100,29 +105,32 @@ public class CobaltTestActivity extends Activity {
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
-    ContextUtils.initApplicationContext(getApplicationContext());
-    JNIUtils.setDefaultClassLoader(getClassLoader());
+    sActivityHolder.set(this);
     DisplayUtil.cacheDefaultDisplay(this);
 
-    // NativeUnitTest.preCreate loads the shared library into memory
-    mTest.preCreate(this);
-    super.onCreate(savedInstanceState);
-    mTest.postCreate(this);
-
-    // NativeUnitTest calls LibraryLoader.setLibrariesLoadedForNativeTests(), which bypasses
-    // LibraryLoader.ensureInitialized() and leaves UmaRecorderHolder backed by CachingUmaRecorder
-    // (which asserts after 256 samples). Switch to NativeUmaRecorder once the test library is
-    // loaded.
-    if (!sUmaRecorderInitialized) {
-      UmaRecorderHolder.onLibraryLoaded();
-      sUmaRecorderInitialized = true;
+    final boolean firstInit = !sProcessInitialized;
+    if (firstInit) {
+      ContextUtils.initApplicationContext(getApplicationContext());
+      JNIUtils.setDefaultClassLoader(getClassLoader());
+      // NativeUnitTest.preCreate loads the shared library into memory and initializes test
+      // globals that must not be initialized twice.
+      sTest.preCreate(this);
     }
+    super.onCreate(savedInstanceState);
+    if (firstInit) {
+      sTest.postCreate(this);
 
-    // Instantiate TestStarboardBridge after the native library is loaded so native JNI methods are
-    // bound.
-    Holder<Activity> activityHolder = new Holder<>();
-    activityHolder.set(this);
-    mTestStarboardBridge = new TestStarboardBridge(getApplicationContext(), activityHolder);
+      // NativeUnitTest calls LibraryLoader.setLibrariesLoadedForNativeTests(), which bypasses
+      // LibraryLoader.ensureInitialized() and leaves UmaRecorderHolder backed by
+      // CachingUmaRecorder (which asserts after 256 samples). Switch to NativeUmaRecorder once the
+      // test library is loaded.
+      UmaRecorderHolder.onLibraryLoaded();
+
+      // Instantiate TestStarboardBridge after the native library is loaded so native JNI methods
+      // are bound. It is created once and reaches the current activity through sActivityHolder.
+      sTestStarboardBridge = new TestStarboardBridge(getApplicationContext(), sActivityHolder);
+      sProcessInitialized = true;
+    }
     // Keep the screen on so a screen timeout or screensaver can't stop this activity and
     // destroy the surface during tests.
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -136,7 +144,14 @@ public class CobaltTestActivity extends Activity {
 
     // Run the tests once the surface is created.
     VideoSurfaceView videoSurfaceView = new VideoSurfaceView(this);
-    sActiveSurfaceHolder = videoSurfaceView.getHolder();
+    mSurfaceHolder = videoSurfaceView.getHolder();
+    if (sActiveSurfaceHolder != null && sActiveSurfaceHolder != mSurfaceHolder) {
+      // A recreated activity replaces the tracked surface. The old surface's surfaceDestroyed()
+      // is ignored from now on, so record the loss here.
+      sSurfaceTriggerState.updateAndGet(
+          state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
+    }
+    sActiveSurfaceHolder = mSurfaceHolder;
     videoSurfaceView
         .getHolder()
         .addCallback(
@@ -181,7 +196,7 @@ public class CobaltTestActivity extends Activity {
     mStarted = true;
     mHandler.postDelayed(
         () -> {
-          if (!mVideoSurfaceCreated && !mTestsPosted) {
+          if (!mVideoSurfaceCreated && !sTestsPosted) {
             Log.w(TAG, "Video surface not created, running tests without it.");
             mVideoSurfaceCreated = true;
             maybePostTests();
@@ -197,21 +212,27 @@ public class CobaltTestActivity extends Activity {
         && mStarted
         && mVideoSurfaceCreated
         && mDrmProvisioningComplete
-        && !mTestsPosted) {
+        && !sTestsPosted) {
       postTests();
     }
   }
 
   private void postTests() {
-    mTestsPosted = true;
-    mTest.postStart(this, true);
+    sTestsPosted = true;
+    sTest.postStart(this, true);
   }
 
   @Override
   public void onDestroy() {
     mHandler.removeCallbacksAndMessages(null);
-    // Drop the static reference to the bridge, which holds this activity.
-    BaseStarboardBridge.setInstanceForTesting(null);
+    // Drop the static references to this activity and its surface. The bridge itself stays, since
+    // the native tests may still be running and a recreated activity reuses it.
+    if (sActivityHolder.get() == this) {
+      sActivityHolder.set(null);
+    }
+    if (sActiveSurfaceHolder == mSurfaceHolder) {
+      sActiveSurfaceHolder = null;
+    }
     super.onDestroy();
   }
 }
