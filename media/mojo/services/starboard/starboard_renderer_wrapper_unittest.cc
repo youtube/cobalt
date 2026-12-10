@@ -609,12 +609,12 @@ class StarboardRendererWrapperMockTimeTest
 
     RendererClient* captured_client = nullptr;
     EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
-        .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
-                                            RendererClient* client,
-                                            PipelineStatusCallback& init_cb) {
+        .WillOnce([&captured_client](MediaResource* media_resource,
+                                     RendererClient* client,
+                                     PipelineStatusCallback& init_cb) {
           captured_client = client;
           std::move(init_cb).Run(PIPELINE_OK);
-        }));
+        });
     EXPECT_CALL(renderer_init_cb_, Run(HasStatusCode(PIPELINE_OK)));
     renderer_wrapper_->Initialize(&media_resource_, &renderer_client_,
                                   renderer_init_cb_.Get());
@@ -631,8 +631,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   // SetPlaybackRate() before StartPlayingFrom() must not start polling.
   EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
@@ -673,8 +672,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
   EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
@@ -727,8 +725,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
   EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
@@ -786,8 +783,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
   EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
