@@ -10,22 +10,34 @@ source_set("migrate_storage_record") {
   sources = [
     "migration_manager.cc",
     "migration_manager.h",
+    "storage_record_util.cc",
+    "storage_record_util.h",
   ]
+  if (is_starboard) {
+    sources += [
+      "legacy_storage_writer.cc",
+      "legacy_storage_writer.h",
+    ]
+  }
   deps = [
     ":storage_proto",
     "//base",
+    "//cobalt/browser:features",
     "//cobalt/browser:switches",
+    "//cobalt/shell:cobalt_shell_paths",
     "//cobalt/shell:cobalt_shell_switches",
     "//components/url_matcher",
+    "//crypto",
     "//net",
     "//services/network/public/mojom:cookies_mojom",
     "//starboard/common",
-    "//third_party/blink/public/mojom:mojom_platform",
-    "//url",
   ]
   public_deps = [
     "//content/public/browser",
+    "//mojo/public/cpp/bindings",
     "//skia",
+    "//third_party/blink/public/mojom:mojom_platform",
+    "//url",
   ]
 }
 
@@ -37,7 +49,9 @@ source_set("unittest") {
     ":storage_proto",
     "//base",
     "//base/test:test_support",
+    "//cobalt/browser:features",
     "//cobalt/browser:switches",
+    "//cobalt/shell:cobalt_shell_paths",
     "//components/services/storage/public/mojom",
     "//content/test:test_support",
     "//mojo/public/cpp/bindings",
@@ -48,4 +62,8 @@ source_set("unittest") {
     "//third_party/blink/public/mojom:mojom_platform",
     "//url",
   ]
+  if (is_starboard) {
+    sources += [ "legacy_storage_writer_unittest.cc" ]
+    deps += [ "//starboard/common" ]
+  }
 }

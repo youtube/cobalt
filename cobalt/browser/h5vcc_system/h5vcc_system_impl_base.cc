@@ -17,6 +17,9 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_STARBOARD)
+#include "base/barrier_closure.h"
+#endif
 #include "cobalt/shell/browser/shell.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
 #include "content/public/browser/browser_thread.h"
@@ -92,6 +95,12 @@ void H5vccSystemImpl::Exit() {
   // it is likely but not guaranteed that another flush operation will occur.
   // For this reason, we'll need to flush cookies and localStorage both here and
   // and in platform-specific lifecycle handlers.
+  // Sequencing exit strategy after flushing delays performing exit strategy by
+  // 20ms when tested on a chromecast.
+  auto start_time = std::make_unique<base::ElapsedTimer>();
+  auto on_flush_complete =
+      base::BindOnce(&H5vccSystemImpl::OnFlushCookiesComplete,
+                     weak_factory_.GetWeakPtr(), std::move(start_time));
   auto* storage_partition = render_frame_host().GetStoragePartition();
   CHECK(storage_partition);
   // Flushes localStorage.
@@ -101,12 +110,16 @@ void H5vccSystemImpl::Exit() {
                       local_storage_flush_timer.Elapsed());
   auto* cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
   CHECK(cookie_manager);
-  // Sequencing exit strategy after flushing delays performing exit strategy by
-  // 20ms when tested on a chromecast.
-  auto start_time = std::make_unique<base::ElapsedTimer>();
-  cookie_manager->FlushCookieStore(
-      base::BindOnce(&H5vccSystemImpl::OnFlushCookiesComplete,
-                     weak_factory_.GetWeakPtr(), std::move(start_time)));
+#if BUILDFLAG(IS_STARBOARD)
+  if (auto* browser_client = content::ShellContentBrowserClient::Get()) {
+    base::RepeatingClosure barrier =
+        base::BarrierClosure(2, std::move(on_flush_complete));
+    browser_client->FlushLegacyStorage(barrier);
+    cookie_manager->FlushCookieStore(barrier);
+    return;
+  }
+#endif
+  cookie_manager->FlushCookieStore(std::move(on_flush_complete));
 }
 
 void H5vccSystemImpl::OnFlushCookiesComplete(

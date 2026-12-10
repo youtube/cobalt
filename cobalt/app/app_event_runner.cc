@@ -25,6 +25,7 @@
 
 #include "base/allocator/partition_allocator/src/partition_alloc/memory_reclaimer.h"
 #include "base/at_exit.h"
+#include "base/cancelable_callback.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -43,6 +44,7 @@
 #if BUILDFLAG(USE_EVERGREEN)
 #include "cobalt/updater/updater_module.h"
 #endif
+#include "cobalt/browser/cobalt_browser_main_parts.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/h5vcc_accessibility/h5vcc_accessibility_manager.h"
 #include "cobalt/browser/h5vcc_memory/low_memory_manager.h"
@@ -74,6 +76,9 @@ namespace {
 // normal operations to complete, but short enough to avoid unnecessary
 // user-perceived delays.
 constexpr base::TimeDelta kTransitionTimeout = base::Seconds(2);
+// Bounds how long Start/Reveal wait for deferred initial window creation while
+// startup storage migration and rollback reconciliation finish.
+constexpr base::TimeDelta kInitialWindowTimeout = base::Seconds(10);
 
 #if BUILDFLAG(IS_STARBOARD)
 // How long teardown waits for the in-process renderer main thread to park.
@@ -108,6 +113,35 @@ class AppEventRunnerImpl : public AppEventRunner,
 
   bool HasValidPlatformWindow() const override {
     return content::Shell::GetPlatform()->HasPlatformWindow();
+  }
+
+  void WaitForPendingInitialWindow() override {
+    auto* client = cobalt::CobaltContentBrowserClient::Get();
+    if (!client) {
+      return;
+    }
+    auto* main_parts = static_cast<cobalt::CobaltBrowserMainParts*>(
+        client->shell_browser_main_parts());
+    if (!main_parts || !main_parts->has_pending_initial_window()) {
+      return;
+    }
+    base::ScopedAllowBaseSyncPrimitivesOutsideBlockingScope allow_blocking;
+    base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
+    bool completed = false;
+    base::CancelableOnceClosure on_window_created(base::BindOnce(
+        [](bool* completed, base::OnceClosure quit) {
+          *completed = true;
+          std::move(quit).Run();
+        },
+        &completed, run_loop.QuitClosure()));
+    main_parts->SetInitialWindowCreatedCallback(on_window_created.callback());
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, run_loop.QuitClosure(), kInitialWindowTimeout);
+    run_loop.Run();
+    if (!completed) {
+      LOG(WARNING) << "Timed out waiting for pending initial window after "
+                   << kInitialWindowTimeout.InMilliseconds() << " ms.";
+    }
   }
 
   void InitializeSystem() override {
@@ -498,13 +532,21 @@ class AppEventRunnerImpl : public AppEventRunner,
     base::AutoLock lock(lock_);
     pending_ack_ = ack_type;
 
+    base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
+    quit_closure_ = run_loop.QuitClosure();
+
     if (ack_type == PendingAck::kCookieFlush) {
       auto* client = cobalt::CobaltContentBrowserClient::Get();
       if (client) {
+        // Release lock_ so a synchronous flush completion callback (e.g. when
+        // no primary StoragePartition or LegacyStorageWriter exists yet) does
+        // not re-enter lock_.
+        base::AutoUnlock unlock(lock_);
         client->FlushCookiesAndLocalStorage(
             base::BindOnce(&AppEventRunnerImpl::OnCookieFlushComplete,
                            base::Unretained(this)));
       } else {
+        quit_closure_.Reset();
         pending_ack_ = PendingAck::kNone;
         return;
       }
@@ -515,13 +557,10 @@ class AppEventRunnerImpl : public AppEventRunner,
       }
     }
 
-    base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
-    quit_closure_ = run_loop.QuitClosure();
+    if (quit_closure_) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, run_loop.QuitClosure(), kTransitionTimeout);
 
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, run_loop.QuitClosure(), kTransitionTimeout);
-
-    {
       base::AutoUnlock unlock(lock_);
       run_loop.Run();
     }

@@ -24,10 +24,17 @@
 #include "base/functional/bind.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/stringprintf.h"
+#include "build/build_config.h"
+#include "build/buildflag.h"
 #include "cobalt/shell/browser/migrate_storage_record/storage.pb.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "net/cookies/canonical_cookie.h"
+#include "url/gurl.h"
+
+#if BUILDFLAG(IS_STARBOARD)
+#include "cobalt/shell/browser/migrate_storage_record/legacy_storage_writer.h"
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 namespace cobalt {
 namespace migrate_storage_record {
@@ -42,7 +49,8 @@ enum class StorageReadResult {
   kReadMismatch = 5,
   kHeaderMismatch = 6,
   kParseError = 7,
-  kMaxValue = kParseError,
+  kSizeTooLarge = 8,
+  kMaxValue = kSizeTooLarge,
 };
 
 // Tracks the outcome of individual data injection operations into the new
@@ -142,10 +150,24 @@ struct MigrationState : public base::RefCountedThreadSafe<MigrationState> {
   ~MigrationState() = default;
 };
 
+// Sentinel file colocated in content::SHELL_DIR_USER_DATA indicating legacy
+// migration has already completed on an earlier launch.
+inline constexpr char kMigrationSentinelFileName[] = "migration_completed.txt";
+
+// Returns the C25 Starboard storage record name for |url|: base64url (with
+// padding) of the URL with username/password/query/ref cleared. Identical to
+// C25's GetApplicationKey(); NOT the same as starboard::GetAppKey().
+std::string GetApplicationKey(const GURL& url);
+
 class MigrationManager {
  public:
+#if BUILDFLAG(IS_STARBOARD)
+  static void RunMigration(content::StoragePartition* partition,
+                           ReconcileCallback done_callback);
+#else
   static void RunMigration(content::StoragePartition* partition,
                            base::OnceClosure done_callback);
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   // Returns the url parameter to attach to the launch URL, formatted as
   // "migration_status=read|cookie|local_storage".

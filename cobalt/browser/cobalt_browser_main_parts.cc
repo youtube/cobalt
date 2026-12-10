@@ -98,9 +98,18 @@
 #include <cstring>
 
 #include "base/numerics/safe_conversions.h"
+#include "cobalt/shell/browser/migrate_storage_record/legacy_storage_writer.h"
+#include "components/services/storage/public/mojom/local_storage_control.mojom.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/frame_rate_throttling.h"
+#include "content/public/browser/storage_partition.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "starboard/system.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 #endif  // BUILDFLAG(IS_STARBOARD)
 
 #if BUILDFLAG(USE_EVERGREEN)
@@ -750,9 +759,58 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // creation is still deferred so DNS resolution and TCP/TLS handshakes
   // overlap with browser/UI initialization, reducing cold-start latency.
   PreconnectToStartupOrigin(browser_context());
+#elif BUILDFLAG(IS_STARBOARD)
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_window_pending_ = true;
+  PostOrRunIfStorageMigrationFinished(
+      base::BindOnce(&CobaltBrowserMainParts::RunInitialWindowCreation,
+                     weak_ptr_factory_.GetWeakPtr()));
 #else
   ShellBrowserMainParts::InitializeMessageLoopContext();
 #endif
+}
+
+void CobaltBrowserMainParts::RunInitialWindowCreation() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  CreateInitialWindow();
+  FinishPendingInitialWindow();
+}
+
+void CobaltBrowserMainParts::FinishPendingInitialWindow() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_window_pending_ = false;
+  auto callbacks = std::move(initial_window_created_callbacks_);
+  initial_window_created_callbacks_.clear();
+  for (auto& callback : callbacks) {
+    std::move(callback).Run();
+  }
+}
+
+bool CobaltBrowserMainParts::has_pending_initial_window() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return initial_window_pending_;
+}
+
+void CobaltBrowserMainParts::SetInitialWindowCreatedCallback(
+    base::OnceClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!initial_window_pending_) {
+    std::move(callback).Run();
+    return;
+  }
+  initial_window_created_callbacks_.push_back(std::move(callback));
+}
+
+void CobaltBrowserMainParts::CreateInitialWindow() {
+  ShellBrowserMainParts::InitializeMessageLoopContext();
+}
+
+void CobaltBrowserMainParts::MarkStorageMigrationFinishedForTesting() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  migration_finished_ = true;
+  if (pending_task_) {
+    std::move(pending_task_).Run();
+  }
 }
 
 CobaltBrowserMainParts::CobaltBrowserMainParts(
@@ -762,7 +820,12 @@ CobaltBrowserMainParts::CobaltBrowserMainParts(
     : ShellBrowserMainParts(deep_link, is_visible),
       browser_client_(browser_client) {}
 
-CobaltBrowserMainParts::~CobaltBrowserMainParts() = default;
+CobaltBrowserMainParts::~CobaltBrowserMainParts() {
+  FinishPendingInitialWindow();
+  if (content::GetSharedState().shell_browser_main_parts == this) {
+    content::GetSharedState().shell_browser_main_parts = nullptr;
+  }
+}
 
 int CobaltBrowserMainParts::PreCreateThreads() {
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
@@ -926,8 +989,11 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   int result = ShellBrowserMainParts::PreMainMessageLoopRun();
 
   if (result != 0) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     LOG(ERROR) << "PreMainMessageLoopRun failed with result: " << result
                << ". Aborting storage migration.";
+    pending_task_.Reset();
+    FinishPendingInitialWindow();
     return result;
   }
 
@@ -1010,12 +1076,62 @@ void CobaltBrowserMainParts::StartStorageMigration() {
       partition, std::move(completion_callback));
 }
 
+#if BUILDFLAG(IS_STARBOARD)
+void CobaltBrowserMainParts::FlushLegacyStorage(base::OnceClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!legacy_storage_writer_) {
+    std::move(callback).Run();
+    return;
+  }
+  legacy_storage_writer_->Flush(std::move(callback));
+}
+
+void CobaltBrowserMainParts::OnMigrationComplete(
+    migrate_storage_record::ReconcileResult reconcile_result) {
+#else
 void CobaltBrowserMainParts::OnMigrationComplete() {
+#endif  // BUILDFLAG(IS_STARBOARD)
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK(sequence_checker_.CalledOnValidSequence());
   LOG(INFO) << "Migration complete. Proceeding with deferred launchShell.";
   migration_finished_ = true;
   MaybeClearCachedSplashFiles();
+#if BUILDFLAG(IS_STARBOARD)
+  if (migrate_storage_record::IsLegacyRollbackActive()) {
+    if (reconcile_result.ok) {
+      GURL initial_url(
+          switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
+      url::Origin origin = url::Origin::Create(initial_url);
+      auto bind_area = base::BindRepeating(
+          [](base::WeakPtr<CobaltBrowserMainParts> self, url::Origin origin,
+             mojo::PendingReceiver<blink::mojom::StorageArea> receiver) {
+            if (!self || !self->browser_context()) {
+              return;
+            }
+            content::StoragePartition* partition =
+                self->browser_context()->GetDefaultStoragePartition();
+            if (!partition) {
+              return;
+            }
+            partition->GetLocalStorageControl()->BindStorageArea(
+                blink::StorageKey::CreateFirstParty(origin),
+                std::move(receiver));
+          },
+          weak_ptr_factory_.GetWeakPtr(), std::move(origin));
+      legacy_storage_writer_ =
+          migrate_storage_record::LegacyStorageWriter::CreateForInitialUrl(
+              browser_context()->GetDefaultStoragePartition(), reconcile_result,
+              std::move(bind_area));
+    } else {
+      // Accepted Option B-only trade-off: proceed with deferred window startup
+      // below rather than stalling launch indefinitely; leaving
+      // LegacyStorageWriter unset preserves the legacy record and digest so the
+      // next boot retries reconciliation.
+      LOG(WARNING) << "Skipping LegacyStorageWriter startup because rollback "
+                      "reconciliation did not complete cleanly.";
+    }
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
   if (pending_task_) {
     std::move(pending_task_).Run();
   }
@@ -1055,6 +1171,15 @@ void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
 }
 
 void CobaltBrowserMainParts::PostMainMessageLoopRun() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  pending_task_.Reset();
+  FinishPendingInitialWindow();
+#if BUILDFLAG(IS_STARBOARD)
+  // Must go before the base class resets the browser context. Posts a final
+  // BLOCK_SHUTDOWN write if an initial snapshot completed and edits remain.
+  legacy_storage_writer_.reset();
+#endif  // BUILDFLAG(IS_STARBOARD)
   if (browser_client_) {
     if (auto* flusher = browser_client_->stability_pma_flush_controller()) {
       flusher->StopAndFlush();
