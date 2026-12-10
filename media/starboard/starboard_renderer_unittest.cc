@@ -702,6 +702,28 @@ TEST_F(StarboardRendererTest, OnPlayerErrorCallback) {
   task_environment_.RunUntilIdle();
 }
 
+TEST_F(StarboardRendererTest, OnPlayerCapabilityChangedErrorCallback) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  ASSERT_TRUE(player_status_cb_);
+  player_status_cb_(player, context_, kSbPlayerStateInitialized,
+                    /*ticket=*/SB_PLAYER_INITIAL_TICKET);
+  task_environment_.RunUntilIdle();
+
+  ASSERT_TRUE(player_error_cb_);
+
+  PipelineStatus received_status = PIPELINE_OK;
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)))
+      .WillOnce(testing::SaveArg<0>(&received_status));
+  player_error_cb_(player, context_, kSbPlayerErrorCapabilityChanged,
+                   "audio output changed");
+  task_environment_.RunUntilIdle();
+
+  EXPECT_EQ(received_status.message(),
+            std::string(
+                StarboardRenderer::kSbPlayerCapabilityChangedErrorMessage) +
+                ": audio output changed");
+}
+
 TEST_F(StarboardRendererTest, OnErrorDuringInitialization) {
   AddStream(DemuxerStream::AUDIO, /*encrypted=*/false);
   AddStream(DemuxerStream::VIDEO, /*encrypted=*/false);
