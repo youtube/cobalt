@@ -20,8 +20,8 @@ jobs:
   get-sha:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.set-sha.outputs.sha }}
@@ -41,8 +41,8 @@ jobs:
   get-targets:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.short-targets.outputs.targets }}

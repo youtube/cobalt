@@ -16,8 +16,8 @@ jobs:
     name: Initialize CI Shepherd Anchor
     if: >-
       github.event_name != 'pull_request_target' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     concurrency:
       group: ${{ github.workflow }}-ci-shepherd-anchor @ ${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: true

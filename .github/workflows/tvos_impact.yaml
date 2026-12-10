@@ -8,7 +8,7 @@ run-name: tvOS Impact (#${{ github.event.pull_request.number }} @ ${{ github.eve
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - main
       - staging
@@ -16,7 +16,7 @@ on:
       - 'stack/**'
 
 concurrency:
-  group: '${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number }}'
+  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number }}${{ (github.event.action == 'labeled' && (github.event.pull_request.draft || github.event.label.name != 'runcheck')) && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -27,7 +27,12 @@ jobs:
   # configuration_public.h, included via STARBOARD_CONFIGURATION_INCLUDE, always
   # count. Checking them first skips the checkout and gclient sync.
   check-paths:
-    if: github.event.pull_request.draft == false
+    if: >-
+      !github.event.pull_request.draft &&
+      (
+        (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+        (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
+      )
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
