@@ -21,13 +21,15 @@ config("platform_configuration") {
   if (current_toolchain == starboard_toolchain) {
     # POSIX emulation headers - these need to come *before* system include_dirs.
     include_dirs = [ "//starboard/android/shared/posix_emu/include" ]
-    configs += [ ":modular_posix_emu" ]
     ldflags = [
       "-Wl,--wrap=access",
+      "-Wl,--wrap=alarm",
+      "-Wl,--wrap=close",
       "-Wl,--wrap=closedir",
       "-Wl,--wrap=fdopendir",
       "-Wl,--wrap=fstatat",
       "-Wl,--wrap=if_indextoname",
+      "-Wl,--wrap=mkostemp",
       "-Wl,--wrap=open",
       "-Wl,--wrap=opendir",
       "-Wl,--wrap=openat",
@@ -48,16 +50,6 @@ config("platform_configuration") {
     # //build/config:common_deps adds for the native toolchain.
     ldflags = [ "-static-libstdc++" ]
   }
-}
-
-# Also used by non-Evergreen modules, which would otherwise resolve these from
-# bionic and bypass the wrappers that the Starboard library exports.
-config("modular_posix_emu") {
-  ldflags = [
-    "-Wl,--wrap=alarm",
-    "-Wl,--wrap=close",
-    "-Wl,--wrap=mkostemp",
-  ]
 }
 
 config("no_pedantic_warnings") {

@@ -16,6 +16,18 @@
 
 extern "C" {
 
+unsigned int __abi_wrap_alarm(unsigned int seconds);
+
+unsigned int alarm(unsigned int seconds) {
+  return __abi_wrap_alarm(seconds);
+}
+
+int __abi_wrap_close(int fildes);
+
+int close(int fildes) {
+  return __abi_wrap_close(fildes);
+}
+
 int __abi_wrap_ftruncate(int fildes, off_t length);
 
 int ftruncate(int fildes, off_t length) {

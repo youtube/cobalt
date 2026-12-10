@@ -41,9 +41,7 @@ SB_EXPORT_PLATFORM void* aligned_alloc(size_t alignment, size_t size) {
 
 int __real_mkostemp(char* tmpl, int flags);
 
-// Exported so that a non-Evergreen Cobalt library, linked with
-// -Wl,--wrap=mkostemp, finds it.
-SB_EXPORT_PLATFORM int __wrap_mkostemp(char* tmpl, int flags) {
+int __wrap_mkostemp(char* tmpl, int flags) {
   // Bionic only accepts O_APPEND|O_CLOEXEC|O_DSYNC|O_RSYNC|O_SYNC here and
   // supplies O_RDWR|O_CREAT|O_EXCL itself, while musl callers pass those in.
   // Drop them; any other flag musl would forward to open() is still rejected.

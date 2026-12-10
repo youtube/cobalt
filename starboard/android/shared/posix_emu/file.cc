@@ -19,7 +19,6 @@
 #include "starboard/android/shared/asset_manager.h"
 #include "starboard/android/shared/file_internal.h"
 #include "starboard/common/log.h"
-#include "starboard/configuration.h"
 #include "starboard/configuration_constants.h"
 #include "starboard/log.h"
 
@@ -46,9 +45,7 @@ int __real_close(int fildes);
 int __real_open(const char* path, int oflag, ...);
 int __real_openat(int dirfd, const char* path, int oflag, ...);
 
-// Exported so that a non-Evergreen Cobalt library, linked with
-// -Wl,--wrap=close, finds it.
-SB_EXPORT_PLATFORM int __wrap_close(int fildes) {
+int __wrap_close(int fildes) {
   AssetManager* asset_manager = AssetManager::GetInstance();
   if (asset_manager->IsAssetFd(fildes)) {
     return asset_manager->Close(fildes);

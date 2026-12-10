@@ -81,11 +81,6 @@ template("loader_final_target") {
     shared_library(original_target_name) {
       forward_variables_from(invoker, "*")
       configs += [ "//starboard/build/config/modular:exports" ]
-      if (_is_aosp) {
-        configs += [
-          "//starboard/aosp/shared/platform_configuration:modular_posix_emu",
-        ]
-      }
     }
   } else if (current_toolchain == starboard_toolchain) {
     not_needed(invoker, "*", TESTONLY_AND_VISIBILITY)
