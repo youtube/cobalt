@@ -227,6 +227,7 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
   base::flat_map<Shell*, ShellData> shell_data_map_;
 
   bool is_visible_ = true;
+  bool is_frozen_ = false;
   // This flag tracks whether we are waiting for the web app to acknowledge
   // becoming visible (Reveal ACK). We need this local copy because the
   // source of truth in PlatformWindowStarboard is not accessible during
@@ -248,6 +249,7 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
   std::set<content::WebContents*> pending_conceal_web_contents_;
   std::set<content::WebContents*> pending_reveal_web_contents_;
 
+  void ApplyInitialWebContentsState(WebContents* web_contents);
   void TrackWebContentsToReveal(content::WebContents* web_contents);
   void RemoveWebContentsToReveal(content::WebContents* web_contents);
   friend class WebContentsTracker;

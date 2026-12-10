@@ -14,15 +14,13 @@
 
 #include "cobalt/shell/browser/migrate_storage_record/migration_manager.h"
 
+#include <map>
 #include <numeric>
 #include <optional>
 #include <string>
 
 #include "base/base_paths.h"
-#include "base/check.h"
 #include "base/command_line.h"
-#include "base/environment.h"
-#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
@@ -30,11 +28,28 @@
 #include "base/run_loop.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_command_line.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
 #include "build/build_config.h"
+#include "build/buildflag.h"
+#include "cobalt/browser/features.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/browser/migrate_storage_record/storage.pb.h"
+#include "cobalt/shell/browser/migrate_storage_record/storage_record_util.h"
+#include "cobalt/shell/common/shell_paths.h"
+#if BUILDFLAG(IS_STARBOARD)
+#include "base/scoped_environment_variable_override.h"
+#include "base/synchronization/lock.h"
+#include "cobalt/shell/browser/migrate_storage_record/legacy_storage_writer.h"
+#endif  // BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_ANDROIDTV)
+#include "base/check.h"
+#include "base/environment.h"
+#include "base/files/file_enumerator.h"
+#include "starboard/common/storage.h"
+#include "starboard/storage.h"
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/test/test_storage_partition.h"
@@ -44,8 +59,7 @@
 #include "net/cookies/cookie_constants.h"
 #include "net/cookies/cookie_inclusion_status.h"
 #include "services/network/test/test_cookie_manager.h"
-#include "starboard/common/storage.h"
-#include "starboard/storage.h"
+#include "services/network/test/test_network_context.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
@@ -54,6 +68,12 @@
 #include "url/origin.h"
 
 namespace {
+
+cobalt::migrate_storage_record::StoragePartitionGetter PartitionGetter(
+    content::StoragePartition* partition) {
+  return base::BindRepeating([](content::StoragePartition* p) { return p; },
+                             base::Unretained(partition));
+}
 
 class MockCookieManager : public network::TestCookieManager {
  public:
@@ -106,9 +126,13 @@ class MockStorageArea : public blink::mojom::StorageArea {
            const std::string& source,
            PutCallback callback) override {
     put_call_count_++;
+    put_sources_.push_back(source);
     if (should_hang_) {
       hanging_callbacks_.push_back(std::move(callback));
       return;
+    }
+    if (!should_fail_) {
+      data_[key] = value;
     }
     if (callback) {
       std::move(callback).Run(!should_fail_);
@@ -117,25 +141,61 @@ class MockStorageArea : public blink::mojom::StorageArea {
   void Delete(const std::vector<uint8_t>& key,
               const std::optional<std::vector<uint8_t>>& client_old_value,
               const std::string& source,
-              DeleteCallback callback) override {}
+              DeleteCallback callback) override {
+    delete_call_count_++;
+    delete_sources_.push_back(source);
+    data_.erase(key);
+    if (callback) {
+      std::move(callback).Run(!should_fail_);
+    }
+  }
   void DeleteAll(
       const std::string& source,
       mojo::PendingRemote<blink::mojom::StorageAreaObserver> new_observer,
-      DeleteAllCallback callback) override {}
-  void Get(const std::vector<uint8_t>& key, GetCallback callback) override {}
+      DeleteAllCallback callback) override {
+    data_.clear();
+    if (callback) {
+      std::move(callback).Run(true);
+    }
+  }
+  void Get(const std::vector<uint8_t>& key, GetCallback callback) override {
+    auto it = data_.find(key);
+    if (it == data_.end()) {
+      std::move(callback).Run(false, {});
+    } else {
+      std::move(callback).Run(true, it->second);
+    }
+  }
   void GetAll(
       mojo::PendingRemote<blink::mojom::StorageAreaObserver> new_observer,
-      GetAllCallback callback) override {}
+      GetAllCallback callback) override {
+    std::vector<blink::mojom::KeyValuePtr> all;
+    for (const auto& [k, v] : data_) {
+      all.push_back(blink::mojom::KeyValue::New(k, v));
+    }
+    std::move(callback).Run(std::move(all));
+  }
   void Checkpoint() override {}
 
   int put_call_count() const { return put_call_count_; }
+  int delete_call_count() const { return delete_call_count_; }
+  const std::vector<std::string>& put_sources() const { return put_sources_; }
+  const std::vector<std::string>& delete_sources() const {
+    return delete_sources_;
+  }
+  std::map<std::vector<uint8_t>, std::vector<uint8_t>>& data() { return data_; }
   void set_should_fail(bool fail) { should_fail_ = fail; }
   void set_should_hang(bool hang) { should_hang_ = hang; }
+  void CloseReceivers() { receivers_.Clear(); }
 
  private:
   int put_call_count_ = 0;
+  int delete_call_count_ = 0;
+  std::vector<std::string> put_sources_;
+  std::vector<std::string> delete_sources_;
   bool should_fail_ = false;
   bool should_hang_ = false;
+  std::map<std::vector<uint8_t>, std::vector<uint8_t>> data_;
   std::vector<PutCallback> hanging_callbacks_;
   mojo::ReceiverSet<blink::mojom::StorageArea> receivers_;
 };
@@ -156,7 +216,10 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
   void Flush() override { flush_call_count_++; }
   void FlushWithStatus(FlushWithStatusCallback callback) override {
     flush_call_count_++;
-    std::move(callback).Run(true);
+    if (drop_flush_with_status_on_call_ == flush_call_count_) {
+      return;
+    }
+    std::move(callback).Run(flush_with_status_result_);
   }
   void PurgeMemory() override { purge_memory_call_count_++; }
   void ApplyPolicyUpdates(std::vector<::storage::mojom::StoragePolicyUpdatePtr>
@@ -167,13 +230,32 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
   int flush_call_count() const { return flush_call_count_; }
   int purge_memory_call_count() const { return purge_memory_call_count_; }
   int put_call_count() const { return storage_area_.put_call_count(); }
+  MockStorageArea& storage_area() { return storage_area_; }
 
   void set_should_fail(bool fail) { storage_area_.set_should_fail(fail); }
+  void set_flush_with_status_result(bool ok) { flush_with_status_result_ = ok; }
+  void set_drop_flush_with_status_on_call(int call_index) {
+    drop_flush_with_status_on_call_ = call_index;
+  }
 
  private:
   int flush_call_count_ = 0;
   int purge_memory_call_count_ = 0;
+  bool flush_with_status_result_ = true;
+  int drop_flush_with_status_on_call_ = 0;
   MockStorageArea storage_area_;
+};
+
+class MockNetworkContext : public network::TestNetworkContext {
+ public:
+  void ClearHttpCache(base::Time start_time,
+                      base::Time end_time,
+                      network::mojom::ClearDataFilterPtr filter,
+                      ClearHttpCacheCallback callback) override {
+    if (callback) {
+      std::move(callback).Run();
+    }
+  }
 };
 
 class MockStoragePartition : public content::TestStoragePartition {
@@ -188,6 +270,28 @@ class MockStoragePartition : public content::TestStoragePartition {
     return &local_storage_control_;
   }
 
+  network::mojom::NetworkContext* GetNetworkContext() override {
+    return &network_context_;
+  }
+
+  void ClearData(uint32_t remove_mask,
+                 uint32_t quota_storage_remove_mask,
+                 content::BrowsingDataFilterBuilder* filter_builder,
+                 StorageKeyPolicyMatcherFunction storage_key_policy_matcher,
+                 network::mojom::CookieDeletionFilterPtr cookie_deletion_filter,
+                 bool perform_storage_cleanup,
+                 const base::Time begin,
+                 const base::Time end,
+                 base::OnceClosure callback) override {
+    if (remove_mask &
+        content::StoragePartition::REMOVE_DATA_MASK_LOCAL_STORAGE) {
+      local_storage_control_.storage_area().data().clear();
+    }
+    if (callback) {
+      std::move(callback).Run();
+    }
+  }
+
   MockCookieManager& cookie_manager() { return cookie_manager_; }
   MockLocalStorageControl& local_storage_control() {
     return local_storage_control_;
@@ -196,8 +300,10 @@ class MockStoragePartition : public content::TestStoragePartition {
  private:
   MockCookieManager cookie_manager_;
   MockLocalStorageControl local_storage_control_;
+  MockNetworkContext network_context_;
 };
 
+#if BUILDFLAG(IS_ANDROIDTV)
 class ScopedStorageTestDirs {
  public:
   ScopedStorageTestDirs() {
@@ -235,6 +341,7 @@ class ScopedStorageTestDirs {
   std::unique_ptr<base::Environment> env_;
   std::optional<std::string> previous_home_;
 };
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 
 }  // namespace
 
@@ -245,21 +352,37 @@ class MigrationManagerTest : public testing::Test {
  protected:
   void SetUp() override {
     MigrationManager::ResetMigrationStatusForTesting();
-
-    base::FilePath cache_dir;
-    base::PathService::Get(base::DIR_CACHE, &cache_dir);
-    base::DeleteFile(cache_dir.AppendASCII("migration_completed.txt"));
+    ASSERT_TRUE(cache_dir_.CreateUniqueTempDir());
+    cache_dir_override_.emplace(base::DIR_CACHE, cache_dir_.GetPath());
+#if !BUILDFLAG(IS_ANDROIDTV)
+    ASSERT_TRUE(user_data_dir_.CreateUniqueTempDir());
+    user_data_dir_override_.emplace(content::SHELL_DIR_USER_DATA,
+                                    user_data_dir_.GetPath());
+#endif  // !BUILDFLAG(IS_ANDROIDTV)
   }
 
   void TearDown() override {
+    task_environment_.RunUntilIdle();
+#if BUILDFLAG(IS_ANDROIDTV)
     SbStorageDeleteRecord(nullptr);
+#else
+    user_data_dir_override_.reset();
+#endif  // BUILDFLAG(IS_ANDROIDTV)
+    cache_dir_override_.reset();
     MigrationManager::ResetMigrationStatusForTesting();
   }
 
+  const base::FilePath& cache_dir() const { return cache_dir_.GetPath(); }
+#if BUILDFLAG(IS_ANDROIDTV)
   const base::FilePath& user_data_dir() const {
     return storage_dirs_.user_data_dir();
   }
   const base::FilePath& home_dir() const { return storage_dirs_.home_dir(); }
+#else
+  const base::FilePath& user_data_dir() const {
+    return user_data_dir_.GetPath();
+  }
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 
   Task GroupTasks(std::vector<Task> tasks) {
     return MigrationManager::GroupTasks(std::move(tasks));
@@ -279,7 +402,8 @@ class MigrationManagerTest : public testing::Test {
   Task CookieTask(content::StoragePartition* partition,
                   std::vector<std::unique_ptr<net::CanonicalCookie>> cookies,
                   scoped_refptr<MigrationState> state) {
-    return MigrationManager::CookieTask(partition, std::move(cookies), state);
+    return MigrationManager::CookieTask(PartitionGetter(partition),
+                                        std::move(cookies), state);
   }
 
   Task LocalStorageTask(
@@ -287,20 +411,27 @@ class MigrationManagerTest : public testing::Test {
       const url::Origin& origin,
       std::vector<std::unique_ptr<std::pair<std::string, std::string>>> pairs,
       scoped_refptr<MigrationState> state) {
-    return MigrationManager::LocalStorageTask(partition, origin,
-                                              std::move(pairs), state);
+    return MigrationManager::LocalStorageTask(PartitionGetter(partition),
+                                              origin, std::move(pairs), state);
   }
 
   base::test::TaskEnvironment& task_environment() { return task_environment_; }
 
  private:
+#if BUILDFLAG(IS_ANDROIDTV)
   // Declared before `task_environment_` so `HOME` is only mutated before
   // ThreadPool worker threads start and restored after they shut down.
   ScopedStorageTestDirs storage_dirs_;
-  base::ScopedPathOverride cache_dir_override_{base::DIR_CACHE};
+#endif  // BUILDFLAG(IS_ANDROIDTV)
   base::test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::MainThreadType::IO,
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir cache_dir_;
+  std::optional<base::ScopedPathOverride> cache_dir_override_;
+#if !BUILDFLAG(IS_ANDROIDTV)
+  base::ScopedTempDir user_data_dir_;
+  std::optional<base::ScopedPathOverride> user_data_dir_override_;
+#endif  // !BUILDFLAG(IS_ANDROIDTV)
 };
 
 // --- General State and Utility Tests ---
@@ -573,6 +704,55 @@ TEST_F(MigrationManagerTest, LocalStorageTaskTest) {
   EXPECT_EQ(InjectionResult::kSuccess, state->local_storage_result.load());
   EXPECT_EQ(2, partition.local_storage_control().put_call_count());
   EXPECT_EQ(1, partition.local_storage_control().flush_call_count());
+  for (const std::string& source :
+       partition.local_storage_control().storage_area().put_sources()) {
+    EXPECT_EQ("migration\n", source);
+  }
+}
+
+TEST_F(MigrationManagerTest, LocalStorageTaskTimeoutTest) {
+  MockStoragePartition partition;
+  partition.local_storage_control().storage_area().set_should_hang(true);
+  auto state = base::MakeRefCounted<MigrationState>();
+
+  std::vector<std::unique_ptr<std::pair<std::string, std::string>>> pairs;
+  pairs.push_back(
+      std::make_unique<std::pair<std::string, std::string>>("key1", "value1"));
+
+  bool done = false;
+  Task task =
+      LocalStorageTask(static_cast<content::StoragePartition*>(&partition),
+                       url::Origin::Create(GURL("https://example.com")),
+                       std::move(pairs), state);
+  std::move(task).Run(base::BindOnce([](bool* flag) { *flag = true; }, &done));
+
+  task_environment().FastForwardBy(base::Seconds(3));
+  EXPECT_TRUE(done);
+  EXPECT_EQ(InjectionResult::kTimeout, state->local_storage_result.load());
+}
+
+TEST_F(MigrationManagerTest, LocalStorageTaskDisconnectTest) {
+  MockStoragePartition partition;
+  partition.local_storage_control().storage_area().set_should_hang(true);
+  auto state = base::MakeRefCounted<MigrationState>();
+
+  std::vector<std::unique_ptr<std::pair<std::string, std::string>>> pairs;
+  pairs.push_back(
+      std::make_unique<std::pair<std::string, std::string>>("key1", "value1"));
+
+  bool done = false;
+  Task task =
+      LocalStorageTask(static_cast<content::StoragePartition*>(&partition),
+                       url::Origin::Create(GURL("https://example.com")),
+                       std::move(pairs), state);
+  std::move(task).Run(base::BindOnce([](bool* flag) { *flag = true; }, &done));
+  task_environment().RunUntilIdle();
+  ASSERT_FALSE(done);
+
+  partition.local_storage_control().storage_area().CloseReceivers();
+  task_environment().RunUntilIdle();
+  EXPECT_TRUE(done);
+  EXPECT_EQ(InjectionResult::kError, state->local_storage_result.load());
 }
 
 TEST_F(MigrationManagerTest, LocalStorageTaskFailureTest) {
@@ -597,8 +777,18 @@ TEST_F(MigrationManagerTest, LocalStorageTaskFailureTest) {
   EXPECT_EQ(InjectionResult::kError, state->local_storage_result.load());
 }
 
+// --- Rollback compatibility tests ---
+
+TEST_F(MigrationManagerTest, GetApplicationKeyMatchesC25) {
+  // base64url("https://www.youtube.com/tv") with padding; query/ref ignored.
+  EXPECT_EQ("aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY=",
+            GetApplicationKey(GURL("https://www.youtube.com/tv")));
+  EXPECT_EQ("aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY=",
+            GetApplicationKey(GURL("https://www.youtube.com/tv?launch=x#r")));
+}
+
 #if BUILDFLAG(IS_ANDROIDTV)
-// The optimized migration is Android TV only (see kOptimizeMigration).
+// The optimized migration path is Android TV only (see kOptimizeMigration).
 namespace {
 
 size_t CountStarboardStorageFiles(const base::FilePath& dir) {
@@ -621,7 +811,8 @@ TEST_F(MigrationManagerTest,
   base::HistogramTester histograms;
 
   base::RunLoop run_loop;
-  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  MigrationManager::RunMigration(PartitionGetter(&partition),
+                                 run_loop.QuitClosure());
   run_loop.Run();
   task_environment().RunUntilIdle();
 
@@ -649,7 +840,8 @@ TEST_F(MigrationManagerTest,
 
   base::HistogramTester second_launch;
   base::RunLoop second_loop;
-  MigrationManager::RunMigration(&partition, second_loop.QuitClosure());
+  MigrationManager::RunMigration(PartitionGetter(&partition),
+                                 second_loop.QuitClosure());
   second_loop.Run();
   second_launch.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
                                    MigrationOutcome::kFastPath, 1);
@@ -669,7 +861,8 @@ TEST_F(MigrationManagerTest,
   {
     base::HistogramTester histograms;
     base::RunLoop run_loop;
-    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    MigrationManager::RunMigration(PartitionGetter(&partition),
+                                   run_loop.QuitClosure());
     run_loop.Run();
     task_environment().RunUntilIdle();
 
@@ -685,7 +878,8 @@ TEST_F(MigrationManagerTest,
   {
     base::HistogramTester histograms;
     base::RunLoop run_loop;
-    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    MigrationManager::RunMigration(PartitionGetter(&partition),
+                                   run_loop.QuitClosure());
     run_loop.Run();
     task_environment().RunUntilIdle();
 
@@ -700,7 +894,8 @@ TEST_F(MigrationManagerTest,
   {
     base::HistogramTester histograms;
     base::RunLoop run_loop;
-    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    MigrationManager::RunMigration(PartitionGetter(&partition),
+                                   run_loop.QuitClosure());
     run_loop.Run();
     histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
                                   MigrationOutcome::kFastPath, 1);
@@ -722,7 +917,8 @@ TEST_F(MigrationManagerTest,
 
     base::HistogramTester histograms;
     base::RunLoop run_loop;
-    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    MigrationManager::RunMigration(PartitionGetter(&partition),
+                                   run_loop.QuitClosure());
     run_loop.Run();
     task_environment().RunUntilIdle();
 
@@ -761,7 +957,8 @@ TEST_F(MigrationManagerTest,
 
     base::HistogramTester histograms;
     base::RunLoop run_loop;
-    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    MigrationManager::RunMigration(PartitionGetter(&partition),
+                                   run_loop.QuitClosure());
     run_loop.Run();
     task_environment().RunUntilIdle();
 
@@ -784,7 +981,8 @@ TEST_F(MigrationManagerTest,
   MockStoragePartition partition;
   base::HistogramTester histograms;
   base::RunLoop run_loop;
-  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  MigrationManager::RunMigration(PartitionGetter(&partition),
+                                 run_loop.QuitClosure());
   run_loop.Run();
   task_environment().RunUntilIdle();
 
@@ -812,7 +1010,8 @@ TEST_F(MigrationManagerTest,
   base::HistogramTester histograms;
 
   base::RunLoop run_loop;
-  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  MigrationManager::RunMigration(PartitionGetter(&partition),
+                                 run_loop.QuitClosure());
   run_loop.Run();
   task_environment().RunUntilIdle();
 
@@ -823,6 +1022,567 @@ TEST_F(MigrationManagerTest,
   EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
 }
 #endif  // BUILDFLAG(IS_ANDROIDTV)
+
+#if BUILDFLAG(IS_STARBOARD)
+namespace {
+
+class InMemoryStorageRecords {
+ public:
+  StorageRecordCallbacks AsCallbacks() {
+    StorageRecordCallbacks cb;
+    cb.read = base::BindRepeating(&InMemoryStorageRecords::Read,
+                                  base::Unretained(this));
+    cb.write = base::BindRepeating(&InMemoryStorageRecords::Write,
+                                   base::Unretained(this));
+    cb.remove = base::BindRepeating(&InMemoryStorageRecords::Remove,
+                                    base::Unretained(this));
+    return cb;
+  }
+
+  void Seed(const std::string& name, const std::string& bytes) {
+    base::AutoLock lock(lock_);
+    records_[name] = bytes;
+  }
+
+  std::optional<std::string> Get(const std::string& name) const {
+    base::AutoLock lock(lock_);
+    auto it = records_.find(name);
+    if (it == records_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+
+ private:
+  base::expected<std::string, StorageRecordReadError> Read(
+      const std::string& name,
+      size_t max_bytes) {
+    base::AutoLock lock(lock_);
+    auto it = records_.find(name);
+    if (it == records_.end() || it->second.empty()) {
+      return base::unexpected(StorageRecordReadError::kAbsentOrEmpty);
+    }
+    if (it->second.size() > max_bytes) {
+      return base::unexpected(StorageRecordReadError::kTooLarge);
+    }
+    return it->second;
+  }
+
+  bool Write(const std::string& name, const std::string& bytes) {
+    base::AutoLock lock(lock_);
+    records_[name] = bytes;
+    return true;
+  }
+
+  bool Remove(const std::string& name) {
+    base::AutoLock lock(lock_);
+    return records_.erase(name) > 0;
+  }
+
+  mutable base::Lock lock_;
+  std::map<std::string, std::string> records_;
+};
+
+ReconcileResult RunMigrationSync(content::StoragePartition* partition) {
+  ReconcileResult out;
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(
+      PartitionGetter(partition),
+      base::BindOnce(
+          [](ReconcileResult* out, base::OnceClosure quit,
+             ReconcileResult result) {
+            *out = std::move(result);
+            std::move(quit).Run();
+          },
+          &out, run_loop.QuitClosure()));
+  run_loop.Run();
+  return out;
+}
+
+}  // namespace
+
+TEST_F(MigrationManagerTest, LegacyStorageRecordRoundTripsThroughImporter) {
+  constexpr char kIds[] = "yt.leanback.default::available-identities";
+  constexpr char kLast[] = "yt.leanback.default::last-identity-used";
+  url::Origin origin = url::Origin::Create(GURL("https://www.youtube.com/tv"));
+  std::string record = SerializeLegacyStorageRecord(
+      origin, {{kIds, "{\"data\":{\"g\":1}}"}, {kLast, "{\"data\":\"g\"}"}});
+  ASSERT_EQ("SAV1", record.substr(0, 4));
+  cobalt::storage::Storage storage;
+  ASSERT_TRUE(storage.ParseFromString(record.substr(4)));
+
+  auto items = ToLocalStorageItems(origin, storage);
+  ASSERT_EQ(2u, items.size());
+  std::map<std::string, std::string> got;
+  for (const auto& item : items) {
+    got[item->first] = item->second;
+  }
+  EXPECT_EQ("{\"data\":{\"g\":1}}", got[kIds]);
+  EXPECT_EQ("{\"data\":\"g\"}", got[kLast]);
+}
+
+TEST_F(MigrationManagerTest, RunMigrationKeepsNamedRecordDeletesFallback) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+
+  const std::string named_key = GetApplicationKey(url);
+  records.Seed(named_key, "SAV1");
+  records.Seed("", "SAV1");
+
+  MockStoragePartition partition;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ("SAV1", records.Get(named_key));
+  EXPECT_FALSE(records.Get("").has_value());
+}
+
+TEST_F(MigrationManagerTest,
+       RunMigrationSkipsMissingRecordAndWritesUserDataSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  MockStoragePartition partition;
+  base::HistogramTester histograms;
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kRecordInvalid, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kSkipped, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.SentinelWriteResult",
+                                SentinelWriteResult::kSuccess, 1);
+  EXPECT_TRUE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+  EXPECT_FALSE(
+      base::PathExists(cache_dir().Append(kMigrationSentinelFileName)));
+
+  ASSERT_TRUE(base::DeletePathRecursively(cache_dir()));
+  ASSERT_TRUE(base::CreateDirectory(cache_dir()));
+
+  base::HistogramTester second_launch;
+  ReconcileResult second_result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+  EXPECT_TRUE(second_result.ok);
+  second_launch.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                   MigrationOutcome::kFastPath, 1);
+}
+
+TEST_F(MigrationManagerTest,
+       RunMigrationSkipsMissingRecordForNonDefaultUrlWithoutFallback) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  records.Seed("", "SA");
+
+  base::test::ScopedCommandLine command_line;
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kInitialURL, "https://www.youtube.com/tv/custom");
+  MockStoragePartition partition;
+  base::HistogramTester histograms;
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kRecordInvalid, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kSkipped, 1);
+  EXPECT_FALSE(records.Get("").has_value());
+  EXPECT_TRUE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+
+TEST_F(MigrationManagerTest,
+       SentinelColocatedInUserDataAndDeletesStaleCredentialsOnEmptyRecord) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  records.Seed(GetApplicationKey(url), "SAV1");
+
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  auto& area_data = partition.local_storage_control().storage_area().data();
+  const auto kIdsKey =
+      EncodeLocalStorageString("yt.leanback.default::available-identities");
+  const auto kLastKey =
+      EncodeLocalStorageString("yt.leanback.default::last-identity-used");
+  const auto kTokensKey = EncodeLocalStorageString(kCachedAccessTokensKey);
+  area_data[kIdsKey] = EncodeLocalStorageString("stale-ids");
+  area_data[kLastKey] = EncodeLocalStorageString("stale-last");
+  area_data[kTokensKey] = EncodeLocalStorageString("stale-tokens");
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_TRUE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)))
+      << "Sentinel must be written inside SHELL_DIR_USER_DATA.";
+  EXPECT_EQ(0u, area_data.count(kIdsKey))
+      << "Stale available-identities must be deleted on signed-out SAV1.";
+  EXPECT_EQ(0u, area_data.count(kLastKey))
+      << "Stale last-identity-used must be deleted on signed-out SAV1.";
+  EXPECT_EQ(0u, area_data.count(kTokensKey))
+      << "Stale cached-access-tokens must be deleted on signed-out SAV1.";
+}
+
+TEST_F(MigrationManagerTest,
+       NonFastPathPrunesStaleMirroredKeysWhenHasDataToMigrate) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+
+  constexpr char kIds[] = "yt.leanback.default::available-identities";
+  constexpr char kParentCode[] = "yt.leanback.default::PARENT_CODE";
+  constexpr char kPref[] = "yt.leanback.default::some-preference";
+  records.Seed(GetApplicationKey(url),
+               SerializeLegacyStorageRecord(origin, {{kIds, "new-ids"}}));
+
+  MockStoragePartition partition;
+  auto& area = partition.local_storage_control().storage_area();
+  area.data()[EncodeLocalStorageString(kIds)] =
+      EncodeLocalStorageString("old-ids");
+  area.data()[EncodeLocalStorageString(kParentCode)] =
+      EncodeLocalStorageString("stale-pin");
+  area.data()[EncodeLocalStorageString(kCachedAccessTokensKey)] =
+      EncodeLocalStorageString("stale-tok");
+  area.data()[EncodeLocalStorageString(kPref)] =
+      EncodeLocalStorageString("keep-pref");
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ(EncodeLocalStorageString("new-ids"),
+            area.data()[EncodeLocalStorageString(kIds)]);
+  EXPECT_EQ(0u, area.data().count(EncodeLocalStorageString(kParentCode)));
+  EXPECT_EQ(
+      0u, area.data().count(EncodeLocalStorageString(kCachedAccessTokensKey)));
+  EXPECT_EQ(EncodeLocalStorageString("keep-pref"),
+            area.data()[EncodeLocalStorageString(kPref)]);
+  ASSERT_FALSE(area.delete_sources().empty());
+  for (const std::string& source : area.delete_sources()) {
+    EXPECT_EQ(kReconcileSource, source);
+  }
+}
+
+TEST_F(MigrationManagerTest, PromotesLegacyCacheSentinelAndDigestToUserData) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  const std::string record = "SAV1";
+  const std::string digest = ComputeLegacyRecordDigest(record);
+  records.Seed(GetApplicationKey(url), record);
+
+  const base::FilePath legacy_sentinel =
+      cache_dir().Append(kMigrationSentinelFileName);
+  const base::FilePath legacy_digest =
+      cache_dir().Append(kLegacyRecordDigestFileName);
+  ASSERT_TRUE(base::WriteFile(legacy_sentinel, "0-0-0"));
+  ASSERT_TRUE(base::WriteFile(legacy_digest, digest));
+
+  MockStoragePartition partition;
+  base::HistogramTester histograms;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ(digest, result.verified_on_disk_digest);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kFastPath, 1);
+  histograms.ExpectTotalCount("Cobalt.StorageMigration.FastPathDuration", 1);
+
+  std::string promoted_sentinel;
+  std::string promoted_digest;
+  ASSERT_TRUE(base::ReadFileToString(
+      user_data_dir().Append(kMigrationSentinelFileName), &promoted_sentinel));
+  ASSERT_TRUE(base::ReadFileToString(
+      user_data_dir().Append(kLegacyRecordDigestFileName), &promoted_digest));
+  EXPECT_EQ("0-0-0", promoted_sentinel);
+  EXPECT_EQ(digest, promoted_digest);
+  EXPECT_FALSE(base::PathExists(legacy_sentinel));
+  EXPECT_FALSE(base::PathExists(legacy_digest));
+}
+
+TEST_F(MigrationManagerTest, FastPathRetriesDeletingStrandedFallbackRecord) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+
+  ASSERT_TRUE(base::WriteFile(
+      user_data_dir().Append(kMigrationSentinelFileName), "0-0-0"));
+  records.Seed("", "SAV1");
+
+  MockStoragePartition partition;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_FALSE(records.Get("").has_value())
+      << "Fast-path startup must retry deleting stranded fallback record.";
+}
+
+#if !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+TEST_F(MigrationManagerTest, FallbackDeleteDoesNotOpenWithOCreat) {
+  base::ScopedTempDir home;
+  ASSERT_TRUE(home.CreateUniqueTempDir());
+  base::ScopedEnvironmentVariableOverride home_override("HOME",
+                                                        home.GetPath().value());
+  const base::FilePath fallback = home.GetPath().Append(".starboard.storage");
+  ASSERT_FALSE(base::PathExists(fallback));
+
+  EXPECT_FALSE(GetStorageRecordCallbacks().remove.Run(""));
+  EXPECT_FALSE(base::PathExists(fallback));
+}
+#endif  // !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+
+TEST_F(MigrationManagerTest,
+       DigestPromotionFailureLeavesLegacyMarkersIntactAndReturnsNotOk) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+
+  const base::FilePath legacy_sentinel =
+      cache_dir().Append(kMigrationSentinelFileName);
+  const base::FilePath legacy_digest =
+      cache_dir().Append(kLegacyRecordDigestFileName);
+  ASSERT_TRUE(base::WriteFile(legacy_sentinel, "0-0-0"));
+  // Exceeds the 128-byte cap read during legacy metadata promotion.
+  ASSERT_TRUE(base::WriteFile(legacy_digest, std::string(200, 'A')));
+
+  MockStoragePartition partition;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kLegacyRecordDigestFileName)));
+  EXPECT_TRUE(base::PathExists(legacy_sentinel));
+  EXPECT_TRUE(base::PathExists(legacy_digest));
+}
+
+TEST_F(MigrationManagerTest, KillSwitchSkipsLaunchOneCleanup) {
+  base::test::ScopedFeatureList features;
+  features.InitAndDisableFeature(features::kCobaltLegacyRollbackRecord);
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  const std::string named_key = GetApplicationKey(url);
+  records.Seed(named_key, "SAV1");
+  records.Seed("", "SAV1");
+
+  MockStoragePartition partition;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ("SAV1", records.Get(named_key));
+  EXPECT_EQ("SAV1", records.Get(""));
+  EXPECT_FALSE(records.Get(kC27CleanupManifestRecordName).has_value());
+}
+
+TEST_F(MigrationManagerTest, TruncatedRecordReturnsNotOkOnLaunchOne) {
+  base::HistogramTester histograms;
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  records.Seed(GetApplicationKey(url), "SA");
+  records.Seed("", "SAV1");
+
+  MockStoragePartition partition;
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+  EXPECT_EQ("SAV1", records.Get(""));
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kSizeTooSmall, 1);
+}
+
+TEST_F(MigrationManagerTest,
+       LaunchOneLocalStorageFailureReturnsNotOkAndSkipsSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  records.Seed(
+      GetApplicationKey(url),
+      SerializeLegacyStorageRecord(
+          origin, {{"yt.leanback.default::available-identities", "ids-v1"}}));
+
+  MockStoragePartition partition;
+  partition.local_storage_control().set_should_fail(true);
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+
+TEST_F(MigrationManagerTest, PruneFlushFailureReturnsNotOkAndSkipsSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  constexpr char kIds[] = "yt.leanback.default::available-identities";
+  constexpr char kParentCode[] = "yt.leanback.default::PARENT_CODE";
+  records.Seed(GetApplicationKey(url),
+               SerializeLegacyStorageRecord(origin, {{kIds, "new-ids"}}));
+
+  MockStoragePartition partition;
+  auto& area = partition.local_storage_control().storage_area();
+  area.data()[EncodeLocalStorageString(kParentCode)] =
+      EncodeLocalStorageString("1234");
+  partition.local_storage_control().set_flush_with_status_result(false);
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+
+// On Launch #1 after upgrading from C25, if LevelDB fails to flush migrated
+// localStorage keys (even with no stale keys to prune), migration must report
+// not-ok and skip writing the sentinel so the next boot retries instead of
+// signing out.
+TEST_F(MigrationManagerTest,
+       LaunchOneLocalStorageFlushFailureReturnsNotOkAndSkipsSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  records.Seed(
+      GetApplicationKey(url),
+      SerializeLegacyStorageRecord(
+          origin, {{"yt.leanback.default::available-identities", "ids-v1"}}));
+
+  MockStoragePartition partition;
+  partition.local_storage_control().set_flush_with_status_result(false);
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+
+TEST_F(MigrationManagerTest,
+       PruneFlushDroppedCallbackReturnsNotOkAndSkipsSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  constexpr char kIds[] = "yt.leanback.default::available-identities";
+  constexpr char kParentCode[] = "yt.leanback.default::PARENT_CODE";
+  records.Seed(GetApplicationKey(url),
+               SerializeLegacyStorageRecord(origin, {{kIds, "new-ids"}}));
+
+  MockStoragePartition partition;
+  auto& area = partition.local_storage_control().storage_area();
+  area.data()[EncodeLocalStorageString(kParentCode)] =
+      EncodeLocalStorageString("1234");
+  // Let the initial LocalStorageTask flush succeed and drop only the prune
+  // flush callback (simulating a Mojo disconnect during pruning).
+  partition.local_storage_control().set_drop_flush_with_status_on_call(2);
+
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_EQ(2, partition.local_storage_control().flush_call_count());
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+
+TEST_F(MigrationManagerTest,
+       LaunchOneLocalStorageFlushDroppedCallbackReturnsNotOkAndSkipsSentinel) {
+  InMemoryStorageRecords records;
+  ScopedStorageRecordCallbacksForTesting scoped_callbacks(
+      records.AsCallbacks());
+  base::test::ScopedCommandLine command_line;
+  const GURL url("https://127.0.0.1:8443/tv/");
+  const url::Origin origin = url::Origin::Create(url);
+  command_line.GetProcessCommandLine()->AppendSwitchASCII(switches::kInitialURL,
+                                                          url.spec());
+  records.Seed(
+      GetApplicationKey(url),
+      SerializeLegacyStorageRecord(
+          origin, {{"yt.leanback.default::available-identities", "ids-v1"}}));
+
+  MockStoragePartition partition;
+  partition.local_storage_control().set_drop_flush_with_status_on_call(1);
+  ReconcileResult result = RunMigrationSync(&partition);
+  task_environment().RunUntilIdle();
+
+  EXPECT_EQ(1, partition.local_storage_control().flush_call_count());
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(
+      base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 }  // namespace migrate_storage_record
 }  // namespace cobalt

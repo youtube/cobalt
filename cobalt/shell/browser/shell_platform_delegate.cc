@@ -252,6 +252,7 @@ void ShellPlatformDelegate::OnReveal() {
 
 void ShellPlatformDelegate::OnFreeze() {
   CHECK(!IsVisible());
+  is_frozen_ = true;
 
   // In frozen state the process may not be scheduled for execution, so we
   // tell the hang watcher to ignore this period of inactivity.
@@ -264,6 +265,7 @@ void ShellPlatformDelegate::OnFreeze() {
 
 void ShellPlatformDelegate::OnUnfreeze() {
   CHECK(!IsVisible());
+  is_frozen_ = false;
 
   // Keep HangWatcher suspended while hidden; it resumes if/when revealed.
 
@@ -437,6 +439,16 @@ void ShellPlatformDelegate::CompleteConcealAfterMediaBarrier(
       web_contents));
 }
 
+void ShellPlatformDelegate::ApplyInitialWebContentsState(
+    WebContents* web_contents) {
+  if (!is_visible_) {
+    TrackWebContentsToReveal(web_contents);
+  }
+  if (is_frozen_) {
+    web_contents->SetPageFrozen(true);
+  }
+}
+
 #if !defined(USE_AURA) || !BUILDFLAG(IS_STARBOARD)
 bool ShellPlatformDelegate::HasPlatformWindow() const {
   return true;
@@ -445,9 +457,7 @@ bool ShellPlatformDelegate::HasPlatformWindow() const {
 void ShellPlatformDelegate::DidCreateOrAttachWebContents(
     Shell* shell,
     WebContents* web_contents) {
-  if (!is_visible_) {
-    TrackWebContentsToReveal(web_contents);
-  }
+  ApplyInitialWebContentsState(web_contents);
 }
 #endif
 
