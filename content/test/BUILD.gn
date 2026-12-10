@@ -3101,6 +3101,7 @@ test("content_unittests") {
   ]
 
   if (is_cobalt) {
+    sources += [ "../browser/gpu/gpu_disk_cache_factory_unittest.cc" ]
     sources -= [
       "../browser/bluetooth/bluetooth_allowed_devices_unittest.cc",
       "../browser/bluetooth/bluetooth_blocklist_unittest.cc",

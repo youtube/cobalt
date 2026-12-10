@@ -978,6 +978,21 @@ void FeatureInfo::InitializeFeatures() {
 #else
       gl_version_info_->is_angle;
 #endif  // BUILDFLAG(IS_IOS)
+#if BUILDFLAG(IS_COBALT)
+  // On ES3 ANGLE-over-GLES drivers lacking GL_EXT_texture_storage and
+  // GL_APPLE_texture_format_BGRA8888 (e.g. PowerVR Rogue), exposing BGRA
+  // renderbuffers causes Skia to select BGRA_8888 and fall back from immutable
+  // glTexStorage2D to mutable glTexImage2D(GL_BGRA_EXT). Only do this for
+  // ES2/ES3 (compositor/raster) contexts when texture storage is enabled,
+  // matching the texture-storage handling above and leaving WebGL/WebGPU
+  // untouched.
+  if (texture_storage_incompatible_with_bgra && has_texture_storage &&
+      (context_type_ == CONTEXT_TYPE_OPENGLES2 ||
+       context_type_ == CONTEXT_TYPE_OPENGLES3 ||
+       context_type_ == CONTEXT_TYPE_OPENGLES31_FOR_TESTING)) {
+    enable_render_buffer_bgra = false;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (enable_render_buffer_bgra) {
     feature_flags_.ext_render_buffer_format_bgra8888 = true;

@@ -18,6 +18,7 @@
 #include <memory>
 #include <string_view>
 
+#include "base/compiler_specific.h"
 #include "base/strings/string_split.h"
 #include "starboard/egl.h"
 #include "starboard/extension/configuration.h"
@@ -39,6 +40,24 @@ namespace {
 // per display refresh.
 constexpr int kDefaultEglSwapInterval = 1;
 
+// Returns the platform's CobaltEglSwapInterval(), or the default if the
+// platform does not provide one.
+//
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
+int GetPlatformEglSwapInterval() {
+  const auto* configuration =
+      static_cast<const CobaltExtensionConfigurationApi*>(
+          SbSystemGetExtension(kCobaltExtensionConfigurationName));
+  if (configuration &&
+      strcmp(configuration->name, kCobaltExtensionConfigurationName) == 0 &&
+      configuration->version >= 1 && configuration->CobaltEglSwapInterval) {
+    return configuration->CobaltEglSwapInterval();
+  }
+  return kDefaultEglSwapInterval;
+}
+
 // The window surface on Starboard platforms. It exists to swap at the
 // platform's CobaltEglSwapInterval() while vsync is enabled, as Cobalt 25 did.
 // It is ref-counted and created by GLOzoneEGLStarboard::CreateViewGLSurface(),
@@ -50,17 +69,7 @@ class GLSurfaceEGLStarboard : public gl::NativeViewGLSurfaceEGL {
 
  protected:
   int GetVSyncEnabledSwapInterval() const override {
-    static const int swap_interval = [] {
-      const auto* configuration =
-          static_cast<const CobaltExtensionConfigurationApi*>(
-              SbSystemGetExtension(kCobaltExtensionConfigurationName));
-      if (configuration &&
-          strcmp(configuration->name, kCobaltExtensionConfigurationName) == 0 &&
-          configuration->version >= 1 && configuration->CobaltEglSwapInterval) {
-        return configuration->CobaltEglSwapInterval();
-      }
-      return kDefaultEglSwapInterval;
-    }();
+    static const int swap_interval = GetPlatformEglSwapInterval();
     return swap_interval;
   }
 
@@ -295,6 +304,14 @@ bool GLOzoneEGLStarboard::HasAnglePlatformExtension(const char* extensions) {
 }
 
 // static
+bool GLOzoneEGLStarboard::IsAngleEglVersion(const char* version) {
+  if (!version) {
+    return false;
+  }
+  return std::string_view(version).find("(ANGLE ") != std::string_view::npos;
+}
+
+// static
 gl::GLFunctionPointerType GLOzoneEGLStarboard::ResolveStarboardProcAddress(
     const char* name,
     const SbEglInterface* egl,
@@ -328,12 +345,38 @@ void* GLOzoneEGLStarboard::GetStarboardProcAddressForANGLE(const char* name) {
 
 // static
 bool GLOzoneEGLStarboard::IsStarboardEglANGLE() {
-  const SbEglInterface* egl = SbGetEglInterface();
+  return IsStarboardEglANGLE(SbGetEglInterface());
+}
+
+// static
+bool GLOzoneEGLStarboard::IsStarboardEglANGLE(const SbEglInterface* egl) {
   if (!egl || !egl->eglQueryString) {
     return false;
   }
-  return HasAnglePlatformExtension(
-      egl->eglQueryString(SB_EGL_NO_DISPLAY, SB_EGL_EXTENSIONS));
+  const char* client_extensions =
+      egl->eglQueryString(SB_EGL_NO_DISPLAY, SB_EGL_EXTENSIONS);
+  if (!HasAnglePlatformExtension(client_extensions)) {
+    // Drain any EGL_BAD_DISPLAY left by a legacy EGL 1.4 driver that does not
+    // support querying client extensions on EGL_NO_DISPLAY.
+    if (!client_extensions && egl->eglGetError) {
+      egl->eglGetError();
+    }
+    return false;
+  }
+  // Note: querying EGL_NO_DISPLAY inspects the loader's version string (e.g.
+  // "1.5 Android META-EGL" vs "1.5 (ANGLE ...)"), so it distinguishes Android
+  // META-EGL from direct Starboard ANGLE but cannot detect ANGLE loaded behind
+  // Android's system META-EGL driver.
+  const char* version = egl->eglQueryString(SB_EGL_NO_DISPLAY, SB_EGL_VERSION);
+  if (!version) {
+    // Drain any EGL_BAD_DISPLAY left by an EGL 1.4 driver that advertises
+    // EGL_ANGLE_platform_angle without supporting EGL_NO_DISPLAY EGL_VERSION.
+    if (egl->eglGetError) {
+      egl->eglGetError();
+    }
+    return false;
+  }
+  return IsAngleEglVersion(version);
 }
 
 GLOzoneEGLStarboard::GLOzoneEGLStarboard() = default;

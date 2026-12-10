@@ -336,6 +336,7 @@ static_library("starboard_platform") {
 
   if (is_starboard) {
     sources -= [
+      "android_media_session_client.cc",
       "crash_handler.cc",
       "crash_handler.h",
     ]
@@ -350,9 +351,12 @@ static_library("starboard_platform") {
       "//starboard/shared/stub/speech_synthesis_is_supported.cc",
       "//starboard/shared/stub/speech_synthesis_speak.cc",
       "//starboard/shared/stub/system_network_is_disconnected.cc",
+      "android_media_session_client_aosp.cc",
       "asset_manager.cc",
       "asset_manager.h",
       "elf_loader_file_open.cc",
+      "memory_mapped_file.cc",
+      "memory_mapped_file.h",
       "posix_emu/access.cc",
       "posix_emu/alarm.cc",
       "posix_emu/dirent.cc",
@@ -470,6 +474,7 @@ test("starboard_platform_tests") {
               "audio_renderer_sink_android_test.cc",
               "audio_track_audio_sink_type_test.cc",
               "drm_session_id_mapper_test.cc",
+              "drm_system_test.cc",
               "media_capabilities_cache_test.cc",
               "media_codec_decoder_test.cc",
               "media_codec_video_decoder_helpers_test.cc",

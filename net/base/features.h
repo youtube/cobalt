@@ -849,6 +849,13 @@ NET_EXPORT extern const base::FeatureParam<int>
 // unknown-origin synthetic QUIC lookup.
 NET_EXPORT extern const base::FeatureParam<bool>
     kCobaltQuicMarkBrokenOnBlackhole;
+
+// Bounds SimpleIndex write-to-disk postponement under continuous cache access,
+// so a dirty index is written at most `kCobaltSimpleCacheIndexMaxWriteDelay`
+// after its first unsaved change.
+NET_EXPORT BASE_DECLARE_FEATURE(kCobaltSimpleCacheIndexBound);
+NET_EXPORT extern const base::FeatureParam<base::TimeDelta>
+    kCobaltSimpleCacheIndexMaxWriteDelay;
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace net::features

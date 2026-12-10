@@ -151,7 +151,7 @@ if (is_ios && target_platform == "tvos") {
     data_deps = [ "//tools/v8_context_snapshot" ]
 
     bundle_identifier = cobalt_bundle_identifier
-    entitlements_path = "//cobalt/shell/app/tvos-entitlements.plist"
+    entitlements_path = "//build/config/ios/entitlements.plist"
     info_plist = cobalt_info_plist
   }
 
@@ -393,8 +393,10 @@ test("cobalt_unittests") {
     "//cobalt/shell/browser/h5vcc_scheme_url_loader_factory_unittest.cc",
     "//cobalt/shell/browser/picture_in_picture/picture_in_picture_window_manager_unittest.cc",
     "//cobalt/shell/browser/splash_cache_unittest.cc",
+    "//cobalt/shell/browser/splash_video_webm_indexer_unittest.cc",
     "//components/services/storage/dom_storage/dom_storage_database_unittest.cc",
     "//components/services/storage/service_worker/service_worker_storage_unittest.cc",
+    "//content/browser/gpu/gpu_disk_cache_factory_unittest.cc",
   ]
 
   # On tvOS (is_ios), MessagePumpType::DEFAULT uses MessagePumpCFRunLoop.
@@ -453,6 +455,7 @@ test("cobalt_unittests") {
   if (!is_android) {
     sources += [
       "//cobalt/shell/browser/lifecycle_unittest.cc",
+      "//cobalt/shell/browser/native_splash_video_player_unittest.cc",
       "//cobalt/shell/browser/splash_screen_metrics_unittest.cc",
       "//cobalt/shell/browser/splash_screen_unittest.cc",
     ]
@@ -500,12 +503,15 @@ test("cobalt_unittests") {
     "//components/services/storage/public/cpp",
     "//components/variations",
     "//components/variations/service",
+    "//components/variations/service:buildflags",
     "//content/test:test_support",
     "//gin",
     "//gin:gin_test",
+    "//gpu/ipc/host",
     "//media:test_support",
     "//mojo/core/embedder",
     "//mojo/core/test:run_all_unittests",
+    "//net:test_support",
     "//net/traffic_annotation:test_support",
     "//services/network/public/cpp",
     "//sql",
@@ -537,11 +543,18 @@ test("cobalt_unittests") {
   }
 
   if (use_starboard_media) {
-    deps += [ "//cobalt/media/service:unit_tests" ]
+    deps += [
+      "//cobalt/media/audio:unit_tests",
+      "//cobalt/media/service:unit_tests",
+      "//content/renderer/media/cobalt:unit_tests",
+    ]
   }
 
   if (is_starboard) {
-    deps += [ "//ui/ozone/platform/starboard" ]
+    deps += [
+      "//cobalt/browser/media_session:unit_tests",
+      "//ui/ozone/platform/starboard",
+    ]
   }
 
   if (is_android) {
@@ -570,9 +583,6 @@ test("cobalt_unittests") {
   }
 
   if (enable_in_app_dial) {
-    deps += [
-      "//cobalt/browser/dial",
-      "//net:test_support",
-    ]
+    deps += [ "//cobalt/browser/dial" ]
   }
 }

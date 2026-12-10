@@ -30,6 +30,16 @@ if (starboard_target_type == "") {
   }
 }
 
+# On Android, a Starboard shared library is the app's native library, which
+# loads the Cobalt module, so it also holds the JNI glue.
+_is_jni_library = is_android && starboard_target_type == "shared_library"
+if (_is_jni_library) {
+  import("//starboard/build/config/aosp_jni_library.gni")
+  _target_type = "aosp_jni_library"
+} else {
+  _target_type = starboard_target_type
+}
+
 template("starboard_platform_target") {
   group("${target_name}_deps") {
     visibility = [ ":*" ]
@@ -53,15 +63,15 @@ template("starboard_platform_target") {
     if (!sb_is_evergreen) {
       public_deps += [ "//$starboard_path:starboard_platform" ]
     }
-    if (sb_is_modular) {
-      # For modular builds (including Evergreen), include POSIX ABI wrappers that
-      # handle cross-compatibility with musl-based Cobalt code.
+    if (is_cobalt_hermetic_build) {
+      # Include the POSIX ABI wrappers that translate the calls of the
+      # musl-based Cobalt code.
       public_deps +=
           [ "//starboard/shared/modular:starboard_layer_posix_abi_wrappers" ]
     }
   }
 
-  target(starboard_target_type, target_name) {
+  target(_target_type, target_name) {
     forward_variables_from(invoker, [ "extra_configs" ])
     visibility = [
       ":*",
@@ -77,5 +87,15 @@ template("starboard_platform_target") {
     }
 
     public_deps = [ ":${target_name}_deps" ]
+
+    if (_is_jni_library) {
+      # The apk of every module packages it.
+      visibility += [ "*" ]
+
+      # Cobalt resolves the Starboard symbols from this library at load time.
+      configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
+
+      deps = [ "//starboard/aosp/shared:starboard_loader" ]
+    }
   }
 }

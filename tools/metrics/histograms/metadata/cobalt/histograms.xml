@@ -178,7 +178,8 @@ Always run the pretty print utility on this file after editing:
   <owner>yijiazhang@google.com</owner>
   <summary>
     Records the outcome of variations experiment configuration loading during
-    startup.
+    startup, including when the compiled-in field trial testing config is
+    applied instead of the persisted Finch experiment config.
   </summary>
 </histogram>
 
@@ -334,12 +335,43 @@ Always run the pretty print utility on this file after editing:
   <summary>Status of slot selection by the Loader App.</summary>
 </histogram>
 
+<histogram name="Cobalt.LocalStorage.CommitErrorStreak" units="commits"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records how many Local Storage commits failed in a row when a commit
+    succeeds again. The batches of the failed commits were dropped, so their
+    changes are lost unless the same keys were written again. Not recorded when
+    the run ends in a wipe (Cobalt.LocalStorage.DatabaseCommitError), at
+    shutdown, or when the process is killed; compare with the count of
+    Cobalt.LocalStorage.DatabaseFileError.Commit, which records every run.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.LocalStorage.DatabaseCommitError" enum="LevelDBStatus"
     expires_after="never">
   <owner>colinliang@google.com</owner>
   <summary>
     Records the leveldb error when a commit fails in Local Storage.
   </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.DatabaseFileError.{Stage}"
+    enum="PlatformFileError" expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records the OS file error behind a failed on-disk Local Storage database
+    {Stage}. FILE_OK means LevelDB reported no OS error (for example,
+    corruption).
+  </summary>
+  <token key="Stage">
+    <variant name="Commit"
+        summary="commit; recorded once per run of consecutive failed commits"/>
+    <variant name="Open" summary="open"/>
+    <variant name="Read" summary="VERSION read during open"/>
+  </token>
 </histogram>
 
 <histogram name="Cobalt.LocalStorage.DatabaseOpenError" enum="LevelDBStatus"
@@ -375,6 +407,31 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.LocalStorage.DatabaseWipeResult" enum="LevelDBStatus"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records the result of DestroyDB() each time Local Storage wipes its database
+    after an open, read, version, or commit error. OK means the database files
+    were deleted. An error means nothing was deleted (for example, another
+    holder keeps the LOCK) or only some files were. One failure can record two
+    samples when recreating the database on disk also fails.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.MissingCurrentFile" enum="Boolean"
+    expires_after="2027-06-30">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records, each time the on-disk Local Storage database is opened, whether its
+    CURRENT file is missing while older database files remain. LevelDB then
+    silently creates a new database: it replays the .log files, but data already
+    compacted into .ldb files is lost and no open error is recorded.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.Android.DecoderFramework"
     enum="AndroidDecoderFramework" expires_after="never">
   <owner>kjyoun@google.com</owner>
@@ -383,6 +440,23 @@ Always run the pretty print utility on this file after editing:
     Tracks whether the active Android hardware video decoder is running on
     Codec2 (c2.*), OpenMAX (OMX.*), or an unknown framework. Recorded when a
     video decoder is created in MediaCodecBridge.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the allocation unit of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetBufferAllocationUnit() (exact 1-MiB buckets from 0 to
+    32 MiB; values 33 MiB and above are recorded in the overflow bucket). Values
+    are truncated to MiB, with positive sub-MiB values clamped to 1 MiB so that
+    bucket 0 uniquely represents on-demand allocation without fixed pool
+    increments. Recorded during DecoderBufferAllocator initialization (skipped
+    when CobaltDisableDecoderBufferAllocator is enabled).
   </summary>
 </histogram>
 
@@ -414,6 +488,49 @@ Always run the pretty print utility on this file after editing:
         summary="every call after the first, e.g. from another AudioContext
                  or Flush()"/>
   </token>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbAudioSinkDestroy"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard audio sink destruction latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbAudioSinkDestroy() Starboard call made by
+    CobaltAudioRendererSink (WebAudio / Chromium AudioRendererSink path).
+    SbAudioSinkDestroy() waits for the sink's audio thread to finish. Recorded
+    for every Starboard audio sink the renderer sink destroys: when it is
+    stopped (e.g. AudioContext suspend() or close()), flushed, or destroyed
+    while it still has a Starboard sink. When the CobaltAsyncAudioSinkCreate
+    feature is enabled, the call runs on a background sequence instead of the
+    renderer main thread. Doesn't include the audio sinks SbPlayer creates and
+    destroys inside Starboard. Unlike the BM_AudioSinkDestroy benchmark, which
+    destroys an idle sink, this includes sinks destroyed while playing.
+  </summary>
+</histogram>
+
+<histogram
+    name="Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard audio sink setup latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbAudioSinkGetMinBufferSizeInFrames() Starboard
+    call that CobaltAudioRendererSink (WebAudio / Chromium AudioRendererSink
+    path) makes once each time it is started, just before it creates its
+    Starboard audio sink. When the CobaltAsyncAudioSinkCreate feature is
+    enabled, the call runs on a background sequence instead of the renderer main
+    thread. Doesn't include calls made inside Starboard, such as the one some
+    platforms make within SbAudioSinkCreate(). The first call in the process can
+    be much slower than later ones (around 60 ms instead of 5 ms on some
+    devices), but this isn't split into first and subsequent calls: on device
+    the first call was slow in only some runs, and other Starboard code (such as
+    SbPlayer's own audio sinks) may already have warmed up the platform audio
+    stack, so the first call recorded here isn't reliably cold.
+  </summary>
 </histogram>
 
 <histogram
@@ -648,8 +765,9 @@ Always run the pretty print utility on this file after editing:
     the main WebContents: the video reached its end, or the image splash screen
     closed itself. For the video splash screen, false means the video was cut
     off. Recorded once per launch that shows a splash screen, when switching to
-    the main WebContents. Launches that start hidden or are concealed before the
-    switch aren't recorded.
+    the main WebContents. Launches that start hidden, are concealed before the
+    switch, or whose splash screen video played natively fails to play before
+    its first frame aren't recorded.
   </summary>
   <token key="SplashMode">
     <variant name="Image" summary="The splash screen showed an image."/>
@@ -663,11 +781,44 @@ Always run the pretty print utility on this file after editing:
   <summary>
     Records whether a splash screen resource was successfully retrieved from
     cache and indicates the reason when on error. This is recorded for every
-    splash screen request handled by h5vcc scheme loader. When the
-    EnableCachedSplashFile feature is disabled, e.g., by default or in Finch's
-    crash safe mode, the cache isn't read and the built-in resource is used,
-    which is recorded as &quot;Skipped: cached assets disabled&quot;, not as
-    &quot;Success: Content from builtin&quot;, which remains a cache miss.
+    splash screen request handled by h5vcc scheme loader, and for the splash
+    screen video played natively with the NativeVideoSplashScreen feature. When
+    the EnableCachedSplashFile feature is disabled, e.g., by default or in
+    Finch's crash safe mode, the cache isn't read and the built-in resource is
+    used, which is recorded as &quot;Skipped: cached assets disabled&quot;, not
+    as &quot;Success: Content from builtin&quot;, which remains a cache miss.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.SplashScreen.NativeVideo.Outcome"
+    enum="NativeSplashVideoOutcome" expires_after="never">
+  <owner>borongchen@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records the progress of the splash screen video played natively with
+    SbPlayer, with the NativeVideoSplashScreen feature enabled: once when it
+    starts or can't start, and once for each of its first frame, its end and its
+    failure. When the platform doesn't play VP9 or punch-out, the image splash
+    screen is shown instead, as splash.html shows the image without VP9. When it
+    can't start otherwise or fails before its first frame, the main WebContents
+    is shown instead; after its first frame, the video's last frame stays. Also
+    records when the video that the WebApp cached isn't valid, the platform
+    doesn't play it, or it fails before its first frame, and the built-in video
+    plays instead, and when the app is concealed, which stops the video and
+    switches to the main WebContents.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.SplashScreen.NativeVideo.TimeToFirstFrame" units="ms"
+    expires_after="never">
+  <owner>borongchen@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    The time from starting the player of the splash screen video played natively
+    with SbPlayer, with the NativeVideoSplashScreen feature enabled, to the
+    SbPlayer presenting its first frame. The player starts once the video that
+    the WebApp cached, if any, has been read, so reading it isn't included.
+    Recorded once per launch whose video presents its first frame.
   </summary>
 </histogram>
 
@@ -679,7 +830,8 @@ Always run the pretty print utility on this file after editing:
     WebContents: the minimum splash screen duration elapsed, the splash screen
     closed itself, or the main WebContents finished loading after the splash
     screen was done. Recorded once per launch that shows a splash screen.
-    Launches that start hidden or are concealed before the switch aren't
+    Launches that start hidden, are concealed before the switch, or whose splash
+    screen video played natively fails to play before its first frame aren't
     recorded.
   </summary>
   <token key="SplashMode">
@@ -696,7 +848,8 @@ Always run the pretty print utility on this file after editing:
     painted or the video starts playing, and the switch is when Cobalt switches
     from the splash screen to the main WebContents. Recorded once per launch
     that shows a splash screen, when switching to the main WebContents. Launches
-    that start hidden or are concealed before the switch aren't recorded.
+    that start hidden, are concealed before the switch, or whose splash screen
+    video played natively fails to play before its first frame aren't recorded.
   </summary>
   <token key="Interval">
     <variant name="ContentShownToSwitch"
@@ -904,7 +1057,8 @@ Always run the pretty print utility on this file after editing:
     MainReady is recorded when it happens, or when switching to the main
     WebContents if it happens before that, so its SplashMode is final. Splash
     screen events are only recorded when a splash screen is shown. Launches that
-    start hidden or are concealed before being recorded aren't recorded.
+    start hidden, are concealed before being recorded, or whose splash screen
+    video played natively fails to play before its first frame aren't recorded.
   </summary>
   <token key="Event">
     <variant name="MainCommit"
@@ -988,6 +1142,65 @@ Always run the pretty print utility on this file after editing:
     <variant name="StartupGuardObserverDidStartLoading"/>
     <variant name="StartupGuardObserverDidStartNavigation"/>
   </token>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.AllocationOutcome"
+    enum="CobaltCacheQuotaAllocationOutcome" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the outcome of validating DIR_CACHE quotas additively against
+    kSbMaxSystemPathCacheDirectorySize on non-Android platforms, 10 seconds
+    after browser startup. UnsupportedPlatformBudget takes precedence if the raw
+    platform constant is below 24 MiB.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.EffectiveKB.GpuShader" units="KB"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the effective GPU shader disk cache quota in kilobytes on
+    non-Android platforms, 10 seconds after browser startup.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.EffectiveKB.Http" units="KB"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the effective HTTP disk cache quota in kilobytes (including any
+    excess budget added) on non-Android platforms, 10 seconds after browser
+    startup.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.EffectiveKB.JsCode" units="KB"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the effective V8 JavaScript generated code cache quota in kilobytes
+    on non-Android platforms, 10 seconds after browser startup.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.ExcessKB" units="KB"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the excess DIR_CACHE budget in kilobytes added to the HTTP cache
+    quota (after any over-budget fallback) on non-Android platforms, 10 seconds
+    after browser startup.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Storage.CacheQuota.PlatformBudgetKB" units="KB"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <summary>
+    Records the raw kSbMaxSystemPathCacheDirectorySize platform constant in
+    kilobytes (before applying the 24 MiB floor) on non-Android platforms, 10
+    seconds after browser startup.
+  </summary>
 </histogram>
 
 <histogram name="Cobalt.Storage.Cookie.CommitDuration" units="ms"

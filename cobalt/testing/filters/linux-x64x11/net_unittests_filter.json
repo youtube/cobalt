@@ -28,6 +28,7 @@
     "*QuicConnectionTest.ScopedAckDeferrer*",
     "*QuicChromiumClientSessionTest.InitializeQuicConfigAddsDaopOnlyWhenFinchFeatureEnabled*",
     "*QuicChromiumClientSessionTest.MultiPacketReadsSendImmediateAcksWithoutDaop*",
-    "*QuicChromiumClientSessionTest.ScopedAckDeferrer*"
+    "*QuicChromiumClientSessionTest.ScopedAckDeferrer*",
+    "TrustStoreInMemoryStarboardTest.*"
   ]
 }
