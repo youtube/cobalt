@@ -37,6 +37,6 @@
 //.
 
 #define COBALT_MAJOR_VERSION "27"
-#define COBALT_VERSION "27.lts.23"
+#define COBALT_VERSION "27.lts.30"
 
 #endif  // COBALT_VERSION_H_
