@@ -32,14 +32,15 @@
 #if BUILDFLAG(USE_EVERGREEN)
 #include "starboard/extension/crash_handler.h"
 #include "starboard/system.h"
-#elif BUILDFLAG(IS_ANDROIDTV)
+#elif BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 #include "cobalt/browser/cobalt_crash_annotations.h"  // nogncheck
 #endif
 
 namespace cobalt {
 namespace browser {
 
-#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) || \
+    BUILDFLAG(IS_IOS_TVOS)
 namespace {
 
 void SetHangUuidCrashAnnotation(const std::string& hang_uuid) {
@@ -49,14 +50,15 @@ void SetHangUuidCrashAnnotation(const std::string& hang_uuid) {
   if (crash_ext && crash_ext->version >= 2 && crash_ext->SetString) {
     crash_ext->SetString(kNativeStabilityHangUuidKey, hang_uuid.c_str());
   }
-#elif BUILDFLAG(IS_ANDROIDTV)
+#elif BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
   CobaltCrashAnnotations::GetInstance()->SetAnnotation(
       kNativeStabilityHangUuidKey, hang_uuid);
 #endif
 }
 
 }  // namespace
-#endif  // BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) ||
+        // BUILDFLAG(IS_IOS_TVOS)
 
 // static
 void CobaltHangWatcherDelegate::Initialize() {
@@ -267,7 +269,8 @@ base::TimeDelta CobaltHangWatcherDelegate::GetLongHangTimeout() {
 
 void CobaltHangWatcherDelegate::RecordHangStarted(
     const std::string& hang_uuid) {
-#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) || \
+    BUILDFLAG(IS_IOS_TVOS)
   SetHangUuidCrashAnnotation(hang_uuid);
   auto* nsm = h5vcc_native_stability::NativeStabilityManager::GetInstance();
   if (nsm) {
@@ -278,7 +281,8 @@ void CobaltHangWatcherDelegate::RecordHangStarted(
 
 void CobaltHangWatcherDelegate::RecordHangRecovered(
     const std::string& hang_uuid) {
-#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) || \
+    BUILDFLAG(IS_IOS_TVOS)
   SetHangUuidCrashAnnotation("");
   auto* nsm = h5vcc_native_stability::NativeStabilityManager::GetInstance();
   if (nsm) {

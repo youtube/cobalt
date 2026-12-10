@@ -27,6 +27,7 @@
 #include "base/command_line.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/hang_watcher.h"
 #include "base/time/time.h"
 #include "cobalt/app/cobalt_main_delegate.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
@@ -226,6 +227,7 @@ static bool RouteHasHDMIOutput(AVAudioSessionRouteDescription* route) {
 }
 
 - (void)sceneWillEnterForeground:(UIScene*)scene {
+  base::HangWatcher::Resume();
   [self resumePage];
 }
 
@@ -253,6 +255,7 @@ static bool RouteHasHDMIOutput(AVAudioSessionRouteDescription* route) {
 }
 
 - (void)sceneDidEnterBackground:(UIScene*)scene {
+  base::HangWatcher::Suspend();
   [self freezePage];
 }
 @end
