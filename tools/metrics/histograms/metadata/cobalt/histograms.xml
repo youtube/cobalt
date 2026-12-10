@@ -468,11 +468,11 @@ Always run the pretty print utility on this file after editing:
   <owner>cobalt-media-team@google.com</owner>
   <summary>
     Records the initial capacity of the Starboard media buffer pool in MiB as
-    reported by SbMediaGetInitialBufferCapacity(). Values are truncated to MiB,
-    with positive sub-MiB values clamped to 1 MiB so that bucket 0 uniquely
-    represents no initial pre-allocation. Recorded during DecoderBufferAllocator
-    initialization (skipped when CobaltDisableDecoderBufferAllocator is
-    enabled).
+    reported by SbMediaGetInitialBufferCapacity() as a sparse histogram of exact
+    MiB values. Values are truncated to MiB, with positive sub-MiB values
+    clamped to 1 MiB so that bucket 0 uniquely represents no initial
+    pre-allocation. Recorded during DecoderBufferAllocator initialization
+    (skipped when CobaltDisableDecoderBufferAllocator is enabled).
   </summary>
 </histogram>
 

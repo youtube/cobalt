@@ -395,6 +395,18 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 }
 
 TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricTruncatesNonIntegerMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/2 * 1024 * 1024 + 512 * 1024,
+      /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/2,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
      InitialBufferCapacityMetricRecordsFourMiB) {
   base::HistogramTester histogram_tester;
   DecoderBufferAllocator allocator(
@@ -413,6 +425,17 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
       /*initial_capacity=*/21 * 1024 * 1024, /*allocation_unit=*/0);
   histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
                                       /*sample=*/21,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricRecordsExactLargeMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/150 * 1024 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/150,
                                       /*expected_bucket_count=*/1);
 }
 
