@@ -54,7 +54,6 @@
 #include "content/public/common/url_constants.h"
 #include "ipc/ipc_buildflags.h"
 #include "net/cookies/cookie_monster.h"
-#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 
 #if BUILDFLAG(IPC_MESSAGE_LOG_ENABLED)
@@ -282,8 +281,6 @@ void ShellMainDelegate::InitializeResourceBundle() {
   ui::ResourceBundle::GetSharedInstance().AddDataPackFromFileRegion(
       std::move(pak), base::MemoryMappedFile::Region::kWholeFile,
       ui::k100Percent);
-  // InitSharedInstanceWithPakPath() also sets the ICU default locale.
-  l10n_util::GetApplicationLocale(std::string());
 #else
   base::FilePath pak_file;
   bool r = base::PathService::Get(base::DIR_ASSETS, &pak_file);
