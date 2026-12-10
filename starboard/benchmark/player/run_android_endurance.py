@@ -1128,8 +1128,11 @@ _LOGCAT_UNEXPECTED_EOF_MARKER = 'logcat: Unexpected EOF!'
 def count_player_implementation_lines(logcat_path: str) -> Dict[str, Any]:
   """Counts the logcat lines that show which SbPlayer implementation ran.
 
-  logcat can lose lines, so the counts are a lower bound; a run meant for one
-  implementation is suspect when the other implementation's count is not zero.
+  Only lines of the test process are counted (logcat covers the whole device,
+  and other apps use ExoPlayer too), unless the test process cannot be told
+  from the log. logcat can lose lines, so the counts are a lower bound; a run
+  meant for one implementation is suspect when the other implementation's
+  count is not zero.
   """
   counts = {
       'available': False,
@@ -1141,21 +1144,38 @@ def count_player_implementation_lines(logcat_path: str) -> Dict[str, Any]:
   }
   if not os.path.isfile(logcat_path):
     return counts
+  markers = (
+      ('exoplayer_library_init_lines', _EXOPLAYER_LIBRARY_INIT_MARKER),
+      ('exoplayer_bridge_created_lines', _EXOPLAYER_BRIDGE_CREATED_MARKER),
+      ('default_player_lines', _DEFAULT_PLAYER_MARKER),
+      ('exoplayer_release_timeout_lines', _EXOPLAYER_RELEASE_TIMEOUT_MARKER),
+  )
+  test_pids: Set[int] = set()
+  # (pid or None, key) of every marker line, filtered once the pids are known.
+  hits: List[Tuple[Optional[int], str]] = []
   try:
     with open(logcat_path, 'r', encoding='utf-8', errors='replace') as log_file:
       for line in log_file:
-        if _EXOPLAYER_LIBRARY_INIT_MARKER in line:
-          counts['exoplayer_library_init_lines'] += 1
-        elif _EXOPLAYER_BRIDGE_CREATED_MARKER in line:
-          counts['exoplayer_bridge_created_lines'] += 1
-        elif _DEFAULT_PLAYER_MARKER in line:
-          counts['default_player_lines'] += 1
-        elif _EXOPLAYER_RELEASE_TIMEOUT_MARKER in line:
-          counts['exoplayer_release_timeout_lines'] += 1
-        elif _LOGCAT_UNEXPECTED_EOF_MARKER in line:
+        if _LOGCAT_UNEXPECTED_EOF_MARKER in line:
+          # Written by adb itself, possibly at the end of a cut-off line.
           counts['logcat_unexpected_eof'] = True
+        parsed = _THREADTIME_LINE_RE.match(line.rstrip('\r\n'))
+        pid: Optional[int] = int(parsed.group(2)) if parsed else None
+        if parsed:
+          message = parsed.group(4)
+          started = _START_TEST_PROC_RE.search(message)
+          if started:
+            test_pids.add(int(started.group(1)))
+          if 'player_endurance_test.cc' in message and pid is not None:
+            test_pids.add(pid)
+        for key, marker in markers:
+          if marker in line:
+            hits.append((pid, key))
   except OSError:
     return counts
+  for pid, key in hits:
+    if not test_pids or pid is None or pid in test_pids:
+      counts[key] += 1
   counts['available'] = True
   return counts
 

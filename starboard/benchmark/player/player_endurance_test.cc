@@ -3364,6 +3364,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
         "for ExoPlayer"));
     EXPECT_TRUE(IsSurfaceLostErrorMessage(
         "ExoPlayer surface is destroyed before playback ended"));
+    EXPECT_TRUE(IsSurfaceLostErrorMessage(
+        "Failed to initialize the ExoPlayer: Could not create Java "
+        "ExoPlayerBridge"));
     EXPECT_FALSE(IsSurfaceLostErrorMessage(
         "Failed to initialize video decoder with error: start failed"));
     EXPECT_FALSE(IsSurfaceLostErrorMessage(

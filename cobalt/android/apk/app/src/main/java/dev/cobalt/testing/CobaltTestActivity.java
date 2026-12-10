@@ -103,6 +103,15 @@ public class CobaltTestActivity extends Activity {
     return sSurfaceTriggerState.get();
   }
 
+  /** Records the loss of the tracked surface, if it was live. */
+  private static void markSurfaceLostIfLive() {
+    sSurfaceTriggerState.updateAndGet(
+        state ->
+            (state & SURFACE_STATE_LIVE_BIT) != 0L
+                ? (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT
+                : state);
+  }
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     sActivityHolder.set(this);
@@ -148,8 +157,7 @@ public class CobaltTestActivity extends Activity {
     if (sActiveSurfaceHolder != null && sActiveSurfaceHolder != mSurfaceHolder) {
       // A recreated activity replaces the tracked surface. The old surface's surfaceDestroyed()
       // is ignored from now on, so record the loss here.
-      sSurfaceTriggerState.updateAndGet(
-          state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
+      markSurfaceLostIfLive();
     }
     sActiveSurfaceHolder = mSurfaceHolder;
     videoSurfaceView
@@ -231,6 +239,8 @@ public class CobaltTestActivity extends Activity {
       sActivityHolder.set(null);
     }
     if (sActiveSurfaceHolder == mSurfaceHolder) {
+      // surfaceDestroyed() may only be dispatched after this point, when it is ignored.
+      markSurfaceLostIfLive();
       sActiveSurfaceHolder = null;
     }
     super.onDestroy();

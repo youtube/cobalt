@@ -68,6 +68,9 @@ inline bool IsSurfaceLostErrorMessage(const std::string& message) {
       "Video surface does not exist",
       "Could not acquire video surface for ExoPlayer",
       "ExoPlayer surface is destroyed before playback ended",
+      // ExoPlayerManager.createExoPlayerBridge() returns null only when the
+      // surface became invalid after it was acquired.
+      "Could not create Java ExoPlayerBridge",
   };
   for (const char* surface_lost_message : kSurfaceLostMessages) {
     if (message.find(surface_lost_message) != std::string::npos) {

@@ -3057,6 +3057,27 @@ class StressModesRunnerAndMatrixTest(unittest.TestCase):
       self.assertEqual(default['exoplayer_bridge_created_lines'], 0)
       self.assertFalse(default['logcat_unexpected_eof'])
 
+      # Another app's ExoPlayer is not counted once the test process is known,
+      # and an EOF notice glued to a cut-off line is still seen.
+      mixed_path = os.path.join(tmp, 'mixed.txt')
+      with open(mixed_path, 'w', encoding='utf-8') as f:
+        f.writelines([
+            '12-09 14:00:00.100  1000  1010 I ActivityManager: Start proc '
+            '700:org.chromium.native_test:test_process/u0a123\n',
+            '12-09 14:00:01.000   700   710 I starboard: [player_worker/1:'
+            'INFO:media_codec_decoder.cc(1)] video_decoder_poll_interval('
+            'msec)=1, use_dual_threads=false\n',
+            '12-09 14:00:02.000  4321  4330 I ExoPlayerImpl: Init 1a2b3c4 '
+            '[AndroidXMedia3/1.4.1] [launcher]\n',
+            '12-09 14:00:03.000   700   710 I starboard: [player_worker/1:'
+            'INFO:media_codec_decoder.cc(1)] video_decoder_poll_interlogcat: '
+            'Unexpected EOF!\n',
+        ])
+      mixed = endurance.count_player_implementation_lines(mixed_path)
+      self.assertEqual(mixed['default_player_lines'], 1)
+      self.assertEqual(mixed['exoplayer_library_init_lines'], 0)
+      self.assertTrue(mixed['logcat_unexpected_eof'])
+
   def test_count_field_signature_errors(self):
     with tempfile.TemporaryDirectory() as tmp:
       logcat_path = os.path.join(tmp, 'logcat.txt')
