@@ -5,10 +5,15 @@
 #include "content/browser/gpu/gpu_disk_cache_factory.h"
 
 #include "base/command_line.h"
+#include "build/build_config.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/common/content_client.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/ipc/host/gpu_disk_cache.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/path_service.h"
+#endif
 
 namespace content {
 
@@ -58,6 +63,7 @@ gpu::GpuDiskCacheFactory* GetGpuDiskCacheFactorySingleton() {
   return factory_instance;
 }
 
+<<<<<<< ours
 void SetGpuDiskCacheFactorySingletonForTesting(
     gpu::GpuDiskCacheFactory* factory) {
   g_gpu_disk_cache_factory_for_testing = factory;
@@ -73,5 +79,17 @@ void DestroyGpuDiskCacheFactorySingletonForTesting() {
     factory_instance = nullptr;
   }
 }
+=======
+#if BUILDFLAG(IS_COBALT)
+base::FilePath GetCobaltGpuDiskCachePath(gpu::GpuDiskCacheType type) {
+  base::FilePath cache_dir;
+  if (base::PathService::Get(base::DIR_CACHE, &cache_dir) &&
+      !cache_dir.empty()) {
+    return cache_dir.Append(gpu::GetGpuDiskCacheSubdir(type));
+  }
+  return base::FilePath();
+}
+#endif
+>>>>>>> theirs
 
 }  // namespace content
