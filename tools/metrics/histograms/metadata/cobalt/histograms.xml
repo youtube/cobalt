@@ -610,6 +610,36 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.VideoBufferBudget.{ResolutionTier}" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of video buffer budget configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the video decoder buffer budget in MiB returned by
+    SbMediaGetVideoBufferBudget() for {ResolutionTier}, before any Finch or
+    H5vcc overrides are applied (50 exponential buckets from 1 to 1000 MiB;
+    values &gt;= 1000 MiB go to the overflow bucket). Values are truncated to
+    MiB, with positive sub-MiB values clamped to 1 MiB so that bucket 0 uniquely
+    represents a zero or negative budget. Recorded whenever
+    GetVideoDecoderBufferLimitBytes() queries the platform video buffer budget
+    (e.g. during SourceBufferStream creation, video config changes, and demuxer
+    memory limit queries).
+  </summary>
+  <token key="ResolutionTier">
+    <variant name="4kHdr"
+        summary="4K (up to 3840x2160) HDR videos (more than 8 bits per pixel)"/>
+    <variant name="4kSdr"
+        summary="4K (up to 3840x2160) SDR videos (8 bits per pixel or fewer)"/>
+    <variant name="1080p"
+        summary="videos up to 1080p (1920x1080) or with an unspecified
+                 resolution"/>
+    <variant name="Above4k"
+        summary="videos above 4K (exceeding 3840x2160, e.g. 8K)"/>
+  </token>
+</histogram>
+
 <histogram name="Cobalt.Network.NavigationTimeout" enum="Boolean"
     expires_after="never">
   <owner>charleykim@google.com</owner>
