@@ -1,0 +1,39 @@
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//third_party/jni_zero/jni_zero.gni")
+
+# The native library that an AOSP apk loads, which runs the app through the
+# AOSP glue and registers the natives of the apk's Java code.
+template("aosp_jni_library") {
+  shared_library_with_jni(target_name) {
+    forward_variables_from(invoker, "*", TESTONLY_AND_VISIBILITY)
+    forward_variables_from(invoker, TESTONLY_AND_VISIBILITY)
+
+    java_targets = [
+      "//cobalt/android:cobalt_main_java",
+      "//cobalt/aosp:cobalt_apk_java",
+    ]
+    remove_uncalled_jni = true
+
+    if (!defined(deps)) {
+      deps = []
+    }
+    deps += [ "//starboard/aosp/shared:aosp_loader_glue" ]
+  }
+}
+
+set_defaults("aosp_jni_library") {
+  configs = default_shared_library_configs
+}
