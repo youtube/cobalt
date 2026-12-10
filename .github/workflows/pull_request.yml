@@ -287,13 +287,13 @@ jobs:
             {
               echo "comment_body<<${delim}"
               cat "${out_file}"
-              echo "${delim}"
+              printf '\n%s\n' "${delim}"
             } >> "${GITHUB_OUTPUT}"
             delim="EOF_$(openssl rand -hex 16)"
             {
               echo "review_comments<<${delim}"
               cat "${json_file}"
-              echo "${delim}"
+              printf '\n%s\n' "${delim}"
             } >> "${GITHUB_OUTPUT}"
           fi
 

@@ -26,27 +26,23 @@ MAX_SUMMARY_CHARS = 8000
 MAX_COMMENT_CHARS = 4000
 
 _HUNK_RE = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@')
-_TOKEN_RE = re.compile(
-    r'\b(?:'
-    r'gh[pousr]_[A-Za-z0-9_]{20,}'
-    r'|github_pat_[A-Za-z0-9_]{20,}'
-    r'|AIza[0-9A-Za-z_-]{30,}'
-    r'|ya29\.[0-9A-Za-z_-]{20,}'
-    r'|AKIA[0-9A-Z]{16}'
-    r'|xox[baprs]-[0-9A-Za-z-]{10,}'
-    r')\b'
-)
-_MERMAID_BLOCK_RE = re.compile(
-    r'```[ \t]*mermaid\b[^\n]*\n.*?```', re.DOTALL | re.IGNORECASE
-)
-_SUGGESTION_FENCE_RE = re.compile(
-    r'(^|\n)```[ \t]*suggestion\b[^\n]*', re.IGNORECASE
-)
+_TOKEN_RE = re.compile(r'\b(?:'
+                       r'gh[pousr]_[A-Za-z0-9_]{20,}'
+                       r'|github_pat_[A-Za-z0-9_]{20,}'
+                       r'|AIza[0-9A-Za-z_-]{30,}'
+                       r'|ya29\.[0-9A-Za-z_-]{20,}'
+                       r'|AKIA[0-9A-Z]{16}'
+                       r'|xox[baprs]-[0-9A-Za-z-]{10,}'
+                       r')\b')
+_MERMAID_BLOCK_RE = re.compile(r'```[ \t]*mermaid\b[^\n]*\n.*?```',
+                               re.DOTALL | re.IGNORECASE)
+_SUGGESTION_FENCE_RE = re.compile(r'(^|\n)```[ \t]*suggestion\b[^\n]*',
+                                  re.IGNORECASE)
 _MD_IMAGE_RE = re.compile(r'!\[[^\]]*\]\([^)]*\)|!\[[^\]]*\]\[[^\]]*\]')
 _HTML_TAG_RE = re.compile(r'</?[A-Za-z][^>]*>')
 _MENTION_RE = re.compile(
-    r'(?<![A-Za-z0-9_`])@([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-]+)?)'
-)
+    r'(?<![A-Za-z0-9_`])@([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?'
+    r'(?:/[A-Za-z0-9_-]+)?)')
 _CODE_SPAN_RE = re.compile(r'(```.*?```|`[^`\n]+`)', re.DOTALL)
 
 
@@ -93,9 +89,8 @@ def _sanitize_prose(text: str) -> str:
   return text
 
 
-def sanitize_markdown(
-    text: str, *, max_chars: int, disallow_suggestions: bool
-) -> str:
+def sanitize_markdown(text: str, *, max_chars: int,
+                      disallow_suggestions: bool) -> str:
   """Sanitize untrusted model markdown before posting as github-actions[bot]."""
   text = text.replace('\ufeff', '').strip()
   text = _TOKEN_RE.sub('[REDACTED]', text)
@@ -109,7 +104,7 @@ def sanitize_markdown(
   cleaned = ''.join(parts).strip()
 
   if len(cleaned) > max_chars:
-    cleaned = cleaned[: max_chars - 16].rstrip() + '\n... (truncated)'
+    cleaned = cleaned[:max_chars - 16].rstrip() + '\n... (truncated)'
   return cleaned
 
 
@@ -135,30 +130,25 @@ def format_review(
     return '', []
 
   header = '### 🛡️ CODEOWNERS Critic Review\n\n'
-  footer = (
-      '> **💡 Triggering reviews:**\n'
-      '> - Comment `/owner-review` to trigger CODEOWNERS review.\n'
-  )
+  footer = ('> **💡 Triggering reviews:**\n'
+            '> - Comment `/owner-review` to trigger CODEOWNERS review.\n')
 
   parsed = None
   if raw_response.strip():
     try:
       candidate = json.loads(strip_json_fence(raw_response))
-      if (
-          isinstance(candidate, dict)
-          and isinstance(candidate.get('summary'), str)
-          and isinstance(candidate.get('comments'), list)
-      ):
+      if (isinstance(candidate, dict) and
+          isinstance(candidate.get('summary'), str) and
+          isinstance(candidate.get('comments'), list)):
         parsed = candidate
     except json.JSONDecodeError:
       parsed = None
 
   if parsed is None:
     body = (
-        header
-        + 'Automated code review could not be generated for this change.\n\n'
-        + footer
-    )
+        header +
+        'Automated code review could not be generated for this change.\n\n' +
+        footer)
     return body, []
 
   summary = sanitize_markdown(
@@ -189,8 +179,7 @@ def format_review(
 
     disallow_sugg = is_external_pr or path.startswith('.github/workflows/')
     sanitized_body = sanitize_markdown(
-        cbody, max_chars=MAX_COMMENT_CHARS, disallow_suggestions=disallow_sugg
-    )
+        cbody, max_chars=MAX_COMMENT_CHARS, disallow_suggestions=disallow_sugg)
     if sanitized_body:
       comments.append({'path': path, 'line': line, 'body': sanitized_body})
 
@@ -210,14 +199,12 @@ def main() -> int:
 
   raw_response = os.environ.get('GEMINI_SUMMARY', '')
   changed_files = {
-      line.strip()
-      for line in Path(args.changed_files)
-      .read_text(encoding='utf-8')
-      .splitlines()
-      if line.strip()
+      line.strip() for line in Path(args.changed_files).read_text(
+          encoding='utf-8').splitlines() if line.strip()
   }
   diff_path = Path(args.diff_file)
-  diff_text = diff_path.read_text(encoding='utf-8', errors='replace') if diff_path.is_file() else ''
+  diff_text = diff_path.read_text(
+      encoding='utf-8', errors='replace') if diff_path.is_file() else ''
   valid_lines = parse_diff_valid_lines(diff_text)
 
   body, comments = format_review(
@@ -230,8 +217,7 @@ def main() -> int:
 
   Path(args.comment_out).write_text(body, encoding='utf-8')
   Path(args.comments_out).write_text(
-      json.dumps(comments, separators=(',', ':')), encoding='utf-8'
-  )
+      json.dumps(comments, separators=(',', ':')) + '\n', encoding='utf-8')
   return 0
 
 
