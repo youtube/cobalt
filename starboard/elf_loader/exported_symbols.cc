@@ -19,6 +19,9 @@
 // clang-format off
 
 #include <dirent.h>
+#include <getopt.h>
+#include <link.h>
+#include <spawn.h>
 
 #include "build/build_config.h"
 
@@ -36,13 +39,18 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/epoll.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/ptrace.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "starboard/audio_sink.h"
@@ -216,6 +224,68 @@ ExportedSymbols::ExportedSymbols() {
   REGISTER_SYMBOL(SbWindowGetSize);
   REGISTER_SYMBOL(SbWindowSetDefaultOptions);
 
+  RegisterPosixSymbols();
+}  // NOLINT
+
+// static
+std::unique_ptr<ExportedSymbols> ExportedSymbols::CreateForCrashpadHandler() {
+  return std::unique_ptr<ExportedSymbols>(
+      new ExportedSymbols(CrashpadHandlerTag{}));
+}
+
+ExportedSymbols::ExportedSymbols(CrashpadHandlerTag)
+    : allow_dlsym_fallback_(false) {
+  RegisterPosixSymbols();
+
+  // Handler-specific POSIX additions (not exposed in the main Starboard ABI).
+  REGISTER_SYMBOL(dl_iterate_phdr);
+  REGISTER_SYMBOL(flock);
+  REGISTER_SYMBOL(fork);
+  REGISTER_SYMBOL(getdtablesize);
+  REGISTER_SYMBOL(getopt_long);
+  REGISTER_SYMBOL(getppid);
+  REGISTER_SYMBOL(optarg);
+  REGISTER_SYMBOL(optind);
+  REGISTER_SYMBOL(posix_spawn);
+  REGISTER_SYMBOL(posix_spawnp);
+  REGISTER_SYMBOL(process_vm_readv);
+  REGISTER_SYMBOL(pthread_atfork);
+  REGISTER_SYMBOL(ptrace);
+  REGISTER_SYMBOL(rmdir);
+  REGISTER_SYMBOL(setsid);
+  REGISTER_SYMBOL(sigaltstack);
+  REGISTER_SYMBOL(strsignal);
+  REGISTER_SYMBOL(syscall);
+  REGISTER_SYMBOL(unlink);
+  REGISTER_SYMBOL(waitpid);
+  // Minimal logging & non-JVM Starboard primitives used by //base.
+  REGISTER_SYMBOL(SbLogRaw);
+  REGISTER_SYMBOL(SbLogRawDumpStack);
+  REGISTER_SYMBOL(SbLogRawFormat);
+  REGISTER_SYMBOL(SbLog);
+  REGISTER_SYMBOL(SbLogFlush);
+  REGISTER_SYMBOL(SbSystemBreakIntoDebugger);
+  REGISTER_SYMBOL(SbSystemGetRandomUInt64);
+  REGISTER_SYMBOL(SbSystemGetRandomData);
+  REGISTER_SYMBOL(SbSystemGetNumberOfProcessors);
+  REGISTER_SYMBOL(SbSystemGetErrorString);
+  REGISTER_SYMBOL(SbSystemGetLastError);
+  REGISTER_SYMBOL(SbSystemClearLastError);
+  REGISTER_SYMBOL(SbSystemGetLocaleId);
+  REGISTER_SYMBOL(SbSystemGetPath);
+  REGISTER_SYMBOL(SbSystemIsDebuggerAttached);
+  REGISTER_SYMBOL(SbSystemSymbolize);
+  REGISTER_SYMBOL(SbSystemGetStack);
+  REGISTER_SYMBOL(SbTimeZoneGetName);
+  REGISTER_SYMBOL(kSbFileMaxPath);
+  REGISTER_SYMBOL(kSbFileMaxName);
+  REGISTER_SYMBOL(kSbFileSepChar);
+  REGISTER_SYMBOL(kSbFileSepString);
+  REGISTER_SYMBOL(kSbMemoryPageSize);
+  REGISTER_SYMBOL(kSbMaxThreads);
+}
+
+void ExportedSymbols::RegisterPosixSymbols() {
   // Standard POSIX or Linux symbols.
   REGISTER_SYMBOL(alarm);
 #if BUILDFLAG(IS_ANDROID) && __ANDROID_API__ < 28 && defined(__clang__)
@@ -442,6 +512,11 @@ const void* ExportedSymbols::Lookup(const char* name, bool is_weak) const {
     return nullptr;
   }
 #if !defined(OFFICIAL_BUILD)
+  if (!allow_dlsym_fallback_) {
+    SB_LOG(ERROR) << "Symbol '" << name
+                  << "' is not in the restricted handler interface.";
+    return nullptr;
+  }
   const void* address = dlsym(RTLD_DEFAULT, name);
   if (address == nullptr) {
     SB_LOG(ERROR) << "Fallback dlsym failed for '" << name << "'.";

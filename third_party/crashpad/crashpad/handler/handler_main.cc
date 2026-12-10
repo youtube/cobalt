@@ -191,7 +191,7 @@ void Usage(const base::FilePath& me) {
   // clang-format on
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||
         // BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 "      --evergreen-information=EVERGREEN_INFORMATION_ADDRESS\n"
 "                              the address of a EvegreenInfo struct.\n"
 "      --ca-certificates-path=CA_CERTIFICATES_PATH\n"
@@ -245,7 +245,7 @@ struct Options {
   VMAddress sanitization_information_address;
   int initial_client_fd;
   bool shared_client_connection;
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   VMAddress evergreen_information_address;
   base::FilePath ca_certificates_path;
 #endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)
@@ -638,7 +638,7 @@ int HandlerMain(int argc,
     kOptionSharedClientConnection,
     kOptionTraceParentWithException,
 #endif
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
     kOptionEvergreenInformaton,
     kOptionCACertificatesPath,
 #endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)
@@ -726,7 +726,7 @@ int HandlerMain(int argc,
      kOptionTraceParentWithException},
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||
         // BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
     {"evergreen-information",
      required_argument,
      nullptr,
@@ -906,7 +906,7 @@ int HandlerMain(int argc,
       }
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||
         // BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
       case kOptionEvergreenInformaton: {
         if (!StringToNumber(optarg,
                             &options.evergreen_information_address)) {
@@ -1100,7 +1100,7 @@ int HandlerMain(int argc,
     upload_thread.Reset(new CrashReportUploadThread(
         database.get(),
         options.url,
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
         options.ca_certificates_path,
 #endif
         upload_thread_options,
@@ -1169,7 +1169,7 @@ int HandlerMain(int argc,
     info.exception_information_address = options.exception_information_address;
     info.sanitization_information_address =
         options.sanitization_information_address;
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
     info.evergreen_information_address =
         options.evergreen_information_address;
 #endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)

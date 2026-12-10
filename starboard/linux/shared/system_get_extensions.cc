@@ -42,6 +42,10 @@
 #include "starboard/linux/shared/platform_service.h"
 #include "starboard/shared/starboard/crash_handler.h"
 #include "starboard/shared/starboard/native_stability.h"
+#if defined(COBALT_USE_CRASHPAD_OPTION_A)
+#include "starboard/extension/crashpad_launcher.h"
+#include "starboard/shared/starboard/crashpad_launcher.h"
+#endif  // defined(COBALT_USE_CRASHPAD_OPTION_A)
 #endif  // BUILDFLAG(USE_EVERGREEN)
 
 const void* SbSystemGetExtension(const char* name) {
@@ -63,6 +67,11 @@ const void* SbSystemGetExtension(const char* name) {
   if (strcmp(name, kCobaltExtensionCrashHandlerName) == 0) {
     return starboard::GetCrashHandlerApi();
   }
+#if defined(COBALT_USE_CRASHPAD_OPTION_A)
+  if (strcmp(name, kCobaltExtensionCrashpadLauncherName) == 0) {
+    return starboard::GetCrashpadLauncherApi();
+  }
+#endif  // defined(COBALT_USE_CRASHPAD_OPTION_A)
   if (strcmp(name, kStarboardExtensionNativeStabilityName) == 0) {
     return starboard::GetNativeStabilityApi();
   }

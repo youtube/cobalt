@@ -12,8 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-if ((use_evergreen && current_toolchain == starboard_toolchain) ||
-    is_androidtv) {
+import("//starboard/build/config/starboard_executable.gni")
+
+# With Option A (`use_crashpad_option_a = true`), Cobalt owns database access
+# and ReadReports in default_toolchain (modern //base). Otherwise (legacy
+# Starboard 18), native_stability_reader is built in starboard_toolchain.
+_build_native_stability_reader =
+    is_androidtv ||
+    (use_evergreen &&
+     ((use_crashpad_option_a && current_toolchain == default_toolchain) ||
+      (!use_crashpad_option_a && current_toolchain == starboard_toolchain)))
+
+if (_build_native_stability_reader) {
   source_set("native_stability_reader") {
     sources = [
       "native_stability_reader.cc",
@@ -69,30 +79,71 @@ if (use_evergreen && current_toolchain == starboard_toolchain) {
     ]
   }
 
-  static_library("crashpad_wrapper") {
-    sources = [
-      "wrapper.cc",
-      "wrapper.h",
-    ]
-    if (is_android) {
-      sources += [ "wrapper_android.cc" ]
+  if (use_crashpad_option_a) {
+    # Minimal Starboard-level trampoline executable (no //base or //copied_base).
+    # Loads the Cobalt-built modular libcrashpad_handler.so via ElfLoader
+    # against the restricted POSIX-only handler interface.
+    starboard_executable("crashpad_handler_trampoline") {
+      sources = [ "handler_trampoline.cc" ]
+
+      deps = [
+        "//starboard:starboard_group",
+        "//starboard/elf_loader",
+      ]
+
+      data_deps = [ "//third_party/crashpad/crashpad/handler:crashpad_handler_evergreen($default_toolchain)" ]
     }
 
-    deps = [
-      ":native_stability_reader",
-      "//base",
-      "//starboard:starboard_headers_only",
-      "//starboard/elf_loader:evergreen_info",
-      "//third_party/crashpad/crashpad/client",
-      "//third_party/crashpad/crashpad/client:common",
-      "//third_party/crashpad/crashpad/snapshot",
-      "//third_party/crashpad/crashpad/util",
-    ]
-    if (is_android) {
-      deps += [ ":certificates_cache" ]
-    }
+    # Minimal Starboard-level Crashpad client (Option A): zero dependency on
+    # //base, //copied_base, or //third_party/crashpad/crashpad/client.
+    static_library("crashpad_wrapper") {
+      sources = [
+        "minimal_client.cc",
+        "minimal_client.h",
+        "wrapper.h",
+        "wrapper_option_a.cc",
+      ]
+      if (is_android) {
+        sources += [ "wrapper_android.cc" ]
+      }
 
-    data_deps = [ "//third_party/crashpad/crashpad/handler:crashpad_handler($native_toolchain)" ]
+      deps = [
+        "//starboard:starboard_headers_only",
+        "//starboard/common:common_headers_only",
+        "//starboard/elf_loader:evergreen_info",
+      ]
+
+      data_deps = [
+        ":crashpad_handler_trampoline",
+        "//third_party/crashpad/crashpad/handler:crashpad_handler_evergreen($default_toolchain)",
+      ]
+    }
+  } else {
+    static_library("crashpad_wrapper") {
+      sources = [
+        "wrapper.cc",
+        "wrapper.h",
+      ]
+      if (is_android) {
+        sources += [ "wrapper_android.cc" ]
+      }
+
+      deps = [
+        ":native_stability_reader",
+        "//base",
+        "//starboard:starboard_headers_only",
+        "//starboard/elf_loader:evergreen_info",
+        "//third_party/crashpad/crashpad/client",
+        "//third_party/crashpad/crashpad/client:common",
+        "//third_party/crashpad/crashpad/snapshot",
+        "//third_party/crashpad/crashpad/util",
+      ]
+      if (is_android) {
+        deps += [ ":certificates_cache" ]
+      }
+
+      data_deps = [ "//third_party/crashpad/crashpad/handler:crashpad_handler($native_toolchain)" ]
+    }
   }
 }
 

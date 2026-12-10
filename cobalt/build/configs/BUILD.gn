@@ -23,6 +23,7 @@ buildflag_header("buildflags") {
   flags = [
     "ENABLE_NATIVE_ON_SCREEN_KEYBOARD=$enable_native_on_screen_keyboard",
     "ENABLE_IN_APP_DIAL=$enable_in_app_dial",
+    "USE_CRASHPAD_OPTION_A=$use_crashpad_option_a",
   ]
 }
 

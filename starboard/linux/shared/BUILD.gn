@@ -239,6 +239,12 @@ static_library("starboard_platform_sources") {
       "//starboard/shared/starboard/native_stability.cc",
       "//starboard/shared/starboard/native_stability.h",
     ]
+    if (use_crashpad_option_a) {
+      sources += [
+        "//starboard/shared/starboard/crashpad_launcher.cc",
+        "//starboard/shared/starboard/crashpad_launcher.h",
+      ]
+    }
   }
 
   if (!cobalt_is_release_build) {
@@ -308,6 +314,9 @@ static_library("starboard_platform_sources") {
   }
 
   defines = []
+  if (use_evergreen && use_crashpad_option_a) {
+    defines += [ "COBALT_USE_CRASHPAD_OPTION_A=1" ]
+  }
 
   if (is_debug || is_devel) {
     defines += [ "SB_PLAYER_ENABLE_VIDEO_DUMPER" ]

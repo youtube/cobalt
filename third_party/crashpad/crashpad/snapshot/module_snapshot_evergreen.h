@@ -28,6 +28,8 @@
 #include "snapshot/elf/elf_image_reader.h"
 #include "snapshot/module_snapshot.h"
 #include "util/misc/initialization_state_dcheck.h"
+#include "util/process/process_memory.h"
+#include "util/process/process_memory_range.h"
 
 namespace crashpad {
 
@@ -48,7 +50,11 @@ class ModuleSnapshotEvergreen final : public ModuleSnapshot {
                           ModuleSnapshot::ModuleType type,
                           uint64_t address,
                           uint64_t size,
-                          std::vector<uint8_t> build_id);
+                          std::vector<uint8_t> build_id,
+                          uint64_t phdr_table = 0,
+                          size_t phdr_table_num = 0,
+                          ProcessMemoryRange* process_memory_range = nullptr,
+                          const ProcessMemory* process_memory = nullptr);
   // ModuleSnapshotEvergreen is neither copyable nor movable.
   ModuleSnapshotEvergreen(const ModuleSnapshotEvergreen&) = delete;
   ModuleSnapshotEvergreen& operator=(const ModuleSnapshotEvergreen&) = delete;
@@ -95,6 +101,10 @@ class ModuleSnapshotEvergreen final : public ModuleSnapshot {
   uint64_t address_;
   uint64_t size_;
   std::vector<uint8_t> build_id_;
+  uint64_t phdr_table_;
+  size_t phdr_table_num_;
+  ProcessMemoryRange* process_memory_range_;
+  const ProcessMemory* process_memory_;
   ModuleType type_;
   InitializationStateDcheck initialized_;
 

@@ -35,4 +35,9 @@ declare_args() {
   # Whether to enable the custom Dial Web APIs for second-screen use cases
   # (currently only enabled on tvOS).
   enable_in_app_dial = false
+
+  # Prototype flag for Crashpad Option A: minimal Starboard Crashpad client
+  # (no //base) + modular libcrashpad_handler.so loaded via trampoline +
+  # Cobalt-owned CrashpadInfo annotations/database/ReadReports.
+  use_crashpad_option_a = false
 }

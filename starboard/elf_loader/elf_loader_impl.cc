@@ -37,9 +37,11 @@ ElfLoaderImpl::ElfLoaderImpl() {
       << "Elf_loader requires executable memory support!";
 }
 
-bool ElfLoaderImpl::Load(const char* name,
-                         CompressionType compression_type,
-                         bool use_memory_mapped_files) {
+bool ElfLoaderImpl::Load(
+    const char* name,
+    CompressionType compression_type,
+    bool use_memory_mapped_files,
+    std::unique_ptr<ExportedSymbols> custom_exported_symbols) {
   if (compression_type != CompressionType::kNone && use_memory_mapped_files) {
     SB_LOG(ERROR) << "Loading " << name
                   << " Compression is not supported with memory mapped files.";
@@ -121,7 +123,12 @@ bool ElfLoaderImpl::Load(const char* name,
   }
   SB_DLOG(INFO) << "Initialized dynamic section";
 
-  exported_symbols_.reset(new ExportedSymbols());
+  const bool is_restricted = (custom_exported_symbols != nullptr);
+  if (is_restricted) {
+    exported_symbols_ = std::move(custom_exported_symbols);
+  } else {
+    exported_symbols_.reset(new ExportedSymbols());
+  }
   relocations_.reset(new Relocations(program_table_->GetBaseMemoryAddress(),
                                      dynamic_section_.get(),
                                      exported_symbols_.get()));
@@ -155,25 +162,30 @@ bool ElfLoaderImpl::Load(const char* name,
 
   SB_DLOG(INFO) << "Applied relocations";
 
-  auto metrics_extension =
-      static_cast<const StarboardExtensionLoaderAppMetricsApi*>(
-          SbSystemGetExtension(kStarboardExtensionLoaderAppMetricsName));
-  if (metrics_extension &&
-      strcmp(metrics_extension->name,
-             kStarboardExtensionLoaderAppMetricsName) == 0 &&
-      metrics_extension->version >= 2) {
-    // CPU memory use is likely the highest at this point of the ELF loading
-    // process, and observations support this. This value is therefore recorded
-    // here in an attempt to efficiently approximate the maximum CPU memory used
-    // at any point during loading of the ELF dynamic shared library.
-    metrics_extension->RecordUsedCpuBytesDuringElfLoad(
-        SbSystemGetUsedCPUMemory());
+  if (!is_restricted) {
+    auto metrics_extension =
+        static_cast<const StarboardExtensionLoaderAppMetricsApi*>(
+            SbSystemGetExtension(kStarboardExtensionLoaderAppMetricsName));
+    if (metrics_extension &&
+        strcmp(metrics_extension->name,
+               kStarboardExtensionLoaderAppMetricsName) == 0 &&
+        metrics_extension->version >= 2) {
+      // CPU memory use is likely the highest at this point of the ELF loading
+      // process, and observations support this. This value is therefore
+      // recorded here in an attempt to efficiently approximate the maximum CPU
+      // memory used at any point during loading of the ELF dynamic shared
+      // library.
+      metrics_extension->RecordUsedCpuBytesDuringElfLoad(
+          SbSystemGetUsedCPUMemory());
+    }
   }
 
   relocations_->DiscardRelocationPages();
 
-  program_table_->PublishEvergreenInfo(name);
-  SB_DLOG(INFO) << "Published Evergreen Info";
+  if (!is_restricted) {
+    program_table_->PublishEvergreenInfo(name);
+    SB_DLOG(INFO) << "Published Evergreen Info";
+  }
 
   SB_DLOG(INFO) << "Call constructors";
   dynamic_section_->CallConstructors();

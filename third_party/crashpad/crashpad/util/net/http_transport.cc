@@ -53,16 +53,16 @@ void HTTPTransport::SetTimeout(double timeout) {
   timeout_ = timeout;
 }
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 void HTTPTransport::SetRootCACertificatesDirectoryPath(
     const base::FilePath& path) {
   root_ca_certificates_directory_path_ = path;
 }
-#else  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#else  // BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 
 void HTTPTransport::SetRootCACertificatePath(const base::FilePath& cert) {
   root_ca_certificate_path_ = cert;
 }
-#endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 
 }  // namespace crashpad

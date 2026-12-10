@@ -29,6 +29,7 @@
 #include "build/buildflag.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/features.h"
+#include "cobalt/build/configs/buildflags.h"
 #include "cobalt/common/cobalt_thread_checker.h"
 #include "cobalt/shell/app/shell_main_delegate.h"
 #include "cobalt/shell/browser/splash_screen_metrics.h"
@@ -77,6 +78,24 @@
 #include "starboard/system.h"
 #endif
 
+#if BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
+#include <stdlib.h>
+#include <unistd.h>
+
+#include <thread>
+
+#include "base/files/file_path.h"
+#include "base/strings/string_number_conversions.h"
+#include "cobalt/browser/cobalt_crash_annotations.h"             // nogncheck
+#include "starboard/crashpad_wrapper/native_stability_reader.h"  // nogncheck
+#include "starboard/extension/crashpad_launcher.h"
+#include "starboard/extension/native_stability.h"
+#include "third_party/crashpad/crashpad/client/annotation_list.h"  // nogncheck
+#include "third_party/crashpad/crashpad/client/crash_report_database.h"  // nogncheck
+#include "third_party/crashpad/crashpad/client/settings.h"  // nogncheck
+#include "third_party/crashpad/crashpad/util/misc/capture_context.h"  // nogncheck
+#endif
+
 namespace cobalt {
 
 #if BUILDFLAG(IS_ANDROIDTV)
@@ -95,6 +114,109 @@ int ReadNativeStabilityReports(SbNativeStabilityReport* reports,
 
 }  // namespace
 #endif  // BUILDFLAG(IS_ANDROIDTV)
+
+#if BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
+namespace {
+
+const CobaltExtensionCrashpadLauncherApi* GetCrashpadLauncherExtension() {
+  auto* ext = static_cast<const CobaltExtensionCrashpadLauncherApi*>(
+      SbSystemGetExtension(kCobaltExtensionCrashpadLauncherName));
+  if (ext && strcmp(ext->name, kCobaltExtensionCrashpadLauncherName) == 0 &&
+      ext->version >= 1) {
+    return ext;
+  }
+  return nullptr;
+}
+
+bool CobaltSetCrashpadAnnotation(const char* key, const char* value) {
+  if (!key || !value) {
+    return false;
+  }
+  cobalt::browser::CobaltCrashAnnotations::GetInstance()->SetAnnotation(key,
+                                                                        value);
+  return true;
+}
+
+void CobaltDumpWithoutCrashing() {
+  const auto* launcher = GetCrashpadLauncherExtension();
+  if (!launcher || !launcher->DumpWithoutCrashing) {
+    return;
+  }
+  crashpad::NativeCPUContext context;
+  crashpad::CaptureContext(&context);
+  launcher->DumpWithoutCrashing(&context);
+}
+
+int CobaltReadNativeStabilityReports(SbNativeStabilityReport* reports,
+                                     int max_num_reports) {
+  const auto* launcher = GetCrashpadLauncherExtension();
+  if (!launcher || !launcher->GetDatabasePath) {
+    return -1;
+  }
+  char db_path[4096];
+  if (!launcher->GetDatabasePath(db_path, sizeof(db_path))) {
+    return -1;
+  }
+  return crashpad::ReadReportsFromDatabase(base::FilePath(db_path), reports,
+                                           max_num_reports);
+}
+
+// Detects the Starboard CrashpadLauncher extension (Option A prototype). When
+// present, Cobalt owns CrashpadInfo annotations, database initialization, and
+// ReadReports using modern //base + upstream Crashpad client code, delegating
+// handler launch to Starboard. When absent (Starboard 18 or older), Cobalt
+// falls back to the legacy Starboard-owned CrashHandler and NativeStability
+// extensions unchanged.
+void InitializeEvergreenCrashpadClient() {
+  const auto* launcher = GetCrashpadLauncherExtension();
+  if (!launcher) {
+    return;
+  }
+
+  // Register libcobalt's AnnotationList in CrashpadInfo so
+  // ModuleSnapshotEvergreen discovers our runtime annotations at crash time.
+  crashpad::AnnotationList::Register();
+
+  if (launcher->GetDatabasePath) {
+    char db_path[4096];
+    if (launcher->GetDatabasePath(db_path, sizeof(db_path))) {
+      std::unique_ptr<crashpad::CrashReportDatabase> database =
+          crashpad::CrashReportDatabase::Initialize(base::FilePath(db_path));
+      if (database && database->GetSettings()) {
+        // PROTOTYPE ONLY: Keep uploads disabled during local prototype runs so
+        // test minidumps stay in the local database and are not uploaded to
+        // staging_report. Production should call SetUploadsEnabled(true).
+        database->GetSettings()->SetUploadsEnabled(false);
+      } else {
+        LOG(ERROR) << "Failed to initialize Crashpad database at " << db_path;
+      }
+    }
+  }
+
+  auto* crash_handler = static_cast<const CobaltExtensionCrashHandlerApi*>(
+      SbSystemGetExtension(kCobaltExtensionCrashHandlerName));
+  if (crash_handler && crash_handler->version >= 3 &&
+      crash_handler->RegisterSetStringCallback) {
+    crash_handler->RegisterSetStringCallback(&CobaltSetCrashpadAnnotation);
+  }
+  if (crash_handler && crash_handler->version >= 4 &&
+      crash_handler->RegisterDumpWithoutCrashingCallback) {
+    crash_handler->RegisterDumpWithoutCrashingCallback(
+        &CobaltDumpWithoutCrashing);
+  }
+
+  auto* native_stability =
+      static_cast<const StarboardExtensionNativeStabilityApi*>(
+          SbSystemGetExtension(kStarboardExtensionNativeStabilityName));
+  if (native_stability && native_stability->version >= 1 &&
+      native_stability->RegisterReadReportsCallback) {
+    native_stability->RegisterReadReportsCallback(
+        &CobaltReadNativeStabilityReports);
+  }
+}
+
+}  // namespace
+#endif  // BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
 
 CobaltMainDelegate::CobaltMainDelegate(std::optional<int64_t> startup_timestamp,
                                        const char* initial_deep_link,
@@ -159,6 +281,9 @@ std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
   // the switch again only when the feature is enabled or, on Starboard, for
   // preload launches.
   cl->AppendSwitch(switches::kDisableGpuShaderDiskCache);
+#if BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
+  InitializeEvergreenCrashpadClient();
+#endif
   return content::ShellMainDelegate::BasicStartupComplete();
 }
 
@@ -238,6 +363,72 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
   }
 
   InitializeHangWatcher();
+
+#if BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
+  // PROTOTYPE ONLY: CLI triggers for verifying Option A end-to-end against
+  // real libcobalt.so.
+  {
+    const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
+    if (cmd->HasSwitch("crashpad_option_a_dump_without_crashing")) {
+      auto* crash_handler = static_cast<const CobaltExtensionCrashHandlerApi*>(
+          SbSystemGetExtension(kCobaltExtensionCrashHandlerName));
+      if (crash_handler && crash_handler->version >= 2 &&
+          crash_handler->SetString) {
+        crash_handler->SetString(kNativeStabilityHangUuidKey,
+                                 "11111111-2222-3333-4444-555555555555");
+        crash_handler->SetString("cobalt_option_a_probe",
+                                 "from_libcobalt_crashpad_info");
+      }
+      LOG(INFO) << "PROTOTYPE ONLY: Triggering DumpWithoutCrashing from "
+                   "libcobalt.so";
+      base::debug::DumpWithoutCrashing();
+
+      auto* native_stability =
+          static_cast<const StarboardExtensionNativeStabilityApi*>(
+              SbSystemGetExtension(kStarboardExtensionNativeStabilityName));
+      if (native_stability && native_stability->version >= 1 &&
+          native_stability->ReadReports) {
+        SbNativeStabilityReport reports[16] = {};
+        int count = native_stability->ReadReports(reports, 16);
+        LOG(INFO) << "PROTOTYPE ONLY: NativeStability::ReadReports returned "
+                  << count << " report(s)";
+        for (int i = 0; i < count; ++i) {
+          LOG(INFO) << "PROTOTYPE ONLY:   Report[" << i
+                    << "]: uuid=" << reports[i].native_stability_event_uuid
+                    << " type=" << static_cast<int>(reports[i].report_type)
+                    << " time=" << reports[i].event_time_s;
+        }
+      }
+      _exit(0);
+    }
+
+    if (cmd->HasSwitch("crashpad_option_a_crash_in_libcobalt")) {
+      int delay_sec = 3;
+      std::string val =
+          cmd->GetSwitchValueASCII("crashpad_option_a_crash_in_libcobalt");
+      if (!val.empty()) {
+        base::StringToInt(val, &delay_sec);
+      }
+      auto* crash_handler = static_cast<const CobaltExtensionCrashHandlerApi*>(
+          SbSystemGetExtension(kCobaltExtensionCrashHandlerName));
+      if (crash_handler && crash_handler->version >= 2 &&
+          crash_handler->SetString) {
+        crash_handler->SetString("cobalt_option_a_probe",
+                                 "from_libcobalt_crashpad_info");
+      }
+      LOG(INFO) << "PROTOTYPE ONLY: Scheduling SIGSEGV in libcobalt.so in "
+                << delay_sec << "s";
+      std::thread([delay_sec]() {
+        if (delay_sec > 0) {
+          sleep(static_cast<unsigned int>(delay_sec));
+        }
+        LOG(INFO) << "PROTOTYPE ONLY: Triggering SIGSEGV inside libcobalt.so";
+        volatile int* null_ptr = nullptr;
+        *null_ptr = 42;
+      }).detach();
+    }
+  }
+#endif  // BUILDFLAG(USE_EVERGREEN) && BUILDFLAG(USE_CRASHPAD_OPTION_A)
 
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
   // This delegate is for reading the flag value and updates the configuration.

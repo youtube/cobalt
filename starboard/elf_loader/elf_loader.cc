@@ -26,6 +26,7 @@
 #include "starboard/configuration_constants.h"
 #include "starboard/elf_loader/elf_loader_impl.h"
 #include "starboard/elf_loader/evergreen_config.h"
+#include "starboard/elf_loader/exported_symbols.h"
 #include "starboard/elf_loader/file_impl.h"
 #include "starboard/extension/loader_app_metrics.h"
 #include "starboard/extension/memory_mapped_file.h"
@@ -100,6 +101,19 @@ bool ElfLoader::Load(const std::string& library_path,
   }
 
   return res;
+}
+
+bool ElfLoader::LoadRestricted(
+    const std::string& library_path,
+    std::unique_ptr<ExportedSymbols> exported_symbols) {
+  library_path_ = library_path;
+  if (library_path_.empty()) {
+    SB_LOG(ERROR) << "|library_path_| cannot be empty.";
+    return false;
+  }
+  return impl_->Load(library_path_.c_str(), CompressionType::kNone,
+                     /*use_memory_mapped_file=*/false,
+                     std::move(exported_symbols));
 }
 
 void* ElfLoader::LookupSymbol(const char* symbol) {

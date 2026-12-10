@@ -20,7 +20,7 @@
 #include "build/build_config.h"
 #include "util/linux/exception_information.h"
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 #include "starboard/elf_loader/evergreen_info.h"
 #endif
 
@@ -56,7 +56,7 @@ bool ProcessSnapshotLinux::Initialize(PtraceConnection* connection) {
   return true;
 }
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 bool ProcessSnapshotLinux::Initialize(PtraceConnection* connection,
                                       VMAddress evergreen_information_address) {
   INITIALIZATION_STATE_SET_INITIALIZING(initialized_);
@@ -266,7 +266,7 @@ std::vector<const ModuleSnapshot*> ProcessSnapshotLinux::Modules() const {
   for (const auto& module : modules_) {
     modules.push_back(module.get());
   }
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   if (evergreen_module_) {
     modules.push_back(evergreen_module_.get());
   }
@@ -342,7 +342,7 @@ void ProcessSnapshotLinux::InitializeModules() {
   }
 }
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
 // TODO: b/406511608 - Cobalt: this function definition is copied directly from
 // c25, but we should refactor it to share code with the zero parameter
 // definition of ProcessSnapshotLinux::InitializeModules().
@@ -362,11 +362,17 @@ void ProcessSnapshotLinux::InitializeModules(
   }
 
   // Add evergreen module
+  if (evergreen_information_address == 0) {
+    return;
+  }
   EvergreenInfo evergreen_info;
   if (!memory_range_.Read(evergreen_information_address,
                           sizeof(evergreen_info),
                           &evergreen_info)) {
     LOG(ERROR) << "Could not read evergreen info";
+    return;
+  }
+  if (evergreen_info.base_address == 0) {
     return;
   }
 
@@ -380,7 +386,11 @@ void ProcessSnapshotLinux::InitializeModules(
       ModuleSnapshot::ModuleType::kModuleTypeLoadableModule,
       evergreen_info.base_address,
       evergreen_info.load_size,
-      build_id);
+      build_id,
+      evergreen_info.phdr_table,
+      evergreen_info.phdr_table_num,
+      &memory_range_,
+      process_reader_.Memory());
 }
 #endif  // BUILDFLAG(IS_NATIVE_TOOLCHAIN)
 

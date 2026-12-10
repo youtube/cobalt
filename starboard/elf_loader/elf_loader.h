@@ -25,6 +25,7 @@
 namespace elf_loader {
 
 class ElfLoaderImpl;
+class ExportedSymbols;
 
 // A loader for ELF dynamic shared library.
 class ElfLoader {
@@ -47,6 +48,11 @@ class ElfLoader {
             const void* (*custom_get_extension)(const char* name) = NULL,
             CompressionType compression_type = CompressionType::kNone,
             bool use_memory_mapped_file = false);
+
+  // Loads a shared library from an absolute path using a restricted symbol
+  // table (e.g., for the Crashpad handler without JVM or full Starboard ABI).
+  bool LoadRestricted(const std::string& library_path,
+                      std::unique_ptr<ExportedSymbols> exported_symbols);
 
   // Looks up the symbol address in the
   // shared library.

@@ -35,7 +35,8 @@ class ElfLoaderImpl {
   ElfLoaderImpl();
   bool Load(const char* file_name,
             CompressionType compression_type,
-            bool use_memory_mapped_file);
+            bool use_memory_mapped_file,
+            std::unique_ptr<ExportedSymbols> custom_exported_symbols = nullptr);
   void* LookupSymbol(const char* symbol);
   ~ElfLoaderImpl();
 

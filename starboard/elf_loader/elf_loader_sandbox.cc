@@ -127,6 +127,14 @@ void SbEventHandle(const SbEvent* event) {
         data->argument_count, const_cast<const char**>(data->argument_values));
     InstallCrashpadHandler(
         command_line.GetSwitchValue(elf_loader::kEvergreenContent));
+    // PROTOTYPE ONLY: Trigger a crash before libcobalt.so is loaded to verify
+    // early-startup Crashpad coverage in Option A.
+    if (command_line.HasSwitch("crashpad_option_a_crash_before_load")) {
+      SB_LOG(INFO) << "PROTOTYPE ONLY: Triggering SIGSEGV before libcobalt "
+                      "load (--crashpad_option_a_crash_before_load)";
+      volatile int* null_ptr = nullptr;
+      *null_ptr = 1;
+    }
     LoadLibraryAndInitialize(
         command_line.GetSwitchValue(elf_loader::kEvergreenLibrary),
         command_line.GetSwitchValue(elf_loader::kEvergreenContent));

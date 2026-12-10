@@ -197,6 +197,26 @@ if (!crashpad_is_ios) {
   }
 }
 
+if (crashpad_is_in_chromium && is_cobalt_hermetic_build &&
+    use_crashpad_option_a && current_toolchain == default_toolchain) {
+  # Modular Crashpad handler shared library built in the Cobalt C++20
+  # toolchain against the restricted POSIX-only handler interface, loaded by
+  # crashpad_handler_trampoline via ElfLoader.
+  shared_library("crashpad_handler_evergreen") {
+    output_name = "crashpad_handler"
+    configs -= [ "//build/config/compiler:no_unresolved_symbols" ]
+
+    sources = [ "crashpad_handler_main.cc" ]
+
+    deps = [
+      ":handler",
+      "../compat",
+      "../third_party/mini_chromium:base",
+      "../tools:tool_support",
+    ]
+  }
+}
+
 # There is not any normal way to package native executables in an Android APK.
 # It is normal to package native code as a loadable module but Android's APK
 # installer will ignore files not named like a shared object, so give the

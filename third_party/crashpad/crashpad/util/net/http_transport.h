@@ -75,7 +75,7 @@ class HTTPTransport {
   //! \param[in] timeout The request timeout, in seconds.
   void SetTimeout(double timeout);
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   //! \brief Sets the absolute path to a directory containing certificates in
   //!     lieu of the system CA cert bundle.
   //!
@@ -117,7 +117,7 @@ class HTTPTransport {
   const HTTPHeaders& headers() const { return headers_; }
   HTTPBodyStream* body_stream() const { return body_stream_.get(); }
   double timeout() const { return timeout_; }
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   const base::FilePath& root_ca_certificates_directory_path() const {
     return root_ca_certificates_directory_path_;
   }
@@ -130,7 +130,7 @@ class HTTPTransport {
  private:
   std::string url_;
   std::string method_;
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   base::FilePath root_ca_certificates_directory_path_;
 #else
   base::FilePath root_ca_certificate_path_;

@@ -103,7 +103,7 @@ class SSLStream : public Stream {
   SSLStream(const SSLStream&) = delete;
   SSLStream& operator=(const SSLStream&) = delete;
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
   bool Initialize(const base::FilePath& root_cert_directory_path,
 #else
   bool Initialize(const base::FilePath& root_cert_path,
@@ -126,7 +126,7 @@ class SSLStream : public Stream {
     SSL_CTX_set_verify(ctx_.get(), SSL_VERIFY_PEER, nullptr);
     SSL_CTX_set_verify_depth(ctx_.get(), 5);
 
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
     if (!root_cert_directory_path.empty()) {
       if (SSL_CTX_load_verify_locations(
               ctx_.get(),
@@ -589,7 +589,7 @@ bool HTTPTransportSocket::ExecuteSynchronously(std::string* response_body) {
   if (scheme == "https") {
     auto ssl_stream = std::make_unique<SSLStream>();
     if (!ssl_stream->Initialize(
-#if BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+#if BUILDFLAG(IS_NATIVE_TOOLCHAIN) || BUILDFLAG(IS_STARBOARD)
             root_ca_certificates_directory_path(),
 #else
             root_ca_certificate_path(),

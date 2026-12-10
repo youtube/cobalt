@@ -16,6 +16,7 @@
 #define STARBOARD_ELF_LOADER_EXPORTED_SYMBOLS_H_
 
 #include <map>
+#include <memory>
 #include <string>
 
 namespace elf_loader {
@@ -28,6 +29,12 @@ namespace elf_loader {
 class ExportedSymbols {
  public:
   ExportedSymbols();
+
+  // Creates a restricted POSIX-only symbol table for loading the modular
+  // Crashpad handler without exposing Starboard UI/media/JVM APIs, while
+  // adding handler-specific POSIX calls (e.g. ptrace, waitpid).
+  static std::unique_ptr<ExportedSymbols> CreateForCrashpadHandler();
+
   // Returns the address of the symbol |name|. If the symbol is not registered
   // in the Starboard ABI, returns nullptr for weak symbols (or in official
   // builds) and falls back to host dlsym for strong symbols in non-official
@@ -35,7 +42,13 @@ class ExportedSymbols {
   const void* Lookup(const char* name, bool is_weak = false) const;
 
  private:
+  struct CrashpadHandlerTag {};
+  explicit ExportedSymbols(CrashpadHandlerTag);
+
+  void RegisterPosixSymbols();
+
   std::map<std::string, const void*> map_;
+  bool allow_dlsym_fallback_ = true;
 
   ExportedSymbols(const ExportedSymbols&) = delete;
   void operator=(const ExportedSymbols&) = delete;
