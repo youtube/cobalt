@@ -396,6 +396,7 @@ test("cobalt_unittests") {
     "//cobalt/shell/browser/splash_video_webm_indexer_unittest.cc",
     "//components/services/storage/dom_storage/dom_storage_database_unittest.cc",
     "//components/services/storage/service_worker/service_worker_storage_unittest.cc",
+    "//content/browser/gpu/gpu_disk_cache_factory_unittest.cc",
   ]
 
   # On tvOS (is_ios), MessagePumpType::DEFAULT uses MessagePumpCFRunLoop.
@@ -422,7 +423,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     sources += [ "//cobalt/browser/hang_watcher_delegate_impl_unittest.cc" ]
   }
 
@@ -502,12 +503,15 @@ test("cobalt_unittests") {
     "//components/services/storage/public/cpp",
     "//components/variations",
     "//components/variations/service",
+    "//components/variations/service:buildflags",
     "//content/test:test_support",
     "//gin",
     "//gin:gin_test",
+    "//gpu/ipc/host",
     "//media:test_support",
     "//mojo/core/embedder",
     "//mojo/core/test:run_all_unittests",
+    "//net:test_support",
     "//net/traffic_annotation:test_support",
     "//services/network/public/cpp",
     "//sql",
@@ -534,7 +538,7 @@ test("cobalt_unittests") {
     "//ui/events/devices",
   ]
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//cobalt/browser/h5vcc_native_stability" ]
   }
 
@@ -579,9 +583,6 @@ test("cobalt_unittests") {
   }
 
   if (enable_in_app_dial) {
-    deps += [
-      "//cobalt/browser/dial",
-      "//net:test_support",
-    ]
+    deps += [ "//cobalt/browser/dial" ]
   }
 }

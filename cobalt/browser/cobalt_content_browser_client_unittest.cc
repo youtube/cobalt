@@ -29,6 +29,8 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/metrics/field_trial_param_associator.h"
+#include "base/metrics/persistent_histogram_allocator.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
@@ -41,19 +43,26 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "cobalt/browser/client_hint_headers/cobalt_header_value_provider.h"
 #include "cobalt/browser/cobalt_browser_interface_binders.h"
 #include "cobalt/browser/cobalt_browser_main_parts.h"
+#include "cobalt/browser/constants/cobalt_experiment_names.h"
+#include "cobalt/browser/experiments/experiment_config_manager.h"
 #include "cobalt/browser/features.h"
 #include "cobalt/browser/global_features.h"
 #include "cobalt/browser/h5vcc_platform_service/h5vcc_platform_service_manager_impl.h"
 #include "cobalt/browser/h5vcc_platform_service/platform_service_impl.h"
 #include "cobalt/browser/h5vcc_platform_service/public/mojom/h5vcc_platform_service.mojom.h"
+#include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/browser/shell_test_support.h"
 #include "cobalt/shell/common/shell_paths.h"
+#include "components/prefs/pref_service.h"
 #include "components/services/storage/public/cpp/constants.h"
+#include "components/variations/service/buildflags.h"
+#include "components/variations/variations_switches.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/overlay_window.h"
@@ -1825,5 +1834,283 @@ TEST(CobaltAfterStartupTaskTest,
   EXPECT_TRUE(ten_second_metrics_ran);
 }
 
+void WaitForPmaBackgroundRunner(
+    scoped_refptr<base::SequencedTaskRunner> runner) {
+  base::RunLoop run_loop;
+  runner->PostTaskAndReply(FROM_HERE, base::DoNothing(),
+                           run_loop.QuitClosure());
+  run_loop.Run();
+}
+
+TEST(CobaltStabilityPmaClientTest, HiddenPreloadStartsPausedUntilResumed) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("preload.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/false);
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  EXPECT_EQ(client.stability_pma_flush_controller(), controller);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.ResumeStabilityPmaFlushTimer();
+  task_environment.FastForwardBy(base::Seconds(149));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+  task_environment.FastForwardBy(base::Seconds(1));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST(CobaltStabilityPmaClientTest,
+     PauseBeforeAndAfterInitUpdatesControllerState) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("pause.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/true);
+  // Pausing before controller initialization must carry paused state forward.
+  client.FlushCookiesAndLocalStorageOnPause();
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Focusing clears paused state and arms the midpoint timer (150 s).
+  client.DispatchFocus();
+  task_environment.FastForwardBy(base::Seconds(100));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Pausing after init stops the pending midpoint timer and queues a flush once
+  // cookie flushing completes (synchronous here with no StoragePartition).
+  client.FlushCookiesAndLocalStorageOnPause();
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+  ASSERT_TRUE(base::DeleteFile(pma_file));
+
+  // Wait past the old midpoint deadline while paused to verify it was stopped.
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+class CobaltContentBrowserClientFieldTrialConfigTest
+    : public CobaltContentBrowserClientTest {
+ protected:
+  void SetUp() override {
+    CobaltContentBrowserClientTest::SetUp();
+    ResetGlobalState();
+  }
+
+  void TearDown() override {
+    ResetGlobalState();
+    CobaltContentBrowserClientTest::TearDown();
+  }
+
+  void ResetGlobalState() {
+    auto* global_features = GlobalFeatures::GetInstance();
+    ASSERT_NE(global_features, nullptr);
+    global_features->experiment_config()->ClearPref(kExperimentConfigFeatures);
+    global_features->experiment_config()->ClearPref(
+        kExperimentConfigFeatureParams);
+    global_features->experiment_config()->ClearPref(
+        kExperimentConfigActiveConfigData);
+    global_features->InitializeActiveConfigData(
+        ExperimentConfigType::kEmptyConfig);
+    global_features->experiment_config_manager()->ResetForTesting();
+    base::FieldTrialParamAssociator::GetInstance()->ClearAllParamsForTesting();
+  }
+
+  void PopulateCachedExperimentConfig() {
+    auto* experiment_config =
+        GlobalFeatures::GetInstance()->experiment_config();
+    base::DictValue feature_map;
+    feature_map.Set(features::kTestFinchFeature.name, true);
+    experiment_config->SetDict(kExperimentConfigFeatures,
+                               std::move(feature_map));
+    base::DictValue param_map;
+    param_map.Set(features::kTestFinchFeatureParam.name, "CachedConfigValue");
+    experiment_config->SetDict(kExperimentConfigFeatureParams,
+                               std::move(param_map));
+    experiment_config->SetString(kExperimentConfigActiveConfigData,
+                                 "cached_active_config_data");
+  }
+
+  base::test::ScopedCommandLine scoped_command_line_;
+  CobaltContentBrowserClient client_{/*startup_timestamp=*/std::nullopt,
+                                     /*deep_link=*/""};
+};
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsAppliesFieldTrialTestingConfig) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kEnableFieldTrialTestingConfig);
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_TRUE(global_features->active_config_data().empty());
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "1");
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kEmptyConfig);
+  global_features->experiment_config_manager()->StoreSafeConfig();
+  EXPECT_FALSE(global_features->experiment_config_manager()
+                   ->has_called_store_safe_config_for_testing());
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kFieldTrialTestingConfig), 1);
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsDisableFieldTrialTestingConfigUsesCache) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kDisableFieldTrialTestingConfig);
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kRegularConfig);
+  EXPECT_EQ(global_features->active_config_data(), "cached_active_config_data");
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "CachedConfigValue");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kRegularConfig), 1);
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsDefaultBehaviorWithoutSwitches) {
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+#if defined(OFFICIAL_BUILD)
+  // Official builds only apply the testing config when explicitly enabled, so
+  // the cached experiment config is used.
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kRegularConfig);
+  EXPECT_EQ(global_features->active_config_data(), "cached_active_config_data");
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "CachedConfigValue");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kRegularConfig), 1);
+#else
+  // Non-official builds apply the testing config by default.
+  EXPECT_TRUE(global_features->active_config_data().empty());
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "1");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kFieldTrialTestingConfig), 1);
+#endif  // defined(OFFICIAL_BUILD)
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsRespectsFeatureOverridePrecedence) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kEnableFieldTrialTestingConfig);
+
+  // 1. Command-line overrides (1st) should take precedence over extra feature
+  // overrides (2nd) and FieldTrialTestingConfig (3rd).
+  {
+    auto feature_list = std::make_unique<base::FeatureList>();
+    feature_list->InitFromCommandLine(
+        /*enable_features=*/"",
+        /*disable_features=*/features::kTestFinchFeature.name);
+    feature_list->RegisterExtraFeatureOverrides(
+        {{std::cref(features::kTestFinchFeature),
+          base::FeatureList::OVERRIDE_ENABLE_FEATURE}});
+    client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+    EXPECT_FALSE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+    EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "");
+  }
+
+  ResetGlobalState();
+
+  // 2. Extra feature overrides (2nd) should take precedence over
+  // FieldTrialTestingConfig (3rd).
+  {
+    auto feature_list = std::make_unique<base::FeatureList>();
+    feature_list->InitFromCommandLine(/*enable_features=*/"",
+                                      /*disable_features=*/"");
+    feature_list->RegisterExtraFeatureOverrides(
+        {{std::cref(features::kTestFinchFeature),
+          base::FeatureList::OVERRIDE_DISABLE_FEATURE}});
+    client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+    EXPECT_FALSE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+    EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "");
+  }
+}
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
 }  // namespace
 }  // namespace cobalt
