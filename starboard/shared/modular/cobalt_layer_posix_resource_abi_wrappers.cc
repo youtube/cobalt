@@ -28,6 +28,12 @@ int getrlimit(int resource, struct rlimit* rlp) {
   return __abi_wrap_getrlimit(resource, rlp);
 }
 
+int __abi_wrap_getrusage(int who, struct rusage* usage);
+
+int getrusage(int who, struct rusage* usage) {
+  return __abi_wrap_getrusage(who, usage);
+}
+
 int __abi_wrap_setpriority(int which, id_t who, int prio);
 
 int setpriority(int which, id_t who, int prio) {

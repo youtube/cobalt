@@ -17,6 +17,7 @@
 #include <errno.h>
 
 #include <algorithm>
+#include <optional>
 
 #include "starboard/common/log.h"
 
@@ -30,6 +31,22 @@ int musl_which_to_platform_which(int musl_which) {
       return PRIO_USER;
     default:
       return musl_which;
+  }
+}
+
+std::optional<int> musl_who_to_platform_who(int musl_who) {
+  switch (musl_who) {
+    case MUSL_RUSAGE_SELF:
+      return RUSAGE_SELF;
+    case MUSL_RUSAGE_CHILDREN:
+      return RUSAGE_CHILDREN;
+    case MUSL_RUSAGE_THREAD:
+      return RUSAGE_THREAD;
+    default:
+      SB_LOG(WARNING) << "Unable to convert specified who value to "
+                         "platform-implemented value.";
+      errno = EINVAL;
+      return std::nullopt;
   }
 }
 
@@ -143,6 +160,45 @@ int __abi_wrap_getrlimit(int resource, struct musl_rlimit* musl_rlp) {
       platform_rlimit.rlim_max >= RLIM_SAVED_MAX
           ? MUSL_RLIM_INFINITY
           : static_cast<musl_rlim_t>(platform_rlimit.rlim_max);
+
+  return ret;
+}
+
+int __abi_wrap_getrusage(int who, struct musl_rusage* musl_usage) {
+  const auto platform_who = musl_who_to_platform_who(who);
+  if (!platform_who.has_value()) {
+    return -1;
+  }
+
+  if (!musl_usage) {
+    errno = EFAULT;
+    return -1;
+  }
+
+  struct rusage platform_rusage;
+  int ret = getrusage(*platform_who, &platform_rusage);
+  if (ret == -1) {
+    return -1;
+  }
+
+  musl_usage->ru_utime.tv_sec = platform_rusage.ru_utime.tv_sec;
+  musl_usage->ru_utime.tv_usec = platform_rusage.ru_utime.tv_usec;
+  musl_usage->ru_stime.tv_sec = platform_rusage.ru_stime.tv_sec;
+  musl_usage->ru_stime.tv_usec = platform_rusage.ru_stime.tv_usec;
+  musl_usage->ru_maxrss = platform_rusage.ru_maxrss;
+  musl_usage->ru_ixrss = platform_rusage.ru_ixrss;
+  musl_usage->ru_idrss = platform_rusage.ru_idrss;
+  musl_usage->ru_isrss = platform_rusage.ru_isrss;
+  musl_usage->ru_minflt = platform_rusage.ru_minflt;
+  musl_usage->ru_majflt = platform_rusage.ru_majflt;
+  musl_usage->ru_nswap = platform_rusage.ru_nswap;
+  musl_usage->ru_inblock = platform_rusage.ru_inblock;
+  musl_usage->ru_oublock = platform_rusage.ru_oublock;
+  musl_usage->ru_msgsnd = platform_rusage.ru_msgsnd;
+  musl_usage->ru_msgrcv = platform_rusage.ru_msgrcv;
+  musl_usage->ru_nsignals = platform_rusage.ru_nsignals;
+  musl_usage->ru_nvcsw = platform_rusage.ru_nvcsw;
+  musl_usage->ru_nivcsw = platform_rusage.ru_nivcsw;
 
   return ret;
 }

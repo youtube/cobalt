@@ -220,6 +220,7 @@ test("nplb") {
       "posix_compliance/posix_realpath_test.cc",
       "posix_compliance/posix_rename_test.cc",
       "posix_compliance/posix_resource_limit_test.cc",
+      "posix_compliance/posix_resource_usage_test.cc",
       "posix_compliance/posix_sched_getaffinity_test.cc",
       "posix_compliance/posix_sched_getparam_test.cc",
       "posix_compliance/posix_sched_getscheduler_test.cc",

@@ -317,6 +317,7 @@ ExportedSymbols::ExportedSymbols() {
   REGISTER_WRAPPER(getpriority);
   REGISTER_WRAPPER(getrandom);  // Linux API
   REGISTER_WRAPPER(getrlimit);
+  REGISTER_WRAPPER(getrusage);
   REGISTER_WRAPPER(gettid);  // Linux API
   REGISTER_WRAPPER(getuid);
   REGISTER_WRAPPER(if_indextoname);

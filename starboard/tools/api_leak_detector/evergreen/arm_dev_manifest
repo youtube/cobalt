@@ -12,5 +12,4 @@ dlclose
 dlopen
 dlsym
 dlerror
-getrusage
 sysinfo

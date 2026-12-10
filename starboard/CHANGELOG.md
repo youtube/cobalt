@@ -51,6 +51,9 @@ The following assignments were removed from in-tree
   to 32-bit ARM builds.
 * `v8_enable_webassembly = true` (android, stub): already V8's default.
 
+### Added the following POSIX symbols:
+* `getrusage`
+
 ## Version 18
 
 ### RDK: Suspend hangwatcher while backgrounded and bound lifecycle

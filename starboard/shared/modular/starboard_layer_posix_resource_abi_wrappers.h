@@ -19,6 +19,7 @@
 
 #include "starboard/export.h"
 #include "starboard/shared/modular/starboard_layer_posix_signal_abi_wrappers.h"
+#include "starboard/shared/modular/starboard_layer_posix_time_abi_wrappers.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +43,26 @@ typedef unsigned long long musl_rlim_t;
 struct musl_rlimit {
   musl_rlim_t musl_rlim_cur;
   musl_rlim_t musl_rlim_max;
+};
+
+struct musl_rusage {
+  struct musl_timeval ru_utime;
+  struct musl_timeval ru_stime;
+  long ru_maxrss;
+  long ru_ixrss;
+  long ru_idrss;
+  long ru_isrss;
+  long ru_minflt;
+  long ru_majflt;
+  long ru_nswap;
+  long ru_inblock;
+  long ru_oublock;
+  long ru_msgsnd;
+  long ru_msgrcv;
+  long ru_nsignals;
+  long ru_nvcsw;
+  long ru_nivcsw;
+  long __reserved[16];
 };
 
 // MUSL definitions for special rlim_t values
@@ -81,9 +102,16 @@ struct musl_rlimit {
 #define musl_rlim64_t musl_rlim_t
 #endif
 
+// MUSL defintions for RUSAGE values
+#define MUSL_RUSAGE_SELF 0
+#define MUSL_RUSAGE_CHILDREN -1
+#define MUSL_RUSAGE_THREAD 1
+
 SB_EXPORT int __abi_wrap_getpriority(int which, musl_id_t who);
 
 SB_EXPORT int __abi_wrap_getrlimit(int resource, struct musl_rlimit* musl_rlp);
+
+SB_EXPORT int __abi_wrap_getrusage(int who, struct musl_rusage* musl_usage);
 
 SB_EXPORT int __abi_wrap_setpriority(int which, musl_id_t who, int prio);
 
