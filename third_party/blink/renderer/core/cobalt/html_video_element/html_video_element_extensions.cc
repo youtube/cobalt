@@ -35,4 +35,11 @@ void HTMLVideoElementExtensions::setMaxVideoResolution(
   video_element.SetMaxVideoResolution(max_video_resolution, exception_state);
 }
 
+void HTMLVideoElementExtensions::setVideoSurfaceId(
+    HTMLVideoElement& video_element,
+    uint32_t video_surface_id,
+    ExceptionState& exception_state) {
+  video_element.SetVideoSurfaceId(video_surface_id, exception_state);
+}
+
 }  // namespace blink

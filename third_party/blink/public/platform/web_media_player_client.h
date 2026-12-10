@@ -34,6 +34,8 @@
 #include "build/build_config.h"
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include <stdint.h>
+
 #include <string>
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
 
@@ -59,6 +61,9 @@ class BLINK_PLATFORM_EXPORT WebMediaPlayerClient {
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   virtual std::string GetMaxVideoCapabilities() const {return "";}
   virtual std::string GetMaxVideoResolution() const {return "";}
+  // The video surface id of the element, of setVideoSurfaceId(): an element
+  // whose id is not 0 shows the video of a Wasm host player. 0 is no id.
+  virtual uint32_t GetWasmVideoSurfaceId() const { return 0; }
 #endif //BUILDFLAG(USE_STARBOARD_MEDIA)
 
  protected:
