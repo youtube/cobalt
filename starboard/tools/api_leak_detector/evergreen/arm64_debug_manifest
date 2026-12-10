@@ -12,4 +12,3 @@ dlopen
 dlsym
 dlerror
 getrusage
-sysinfo
