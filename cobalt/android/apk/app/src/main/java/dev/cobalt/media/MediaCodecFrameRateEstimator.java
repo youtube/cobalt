@@ -66,18 +66,15 @@ public final class MediaCodecFrameRateEstimator {
 
     @Override
     public void onNewOutput(long presentationTimeUs) {
+      if (mLastFrameTimestampUs != INVALID_FRAME_TIMESTAMP) {
+        if (presentationTimeUs <= mLastFrameTimestampUs) {
+          Log.v(TAG, "Invalid output presentation timestamp.");
+          return;
+        }
+        mTotalDurationUs += presentationTimeUs - mLastFrameTimestampUs;
+      }
+
       mNumberOfFrames++;
-
-      if (mLastFrameTimestampUs == INVALID_FRAME_TIMESTAMP) {
-        mLastFrameTimestampUs = presentationTimeUs;
-        return;
-      }
-      if (presentationTimeUs <= mLastFrameTimestampUs) {
-        Log.v(TAG, "Invalid output presentation timestamp.");
-        return;
-      }
-
-      mTotalDurationUs += presentationTimeUs - mLastFrameTimestampUs;
       mLastFrameTimestampUs = presentationTimeUs;
     }
   }

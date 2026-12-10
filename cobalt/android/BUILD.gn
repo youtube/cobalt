@@ -464,6 +464,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "apk/app/src/test/java/dev/cobalt/media/AudioOutputManagerTest.java",
     "apk/app/src/test/java/dev/cobalt/media/AudioTrackBridgeTest.java",
     "apk/app/src/test/java/dev/cobalt/media/MediaCodecBridgeTest.java",
+    "apk/app/src/test/java/dev/cobalt/media/MediaCodecFrameRateEstimatorTest.java",
     "apk/app/src/test/java/dev/cobalt/media/MediaCodecOutputTrackerTest.java",
     "apk/app/src/test/java/dev/cobalt/media/VideoCodecSizeResolverTest.java",
     "apk/app/src/test/java/dev/cobalt/media/VideoSurfaceViewTest.java",
