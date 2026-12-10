@@ -37,6 +37,11 @@ if spec.loader:
     spec.loader.exec_module(deploy_rdk)
 
 
+def _exists_except_rdk7_sysroot(path):
+    """Fakes a filesystem where everything exists except an RDK 7 toolchain."""
+    return "armv8a-rdk-linux" not in str(path)
+
+
 def _device_that_extracts(cmd, *args, **kwargs):
     """Fakes a device that prints nothing except when it extracts the archive."""
     return deploy_rdk.EXTRACTED_MARKER if "tar -xzf" in str(cmd) else ""
@@ -74,9 +79,11 @@ class TestDeployRdk(unittest.TestCase):
 
         # Mock filesystem and environment
         mock.patch("time.sleep").start()
-        mock.patch("os.path.exists", return_value=True).start()
+        mock.patch.dict(os.environ).start()
+        mock.patch("os.path.exists", side_effect=_exists_except_rdk7_sysroot).start()
         mock.patch("pathlib.Path.exists", return_value=True).start()
         mock.patch("pathlib.Path.read_text", return_value="starboard_level_final_executable_type = \"shared_library\"\n").start()
+        mock.patch("pathlib.Path.read_bytes", return_value=b"").start()
         mock.patch("pathlib.Path.write_text").start()
         mock.patch("pathlib.Path.mkdir").start()
         mock.patch("pathlib.Path.unlink").start()
@@ -303,9 +310,10 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
         self.mock_sub_run = mock.patch("subprocess.run").start()
 
         # Mock filesystem
-        mock.patch("os.path.exists", return_value=True).start()
+        mock.patch("os.path.exists", side_effect=_exists_except_rdk7_sysroot).start()
         mock.patch("pathlib.Path.exists", return_value=True).start()
         mock.patch("pathlib.Path.read_text", return_value="starboard_level_final_executable_type = \"shared_library\"\n").start()
+        mock.patch("pathlib.Path.read_bytes", return_value=b"").start()
         mock.patch("pathlib.Path.write_text").start()
         mock.patch("pathlib.Path.mkdir").start()
         mock.patch("pathlib.Path.unlink").start()
@@ -493,6 +501,8 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
             return mock.MagicMock(returncode=1, stdout="")
 
         self.mock_sub_run.side_effect = sub_run_side_effect
+        self.mock_run.side_effect = None
+        self.mock_run.return_value = "imagename: RDK_V6\ncustom version: RDK_V6_AH212_20251218\n"
 
         with mock.patch("sys.argv", ["deploy_rdk.py"]):
             with self.assertRaises(SystemExit):
@@ -512,6 +522,8 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
             return mock.MagicMock(returncode=1, stdout="")
 
         self.mock_sub_run.side_effect = sub_run_side_effect
+        self.mock_run.side_effect = None
+        self.mock_run.return_value = "imagename: RDK_V6\ncustom version: RDK_V6_AH212_20269999\n"
 
         with mock.patch("sys.argv", ["deploy_rdk.py"]):
             with self.assertRaises(SystemExit):
@@ -535,9 +547,10 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
     def test_setup_toolchain_uses_temporary_directory(self, mock_temp_dir):
         mock_temp_dir.return_value.__enter__.return_value = "/tmp/mock_dir"
         with mock.patch.dict(os.environ, {"RDK_HOME": "/mock/rdk/home"}):
-            with mock.patch("os.path.exists", return_value=False):
-                with mock.patch("sys.argv", ["deploy_rdk.py", "--setup-toolchain"]):
-                    deploy_rdk.main()
+            with mock.patch.object(deploy_rdk, "find_toolchain", return_value=None):
+                with mock.patch.object(deploy_rdk, "get_toolchain_rdk_version", side_effect=[6, 7]):
+                    with mock.patch("sys.argv", ["deploy_rdk.py", "--setup-toolchain"]):
+                        deploy_rdk.main()
         mock_temp_dir.assert_called_once()
 
     def test_logs_streaming_handles_keyboard_interrupt(self):
@@ -556,6 +569,261 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
                 deploy_rdk.main()
             except KeyboardInterrupt:
                 self.fail("KeyboardInterrupt was not caught by deploy_rdk --logs")
+
+
+class TestDeployRdkVersions(unittest.TestCase):
+    """Unit tests for RDK version detection and the per-version toolchains."""
+
+    RDK6_HOME = "/mock/rdk6"
+    RDK7_HOME = "/mock/rdk7"
+
+    def setUp(self):
+        super().setUp()
+        self.device_version = "RDK_V7_AH212_20261110"
+        self.runtime_deps = "./libloader_app.so\napp/cobalt/lib/libcobalt.lz4\n"
+        # The contents of the built loader.
+        self.loader = b"\x7fELF GLIBC_2.4 GLIBC_2.30"
+        # RDK_HOME as seen by each configure and build command.
+        self.build_rdk_homes = []
+        # The RDK versions whose toolchain installer fails.
+        self.failing_installers = set()
+        self.mock_run = mock.patch.object(deploy_rdk, "run_command").start()
+        def run_cmd_side_effect(cmd, *args, **kwargs):
+            cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+            if "gn.py" in cmd_str or "autoninja" in cmd_str:
+                self.build_rdk_homes.append(os.environ.get("RDK_HOME"))
+            if " -d '" in cmd_str:
+                # A toolchain installer creates its toolchain in the -d directory.
+                rdk_home = cmd_str.split(" -d '")[1].split("'")[0]
+                for rdk_version, settings in deploy_rdk.RDK_VERSIONS.items():
+                    if settings["toolchain_installer_url"] in cmd_str and rdk_version not in self.failing_installers:
+                        self.sysroots.update({f"{rdk_home}/sysroots", f"{rdk_home}/sysroots/{settings['sysroot']}"})
+            if "cat /version.txt" in cmd_str:
+                return f"imagename: test\ncustom version: {self.device_version}\n"
+            elif "readlink /usr/lib/libloader_app.so" in cmd_str:
+                return "/data/out_cobalt/libloader_app.so\n"
+            elif "tar -xzf" in cmd_str:
+                return deploy_rdk.EXTRACTED_MARKER
+            return ""
+        self.mock_run.side_effect = run_cmd_side_effect
+
+        # The only toolchains are an RDK 6 one and an RDK 7 one.
+        self.sysroots = {
+            f"{self.RDK6_HOME}/sysroots",
+            f"{self.RDK6_HOME}/sysroots/aarch64-rdk-linux",
+            f"{self.RDK7_HOME}/sysroots",
+            f"{self.RDK7_HOME}/sysroots/armv8a-rdk-linux",
+        }
+        def path_exists(path):
+            return "sysroots" not in str(path) or str(path) in self.sysroots
+        mock.patch("os.path.exists", side_effect=path_exists).start()
+
+        mock.patch("subprocess.run").start()
+        mock.patch("time.sleep").start()
+        mock.patch("pathlib.Path.exists", return_value=True).start()
+        mock.patch("pathlib.Path.read_text", side_effect=lambda *args, **kwargs: self.runtime_deps).start()
+        mock.patch("pathlib.Path.read_bytes", side_effect=lambda *args, **kwargs: self.loader).start()
+        mock.patch("pathlib.Path.unlink").start()
+        self.mock_exit = mock.patch("sys.exit", side_effect=SystemExit).start()
+
+        env = {"RDK_HOME": self.RDK6_HOME, "RDK7_HOME": self.RDK7_HOME, "HOME": "/mock/home"}
+        mock.patch.dict(os.environ, env, clear=True).start()
+
+    def tearDown(self):
+        mock.patch.stopall()
+        super().tearDown()
+
+    def _run_main(self, *args):
+        with mock.patch("sys.argv", ["deploy_rdk.py", "--device-id", "test_device", *args]):
+            deploy_rdk.main()
+
+    def _find_call(self, text):
+        return next((c for c in self.mock_run.call_args_list if text in str(c[0][0])), None)
+
+    def test_rdk7_device_builds_with_rdk7_toolchain(self):
+        """Verifies an RDK 7 device is built for with the RDK 7 toolchain, in its own directory."""
+        self._run_main("--force-deploy")
+
+        gn_call = self._find_call("gn.py")
+        self.assertIn("out/evergreen-arm-hardfp-rdk7_qa", gn_call[0][0])
+        self.assertEqual(self.build_rdk_homes, [self.RDK7_HOME, self.RDK7_HOME])
+        self.mock_exit.assert_not_called()
+
+    def test_rdk6_device_builds_with_rdk6_toolchain(self):
+        """Verifies an RDK 6 device is built for with the RDK 6 toolchain."""
+        self.device_version = "RDK_V6_AH212_20260825"
+        self._run_main("--force-deploy")
+
+        gn_call = self._find_call("gn.py")
+        self.assertIn("out/evergreen-arm-hardfp-rdk_qa", gn_call[0][0])
+        self.assertEqual(self.build_rdk_homes, [self.RDK6_HOME, self.RDK6_HOME])
+        self.mock_exit.assert_not_called()
+
+    def test_rdk7_toolchain_in_rdk_home(self):
+        """Verifies RDK_HOME is used for an RDK 7 device when it holds an RDK 7 toolchain."""
+        with mock.patch.dict(os.environ, {"RDK_HOME": self.RDK7_HOME, "HOME": "/mock/home"}, clear=True):
+            self._run_main("--force-deploy")
+
+        self.assertEqual(self.build_rdk_homes, [self.RDK7_HOME, self.RDK7_HOME])
+        self.mock_exit.assert_not_called()
+
+    def test_missing_rdk7_toolchain_stops_before_building(self):
+        """Verifies an RDK 7 device is not built for with an RDK 6 toolchain."""
+        with mock.patch.dict(os.environ, {"RDK_HOME": self.RDK6_HOME, "HOME": "/mock/home"}, clear=True):
+            with self.assertRaises(SystemExit):
+                self._run_main("--force-deploy")
+
+        self.mock_exit.assert_called_once_with(1)
+        self.assertIsNone(self._find_call("gn.py"))
+        self.assertIsNone(self._find_call("autoninja"))
+
+    def test_rdk6_device_rejects_rdk7_toolchain_with_rdk6_link(self):
+        """Verifies an RDK 7 toolchain with a link named after the RDK 6 sysroot is not used for RDK 6."""
+        self.device_version = "RDK_V6_AH212_20260825"
+        self.sysroots.add(f"{self.RDK7_HOME}/sysroots/aarch64-rdk-linux")
+        with mock.patch.dict(os.environ, {"RDK_HOME": self.RDK7_HOME, "HOME": "/mock/home"}, clear=True):
+            with self.assertRaises(SystemExit):
+                self._run_main("--force-deploy")
+
+        self.mock_exit.assert_called_once_with(1)
+        self.assertIsNone(self._find_call("gn.py"))
+
+    def _installer_commands(self):
+        return [c[0][0] for c in self.mock_run.call_args_list if " -d '" in str(c[0][0])]
+
+    def test_setup_toolchain_installs_both_toolchains(self):
+        """Verifies --setup-toolchain installs both toolchains where they are looked for, without any variable."""
+        with mock.patch.dict(os.environ, {"HOME": "/mock/home"}, clear=True):
+            self._run_main("--setup-toolchain")
+            self.assertEqual(deploy_rdk.find_toolchain(6), "/mock/home/rdk/toolchain_v6")
+            self.assertEqual(deploy_rdk.find_toolchain(7), "/mock/home/rdk/toolchain_v7")
+
+        rdk6_cmd, rdk7_cmd = self._installer_commands()
+        self.assertIn("20250521_rdk-glibc-x86_64-arm-toolchain-2.0.sh", rdk6_cmd)
+        self.assertIn(" -d '/mock/home/rdk/toolchain_v6' -y", rdk6_cmd)
+        self.assertIn("20261208_rdk-glibc-x86_64-arm-toolchain-2.0.sh", rdk7_cmd)
+        self.assertIn(" -d '/mock/home/rdk/toolchain_v7' -y", rdk7_cmd)
+        self.mock_exit.assert_not_called()
+
+    def test_setup_toolchain_skips_installed_toolchains(self):
+        """Verifies --setup-toolchain leaves the toolchains that are already installed alone."""
+        self._run_main("--setup-toolchain")
+
+        self.assertEqual(self._installer_commands(), [])
+        self.mock_exit.assert_not_called()
+
+    def test_setup_toolchain_installs_the_other_toolchain_when_one_fails(self):
+        """Verifies a failed installation is reported after the other toolchain is installed."""
+        self.failing_installers = {6}
+        with mock.patch.dict(os.environ, {"HOME": "/mock/home"}, clear=True):
+            with self.assertRaises(SystemExit):
+                self._run_main("--setup-toolchain")
+            self.assertIsNone(deploy_rdk.find_toolchain(6))
+            self.assertEqual(deploy_rdk.find_toolchain(7), "/mock/home/rdk/toolchain_v7")
+
+        self.assertEqual(len(self._installer_commands()), 2)
+        self.mock_exit.assert_called_once_with(1)
+
+    def test_setup_toolchain_fails_when_no_toolchain_installs(self):
+        """Verifies --setup-toolchain fails when neither toolchain can be installed."""
+        self.failing_installers = {6, 7}
+        with mock.patch.dict(os.environ, {"HOME": "/mock/home"}, clear=True):
+            with self.assertRaises(SystemExit):
+                self._run_main("--setup-toolchain")
+
+        self.assertEqual(len(self._installer_commands()), 2)
+        self.mock_exit.assert_called_once_with(1)
+
+    def test_toolchain_rdk_version(self):
+        """Verifies the toolchain version is read from its sysroot directory."""
+        self.assertEqual(deploy_rdk.get_toolchain_rdk_version(self.RDK6_HOME), 6)
+        self.assertEqual(deploy_rdk.get_toolchain_rdk_version(self.RDK7_HOME), 7)
+        self.assertIsNone(deploy_rdk.get_toolchain_rdk_version("/mock/empty"))
+        self.assertIsNone(deploy_rdk.get_toolchain_rdk_version(None))
+
+        self.sysroots.add(f"{self.RDK7_HOME}/sysroots/aarch64-rdk-linux")
+        self.assertEqual(deploy_rdk.get_toolchain_rdk_version(self.RDK7_HOME), 7)
+
+    def test_software_version_returns_rdk_version(self):
+        """Verifies the RDK version is read from the device."""
+        self.assertEqual(deploy_rdk.assert_software_version("test_device", None), 7)
+        self.device_version = "RDK_V6_AH212_20260825"
+        self.assertEqual(deploy_rdk.assert_software_version("test_device", None), 6)
+        self.mock_exit.assert_not_called()
+
+    def test_rdk7_software_version_too_old(self):
+        """Verifies RDK 7 has its own minimum system software version."""
+        self.device_version = "RDK_V7_AH212_20261104"
+        with self.assertRaises(SystemExit):
+            deploy_rdk.assert_software_version("test_device", None)
+        self.mock_exit.assert_called_once_with(1)
+
+    def test_unsupported_rdk_version(self):
+        """Verifies an unknown RDK version is rejected."""
+        self.device_version = "RDK_V9_AH212_20270101"
+        with self.assertRaises(SystemExit):
+            deploy_rdk.assert_software_version("test_device", None)
+        self.mock_exit.assert_called_once_with(1)
+
+    def test_tests_use_runtime_dir_of_rdk_version(self):
+        """Verifies tests look for the Wayland socket where each RDK version creates it."""
+        with mock.patch("pathlib.Path.exists", return_value=False):
+            deploy_rdk.launch_on_device("test_device", None, "/data/test", "nplb", rdk_version=7)
+            self.assertIsNotNone(self._find_call("XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=test-0"))
+
+            self.mock_run.reset_mock()
+            deploy_rdk.launch_on_device("test_device", None, "/data/test", "nplb", rdk_version=6)
+            self.assertIsNotNone(self._find_call("XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=test-0"))
+
+    def test_tests_default_the_time_zone(self):
+        """Verifies a test run sets TZ only when the device has no time zone."""
+        with mock.patch("pathlib.Path.exists", return_value=False):
+            deploy_rdk.launch_on_device("test_device", None, "/data/test", "nplb", rdk_version=7)
+        launch_cmd = self._find_call("nplb_loader.py")[0][0][-1]
+        self.assertIn(r"if [ ! -e /etc/localtime ]; then export TZ=\${TZ:-UTC}; fi", launch_cmd)
+
+    def test_tests_remove_storage_test_leftover(self):
+        """Verifies a test run first removes the file a failed StorageTest leaves behind."""
+        with mock.patch("pathlib.Path.exists", return_value=False):
+            deploy_rdk.launch_on_device("test_device", None, "/data/test", "nplb", rdk_version=7)
+        launch_cmd = str(self._find_call("nplb_loader.py")[0][0])
+        cleanup = f"rm -f {deploy_rdk.STORAGE_TEST_LEFTOVER}"
+        self.assertIn(cleanup, launch_cmd)
+        self.assertLess(launch_cmd.index(cleanup), launch_cmd.index("./nplb_loader.py"))
+
+    def test_build_for_newer_rdk_version_is_not_deployed(self):
+        """Verifies an RDK 7 build is not pushed to an RDK 6 device."""
+        self.device_version = "RDK_V6_AH212_20260825"
+        self.loader = b"\x7fELF GLIBC_2.4 GLIBC_2.34 GLIBCXX_3.4.29"
+        with self.assertRaises(SystemExit):
+            self._run_main("--skip-build", "--force-deploy")
+
+        self.mock_exit.assert_called_once_with(1)
+        self.assertIsNone(self._find_call("-czvf"))
+        self.assertIsNone(self._find_call("push"))
+
+    def test_build_for_older_rdk_version_is_deployed(self):
+        """Verifies an RDK 6 build, which also runs on RDK 7, is pushed to an RDK 7 device."""
+        self._run_main("--skip-build", "--force-deploy")
+
+        self.assertIsNotNone(self._find_call("push"))
+        self.mock_exit.assert_not_called()
+
+    def test_build_rdk_version(self):
+        """Verifies the RDK version of a build is read from the glibc symbols it needs."""
+        binary = deploy_rdk.Path("out/libloader_app.so")
+        self.assertEqual(deploy_rdk.get_build_rdk_version(binary), 6)
+        self.loader = b"\x7fELF GLIBC_2.4 GLIBC_2.34"
+        self.assertEqual(deploy_rdk.get_build_rdk_version(binary), 7)
+
+    def test_only_lib_is_not_checked_against_the_device(self):
+        """Verifies --only-lib, whose library is the same for every RDK version, skips the check."""
+        self.device_version = "RDK_V6_AH212_20260825"
+        self.loader = b"\x7fELF GLIBC_2.34"
+        self._run_main("--only-lib", "--skip-build", "--force-deploy")
+
+        self.assertIsNotNone(self._find_call("libcobalt.lz4"))
+        self.mock_exit.assert_not_called()
 
 
 class TestRemoveDuplicateSbArgs(unittest.TestCase):
