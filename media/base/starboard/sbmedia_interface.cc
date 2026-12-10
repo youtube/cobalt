@@ -17,11 +17,20 @@
 #include <atomic>
 
 #include "base/check.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
+#include "base/timer/elapsed_timer.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 
 namespace media {
 
 namespace {
+
+// Subsample SbMediaCanPlayMimeAndKeySystem() calls at 10% to target ~1 sample
+// per video load/switch while keeping overhead negligible on hot
+// capability-probing paths (e.g. MediaSource.isTypeSupported() bursts).
+constexpr double kCanPlayMimeAndKeySystemSubsampleProbability = 0.10;
 
 std::atomic<SbMediaInterface*> g_sbmedia_interface_for_testing{nullptr};
 
@@ -30,7 +39,17 @@ std::atomic<SbMediaInterface*> g_sbmedia_interface_for_testing{nullptr};
 SbMediaSupportType DefaultSbMediaInterface::CanPlayMimeAndKeySystem(
     const char* mime,
     const char* key_system) const {
-  return SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  if (!base::ShouldRecordSubsampledMetric(
+          kCanPlayMimeAndKeySystemSubsampleProbability)) {
+    return SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  }
+
+  const base::ElapsedTimer timer;
+  const SbMediaSupportType result =
+      SbMediaCanPlayMimeAndKeySystem(mime, key_system);
+  base::UmaHistogramMicrosecondsTimes(kSbMediaCanPlayMimeAndKeySystemHistogram,
+                                      timer.Elapsed());
+  return result;
 }
 
 bool DefaultSbMediaInterface::CanChangeType(const char* current_mime,
