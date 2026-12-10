@@ -12,11 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <stddef.h>
-#include <stdint.h>
-
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -92,7 +91,10 @@ void BM_MediaCanPlayMimeAndKeySystem_Cached(
 // only the public Starboard API. Each iteration queries a MIME string with a
 // unique ignored attribute (`bench_id=<id>`), forcing a cache miss in
 // MimeSupportabilityCache (which strips `bitrate` but keys on the remaining
-// string) while keeping codec, resolution, HDR, and DRM checks identical.
+// string) while keeping codec, resolution, and HDR checks identical. Note that
+// KeySystemSupportabilityCache is keyed by (codec, key_system) and remains warm
+// from the warmup call on platforms that enable it (e.g. Android, RDK), so DRM
+// cases measure MimeSupportabilityCache misses with a warm key-system cache.
 void BM_MediaCanPlayMimeAndKeySystem_Uncached(
     ::benchmark::State& state,
     MediaCanPlayBenchmarkConfig config) {
