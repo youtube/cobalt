@@ -42,3 +42,5 @@ alias flash_rdk='python3 starboard/contrib/rdk/src/third_party/starboard/rdk/arm
 6. **Do NOT use `--no-rbe` by default:** Remote Build Execution (RBE) is enabled by default and must be used for compilation. Only pass the `--no-rbe` flag if RBE build commands fail.
 
 7. **Assume the toolchain is present:** Do NOT pre-emptively check for the cross-compilation toolchain (do not run `echo $RDK_HOME` or list directories to verify sysroots). Assume it is fully configured and present by default. Only troubleshoot the toolchain or run `--setup-toolchain` if the compilation step (`autoninja`) fails with compiler/toolchain errors, or if the user explicitly requests it.
+
+8. **Do NOT select the RDK version yourself:** `deploy_rdk.py` reads the RDK version (6 or 7) from the device and builds with the matching toolchain.

@@ -33,6 +33,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,9 +48,34 @@ os.environ.pop("GEMINI_CLI", None)
 PLATFORM = "evergreen-arm-hardfp-rdk"
 DEFAULT_REMOTE_DIR = "/data/out_cobalt"
 TEST_REMOTE_DIR = "/data/test"
-MIN_SYSTEM_SOFTWARE_VERSION = "20260420"
+DEFAULT_RDK_VERSION = 6
 # Printed on the device after the archive is extracted.
 EXTRACTED_MARKER = "deploy_rdk: extracted"
+# The file that nplb's StorageTest writes to the storage directory.
+STORAGE_TEST_LEFTOVER = "~/.cobalt_storage/test_file.data"
+
+# Settings that differ between RDK versions. The toolchain for a version is
+# looked up in its "toolchain_env" variable, then RDK_HOME, then
+# "toolchain_dir". "glibc_symbol" is a symbol version that builds for the
+# version need and that the glibc of older RDK versions lacks.
+RDK_VERSIONS = {
+    6: {
+        "min_system_software_version": "20260420",
+        "toolchain_env": "RDK_HOME",
+        "toolchain_dir": "~/rdk/toolchain",
+        "sysroot": "aarch64-rdk-linux",
+        "xdg_runtime_dir": "/run",
+        "glibc_symbol": None,
+    },
+    7: {
+        "min_system_software_version": "20261110",
+        "toolchain_env": "RDK7_HOME",
+        "toolchain_dir": "~/rdk/toolchain_rdk7",
+        "sysroot": "armv8a-rdk-linux",
+        "xdg_runtime_dir": "/tmp",
+        "glibc_symbol": "GLIBC_2.34",
+    },
+}
 
 
 def run_command(
@@ -287,6 +313,7 @@ def launch_on_device(
     devtools: bool = False,
     param: Optional[List[str]] = None,
     deeplink: Optional[str] = None,
+    rdk_version: int = DEFAULT_RDK_VERSION,
 ) -> None:
     """Executes remote commands to launch Cobalt or tests."""
     print("=== Launching on device ===")
@@ -304,10 +331,22 @@ def launch_on_device(
                     gtest_filter = f" --gtest_filter=-{':'.join(fails)}"
 
         xml_out = f"--gtest_output=xml:{remote_dir}/results/{test_name}_loader.xml"
+        # rdkDisplay creates the test-0 Wayland socket in a different directory
+        # on each RDK version.
+        xdg_runtime_dir = RDK_VERSIONS[rdk_version]["xdg_runtime_dir"]
         remote_cmds += [
+            # TODO(b/524617349): Remove once RDK 7 images have a valid
+            # /etc/localtime. Without a time zone, devel builds abort in
+            # SbTimeZoneGetName(). The \$ leaves a TZ of the device in place.
+            r"if [ ! -e /etc/localtime ]; then export TZ=\${TZ:-UTC}; fi",
+            # TODO(b/556954355): Remove once RDK 7 images have room for it.
+            # nplb's StorageTest leaves its 64 MB file behind when it fails. On
+            # RDK 7 images that fills the root filesystem, and the next test
+            # run then aborts at startup.
+            f"rm -f {STORAGE_TEST_LEFTOVER}",
             "rdkDisplay create",
             "sleep 2",
-            f"XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=test-0 ./{test_name}_loader.py {xml_out}{gtest_filter}",
+            f"XDG_RUNTIME_DIR={xdg_runtime_dir} WAYLAND_DISPLAY=test-0 ./{test_name}_loader.py {xml_out}{gtest_filter}",
             "rdkDisplay remove",
             "sleep 2",
         ]
@@ -463,10 +502,11 @@ def parse_args() -> argparse.Namespace:
             "Run rdkDisplay remove and restart WPEFramework on the device. "
             "Useful if the display is inactive or WPEFramework is stuck."),
     )
+    # TODO(b/592421139): Also install the RDK 7 toolchain once it is hosted.
     parser.add_argument(
         "--setup-toolchain",
         action="store_true",
-        help="Download and install the RDK toolchain to RDK_HOME.",
+        help="Download and install the RDK 6 toolchain to RDK_HOME.",
     )
     parser.add_argument(
         "--revert-c25",
@@ -584,8 +624,8 @@ def get_device_id() -> str:
     return dev
 
 
-def assert_software_version(device_id: Optional[str], device_ip: Optional[str], min_version_date: str) -> None:
-    """Asserts that the device software date is at least the min_version_date."""
+def assert_software_version(device_id: Optional[str], device_ip: Optional[str]) -> Optional[int]:
+    """Asserts that the device software is recent enough and returns its RDK version."""
     try:
         output = run_remote_command("cat /version.txt", device_id, device_ip, check=False)
         if "imagename:" not in output:
@@ -602,6 +642,15 @@ def assert_software_version(device_id: Optional[str], device_ip: Optional[str], 
         if not custom_version:
             print("Error: 'custom version' field not found in /version.txt.")
             sys.exit(1)
+
+        # Extract the RDK version from custom version (e.g. RDK_V7_AH212_20261110 -> 7)
+        match = re.match(r"RDK_V(\d+)_", custom_version)
+        rdk_version = int(match.group(1)) if match else DEFAULT_RDK_VERSION
+        if rdk_version not in RDK_VERSIONS:
+            print(f"Error: RDK {rdk_version} ({custom_version}) is not supported.")
+            sys.exit(1)
+            return None
+        min_version_date = RDK_VERSIONS[rdk_version]["min_system_software_version"]
 
         # Extract date suffix from custom version (e.g. RDK_V6_AH212_20260330 -> 20260330)
         parts = custom_version.split("_")
@@ -626,11 +675,13 @@ def assert_software_version(device_id: Optional[str], device_ip: Optional[str], 
             print(f"Error: Device system software version ({date_str}) is older than the required minimum version ({min_version_date}).")
             sys.exit(1)
 
-        print(f"Device system software version verified: {date_str} (required: >= {min_version_date})")
+        print(f"Device system software version verified: RDK {rdk_version}, {date_str} (required: >= {min_version_date})")
+        return rdk_version
 
     except Exception as e:
         print(f"Error checking software version: {e}")
         sys.exit(1)
+        return None
 
 
 def check_and_switch_cobalt_version(device_id: Optional[str], device_ip: Optional[str]) -> None:
@@ -694,6 +745,48 @@ def revert_to_cobalt_25(device_id: Optional[str], device_ip: Optional[str]) -> N
 def is_toolchain_installed(rdk_home: Optional[str]) -> bool:
     """Checks if the RDK toolchain is installed in the target path."""
     return bool(rdk_home and os.path.exists(os.path.join(rdk_home, "sysroots")))
+
+
+def get_toolchain_rdk_version(rdk_home: Optional[str]) -> Optional[int]:
+    """Returns the RDK version of the toolchain in rdk_home, if there is one."""
+    if not rdk_home:
+        return None
+    # Newest first, like starboard/build/config/linux/rdk/config_variables.gni:
+    # an RDK 7 toolchain may also have a link named after the RDK 6 sysroot.
+    for rdk_version in sorted(RDK_VERSIONS, reverse=True):
+        sysroot = os.path.join(rdk_home, "sysroots", RDK_VERSIONS[rdk_version]["sysroot"])
+        if os.path.exists(sysroot):
+            return rdk_version
+    return None
+
+
+def get_toolchain_dirs(rdk_version: int) -> List[str]:
+    """Returns the directories to look for the toolchain of an RDK version in."""
+    settings = RDK_VERSIONS[rdk_version]
+    dirs = [
+        os.environ.get(settings["toolchain_env"]),
+        os.environ.get("RDK_HOME"),
+        os.path.expanduser(settings["toolchain_dir"]),
+    ]
+    return list(dict.fromkeys(d for d in dirs if d))
+
+
+def find_toolchain(rdk_version: int) -> Optional[str]:
+    """Returns the directory of the installed toolchain for an RDK version."""
+    for rdk_home in get_toolchain_dirs(rdk_version):
+        if get_toolchain_rdk_version(rdk_home) == rdk_version:
+            return rdk_home
+    return None
+
+
+def get_build_rdk_version(binary: Path) -> int:
+    """Returns the oldest RDK version that a built binary runs on."""
+    data = binary.read_bytes()
+    for rdk_version in sorted(RDK_VERSIONS, reverse=True):
+        symbol = RDK_VERSIONS[rdk_version]["glibc_symbol"]
+        if symbol and symbol.encode() in data:
+            return rdk_version
+    return DEFAULT_RDK_VERSION
 
 
 def setup_toolchain() -> None:
@@ -782,7 +875,7 @@ def main() -> None:
             print("=== Reset finished. ===")
             return
 
-    assert_software_version(device_id, device_ip, MIN_SYSTEM_SOFTWARE_VERSION)
+    rdk_version = assert_software_version(device_id, device_ip) or DEFAULT_RDK_VERSION
     if not args.tests:
         check_and_switch_cobalt_version(device_id, device_ip)
 
@@ -805,13 +898,22 @@ def main() -> None:
         remote_dir = DEFAULT_REMOTE_DIR
 
     if not args.skip_build:
-        rdk_home = os.environ.get("RDK_HOME")
-        if not is_toolchain_installed(rdk_home):
-            print(f"Error: RDK toolchain is not set up in RDK_HOME ({rdk_home}).")
-            print("Please run this script with --setup-toolchain to download and install the toolchain.")
-            print("Also, make sure to add it to your ~/.bashrc (e.g., export RDK_HOME=/workspaces/rdk/toolchain).")
+        rdk_home = find_toolchain(rdk_version)
+        if not rdk_home:
+            print(f"Error: No RDK {rdk_version} toolchain found in: {', '.join(get_toolchain_dirs(rdk_version))}.")
+            if rdk_version == DEFAULT_RDK_VERSION:
+                print("Please run this script with --setup-toolchain to download and install the toolchain.")
+            else:
+                # TODO(b/592421139): Suggest --setup-toolchain here once the
+                # RDK 7 toolchain is hosted.
+                toolchain_env = RDK_VERSIONS[rdk_version]["toolchain_env"]
+                print(f"Please install it and set {toolchain_env} to its directory.")
             sys.exit(1)
+            return
 
+        # Build with the toolchain that matches the device, whatever RDK_HOME was.
+        print(f"Using the RDK {rdk_version} toolchain in {rdk_home}")
+        os.environ["RDK_HOME"] = rdk_home
         configure_build(PLATFORM, config, out_dir, args.no_rbe)
         build_output = build_targets(out_dir, targets)
         is_up_to_date = build_output and any(
@@ -845,6 +947,15 @@ def main() -> None:
         if args.only_lib:
             deploy_only_lib(device_id, device_ip, out_dir, remote_dir)
         else:
+            # Both RDK versions build into the same directory by default, and
+            # --skip-build deploys whatever it holds.
+            binary = out_dir / ("elf_loader_sandbox" if args.tests else "libloader_app.so")
+            build_rdk_version = get_build_rdk_version(binary) if binary.exists() else rdk_version
+            if build_rdk_version > rdk_version:
+                print(f"Error: {out_dir} holds a build for RDK {build_rdk_version}, which does not run on an RDK {rdk_version} device.")
+                print("Please build for this device (without --skip-build), or keep a build directory for each RDK version with --out-dir.")
+                sys.exit(1)
+                return
             package_and_deploy(device_id, device_ip, out_dir, remote_dir, deps_file, is_test=bool(args.tests))
 
     if args.run:
@@ -857,6 +968,7 @@ def main() -> None:
             devtools=(config != "gold" and not args.tests),
             param=args.param,
             deeplink=args.deeplink,
+            rdk_version=rdk_version,
         )
 
     print("=== Finished ===")
