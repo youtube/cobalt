@@ -299,11 +299,16 @@ BrowserStartupMetricRecorder::GetHardFaultCountForCurrentProcess() {
 #elif BUILDFLAG(IS_LINUX)
 std::optional<uint32_t>
 BrowserStartupMetricRecorder::GetHardFaultCountForCurrentProcess() {
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  // getrusage() isn't part of the Starboard POSIX ABI.
+  return std::nullopt;
+#else
   struct rusage usage;
   if (getrusage(RUSAGE_SELF, &usage) != 0) {
     return std::nullopt;
   }
   return base::saturated_cast<uint32_t>(usage.ru_majflt);
+#endif
 }
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
