@@ -221,6 +221,9 @@ const char kWebDriverPortHelp[] =
 const char kMinLogLevel[] = "min_log_level";
 const char kMinLogLevelHelp[] =
     "Set the minimum logging level: verbose|info|warning|error|fatal.";
+const char kDisableC27StorageCleanup[] = "disable_c27_storage_cleanup";
+const char kDisableC27StorageCleanupHelp[] =
+    "Disables startup deletion of orphaned Cobalt 27 storage on rollback.";
 const char kDisableJavaScriptJit[] = "disable_javascript_jit";
 const char kDisableJavaScriptJitHelp[] =
     "Specifies that javascript jit should be disabled.";
@@ -481,6 +484,7 @@ std::map<std::string, const char*> HelpMap() {
       {kWatchdog, kWatchdogHelp},
       {kWebDriverPort, kWebDriverPortHelp},
 #endif  // ENABLE_DEBUG_COMMAND_LINE_SWITCHES
+      {kDisableC27StorageCleanup, kDisableC27StorageCleanupHelp},
       {kDisableJavaScriptJit, kDisableJavaScriptJitHelp},
       {kDisableMapToMesh, kDisableMapToMeshHelp},
       {kDisableTimerResolutionLimit, kDisableTimerResolutionLimitHelp},

@@ -93,6 +93,8 @@ extern const char kWebDriverPort[];
 extern const char kWebDriverPortHelp[];
 #endif  // ENABLE_DEBUG_COMMAND_LINE_SWITCHES
 
+extern const char kDisableC27StorageCleanup[];
+extern const char kDisableC27StorageCleanupHelp[];
 extern const char kDisableJavaScriptJit[];
 extern const char kDisableJavaScriptJitHelp[];
 extern const char kDisableMapToMesh[];
