@@ -37,6 +37,11 @@ if spec.loader:
     spec.loader.exec_module(deploy_rdk)
 
 
+def _device_that_extracts(cmd, *args, **kwargs):
+    """Fakes a device that prints nothing except when it extracts the archive."""
+    return deploy_rdk.EXTRACTED_MARKER if "tar -xzf" in str(cmd) else ""
+
+
 class TestDeployRdk(unittest.TestCase):
     """Unit tests for the deploy_rdk script."""
 
@@ -48,6 +53,8 @@ class TestDeployRdk(unittest.TestCase):
             cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
             if "cat /version.txt" in cmd_str:
                 return "imagename: RDK_V6\ncustom version: RDK_V6_AH212_20260420\n"
+            if "tar -xzf" in cmd_str:
+                return deploy_rdk.EXTRACTED_MARKER
             return "Everything is up-to-date"
         self.mock_run.side_effect = run_cmd_side_effect
 
@@ -94,7 +101,7 @@ class TestDeployRdk(unittest.TestCase):
 
     def test_plugin_mode_packaging(self):
         """Verifies targets and tar command for plugin mode."""
-        self.mock_run.side_effect = lambda *args, **kwargs: ""
+        self.mock_run.side_effect = _device_that_extracts
 
         argv = ["deploy_rdk.py", "--force-deploy"]
         with mock.patch("sys.argv", argv):
@@ -118,7 +125,7 @@ class TestDeployRdk(unittest.TestCase):
 
     def test_plugin_mode_launch(self):
         """Verifies plugin mode uses deactivate -> sleep -> activate sequence."""
-        self.mock_run.side_effect = lambda *args, **kwargs: ""
+        self.mock_run.side_effect = _device_that_extracts
 
         argv = ["deploy_rdk.py", "--run", "--force-deploy"]
         with mock.patch("sys.argv", argv):
@@ -145,6 +152,8 @@ class TestDeployRdk(unittest.TestCase):
                 return "imagename: RDK_V6\ncustom version: RDK_V6_AH212_20260420\n"
             elif "Controller.1.configuration@YouTube" in cmd_str:
                 return '{"jsonrpc":"2.0","id":1,"result":{"url":"https://www.youtube.com/tv","sbmainargs":[]}}'
+            elif "tar -xzf" in cmd_str:
+                return deploy_rdk.EXTRACTED_MARKER
             return "Everything is up-to-date"
 
         self.mock_run.side_effect = run_cmd_mock
@@ -231,13 +240,47 @@ class TestDeployRdk(unittest.TestCase):
 
     def test_no_rbe_flag(self):
         """Verifies --no-rbe flag passes --no-rbe to GN."""
-        self.mock_run.side_effect = lambda *args, **kwargs: ""
+        self.mock_run.side_effect = _device_that_extracts
         with mock.patch.dict(os.environ, {"RDK_HOME": "/mock/rdk/home"}):
             with mock.patch("sys.argv", ["deploy_rdk.py", "--no-rbe", "--force-deploy"]):
                 deploy_rdk.main()
 
         gn_call = next(c for c in self.mock_run.call_args_list if "gn.py" in str(c))
         self.assertIn("--no-rbe", gn_call[0][0])
+
+    def test_files_in_runtime_deps_are_archived_once(self):
+        """Verifies the loader is not added to the archive again when runtime_deps lists it."""
+        self.mock_run.side_effect = _device_that_extracts
+        deps = "./libloader_app.so\napp/cobalt/lib/libcobalt.lz4\n"
+        with mock.patch("pathlib.Path.read_text", return_value=deps):
+            with mock.patch("sys.argv", ["deploy_rdk.py", "--force-deploy"]):
+                deploy_rdk.main()
+
+        tar_args = next(c for c in self.mock_run.call_args_list if "-czvf" in str(c))[0][0]
+        self.assertNotIn("libloader_app.so", tar_args)
+        self.assertIn("gen/build_info.json", tar_args)
+
+    def test_failed_extraction_stops_the_deployment(self):
+        """Verifies the script stops when the device does not extract the archive."""
+        def run_cmd_mock(cmd, *args, **kwargs):
+            cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+            if "cat /version.txt" in cmd_str:
+                return "imagename: RDK_V6\ncustom version: RDK_V6_AH212_20260420\n"
+            if "readlink /usr/lib/libloader_app.so" in cmd_str:
+                return "/data/out_cobalt/libloader_app.so\n"
+            if "tar -xzf" in cmd_str:
+                return "tar: can't create hardlink"
+            return ""
+
+        self.mock_run.side_effect = run_cmd_mock
+        self.mock_exit.side_effect = SystemExit
+        with mock.patch.dict(os.environ, {"RDK_HOME": "/mock/rdk/home"}):
+            with mock.patch("sys.argv", ["deploy_rdk.py", "--run", "--force-deploy"]):
+                with self.assertRaises(SystemExit):
+                    deploy_rdk.main()
+
+        self.mock_exit.assert_called_once_with(1)
+        self.assertFalse(any("Controller.1.activate" in str(c) for c in self.mock_run.call_args_list))
 
 
 
@@ -417,6 +460,8 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
                 return "/usr/lib/libloader_app_c25.so\n"
             elif "echo ok" in cmd_str:
                 return "ok\n"
+            elif "tar -xzf" in cmd_str:
+                return deploy_rdk.EXTRACTED_MARKER
             return "Everything is up-to-date"
 
         self.mock_run.side_effect = run_cmd_mock
@@ -428,7 +473,8 @@ class TestDeployRdkDeviceDetection(unittest.TestCase):
         # Check that chCobalt custom_cobalt, reboot, and echo ok were called
         run_calls = [str(call) for call in self.mock_run.call_args_list]
         self.assertTrue(any("chCobalt custom_cobalt" in call for call in run_calls))
-        self.assertTrue(any("reboot" in call for call in run_calls))
+        reboot_call = next(c for c in self.mock_run.call_args_list if "reboot" in str(c[0][0]))
+        self.assertEqual(reboot_call[0][0][-1], "/sbin/reboot")
         self.assertTrue(any("echo ok" in call for call in run_calls))
         
         # Check that sleep was called to wait for reboot
