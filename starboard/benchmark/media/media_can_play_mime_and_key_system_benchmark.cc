@@ -27,6 +27,7 @@ namespace starboard {
 namespace {
 
 struct MediaCanPlayBenchmarkConfig {
+  const char* name;
   const char* mime;
   const char* key_system;
 };
@@ -35,38 +36,39 @@ struct MediaCanPlayBenchmarkConfig {
 // audio, and DRM. Platforms may return Supported or NotSupported depending on
 // device hardware (e.g. Widevine or HDR on Linux vs. Android TV); both are
 // valid capability-query outcomes to time.
-#define MEDIA_CAN_PLAY_BENCHMARK_CONFIGS(X)                               \
-  X(SdrAvc1080p,                                                          \
-    "video/mp4; codecs=\"avc1.64002a\"; width=1920; height=1080; "        \
-    "framerate=30; bitrate=20000000",                                     \
-    "")                                                                   \
-  X(SdrVp9_4K,                                                            \
-    "video/webm; codecs=\"vp9\"; width=3840; height=2160; framerate=60; " \
-    "bitrate=20000000",                                                   \
-    "")                                                                   \
-  X(SdrAv1_1080p,                                                         \
-    "video/mp4; codecs=\"av01.0.08M.08\"; width=1920; height=1080; "      \
-    "framerate=30; bitrate=10000000",                                     \
-    "")                                                                   \
-  X(HdrVp9_4K,                                                            \
-    "video/webm; codecs=\"vp09.02.51.10.01.09.16.09.00\"; width=3840; "   \
-    "height=2160; framerate=60; bitrate=40000000",                        \
-    "")                                                                   \
-  X(HdrAv1_4K,                                                            \
-    "video/mp4; codecs=\"av01.0.12M.10.0.110.09.16.09.0\"; width=3840; "  \
-    "height=2160; framerate=60; bitrate=40000000",                        \
-    "")                                                                   \
-  X(AudioAacStereo,                                                       \
-    "audio/mp4; codecs=\"mp4a.40.2\"; channels=2; bitrate=128000", "")    \
-  X(AudioOpusStereo,                                                      \
-    "audio/webm; codecs=\"opus\"; channels=2; bitrate=128000", "")        \
-  X(DrmAvc1080pWidevine,                                                  \
-    "video/mp4; codecs=\"avc1.64002a\"; width=1920; height=1080; "        \
-    "framerate=30; bitrate=20000000",                                     \
-    "com.widevine.alpha")                                                 \
-  X(DrmAudioAacWidevine,                                                  \
-    "audio/mp4; codecs=\"mp4a.40.2\"; channels=2; bitrate=128000",        \
-    "com.widevine.alpha")
+constexpr MediaCanPlayBenchmarkConfig kMediaCanPlayBenchmarkConfigs[] = {
+    {"SdrAvc1080p",
+     "video/mp4; codecs=\"avc1.64002a\"; width=1920; height=1080; "
+     "framerate=30; bitrate=20000000",
+     ""},
+    {"SdrVp9_4K",
+     "video/webm; codecs=\"vp9\"; width=3840; height=2160; framerate=60; "
+     "bitrate=20000000",
+     ""},
+    {"SdrAv1_1080p",
+     "video/mp4; codecs=\"av01.0.08M.08\"; width=1920; height=1080; "
+     "framerate=30; bitrate=10000000",
+     ""},
+    {"HdrVp9_4K",
+     "video/webm; codecs=\"vp09.02.51.10.01.09.16.09.00\"; width=3840; "
+     "height=2160; framerate=60; bitrate=40000000",
+     ""},
+    {"HdrAv1_4K",
+     "video/mp4; codecs=\"av01.0.12M.10.0.110.09.16.09.0\"; width=3840; "
+     "height=2160; framerate=60; bitrate=40000000",
+     ""},
+    {"AudioAacStereo",
+     "audio/mp4; codecs=\"mp4a.40.2\"; channels=2; bitrate=128000", ""},
+    {"AudioOpusStereo",
+     "audio/webm; codecs=\"opus\"; channels=2; bitrate=128000", ""},
+    {"DrmAvc1080pWidevine",
+     "video/mp4; codecs=\"avc1.64002a\"; width=1920; height=1080; "
+     "framerate=30; bitrate=20000000",
+     "com.widevine.alpha"},
+    {"DrmAudioAacWidevine",
+     "audio/mp4; codecs=\"mp4a.40.2\"; channels=2; bitrate=128000",
+     "com.widevine.alpha"},
+};
 
 // Measures warm/cached steady-state latency of SbMediaCanPlayMimeAndKeySystem()
 // when the same MIME + key system query is repeated.
@@ -131,21 +133,26 @@ void BM_MediaCanPlayMimeAndKeySystem_Uncached(
 // giving a uniform 200-sample run across platforms and repetitions.
 constexpr int kUncachedIterations = 200;
 
-#define MEDIA_CAN_PLAY_BENCHMARK(name, mime, key_system)             \
-  BENCHMARK_CAPTURE(BM_MediaCanPlayMimeAndKeySystem_Cached, name,    \
-                    (MediaCanPlayBenchmarkConfig{mime, key_system})) \
-      ->UseRealTime()                                                \
-      ->Unit(::benchmark::kMicrosecond);                             \
-  BENCHMARK_CAPTURE(BM_MediaCanPlayMimeAndKeySystem_Uncached, name,  \
-                    (MediaCanPlayBenchmarkConfig{mime, key_system})) \
-      ->UseManualTime()                                              \
-      ->Unit(::benchmark::kMicrosecond)                              \
-      ->Iterations(kUncachedIterations);
-
-MEDIA_CAN_PLAY_BENCHMARK_CONFIGS(MEDIA_CAN_PLAY_BENCHMARK)
-
-#undef MEDIA_CAN_PLAY_BENCHMARK
-#undef MEDIA_CAN_PLAY_BENCHMARK_CONFIGS
+[[maybe_unused]] const bool kBenchmarksRegistered = [] {
+  for (const auto& config : kMediaCanPlayBenchmarkConfigs) {
+    ::benchmark::RegisterBenchmark(
+        std::string("BM_MediaCanPlayMimeAndKeySystem_Cached/") + config.name,
+        [config](::benchmark::State& state) {
+          BM_MediaCanPlayMimeAndKeySystem_Cached(state, config);
+        })
+        ->UseRealTime()
+        ->Unit(::benchmark::kMicrosecond);
+    ::benchmark::RegisterBenchmark(
+        std::string("BM_MediaCanPlayMimeAndKeySystem_Uncached/") + config.name,
+        [config](::benchmark::State& state) {
+          BM_MediaCanPlayMimeAndKeySystem_Uncached(state, config);
+        })
+        ->UseManualTime()
+        ->Unit(::benchmark::kMicrosecond)
+        ->Iterations(kUncachedIterations);
+  }
+  return true;
+}();
 
 }  // namespace
 }  // namespace starboard
