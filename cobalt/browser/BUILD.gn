@@ -49,6 +49,8 @@ source_set("browser") {
 
   if (is_android) {
     sources += [
+      "android/outbound_deep_links.cc",
+      "android/outbound_deep_links.h",
       "android/overlay/cobalt_video_overlay_window.cc",
       "android/overlay/cobalt_video_overlay_window.h",
     ]
@@ -136,6 +138,7 @@ source_set("browser") {
       "//cobalt/android:pip_jni_headers",
       "//components/crash/content/browser",
       "//components/embedder_support/android:web_contents_delegate",
+      "//components/navigation_interception",
       "//components/thin_webview",
       "//components/thin_webview/internal",
       "//ui/android",

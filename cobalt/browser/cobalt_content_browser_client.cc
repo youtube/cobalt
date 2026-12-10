@@ -128,6 +128,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/locale_utils.h"
 #include "cobalt/android/browser_jni_headers/CobaltContentBrowserClient_jni.h"
+#include "cobalt/browser/android/outbound_deep_links.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROIDTV)
@@ -811,6 +812,13 @@ CobaltContentBrowserClient::CreateDevToolsManagerDelegate() {
 void CobaltContentBrowserClient::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& navigation_handle = registry.GetNavigationHandle();
+#if BUILDFLAG(IS_ANDROID)
+  // Outbound deep links (Chrome Android Intents, market://) via
+  // //components/external_intents, as in Chrome. Must run before
+  // CobaltSecureNavigationThrottle, which would otherwise cancel them as
+  // non-HTTPS.
+  MaybeAddOutboundDeepLinkThrottle(registry);
+#endif  // BUILDFLAG(IS_ANDROID)
   registry.AddThrottle(
       std::make_unique<content::CobaltSecureNavigationThrottle>(
           &navigation_handle));

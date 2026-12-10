@@ -40,6 +40,7 @@ import dev.cobalt.coat.javabridge.CobaltJavaScriptAndroidObject;
 import dev.cobalt.coat.javabridge.CobaltJavaScriptInterface;
 import dev.cobalt.coat.javabridge.HTMLMediaElementExtension;
 import dev.cobalt.features.CobaltFeatureList;
+import dev.cobalt.features.CobaltFeatureMap;
 import dev.cobalt.media.AudioOutputManager;
 import dev.cobalt.media.MediaCodecCapabilitiesLogger;
 import dev.cobalt.media.VideoSurfaceView;
@@ -68,6 +69,7 @@ import org.chromium.base.library_loader.LibraryProcessType;
 import org.chromium.base.memory.MemoryPressureMonitor;
 import org.chromium.base.memory.MemoryPressureUma;
 import org.chromium.base.metrics.RecordHistogram;
+import org.chromium.components.external_intents.InterceptNavigationDelegateImpl;
 import org.chromium.content.browser.input.ImeAdapterImpl;
 import org.chromium.content_public.browser.BrowserStartupController;
 import org.chromium.content_public.browser.DeviceUtils;
@@ -101,6 +103,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   private Intent mLastSentIntent;
   private String mStartupUrl;
   private IntentRequestTracker mIntentRequestTracker;
+  // Must match kCobaltOutboundDeepLinks in cobalt/browser/features.cc.
+  private static final String OUTBOUND_DEEP_LINKS_FEATURE = "CobaltOutboundDeepLinks";
+  // Strongly held: native only keeps a weak reference to it.
+  private InterceptNavigationDelegateImpl mInterceptNavigationDelegate;
   private Runnable mFreezeRunnable;
   private final Handler mHandler = new Handler(Looper.getMainLooper());
 
@@ -364,6 +370,12 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
             // Inject JavaBridge objects to the WebContents.
             initializeJavaBridge();
             getStarboardBridge().setWebContents(getActiveWebContents());
+            if (CobaltFeatureMap.getInstance().isEnabledInNative(OUTBOUND_DEEP_LINKS_FEATURE)) {
+              mInterceptNavigationDelegate =
+                  new InterceptNavigationDelegateImpl(
+                      new CobaltInterceptNavigationDelegateClient(
+                          CobaltActivity.this, getActiveWebContents()));
+            }
 
             // Load the `url` with the same shell we created above.
             mStartupUrl = ShellManagerJni.get().appendMigrationStatus(mStartupUrl);
@@ -726,6 +738,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
       unregisterDisplayListener();
     }
     cancelPendingFreeze();
+    if (mInterceptNavigationDelegate != null) {
+      mInterceptNavigationDelegate.associateWithWebContents(null);
+      mInterceptNavigationDelegate = null;
+    }
     if (mShellManager != null) {
       mShellManager.destroy();
     }

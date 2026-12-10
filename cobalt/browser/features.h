@@ -78,6 +78,16 @@ extern const base::FeatureParam<int> kMemoryMetricsIntervalParam;
 // collected on 32-bit Android.
 extern const base::Feature kCobaltVirtualAddressSpaceMetrics;
 
+// Enables outbound ("web-to-app") deep links on Android, i.e. Chrome Android
+// Intents (intent://...#Intent;...;end) and market:// URLs.
+extern const base::Feature kCobaltOutboundDeepLinks;
+
+// Comma-separated list of Android package names that outbound deep links may
+// target. For market://details?id=<package> links, <package> is checked. Empty
+// (the default) allows any package.
+extern const base::FeatureParam<std::string>
+    kCobaltOutboundDeepLinksAllowedPackages;
+
 // Probability of emitting the metrics on any given memory collection cycle
 // (default 0.01, i.e. one cycle in a hundred).
 extern const base::FeatureParam<double>
