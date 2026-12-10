@@ -71,6 +71,12 @@ component("jni_zero") {
   ]
   configs += [ ":jni_include_dir" ]
 
+  # The JNI headers are generated in the Android toolchain, which may not
+  # propagate its configs to other toolchains.
+  if (is_cobalt && current_toolchain != android_toolchain) {
+    configs += [ ":jni_include_dir($android_toolchain)" ]
+  }
+
   defines = []
   if (enable_jni_multiplexing) {
     defines += [ "JNI_ZERO_MULTIPLEXING_ENABLED" ]
