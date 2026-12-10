@@ -31,10 +31,6 @@ struct MediaCanPlayBenchmarkConfig {
   const char* key_system;
 };
 
-// Representative production capability queries across SDR video, HDR video,
-// audio, and DRM. Platforms may return Supported or NotSupported depending on
-// device hardware (e.g. Widevine or HDR on Linux vs. Android TV); both are
-// valid capability-query outcomes to time.
 constexpr MediaCanPlayBenchmarkConfig kMediaCanPlayBenchmarkConfigs[] = {
     {"SdrAvc1080p",
      "video/mp4; codecs=\"avc1.64002a\"; width=1920; height=1080; "
@@ -69,16 +65,31 @@ constexpr MediaCanPlayBenchmarkConfig kMediaCanPlayBenchmarkConfigs[] = {
      "com.widevine.alpha"},
 };
 
-// Measures warm/cached steady-state latency of SbMediaCanPlayMimeAndKeySystem()
-// when the same MIME + key system query is repeated.
-void BM_MediaCanPlayMimeAndKeySystem_Cached(
-    ::benchmark::State& state,
-    MediaCanPlayBenchmarkConfig config) {
-  // Warm up one-time platform capability caches (e.g. Android MediaCodecList /
-  // MimeSupportabilityCache) so steady-state timing is order-independent.
+void WarmUpCapabilityCache(const MediaCanPlayBenchmarkConfig& config) {
   SbMediaSupportType warmup =
       SbMediaCanPlayMimeAndKeySystem(config.mime, config.key_system);
   ::benchmark::DoNotOptimize(warmup);
+}
+
+// Appends a unique `bench_id` attribute to miss MimeSupportabilityCache
+// (KeySystemSupportabilityCache stays warm on platforms that enable it).
+std::vector<std::string> BuildCacheBustingMimes(const char* base_mime,
+                                                size_t count) {
+  static std::atomic<uint64_t> next_bench_id{0};
+  std::vector<std::string> unique_mimes;
+  unique_mimes.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const uint64_t id = next_bench_id.fetch_add(1, std::memory_order_relaxed);
+    unique_mimes.push_back(std::string(base_mime) +
+                           "; bench_id=" + std::to_string(id));
+  }
+  return unique_mimes;
+}
+
+void BM_MediaCanPlayMimeAndKeySystem_Cached(
+    ::benchmark::State& state,
+    MediaCanPlayBenchmarkConfig config) {
+  WarmUpCapabilityCache(config);
 
   for (auto _ : state) {
     SbMediaSupportType support =
@@ -87,34 +98,13 @@ void BM_MediaCanPlayMimeAndKeySystem_Cached(
   }
 }
 
-// Measures uncached MIME-miss latency of SbMediaCanPlayMimeAndKeySystem() using
-// only the public Starboard API. Each iteration queries a MIME string with a
-// unique ignored attribute (`bench_id=<id>`), forcing a cache miss in
-// MimeSupportabilityCache (which strips `bitrate` but keys on the remaining
-// string) while keeping codec, resolution, and HDR checks identical. Note that
-// KeySystemSupportabilityCache is keyed by (codec, key_system) and remains warm
-// from the warmup call on platforms that enable it (e.g. Android, RDK), so DRM
-// cases measure MimeSupportabilityCache misses with a warm key-system cache.
 void BM_MediaCanPlayMimeAndKeySystem_Uncached(
     ::benchmark::State& state,
     MediaCanPlayBenchmarkConfig config) {
-  static std::atomic<uint64_t> next_bench_id{0};
+  WarmUpCapabilityCache(config);
 
-  // Warm up one-time platform capability initialization (e.g. Android
-  // MediaCapabilitiesCache) outside the timed loop so measurements stay
-  // repeatable regardless of benchmark execution order.
-  SbMediaSupportType warmup =
-      SbMediaCanPlayMimeAndKeySystem(config.mime, config.key_system);
-  ::benchmark::DoNotOptimize(warmup);
-
-  const size_t iteration_count = static_cast<size_t>(state.max_iterations);
-  std::vector<std::string> unique_mimes;
-  unique_mimes.reserve(iteration_count);
-  for (size_t i = 0; i < iteration_count; ++i) {
-    const uint64_t id = next_bench_id.fetch_add(1, std::memory_order_relaxed);
-    unique_mimes.push_back(std::string(config.mime) +
-                           "; bench_id=" + std::to_string(id));
-  }
+  const std::vector<std::string> unique_mimes = BuildCacheBustingMimes(
+      config.mime, static_cast<size_t>(state.max_iterations));
 
   size_t index = 0;
   for (auto _ : state) {
@@ -131,8 +121,6 @@ void BM_MediaCanPlayMimeAndKeySystem_Uncached(
   }
 }
 
-// Explicit iteration count bounds unique-string memory and cache growth while
-// giving a uniform 200-sample run across platforms and repetitions.
 constexpr int kUncachedIterations = 200;
 
 [[maybe_unused]] const bool kBenchmarksRegistered = [] {
