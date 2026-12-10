@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//starboard/build/buildflags.gni")
 import("//third_party/blink/renderer/modules/modules.gni")
 
 # The engine layer in Blink of the Cobalt Wasm IDL: CobaltWebAssembly, which
@@ -25,4 +26,20 @@ blink_modules_sources("wasm") {
   ]
 
   deps = [ "//cobalt/wasm:v8" ]
+
+  if (is_cobalt && use_starboard_media) {
+    # The web player of a <video> element that shows the video of a Wasm host
+    # player. ModulesInitializer makes it.
+    sources += [
+      "wasm_web_media_player_impl.cc",
+      "wasm_web_media_player_impl.h",
+    ]
+    deps += [
+      "//cc",
+      "//cobalt/media/service",
+      "//cobalt/media/service/mojom",
+      "//components/viz/common",
+      "//media",
+    ]
+  }
 }

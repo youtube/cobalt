@@ -7,8 +7,12 @@
 #include <utility>
 
 #include "base/containers/contains.h"
+#include "base/no_destructor.h"
 #include "base/numerics/checked_math.h"
+#include "base/synchronization/lock.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/thread_annotations.h"
 
 #define MAKE_SURE_ON_SEQUENCE(callback, ...)                                   \
   if (!task_runner_->RunsTasksInCurrentSequence()) {                           \
@@ -21,12 +25,63 @@
 namespace cobalt {
 namespace media {
 
+namespace {
+
+using BindSubscriberCallback = base::RepeatingCallback<void(
+    mojo::PendingReceiver<mojom::VideoGeometryChangeSubscriber>)>;
+
+// Binds a VideoGeometryChangeSubscriber receiver to the in-process service.
+// It is set and reset on the sequence of that service, and run on any
+// sequence.
+struct InProcessBinder {
+  base::Lock lock;
+  BindSubscriberCallback callback GUARDED_BY(lock);
+};
+
+InProcessBinder& GetInProcessBinder() {
+  static base::NoDestructor<InProcessBinder> binder;
+  return *binder;
+}
+
+}  // namespace
+
 VideoGeometrySetterService::VideoGeometrySetterService()
     : task_runner_(base::SequencedTaskRunner::GetCurrentDefault()),
       weak_factory_(this) {}
 
 VideoGeometrySetterService::~VideoGeometrySetterService() {
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
+  if (is_in_process_service_) {
+    InProcessBinder& binder = GetInProcessBinder();
+    base::AutoLock lock(binder.lock);
+    binder.callback.Reset();
+  }
+}
+
+void VideoGeometrySetterService::SetAsInProcessService() {
+  DCHECK(task_runner_->RunsTasksInCurrentSequence());
+  is_in_process_service_ = true;
+  InProcessBinder& binder = GetInProcessBinder();
+  base::AutoLock lock(binder.lock);
+  // The callback is run on other sequences, and its weak pointer can only be
+  // checked on |task_runner_|.
+  binder.callback =
+      base::BindPostTask(task_runner_, GetBindSubscriberCallback());
+}
+
+// static
+void VideoGeometrySetterService::BindSubscriberInProcess(
+    mojo::PendingReceiver<mojom::VideoGeometryChangeSubscriber>
+        pending_receiver) {
+  BindSubscriberCallback callback;
+  {
+    InProcessBinder& binder = GetInProcessBinder();
+    base::AutoLock lock(binder.lock);
+    callback = binder.callback;
+  }
+  if (callback) {
+    callback.Run(std::move(pending_receiver));
+  }
 }
 
 void VideoGeometrySetterService::GetVideoGeometryChangeSubscriber(

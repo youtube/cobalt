@@ -5,3 +5,27 @@ include_rules = [
   "+cobalt/wasm/gen/host/runtime_host.h",
   "+cobalt/wasm/v8/v8_wasm_env.h",
 ]
+
+specific_include_rules = {
+  # The web player of a <video> element that shows the video of a Wasm host
+  # player: it gives a video layer the frame of a video hole, is told by the
+  # video geometry service where the hole is, and is paired with the host
+  # player through the player registry of //cobalt/wasm.
+  "wasm_web_media_player_impl\\.(cc|h)": [
+    "+base/functional/callback_helpers.h",
+    "+base/memory/raw_ptr.h",
+    "+base/synchronization/lock.h",
+    "+base/task/sequenced_task_runner.h",
+    "+base/task/single_thread_task_runner.h",
+    "+base/thread_annotations.h",
+    "+base/time/time.h",
+    "+base/unguessable_token.h",
+    "+cc/layers/video_frame_provider.h",
+    "+cc/layers/video_layer.h",
+    "+cobalt/media/service",
+    "+cobalt/wasm/host/media/wasm_player_registry.h",
+    "+components/viz/common/frame_sinks/begin_frame_args.h",
+    "+media/base",
+    "+ui/gfx/overlay_transform.h",
+  ],
+}
