@@ -2,7 +2,7 @@ name: evergreen_staging
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - staging
       - autoroll-chromium/main-to-staging
@@ -22,6 +22,10 @@ permissions: read-all
 jobs:
   # evergreen-x64 is Evergreen on linux.
   evergreen-x64:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -33,6 +37,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   evergreen-arm-hardfp-rdk:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -44,6 +52,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   evergreen-arm-softfp:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -55,6 +67,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   evergreen-arm-softfp-aosp:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -66,6 +82,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   evergreen-arm64:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -77,6 +97,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   evergreen-arm64-aosp:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write

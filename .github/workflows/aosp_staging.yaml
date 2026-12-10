@@ -5,6 +5,20 @@ name: aosp_staging
 # build_java.params.json no target generates), so only run on demand until the
 # port is fixed.
 on:
+<<<<<<< ours
+=======
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
+    branches:
+      - main
+      - experimental/*
+      - feature/*
+  push:
+    branches:
+      - main
+      - experimental/*
+      - feature/*
+>>>>>>> theirs
   workflow_dispatch:
     inputs:
       nightly:
@@ -17,6 +31,10 @@ permissions: read-all
 
 jobs:
   aosp-arm:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -27,6 +45,10 @@ jobs:
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   aosp-arm64:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
