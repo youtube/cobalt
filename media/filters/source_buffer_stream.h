@@ -553,8 +553,14 @@ class MEDIA_EXPORT SourceBufferStream {
     pool_memory_stats_cb_for_testing_ = std::move(cb);
   }
 
-  // Resolves the CobaltMseEviction feature flag and parameters.
-  static CobaltEvictionConfig GetCobaltEvictionConfig();
+  // Resolves the CobaltMseEviction feature flag and parameters. Returns an
+  // inactive config unless the SourceBuffer opted in (see
+  // |cobalt_proactive_eviction_allowed_|).
+  CobaltEvictionConfig GetCobaltEvictionConfig() const;
+
+  // Updates |cobalt_proactive_eviction_allowed_| from the MIME type of
+  // |config|.
+  void UpdateCobaltProactiveEvictionAllowed(const VideoDecoderConfig& config);
 
   // Selects the largest quantized back-horizon rung in {31 s, 21 s, 11 s}
   // whose estimated byte cost fits within |back_budget_bytes| using the
@@ -597,6 +603,15 @@ class MEDIA_EXPORT SourceBufferStream {
   // Last playhead timestamp seen by GarbageCollectIfNeeded() or Seek(), used
   // for video trace counter emission at the end of Append().
   base::TimeDelta last_trace_media_time_ = kNoTimestamp;
+
+  // True if the web app allowed CobaltMseEviction's proactive policies on this
+  // video SourceBuffer with the "enableproactiveeviction=true" MIME type
+  // parameter. Proactive eviction removes data the app did not ask to remove
+  // and that fits in the memory limit, so it is only safe when the app can
+  // append that data again (it cannot, for example, while several back-to-back
+  // playbacks share one SourceBuffer). Without the parameter stock Chromium
+  // MSE eviction applies.
+  bool cobalt_proactive_eviction_allowed_ = false;
 
   // True if Append() completed at least once since the most recent Seek().
   // Distinguishes prebuffering-before-seek from a stale append range left

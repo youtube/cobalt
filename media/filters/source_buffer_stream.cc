@@ -26,8 +26,10 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <string_view>
 
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/tracing_buildflags.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -175,6 +177,13 @@ constexpr uint64_t kSlackHeadroomMaxBufferMultiplier = 8;
 constexpr size_t kCobaltAheadPreloadMaxBytes = 8 * 1024 * 1024;
 constexpr base::TimeDelta kCobaltAheadPreloadMaxDuration = base::Seconds(15);
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+// MIME type parameter of a video SourceBuffer that allows CobaltMseEviction's
+// proactive policies on it.
+constexpr std::string_view kProactiveEvictionMimeParam =
+    "enableproactiveeviction=true";
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 bool IsWithinCobaltAheadPreloadCap(const SourceBufferRange& range) {
   const base::TimeDelta start = range.GetStartTimestamp();
   const base::TimeDelta end = range.GetBufferedEndTimestamp();
@@ -231,6 +240,7 @@ SourceBufferStream::SourceBufferStream(const VideoDecoderConfig& video_config,
   video_configs_.push_back(video_config);
 #if BUILDFLAG(IS_COBALT)
   trace_stream_id_ = NextVideoTraceStreamId();
+  UpdateCobaltProactiveEvictionAllowed(video_config);
 #endif  // BUILDFLAG(IS_COBALT)
   DVLOG(2) << __func__ << ": video_buffer_size= " << memory_limit_;
 }
@@ -2106,6 +2116,10 @@ bool SourceBufferStream::UpdateVideoConfig(const VideoDecoderConfig& config,
     return false;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  UpdateCobaltProactiveEvictionAllowed(config);
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Check to see if the new config matches an existing one.
   for (size_t i = 0; i < video_configs_.size(); ++i) {
     if (config.Matches(video_configs_[i])) {
@@ -2309,11 +2323,26 @@ bool SourceBufferStream::SetPendingBuffer(
 }
 
 #if BUILDFLAG(IS_COBALT)
-// static
+void SourceBufferStream::UpdateCobaltProactiveEvictionAllowed(
+    [[maybe_unused]] const VideoDecoderConfig& config) {
+  cobalt_proactive_eviction_allowed_ = false;
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  for (std::string_view param :
+       base::SplitStringPiece(config.mime_type(), ";", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    if (param == kProactiveEvictionMimeParam) {
+      cobalt_proactive_eviction_allowed_ = true;
+      return;
+    }
+  }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+}
+
 SourceBufferStream::CobaltEvictionConfig
-SourceBufferStream::GetCobaltEvictionConfig() {
+SourceBufferStream::GetCobaltEvictionConfig() const {
   CobaltEvictionConfig config;
-  if (!base::FeatureList::IsEnabled(kCobaltMseEviction)) {
+  if (!cobalt_proactive_eviction_allowed_ ||
+      !base::FeatureList::IsEnabled(kCobaltMseEviction)) {
     return config;
   }
 

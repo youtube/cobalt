@@ -5796,8 +5796,19 @@ TEST_F(SourceBufferStreamTest,
   CheckNoNextBuffer();
 }
 
-#if BUILDFLAG(IS_COBALT)
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionDefaultOffAndParamKeys) {
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+// Runs on a video stream whose MIME type allows CobaltMseEviction's proactive
+// policies.
+class CobaltMseEvictionTest : public SourceBufferStreamTest {
+ protected:
+  CobaltMseEvictionTest() {
+    video_config_.set_mime_type(
+        "video/webm; codecs=\"vp8\"; enableproactiveeviction=true");
+    ResetStream<>(video_config_);
+  }
+};
+
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionDefaultOffAndParamKeys) {
   EXPECT_FALSE(base::FeatureList::IsEnabled(kCobaltMseEviction));
   EXPECT_FALSE(base::FeatureList::IsEnabled(kCobaltMediaPoolBlockRelease));
   EXPECT_EQ(20, kCobaltMseEvictionBackBudgetMb.Get());
@@ -5822,7 +5833,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionDefaultOffAndParamKeys) {
 
 // Local testing overrides the params through --enable-features, which splits
 // each entry at its only ':'.
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionParamsParseFromCommandLine) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionParamsParseFromCommandLine) {
   base::test::ScopedFeatureList scoped_feature_list;
   // FeatureParamWithCache is disabled so that Get() does not return a value
   // cached by an earlier test in this process.
@@ -5838,7 +5849,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionParamsParseFromCommandLine) {
   EXPECT_EQ(45000, kCobaltMseEvictionReachMs.Get());
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionOffMatchesStock) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionOffMatchesStock) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndDisableFeature(kCobaltMseEviction);
 
@@ -5863,7 +5874,69 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionOffMatchesStock) {
   CheckExpectedRangesByTimestamp("{ [2000,8000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionRequiresMimeTypeParam) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "11000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
+
+  SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
+  const std::vector<uint8_t> payload(128 * 1024, 0x21);
+  const auto play_to_15s = [&](std::string_view mime_type) {
+    video_config_.set_mime_type(mime_type);
+    ResetStream<>(video_config_);
+    stream_->set_memory_limit(200 * 1024 * 1024);
+    // 250 buffers = 25s [0, 25000ms), ~31.25 MiB (> 12 MiB floor).
+    NewCodedFrameGroupAppend(0, 250, payload);
+    Seek(0);
+    CheckExpectedBuffers(0, 190, payload);
+    EXPECT_TRUE(GarbageCollect(base::Seconds(15), 0));
+  };
+
+  // Without the parameter stock eviction applies: nothing is evicted under the
+  // memory limit.
+  play_to_15s("video/webm; codecs=\"vp8\"");
+  CheckExpectedRangesByTimestamp("{ [0,25000) }");
+  play_to_15s("video/webm; codecs=\"vp8\"; enableproactiveeviction=false");
+  CheckExpectedRangesByTimestamp("{ [0,25000) }");
+  play_to_15s("video/webm; codecs=\"vp8, enableproactiveeviction=true\"");
+  CheckExpectedRangesByTimestamp("{ [0,25000) }");
+
+  // With it, GOPs ending before the 11s back horizon are evicted.
+  play_to_15s("video/webm; codecs=\"vp8\"; enableproactiveeviction=true");
+  CheckExpectedRangesByTimestamp("{ [4000,25000) }");
+  play_to_15s("video/webm; codecs=\"vp8\";enableproactiveeviction=true; a=b");
+  CheckExpectedRangesByTimestamp("{ [4000,25000) }");
+}
+
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionFollowsLatestMimeType) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "11000"},
+                           {"CobaltMseEviction_reach_ms", "0"}});
+
+  SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
+  stream_->set_memory_limit(200 * 1024 * 1024);
+  const std::vector<uint8_t> payload(128 * 1024, 0x21);
+  // 250 buffers = 25s [0, 25000ms), ~31.25 MiB (> 12 MiB floor).
+  NewCodedFrameGroupAppend(0, 250, payload);
+  Seek(0);
+  CheckExpectedBuffers(0, 190, payload);
+
+  // An init segment that follows changeType() to a MIME type without the
+  // parameter stops proactive eviction.
+  VideoDecoderConfig config = video_config_;
+  config.set_mime_type("video/webm; codecs=\"vp8\"");
+  EXPECT_TRUE(stream_->UpdateVideoConfig(config, false));
+  EXPECT_TRUE(GarbageCollect(base::Seconds(15), 0));
+  CheckExpectedRangesByTimestamp("{ [0,25000) }");
+
+  // One that follows changeType() back resumes it.
+  EXPECT_TRUE(stream_->UpdateVideoConfig(video_config_, false));
+  EXPECT_TRUE(GarbageCollect(base::Seconds(15), 0));
+  CheckExpectedRangesByTimestamp("{ [4000,25000) }");
+}
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionAllLeversExplicitlyDisabledMatchesStock) {
   // Mirrors player-only arms: CobaltMseEviction enabled with fwd_ms while
   // every Cobalt eviction lever is explicitly disabled must match stock.
@@ -5894,7 +5967,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [2000,8000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionBareEnableActivatesRecommendedDefaults) {
   // Enabling CobaltMseEviction with zero param overrides activates:
   // back_budget_mb=20 ({31s,21s,11s}), reach_ms=30000, hardcoded 12 MiB
@@ -5945,7 +6018,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [7000,25000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionBackHorizonLinearPlaybackAndReadAheadAnchor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
@@ -5986,7 +6059,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [15000,25000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonSmallVideoFloor) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionBackHorizonSmallVideoFloor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
@@ -6020,7 +6093,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonSmallVideoFloor) {
   EXPECT_LE(stream_->GetMemoryUsage(), 12u * 1024 * 1024);
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonForwardSeek) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionBackHorizonForwardSeek) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "11000"},
@@ -6058,7 +6131,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionBackHorizonForwardSeek) {
   EXPECT_EQ(base::Seconds(70), buffered.end(buffered.size() - 1));
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionRewind10sWith1sHorizonKeepsForwardBuffer) {
   for (const char* reach_ms : {"0", "30000"}) {
     SCOPED_TRACE(std::string("reach_ms=") + reach_ms);
@@ -6099,7 +6172,7 @@ TEST_F(SourceBufferStreamTest,
   }
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityBackwardSeek) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionReachabilityBackwardSeek) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
@@ -6134,7 +6207,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityBackwardSeek) {
       "{ [10000,15000) [25000,35000) [100000,105000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityRespectsFloor) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionReachabilityRespectsFloor) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_budget_mb", "0"},
@@ -6164,7 +6237,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionReachabilityRespectsFloor) {
   CheckExpectedRangesByTimestamp("{ [0,10000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionReachabilityTrimsAheadRangeTailOnShortBackwardSeek) {
   {
     base::test::ScopedFeatureList scoped_feature_list;
@@ -6259,7 +6332,7 @@ TEST_F(SourceBufferStreamTest,
   }
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionPendingSeek) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionPendingSeek) {
   // 1. Back horizon during pending seeks uses seek_buffer_timestamp_ as anchor:
   //    forward pending seek evicts old behind-target data down to the 12 MiB
   //    floor before the new append allocates; backward pending seek never uses
@@ -6339,7 +6412,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionPendingSeek) {
   }
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionPendingSeekMultiAppendGopProtected) {
   // Multi-append GOP spanning > max(reach_ms, back_ms) during a pending seek:
   // the partial GOP in range_for_next_append_ must survive intermediate GCs so
@@ -6374,7 +6447,7 @@ TEST_F(SourceBufferStreamTest,
       "3000D500 3500D500 4000D500 4500D500");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionRewindGapFillMergeDoesNotStallHorizon) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
@@ -6407,8 +6480,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [99000,130000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
-       CobaltMseEvictionReachabilityAndSlackSinglePass) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionReachabilityAndSlackSinglePass) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
@@ -6455,7 +6527,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [2000,10000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionTrackBufferAndClamping) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionTrackBufferAndClamping) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "2000"},
@@ -6491,7 +6563,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionTrackBufferAndClamping) {
   CheckExpectedRangesByTimestamp("{ [14000,15000) [18000,20000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionOnMemoryPressure) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionOnMemoryPressure) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeaturesAndParameters(
       {{kCobaltMseEviction,
@@ -6522,7 +6594,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionOnMemoryPressure) {
       base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL, true);
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionSlackRidesCommittedPool) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionSlackRidesCommittedPool) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
@@ -6576,7 +6648,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionSlackRidesCommittedPool) {
   CheckExpectedRangesByTimestamp("{ [8000,11000) }");
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionSlackSkipsPoolQueryWhenNoGopEvictable) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
@@ -6632,7 +6704,7 @@ TEST_F(SourceBufferStreamTest,
   CheckExpectedRangesByTimestamp("{ [3000,10000) [50000,60000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionConfigFollowsFeatureState) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionConfigFollowsFeatureState) {
   SetStreamInfo(10, 1);  // 100ms frames, 1s GOPs.
   stream_->set_memory_limit(200 * 1024 * 1024);
   const std::vector<uint8_t> payload(64 * 1024, 0x75);
@@ -6676,7 +6748,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionConfigFollowsFeatureState) {
   CheckExpectedRangesByTimestamp("{ [6000,10000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionAudioStreamUntouched) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionAudioStreamUntouched) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "1000"},
@@ -6698,7 +6770,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionAudioStreamUntouched) {
   CheckExpectedRangesByTimestamp("{ [0,3000) [20000,22000) }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kCobaltMseEviction, {{"CobaltMseEviction_back_ms", "-1"},
@@ -6829,7 +6901,7 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionQuantizedBackBudgetRungs) {
   CheckExpectedRangesByTimestamp("{ [24000,55000) }");  // Shifted to 11s rung.
 }
 
-TEST_F(SourceBufferStreamTest,
+TEST_F(CobaltMseEvictionTest,
        CobaltMseEvictionAheadPreloadProtectedAcrossShortsLoopAndEarlyAppend) {
   // Bare-enable defaults: back_budget_mb=20, reach_ms=30000, hardcoded 12 MiB
   // small-video floor, and hardcoded pool-slack gating.
@@ -6892,7 +6964,7 @@ TEST_F(SourceBufferStreamTest,
 }
 
 TEST_F(
-    SourceBufferStreamTest,
+    CobaltMseEvictionTest,
     CobaltMseEvictionAheadPreloadRejectsVodBackwardScrubOversizedSuperseded) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
@@ -6955,7 +7027,7 @@ TEST_F(
   CheckExpectedRangesByTimestamp("{ }");
 }
 
-TEST_F(SourceBufferStreamTest, CobaltMseEvictionAheadPreloadLifecycleSafety) {
+TEST_F(CobaltMseEvictionTest, CobaltMseEvictionAheadPreloadLifecycleSafety) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures({kCobaltMseEviction},
                                        {kMemoryPressureBasedSourceBufferGC});
@@ -7012,6 +7084,6 @@ TEST_F(SourceBufferStreamTest, CobaltMseEvictionAheadPreloadLifecycleSafety) {
   NewCodedFrameGroupAppend(1300, 20, payload);
   CheckExpectedRangesByTimestamp("{ [0,10000) [130000,132000) }");
 }
-#endif  // BUILDFLAG(IS_COBALT)
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
 }  // namespace media
