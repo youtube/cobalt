@@ -14,7 +14,7 @@
 
 #include "cobalt/media/audio/fake_starboard_audio_sink_api.h"
 
-#include "base/check.h"
+#include "base/check_op.h"
 
 namespace media {
 
