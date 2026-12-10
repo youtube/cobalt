@@ -12,8 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "starboard/shared/modular/starboard_layer_posix_auxv_abi_wrappers.h"
+extern "C" {
+
+unsigned long __abi_wrap_getauxval(unsigned long type);
 
 unsigned long getauxval(unsigned long type) {
   return __abi_wrap_getauxval(type);
 }
+
+}  // extern "C"

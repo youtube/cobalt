@@ -46,6 +46,12 @@ pid_t getpid() {
   return __abi_wrap_getpid();
 }
 
+pid_t __abi_wrap_gettid();
+
+pid_t gettid() {
+  return __abi_wrap_gettid();
+}
+
 uid_t __abi_wrap_geteuid();
 
 uid_t geteuid() {

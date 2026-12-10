@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "starboard/common/log.h"
+#include "starboard/configuration.h"
 
 namespace {
 
@@ -50,7 +51,9 @@ unsigned int __real_alarm(unsigned int seconds);
 // receiver, not letting the signal go to unblocked receivers like the ART
 // signal catcher.
 
-unsigned int __wrap_alarm(unsigned int seconds) {
+// Exported so that a non-Evergreen Cobalt library, linked with
+// -Wl,--wrap=alarm, finds it.
+SB_EXPORT_PLATFORM unsigned int __wrap_alarm(unsigned int seconds) {
   ThreadAlarmTimer& thread_timer = g_thread_alarm_timer;
   if (thread_timer.timer == nullptr) {
     if (seconds == 0) {
