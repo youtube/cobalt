@@ -930,7 +930,7 @@ jobs:
       - internal-test
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.initialize.outputs.expected_tests_json != '[]' }}
     permissions: {}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.test_info.target }}
     continue-on-error: ${{ toJSON(matrix.test_info.required) == 'false' }}
     env:
@@ -1030,7 +1030,7 @@ jobs:
     needs: [initialize, build, browser-test-on-host]
     if: ${{ !cancelled() && needs.initialize.outputs.run_browser_tests == 'true' && (needs.browser-test-on-host.result == 'success' || needs.browser-test-on-host.result == 'failure') }}
     permissions: {}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.test_target }}
     env:
       TEST_RESULTS_KEY: ${{ matrix.platform }}_${{ matrix.name }}_browsertest_results
@@ -1098,7 +1098,7 @@ jobs:
       - linux-e2e-test
     if: ${{ !cancelled() && needs.initialize.result == 'success' }}
     permissions: {}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_tests_passing
     strategy:
       matrix:
