@@ -35,7 +35,7 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "base/values.h"
-#include "cobalt/build/configs/buildflags.h"
+#include "build/build_config.h"
 #include "starboard/configuration_constants.h"
 #include "starboard/extension/crash_handler.h"
 #include "starboard/extension/native_stability.h"

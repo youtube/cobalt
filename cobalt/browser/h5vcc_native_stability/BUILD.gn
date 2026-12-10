@@ -23,7 +23,6 @@ source_set("h5vcc_native_stability") {
   deps = [
     "//base",
     "//cobalt/browser/h5vcc_native_stability/public/mojom",
-    "//cobalt/build/configs:buildflags",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//starboard:starboard_group",
