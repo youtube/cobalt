@@ -14,6 +14,10 @@
 
 #include "media/starboard/decoder_buffer_memory_info.h"
 
+#include <algorithm>
+
+#include "base/metrics/histogram_functions.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "media/base/video_codecs.h"
 #include "media/starboard/starboard_utils.h"
@@ -21,8 +25,18 @@
 
 namespace media {
 
+namespace {
+
+constexpr int kBytesPerMiB = 1024 * 1024;
+
+}  // namespace
+
 int GetAudioDecoderBufferLimitBytes() {
-  return GetSbMediaInterface()->GetAudioBufferBudget();
+  const int budget_bytes = GetSbMediaInterface()->GetAudioBufferBudget();
+  const int budget_mib =
+      budget_bytes > 0 ? std::max(1, budget_bytes / kBytesPerMiB) : 0;
+  base::UmaHistogramMemoryMB(kAudioBufferBudgetHistogram, budget_mib);
+  return budget_bytes;
 }
 
 int GetVideoDecoderBufferLimitBytes(VideoCodec codec,
