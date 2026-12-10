@@ -27,6 +27,7 @@
 #include "base/cpu.h"
 #include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/files/memory_mapped_file.h"
 #include "base/lazy_instance.h"
 #include "base/logging.h"
 #include "base/logging/logging_settings.h"
@@ -259,6 +260,20 @@ void ShellMainDelegate::InitializeResourceBundle() {
       std::move(android_pak_file), pak_region, ui::k100Percent);
 #elif BUILDFLAG(IS_APPLE)
   ui::ResourceBundle::InitSharedInstanceWithPakPath(GetResourcesPakFilePath());
+#elif BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  // InitSharedInstanceWithPakPath() opens the pak twice, and on AOSP each open
+  // copies it out of the APK. Open it once and share it, as the IS_ANDROID code
+  // above does.
+  base::FilePath pak_file;
+  bool r = base::PathService::Get(base::DIR_ASSETS, &pak_file);
+  DCHECK(r);
+  pak_file = pak_file.Append(FILE_PATH_LITERAL("cobalt_shell.pak"));
+  base::File pak(pak_file, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  ui::ResourceBundle::InitSharedInstanceWithPakFileRegion(
+      pak.Duplicate(), base::MemoryMappedFile::Region::kWholeFile);
+  ui::ResourceBundle::GetSharedInstance().AddDataPackFromFileRegion(
+      std::move(pak), base::MemoryMappedFile::Region::kWholeFile,
+      ui::k100Percent);
 #else
   base::FilePath pak_file;
   bool r = base::PathService::Get(base::DIR_ASSETS, &pak_file);
