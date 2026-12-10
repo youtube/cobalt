@@ -130,6 +130,10 @@
 #include "cobalt/android/browser_jni_headers/CobaltContentBrowserClient_jni.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_ANDROIDTV)
+#include "cobalt/browser/android/outbound_deep_link_navigation_throttle.h"
+#endif  // BUILDFLAG(IS_ANDROIDTV)
+
 #if !BUILDFLAG(IS_ANDROIDTV)
 #if BUILDFLAG(IS_STARBOARD)
 #include "starboard/extension/crash_handler.h"
@@ -811,6 +815,11 @@ CobaltContentBrowserClient::CreateDevToolsManagerDelegate() {
 void CobaltContentBrowserClient::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& navigation_handle = registry.GetNavigationHandle();
+#if BUILDFLAG(IS_ANDROIDTV)
+  // Must run before CobaltSecureNavigationThrottle, which would otherwise
+  // cancel intent:// and market:// navigations as non-HTTPS.
+  cobalt::OutboundDeepLinkNavigationThrottle::MaybeCreateAndAdd(registry);
+#endif  // BUILDFLAG(IS_ANDROIDTV)
   registry.AddThrottle(
       std::make_unique<content::CobaltSecureNavigationThrottle>(
           &navigation_handle));

@@ -44,6 +44,8 @@ source_set("browser") {
     sources += [
       "android/mojo/cobalt_interface_registrar_android.cc",
       "android/mojo/cobalt_interface_registrar_android.h",
+      "android/outbound_deep_link_navigation_throttle.cc",
+      "android/outbound_deep_link_navigation_throttle.h",
     ]
   }
 

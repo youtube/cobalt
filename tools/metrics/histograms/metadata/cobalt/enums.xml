@@ -57,6 +57,19 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
 </enum>
 
+<enum name="CobaltOutboundDeepLinkOutcome">
+  <int value="0" label="Launched the target app"/>
+  <int value="1" label="App missing: opened its Play Store page"/>
+  <int value="2" label="App missing: loaded the http(s) fallback"/>
+  <int value="3" label="Blocked: Cobalt in the background"/>
+  <int value="4" label="Blocked: no user gesture, back/forward or hidden frame"/>
+  <int value="5" label="Blocked: malformed or unsafe intent"/>
+  <int value="6" label="Blocked: package not allowlisted"/>
+  <int value="7" label="Blocked: would open Cobalt itself"/>
+  <int value="8" label="Installed app failed to launch"/>
+  <int value="9" label="App missing: nothing to open"/>
+</enum>
+
 <enum name="CobaltSplashScreenSwitchTrigger">
   <int value="0" label="Minimum splash screen duration elapsed"/>
   <int value="1" label="Splash screen closed itself"/>

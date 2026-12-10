@@ -652,6 +652,19 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.OutboundDeepLink.Outcome"
+    enum="CobaltOutboundDeepLinkOutcome" expires_after="2027-12-31">
+  <owner>mcasas@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records what happened to an outbound (web-to-app) deep link: an intent://,
+    market:// or other non-web scheme navigation that Cobalt hands to Android.
+    Recorded once per such navigation, on Android TV only, and only when the
+    CobaltOutboundDeepLinks feature is enabled. When a link is blocked, its
+    http(s) fallback URL, if any, is still loaded.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.PictureInPicture.Enter" enum="Boolean"
     expires_after="never">
   <owner>ziliangguo@google.com</owner>

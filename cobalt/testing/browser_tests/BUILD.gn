@@ -151,6 +151,10 @@ if (is_android) {
   generate_jni("content_browsertests_jni_headers") {
     testonly = true
     sources = [ "browsertests_apk/src/org/chromium/content_browsertests_apk/MockProcessExitReasonHelper.java" ]
+    if (is_androidtv) {
+      # Uses OutboundDeepLinkHandler, which only Android TV builds have.
+      sources += [ "browsertests_apk/src/org/chromium/content_browsertests_apk/OutboundDeepLinkTestHelper.java" ]
+    }
   }
 
   android_library("content_browsertests_java") {
@@ -162,6 +166,9 @@ if (is_android) {
       "browsertests_apk/src/org/chromium/content_browsertests_apk/ContentBrowserTestsApplication.java",
       "browsertests_apk/src/org/chromium/content_browsertests_apk/MockProcessExitReasonHelper.java",
     ]
+    if (is_androidtv) {
+      sources += [ "browsertests_apk/src/org/chromium/content_browsertests_apk/OutboundDeepLinkTestHelper.java" ]
+    }
     deps = [
       ":cobalt_browsertests_manifest_gen",
       ":content_browsertests_resources",
@@ -270,6 +277,11 @@ test("cobalt_browsertests") {
     ]
   }
 
+  if (is_androidtv) {
+    # Outbound deep links are Android TV (non-AOSP) only.
+    sources += [ "//cobalt/browser/android/outbound_deep_link_browsertest.cc" ]
+  }
+
   if (is_starboard) {
     sources += [
       "cobalt_browser_tests_main.cc",
@@ -312,6 +324,7 @@ test("cobalt_browsertests") {
     "//build:chromeos_buildflags",
     "//cc/slim",
     "//cobalt/browser",
+    "//cobalt/browser:features",
     "//cobalt/browser:global_features",
     "//cobalt/browser:metrics",
     "//cobalt/browser:switches",
@@ -466,6 +479,11 @@ test("cobalt_browsertests") {
         "${target_gen_dir}/cobalt_browsertests_apk/AndroidManifest.xml"
     android_manifest_dep = ":cobalt_browsertests_manifest_gen"
     use_default_launcher = false
+    if (is_androidtv) {
+      # Placebo destination app for the outbound deep link E2E tests;
+      # the test runner installs it.
+      additional_apks = [ "//cobalt/android/testing/deep_link_placebo_target:cobalt_deep_link_placebo_target_apk" ]
+    }
   }
 
   if (is_linux) {

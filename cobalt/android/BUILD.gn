@@ -106,6 +106,7 @@ generate_jni("jni_headers") {
     sources += [
       "apk/app/src/main/java/dev/cobalt/browser/CobaltInterfaceRegistrar.java",
       "apk/app/src/main/java/dev/cobalt/browser/crashannotator/CrashAnnotatorImplFirstParty.java",
+      "apk/app/src/main/java/dev/cobalt/coat/OutboundDeepLinkHandler.java",
       "apk/app/src/main/java/dev/cobalt/coat/PlatformError.java",
       "apk/app/src/main/java/dev/cobalt/util/JavaSwitches.java",
       "apk/app/src/main/java/dev/cobalt/util/JavaSwitchesTestHelper.java",
@@ -285,6 +286,7 @@ android_library("cobalt_main_java") {
       "apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java",
       "apk/app/src/main/java/dev/cobalt/coat/CobaltMediaSession.java",
       "apk/app/src/main/java/dev/cobalt/coat/NetworkStatus.java",
+      "apk/app/src/main/java/dev/cobalt/coat/OutboundDeepLinkHandler.java",
       "apk/app/src/main/java/dev/cobalt/coat/PlatformError.java",
       "apk/app/src/main/java/dev/cobalt/coat/StarboardBridge.java",
       "apk/app/src/main/java/dev/cobalt/coat/VolumeStateReceiver.java",
@@ -458,6 +460,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "apk/app/src/test/java/dev/cobalt/coat/CobaltServiceTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/CommandLineOverrideHelperTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/MockShellManagerNatives.java",
+    "apk/app/src/test/java/dev/cobalt/coat/OutboundDeepLinkHandlerTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/PlatformErrorTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/ShellManagerTest.java",
     "apk/app/src/test/java/dev/cobalt/features/CobaltFeatureListTest.java",
