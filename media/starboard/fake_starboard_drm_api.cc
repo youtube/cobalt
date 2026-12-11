@@ -1,0 +1,81 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "media/starboard/fake_starboard_drm_api.h"
+
+#include <cstdint>
+
+namespace media {
+
+FakeStarboardDrmApi::FakeStarboardDrmApi() = default;
+FakeStarboardDrmApi::~FakeStarboardDrmApi() = default;
+
+SbDrmSystem FakeStarboardDrmApi::CreateSystem(
+    const char* key_system,
+    void* context,
+    SbDrmSessionUpdateRequestFunc update_request_callback,
+    SbDrmSessionUpdatedFunc session_updated_callback,
+    SbDrmSessionKeyStatusesChangedFunc key_statuses_changed_callback,
+    SbDrmServerCertificateUpdatedFunc server_certificate_updated_callback,
+    SbDrmSessionClosedFunc session_closed_callback) {
+  if (!create_succeeds_) {
+    return kSbDrmSystemInvalid;
+  }
+  ++create_count_;
+  return reinterpret_cast<SbDrmSystem>(
+      static_cast<uintptr_t>(next_handle_id_++));
+}
+
+void FakeStarboardDrmApi::GenerateSessionUpdateRequest(
+    SbDrmSystem drm_system,
+    int ticket,
+    const char* type,
+    const void* initialization_data,
+    int initialization_data_size) {}
+
+void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
+                                        int ticket,
+                                        const void* key,
+                                        int key_size,
+                                        const void* session_id,
+                                        int session_id_size) {}
+
+void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,
+                                       const void* session_id,
+                                       int session_id_size) {}
+
+bool FakeStarboardDrmApi::IsServerCertificateUpdatable(SbDrmSystem drm_system) {
+  return false;
+}
+
+void FakeStarboardDrmApi::UpdateServerCertificate(SbDrmSystem drm_system,
+                                                  int ticket,
+                                                  const void* certificate,
+                                                  int certificate_size) {}
+
+const void* FakeStarboardDrmApi::GetMetrics(SbDrmSystem drm_system, int* size) {
+  ++get_metrics_count_;
+  if (!metrics_.has_value()) {
+    *size = reported_size_override_.value_or(0);
+    return nullptr;
+  }
+  *size = reported_size_override_.value_or(static_cast<int>(metrics_->size()));
+  return metrics_->data();
+}
+
+void FakeStarboardDrmApi::DestroySystem(SbDrmSystem drm_system) {
+  ++destroy_count_;
+}
+
+}  // namespace media
