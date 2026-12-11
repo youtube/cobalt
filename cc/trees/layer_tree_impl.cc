@@ -1798,7 +1798,9 @@ bool LayerTreeImpl::UpdateTiles() {
   // lookahead is suppressed during 1080p/4K Watch playback, Playback+Scroll,
   // and Shorts where video decoder buffers set peak process RSS (VmHWM).
   has_visible_video_layer_ = false;
-  if (base::FeatureList::IsEnabled(
+  if (!settings().single_tile_visible_interest_area &&
+      !settings().use_direct_picture_quads_when_static &&
+      base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead)) {
     for (const LayerImpl* layer : *this) {
       if (layer->may_contain_video() &&

@@ -58,13 +58,19 @@ DirectPictureTileCoordinator::DirectPictureTileCoordinator(
 
 DirectPictureTileCoordinator::~DirectPictureTileCoordinator() = default;
 
-void DirectPictureTileCoordinator::CleanUp() {
-  tile_manager_->image_controller_.UnrefImages(direct_picture_locked_images_);
-  direct_picture_locked_images_.clear();
-  direct_picture_image_tasks_.clear();
+void DirectPictureTileCoordinator::ClearLockedImagesAndPendingHandoffs() {
+  if (!direct_picture_locked_images_.empty()) {
+    tile_manager_->image_controller_.UnrefImages(direct_picture_locked_images_);
+    direct_picture_locked_images_.clear();
+  }
   tiles_pending_direct_picture_handoff_.clear();
   has_pending_direct_picture_image_updates_ = false;
   weak_factory_.InvalidateWeakPtrs();
+}
+
+void DirectPictureTileCoordinator::CleanUp() {
+  ClearLockedImagesAndPendingHandoffs();
+  direct_picture_image_tasks_.clear();
 }
 
 void DirectPictureTileCoordinator::OnTileReleased(Tile::Id tile_id) {

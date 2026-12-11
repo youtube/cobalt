@@ -160,6 +160,8 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   void ClearCheckerImageTracking(bool can_clear_decode_policy_tracking);
   void SetCheckerImagingForceDisabled(bool force_disable);
 #if BUILDFLAG(IS_COBALT)
+  bool HasTileTaskManager() const { return tile_task_manager_ != nullptr; }
+  void ClearDirectPictureCaches();
   bool HasPendingCheckerInvalidations() const {
     return checker_image_tracker_.HasPendingInvalidations();
   }

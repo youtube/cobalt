@@ -4479,6 +4479,12 @@ void LayerTreeHostImpl::ClearCaches() {
   // comes with an invalidation and the image ids are never reused.
   bool can_clear_decode_policy_tracking = true;
   tile_manager_.ClearCheckerImageTracking(can_clear_decode_policy_tracking);
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+  }
+  tile_manager_.ClearDirectPictureCaches();
+#endif
   if (GetImageDecodeCache())
     GetImageDecodeCache()->ClearCache();
   image_animation_controller_.set_did_navigate();
