@@ -294,9 +294,10 @@ class ContentMainRunnerImplBrowserTest : public ContentBrowserTest {
                               Return(std::nullopt)));
     EXPECT_CALL(*mock_delegate_, MockRunProcess(kBrowserProcessType, _))
         .Times(AtMost(1));
-#if !BUILDFLAG(IS_ANDROID)
-    // Android never calls ProcessExiting, since it leaks its ContentMainRunner
-    // and ProcessExiting is called from the destructor.
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_STARBOARD) && \
+    !BUILDFLAG(IS_IOS_TVOS)
+    // Android, Starboard, and tvOS never call ProcessExiting, since they leak
+    // their ContentMainRunner and ProcessExiting is called from the destructor.
     EXPECT_CALL(*mock_delegate_, MockProcessExiting(kBrowserProcessType))
         .Times(AtMost(1));
 #endif

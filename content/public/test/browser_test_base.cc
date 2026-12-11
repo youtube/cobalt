@@ -141,16 +141,17 @@
 #endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_COBALT)
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #include <tuple>
 
 #include "base/debug/leak_annotations.h"
-#endif  // BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #include "base/test/test_suite.h"
 #include "content/public/browser/browser_main_runner.h"
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) ||
         // BUILDFLAG(IS_IOS_TVOS)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
+#include "content/public/app/content_main_runner.h"
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace content {
@@ -600,7 +601,28 @@ void BrowserTestBase::SetUp() {
 #if !BUILDFLAG(IS_ANDROID)
   // ContentMain which goes through the normal browser initialization paths
   // and will invoke `content_main_params.ui_task`, which runs the test.
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
+  // ShellMainDelegate::RunProcess() leaks BrowserMainRunner on Starboard and
+  // tvOS, leaving background browser/GPU/renderer threads active until process
+  // exit. RunContentProcess() skips ContentMainRunner::Shutdown() on these
+  // platforms; invoke it directly and leak runner when BrowserMainRunner was
+  // leaked so ~ContentMainRunnerImpl() does not tear down BrowserTaskExecutor,
+  // MojoIpcSupport, DiscardableSharedMemoryManager, or any AtExitManager
+  // underneath live threads.
+  auto runner = ContentMainRunner::Create();
+  EXPECT_EQ(expected_exit_code_,
+            RunContentProcess(std::move(content_main_params), runner.get()));
+  if (!BrowserMainRunner::ExitedMainMessageLoop() &&
+      base::CurrentUIThread::IsSet()) {
+    base::PermanentThreadAllowance::AllowBaseSyncPrimitives();
+    base::PermanentThreadAllowance::AllowBlocking();
+    ANNOTATE_LEAKING_OBJECT_PTR(runner.get());
+    std::ignore = runner.release();
+  }
+#else
   EXPECT_EQ(expected_exit_code_, ContentMain(std::move(content_main_params)));
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS))
 #else
   // Android's equivalent of ContentMain is in Java so browser tests must set
   // things up manually. A meager re-implementation of ContentMainRunnerImpl
