@@ -50,6 +50,10 @@ const char* ToString(bool value) {
   return value ? "enabled" : "disabled";
 }
 
+int BytesToHistogramMiB(int bytes) {
+  return bytes > 0 ? std::max(1, bytes / kBytesPerMiB) : 0;
+}
+
 }  // namespace
 
 DecoderBufferAllocator::DecoderBufferAllocator()
@@ -76,11 +80,11 @@ DecoderBufferAllocator::DecoderBufferAllocator(
 
   base::UmaHistogramBoolean(kIsBufferPoolAllocateOnDemandHistogram,
                             is_memory_pool_allocated_on_demand_);
-  const int allocation_unit_mib =
-      allocation_unit_ > 0 ? std::max(1, allocation_unit_ / kBytesPerMiB) : 0;
   base::UmaHistogramExactLinear(kBufferAllocationUnitHistogram,
-                                allocation_unit_mib,
+                                BytesToHistogramMiB(allocation_unit_),
                                 kMaxBufferAllocationUnitMiB + 1);
+  base::UmaHistogramSparse(kInitialBufferCapacityHistogram,
+                           BytesToHistogramMiB(initial_capacity_));
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {

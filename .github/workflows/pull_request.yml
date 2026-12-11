@@ -124,7 +124,7 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: |
-            .agent
+            .agents/cobalt
             .github
           sparse-checkout-cone-mode: false
 
@@ -170,7 +170,7 @@ jobs:
             echo "has_reviewers=true" >> "${GITHUB_OUTPUT}"
             echo "reviewer_paths=$(printf '%s\n' "${reviewer_paths}" | paste -sd ' ' -)" >> "${GITHUB_OUTPUT}"
             {
-              cat .agent/owner_review_prompt.md
+              cat .agents/cobalt/owner_review_prompt.md
               echo ""
               printf '<pr_src>%s</pr_src>\n' "${RUNNER_TEMP}/pr-src"
               printf '<pr_diff>%s</pr_diff>\n' "${review_in_dir}/pr.diff"
@@ -239,7 +239,7 @@ jobs:
           rm -rf "${pr_src}/.git"
           find "${pr_src}" -type l -delete
           find "${pr_src}" -iname 'GEMINI.md' -delete
-          chmod -R a-w "${pr_src}" .agent .github
+          chmod -R a-w "${pr_src}" .agents/cobalt .github
 
       - name: 'Configure Gemini CLI settings'
         if: steps.resolve_review.outputs.has_reviewers == 'true'

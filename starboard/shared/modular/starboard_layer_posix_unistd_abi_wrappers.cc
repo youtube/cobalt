@@ -148,6 +148,14 @@ int musl_unlink_flag_to_platform_flag(int musl_flag) {
 }
 }  // namespace
 
+unsigned int __abi_wrap_alarm(unsigned int seconds) {
+  return alarm(seconds);
+}
+
+int __abi_wrap_close(int fildes) {
+  return close(fildes);
+}
+
 int __abi_wrap_ftruncate(int fildes, musl_off_t length) {
   return ftruncate(fildes, static_cast<off_t>(length));
 }

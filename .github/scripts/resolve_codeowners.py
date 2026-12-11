@@ -97,7 +97,8 @@ def resolve_codeowners(files: list[str], rules: list[tuple[str,
 
 
 def resolve_paths(files: list[str], rules: list[tuple[str, list[str]]]) -> None:
-  for reviewer_dir in (Path('.github/reviewers'), Path('.agent/reviewers')):
+  for reviewer_dir in (Path('.github/reviewers'),
+                       Path('.agents/cobalt/reviewers')):
     for md in sorted(reviewer_dir.glob('*.md')):
       text = md.read_text(encoding='utf-8')
       if not text.startswith('---'):
