@@ -96,18 +96,46 @@ base::TimeTicks CobaltBufferedSwapBeginFrameSource::ComputeNextFrameTime(
 }
 
 void CobaltBufferedSwapBeginFrameSource::ScheduleNextTick() {
-  if (observers_.empty() ||
-      pending_begin_frame_observers_.size() < observers_.size()) {
+  if (observers_.empty() || pending_begin_frame_observers_.empty()) {
+    waiting_for_all_observers_ = false;
+    scheduled_frame_time_ = base::TimeTicks();
+    fallback_tick_time_ = base::TimeTicks();
     StopTick();
-    return;
-  }
-  if (tick_scheduled_ && !scheduled_frame_time_.is_null()) {
     return;
   }
 
   const base::TimeTicks now = CurrentTimeTicks();
-  scheduled_frame_time_ = ComputeNextFrameTime(now);
-  ScheduleTickAt(scheduled_frame_time_);
+  if (pending_begin_frame_observers_.size() == observers_.size()) {
+    if (tick_scheduled_ && !waiting_for_all_observers_ &&
+        !scheduled_frame_time_.is_null()) {
+      return;
+    }
+    waiting_for_all_observers_ = false;
+    fallback_tick_time_ = base::TimeTicks();
+    scheduled_frame_time_ = ComputeNextFrameTime(now);
+    ScheduleTickAt(scheduled_frame_time_);
+    return;
+  }
+
+  // At least one observer finished while another has not called
+  // DidFinishFrame() (for example a non-acking observer such as
+  // GpuServiceImpl). Arm a bounded fallback deadline so acking observers keep
+  // advancing at full refresh cadence without deadlocking, while still giving
+  // sibling acking observers up to one interval to synchronize.
+  if (tick_scheduled_ && waiting_for_all_observers_) {
+    return;
+  }
+  waiting_for_all_observers_ = true;
+  scheduled_frame_time_ = base::TimeTicks();
+  const base::TimeDelta interval = EffectiveInterval();
+  base::TimeTicks fallback_time = last_dispatch_time_.is_null()
+                                      ? now + interval
+                                      : last_dispatch_time_ + interval;
+  if (fallback_time <= now) {
+    fallback_time = now + interval;
+  }
+  fallback_tick_time_ = std::max(fallback_time, ComputeNextFrameTime(now));
+  ScheduleTickAt(fallback_tick_time_);
 }
 
 void CobaltBufferedSwapBeginFrameSource::ScheduleTickAt(
@@ -151,6 +179,7 @@ void CobaltBufferedSwapBeginFrameSource::AddObserver(BeginFrameObserver* obs) {
       return;
     }
     pending_begin_frame_observers_.insert(obs);
+    ScheduleNextTick();
     return;
   }
 
@@ -165,12 +194,13 @@ void CobaltBufferedSwapBeginFrameSource::RemoveObserver(
   observers_.erase(obs);
   pending_begin_frame_observers_.erase(obs);
   if (observers_.empty()) {
-    StopTick();
+    waiting_for_all_observers_ = false;
     scheduled_frame_time_ = base::TimeTicks();
+    fallback_tick_time_ = base::TimeTicks();
+    StopTick();
     return;
   }
-  if (pending_begin_frame_observers_.size() == observers_.size() &&
-      !tick_scheduled_) {
+  if (!pending_begin_frame_observers_.empty()) {
     ScheduleNextTick();
   }
 }
@@ -181,9 +211,7 @@ void CobaltBufferedSwapBeginFrameSource::DidFinishFrame(
     return;
   }
   pending_begin_frame_observers_.insert(obs);
-  if (pending_begin_frame_observers_.size() == observers_.size()) {
-    ScheduleNextTick();
-  }
+  ScheduleNextTick();
 }
 
 void CobaltBufferedSwapBeginFrameSource::OnGpuNoLongerBusy() {
@@ -201,12 +229,28 @@ void CobaltBufferedSwapBeginFrameSource::OnUpdateVSyncParameters(
   // When the display switches dynamically to a higher refresh rate (for example
   // 24 Hz cinema mode back to 60 Hz), re-clamp an already-armed tick timer so
   // frame dispatch does not stall waiting out the stale lower-frequency slot.
-  if (tick_scheduled_ && !scheduled_frame_time_.is_null()) {
+  if (tick_scheduled_) {
     const base::TimeTicks now = CurrentTimeTicks();
-    const base::TimeTicks recomputed = ComputeNextFrameTime(now);
-    if (recomputed < scheduled_frame_time_) {
-      scheduled_frame_time_ = recomputed;
-      ScheduleTickAt(scheduled_frame_time_);
+    if (!waiting_for_all_observers_ && !scheduled_frame_time_.is_null()) {
+      const base::TimeTicks recomputed = ComputeNextFrameTime(now);
+      if (recomputed < scheduled_frame_time_) {
+        scheduled_frame_time_ = recomputed;
+        ScheduleTickAt(scheduled_frame_time_);
+      }
+    } else if (waiting_for_all_observers_ && !fallback_tick_time_.is_null()) {
+      const base::TimeDelta effective_interval = EffectiveInterval();
+      base::TimeTicks recomputed =
+          last_dispatch_time_.is_null()
+              ? now + effective_interval
+              : last_dispatch_time_ + effective_interval;
+      if (recomputed <= now) {
+        recomputed = now + effective_interval;
+      }
+      recomputed = std::max(recomputed, ComputeNextFrameTime(now));
+      if (recomputed < fallback_tick_time_) {
+        fallback_tick_time_ = recomputed;
+        ScheduleTickAt(fallback_tick_time_);
+      }
     }
   }
 }
@@ -222,8 +266,18 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
     return;
   }
   tick_scheduled_ = false;
-  if (observers_.empty() ||
+  const bool was_waiting_for_all_observers = waiting_for_all_observers_;
+  waiting_for_all_observers_ = false;
+  fallback_tick_time_ = base::TimeTicks();
+
+  if (observers_.empty() || pending_begin_frame_observers_.empty()) {
+    scheduled_frame_time_ = base::TimeTicks();
+    return;
+  }
+  if (!was_waiting_for_all_observers &&
       pending_begin_frame_observers_.size() < observers_.size()) {
+    scheduled_frame_time_ = base::TimeTicks();
+    ScheduleNextTick();
     return;
   }
   if (RequestCallbackOnGpuAvailable()) {
@@ -251,6 +305,7 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
 
   scheduled_frame_time_ = base::TimeTicks();
   last_frame_time_ = frame_time;
+  last_dispatch_time_ = now;
   const base::TimeTicks deadline = std::max(now, frame_time) + interval;
   BeginFrameArgs args = BeginFrameArgs::Create(
       BEGINFRAME_FROM_HERE, source_id(), next_sequence_number_++, frame_time,

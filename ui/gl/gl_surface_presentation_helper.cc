@@ -17,6 +17,7 @@
 #include "ui/gl/gpu_timing.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <algorithm>
 #include <atomic>
 
 #include "base/feature_list.h"
@@ -539,6 +540,9 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
     gpu_timing_client_ = nullptr;
 #if BUILDFLAG(IS_COBALT)
     async_egl_fence_supported_ = false;
+    if (buffered_pacer_) {
+      buffered_pacer_->CancelDeferredCheck();
+    }
     for (auto& frame : pending_frames_) {
       if (frame.fence_wait_state) {
         frame.fence_wait_state->Cancel();
@@ -724,7 +728,8 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
 #if BUILDFLAG(IS_COBALT)
   if (gpu_timing_client_ && gl_fence_supported_ &&
       !gpu_timing_client_->AreTimestampQueriesPrecise() &&
-      (pending_frames_.empty() || !pending_frames_.front().timer)) {
+      std::none_of(pending_frames_.begin(), pending_frames_.end(),
+                   [](const Frame& frame) { return frame.timer != nullptr; })) {
     gpu_timing_client_ = nullptr;
   }
 
@@ -832,8 +837,16 @@ void GLSurfacePresentationHelper::ScheduleCheckPendingFrames(
   // If the |vsync_provider_| can not notify us for the next VSync
   // asynchronically, we have to compute the next VSync time and post a delayed
   // task so we can check the VSync later.
+#if BUILDFLAG(IS_COBALT)
+  base::TimeDelta interval =
+      vsync_interval_.is_zero()
+          ? (buffered_pacer_ ? buffered_pacer_->EffectiveNominalVSyncInterval()
+                             : base::Seconds(1) / 60)
+          : vsync_interval_;
+#else
   base::TimeDelta interval =
       vsync_interval_.is_zero() ? base::Seconds(1) / 60 : vsync_interval_;
+#endif  // BUILDFLAG(IS_COBALT)
   auto now = base::TimeTicks::Now();
   auto next_vsync = now.SnappedToNextTick(vsync_timebase_, interval);
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
