@@ -69,7 +69,13 @@ PictureLayerTiling::PictureLayerTiling(
       raster_source_(raster_source),
       min_preraster_distance_(min_preraster_distance),
       max_preraster_distance_(max_preraster_distance),
-      can_use_lcd_text_(can_use_lcd_text) {
+      can_use_lcd_text_(can_use_lcd_text)
+#if BUILDFLAG(IS_COBALT)
+      ,
+      single_tile_visible_interest_area_(
+          client->IsSingleTileVisibleInterestAreaEnabled())
+#endif
+{
   DCHECK(!raster_source->IsSolidColor());
   DCHECK_GE(raster_transform.translation().x(), 0.f);
   DCHECK_LT(raster_transform.translation().x(), 1.f);
@@ -203,6 +209,8 @@ void PictureLayerTiling::TakeTilesAndPropertiesFrom(
 #if BUILDFLAG(IS_COBALT)
   if (client_->IsDirectPictureQuadModeEnabled()) {
     SetIsCachingInTexture(pending_twin->is_caching_in_texture_);
+  } else if (!is_caching_in_texture_) {
+    SetIsCachingInTexture(true);
   }
 #endif
   SetRasterSourceAndResize(pending_twin->raster_source_);
@@ -587,6 +595,8 @@ void PictureLayerTiling::ComputeTilePriorityRects(
       live_tiles_rect_ = gfx::Rect();
       all_tiles_done_ = false;
     }
+  } else if (!is_caching_in_texture_) {
+    SetIsCachingInTexture(true);
   }
 #endif
 
@@ -1050,20 +1060,6 @@ TilePriority PictureLayerTiling::ComputePriorityForTile(
 
   return TilePriority(resolution_, priority_bin, distance_to_visible);
 }
-
-#if BUILDFLAG(IS_COBALT)
-gfx::Rect PictureLayerTiling::pending_visible_rect() const {
-  const PictureLayerTiling* pending_tiling =
-      tree_ == ACTIVE_TREE ? client_->GetPendingOrActiveTwinTiling(this) : this;
-  gfx::Rect result =
-      pending_tiling ? pending_tiling->current_visible_rect() : gfx::Rect();
-  if (!live_tiles_rect_.IsEmpty() &&
-      client_->IsSingleTileVisibleInterestAreaEnabled()) {
-    result.Union(live_tiles_rect_);
-  }
-  return result;
-}
-#endif
 
 PictureLayerTiling::PriorityRectType
 PictureLayerTiling::ComputePriorityRectTypeForTile(const Tile* tile) const {

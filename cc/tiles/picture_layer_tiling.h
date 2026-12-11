@@ -455,7 +455,17 @@ class CC_EXPORT PictureLayerTiling {
     return current_visible_rect_;
   }
 #if BUILDFLAG(IS_COBALT)
-  gfx::Rect pending_visible_rect() const;
+  gfx::Rect pending_visible_rect() const {
+    const PictureLayerTiling* pending_tiling =
+        tree_ == ACTIVE_TREE ? client_->GetPendingOrActiveTwinTiling(this)
+                             : this;
+    gfx::Rect result =
+        pending_tiling ? pending_tiling->current_visible_rect() : gfx::Rect();
+    if (single_tile_visible_interest_area_ && !live_tiles_rect_.IsEmpty()) {
+      result.Union(live_tiles_rect_);
+    }
+    return result;
+  }
 #else
   gfx::Rect pending_visible_rect() const {
     const PictureLayerTiling* pending_tiling =
@@ -532,7 +542,8 @@ class CC_EXPORT PictureLayerTiling {
   bool all_tiles_done_ : 1 = true;
   bool can_use_lcd_text_ : 1;
 #if BUILDFLAG(IS_COBALT)
-  bool is_caching_in_texture_ = true;
+  bool is_caching_in_texture_ : 1 = true;
+  const bool single_tile_visible_interest_area_ : 1;
 #endif
 };
 

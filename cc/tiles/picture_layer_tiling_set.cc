@@ -480,6 +480,12 @@ bool PictureLayerTilingSet::TilingsNeedUpdate(
         return true;
       }
     }
+  } else {
+    for (const auto& tiling : tilings_) {
+      if (!tiling->is_caching_in_texture()) {
+        return true;
+      }
+    }
   }
 #endif
 

@@ -70,8 +70,9 @@ bool DirectTilingController::HasActiveVisibleVideoLayer(
     return false;
   }
   for (const LayerImpl* layer : *tree) {
-    if (!layer->may_contain_video() || !layer->draws_content() ||
-        layer->visible_layer_rect().IsEmpty()) {
+    if (!layer->may_contain_video() ||
+        !layer->contributes_to_drawn_render_surface() ||
+        !layer->draws_content() || layer->visible_layer_rect().IsEmpty()) {
       continue;
     }
     if (layer->is_surface_layer() &&
@@ -149,7 +150,7 @@ bool DirectTilingController::HasAnyActiveTreeAnimationForDirectMode(
 bool DirectTilingController::ShouldHoldDirectPictureTilesInTexture(
     const LayerTreeImpl* tree) const {
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
-      !host_impl_->visible() || !tree) {
+      !host_impl_->visible() || !host_impl_->use_gpu_rasterization() || !tree) {
     return false;
   }
   const LayerTreeImpl* target_tree = tree;
@@ -186,7 +187,7 @@ void DirectTilingController::ScheduleHoldoffTimer(base::TimeDelta delay) {
 
 void DirectTilingController::RefreshHoldoff(bool schedule_prepare_tiles) {
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
-      !host_impl_->visible() ||
+      !host_impl_->visible() || !host_impl_->use_gpu_rasterization() ||
       HasActiveVisibleVideoLayer(host_impl_->active_tree_.get()) ||
       !HasAnyActiveTreeAnimationForDirectMode(host_impl_->active_tree_.get())) {
     return;
@@ -228,7 +229,7 @@ void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty) {
 void DirectTilingController::OnHoldoffTimerFired() {
   timer_armed_ = false;
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
-      !host_impl_->visible()) {
+      !host_impl_->visible() || !host_impl_->use_gpu_rasterization()) {
     holdoff_until_ = base::TimeTicks();
     return;
   }
@@ -260,7 +261,7 @@ void DirectTilingController::OnHoldoffTimerFired() {
 
 PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
   if (host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive()) {
-    if (!host_impl_->visible() ||
+    if (!host_impl_->visible() || !host_impl_->use_gpu_rasterization() ||
         HasActiveVisibleVideoLayer(host_impl_->active_tree_.get())) {
       CancelHoldoff(/*mark_tiles_dirty=*/true);
     } else if (HasAnyActiveTreeAnimationForDirectMode(
@@ -269,7 +270,9 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
     }
   }
   PaintImageIdFlatSet direct_settled_checker_images;
-  if (host_impl_->settings_.checker_images_without_async_hint &&
+  if (host_impl_->use_gpu_rasterization() &&
+      host_impl_->tile_manager_.HasTileTaskManager() &&
+      host_impl_->settings_.checker_images_without_async_hint &&
       host_impl_->tile_manager_.HasPendingCheckerInvalidations() &&
       !HasActiveAnimationForDirectCheckerInvalidation() &&
       !host_impl_->HasPendingTree() &&
@@ -397,7 +400,9 @@ void DirectTilingController::MaybeFlushCheckerImageInvalidation() {
     host_impl_->active_tree_->UpdateDrawProperties(
         /*update_tiles=*/true, /*update_image_animation_controller=*/true);
   }
-  if (!host_impl_->HasPendingTree() &&
+  if (host_impl_->use_gpu_rasterization() &&
+      host_impl_->tile_manager_.HasTileTaskManager() &&
+      !host_impl_->HasPendingTree() &&
       !host_impl_->tile_manager_.HasCheckerImagesPendingSyncTreeActivation() &&
       AffectedActivePictureLayersUseDirectQuads()) {
     host_impl_->PrepareTiles();
