@@ -1626,6 +1626,30 @@ unsigned WebMediaPlayerImpl::DroppedFrameCount() const {
   return GetPipelineStatistics().video_frames_dropped;
 }
 
+WebMediaPlayer::VideoPlaybackQualityMetrics
+WebMediaPlayerImpl::GetVideoPlaybackQualityMetrics() const {
+  DCHECK(main_task_runner_->BelongsToCurrentThread());
+  const media::PipelineStatistics stats = GetPipelineStatistics();
+  VideoPlaybackQualityMetrics metrics;
+  metrics.total_video_frames = stats.video_frames_decoded;
+  metrics.dropped_video_frames = stats.video_frames_dropped;
+  metrics.corrupted_video_frames = CorruptedFrameCount();
+  if (stats.has_starboard_decoded_video_frames) {
+    metrics.starboard_decoded_video_frames =
+        stats.starboard_decoded_video_frames;
+  }
+  if (stats.has_starboard_presented_video_frames) {
+    metrics.starboard_presented_video_frames =
+        stats.starboard_presented_video_frames;
+    if (stats.starboard_presented_video_frames_accuracy == 1 ||
+        stats.starboard_presented_video_frames_accuracy == 2) {
+      metrics.starboard_presented_video_frames_accuracy =
+          stats.starboard_presented_video_frames_accuracy;
+    }
+  }
+  return metrics;
+}
+
 uint64_t WebMediaPlayerImpl::AudioDecodedByteCount() const {
   DCHECK(main_task_runner_->BelongsToCurrentThread());
   return GetPipelineStatistics().audio_bytes_decoded;

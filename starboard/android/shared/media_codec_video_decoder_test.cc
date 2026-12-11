@@ -14,6 +14,7 @@
 
 #include "starboard/android/shared/media_codec_video_decoder.h"
 
+#include <EGL/egl.h>
 #include <android/api-level.h>
 #include <unistd.h>
 
@@ -39,12 +40,15 @@
 #include "starboard/common/ref_counted.h"
 #include "starboard/common/time.h"
 #include "starboard/decode_target.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
 #include "starboard/shared/starboard/experimental_features.h"
+#include "starboard/shared/starboard/feature_list.h"
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/player_metrics_state.h"
 #include "starboard/testing/scoped_feature_list.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -55,6 +59,21 @@ namespace {
 
 using ::jni_zero::AttachCurrentThread;
 using ::testing::Optional;
+
+// Copies a PlayerMetricsState snapshot into separate values for assertions.
+void ReadMetrics(const PlayerMetricsState& metrics_state,
+                 uint64_t* decoded,
+                 bool* has_decoded,
+                 uint64_t* presented,
+                 bool* has_presented,
+                 uint8_t* presented_accuracy) {
+  const PlayerMetricsState::Snapshot snapshot = metrics_state.Read();
+  *decoded = snapshot.decoded_video_frames;
+  *has_decoded = snapshot.has_decoded_video_frames;
+  *presented = snapshot.presented_video_frames;
+  *has_presented = snapshot.has_presented_video_frames;
+  *presented_accuracy = snapshot.presented_video_frames_accuracy;
+}
 
 const VideoStreamInfo kDefaultVideoStreamInfo = [] {
   VideoStreamInfo info;
@@ -2308,6 +2327,706 @@ TEST_F(MediaCodecVideoDecoderTest,
   ASSERT_TRUE(color_metadata.has_value());
   EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
   EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsDecodedFramesMonotonicAcrossReset) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  MediaCodecVideoDecoder::PlatformOptions platform_options;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      tunnel_config, pipeline_config, platform_options);
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+  auto sink = decoder_->GetSink();
+  ASSERT_NE(sink, nullptr);
+  sink->SetRenderCB([](const VideoRendererSink::DrawFrameCB&) {});
+
+  std::mutex output_mutex;
+  std::condition_variable output_cv;
+  int received_frames = 0;
+  decoder_->Initialize(
+      [&](VideoDecoder::Status /*status*/,
+          const scoped_refptr<VideoFrame>& frame) {
+        if (frame && !frame->is_end_of_stream()) {
+          std::lock_guard lock(output_mutex);
+          ++received_frames;
+          output_cv.notify_all();
+        }
+      },
+      [this](SbPlayerError /*error*/, const std::string& /*msg*/) {
+        error_called_ = true;
+      });
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  fake_codec->SimulateInputBufferAvailable(0);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
+  ASSERT_TRUE(fake_codec->WaitForInputQueue(1, 1000));
+  fake_codec->SimulateOutputAvailable(0, /*flags=*/0, /*offset=*/0,
+                                      /*pts=*/10000, /*size=*/512);
+  {
+    std::unique_lock lock(output_mutex);
+    ASSERT_TRUE(output_cv.wait_for(lock, std::chrono::milliseconds(1000),
+                                   [&] { return received_frames == 1; }));
+  }
+
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t presented_accuracy = 0;
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 1u);
+
+  // Reset() tears down and resets decoded_output_frames_ to 0, while
+  // PlayerMetricsState::decoded_video_frames_ must stay strictly monotonic.
+  decoder_->Reset();
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 1u);
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20000, 512)});
+  FakeMediaCodec* recreated_codec = GetFakeVideoCodec();
+  ASSERT_NE(recreated_codec, nullptr);
+  recreated_codec->SimulateInputBufferAvailable(0);
+  ASSERT_TRUE(recreated_codec->WaitForInputQueue(1, 1000));
+  recreated_codec->SimulateOutputAvailable(0, /*flags=*/0, /*offset=*/0,
+                                           /*pts=*/20000, /*size=*/512);
+  {
+    std::unique_lock lock(output_mutex);
+    ASSERT_TRUE(output_cv.wait_for(lock, std::chrono::milliseconds(1000),
+                                   [&] { return received_frames == 2; }));
+  }
+
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 2u);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsPresentedFalseWhenCallbackDisabled) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_frame_rendered_callback_enabled_override(false);
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{},
+      MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t presented_accuracy = 99;
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 0u);
+  EXPECT_FALSE(has_presented);
+  EXPECT_EQ(presented, 0u);
+  EXPECT_EQ(presented_accuracy,
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsTunnelModeLeavesDecodedNullAndTracksPresented) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_frame_rendered_callback_enabled_override(true);
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
+  tunnel_config.audio_session_id = 42;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      tunnel_config, MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  fake_codec->SimulateFrameRendered(1000);
+  fake_codec->SimulateFrameRendered(2000);
+
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t presented_accuracy = 99;
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_FALSE(has_decoded);
+  EXPECT_EQ(decoded, 0u);
+  EXPECT_TRUE(has_presented);
+  EXPECT_EQ(presented, 2u);
+  EXPECT_EQ(presented_accuracy,
+            android_get_device_api_level() >= 34
+                ? kStarboardExtensionPresentedFramesAccuracyExact
+                : kStarboardExtensionPresentedFramesAccuracyUnknown);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsOnFrameRenderedSafeWithoutFrameTracker) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_frame_rendered_callback_enabled_override(true);
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{},
+      MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  // Safe even on API < 34 where video_frame_tracker_ is nullptr.
+  fake_codec->SimulateFrameRendered(10000);
+  fake_codec->SimulateFrameRendered(20000);
+
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t presented_accuracy = 0;
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_TRUE(has_presented);
+  EXPECT_EQ(presented, 2u);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsDecodeToTextureLeavesPresentedFalseAndTracksDecoded) {
+  // Provides a minimal headless 1x1 EGL pbuffer context so DecodeTarget::Create
+  // succeeds in DecodeToTexture mode without requiring an SbWindow.
+  class ScopedHeadlessEglContext {
+   public:
+    ScopedHeadlessEglContext() {
+      display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+      if (display_ == EGL_NO_DISPLAY ||
+          !eglInitialize(display_, nullptr, nullptr)) {
+        return;
+      }
+      constexpr EGLint kConfigAttribs[] = {
+          EGL_SURFACE_TYPE,
+          EGL_PBUFFER_BIT,
+          EGL_RENDERABLE_TYPE,
+          EGL_OPENGL_ES2_BIT,
+          EGL_RED_SIZE,
+          8,
+          EGL_GREEN_SIZE,
+          8,
+          EGL_BLUE_SIZE,
+          8,
+          EGL_ALPHA_SIZE,
+          8,
+          EGL_NONE,
+      };
+      EGLConfig config = nullptr;
+      EGLint num_configs = 0;
+      if (!eglChooseConfig(display_, kConfigAttribs, &config, 1,
+                           &num_configs) ||
+          num_configs < 1) {
+        return;
+      }
+      constexpr EGLint kPbufferAttribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1,
+                                            EGL_NONE};
+      surface_ = eglCreatePbufferSurface(display_, config, kPbufferAttribs);
+      constexpr EGLint kContextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 2,
+                                            EGL_NONE};
+      context_ =
+          eglCreateContext(display_, config, EGL_NO_CONTEXT, kContextAttribs);
+      provider_ = {display_, context_, &RunInGlesContext, this};
+    }
+
+    ~ScopedHeadlessEglContext() {
+      if (display_ != EGL_NO_DISPLAY) {
+        eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                       EGL_NO_CONTEXT);
+        if (context_ != EGL_NO_CONTEXT) {
+          eglDestroyContext(display_, context_);
+        }
+        if (surface_ != EGL_NO_SURFACE) {
+          eglDestroySurface(display_, surface_);
+        }
+      }
+    }
+
+    bool IsValid() const {
+      return display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE &&
+             context_ != EGL_NO_CONTEXT;
+    }
+
+    SbDecodeTargetGraphicsContextProvider* provider() { return &provider_; }
+
+   private:
+    static void RunInGlesContext(
+        SbDecodeTargetGraphicsContextProvider* provider,
+        SbDecodeTargetGlesContextRunnerTarget target,
+        void* target_context) {
+      auto* self = static_cast<ScopedHeadlessEglContext*>(
+          provider->gles_context_runner_context);
+      std::lock_guard lock(self->mutex_);
+      if (!eglMakeCurrent(self->display_, self->surface_, self->surface_,
+                          self->context_)) {
+        return;
+      }
+      target(target_context);
+      eglMakeCurrent(self->display_, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                     EGL_NO_CONTEXT);
+    }
+
+    std::mutex mutex_;
+    EGLDisplay display_ = EGL_NO_DISPLAY;
+    EGLSurface surface_ = EGL_NO_SURFACE;
+    EGLContext context_ = EGL_NO_CONTEXT;
+    SbDecodeTargetGraphicsContextProvider provider_{};
+  };
+
+  ScopedHeadlessEglContext egl_context;
+  ASSERT_TRUE(egl_context.IsValid());
+
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  // Even when the codec reports OnFrameRendered callback enabled (e.g. API
+  // 34+), DecodeToTexture must keep has_presented_video_frames == false.
+  factory->set_frame_rendered_callback_enabled_override(true);
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModeDecodeToTexture;
+  stream_config.decode_target_graphics_context_provider =
+      egl_context.provider();
+  stream_config.surface_view = nullptr;
+  stream_config.metrics_state = &metrics_state;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{},
+      MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+  auto sink = decoder_->GetSink();
+  if (sink) {
+    sink->SetRenderCB([](const VideoRendererSink::DrawFrameCB&) {});
+  }
+
+  std::mutex output_mutex;
+  std::condition_variable output_cv;
+  int received_frames = 0;
+  decoder_->Initialize(
+      [&](VideoDecoder::Status /*status*/,
+          const scoped_refptr<VideoFrame>& frame) {
+        if (frame && !frame->is_end_of_stream()) {
+          std::lock_guard lock(output_mutex);
+          ++received_frames;
+          output_cv.notify_all();
+        }
+      },
+      [this](SbPlayerError /*error*/, const std::string& /*msg*/) {
+        error_called_ = true;
+      });
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  fake_codec->SimulateInputBufferAvailable(0);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
+  ASSERT_TRUE(fake_codec->WaitForInputQueue(1, 1000));
+  fake_codec->SimulateOutputAvailable(0, /*flags=*/0, /*offset=*/0,
+                                      /*pts=*/10000, /*size=*/512);
+  {
+    std::unique_lock lock(output_mutex);
+    ASSERT_TRUE(output_cv.wait_for(lock, std::chrono::milliseconds(1000),
+                                   [&] { return received_frames == 1; }));
+  }
+
+  // Even if a spurious OnFrameRendered fires in DecodeToTexture mode,
+  // presentedVideoFrames must stay unlatched and zero.
+  fake_codec->SimulateFrameRendered(10000);
+
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t presented_accuracy = 99;
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &presented_accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 1u);
+  EXPECT_FALSE(has_presented);
+  EXPECT_EQ(presented, 0u);
+  EXPECT_EQ(presented_accuracy,
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  EXPECT_FALSE(error_called_);
+
+  // Destroy decoder before egl_context so DecodeTarget::~DecodeTarget runs
+  // while the headless EGL context is still valid.
+  decoder_.reset();
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PlayerMetricsAccuracyClassificationRules) {
+  // API >= 34 classifies as Exact.
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(34),
+            kStarboardExtensionPresentedFramesAccuracyExact);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(35),
+            kStarboardExtensionPresentedFramesAccuracyExact);
+
+  // API < 34 stays Unknown until the pre-API-34 follow-up inspects the codec
+  // framework.
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(33),
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(30),
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(29),
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(28),
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsStateAccuracyLatchAndPublishInvariant) {
+  PlayerMetricsState metrics_state;
+  uint64_t decoded = 0;
+  bool has_decoded = false;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t accuracy = 99;
+
+  // Before has_presented is true, Read() must report Unknown regardless of
+  // accuracy stored ahead of publication.
+  metrics_state.SetPresentedFramesAccuracy(
+      kStarboardExtensionPresentedFramesAccuracyExact);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_FALSE(has_presented);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyUnknown);
+
+  // Publishing has_presented exposes the previously stored Exact accuracy.
+  metrics_state.SetHasPresentedVideoFrames(true);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_TRUE(has_presented);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+
+  // LowerBound latches monotonically and cannot be downgraded back to Exact or
+  // Unknown.
+  metrics_state.SetPresentedFramesAccuracy(
+      kStarboardExtensionPresentedFramesAccuracyUnknown);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+
+  // Out-of-range values (> kMaxPresentedFramesAccuracy) must be rejected so
+  // they cannot poison the monotonic CAS latch.
+  metrics_state.SetPresentedFramesAccuracy(
+      PlayerMetricsState::kMaxPresentedFramesAccuracy + 1);
+  metrics_state.SetPresentedFramesAccuracy(255);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+
+  metrics_state.SetPresentedFramesAccuracy(
+      kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+
+  metrics_state.SetPresentedFramesAccuracy(
+      kStarboardExtensionPresentedFramesAccuracyExact);
+  metrics_state.SetPresentedFramesAccuracy(
+      kStarboardExtensionPresentedFramesAccuracyUnknown);
+  metrics_state.SetPresentedFramesAccuracy(
+      PlayerMetricsState::kMaxPresentedFramesAccuracy + 1);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsAccuracyClassificationAndLatchAcrossReset) {
+  const bool is_api_34_plus = android_get_device_api_level() >= 34;
+
+  // 1. Reports Exact on API >= 34 and Unknown on API < 34.
+  {
+    PlayerMetricsState metrics_state;
+    auto factory = std::make_unique<FakeMediaCodecFactory>();
+    factory->set_frame_rendered_callback_enabled_override(true);
+    fake_factory_ = factory.get();
+
+    MediaCodecVideoDecoder::StreamConfig stream_config;
+    stream_config.video_stream_info = kDefaultVideoStreamInfo;
+    stream_config.drm_system = kSbDrmSystemInvalid;
+    stream_config.output_mode = kSbPlayerOutputModePunchOut;
+    stream_config.decode_target_graphics_context_provider =
+        &fake_graphics_context_provider_;
+    stream_config.surface_view = dummy_surface_.obj();
+    stream_config.metrics_state = &metrics_state;
+
+    auto result = MediaCodecVideoDecoder::CreateForTesting(
+        std::move(factory), /*video_surface=*/nullptr, &job_queue_,
+        stream_config, MediaCodecVideoDecoder::TunnelModeConfig{},
+        MediaCodecVideoDecoder::PipelineConfig{},
+        MediaCodecVideoDecoder::PlatformOptions{});
+    ASSERT_TRUE(result);
+    decoder_ = std::move(result.value());
+
+    uint64_t decoded = 0, presented = 0;
+    bool has_decoded = false, has_presented = false;
+    uint8_t accuracy = 99;
+    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
+                &has_presented, &accuracy);
+    EXPECT_TRUE(has_presented);
+    EXPECT_EQ(accuracy,
+              is_api_34_plus
+                  ? kStarboardExtensionPresentedFramesAccuracyExact
+                  : kStarboardExtensionPresentedFramesAccuracyUnknown);
+    decoder_.reset();
+  }
+
+  // 2. Latched LowerBound never downgrades across Reset() + codec recreation.
+  {
+    PlayerMetricsState metrics_state;
+    auto factory = std::make_unique<FakeMediaCodecFactory>();
+    factory->set_frame_rendered_callback_enabled_override(true);
+    fake_factory_ = factory.get();
+
+    MediaCodecVideoDecoder::StreamConfig stream_config;
+    stream_config.video_stream_info = kDefaultVideoStreamInfo;
+    stream_config.drm_system = kSbDrmSystemInvalid;
+    stream_config.output_mode = kSbPlayerOutputModePunchOut;
+    stream_config.decode_target_graphics_context_provider =
+        &fake_graphics_context_provider_;
+    stream_config.surface_view = dummy_surface_.obj();
+    stream_config.metrics_state = &metrics_state;
+
+    auto result = MediaCodecVideoDecoder::CreateForTesting(
+        std::move(factory), /*video_surface=*/nullptr, &job_queue_,
+        stream_config, MediaCodecVideoDecoder::TunnelModeConfig{},
+        MediaCodecVideoDecoder::PipelineConfig{},
+        MediaCodecVideoDecoder::PlatformOptions{});
+    ASSERT_TRUE(result);
+    decoder_ = std::move(result.value());
+    InitializeDecoder();
+
+    uint64_t decoded = 0, presented = 0;
+    bool has_decoded = false, has_presented = false;
+    uint8_t accuracy = 99;
+    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
+                &has_presented, &accuracy);
+    EXPECT_TRUE(has_presented);
+    EXPECT_EQ(accuracy,
+              is_api_34_plus
+                  ? kStarboardExtensionPresentedFramesAccuracyExact
+                  : kStarboardExtensionPresentedFramesAccuracyUnknown);
+
+    metrics_state.SetPresentedFramesAccuracy(
+        kStarboardExtensionPresentedFramesAccuracyLowerBound);
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
+    EXPECT_GE(fake_factory_->video_codec_create_count(), 2);
+
+    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
+                &has_presented, &accuracy);
+    EXPECT_TRUE(has_presented);
+    EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+    decoder_.reset();
+  }
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsDecodedCapabilityLatchesOnlyAfterCodecCreation) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kAv1VideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{},
+      MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+  InitializeDecoder();
+
+  uint64_t decoded = 0;
+  bool has_decoded = true;
+  uint64_t presented = 0;
+  bool has_presented = false;
+  uint8_t accuracy = 0;
+
+  // Delayed AV1 init: no codec exists yet, so decodedVideoFrames stays null
+  // rather than reporting 0.
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_FALSE(has_decoded);
+
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kAv1VideoStreamInfo),
+       CreateDummyVideoInputBuffer(33'333, 1024, &kAv1VideoStreamInfo),
+       CreateDummyVideoInputBuffer(66'666, 1024, &kAv1VideoStreamInfo)});
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
+              &accuracy);
+  EXPECT_TRUE(has_decoded);
+  EXPECT_EQ(decoded, 0u);
+
+  decoder_->ResetForTeardown();
+  decoder_.reset();
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsNullMetricsStateSkipsCodecQueriesAndFrameCounting) {
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_frame_rendered_callback_enabled_override(true);
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = nullptr;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{},
+      MediaCodecVideoDecoder::PipelineConfig{},
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+  auto sink = decoder_->GetSink();
+  ASSERT_NE(sink, nullptr);
+  sink->SetRenderCB([](const VideoRendererSink::DrawFrameCB&) {});
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  EXPECT_EQ(fake_codec->is_frame_rendered_callback_enabled_calls(), 0u);
+
+  std::mutex output_mutex;
+  std::condition_variable output_cv;
+  int received_frames = 0;
+  decoder_->Initialize(
+      [&](VideoDecoder::Status /*status*/,
+          const scoped_refptr<VideoFrame>& frame) {
+        if (frame && !frame->is_end_of_stream()) {
+          std::lock_guard lock(output_mutex);
+          ++received_frames;
+          output_cv.notify_all();
+        }
+      },
+      [this](SbPlayerError /*error*/, const std::string& /*msg*/) {
+        error_called_ = true;
+      });
+
+  fake_codec->SimulateInputBufferAvailable(0);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
+  ASSERT_TRUE(fake_codec->WaitForInputQueue(1, 1000));
+  fake_codec->SimulateOutputAvailable(0, /*flags=*/0, /*offset=*/0,
+                                      /*pts=*/10000, /*size=*/512);
+  {
+    std::unique_lock lock(output_mutex);
+    ASSERT_TRUE(output_cv.wait_for(lock, std::chrono::milliseconds(1000),
+                                   [&] { return received_frames == 1; }));
+  }
+
+  fake_codec->SimulateFrameRendered(10000);
+  EXPECT_EQ(fake_codec->is_frame_rendered_callback_enabled_calls(), 0u);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsFeatureFlagDefaultsOffAndToggles) {
+  EXPECT_STREQ(features::kEnablePlayerMetricsFrameCounters.name,
+               "EnablePlayerMetricsFrameCounters");
+  EXPECT_FALSE(features::kEnablePlayerMetricsFrameCounters.is_enabled);
+  EXPECT_FALSE(features::FeatureList::IsEnabled(
+      features::kEnablePlayerMetricsFrameCounters));
+
+  {
+    features::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kEnablePlayerMetricsFrameCounters);
+    EXPECT_TRUE(features::FeatureList::IsEnabled(
+        features::kEnablePlayerMetricsFrameCounters));
+  }
+
+  EXPECT_FALSE(features::FeatureList::IsEnabled(
+      features::kEnablePlayerMetricsFrameCounters));
 }
 
 }  // namespace

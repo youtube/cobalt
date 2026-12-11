@@ -775,6 +775,11 @@ source_set("unit_tests") {
       "cobalt/h5vcc_accessibility/h_5_vcc_accessibility_test.cc",
       "cobalt/h5vcc_experiments/experiments_utils_test.cc",
     ]
+    if (use_starboard_media && target_os_is_android) {
+      sources += [
+        "cobalt/mediasource/video_playback_quality_extensions_test.cc",
+      ]
+    }
   }
 
   if (!use_webrtc_peer_connection) {

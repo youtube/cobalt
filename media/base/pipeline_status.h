@@ -5,6 +5,7 @@
 #ifndef MEDIA_BASE_PIPELINE_STATUS_H_
 #define MEDIA_BASE_PIPELINE_STATUS_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <iosfwd>
@@ -166,6 +167,10 @@ MEDIA_EXPORT inline std::ostream& operator<<(
 // WebMediaPlayerImpl expects them to be cumulation since playback start.
 // TODO(crbug.com/40207229): Make the meaning consistent.
 struct MEDIA_EXPORT PipelineStatistics {
+  // Upper bound matching StarboardExtensionPresentedFramesAccuracy
+  // (Unknown=0, Exact=1, LowerBound=2).
+  static constexpr uint8_t kMaxStarboardPresentedFramesAccuracy = 2u;
+
   PipelineStatistics();
   PipelineStatistics(const PipelineStatistics& other);
   ~PipelineStatistics();
@@ -175,6 +180,12 @@ struct MEDIA_EXPORT PipelineStatistics {
   uint32_t video_frames_decoded = 0u;
   uint32_t video_frames_dropped = 0u;
   uint32_t video_frames_decoded_power_efficient = 0u;
+  // Placed before audio_memory_usage to reuse existing struct padding before
+  // the 8-byte aligned fields. This only saves memory: all code accesses these
+  // fields by name, so moving them only changes sizeof(PipelineStatistics).
+  bool has_starboard_decoded_video_frames = false;
+  bool has_starboard_presented_video_frames = false;
+  uint8_t starboard_presented_video_frames_accuracy = 0u;
 
   int64_t audio_memory_usage = 0;
   int64_t video_memory_usage = 0;
@@ -183,6 +194,9 @@ struct MEDIA_EXPORT PipelineStatistics {
 
   // NOTE: frame duration should reflect changes to playback rate.
   base::TimeDelta video_frame_duration_average = kNoTimestamp;
+
+  uint64_t starboard_decoded_video_frames = 0u;
+  uint64_t starboard_presented_video_frames = 0u;
 
   // Note: Keep these fields at the end of the structure, if you move them you
   // need to also update the test ProtoUtilsTest::PipelineStatisticsConversion.

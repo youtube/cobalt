@@ -319,8 +319,13 @@ void ConvertProtoToPipelineStatistics(
   // media::blink::WebMediaPlayerImpl.
   stats->video_keyframe_distance_average = base::TimeDelta::Max();
 
-  // This field is not used by the rpc field.
+  // These fields are not used by the rpc field.
   stats->video_frames_decoded_power_efficient = 0;
+  stats->has_starboard_decoded_video_frames = false;
+  stats->has_starboard_presented_video_frames = false;
+  stats->starboard_presented_video_frames_accuracy = 0u;
+  stats->starboard_decoded_video_frames = 0u;
+  stats->starboard_presented_video_frames = 0u;
 
   // The following fields were added after the initial message definition. Check
   // that sender provided the values.

@@ -15,12 +15,15 @@
 #include <string.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
+#include "build/build_config.h"
 #include "starboard/extension/accessibility.h"
 #include "starboard/extension/configuration.h"
 #include "starboard/extension/crash_handler.h"
 #include "starboard/extension/experimental/experimental_features.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/extension/features.h"
 #include "starboard/extension/font.h"
 #include "starboard/extension/free_space.h"
@@ -446,6 +449,96 @@ TEST(ExtensionTest, PlayerSettings) {
       static_cast<const ExtensionApi*>(SbSystemGetExtension(kExtensionName));
   EXPECT_EQ(second_extension_api, extension_api)
       << "Extension struct should be a singleton";
+}
+
+TEST(ExtensionTest, PlayerMetrics) {
+  constexpr size_t kExpectedSbPlayerInfoSize = alignof(double) == 8 ? 72 : 64;
+  static_assert(sizeof(SbPlayerInfo) == kExpectedSbPlayerInfoSize,
+                "SbPlayerInfo ABI layout must remain unchanged");
+  static_assert(kStarboardExtensionPresentedFramesAccuracyUnknown == 0 &&
+                    kStarboardExtensionPresentedFramesAccuracyExact == 1 &&
+                    kStarboardExtensionPresentedFramesAccuracyLowerBound == 2,
+                "Presented-frames accuracy enum values must remain monotonic");
+
+  typedef StarboardExtensionPlayerMetricsApi ExtensionApi;
+  const char* kExtensionName = kStarboardExtensionPlayerMetricsName;
+  EXPECT_STREQ(kExtensionName,
+               "dev.starboard.extension.experimental.PlayerMetrics");
+
+  const ExtensionApi* extension_api =
+      static_cast<const ExtensionApi*>(SbSystemGetExtension(kExtensionName));
+#if BUILDFLAG(IS_ANDROID)
+  ASSERT_NE(extension_api, nullptr)
+      << "PlayerMetrics extension must be registered on Android";
+#else
+  EXPECT_EQ(extension_api, nullptr)
+      << "PlayerMetrics extension must not be registered off Android";
+  if (!extension_api) {
+    GTEST_SKIP() << "PlayerMetrics extension is not supported on this platform";
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+
+  EXPECT_STREQ(extension_api->name, kExtensionName);
+  EXPECT_EQ(extension_api->version, 1u);
+  EXPECT_NE(extension_api->GetVideoFrameMetrics, nullptr);
+
+  const ExtensionApi* second_extension_api =
+      static_cast<const ExtensionApi*>(SbSystemGetExtension(kExtensionName));
+  EXPECT_EQ(second_extension_api, extension_api)
+      << "Extension struct should be a singleton";
+
+  StarboardExtensionVideoFrameMetrics metrics = {};
+  EXPECT_FALSE(extension_api->GetVideoFrameMetrics(kSbPlayerInvalid, &metrics));
+
+  // Create a valid audio-only SbPlayer so the null out-param guard is exercised
+  // past the SbPlayerIsValid(player) check and audio-only rejection is
+  // verified.
+  static const uint8_t kAacAudioSpecificConfig[2] = {0x11, 0x90};
+  SbPlayerCreationParam param = {};
+  param.audio_stream_info.codec = kSbMediaAudioCodecAac;
+  param.audio_stream_info.mime = "audio/mp4; codecs=\"mp4a.40.2\"";
+  param.audio_stream_info.number_of_channels = 2;
+  param.audio_stream_info.samples_per_second = 48000;
+  param.audio_stream_info.bits_per_sample = 16;
+  param.audio_stream_info.audio_specific_config = kAacAudioSpecificConfig;
+  param.audio_stream_info.audio_specific_config_size =
+      sizeof(kAacAudioSpecificConfig);
+  param.video_stream_info.codec = kSbMediaVideoCodecNone;
+  param.video_stream_info.mime = "";
+  param.video_stream_info.max_video_capabilities = "";
+  param.drm_system = kSbDrmSystemInvalid;
+  param.output_mode = kSbPlayerOutputModePunchOut;
+  param.output_mode = SbPlayerGetPreferredOutputMode(&param);
+  ASSERT_NE(param.output_mode, kSbPlayerOutputModeInvalid);
+
+  auto deallocate_func = [](SbPlayer, void*, const void*) {};
+  auto decoder_status_func = [](SbPlayer, void*, SbMediaType,
+                                SbPlayerDecoderState, int) {};
+  auto player_status_func = [](SbPlayer, void*, SbPlayerState, int) {};
+  auto player_error_func = [](SbPlayer, void*, SbPlayerError, const char*) {};
+
+  auto* experimental_features_extension = static_cast<
+      const StarboardExtensionExperimentalFeaturesConfigurationApi*>(
+      SbSystemGetExtension(
+          kStarboardExtensionExperimentalFeaturesConfigurationName));
+  if (experimental_features_extension &&
+      experimental_features_extension->version >= 1) {
+    StarboardExtensionExperimentalFeatures features = {nullptr, 0};
+    experimental_features_extension->SetExperimentalFeaturesForCurrentThread(
+        &features);
+  }
+
+  SbPlayer audio_player = SbPlayerCreate(
+      kSbWindowInvalid, &param, deallocate_func, decoder_status_func,
+      player_status_func, player_error_func, /*context=*/nullptr,
+      /*provider=*/nullptr);
+  ASSERT_TRUE(SbPlayerIsValid(audio_player));
+
+  EXPECT_FALSE(extension_api->GetVideoFrameMetrics(audio_player, nullptr));
+  // Audio-only players have no video frame metrics.
+  EXPECT_FALSE(extension_api->GetVideoFrameMetrics(audio_player, &metrics));
+
+  SbPlayerDestroy(audio_player);
 }
 
 TEST(ExtensionTest, ExperimentalFeatures) {

@@ -179,6 +179,8 @@ MediaCodecBridge::CreateVideoMediaCodec(
                << ", has_color_metadata=" << ToString(!!color_metadata)
                << ", platform_options=" << platform_options;
 
+  native_media_codec_bridge->is_frame_rendered_callback_enabled_ =
+      platform_options.enable_frame_renderer_listener;
   native_media_codec_bridge->Initialize(j_media_codec_bridge.obj());
   return native_media_codec_bridge;
 }

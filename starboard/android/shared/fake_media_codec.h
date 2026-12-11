@@ -57,6 +57,7 @@ class FakeMediaCodec : public MediaCodec {
   ~FakeMediaCodec() override;
 
   // MediaCodec implementation
+  bool IsFrameRenderedCallbackEnabled() const override;
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,
@@ -93,6 +94,12 @@ class FakeMediaCodec : public MediaCodec {
                                int64_t pts,
                                int size);
   void SimulateFirstTunnelFrameReady();
+  void SimulateFrameRendered(int64_t presentation_time_us);
+  void SetFrameRenderedCallbackEnabled(bool enabled);
+  size_t is_frame_rendered_callback_enabled_calls() const {
+    return is_frame_rendered_callback_enabled_calls_.load(
+        std::memory_order_relaxed);
+  }
   bool WaitForInputQueue(size_t num_packets, int timeout_ms);
   bool WaitForOutputReleased(size_t num_packets, int timeout_ms);
 
@@ -109,6 +116,8 @@ class FakeMediaCodec : public MediaCodec {
   std::vector<std::vector<uint8_t>> buffers_;     // Guarded by |mutex_|.
   std::vector<QueuedInput> queued_inputs_;        // Guarded by |mutex_|.
   std::vector<ReleasedOutput> released_outputs_;  // Guarded by |mutex_|.
+  std::atomic<bool> frame_rendered_callback_enabled_{false};
+  mutable std::atomic<size_t> is_frame_rendered_callback_enabled_calls_{0};
   std::atomic<FakeMediaCodec*>* const tracker_ = nullptr;
 };
 
@@ -159,6 +168,16 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
     std::lock_guard lock(mutex_);
     return last_video_color_metadata_;
   }
+  std::optional<MediaCodec::VideoPlatformOptions> last_video_platform_options()
+      const {
+    std::lock_guard lock(mutex_);
+    return last_video_platform_options_;
+  }
+  void set_frame_rendered_callback_enabled_override(
+      std::optional<bool> enabled) {
+    std::lock_guard lock(mutex_);
+    frame_rendered_callback_enabled_override_ = enabled;
+  }
 
  private:
   std::atomic<FakeMediaCodec*> last_created_audio_codec_{nullptr};
@@ -169,6 +188,10 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   mutable std::mutex mutex_;
   std::optional<SbMediaColorMetadata>
       last_video_color_metadata_;  // Guarded by |mutex_|.
+  std::optional<MediaCodec::VideoPlatformOptions>
+      last_video_platform_options_;  // Guarded by |mutex_|.
+  std::optional<bool>
+      frame_rendered_callback_enabled_override_;  // Guarded by |mutex_|.
 };
 
 }  // namespace starboard

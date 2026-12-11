@@ -15,8 +15,10 @@
 #ifndef STARBOARD_SHARED_STARBOARD_PLAYER_PLAYER_INTERNAL_H_
 #define STARBOARD_SHARED_STARBOARD_PLAYER_PLAYER_INTERNAL_H_
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,7 @@
 #include "starboard/player.h"
 #include "starboard/shared/internal_only.h"
 #include "starboard/shared/starboard/media/media_util.h"
+#include "starboard/shared/starboard/player/player_metrics_state.h"
 #include "starboard/shared/starboard/player/player_worker.h"
 #include "starboard/window.h"
 
@@ -57,6 +60,12 @@ struct SbPlayerPrivate {
   virtual bool GetAudioConfiguration(
       int index,
       SbMediaAudioConfiguration* out_audio_configuration) = 0;
+  // Returns the player's video frame counters, or std::nullopt if none are
+  // available (for example, audio-only players).
+  virtual std::optional<starboard::PlayerMetricsState::Snapshot>
+  GetVideoFrameMetrics() const {
+    return std::nullopt;
+  }
 };
 
 namespace starboard {
@@ -91,6 +100,8 @@ class SbPlayerPrivateImpl final : public SbPlayerPrivate {
   bool GetAudioConfiguration(
       int index,
       SbMediaAudioConfiguration* out_audio_configuration) final;
+  std::optional<PlayerMetricsState::Snapshot> GetVideoFrameMetrics()
+      const final;
 
   ~SbPlayerPrivateImpl() final;
 
@@ -117,7 +128,11 @@ class SbPlayerPrivateImpl final : public SbPlayerPrivate {
   // we may extrapolate the media time in GetInfo().
   bool is_progressing_ = false;
 
-  const std::unique_ptr<PlayerWorker> worker_;
+  const bool has_video_;
+  // Declared strictly before |worker_| so ~PlayerWorker() stops all worker and
+  // decoder threads/callbacks before |metrics_state_| is destroyed.
+  PlayerMetricsState metrics_state_;
+  std::unique_ptr<PlayerWorker> worker_;
 
   std::mutex audio_configurations_mutex_;
   std::vector<SbMediaAudioConfiguration> audio_configurations_;

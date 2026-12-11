@@ -72,6 +72,10 @@ class MockSbPlayerInterface : public SbPlayerInterface {
   MOCK_METHOD(bool, SetPlaybackRate, (SbPlayer, double), (override));
   MOCK_METHOD(void, SetVolume, (SbPlayer, double), (override));
   MOCK_METHOD(void, GetInfo, (SbPlayer, SbPlayerInfo*), (override));
+  MOCK_METHOD(std::optional<VideoFrameMetrics>,
+              GetVideoFrameMetrics,
+              (SbPlayer),
+              (override));
   MOCK_METHOD(SbDecodeTarget, GetCurrentFrame, (SbPlayer), (override));
 
 #if BUILDFLAG(IS_IOS_TVOS)
