@@ -14,10 +14,11 @@
 
 #include "components/viz/common/quads/cobalt_direct_picture_payload.h"
 
+#include <iterator>
+#include <list>
+#include <unordered_map>
 #include <utility>
 
-#include "base/containers/circular_deque.h"
-#include "base/containers/flat_map.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
@@ -74,13 +75,14 @@ class InProcessPictureQuadRegistry {
         order_.pop_front();
         auto it = payloads_.find(evicted_id);
         if (it != payloads_.end()) {
-          evicted = std::move(it->second);
+          evicted = std::move(it->second.payload);
           payloads_.erase(it);
           did_evict = true;
         }
       }
       order_.push_back(id);
-      payloads_.emplace(id, std::move(payload));
+      payloads_.emplace(
+          id, PendingEntry{std::move(payload), std::prev(order_.end())});
     }
     if (did_evict) {
       LOG(WARNING) << "Evicting unconsumed in-process PictureDrawQuad payload "
@@ -97,11 +99,9 @@ class InProcessPictureQuadRegistry {
       if (it == payloads_.end()) {
         return false;
       }
-      payload = std::move(it->second);
+      payload = std::move(it->second.payload);
+      order_.erase(it->second.order_it);
       payloads_.erase(it);
-      while (!order_.empty() && !payloads_.contains(order_.front())) {
-        order_.pop_front();
-      }
     }
     out_quad->tex_coord_rect = payload.tex_coord_rect;
     out_quad->texture_size = payload.texture_size;
@@ -118,6 +118,11 @@ class InProcessPictureQuadRegistry {
   }
 
  private:
+  struct PendingEntry {
+    InProcessPictureQuadPayload payload;
+    std::list<uint64_t>::iterator order_it;
+  };
+
   friend class base::NoDestructor<InProcessPictureQuadRegistry>;
 
   // Defensive ring capacity covering bursty multi-quad frames while bounding
@@ -129,9 +134,8 @@ class InProcessPictureQuadRegistry {
 
   base::Lock lock_;
   uint64_t next_id_ GUARDED_BY(lock_) = 1;
-  base::circular_deque<uint64_t> order_ GUARDED_BY(lock_);
-  base::flat_map<uint64_t, InProcessPictureQuadPayload> payloads_
-      GUARDED_BY(lock_);
+  std::list<uint64_t> order_ GUARDED_BY(lock_);
+  std::unordered_map<uint64_t, PendingEntry> payloads_ GUARDED_BY(lock_);
 };
 
 }  // namespace

@@ -2695,7 +2695,12 @@ void SkiaRenderer::DrawPictureQuad(const PictureDrawQuad* quad,
   raster_canvas->scale(quad->contents_scale, quad->contents_scale);
 #if BUILDFLAG(IS_COBALT)
   if (quad->direct_picture_images) {
-    DrawCobaltDirectPictureQuad(quad, raster_canvas);
+    CobaltDirectPictureRetainedImages retained_images;
+    DrawCobaltDirectPictureQuad(quad, raster_canvas, &retained_images);
+    if (!retained_images.empty()) {
+      skia_output_surface_->RetainCobaltDirectPictureImagesForCurrentPaint(
+          std::move(retained_images));
+    }
     return;
   }
 #endif

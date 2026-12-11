@@ -391,6 +391,9 @@ SkiaOutputSurfaceImpl::~SkiaOutputSurfaceImpl() {
   TRACE_EVENT0("viz", __PRETTY_FUNCTION__);
   current_paint_.reset();
   root_ddl_recorder_.reset();
+#if BUILDFLAG(IS_COBALT)
+  ReleaseCobaltDirectPictureImagesOnGpuThread(/*enqueue_for_flush=*/true);
+#endif
 
   if (graphite_recorder_) {
     GraphiteVizMemoryAssistant::GetInstance().RemoveClient();
@@ -462,6 +465,9 @@ void SkiaOutputSurfaceImpl::RecreateRootDDLRecorder() {
   // This will trigger the lazy initialization of the recorder
   std::ignore = root_ddl_recorder_->getCanvas();
   reset_ddl_recorder_on_swap_ = false;
+#if BUILDFLAG(IS_COBALT)
+  ReleaseCobaltDirectPictureImagesOnGpuThread(/*enqueue_for_flush=*/false);
+#endif
 }
 
 void SkiaOutputSurfaceImpl::Reshape(const ReshapeParams& params) {
@@ -953,6 +959,9 @@ void SkiaOutputSurfaceImpl::EndPaint(
         std::move(overdraw_ddl), std::move(graphite_recording),
         std::move(images_in_current_paint_), resource_sync_tokens_,
         std::move(on_finished), std::move(return_release_fence_cb));
+#if BUILDFLAG(IS_COBALT)
+    task = WrapCobaltDirectPicturePaintTask(std::move(task));
+#endif
     EnqueueGpuTask(std::move(task), std::move(resource_sync_tokens_),
                    /*make_current=*/true, /*need_framebuffer=*/true);
   } else {
@@ -963,12 +972,62 @@ void SkiaOutputSurfaceImpl::EndPaint(
         std::move(images_in_current_paint_), resource_sync_tokens_,
         std::move(on_finished), std::move(return_release_fence_cb), update_rect,
         is_overlay);
+#if BUILDFLAG(IS_COBALT)
+    task = WrapCobaltDirectPicturePaintTask(std::move(task));
+#endif
     EnqueueGpuTask(std::move(task), std::move(resource_sync_tokens_),
                    /*make_current=*/true, /*need_framebuffer=*/false);
   }
   images_in_current_paint_.clear();
   current_paint_.reset();
 }
+
+#if BUILDFLAG(IS_COBALT)
+void SkiaOutputSurfaceImpl::RetainCobaltDirectPictureImagesForCurrentPaint(
+    CobaltDirectPictureRetainedImages images) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(current_paint_);
+  cobalt_direct_picture_images_in_current_paint_.Append(std::move(images));
+}
+
+SkiaOutputSurfaceImpl::GpuTask
+SkiaOutputSurfaceImpl::WrapCobaltDirectPicturePaintTask(GpuTask task) {
+  if (cobalt_direct_picture_images_in_current_paint_.empty()) {
+    return task;
+  }
+  struct GuardedPaintTask {
+    // Declared before |task| so any bound GrDeferredDisplayList is destroyed
+    // while |images| still retains each SkImage if |task| is dropped without
+    // running.
+    CobaltDirectPictureRetainedImages images;
+    GpuTask task;
+  };
+  auto guarded = std::make_unique<GuardedPaintTask>(
+      std::move(cobalt_direct_picture_images_in_current_paint_),
+      std::move(task));
+  return base::BindOnce(
+      [](std::unique_ptr<GuardedPaintTask> guarded) {
+        std::move(guarded->task).Run();
+      },
+      std::move(guarded));
+}
+
+void SkiaOutputSurfaceImpl::ReleaseCobaltDirectPictureImagesOnGpuThread(
+    bool enqueue_for_flush) {
+  if (cobalt_direct_picture_images_in_current_paint_.empty()) {
+    return;
+  }
+  auto release_task =
+      base::BindOnce([](CobaltDirectPictureRetainedImages) {},
+                     std::move(cobalt_direct_picture_images_in_current_paint_));
+  if (enqueue_for_flush) {
+    EnqueueGpuTask(std::move(release_task), {}, /*make_current=*/false,
+                   /*need_framebuffer=*/false);
+  } else if (gpu_task_scheduler_) {
+    gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(release_task), {});
+  }
+}
+#endif
 
 sk_sp<SkImage> SkiaOutputSurfaceImpl::MakePromiseSkImageFromRenderPass(
     const AggregatedRenderPassId& id,
