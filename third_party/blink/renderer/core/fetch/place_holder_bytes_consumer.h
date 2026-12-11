@@ -11,6 +11,7 @@
 #include "third_party/blink/renderer/platform/loader/fetch/bytes_consumer.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "third_party/blink/renderer/platform/bindings/v8_external_memory_accounter.h"
 #include "third_party/blink/renderer/platform/heap/prefinalizer.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -48,13 +49,15 @@ class CORE_EXPORT PlaceHolderBytesConsumer final : public BytesConsumer {
   class WeakClientBridge;
 
   void OnUnderlyingStateChange();
-  void DetachClientBridge();
+  void DetachAndClearExternalMemory();
   void Dispose();
+  void ClearExternalMemory();
 #endif  // BUILDFLAG(IS_COBALT)
 
   Member<BytesConsumer> underlying_;
 #if BUILDFLAG(IS_COBALT)
   Member<WeakClientBridge> client_bridge_;
+  V8ExternalMemoryAccounter external_memory_accounter_;
 #endif  // BUILDFLAG(IS_COBALT)
   Member<Client> client_;
   bool is_cancelled_ = false;
