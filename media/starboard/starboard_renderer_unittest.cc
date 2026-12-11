@@ -702,6 +702,92 @@ TEST_F(StarboardRendererTest, OnPlayerErrorCallback) {
   task_environment_.RunUntilIdle();
 }
 
+TEST_F(StarboardRendererTest, CapabilityChangedWhilePausedDefersUntilResume) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  StartPlayback(player);
+  ASSERT_TRUE(player_error_cb_);
+
+  EXPECT_CALL(renderer_client_, OnError(_)).Times(0);
+  player_error_cb_(player, context_, kSbPlayerErrorCapabilityChanged,
+                   "audio output changed");
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&renderer_client_);
+
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  EXPECT_CALL(mock_sbplayer_interface_, SetPlaybackRate(_, _)).Times(0);
+  renderer_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererTest, CapabilityChangedWhilePausedDeliveredOnFlush) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  StartPlayback(player);
+  ASSERT_TRUE(player_error_cb_);
+
+  EXPECT_CALL(renderer_client_, OnError(_)).Times(0);
+  player_error_cb_(player, context_, kSbPlayerErrorCapabilityChanged,
+                   "audio output changed");
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&renderer_client_);
+
+  base::MockOnceClosure flush_cb;
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  EXPECT_CALL(flush_cb, Run());
+  renderer_->Flush(flush_cb.Get());
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererTest,
+       CapabilityChangedWhilePlayingNotifiesImmediately) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  StartPlayback(player);
+  ASSERT_TRUE(player_error_cb_);
+
+  EXPECT_CALL(mock_sbplayer_interface_, SetPlaybackRate(player, 1.0));
+  renderer_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  player_error_cb_(player, context_, kSbPlayerErrorCapabilityChanged,
+                   "audio output changed");
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererTest,
+       CapabilityChangedDuringInitializationNotifiesImmediately) {
+  AddStream(DemuxerStream::AUDIO, /*encrypted=*/false);
+  AddStream(DemuxerStream::VIDEO, /*encrypted=*/false);
+
+  SbPlayer player = reinterpret_cast<SbPlayer>(new MockSbPlayer());
+  EXPECT_CALL(mock_sbplayer_interface_, Create(_, _, _, _, _, _, _, _))
+      .WillOnce(DoAll(SaveArg<3>(&decoder_status_cb_),
+                      SaveArg<4>(&player_status_cb_),
+                      SaveArg<5>(&player_error_cb_), SaveArg<6>(&context_),
+                      Return(player)));
+
+  EXPECT_CALL(renderer_init_cb_, Run(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  EXPECT_CALL(renderer_client_, OnError(_)).Times(0);
+
+  renderer_->Initialize(&media_resource_, &renderer_client_,
+                        renderer_init_cb_.Get());
+  task_environment_.RunUntilIdle();
+
+  ASSERT_TRUE(player_error_cb_);
+  player_error_cb_(player, context_, kSbPlayerErrorCapabilityChanged,
+                   "audio output changed");
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererTest, DecodeErrorWhilePausedNotifiesImmediately) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  StartPlayback(player);
+  ASSERT_TRUE(player_error_cb_);
+
+  EXPECT_CALL(renderer_client_, OnError(HasStatusCode(PIPELINE_ERROR_DECODE)));
+  player_error_cb_(player, context_, kSbPlayerErrorDecode, "decoding failed");
+  task_environment_.RunUntilIdle();
+}
+
 TEST_F(StarboardRendererTest, OnErrorDuringInitialization) {
   AddStream(DemuxerStream::AUDIO, /*encrypted=*/false);
   AddStream(DemuxerStream::VIDEO, /*encrypted=*/false);
