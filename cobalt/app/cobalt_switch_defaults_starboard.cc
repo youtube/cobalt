@@ -79,12 +79,6 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
       // Disable Vulkan.
       {::switches::kDisableFeatures, "Vulkan"},
       {::switches::kEnableFeatures,
-       // When DefaultEnableANGLEValidation is disabled (e.g gold/qa), EGL
-       // attribute EGL_CONTEXT_OPENGL_NO_ERROR_KHR is set during egl context
-       // creation, but egl extension required to support the attribute is
-       // missing and causes errors. So Enable it by default. (More context in
-       // b/444042898)
-       "DefaultEnableANGLEValidation, "
        "SmallerInterestArea, "
        "ReclaimPrepaintTilesWhenIdle, "
        "ReclaimOldPrepaintTiles, "
@@ -107,7 +101,11 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
       {blink::switches::kGpuRasterizationMSAASampleCount, "4"},
       // Enable precise memory info so we can make accurate client-side
       // measurements.
-      {::switches::kEnableBlinkFeatures, "PreciseMemoryInfo"},
+      // Use low quality image interpolation, the Blink default on Android.
+      // Medium quality makes cc upload a full mipmap chain for each image,
+      // which slows draws on the GPU thread.
+      {::switches::kEnableBlinkFeatures,
+       "PreciseMemoryInfo,UseLowQualityInterpolation"},
       // Enable autoplay video/audio, as Cobalt may launch directly into media
       // playback before user interaction.
       {::switches::kAutoplayPolicy, "no-user-gesture-required"},

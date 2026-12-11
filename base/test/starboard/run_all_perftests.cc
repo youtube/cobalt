@@ -19,10 +19,4 @@ static int InitAndRunAllTests(int argc, char** argv) {
   return base::PerfTestSuite(argc, argv).Run();
 }
 
-SB_EXPORT STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
-
-#if !SB_IS(EVERGREEN)
-int main(int argc, char** argv) {
-  return SbRunStarboardMain(argc, argv, SbEventHandle);
-}
-#endif
+STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)

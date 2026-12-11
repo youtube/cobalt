@@ -32,13 +32,6 @@ declare_args() {
 
   # Modular build with Cobalt Updater and automatic slot management.
   use_evergreen = false
-
-  use_tsan = false
-}
-
-declare_args() {
-  use_asan = !is_official_build && is_linux && is_cobalt_hermetic_build &&
-             !use_evergreen && !use_tsan
 }
 
 # TODO(b/371589344): Investigate if we need cobalt_is_debug which

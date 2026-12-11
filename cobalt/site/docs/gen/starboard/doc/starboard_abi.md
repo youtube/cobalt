@@ -45,7 +45,7 @@ keys with the values being appropriate for the architecture. Each platform must
 set the `sabi_path` GN variables in its
 `platform_configuration/configuration.gni` file to return the path to the
 desired Starboard ABI file (e.g.
-[//starboard/linux/x64x11/shared/platform_configuration/configuration.gni](../linux/x64x11/shared/platform_configuration/configuration.gni)).
+[//starboard/linux/x64x11/platform_configuration/configuration.gni](../linux/x64x11/platform_configuration/configuration.gni)).
 By default, an empty and invalid Starboard ABI file is provided.
 
 Additionally, all platforms must include the `//starboard/build/config/sabi`

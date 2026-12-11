@@ -27,32 +27,45 @@ template("modular_apk") {
   _lib_name = invoker.lib_name
   _testonly = defined(invoker.testonly) && invoker.testonly
 
-  if (_testonly) {
-    _loader = "//starboard/elf_loader:elf_loader_sandbox"
+  # The arguments of the apk's loader.
+  _loader_args = []
+  _content_dir = ""
+  if (use_evergreen) {
+    _content_dir = "app/${_name}/content/"
+    if (_testonly) {
+      _loader = "//starboard/elf_loader:elf_loader_sandbox"
+      _loader_args = [
+        "--evergreen_library=app/${_name}/lib/${_lib_name}.lz4",
+        "--evergreen_content=app/${_name}/content",
+      ]
+    } else {
+      _loader = "//starboard/loader_app"
+    }
   } else {
-    _loader = "//starboard/loader_app"
+    _loader = "//starboard"
+    _loader_args = [ "--module_library=${_lib_name}.so" ]
   }
 
-  if (_testonly) {
-    _instrumentation_manifest_target =
-        "${target_name}__instrumentation_manifest_resources"
-    _instrumentation_manifest =
-        "$target_gen_dir/$_instrumentation_manifest_target/AndroidManifest.xml"
-    jinja_template("${_instrumentation_manifest_target}__generate") {
-      testonly = true
-      input =
-          "//cobalt/aosp/apk/test/AndroidManifest_instrumentation.xml.jinja2"
-      output = _instrumentation_manifest
+  # The parts of the apk's manifest that depend on its module.
+  _has_module_manifest = _loader_args != []
+  if (_has_module_manifest) {
+    _module_manifest_target = "${target_name}__module_manifest_resources"
+    _module_manifest =
+        "$target_gen_dir/$_module_manifest_target/AndroidManifest.xml"
+    jinja_template("${_module_manifest_target}__generate") {
+      forward_variables_from(invoker, [ "testonly" ])
+      input = "//cobalt/aosp/apk/AndroidManifest_module.xml.jinja2"
+      output = _module_manifest
       variables = [
-        "evergreen_library=app/${_name}/lib/${_lib_name}.lz4",
-        "evergreen_content=app/${_name}/content",
+        "loader_args=" + string_join(" ", _loader_args),
+        "testonly=$_testonly",
       ]
     }
 
-    android_resources(_instrumentation_manifest_target) {
-      testonly = true
-      mergeable_android_manifests = [ _instrumentation_manifest ]
-      deps = [ ":${_instrumentation_manifest_target}__generate" ]
+    android_resources(_module_manifest_target) {
+      forward_variables_from(invoker, [ "testonly" ])
+      mergeable_android_manifests = [ _module_manifest ]
+      deps = [ ":${_module_manifest_target}__generate" ]
     }
   }
 
@@ -61,13 +74,31 @@ template("modular_apk") {
     forward_variables_from(invoker, [ "testonly" ])
     disable_compression = true
 
-    renaming_sources = [ "$root_build_dir/app/${_name}/lib/${_lib_name}.lz4" ]
-    renaming_destinations = [ "app/${_name}/lib/${_lib_name}.lz4" ]
+    renaming_sources = []
+    renaming_destinations = []
+    deps = []
 
-    # Cobalt Evergreen uses the empty font package.
-    renaming_sources +=
-        [ "$root_build_dir/app/${_name}/content/fonts/fonts.xml" ]
-    renaming_destinations += [ "app/${_name}/content/fonts/fonts.xml" ]
+    if (use_evergreen) {
+      renaming_sources +=
+          [ "$root_build_dir/app/${_name}/lib/${_lib_name}.lz4" ]
+      renaming_destinations += [ "app/${_name}/lib/${_lib_name}.lz4" ]
+
+      # Cobalt Evergreen uses the empty font package.
+      renaming_sources +=
+          [ "$root_build_dir/app/${_name}/content/fonts/fonts.xml" ]
+      renaming_destinations += [ "app/${_name}/content/fonts/fonts.xml" ]
+
+      deps += [
+        ":copy_${_name}_empty_fonts($default_toolchain)",
+        ":copy_${_name}_lib($default_toolchain)",
+      ]
+    }
+
+    foreach(_cert, network_certs) {
+      _cert_file = get_path_info(_cert, "file")
+      renaming_sources += [ _cert ]
+      renaming_destinations += [ "${_content_dir}ssl/certs/$_cert_file" ]
+    }
 
     # The platform provides the fonts from cobalt_font_package.
     renaming_sources += [ "$root_build_dir/fonts/fonts.xml" ]
@@ -78,30 +109,20 @@ template("modular_apk") {
       renaming_destinations += [ "fonts/$_font_file" ]
     }
 
-    foreach(_cert, network_certs) {
-      _cert_file = get_path_info(_cert, "file")
-      renaming_sources +=
-          [ "$root_build_dir/app/${_name}/content/ssl/certs/$_cert_file" ]
-      renaming_destinations += [ "app/${_name}/content/ssl/certs/$_cert_file" ]
-    }
-
-    deps = [
-      ":copy_${_name}_certs($default_toolchain)",
-      ":copy_${_name}_empty_fonts($default_toolchain)",
-      ":copy_${_name}_lib($default_toolchain)",
+    deps += [
       "//starboard/content/fonts:copy_fonts($default_toolchain)",
       "//starboard/content/fonts:fonts_xml($default_toolchain)",
     ]
 
     if (icu_use_data_file) {
       renaming_sources += [ "$root_build_dir/icudtl.dat" ]
-      renaming_destinations += [ "app/${_name}/content/icudtl.dat" ]
+      renaming_destinations += [ "${_content_dir}icudtl.dat" ]
       deps += [ "//third_party/icu:icudata($default_toolchain)" ]
     }
 
     if (!_testonly || _name == "cobalt_browsertests") {
       renaming_sources += [ "$root_build_dir/cobalt_shell.pak" ]
-      renaming_destinations += [ "app/${_name}/content/cobalt_shell.pak" ]
+      renaming_destinations += [ "${_content_dir}cobalt_shell.pak" ]
       deps += [ "//cobalt/shell:pak($default_toolchain)" ]
     }
   }
@@ -130,11 +151,12 @@ template("modular_apk") {
       "//cobalt/aosp:copy_libcpp_shared",
     ]
 
+    if (_has_module_manifest) {
+      deps += [ ":$_module_manifest_target" ]
+    }
+
     if (_testonly) {
-      deps += [
-        ":$_instrumentation_manifest_target",
-        "//cobalt/aosp:test_instrumentation_java",
-      ]
+      deps += [ "//cobalt/aosp:test_instrumentation_java" ]
     }
 
     loadable_modules = [ "$root_build_dir/libc++_shared.so" ]
@@ -147,6 +169,9 @@ template("modular_apk") {
       deps += [ "//third_party/crashpad/crashpad/handler:crashpad_handler_named_as_so($native_toolchain)" ]
       loadable_modules +=
           [ "$root_build_dir/native_target/libcrashpad_handler.so" ]
+    } else {
+      deps += [ ":${_name}_stripped($default_toolchain)" ]
+      loadable_modules += [ "$root_build_dir/stripped/${_lib_name}.so" ]
     }
   }
 

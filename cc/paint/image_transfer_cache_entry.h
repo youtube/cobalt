@@ -101,15 +101,16 @@ class CC_PAINT_EXPORT ClientImageTransferCacheEntry final
   bool Serialize(base::span<uint8_t> data) const final;
 #if BUILDFLAG(IS_COBALT)
   uint32_t SerializedSizeInProcess() const;
-  bool SerializeInProcess(
-      base::span<uint8_t> data,
-      base::ScopedClosureRunner unref_runner =
-          base::ScopedClosureRunner()) const;
+  // Writes a pointer to an in-process image payload into |data|. |owner| is
+  // the gpu::ContextSupport of the context that creates the entry.
+  bool SerializeInProcess(base::span<uint8_t> data,
+                          const void* owner,
+                          base::ScopedClosureRunner unref_runner =
+                              base::ScopedClosureRunner()) const;
 
-  // Clears all in-flight in-process image transfer payloads and runs their
-  // unref_runner runners to unref decoded images, typically called during
-  // cache clear or context loss cleanup.
-  static void ClearInProcessRegistry();
+  // Clears |owner|'s in-flight payloads and runs their unref_runner to unref
+  // decoded images. Called when the |owner| context is torn down.
+  static void ClearInProcessRegistry(const void* owner);
 #endif  // BUILDFLAG(IS_COBALT)
 
   static uint32_t GetNextId() { return s_next_id_.GetNext(); }

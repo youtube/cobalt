@@ -10,9 +10,6 @@ import("//build/config/profiling/profiling.gni")
 import("//build/toolchain/toolchain.gni")
 
 declare_args() {
-  # Compile for Address Sanitizer to find memory bugs.
-  is_asan = is_cobalt && use_asan
-
   # Compile for Hardware-Assisted Address Sanitizer to find memory bugs
   # (android/arm64 only).
   # See http://clang.llvm.org/docs/HardwareAssistedAddressSanitizerDesign.html
@@ -25,7 +22,7 @@ declare_args() {
   is_msan = false
 
   # Compile for Thread Sanitizer to find threading bugs.
-  is_tsan = is_cobalt && use_tsan
+  is_tsan = false
 
   # Compile for Undefined Behaviour Sanitizer to find various types of
   # undefined behaviour (excludes vptr checks).
@@ -130,6 +127,12 @@ declare_args() {
 }
 
 declare_args() {
+  # Compile for Address Sanitizer to find memory bugs. Cobalt enables it by
+  # default in non-official, non-Evergreen hermetic Linux builds, unless an
+  # incompatible sanitizer is enabled.
+  is_asan = is_cobalt && !is_official_build && is_linux &&
+            is_cobalt_hermetic_build && !use_evergreen && !is_msan && !is_tsan
+
   # Enable checks for bad casts: derived cast and unrelated cast.
   # TODO(krasin): remove this, when we're ready to add these checks by default.
   # https://crbug.com/626794

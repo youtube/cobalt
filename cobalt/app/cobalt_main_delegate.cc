@@ -39,7 +39,7 @@
 #include "content/public/gpu/content_gpu_client.h"
 #include "content/public/renderer/content_renderer_client.h"
 
-#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 #include "cobalt/browser/hang_watcher_delegate_impl.h"
 #endif
 #if !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
@@ -57,6 +57,8 @@
 #include "gpu/config/gpu_finch_features.h"
 #if BUILDFLAG(IS_ANDROIDTV)
 #include "starboard/android/shared/starboard_bridge.h"
+#endif
+#if BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 #include "starboard/crashpad_wrapper/native_stability_reader.h"  // nogncheck
 #include "starboard/extension/native_stability.h"
 #include "starboard/system.h"
@@ -67,6 +69,10 @@
 #include "v8/include/v8-wasm-trap-handler-posix.h"
 #endif
 
+#if !BUILDFLAG(IS_ANDROID)
+#include "starboard/configuration_constants.h"
+#endif
+
 #if BUILDFLAG(IS_STARBOARD)
 #include "base/debug/dump_without_crashing.h"
 #include "starboard/extension/crash_handler.h"
@@ -75,7 +81,7 @@
 
 namespace cobalt {
 
-#if BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 namespace {
 
 int ReadNativeStabilityReports(SbNativeStabilityReport* reports,
@@ -90,7 +96,7 @@ int ReadNativeStabilityReports(SbNativeStabilityReport* reports,
 }
 
 }  // namespace
-#endif  // BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 
 CobaltMainDelegate::CobaltMainDelegate(std::optional<int64_t> startup_timestamp,
                                        const char* initial_deep_link,
@@ -116,7 +122,8 @@ CobaltMainDelegate::~CobaltMainDelegate() {
 // static
 void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
     base::CommandLine* command_line,
-    bool is_visible) {
+    bool is_visible,
+    std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas) {
   // Preload launches compile the startup shaders off the user's path.
   if (is_visible ||
       command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache)) {
@@ -125,11 +132,20 @@ void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
   command_line->RemoveSwitch(switches::kDisableGpuShaderDiskCache);
   // GrShaderCache only.
   command_line->AppendSwitch(switches::kGpuShaderDiskCacheGrOnly);
-  if (!command_line->HasSwitch(switches::kGpuDiskCacheSizeKB)) {
-    command_line->AppendSwitchASCII(
-        switches::kGpuDiskCacheSizeKB,
-        base::NumberToString(kPreloadGrShaderDiskCacheSizeKB));
-  }
+  // Chromium's gpu::GetDefaultGpuDiskCacheSize() reads --gpu-disk-cache-size-kb
+  // directly from the process command line rather than querying
+  // ContentBrowserClient. Rewrite the switch with the resolved quota (for
+  // example, resetting an absent, over-budget, or invalid value to 2048 KB so
+  // Chromium does not fall back to its 6 MiB default).
+  const CobaltContentBrowserClient::CacheQuotas quotas =
+      resolved_quotas.has_value()
+          ? *resolved_quotas
+          : CobaltContentBrowserClient::ResolveCacheQuotas(
+                kSbMaxSystemPathCacheDirectorySize, is_visible, *command_line);
+  const uint32_t gpu_kb = quotas.gpu_shader_cache_bytes / 1024;
+  command_line->RemoveSwitch(switches::kGpuDiskCacheSizeKB);
+  command_line->AppendSwitchASCII(switches::kGpuDiskCacheSizeKB,
+                                  base::NumberToString(gpu_kb));
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
@@ -198,12 +214,26 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
     base::CommandLine::ForCurrentProcess()->RemoveSwitch(
         switches::kDisableGpuShaderDiskCache);
   }
-#endif  // BUILDFLAG(IS_ANDROID)
-
+#else
+  // PostEarlyInitialization() also runs in child processes (where
+  // browser_client_ is null). In the browser process, resolve quotas once
+  // (logging any warnings/errors) and cache the pre-mutation result before
+  // Starboard's ApplyPreloadGpuShaderDiskCache() rewrites
+  // --gpu-disk-cache-size-kb so later browser-side quota readers and startup
+  // UMAs observe the same allocation result.
+  std::optional<CobaltContentBrowserClient::CacheQuotas> startup_quotas;
+  if (browser_client_) {
+    startup_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kSbMaxSystemPathCacheDirectorySize, is_visible_,
+        *base::CommandLine::ForCurrentProcess(),
+        /*log_warnings_and_errors=*/true);
+    browser_client_->SetStartupCacheQuotas(*startup_quotas);
+  }
 #if BUILDFLAG(IS_STARBOARD)
   ApplyPreloadGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(),
-                                 is_visible_);
+                                 is_visible_, startup_quotas);
 #endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_ANDROID)
 
   if (!ShouldInitializeMojo(invoked_in)) {
     content::InitializeMojoCore();
@@ -211,7 +241,7 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
 
   InitializeHangWatcher();
 
-#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
   // This delegate is for reading the flag value and updates the configuration.
   cobalt::browser::CobaltHangWatcherDelegate::Initialize();
 #endif
@@ -295,7 +325,7 @@ void CobaltMainDelegate::PreSandboxStartup() {
     if (process_type != switches::kZygoteProcess) {
       crash_reporter::InitializeCrashpad(process_type.empty(), process_type);
       crash_reporter::SetUploadConsent(true);
-#if BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
       // On 3P (Evergreen), the callback is registered by the Starboard-only
       // Crashpad wrapper module (//starboard/crashpad_wrapper).
       if (process_type.empty()) {
@@ -309,7 +339,7 @@ void CobaltMainDelegate::PreSandboxStartup() {
               &ReadNativeStabilityReports);
         }
       }
-#endif  // BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(IS_ANDROIDTV) || BUILDFLAG(IS_IOS_TVOS)
 #if BUILDFLAG(IS_LINUX)
       crash_reporter::SetFirstChanceExceptionHandler(
           v8::TryHandleWebAssemblyTrapPosix);

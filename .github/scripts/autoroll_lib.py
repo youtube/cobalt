@@ -2,6 +2,7 @@
 """Library for autoroller scripts."""
 from collections import defaultdict
 import enum
+import fnmatch
 import json
 import re
 import shutil
@@ -28,6 +29,44 @@ def run(cmd, cwd=None):
 def get_out(cmd):
   res = subprocess.run(cmd, capture_output=True, text=True, check=True)
   return res.stdout
+
+
+def _matches_path_pattern(path, pattern):
+  """Returns True if `path` matches a prefix or glob `pattern`."""
+  if any(c in pattern for c in '*?['):
+    if pattern.startswith('**/'):
+      return (fnmatch.fnmatchcase(path, pattern) or
+              fnmatch.fnmatchcase(path, pattern[3:]))
+    return fnmatch.fnmatchcase(path, pattern)
+  norm = pattern.rstrip('/')
+  return path == norm or path.startswith(norm + '/')
+
+
+def only_touches(sha, patterns):
+  """Returns True if every file changed by `sha` matches `patterns`."""
+  out = get_out(
+      ['git', 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', sha])
+  changed = [f for f in out.split('\0') if f]
+  return bool(changed) and all(
+      any(_matches_path_pattern(f, p) for p in patterns) for f in changed)
+
+
+def cleanup_conflict_branch(branch):
+  """Deletes obsolete local and remote conflict branches."""
+  remote_refs = set(
+      get_out([
+          'git', 'for-each-ref', '--format=%(refname:short)',
+          'refs/remotes/origin/'
+      ]).splitlines())
+  if branch in remote_refs or f'origin/{branch}' in remote_refs:
+    run(['git', 'push', 'origin', '--delete', branch])
+
+  local_refs = set(
+      get_out(
+          ['git', 'for-each-ref', '--format=%(refname:short)',
+           'refs/heads/']).splitlines())
+  if branch in local_refs:
+    run(['git', 'branch', '-D', branch])
 
 
 def get_start_sha(branch, autoroll_file):
@@ -72,6 +111,15 @@ def get_rolled_source_items(rev_range):
              r'Cherry pick PR #)(\d+)')
   for m in re.finditer(pattern, output):
     prs.add(int(m.group(1)))
+  for block in re.findall(
+      r'^Original pull requests:\r?\n'
+      r'((?:- (?:#\d+|[0-9a-fA-F]{7,40})(?:\r?\n|\Z))+)', output, re.MULTILINE):
+    for line in block.splitlines():
+      item = line[2:]
+      if item.startswith('#'):
+        prs.add(int(item[1:]))
+      else:
+        shas.add(item)
   return shas, prs
 
 
@@ -247,6 +295,12 @@ def apply_and_commit(action,
         run(['git', 'reset', '--hard', 'HEAD'])
         return CommitStatus.FAILED, unmerged_files
 
+      # In a sparse checkout, conflicted paths outside the sparse cone are not
+      # guaranteed to be materialized in the working tree, which makes
+      # `git add` fail with "pathspec did not match any files". Recreate the
+      # conflicted merge result (with conflict markers) from the unmerged index
+      # entries so the files exist before staging them.
+      run(['git', 'checkout', '-m', '--'] + unmerged_files)
       run(['git', 'add', '--sparse', '--'] + unmerged_files)
       msg = f'CONFLICTED {msg}'
       result = CommitStatus.CONFLICTED

@@ -35,6 +35,13 @@
 #include "ui/native_theme/native_theme_utils.h"
 #include "ui/native_theme/overlay_scrollbar_constants_aura.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <cmath>
+
+#include "base/numerics/safe_conversions.h"
+#include "ui/gfx/geometry/size_conversions.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace blink {
 
 namespace {
@@ -153,6 +160,81 @@ size_t GetDefaultMemoryMB() {
 
 }  // namespace
 
+#if BUILDFLAG(IS_COBALT)
+size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
+                                        float device_scale_factor,
+                                        int physical_memory_mb) {
+  // Step the budget up by UI resolution; larger UIs need proportionally more
+  // tile memory (b/585308137). The 4K budget matches the one used for 4K UI
+  // Android TV devices. The 1080p budget leaves room for re-rastering the UI
+  // during transitions such as squeezeback, which ran out of tile memory and
+  // flickered at 64 MB (b/568684747).
+  constexpr size_t kMemoryMB1080p = 96;
+  constexpr size_t kMemoryMB1440p = 128;
+  constexpr size_t kMemoryMB4K = 256;
+  constexpr double kPixels1080p = 1920.0 * 1080.0;
+  constexpr double kPixels1440p = 2560.0 * 1440.0;
+  // Never spend more than 1/8 of the physical memory on tiles: 128 MB on a
+  // 1 GB device, 256 MB on a 2 GB device.
+  constexpr int kPhysicalMemoryDivisor = 8;
+
+  // Fall back to the 1080p budget if the screen size or scale is unknown or
+  // invalid (e.g. a NaN scale factor would otherwise fail every comparison
+  // below and get the 4K budget).
+  if (screen_size.IsEmpty() || !std::isfinite(device_scale_factor) ||
+      device_scale_factor <= 0.0f) {
+    return kMemoryMB1080p;
+  }
+
+  const double pixels =
+      static_cast<double>(screen_size.width()) * device_scale_factor *
+      static_cast<double>(screen_size.height()) * device_scale_factor;
+  size_t limit_mb = kMemoryMB4K;
+  if (pixels <= kPixels1080p) {
+    limit_mb = kMemoryMB1080p;
+  } else if (pixels <= kPixels1440p) {
+    limit_mb = kMemoryMB1440p;
+  }
+
+  if (physical_memory_mb > 0) {
+    limit_mb = std::min(limit_mb, static_cast<size_t>(physical_memory_mb /
+                                                      kPhysicalMemoryDivisor));
+  }
+  return std::max(limit_mb, kMemoryMB1080p);
+}
+
+namespace {
+
+// Whether Cobalt caps the GPU tile memory with
+// GetCobaltDefaultGpuMemoryLimitMB() when neither the command line nor the
+// CobaltForceGpuMemAvailable feature sets a limit.
+constexpr bool kCobaltCapsGpuMemoryByDefault =
+#if BUILDFLAG(IS_ANDROIDTV)
+    // Android TV, 32- and 64-bit. Without the cap, Cobalt's low-end device
+    // mode gets Chromium's 96 MB Android budget at every UI resolution, which
+    // is too small for a 4K UI until a server config raises it (b/586564688).
+    true;
+#elif defined(ARCH_CPU_32_BITS)
+    // Other 32-bit platforms, where the address space is constrained.
+    true;
+#else
+    // Other 64-bit platforms keep Chromium's defaults, so that high-end
+    // devices are not capped.
+    false;
+#endif
+
+// Returns the prepaint memory budget set by kCobaltMaxMemoryForPrepaint, as a
+// percentage of the tile memory budget clamped to [0, 100]. Clamped because
+// the setting is a size_t; a negative Finch parameter would otherwise wrap
+// around and remove the soft memory limit entirely.
+size_t GetCobaltMaxMemoryForPrepaintPercentage() {
+  return static_cast<size_t>(std::clamp(
+      base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(), 0, 100));
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_COBALT)
+
 // static
 cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     const cc::ManagedMemoryPolicy& default_policy,
@@ -160,10 +242,24 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     float initial_device_scale_factor) {
   cc::ManagedMemoryPolicy actual = default_policy;
   actual.bytes_limit_when_visible = 0;
-  actual.priority_cutoff_when_visible =
 #if BUILDFLAG(IS_COBALT)
-      gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
+  // Prepaint raster needs both a prepaint budget (see
+  // kCobaltMaxMemoryForPrepaint in GenerateLayerTreeSettings()) and a cutoff
+  // that admits prepaint tiles, so the cutoff follows the budget. With a 0%
+  // budget (the default), Cobalt only rasters tiles required for the current
+  // draw (CUTOFF_ALLOW_REQUIRED_ONLY). With a non-zero budget, or when the
+  // feature is disabled and the upstream budget applies, it uses the upstream
+  // CUTOFF_ALLOW_NICE_TO_HAVE.
+  const bool cobalt_disables_prepaint =
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltMaxMemoryForPrepaint) &&
+      GetCobaltMaxMemoryForPrepaintPercentage() == 0;
+  actual.priority_cutoff_when_visible =
+      cobalt_disables_prepaint
+          ? gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY
+          : gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #else
+  actual.priority_cutoff_when_visible =
       gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #endif
 
@@ -185,14 +281,10 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltForceGpuMemAvailable)) {
     force_gpu_mem_mb = base::features::kCobaltForceGpuMemAvailableMb.Get();
-#if defined(ARCH_CPU_32_BITS)
-  } else {
-    // Default to a 64MB GPU memory limit on 32-bit devices (e.g. arm), where
-    // the address space is constrained. 64-bit devices are excluded to avoid
-    // capping high-end devices that require higher memory budgets for 4K UI
-    // rendering.
-    force_gpu_mem_mb = 64;
-#endif  // defined(ARCH_CPU_32_BITS)
+  } else if (kCobaltCapsGpuMemoryByDefault) {
+    force_gpu_mem_mb = base::checked_cast<int>(GetCobaltDefaultGpuMemoryLimitMB(
+        initial_screen_size, initial_device_scale_factor,
+        base::SysInfo::AmountOfActualPhysicalMemoryMB()));
   }
   if (force_gpu_mem_mb > 0) {
     actual.bytes_limit_when_visible =
@@ -552,15 +644,16 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // prepaint tiles: it sets the tile manager's soft memory limit (see
   // LayerTreeHostImpl::UpdateTileManagerMemoryPolicy), while tiles required for
   // the current draw (TilePriority::NOW) always use the hard limit. The default
-  // of 0 disables prepaint raster entirely to minimize GPU/tile memory.
-  // Disabling the feature restores the upstream per-platform defaults.
+  // of 0 releases unused tile resources from the resource pool as soon as
+  // possible; together with the CUTOFF_ALLOW_REQUIRED_ONLY cutoff that
+  // GetGpuMemoryPolicy() selects for a 0% budget, it disables prepaint raster
+  // entirely to minimize GPU/tile memory. A non-zero budget also switches the
+  // cutoff to CUTOFF_ALLOW_NICE_TO_HAVE, turning prepaint raster on. Disabling
+  // the feature restores the upstream per-platform defaults.
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltMaxMemoryForPrepaint)) {
-    // Clamp because the setting is a size_t; a negative Finch parameter would
-    // otherwise wrap around and remove the soft memory limit entirely.
-    settings.max_memory_for_prepaint_percentage = static_cast<size_t>(
-        std::clamp(base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(),
-                   0, 100));
+    settings.max_memory_for_prepaint_percentage =
+        GetCobaltMaxMemoryForPrepaintPercentage();
   }
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -659,10 +752,13 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // which disables pre-rastering to reduce GPU texture memory usage. When the
   // feature is disabled the upstream Chromium defaults are left untouched
   // (1.0 for software raster, 0.2 for GPU raster).
+  bool skewport_target_time_overridden = false;
+  bool gpu_skewport_target_time_overridden = false;
   if (base::FeatureList::IsEnabled(base::features::kCobaltSkewportTargetTime)) {
     double value = base::features::kCobaltSkewportTargetTimeInSeconds.Get();
     if (value >= 0.0) {
       settings.skewport_target_time_in_seconds = static_cast<float>(value);
+      skewport_target_time_overridden = value > 0.0;
     }
     double gpu_value =
         base::features::kCobaltGpuRasterizationSkewportTargetTimeInSeconds
@@ -670,6 +766,46 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
     if (gpu_value >= 0.0) {
       settings.gpu_rasterization_skewport_target_time_in_seconds =
           static_cast<float>(gpu_value);
+      gpu_skewport_target_time_overridden = gpu_value > 0.0;
+    }
+  }
+  // When `kCobaltAnimationTileLookahead` is enabled, reuse Chromium's skewport
+  // extrapolation (0.3s, unless already overridden to a positive value via
+  // `kCobaltSkewportTargetTime`) and scale
+  // `skewport_extrapolation_limit_in_screen_pixels` to `max_viewport_fraction`
+  // of screen height (e.g. 432 px = 40% at 1080p, 864 px at 4K). Keeping this
+  // gated here leaves `kCobaltSkewportTargetTime` at 0.0s whenever
+  // `kCobaltAnimationTileLookahead` is disabled via Finch.
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltAnimationTileLookahead)) {
+    constexpr float kLookaheadSkewportTargetTimeSeconds = 0.3f;
+    if (!skewport_target_time_overridden) {
+      settings.skewport_target_time_in_seconds =
+          kLookaheadSkewportTargetTimeSeconds;
+    }
+    if (!gpu_skewport_target_time_overridden) {
+      settings.gpu_rasterization_skewport_target_time_in_seconds =
+          kLookaheadSkewportTargetTimeSeconds;
+    }
+    const gfx::Size scaled_screen_size = gfx::ScaleToFlooredSize(
+        initial_screen_size, initial_device_scale_factor);
+    const int screen_height =
+        scaled_screen_size.height() > 0 ? scaled_screen_size.height() : 1080;
+    const double max_fraction = std::clamp(
+        base::features::kCobaltAnimationTileLookaheadMaxViewportFraction.Get(),
+        0.0, 2.0);
+    const int lookahead_px = base::ClampRound(screen_height * max_fraction);
+    settings.skewport_extrapolation_limit_in_screen_pixels = lookahead_px;
+    if (lookahead_px > 0) {
+      // Keep `tiling_interest_area_padding` strictly above `lookahead_px` (at
+      // 1080p SmallerInterestArea is already 500 >= 497, leaving 500 px
+      // unchanged while scaling proportionally on 4K) so incoming offscreen
+      // shelf layers pre-seed `visible_rect_history_` before entering the
+      // skewport lookahead zone.
+      const int min_interest_padding =
+          lookahead_px + std::max(64, base::ClampRound(lookahead_px * 0.15));
+      settings.tiling_interest_area_padding =
+          std::max(settings.tiling_interest_area_padding, min_interest_padding);
     }
   }
 #endif

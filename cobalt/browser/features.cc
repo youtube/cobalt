@@ -32,13 +32,6 @@ BASE_FEATURE(kTestFinchFeature,
 const base::FeatureParam<std::string> kTestFinchFeatureParam{
     &kTestFinchFeature, "TestFinchFeatureParam", ""};
 
-BASE_FEATURE(kEnableUserAgentFinchToken,
-             "EnableUserAgentFinchToken",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-const base::FeatureParam<std::string> kUserAgentFinchTokenParam{
-    &kEnableUserAgentFinchToken, "token", ""};
-
 BASE_FEATURE(kHangReporting,
              "HangReporting",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -122,6 +115,10 @@ BASE_FEATURE(kForceVideoSplashScreen,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
+BASE_FEATURE(kHideMainPageDuringVideoSplashScreen,
+             "HideMainPageDuringVideoSplashScreen",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kEnableCachedSplashFile,
              "EnableCachedSplashFile",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -155,10 +152,6 @@ BASE_FEATURE(kEnablePictureInPicture,
              "PictureInPicture",
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
-
-BASE_FEATURE(kDisableNetworkDialogDismissButton,
-             "DisableNetworkDialogDismissButton",
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCobaltNativeMemoryAblation,
              "CobaltNativeMemoryAblation",
@@ -221,7 +214,7 @@ const base::FeatureParam<int> kCobaltFreezeOnBackgroundDelayMs{
 
 BASE_FEATURE(kCobaltFlushStorageOnFreeze,
              "CobaltFlushStorageOnFreeze",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltProcessStateSummary,
@@ -237,11 +230,7 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
              "CobaltStabilityMetricsDeduplication",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kCobaltStartupPreconnect,
-             "CobaltStartupPreconnect",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause,
              "CobaltFlushHttpServerPropertiesOnPause",
@@ -251,11 +240,17 @@ BASE_FEATURE(kCobaltHttpCacheQuota,
              "CobaltHttpCacheQuota",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_ANDROID)
+constexpr int kDefaultMaxHttpCacheSizeBytes = 12582912;  // 12 MiB
+#else
+constexpr int kDefaultMaxHttpCacheSizeBytes = 9437184;  // 9 MiB
+#endif
+
 BASE_FEATURE_PARAM(int,
                    kCobaltMaxHttpCacheSizeBytes,
                    &kCobaltHttpCacheQuota,
                    "cobalt_http_cache_size_bytes",
-                   12582912);
+                   kDefaultMaxHttpCacheSizeBytes);
 
 BASE_FEATURE(kCobaltCodeCacheOptimization,
              "CobaltCodeCacheOptimization",
@@ -274,6 +269,34 @@ BASE_FEATURE_PARAM(bool,
                    &kCobaltCodeCacheOptimization,
                    "CobaltCodeCacheOptimization_bypass_heat_check",
                    true);
+
+BASE_FEATURE(kCobaltDeferAfterStartupTasks,
+             "CobaltDeferAfterStartupTasks",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kCobaltDeferAfterStartupTasksFailsafeDelay,
+                   &kCobaltDeferAfterStartupTasks,
+                   "CobaltDeferAfterStartupTasks_failsafe_delay",
+                   base::Milliseconds(8500));
+
+BASE_FEATURE(kCobaltStabilityPmaPeriodicFlush,
+             "CobaltStabilityPmaPeriodicFlush",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Finch flattens params across features into one namespace, so param names are
+// prefixed with the feature name (go/cobalt-finch-setup#naming-style-guide).
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaInitialFlushDelaySec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec",
+                   0);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaFlushIntervalSec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
+                   0);
 
 }  // namespace features
 }  // namespace cobalt

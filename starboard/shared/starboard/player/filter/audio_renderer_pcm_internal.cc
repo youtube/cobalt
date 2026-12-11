@@ -291,15 +291,8 @@ void AudioRendererPcm::Seek(int64_t seek_to_time) {
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
 }
 
-int64_t AudioRendererPcm::GetCurrentMediaTime(bool* is_playing,
-                                              bool* is_eos_played,
-                                              bool* is_underflow,
-                                              double* playback_rate) {
-  SB_DCHECK(is_playing);
-  SB_DCHECK(is_eos_played);
-  SB_DCHECK(is_underflow);
-  SB_DCHECK(playback_rate);
-
+MediaTimeInfo AudioRendererPcm::GetCurrentMediaTime() {
+  MediaTimeInfo info;
   int64_t media_time = 0;
   int64_t now = -1;
   int64_t elasped_since_last_set = 0;
@@ -309,13 +302,14 @@ int64_t AudioRendererPcm::GetCurrentMediaTime(bool* is_playing,
   {
     std::lock_guard scoped_lock(mutex_);
 
-    *is_playing = !paused_ && !seeking_;
-    *is_eos_played = IsEndOfStreamPlayed_Locked();
-    *is_underflow = underflow_;
+    info.is_playing = !paused_ && !seeking_;
+    info.is_eos_played = IsEndOfStreamPlayed_Locked();
+    info.is_underflow = underflow_;
+    info.playback_rate = playback_rate_;
 
     if (seeking_ || !decoder_sample_rate_) {
-      *playback_rate = playback_rate_;
-      return seeking_to_time_;
+      info.media_time = seeking_to_time_;
+      return info;
     }
 
     // |frames_consumed_by_sink_since_last_get_current_time_| could include
@@ -342,7 +336,7 @@ int64_t AudioRendererPcm::GetCurrentMediaTime(bool* is_playing,
         elasped_since_last_set * samples_per_second / 1'000'000LL;
     frames_played =
         audio_frame_tracker_.GetFutureFramesPlayedAdjustedToPlaybackRate(
-            elapsed_frames, playback_rate);
+            elapsed_frames, &info.playback_rate);
     if (audio_renderer_sink_->AllowOverflowAudioSamples()) {
       frames_played += audio_frame_tracker_.GetOverflowedFrames();
     }
@@ -380,7 +374,8 @@ int64_t AudioRendererPcm::GetCurrentMediaTime(bool* is_playing,
   }
 #endif  // SB_LOG_MEDIA_TIME_STATS
 
-  return media_time;
+  info.media_time = media_time;
+  return info;
 }
 
 int64_t AudioRendererPcm::GetAudioWriteHead() {
@@ -428,10 +423,8 @@ int64_t AudioRendererPcm::AdjustTimestampToAudioClock(int64_t timestamp) {
          adjusted_frame_position * 1'000'000LL / *decoder_sample_rate_;
 }
 
-void AudioRendererPcm::GetSourceStatus(int* frames_in_buffer,
-                                       int* offset_in_frames,
-                                       bool* is_playing,
-                                       bool* is_eos_reached) {
+AudioRendererSink::RenderCallback::SourceStatus
+AudioRendererPcm::GetSourceStatus() {
 #if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
   ++sink_callbacks_since_last_check_;
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
@@ -440,27 +433,26 @@ void AudioRendererPcm::GetSourceStatus(int* frames_in_buffer,
     UpdateVariablesOnSinkThread_Locked(frames_consumed_set_at_on_sink_thread_);
   }
 
-  *is_eos_reached = is_eos_reached_on_sink_thread_;
-  *is_playing = is_playing_on_sink_thread_;
+  SourceStatus status;
+  status.is_eos_reached = is_eos_reached_on_sink_thread_;
+  status.is_playing = is_playing_on_sink_thread_;
 
-  if (*is_playing || allow_audio_writing_on_pause_) {
-    *frames_in_buffer =
+  if (status.is_playing || allow_audio_writing_on_pause_) {
+    status.frames_in_buffer =
         frames_in_buffer_on_sink_thread_ - frames_consumed_on_sink_thread_;
-    *offset_in_frames =
+    status.offset_in_frames =
         (offset_in_frames_on_sink_thread_ + frames_consumed_on_sink_thread_) %
         max_cached_frames_;
-  } else {
-    *frames_in_buffer = *offset_in_frames = 0;
   }
 
-  if (*is_eos_reached && *frames_in_buffer < max_cached_frames_) {
+  if (status.is_eos_reached && status.frames_in_buffer < max_cached_frames_) {
     // Fill silence frames on EOS to ensure keep the audio sink playing.
-    if (max_cached_frames_ - *frames_in_buffer >
+    if (max_cached_frames_ - status.frames_in_buffer >
         silence_frames_written_after_eos_on_sink_thread_) {
       auto silence_frames_to_write =
-          max_cached_frames_ - *frames_in_buffer -
+          max_cached_frames_ - status.frames_in_buffer -
           silence_frames_written_after_eos_on_sink_thread_;
-      auto start_offset = (*offset_in_frames + *frames_in_buffer +
+      auto start_offset = (status.offset_in_frames + status.frames_in_buffer +
                            silence_frames_written_after_eos_on_sink_thread_) %
                           max_cached_frames_;
 
@@ -477,8 +469,10 @@ void AudioRendererPcm::GetSourceStatus(int* frames_in_buffer,
       silence_frames_written_after_eos_on_sink_thread_ +=
           silence_frames_to_write;
     }
-    *frames_in_buffer = max_cached_frames_;
+    status.frames_in_buffer = max_cached_frames_;
   }
+
+  return status;
 }
 
 void AudioRendererPcm::ConsumeFrames(int frames_consumed,

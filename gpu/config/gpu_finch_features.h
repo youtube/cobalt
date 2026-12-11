@@ -26,6 +26,9 @@ GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltInProcessDirectRaster);
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltDecodedImagesMetrics);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                        kCobaltDecodedImagesMetricsInterval);
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltKeepWebGLContextsOnBackground);
+GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltGaneshResourceCacheLimit);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltGaneshResourceCacheLimitMb);
 
 #if BUILDFLAG(IS_ANDROID)
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltRemoveUiPlaneDuringFullscreenVideo);
@@ -33,6 +36,11 @@ GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                                       kCobaltRemoveUiPlaneDestroyBuffersDelay);
 GPU_EXPORT BASE_DECLARE_FEATURE(kCobaltGpuShaderDiskCache);
 GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltGpuShaderDiskCacheSizeKb);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltGpuShaderDiskCacheMaxPreloadEntries);
+GPU_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                                      kCobaltGpuShaderDiskCacheMaxPreloadAge);
 #endif  // BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
 
