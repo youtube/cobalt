@@ -5,15 +5,24 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_FETCH_PLACE_HOLDER_BYTES_CONSUMER_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_FETCH_PLACE_HOLDER_BYTES_CONSUMER_H_
 
+#include "build/build_config.h"
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/platform/heap/member.h"
 #include "third_party/blink/renderer/platform/loader/fetch/bytes_consumer.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "third_party/blink/renderer/platform/heap/prefinalizer.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
 // A BytesConsumer implementation that acts as a place holder. The actual
 // BytesConsumer can be provided later by calling "Update()".
 class CORE_EXPORT PlaceHolderBytesConsumer final : public BytesConsumer {
+#if BUILDFLAG(IS_COBALT)
+  USING_PRE_FINALIZER(PlaceHolderBytesConsumer, Dispose);
+#endif  // BUILDFLAG(IS_COBALT)
+
  public:
   // BytesConsumer implementation
   Result BeginRead(base::span<const char>& buffer) override;
@@ -35,7 +44,18 @@ class CORE_EXPORT PlaceHolderBytesConsumer final : public BytesConsumer {
   void Trace(Visitor* visitor) const override;
 
  private:
+#if BUILDFLAG(IS_COBALT)
+  class WeakClientBridge;
+
+  void OnUnderlyingStateChange();
+  void DetachClientBridge();
+  void Dispose();
+#endif  // BUILDFLAG(IS_COBALT)
+
   Member<BytesConsumer> underlying_;
+#if BUILDFLAG(IS_COBALT)
+  Member<WeakClientBridge> client_bridge_;
+#endif  // BUILDFLAG(IS_COBALT)
   Member<Client> client_;
   bool is_cancelled_ = false;
   SEQUENCE_CHECKER(sequence_checker_);
