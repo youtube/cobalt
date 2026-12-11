@@ -231,8 +231,10 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       base::OnceCallback<void(bool flushed)> callback);
   void DispatchBlur();
   void DispatchFocus();
-  // Records the page load metrics (LCP, INP, CLS) gathered so far, before the
-  // app may be frozen and killed. See features::kCobaltPageLoadMetrics.
+  // Records the page load metrics (LCP, INP) gathered so far, before the
+  // app may be frozen and killed. See features::kCobaltPageLoadMetrics. Only
+  // called on Starboard platforms, from AppEventRunner on conceal; Android TV
+  // doesn't call it yet.
   void FlushPageLoadMetrics();
 
   // Holds an explicit

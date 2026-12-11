@@ -15,15 +15,17 @@
 #include "cobalt/browser/page_load_metrics/cobalt_page_load_metrics_initialize.h"
 
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/timer/timer.h"
 #include "cobalt/common/page_load_metrics/features.h"
 #include "components/page_load_metrics/browser/metrics_navigation_throttle.h"
 #include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
 #include "components/page_load_metrics/browser/observers/core/uma_page_load_metrics_observer.h"
-#include "components/page_load_metrics/browser/page_load_metrics_embedder_base.h"
+#include "components/page_load_metrics/browser/page_load_metrics_embedder_interface.h"
 #include "components/page_load_metrics/browser/page_load_tracker.h"
 #include "components/page_load_metrics/common/page_load_metrics.mojom.h"
 #include "content/public/browser/navigation_handle.h"
@@ -42,11 +44,13 @@ bool IsEnabled() {
   return base::FeatureList::IsEnabled(features::kCobaltPageLoadMetrics);
 }
 
+// Implements the interface directly rather than subclassing
+// PageLoadMetricsEmbedderBase, whose RegisterCommonObservers() would link in
+// every common observer even though Cobalt only uses one.
 class CobaltPageLoadMetricsEmbedder
-    : public page_load_metrics::PageLoadMetricsEmbedderBase {
+    : public page_load_metrics::PageLoadMetricsEmbedderInterface {
  public:
-  explicit CobaltPageLoadMetricsEmbedder(content::WebContents* web_contents)
-      : PageLoadMetricsEmbedderBase(web_contents) {}
+  CobaltPageLoadMetricsEmbedder() = default;
 
   CobaltPageLoadMetricsEmbedder(const CobaltPageLoadMetricsEmbedder&) = delete;
   CobaltPageLoadMetricsEmbedder& operator=(
@@ -54,7 +58,7 @@ class CobaltPageLoadMetricsEmbedder
 
   ~CobaltPageLoadMetricsEmbedder() override = default;
 
-  // page_load_metrics::PageLoadMetricsEmbedderBase:
+  // page_load_metrics::PageLoadMetricsEmbedderInterface:
   // Cobalt has no NTP, NoStatePrefetch, extensions or non-tab WebUI.
   bool IsNewTabPageUrl(const GURL& url) override { return false; }
   bool IsNoStatePrefetch(content::WebContents* web_contents) override {
@@ -72,14 +76,17 @@ class CobaltPageLoadMetricsEmbedder
       content::BrowserContext* browser_context) override {
     return nullptr;
   }
-
- protected:
-  // page_load_metrics::PageLoadMetricsEmbedderBase:
+  std::unique_ptr<base::OneShotTimer> CreateTimer() override {
+    return std::make_unique<base::OneShotTimer>();
+  }
+  // Only the default http(s) schemes.
+  bool ShouldObserveScheme(std::string_view scheme) override { return false; }
   void RegisterObservers(
       page_load_metrics::PageLoadTracker* tracker,
       content::NavigationHandle* navigation_handle) override {
     // Deliberately not RegisterCommonObservers(): keep the CPU, memory and UMA
-    // log size cost small on TV devices. Only the core web vitals observer.
+    // log size cost small on TV devices. Only the core web vitals observer;
+    // note it records FCP, LCP and INP but not CLS.
     tracker->AddObserver(
         std::make_unique<UmaPageLoadMetricsObserver>(/*is_incognito=*/false));
   }
@@ -118,8 +125,7 @@ void MaybeInitializePageLoadMetricsForWebContents(
     return;
   }
   page_load_metrics::MetricsWebContentsObserver::CreateForWebContents(
-      web_contents,
-      std::make_unique<CobaltPageLoadMetricsEmbedder>(web_contents));
+      web_contents, std::make_unique<CobaltPageLoadMetricsEmbedder>());
 }
 
 void FlushPageLoadMetrics(content::WebContents* web_contents) {

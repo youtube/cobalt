@@ -28,7 +28,7 @@ class WebContents;
 namespace cobalt {
 
 // Browser-side wiring of //components/page_load_metrics, so that Blink's web
-// vitals (FCP, LCP, INP, CLS) are recorded as PageLoad.* UMA histograms. All
+// vitals (FCP, LCP, INP) are recorded as PageLoad.* UMA histograms. All
 // of these are no-ops unless features::kCobaltPageLoadMetrics is enabled.
 // They're shared by CobaltContentBrowserClient and the browser test client.
 
@@ -47,7 +47,7 @@ void MaybeRegisterPageLoadMetricsBinder(
 void MaybeInitializePageLoadMetricsForWebContents(
     content::WebContents* web_contents);
 
-// Records the LCP/INP/CLS values gathered so far. Call before the app may be
+// Records the LCP and INP values gathered so far. Call before the app may be
 // killed without further notice (i.e. on conceal). Observers stop observing
 // after this, so there is at most one sample per page load.
 void FlushPageLoadMetrics(content::WebContents* web_contents);

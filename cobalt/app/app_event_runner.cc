@@ -247,13 +247,16 @@ class AppEventRunnerImpl : public AppEventRunner,
   }
 
   void DoConceal() override {
-    // Record LCP/INP/CLS while the page is still alive: once concealed, the
-    // app may be frozen and killed without further notice.
+    content::Shell::OnConceal();
+    WaitForAck(PendingAck::kConceal);
+
+    // Record LCP and INP now: once concealed, the app may be frozen and
+    // killed without further notice. This runs after the conceal ack so that
+    // the renderer has sent its latest buffered timing updates, which it does
+    // when the page is hidden.
     if (auto* client = cobalt::CobaltContentBrowserClient::Get()) {
       client->FlushPageLoadMetrics();
     }
-    content::Shell::OnConceal();
-    WaitForAck(PendingAck::kConceal);
 
     // Run memory pressure notification and partition alloc reclamation in a
     // posted task. This prevents slowing down the synchronous conceal step.

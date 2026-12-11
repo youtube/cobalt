@@ -19,8 +19,12 @@
 
 namespace cobalt::features {
 
-// Records Blink web vitals (FCP, LCP, INP, CLS) as PageLoad.* UMA histograms
-// via //components/page_load_metrics. Shared by browser and renderer.
+// Records Blink web vitals (FCP, LCP, INP) as PageLoad.* UMA histograms via
+// //components/page_load_metrics. Shared by browser and renderer. CLS isn't
+// recorded: UmaPageLoadMetricsObserver has no layout shift histograms.
+// LCP and INP are only flushed on conceal on Starboard platforms
+// (AppEventRunner); Android TV doesn't flush yet, so don't enable this there
+// until it does.
 BASE_DECLARE_FEATURE(kCobaltPageLoadMetrics);
 
 }  // namespace cobalt::features
