@@ -159,6 +159,11 @@ template("modular_apk") {
       deps += [ "//cobalt/aosp:test_instrumentation_java" ]
     }
 
+    if (icu_use_data_file) {
+      # Page aligned so that it's mapped from the APK instead of copied out.
+      page_align_assets = [ "assets/${_content_dir}icudtl.dat" ]
+    }
+
     loadable_modules = [ "$root_build_dir/libc++_shared.so" ]
     shared_libraries = [ _loader ]
 
