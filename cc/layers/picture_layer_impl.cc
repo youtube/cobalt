@@ -645,7 +645,7 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
     }
 
 #if BUILDFLAG(IS_COBALT)
-    if (IsDirectPictureQuadModeEnabled() && !iter.CurrentTiling()) {
+    if (direct_quad_appender.has_value() && !iter.CurrentTiling()) {
       only_used_low_res_last_append_quads_ = false;
       continue;
     }
@@ -1259,11 +1259,13 @@ gfx::Rect PictureLayerImpl::GetInitialVisibleLayerRect() const {
 }
 
 bool PictureLayerImpl::IsDirectPictureQuadModeEnabled() const {
-  return layer_tree_impl()->settings().use_direct_picture_quads_when_static;
+  return layer_tree_impl()->settings().use_direct_picture_quads_when_static &&
+         layer_tree_impl()->use_gpu_rasterization() &&
+         !is_backdrop_filter_mask_ && paint_worklet_records_.empty();
 }
 
 bool PictureLayerImpl::ShouldCacheTileInTexture() const {
-  if (!IsDirectPictureQuadModeEnabled() || is_backdrop_filter_mask_) {
+  if (!IsDirectPictureQuadModeEnabled()) {
     return true;
   }
   if (!IsOnActiveOrPendingTree()) {

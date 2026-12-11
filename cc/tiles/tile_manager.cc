@@ -1892,6 +1892,13 @@ void TileManager::OnRasterTaskCompleted(
   if (was_canceled) {
     ++raster_task_completion_stats_.canceled_count;
     resource_pool_->ReleaseResource(std::move(resource));
+#if BUILDFLAG(IS_COBALT)
+    if (direct_picture_coordinator_ &&
+        (!tile || !tile->tiling() ||
+         !tile->tiling()->is_caching_in_texture())) {
+      resource_pool_->EvictUnusedResources();
+    }
+#endif
     return;
   }
 
@@ -2211,6 +2218,14 @@ void TileManager::ClearCheckerImageTracking(
     bool can_clear_decode_policy_tracking) {
   checker_image_tracker_.ClearTracker(can_clear_decode_policy_tracking);
 }
+
+#if BUILDFLAG(IS_COBALT)
+void TileManager::ClearDirectPictureCaches() {
+  if (direct_picture_coordinator_) {
+    direct_picture_coordinator_->ClearLockedImagesAndPendingHandoffs();
+  }
+}
+#endif
 
 void TileManager::SetCheckerImagingForceDisabled(bool force_disable) {
   checker_image_tracker_.set_force_disabled(force_disable);
