@@ -17,11 +17,17 @@
 #include <stddef.h>
 
 #include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/check_deref.h"
 #include "base/logging.h"
+#include "base/metrics/histogram_functions.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
 #include "build/build_config.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "starboard/common/drm.h"
 #if BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/base/platform_init_data_types.h"
@@ -30,6 +36,19 @@
 namespace media {
 
 namespace {
+
+constexpr int kMaxMetricsSize = 1024 * 1024;
+
+// Records the latency of the SbDrm call |function_name| to |histogram_name|.
+void RecordSbDrmLatency(std::string_view histogram_name,
+                        std::string_view function_name,
+                        base::TimeDelta elapsed) {
+  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
+                                            /*min=*/base::Microseconds(10),
+                                            /*max=*/base::Seconds(1),
+                                            /*buckets=*/50);
+  LOG(INFO) << function_name << " took " << elapsed.InMicroseconds() << "us";
+}
 
 const char* GetInitDataTypeName(EmeInitDataType type) {
   switch (type) {
@@ -102,18 +121,21 @@ StarboardCdm::StarboardCdm(
     const SessionMessageCB& message_cb,
     const SessionClosedCB& closed_cb,
     const SessionKeysChangeCB& keys_change_cb,
-    const SessionExpirationUpdateCB& expiration_update_cb)
+    const SessionExpirationUpdateCB& expiration_update_cb,
+    StarboardDrmApi* starboard_drm_api)
     : task_runner_(base::SequencedTaskRunner::GetCurrentDefault()),
       key_system_(cdm_config.key_system.empty()
                       ? std::nullopt
                       : std::make_optional(cdm_config.key_system)),
-      sb_drm_(SbDrmCreateSystem(cdm_config.key_system.c_str(),
-                                this,
-                                OnSessionUpdateRequestGeneratedFunc,
-                                OnSessionUpdatedFunc,
-                                OnSessionKeyStatusesChangedFunc,
-                                OnServerCertificateUpdatedFunc,
-                                OnSessionClosedFunc)),
+      starboard_drm_api_(CHECK_DEREF(starboard_drm_api)),
+      sb_drm_(
+          starboard_drm_api_->CreateSystem(cdm_config.key_system.c_str(),
+                                           this,
+                                           OnSessionUpdateRequestGeneratedFunc,
+                                           OnSessionUpdatedFunc,
+                                           OnSessionKeyStatusesChangedFunc,
+                                           OnServerCertificateUpdatedFunc,
+                                           OnSessionClosedFunc)),
       message_cb_{message_cb},
       closed_cb_{closed_cb},
       keys_change_cb_{keys_change_cb},
@@ -135,7 +157,7 @@ StarboardCdm::StarboardCdm(
 StarboardCdm::~StarboardCdm() {
   if (SbDrmSystemIsValid(sb_drm_)) {
     LOG(INFO) << "Starboard CDM destructor. Destroying SbDrm";
-    SbDrmDestroySystem(sb_drm_);
+    starboard_drm_api_->DestroySystem(sb_drm_);
   } else {
     LOG(WARNING) << "Attempting to close invalid SbDrmSystem";
   }
@@ -147,7 +169,7 @@ void StarboardCdm::SetServerCertificate(
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
   LOG(INFO) << "StarboardCdm - Set server cert - size:" << certificate.size();
 
-  if (!SbDrmIsServerCertificateUpdatable(sb_drm_)) {
+  if (!starboard_drm_api_->IsServerCertificateUpdatable(sb_drm_)) {
     LOG(WARNING)
         << "Trying to update cert, but DRM system does not support it.";
     promise->reject(CdmPromise::Exception::NOT_SUPPORTED_ERROR, 0,
@@ -166,8 +188,8 @@ void StarboardCdm::SetServerCertificate(
   ticket_to_server_certificate_updated_map_.insert(
       std::make_pair(ticket, promise_id));
 
-  SbDrmUpdateServerCertificate(sb_drm_, ticket, certificate.data(),
-                               certificate.size());
+  starboard_drm_api_->UpdateServerCertificate(
+      sb_drm_, ticket, certificate.data(), certificate.size());
 }
 
 void StarboardCdm::CreateSessionAndGenerateRequest(
@@ -197,9 +219,9 @@ void StarboardCdm::CreateSessionAndGenerateRequest(
             << ", init data size: " << init_data.size()
             << ", ticket: " << ticket;
 
-  SbDrmGenerateSessionUpdateRequest(sb_drm_, ticket,
-                                    GetInitDataTypeName(init_data_type),
-                                    init_data.data(), init_data.size());
+  starboard_drm_api_->GenerateSessionUpdateRequest(
+      sb_drm_, ticket, GetInitDataTypeName(init_data_type), init_data.data(),
+      init_data.size());
 }
 
 void StarboardCdm::LoadSession(CdmSessionType session_type,
@@ -246,8 +268,9 @@ void StarboardCdm::UpdateSession(const std::string& session_id,
             << "), response length: " << response.size()
             << ", ticket: " << ticket << ", session id: " << session_id;
 
-  SbDrmUpdateSession(sb_drm_, ticket, response.data(), response.size(),
-                     session_id.c_str(), session_id.size());
+  starboard_drm_api_->UpdateSession(sb_drm_, ticket, response.data(),
+                                    response.size(), session_id.c_str(),
+                                    session_id.size());
 }
 
 // Runs the parallel steps from https://w3c.github.io/encrypted-media/#close.
@@ -264,7 +287,8 @@ void StarboardCdm::CloseSession(const std::string& session_id,
     return;
   }
 
-  SbDrmCloseSession(sb_drm_, session_id.c_str(), session_id.size());
+  starboard_drm_api_->CloseSession(sb_drm_, session_id.c_str(),
+                                   session_id.size());
 
   session_list_.erase(it);
   closed_cb_.Run(session_id, media::CdmSessionClosedReason::kClose);
@@ -295,6 +319,30 @@ std::optional<std::string> StarboardCdm::GetKeySystem() const {
 
 bool StarboardCdm::HasValidSbDrm() {
   return SbDrmSystemIsValid(sb_drm_);
+}
+
+std::optional<std::string> StarboardCdm::GetDrmMetrics() {
+  DCHECK(task_runner_->RunsTasksInCurrentSequence());
+  if (!SbDrmSystemIsValid(sb_drm_)) {
+    DLOG(ERROR) << "Failed to get SbDrmSystem from StarboardCDM.";
+    return std::nullopt;
+  }
+
+  // Blob encoded using URL-safe base64 without padding or line wrapping; see
+  // starboard/drm.h.
+  int metrics_size = 0;
+  const base::ElapsedTimer timer;
+  const void* metrics_data =
+      starboard_drm_api_->GetMetrics(sb_drm_, &metrics_size);
+  RecordSbDrmLatency(kSbDrmGetMetricsHistogram, "SbDrmGetMetrics()",
+                     timer.Elapsed());
+
+  if (!metrics_data || metrics_size <= 0 || metrics_size >= kMaxMetricsSize) {
+    DLOG(ERROR) << "Failed to get metrics from SbDrmSystem.";
+    return std::nullopt;
+  }
+
+  return BytesToString(metrics_data, metrics_size);
 }
 
 std::unique_ptr<CallbackRegistration> StarboardCdm::RegisterEventCB(
