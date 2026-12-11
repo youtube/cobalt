@@ -150,6 +150,7 @@ test("drm_benchmarks") {
     "drm/drm_benchmark_helper.h",
     "drm/drm_create_system_benchmark.cc",
     "drm/drm_destroy_system_benchmark.cc",
+    "drm/drm_generate_session_update_request_benchmark.cc",
   ]
 
   deps = cobalt_platform_dependencies + [
