@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "build/build_config.h"
-#include "partition_alloc/buildflags.h"
 #include "partition_alloc/memory_reclaimer.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -15,6 +14,7 @@
 #include "base/allocator/partition_alloc_features.h"
 #include "base/feature_list.h"
 #include "base/test/scoped_feature_list.h"
+#include "partition_alloc/buildflags.h"
 #include "partition_alloc/partition_root.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
