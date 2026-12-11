@@ -21,6 +21,7 @@
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/scoped_feature_list.h"
 #include "cobalt/app/cobalt_main_delegate.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/browser/switches.h"
@@ -28,6 +29,7 @@
 #include "cobalt_switch_defaults.h"
 #include "content/public/common/content_switches.h"
 #include "gpu/command_buffer/service/gpu_switches.h"
+#include "gpu/config/gpu_finch_features.h"
 #include "gpu/config/gpu_switches.h"
 #include "media/base/media_switches.h"
 #include "sandbox/policy/switches.h"
@@ -319,6 +321,85 @@ TEST(PreloadGpuShaderDiskCacheTest, DisableSwitchLeavesCacheDisabled) {
   EXPECT_FALSE(DiskCacheEnabled(command_line));
   EXPECT_FALSE(command_line.HasSwitch(::switches::kGpuShaderDiskCacheGrOnly));
   EXPECT_FALSE(command_line.HasSwitch(::switches::kGpuDiskCacheSizeKB));
+}
+
+// Verifies the interactive Starboard launch journey when
+// kCobaltGpuShaderDiskCache is enabled: visible launches keep GrShaderCache
+// disk persistence enabled with the default 2048 KB cap, even if preload-only
+// shader caching is disabled.
+TEST(PreloadGpuShaderDiskCacheTest,
+     FeatureEnablesGrShaderCacheOnVisibleLaunch) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+
+  const base::CommandLine command_line =
+      ApplyPreloadGpuShaderDiskCache(/*is_visible=*/true);
+  EXPECT_TRUE(DiskCacheEnabled(command_line));
+  EXPECT_TRUE(command_line.HasSwitch(::switches::kGpuShaderDiskCacheGrOnly));
+  EXPECT_EQ(command_line.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB),
+            base::NumberToString(
+                CobaltMainDelegate::kPreloadGrShaderDiskCacheSizeKB));
+
+  base::CommandLine with_disable_preload(base::CommandLine::NO_PROGRAM);
+  with_disable_preload.AppendSwitch(::switches::kDisableGpuShaderDiskCache);
+  with_disable_preload.AppendSwitch(
+      ::switches::kDisablePreloadGpuShaderDiskCache);
+  CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(&with_disable_preload,
+                                                     /*is_visible=*/true);
+  EXPECT_TRUE(DiskCacheEnabled(with_disable_preload));
+  EXPECT_TRUE(
+      with_disable_preload.HasSwitch(::switches::kGpuShaderDiskCacheGrOnly));
+  EXPECT_EQ(
+      with_disable_preload.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB),
+      base::NumberToString(
+          CobaltMainDelegate::kPreloadGrShaderDiskCacheSizeKB));
+}
+
+// Verifies the interactive Starboard launch journey when
+// kCobaltGpuShaderDiskCache is configured with custom cache sizes:
+// within-budget feature parameters and CLI overrides apply, while oversized
+// values reset to the 2048 KB default to stay inside Starboard's DIR_CACHE
+// budget.
+TEST(PreloadGpuShaderDiskCacheTest,
+     FeatureVisibleLaunchRespectsSizeParamAndBudget) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+
+    const base::CommandLine command_line =
+        ApplyPreloadGpuShaderDiskCache(/*is_visible=*/true);
+    EXPECT_TRUE(DiskCacheEnabled(command_line));
+    EXPECT_EQ(command_line.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB),
+              "1024");
+
+    base::CommandLine explicit_override(base::CommandLine::NO_PROGRAM);
+    explicit_override.AppendSwitch(::switches::kDisableGpuShaderDiskCache);
+    explicit_override.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "512");
+    CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(&explicit_override,
+                                                       /*is_visible=*/true);
+    EXPECT_TRUE(DiskCacheEnabled(explicit_override));
+    EXPECT_EQ(
+        explicit_override.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB),
+        "512");
+  }
+  {
+    const uint32_t over_budget_kb = std::max<uint32_t>(
+        8192u, (kSbMaxSystemPathCacheDirectorySize / 1024u) + 1024u);
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name,
+          base::NumberToString(over_budget_kb)}});
+
+    const base::CommandLine command_line =
+        ApplyPreloadGpuShaderDiskCache(/*is_visible=*/true);
+    EXPECT_TRUE(DiskCacheEnabled(command_line));
+    EXPECT_EQ(command_line.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB),
+              base::NumberToString(
+                  CobaltMainDelegate::kPreloadGrShaderDiskCacheSizeKB));
+  }
 }
 
 }  // namespace
