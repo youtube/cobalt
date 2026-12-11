@@ -99,7 +99,10 @@ class VIZ_SERVICE_EXPORT CobaltBufferedSwapBeginFrameSource
   base::TimeDelta vsync_interval_ = BeginFrameArgs::DefaultInterval();
   std::optional<base::TimeDelta> max_vrr_interval_ = std::nullopt;
   base::TimeTicks last_frame_time_;
+  base::TimeTicks last_dispatch_time_;
   base::TimeTicks scheduled_frame_time_;
+  base::TimeTicks fallback_tick_time_;
+  bool waiting_for_all_observers_ = false;
   BeginFrameArgs last_begin_frame_args_;
 };
 

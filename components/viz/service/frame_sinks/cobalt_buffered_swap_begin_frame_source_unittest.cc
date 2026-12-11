@@ -376,6 +376,132 @@ TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
   EXPECT_EQ(k60Hz, received[3].interval);
 }
 
+// Covers playback and UI sessions where a non-acking BeginFrameObserver (such
+// as GpuServiceImpl) is attached alongside acking Display and Renderer
+// observers: the non-acking observer must not deadlock BeginFrame dispatch,
+// acking observers must sustain full 60 Hz cadence with uniform frame_time
+// steps via the bounded fallback deadline, and removing the non-acking observer
+// must immediately restore the fast path.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       NonAckingObserverDoesNotDeadlockAckingObserversAndMaintainsCadence) {
+  NiceMock<MockBeginFrameObserver> non_acking_obs;
+  NiceMock<MockBeginFrameObserver> display_obs;
+  NiceMock<MockBeginFrameObserver> renderer_obs;
+  std::vector<BeginFrameArgs> non_acking_args;
+  std::vector<BeginFrameArgs> display_args;
+  std::vector<BeginFrameArgs> renderer_args;
+
+  ON_CALL(non_acking_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        non_acking_obs.last_begin_frame_args = args;
+        non_acking_args.push_back(args);
+      }));
+  ON_CALL(display_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        display_obs.last_begin_frame_args = args;
+        display_args.push_back(args);
+      }));
+  ON_CALL(renderer_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        renderer_obs.last_begin_frame_args = args;
+        renderer_args.push_back(args);
+      }));
+
+  source_->AddObserver(&non_acking_obs);
+  source_->AddObserver(&display_obs);
+  source_->AddObserver(&renderer_obs);
+  task_runner_->RunUntilIdle();
+
+  ASSERT_EQ(1u, non_acking_args.size());
+  ASSERT_EQ(1u, display_args.size());
+  ASSERT_EQ(1u, renderer_args.size());
+
+  const base::TimeDelta interval = BeginFrameArgs::DefaultInterval();
+  const base::TimeDelta work_time = base::Milliseconds(4);
+
+  // Sustain 4 consecutive frames at full 60 Hz while non_acking_obs never
+  // calls DidFinishFrame().
+  for (size_t frame = 1; frame <= 4; ++frame) {
+    task_runner_->FastForwardBy(work_time);
+    source_->DidFinishFrame(&display_obs);
+    source_->DidFinishFrame(&renderer_obs);
+    task_runner_->RunUntilIdle();
+    // Bounded fallback gives sibling observers until +1 interval before firing.
+    EXPECT_EQ(frame, display_args.size());
+    EXPECT_EQ(frame, renderer_args.size());
+
+    task_runner_->FastForwardBy(interval - work_time);
+    ASSERT_EQ(frame + 1, display_args.size());
+    ASSERT_EQ(frame + 1, renderer_args.size());
+    EXPECT_EQ(interval, display_args[frame].frame_time -
+                            display_args[frame - 1].frame_time);
+    EXPECT_EQ(display_args[frame].frame_time, renderer_args[frame].frame_time);
+  }
+  EXPECT_EQ(1u, non_acking_args.size());
+
+  // Removing the non-acking observer while acking observers are already waiting
+  // on the fallback timer must immediately upgrade to the fast path.
+  task_runner_->FastForwardBy(work_time);
+  source_->DidFinishFrame(&display_obs);
+  source_->DidFinishFrame(&renderer_obs);
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(5u, display_args.size());
+
+  source_->RemoveObserver(&non_acking_obs);
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(6u, display_args.size());
+  EXPECT_EQ(6u, renderer_args.size());
+
+  source_->RemoveObserver(&display_obs);
+  source_->RemoveObserver(&renderer_obs);
+}
+
+// Covers Android TV 24 Hz cinema -> 60 Hz UI refresh-rate switches while a
+// non-acking observer has armed the bounded partial-observer fallback timer:
+// OnUpdateVSyncParameters must re-clamp the armed fallback deadline to the
+// shorter 60 Hz interval instead of waiting out the stale 24 Hz slot.
+TEST_F(CobaltBufferedSwapBeginFrameSourceTest,
+       ReclampsFallbackTimerWhenRefreshRateIncreasesWithNonAckingObserver) {
+  NiceMock<MockBeginFrameObserver> non_acking_obs;
+  NiceMock<MockBeginFrameObserver> display_obs;
+  std::vector<BeginFrameArgs> display_args;
+
+  ON_CALL(non_acking_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        non_acking_obs.last_begin_frame_args = args;
+      }));
+  ON_CALL(display_obs, OnBeginFrame(_))
+      .WillByDefault(::testing::Invoke([&](const BeginFrameArgs& args) {
+        display_obs.last_begin_frame_args = args;
+        display_args.push_back(args);
+      }));
+
+  const base::TimeDelta k24Hz = base::Hertz(24);
+  const base::TimeDelta k60Hz = base::Hertz(60);
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), k24Hz);
+
+  source_->AddObserver(&non_acking_obs);
+  source_->AddObserver(&display_obs);
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, display_args.size());
+
+  // Display finishes after 4 ms at 24 Hz, arming a 41.67 ms fallback timer.
+  task_runner_->FastForwardBy(base::Milliseconds(4));
+  source_->DidFinishFrame(&display_obs);
+  task_runner_->RunUntilIdle();
+  ASSERT_EQ(1u, display_args.size());
+
+  // Switch display to 60 Hz: the armed fallback timer must re-clamp to 16.67 ms
+  // from frame 0 dispatch (12.67 ms remaining).
+  source_->OnUpdateVSyncParameters(base::TimeTicks(), k60Hz);
+  task_runner_->FastForwardBy(k60Hz - base::Milliseconds(4));
+  ASSERT_EQ(2u, display_args.size());
+  EXPECT_EQ(k60Hz, display_args[1].interval);
+
+  source_->RemoveObserver(&display_obs);
+  source_->RemoveObserver(&non_acking_obs);
+}
+
 class RecordingOutputSurface : public FakeSoftwareOutputSurface {
  public:
   RecordingOutputSurface(int max_pending_swaps, bool surface_control_enabled)
