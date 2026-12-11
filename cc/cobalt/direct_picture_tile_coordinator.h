@@ -85,6 +85,12 @@ class CC_EXPORT DirectPictureTileCoordinator {
   void OnDirectPictureImageUploadsCommitted();
   void OnTileReleased(Tile::Id tile_id);
 
+  // Releases locked direct-picture images and pending handoff/SyncToken state
+  // while leaving any in-flight decode/upload TileTasks alive until the next
+  // ScheduleTasks() or CleanUp(). Called from LayerTreeHostImpl::ClearCaches()
+  // before ImageDecodeCache::ClearCache().
+  void ClearLockedImagesAndPendingHandoffs();
+
   // Called from TileManager::FinishTasksAndCleanUp() before
   // ImageController::SetImageDecodeCache(nullptr): unrefs all locked direct
   // images, clears handoff state, and invalidates pending SyncToken callbacks.
