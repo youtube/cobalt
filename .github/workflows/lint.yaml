@@ -1,4 +1,4 @@
-name: lint_staging
+name: lint
 
 on:
   pull_request:

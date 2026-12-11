@@ -1,4 +1,4 @@
-name: tvos_staging
+name: tvos
 
 # Workflow Dispatcher reruns this workflow when kokoro:run or kokoro:force-run
 # is added.
