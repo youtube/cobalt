@@ -549,6 +549,23 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmGetMetrics"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM metrics query latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmGetMetrics() Starboard call that Cobalt
+    makes when handling a MediaKeys.getMetrics() request. Runs synchronously on
+    the CDM service sequence and crosses JNI/Binder IPC (Android) or OCDM IPC
+    (RDK) into the platform DRM stack. Recorded for every SbDrmGetMetrics() call
+    when the underlying SbDrmSystem is valid, including calls that return null
+    or empty. It is usually called after DRM sessions have populated the
+    metrics, so the payload can be larger than for a newly created DRM system.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard MIME and key system capability query latency. -->
