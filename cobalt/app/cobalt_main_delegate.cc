@@ -120,7 +120,7 @@ CobaltMainDelegate::~CobaltMainDelegate() {
 
 #if BUILDFLAG(IS_STARBOARD)
 // static
-void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
+void CobaltMainDelegate::ApplyGpuShaderDiskCache(
     base::CommandLine* command_line,
     bool is_visible,
     std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas) {
@@ -225,7 +225,7 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
   // PostEarlyInitialization() also runs in child processes (where
   // browser_client_ is null). In the browser process, resolve quotas once
   // (logging any warnings/errors) and cache the pre-mutation result before
-  // Starboard's ApplyPreloadGpuShaderDiskCache() rewrites
+  // Starboard's ApplyGpuShaderDiskCache() rewrites
   // --gpu-disk-cache-size-kb so later browser-side quota readers and startup
   // UMAs observe the same allocation result.
   std::optional<CobaltContentBrowserClient::CacheQuotas> startup_quotas;
@@ -237,8 +237,8 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
     browser_client_->SetStartupCacheQuotas(*startup_quotas);
   }
 #if BUILDFLAG(IS_STARBOARD)
-  ApplyPreloadGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(),
-                                 is_visible_, startup_quotas);
+  ApplyGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(), is_visible_,
+                          startup_quotas);
 #endif  // BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_ANDROID)
 

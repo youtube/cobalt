@@ -168,7 +168,7 @@ constexpr int kMaxHttpCacheQuotaBytes = 1024 * kMiB;
 constexpr uint32_t kGeneratedCodeCacheBytes = 5u * kMiB;
 constexpr int kMinCodeCacheQuotaBytes = 1 * kMiB;
 constexpr int kMaxCodeCacheQuotaBytes = 1024 * kMiB;
-constexpr uint32_t kPreloadGrShaderDiskCacheBytes = 2u * kMiB;
+constexpr uint32_t kGrShaderDiskCacheBytes = 2u * kMiB;
 // Directory headroom for index files, persistent metrics, and metadata
 // (matching Cobalt 25's 1 << 20 reserve).
 constexpr uint32_t kCacheDirectoryHeadroomBytes = 1u * kMiB;
@@ -233,7 +233,7 @@ uint32_t GetConfiguredGpuShaderCacheBytes(bool gpu_cache_enabled,
                                           bool is_visible,
                                           const base::CommandLine& command_line,
                                           bool log_warnings_and_errors) {
-  uint32_t gpu_bytes = gpu_cache_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
+  uint32_t gpu_bytes = gpu_cache_enabled ? kGrShaderDiskCacheBytes : 0u;
 #if BUILDFLAG(IS_STARBOARD)
   if (gpu_feature_enabled) {
     const int size_kb = ::features::kCobaltGpuShaderDiskCacheSizeKb.Get();
@@ -885,7 +885,7 @@ CobaltContentBrowserClient::ResolveCacheQuotas(
   const bool gpu_cache_enabled =
       IsPreloadGpuShaderDiskCacheEnabled(command_line) || gpu_feature_enabled;
   const uint32_t default_gpu_bytes =
-      gpu_cache_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
+      gpu_cache_enabled ? kGrShaderDiskCacheBytes : 0u;
 
   quotas.http_cache_bytes =
       GetConfiguredHttpCacheBytes(command_line, log_warnings_and_errors);

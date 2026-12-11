@@ -278,7 +278,9 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.outcome, Outcome::kOverBudgetResetToDefaults);
   }
 
-  // 6. Visible launches ignore --gpu-disk-cache-size-kb and count 2 MiB.
+  // 6. Visible launches ignore --gpu-disk-cache-size-kb and count 2 MiB
+  // unless --disable-preload-gpu-shader-disk-cache is set (in which case 0 B
+  // is reserved and the 2 MiB goes to HTTP cache).
   {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "8192");
@@ -287,6 +289,16 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
     EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
     EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 0u);
+    EXPECT_EQ(quotas.http_cache_bytes, 11u * 1024 * 1024);
+    EXPECT_EQ(quotas.excess_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
   }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
@@ -322,10 +334,10 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
 
 #if BUILDFLAG(IS_STARBOARD)
 // Verifies the Starboard DIR_CACHE quota reconciliation journey when
-// kCobaltGpuShaderDiskCache is enabled on visible launches: custom feature
-// sizes and CLI overrides are honored within the 24 MiB budget, over-budget
-// configurations reset to defaults, and 2 MiB stays reserved even when
-// preload-only shader caching is disabled.
+// kCobaltGpuShaderDiskCache is enabled on both visible and preload launches:
+// custom feature sizes and CLI overrides are honored within the 24 MiB budget,
+// over-budget configurations reset to defaults, and 2 MiB stays reserved even
+// when preload-only shader caching is disabled.
 TEST_F(CobaltContentBrowserClientTest,
        ResolveCacheQuotasWithGpuShaderDiskCacheFeature) {
   using Outcome = CobaltContentBrowserClient::CacheQuotaAllocationOutcome;
@@ -428,6 +440,73 @@ TEST_F(CobaltContentBrowserClientTest,
     EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
     EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
     EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+
+  // 7. Preload launches (is_visible=false) with the feature enabled reserve
+  // 2 MiB by default and honor custom size_kb / CLI overrides.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "512");
+    const auto cli_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(cli_quotas.gpu_shader_cache_bytes, 512u * 1024);
+    EXPECT_EQ(cli_quotas.http_cache_bytes, 10u * 1024 * 1024 + 512u * 1024);
+    EXPECT_EQ(cli_quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+
+  // 8. Preload launches (is_visible=false) with --disable-preload-gpu-shader-
+  // disk-cache still reserve 2 MiB and honor custom size_kb / CLI overrides
+  // while kCobaltGpuShaderDiskCache is enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "512");
+    const auto cli_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(cli_quotas.gpu_shader_cache_bytes, 512u * 1024);
+    EXPECT_EQ(cli_quotas.http_cache_bytes, 10u * 1024 * 1024 + 512u * 1024);
+    EXPECT_EQ(cli_quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
   }
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
@@ -732,7 +811,7 @@ class CobaltStartupCacheQuotasTest : public content::ShellTestBase {};
 
 // Verifies the preload launch journey where an over-budget
 // --gpu-disk-cache-size-kb switch is resolved and cached before
-// ApplyPreloadGpuShaderDiskCache() rewrites the process command line,
+// ApplyGpuShaderDiskCache() rewrites the process command line,
 // ensuring NetworkContext, JS code cache, and startup UMAs still observe
 // the pre-mutation reset quotas.
 TEST_F(CobaltStartupCacheQuotasTest,
@@ -754,7 +833,7 @@ TEST_F(CobaltStartupCacheQuotasTest,
       24u * 1024 * 1024, /*is_visible=*/false,
       *scoped_command_line.GetProcessCommandLine()));
 
-  // Simulate ApplyPreloadGpuShaderDiskCache() rewriting the switch to 2048 KB.
+  // Simulate ApplyGpuShaderDiskCache() rewriting the switch to 2048 KB.
   // Without cached startup quotas, re-resolving would fit in 24 MiB (4 MiB
   // HTTP + 10 MiB JS + 2 MiB GPU + 8 MiB fixed).
   scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
