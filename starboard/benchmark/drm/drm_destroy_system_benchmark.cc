@@ -51,15 +51,14 @@ void BM_DrmDestroySystem(::benchmark::State& state, const char* key_system) {
 // Explicit iteration counts bound total runtime and provide a uniform 20-sample
 // run across platforms, since every iteration also runs the untimed
 // SbDrmCreateSystem().
-#define DRM_DESTROY_SYSTEM_BENCHMARK(name, key_system)     \
-  BENCHMARK_CAPTURE(BM_DrmDestroySystem, name, key_system) \
-      ->UseManualTime()                                    \
-      ->Unit(::benchmark::kMicrosecond)                    \
-      ->Iterations(20);
-
-DRM_BENCHMARK_KEY_SYSTEMS(DRM_DESTROY_SYSTEM_BENCHMARK)
-
-#undef DRM_DESTROY_SYSTEM_BENCHMARK
+[[maybe_unused]] const bool kRegistered =
+    RegisterDrmBenchmarks("BM_DrmDestroySystem",
+                          BM_DrmDestroySystem,
+                          [](::benchmark::internal::Benchmark* benchmark) {
+                            benchmark->UseManualTime()
+                                ->Unit(::benchmark::kMicrosecond)
+                                ->Iterations(20);
+                          });
 
 }  // namespace
 }  // namespace starboard

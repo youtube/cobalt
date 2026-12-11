@@ -16,10 +16,19 @@
 #define STARBOARD_BENCHMARK_DRM_DRM_BENCHMARK_HELPER_H_
 
 #include "starboard/drm.h"
+#include "third_party/google_benchmark/src/include/benchmark/benchmark.h"
 
-// Applies |X| to every DRM key system measured by the DRM benchmarks, as
-// X(name, key_system). Each benchmark file defines its own registration macro
-// and expands this list once, so that all SbDrm benchmarks cover the same key
+namespace starboard {
+
+// A DRM key system measured by the DRM benchmarks. |name| is the suffix of the
+// benchmark names, e.g. "BM_DrmCreateSystem/Widevine".
+struct DrmBenchmarkKeySystem {
+  const char* name;
+  const char* key_system;
+};
+
+// Every DRM key system measured by the DRM benchmarks, registered in this order
+// by RegisterDrmBenchmarks(), so that all SbDrm benchmarks cover the same key
 // systems. Key systems the platform does not support are skipped.
 //
 // "com.youtube.widevine.l3" selects software Widevine on Android and is also
@@ -29,13 +38,26 @@
 // "com.youtube.playready" is PlayReady and
 // "com.youtube.fairplay" is Apple TV's platform DRM, both under the names the
 // NPLB DRM tests use.
-#define DRM_BENCHMARK_KEY_SYSTEMS(X)       \
-  X(WidevineL3, "com.youtube.widevine.l3") \
-  X(Widevine, "com.widevine.alpha")        \
-  X(PlayReady, "com.youtube.playready")    \
-  X(FairPlay, "com.youtube.fairplay")
+inline constexpr DrmBenchmarkKeySystem kDrmBenchmarkKeySystems[] = {
+    {"WidevineL3", "com.youtube.widevine.l3"},
+    {"Widevine", "com.widevine.alpha"},
+    {"PlayReady", "com.youtube.playready"},
+    {"FairPlay", "com.youtube.fairplay"},
+};
 
-namespace starboard {
+// A DRM benchmark, which measures |key_system|.
+using DrmBenchmarkFunction = void (*)(::benchmark::State& state,
+                                      const char* key_system);
+
+// Registers |function| as "<name>/<key system name>" for each key system in
+// kDrmBenchmarkKeySystems, in order, and calls |configure| on each registered
+// benchmark to set its timing mode, unit and iteration count. Always returns
+// true, so that it can initialize a namespace-scope constant and register at
+// static initialization, like BENCHMARK_CAPTURE().
+bool RegisterDrmBenchmarks(
+    const char* name,
+    DrmBenchmarkFunction function,
+    void (*configure)(::benchmark::internal::Benchmark*));
 
 // Creates a DRM system for |key_system| whose callbacks do nothing. If that
 // succeeds, also records that this process has created a DRM system (see

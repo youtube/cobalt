@@ -25,7 +25,7 @@ namespace {
 // first encrypted playback after the app starts pays. Only one key system per
 // process can be measured this way, so it takes one sample per run; run it on
 // its own several times to collect more. By default it measures Widevine L3,
-// the first key system in DRM_BENCHMARK_KEY_SYSTEMS; if that is unsupported,
+// the first key system in kDrmBenchmarkKeySystems; if that is unsupported,
 // the next supported one is measured, and the rest skip.
 void BM_DrmCreateSystemCold(::benchmark::State& state, const char* key_system) {
   if (HasCreatedDrmSystem()) {
@@ -85,26 +85,26 @@ void BM_DrmCreateSystem(::benchmark::State& state, const char* key_system) {
 // benchmarks in other files depends on the order those files are linked in, so
 // a full run may not get a cold sample; run it on its own to be sure. If
 // another benchmark has already created a DRM system, it skips instead.
-#define DRM_CREATE_SYSTEM_COLD_BENCHMARK(name, key_system)    \
-  BENCHMARK_CAPTURE(BM_DrmCreateSystemCold, name, key_system) \
-      ->UseManualTime()                                       \
-      ->Unit(::benchmark::kMicrosecond)                       \
-      ->Iterations(1);
+[[maybe_unused]] const bool kColdRegistered =
+    RegisterDrmBenchmarks("BM_DrmCreateSystemCold",
+                          BM_DrmCreateSystemCold,
+                          [](::benchmark::internal::Benchmark* benchmark) {
+                            benchmark->UseManualTime()
+                                ->Unit(::benchmark::kMicrosecond)
+                                ->Iterations(1);
+                          });
 
 // Explicit iteration counts bound total runtime and provide a uniform 20-sample
 // run across platforms, since every iteration also runs the untimed
 // SbDrmDestroySystem().
-#define DRM_CREATE_SYSTEM_BENCHMARK(name, key_system)     \
-  BENCHMARK_CAPTURE(BM_DrmCreateSystem, name, key_system) \
-      ->UseManualTime()                                   \
-      ->Unit(::benchmark::kMicrosecond)                   \
-      ->Iterations(20);
-
-DRM_BENCHMARK_KEY_SYSTEMS(DRM_CREATE_SYSTEM_COLD_BENCHMARK)
-DRM_BENCHMARK_KEY_SYSTEMS(DRM_CREATE_SYSTEM_BENCHMARK)
-
-#undef DRM_CREATE_SYSTEM_BENCHMARK
-#undef DRM_CREATE_SYSTEM_COLD_BENCHMARK
+[[maybe_unused]] const bool kRegistered =
+    RegisterDrmBenchmarks("BM_DrmCreateSystem",
+                          BM_DrmCreateSystem,
+                          [](::benchmark::internal::Benchmark* benchmark) {
+                            benchmark->UseManualTime()
+                                ->Unit(::benchmark::kMicrosecond)
+                                ->Iterations(20);
+                          });
 
 }  // namespace
 }  // namespace starboard

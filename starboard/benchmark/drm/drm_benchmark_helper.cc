@@ -15,6 +15,7 @@
 #include "starboard/benchmark/drm/drm_benchmark_helper.h"
 
 #include <atomic>
+#include <string>
 
 #include "starboard/shared/starboard/drm/drm_test_helpers.h"
 
@@ -35,6 +36,18 @@ SbDrmSystem CreateBenchmarkDrmSystem(const char* key_system) {
 
 bool HasCreatedDrmSystem() {
   return g_has_created_drm_system;
+}
+
+bool RegisterDrmBenchmarks(
+    const char* name,
+    DrmBenchmarkFunction function,
+    void (*configure)(::benchmark::internal::Benchmark*)) {
+  for (const DrmBenchmarkKeySystem& key_system : kDrmBenchmarkKeySystems) {
+    configure(::benchmark::RegisterBenchmark(
+        std::string(name) + "/" + key_system.name, function,
+        key_system.key_system));
+  }
+  return true;
 }
 
 bool IsDrmKeySystemSupported(const char* key_system) {
