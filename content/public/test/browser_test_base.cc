@@ -146,10 +146,11 @@
 
 #include "base/debug/leak_annotations.h"
 #endif  // BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #include "base/test/test_suite.h"
 #include "content/public/browser/browser_main_runner.h"
-#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS)
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace content {
@@ -772,7 +773,8 @@ void BrowserTestBase::SetUp() {
 #endif  // BUILDFLAG(IS_COBALT)
 #endif  // BUILDFLAG(IS_ANDROID)
 
-#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+#if BUILDFLAG(IS_COBALT) && \
+    (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
   // Prevent fixture ScopedFeatureList destructors,
   // FeatureListScopedToEachTest::OnTestEnd(), and
   // ResetCommandLineBetweenTests::OnTestEnd() from tearing down or mutating
@@ -783,7 +785,7 @@ void BrowserTestBase::SetUp() {
     base::TestSuite::SetSkipGlobalTeardownForLeakedThreads(true);
   }
 #endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
-        // BUILDFLAG(IS_STARBOARD))
+        // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
 
   TearDownInProcessBrowserTestFixture();
 }

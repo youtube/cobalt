@@ -207,9 +207,10 @@
 #include "base/debug/asan_service.h"
 #endif
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
 #include "content/public/browser/browser_main_runner.h"
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS))
 
 namespace content {
 extern int GpuMain(MainFunctionParams);
@@ -1347,7 +1348,7 @@ void ContentMainRunnerImpl::Shutdown() {
   base::PermanentThreadAllowance::AllowBlocking();
 #endif
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
   // When BrowserMainRunner was leaked (for example in
   // ShellMainDelegate::RunProcess() during browser tests),
   // BrowserMainLoop::ShutdownThreadsAndCleanUp() never ran and background
@@ -1379,7 +1380,8 @@ void ContentMainRunnerImpl::Shutdown() {
     is_shutdown_ = true;
     return;
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS))
 
   mojo_ipc_support_.reset();
 
