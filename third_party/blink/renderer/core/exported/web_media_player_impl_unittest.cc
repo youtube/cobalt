@@ -45,10 +45,6 @@
 #include "media/base/test_helpers.h"
 #include "media/cdm/clear_key_cdm_common.h"
 #include "media/filters/pipeline_controller.h"
-#include "media/media_buildflags.h"
-#if BUILDFLAG(USE_STARBOARD_MEDIA)
-#include "media/starboard/starboard_renderer.h"
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/mojo/services/media_metrics_provider.h"
 #include "media/mojo/services/video_decode_stats_recorder.h"
 #include "media/mojo/services/watch_time_recorder.h"
@@ -92,6 +88,10 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "ui/gfx/geometry/size.h"
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "media/starboard/starboard_renderer.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace blink {
 
@@ -589,9 +589,11 @@ class WebMediaPlayerImplTest
 
   bool IsSuspended() { return wmpi_->pipeline_controller_->IsSuspended(); }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   bool IsPipelineRunning() {
     return wmpi_->pipeline_controller_->IsPipelineRunning();
   }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   bool IsStreaming() const { return wmpi_->IsStreaming(); }
 
