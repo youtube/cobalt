@@ -14,6 +14,7 @@
 
 #include "components/viz/common/quads/cobalt_direct_picture_renderer.h"
 
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -91,6 +92,11 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
         /*is_budgeted=*/true));
   }
 
+  std::vector<cc::CobaltInProcessImageRegistry::ScopedInProcessImage>
+  TakeRetainedImages() {
+    return std::move(retained_images_);
+  }
+
  private:
   const CobaltDirectPictureImagePayload* const payload_;
   std::vector<cc::CobaltInProcessImageRegistry::ScopedInProcessImage>
@@ -99,14 +105,65 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
 
 }  // namespace
 
-void DrawCobaltDirectPictureQuad(const PictureDrawQuad* quad,
-                                 SkCanvas* raster_canvas) {
+struct CobaltDirectPictureRetainedImages::Storage {
+  std::vector<cc::CobaltInProcessImageRegistry::ScopedInProcessImage> images;
+};
+
+CobaltDirectPictureRetainedImages::CobaltDirectPictureRetainedImages() =
+    default;
+CobaltDirectPictureRetainedImages::CobaltDirectPictureRetainedImages(
+    CobaltDirectPictureRetainedImages&&) = default;
+CobaltDirectPictureRetainedImages& CobaltDirectPictureRetainedImages::operator=(
+    CobaltDirectPictureRetainedImages&&) = default;
+CobaltDirectPictureRetainedImages::~CobaltDirectPictureRetainedImages() =
+    default;
+
+bool CobaltDirectPictureRetainedImages::empty() const {
+  return !storage_ || storage_->images.empty();
+}
+
+void CobaltDirectPictureRetainedImages::Append(
+    CobaltDirectPictureRetainedImages other) {
+  if (other.empty()) {
+    return;
+  }
+  if (empty()) {
+    storage_ = std::move(other.storage_);
+    return;
+  }
+  storage_->images.reserve(storage_->images.size() +
+                           other.storage_->images.size());
+  storage_->images.insert(
+      storage_->images.end(),
+      std::make_move_iterator(other.storage_->images.begin()),
+      std::make_move_iterator(other.storage_->images.end()));
+  other.storage_.reset();
+}
+
+void CobaltDirectPictureRetainedImages::Clear() {
+  storage_.reset();
+}
+
+void DrawCobaltDirectPictureQuad(
+    const PictureDrawQuad* quad,
+    SkCanvas* raster_canvas,
+    CobaltDirectPictureRetainedImages* out_retained_images) {
   if (!quad || !quad->display_item_list) {
     return;
   }
   DirectPictureImageProvider image_provider(quad->direct_picture_images.get());
   quad->display_item_list->Raster(raster_canvas, &image_provider,
                                   &quad->raster_inducing_scroll_offsets);
+  if (out_retained_images) {
+    auto retained = image_provider.TakeRetainedImages();
+    if (!retained.empty()) {
+      CobaltDirectPictureRetainedImages batch;
+      batch.storage_ =
+          std::make_unique<CobaltDirectPictureRetainedImages::Storage>();
+      batch.storage_->images = std::move(retained);
+      out_retained_images->Append(std::move(batch));
+    }
+  }
 }
 
 }  // namespace viz

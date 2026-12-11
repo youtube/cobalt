@@ -267,5 +267,139 @@ TEST(CobaltDirectPictureRendererTest, SkippedImagesAreNotDrawn) {
   EXPECT_EQ(SK_ColorBLUE, output.getColor(2, 2));
 }
 
+// Covers the user journey where Viz records a direct-mode PictureDrawQuad into
+// a deferred display list on the Viz compositor thread, ServiceTransferCache
+// concurrently evicts the backing GPU image, and the deferred display list is
+// dropped on the Viz thread before playback (for example during Reshape or
+// surface teardown). Passing CobaltDirectPictureRetainedImages keeps the image
+// alive past the deferred display list drop so final release always executes on
+// the GPU thread.
+TEST(CobaltDirectPictureRendererTest,
+     RetainedImagesOutliveDeferredCanvasDropAndReleaseOnGpuThread) {
+  base::Thread gpu_thread("TestGpuThread");
+  ASSERT_TRUE(gpu_thread.Start());
+
+  constexpr uint32_t kEntryId = 7002u;
+  auto tracker = std::make_unique<ReleaseTracker>();
+  tracker->pixels = std::make_unique<uint32_t[]>(4 * 4);
+  for (int i = 0; i < 16; ++i) {
+    tracker->pixels[i] = 0xFF11CC88u;
+  }
+
+  base::PlatformThreadId gpu_thread_id = base::kInvalidThreadId;
+  const SkImage* registered_raw_ptr = nullptr;
+  base::WaitableEvent registered_event;
+  gpu_thread.task_runner()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t entry_id, ReleaseTracker* tracker_ptr,
+             base::PlatformThreadId* out_gpu_tid, const SkImage** out_raw_ptr,
+             base::WaitableEvent* done) {
+            *out_gpu_tid = base::PlatformThread::CurrentId();
+            SkImageInfo info = SkImageInfo::MakeN32Premul(4, 4);
+            SkPixmap pixmap(info, tracker_ptr->pixels.get(), 4 * 4);
+            sk_sp<SkImage> image = SkImages::RasterFromPixmap(
+                pixmap, &TrackSkImageRelease, tracker_ptr);
+            *out_raw_ptr = image.get();
+            cc::CobaltInProcessImageRegistry::GetInstance().Register(
+                entry_id, std::move(image));
+            done->Signal();
+          },
+          kEntryId, tracker.get(), &gpu_thread_id, &registered_raw_ptr,
+          &registered_event));
+  registered_event.Wait();
+  ASSERT_NE(gpu_thread_id, base::PlatformThread::CurrentId());
+
+  class RecordingTestCanvas : public SkCanvas {
+   public:
+    RecordingTestCanvas() : SkCanvas(16, 16) {}
+    const sk_sp<const SkImage>& recorded_image() const {
+      return recorded_image_;
+    }
+
+   protected:
+    void onDrawImage2(const SkImage* image,
+                      SkScalar,
+                      SkScalar,
+                      const SkSamplingOptions&,
+                      const SkPaint*) override {
+      recorded_image_ = sk_ref_sp(image);
+    }
+    void onDrawImageRect2(const SkImage* image,
+                          const SkRect&,
+                          const SkRect&,
+                          const SkSamplingOptions&,
+                          const SkPaint*,
+                          SrcRectConstraint) override {
+      recorded_image_ = sk_ref_sp(image);
+    }
+
+   private:
+    sk_sp<const SkImage> recorded_image_;
+  };
+
+  cc::PaintImage lazy_image =
+      cc::PaintImageBuilder::WithDefault()
+          .set_id(cc::PaintImage::GetNextId())
+          .set_paint_image_generator(sk_make_sp<StubLazyPaintImageGenerator>(
+              SkImageInfo::MakeN32Premul(4, 4)))
+          .TakePaintImage();
+
+  auto display_list = base::MakeRefCounted<cc::DisplayItemList>();
+  display_list->StartPaint();
+  display_list->push<cc::DrawImageOp>(lazy_image, 0.f, 0.f);
+  display_list->EndPaintOfUnpaired(gfx::Rect(0, 0, 16, 16));
+  display_list->Finalize();
+
+  auto payload = base::MakeRefCounted<CobaltDirectPictureImagePayload>();
+  CobaltDirectPictureImageBinding binding;
+  binding.transfer_cache_id = kEntryId;
+  binding.filter_quality = cc::PaintFlags::FilterQuality::kLow;
+  payload->image_bindings.emplace(lazy_image.stable_id(), binding);
+
+  SharedQuadState sqs;
+  PictureDrawQuad quad;
+  quad.SetNew(&sqs, gfx::Rect(0, 0, 16, 16), gfx::Rect(0, 0, 16, 16),
+              /*needs_blending=*/false, gfx::RectF(0.f, 0.f, 16.f, 16.f),
+              gfx::Size(16, 16), /*nearest_neighbor=*/false,
+              gfx::Rect(0, 0, 16, 16), /*scale=*/1.f,
+              PictureDrawQuad::ImageAnimationMap(), display_list,
+              cc::ScrollOffsetMap());
+  quad.direct_picture_images = payload;
+
+  CobaltDirectPictureRetainedImages retained_images;
+  auto deferred_canvas = std::make_unique<RecordingTestCanvas>();
+  DrawCobaltDirectPictureQuad(&quad, deferred_canvas.get(), &retained_images);
+  ASSERT_FALSE(retained_images.empty());
+  ASSERT_EQ(registered_raw_ptr, deferred_canvas->recorded_image().get());
+
+  // Evict the entry from the registry on the GPU thread while the deferred
+  // canvas and caller-held CobaltDirectPictureRetainedImages are both alive.
+  base::WaitableEvent evicted;
+  gpu_thread.task_runner()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t id, const SkImage* expected, base::WaitableEvent* done) {
+            cc::CobaltInProcessImageRegistry::GetInstance().Unregister(
+                id, expected);
+            done->Signal();
+          },
+          kEntryId, base::Unretained(registered_raw_ptr), &evicted));
+  evicted.Wait();
+
+  // Dropping the deferred canvas on the Viz (test main) thread must not drop
+  // the last SkImage reference while |retained_images| is still alive.
+  deferred_canvas.reset();
+  EXPECT_FALSE(tracker->released_event.IsSignaled());
+
+  // Clearing |retained_images| bounces the final SkImage drop to the GPU
+  // thread.
+  retained_images.Clear();
+  tracker->released_event.Wait();
+  EXPECT_EQ(gpu_thread_id,
+            tracker->release_thread_id.load(std::memory_order_acquire));
+  gpu_thread.Stop();
+}
+
 }  // namespace
 }  // namespace viz

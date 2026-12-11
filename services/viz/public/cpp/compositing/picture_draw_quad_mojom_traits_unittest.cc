@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <memory>
+#include <vector>
 
 #include "base/memory/scoped_refptr.h"
 #include "build/build_config.h"
@@ -130,6 +131,63 @@ TEST(PictureDrawQuadMojomTraitsTest, RejectsMismatchedProcessNonce) {
   EXPECT_TRUE(ConsumeCobaltInProcessPictureQuadPayload(payload_id, valid_nonce,
                                                        &output_quad));
   EXPECT_EQ(display_list.get(), output_quad.display_item_list.get());
+}
+
+// Covers the user journey where two frame sinks submit direct-mode
+// PictureDrawQuads concurrently and one sink's frame is consumed after more
+// than 1,024 subsequent quads have been registered and consumed: the older live
+// payload must remain consumable instead of being prematurely evicted, while
+// genuinely unconsumed orphan payloads remain bounded at 1,024 entries.
+TEST(PictureDrawQuadMojomTraitsTest,
+     OutOfOrderConsumptionPreservesLivePayloadAndBoundsUnconsumedOrphans) {
+  SharedQuadState sqs;
+  auto display_list = base::MakeRefCounted<cc::DisplayItemList>();
+  display_list->StartPaint();
+  display_list->EndPaintOfUnpaired(gfx::Rect(0, 0, 64, 64));
+  display_list->Finalize();
+
+  PictureDrawQuad input_quad;
+  input_quad.SetNew(&sqs, gfx::Rect(0, 0, 64, 64), gfx::Rect(0, 0, 64, 64),
+                    /*needs_blending=*/false, gfx::RectF(0.f, 0.f, 64.f, 64.f),
+                    gfx::Size(64, 64), /*nearest_neighbor=*/false,
+                    gfx::Rect(0, 0, 64, 64), /*scale=*/1.f,
+                    PictureDrawQuad::ImageAnimationMap(), display_list,
+                    cc::ScrollOffsetMap());
+
+  const uint64_t valid_nonce = GetCobaltInProcessPictureQuadProcessNonce();
+  const uint64_t live_id =
+      RegisterCobaltInProcessPictureQuadPayload(input_quad);
+
+  // Register and immediately consume >1,024 subsequent payloads out of order
+  // with respect to |live_id|.
+  for (int i = 0; i < 1100; ++i) {
+    const uint64_t transient_id =
+        RegisterCobaltInProcessPictureQuadPayload(input_quad);
+    PictureDrawQuad consumed_quad;
+    ASSERT_TRUE(ConsumeCobaltInProcessPictureQuadPayload(
+        transient_id, valid_nonce, &consumed_quad));
+  }
+
+  // |live_id| must still be present and consumable.
+  PictureDrawQuad live_out_quad;
+  ASSERT_TRUE(ConsumeCobaltInProcessPictureQuadPayload(live_id, valid_nonce,
+                                                       &live_out_quad));
+  EXPECT_EQ(display_list.get(), live_out_quad.display_item_list.get());
+
+  // Verify genuinely unconsumed entries still evict the oldest entry past the
+  // 1,024 cap, then drain the remaining entries cleanly.
+  std::vector<uint64_t> orphan_ids;
+  orphan_ids.reserve(1025);
+  for (int i = 0; i < 1025; ++i) {
+    orphan_ids.push_back(RegisterCobaltInProcessPictureQuadPayload(input_quad));
+  }
+  PictureDrawQuad orphan_out_quad;
+  EXPECT_FALSE(ConsumeCobaltInProcessPictureQuadPayload(
+      orphan_ids.front(), valid_nonce, &orphan_out_quad));
+  for (size_t i = 1; i < orphan_ids.size(); ++i) {
+    EXPECT_TRUE(ConsumeCobaltInProcessPictureQuadPayload(
+        orphan_ids[i], valid_nonce, &orphan_out_quad));
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
