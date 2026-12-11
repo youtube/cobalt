@@ -115,6 +115,22 @@ NdkAudioMode GetNdkAudioMode(
           .value_or(static_cast<int>(NdkAudioMode::kDisabled)));
 }
 
+AudioRendererSinkAndroid::NdkAudioPullSinkMode ToNdkAudioPullSinkMode(
+    NdkAudioMode mode) {
+  switch (mode) {
+    case NdkAudioMode::kPullSink:
+      return AudioRendererSinkAndroid::NdkAudioPullSinkMode::kLowLatency;
+    case NdkAudioMode::kPullSinkPerformanceModeNone:
+      return AudioRendererSinkAndroid::NdkAudioPullSinkMode::
+          kPerformanceModeNone;
+    case NdkAudioMode::kDisabled:
+    case NdkAudioMode::kAudioTrack:
+      // Intentionally fall through to return kDisabled.
+      break;
+  }
+  return AudioRendererSinkAndroid::NdkAudioPullSinkMode::kDisabled;
+}
+
 // On some platforms tunnel mode is only supported in the secure pipeline.  Set
 // the following variable to true to force creating a secure pipeline in tunnel
 // mode, even for clear content.
@@ -475,16 +491,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         return nullptr;
       };
 
-      const bool enable_ndk_audio_pull_sink =
-          GetNdkAudioMode(experimental_features) == NdkAudioMode::kPullSink;
-
       AudioRendererSinkAndroid::Options sink_options;
       sink_options.tunnel_mode_audio_session_id = tunnel_mode_audio_session_id;
       sink_options.enable_video_renderer_vsp_adjustment =
           enable_video_renderer_vsp_adjustment;
       sink_options.allow_flush_during_seek =
           allow_flush_audio_track_during_seek;
-      sink_options.enable_ndk_audio_pull_sink = enable_ndk_audio_pull_sink;
+      sink_options.ndk_audio_pull_sink_mode =
+          ToNdkAudioPullSinkMode(GetNdkAudioMode(experimental_features));
       sink_options.audio_track_options.allow_audio_writing_on_pause =
           allow_audio_writing_on_pause;
       sink_options.audio_track_options.pause_using_audio_track_state =
