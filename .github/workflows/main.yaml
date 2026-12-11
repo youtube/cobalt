@@ -63,7 +63,7 @@ jobs:
       PLATFORM: ${{ inputs.platform }}
     if: |
       github.event.action != 'labeled' ||
-      (github.event.pull_request.merged == false && (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test'))
+      (github.event.pull_request.merged == false && (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test' || github.event.label.name == 'runcheck'))
     timeout-minutes: 10
     steps:
       - name: Restore CI Essentials
@@ -976,7 +976,7 @@ jobs:
         needs.browser-test-on-host.result == 'failure'
       ) }}
     permissions: {}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_failed_tests
     env:
       TEST_RESULTS_KEY: ${{ matrix.platform }}_${{ matrix.name }}_test_results
@@ -1157,7 +1157,7 @@ jobs:
       - linux-e2e-test
     if: ${{ !cancelled() && needs.initialize.result == 'success' }}
     permissions: {}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_tests_passing
     strategy:
       matrix:

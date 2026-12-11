@@ -98,6 +98,7 @@ test("nplb") {
     # These helper files are used by the player tests.
     "posix_compliance/posix_thread_helpers.cc",
     "posix_compliance/posix_thread_helpers.h",
+    "vertical_video_test.cc",
   ]
 
   # All platforms use the Starboard Media functionality.
@@ -158,6 +159,7 @@ test("nplb") {
       "posix_compliance/posix_epoll_wait_test.cc",
       "posix_compliance/posix_eventfd_test.cc",
       "posix_compliance/posix_fcntl_test.cc",
+      "posix_compliance/posix_fdatasync_test.cc",
       "posix_compliance/posix_fdopendir_test.cc",
       "posix_compliance/posix_file_can_open_test.cc",
       "posix_compliance/posix_file_close_test.cc",
@@ -336,7 +338,6 @@ test("nplb") {
       "time_zone_get_name_test.cc",
       "ui_navigation_test.cc",
       "undefined_behavior_test.cc",
-      "vertical_video_test.cc",
       "window_create_test.cc",
       "window_destroy_test.cc",
       "window_get_diagonal_size_in_inches_test.cc",

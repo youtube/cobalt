@@ -178,7 +178,8 @@ Always run the pretty print utility on this file after editing:
   <owner>yijiazhang@google.com</owner>
   <summary>
     Records the outcome of variations experiment configuration loading during
-    startup.
+    startup, including when the compiled-in field trial testing config is
+    applied instead of the persisted Finch experiment config.
   </summary>
 </histogram>
 
@@ -442,6 +443,39 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the allocation unit of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetBufferAllocationUnit() (exact 1-MiB buckets from 0 to
+    32 MiB; values 33 MiB and above are recorded in the overflow bucket). Values
+    are truncated to MiB, with positive sub-MiB values clamped to 1 MiB so that
+    bucket 0 uniquely represents on-demand allocation without fixed pool
+    increments. Recorded during DecoderBufferAllocator initialization (skipped
+    when CobaltDisableDecoderBufferAllocator is enabled).
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.InitialBufferCapacity" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the initial capacity of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetInitialBufferCapacity() as a sparse histogram of exact
+    MiB values. Values are truncated to MiB, with positive sub-MiB values
+    clamped to 1 MiB so that bucket 0 uniquely represents no initial
+    pre-allocation. Recorded during DecoderBufferAllocator initialization
+    (skipped when CobaltDisableDecoderBufferAllocator is enabled).
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.IsBufferPoolAllocateOnDemand" enum="Boolean"
     expires_after="never">
   <owner>sideboard@google.com</owner>
@@ -512,6 +546,21 @@ Always run the pretty print utility on this file after editing:
     the first call was slow in only some runs, and other Starboard code (such as
     SbPlayer's own audio sinks) may already have warmed up the platform audio
     stack, so the first call recorded here isn't reliably cold.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard MIME and key system capability query latency. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by SbMediaCanPlayMimeAndKeySystem() via
+    DefaultSbMediaInterface (covering MediaSource.isTypeSupported(),
+    HTMLMediaElement.canPlayType(), EME key system selection, MediaCapabilities,
+    MimeUtil, and splash video support checks). Recorded for a 10% subsample of
+    calls.
   </summary>
 </histogram>
 

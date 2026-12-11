@@ -63,7 +63,8 @@ class MEDIA_EXPORT SbMediaInterface {
 };
 
 // DefaultSbMediaInterface is the production implementation of SbMediaInterface
-// that forwards all calls directly to the corresponding Starboard C functions.
+// that forwards calls to the corresponding Starboard C functions and records
+// UMA metrics where applicable.
 //
 // Lifetime and ownership:
 // Managed as a base::NoDestructor static singleton in GetSbMediaInterface().

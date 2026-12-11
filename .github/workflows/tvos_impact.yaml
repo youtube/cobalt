@@ -8,11 +8,7 @@ run-name: tvOS Impact (#${{ github.event.pull_request.number }} @ ${{ github.eve
 
 on:
   pull_request:
-    types:
-      - opened
-      - reopened
-      - synchronize
-      - ready_for_review
+    types: [opened, reopened, synchronize, ready_for_review]
     branches:
       - main
       - staging
@@ -34,7 +30,6 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       pull-requests: read
     outputs:
       always_affects_tvos: ${{ steps.check.outputs.always_affects_tvos }}
@@ -60,8 +55,6 @@ jobs:
     needs: check-paths
     if: needs.check-paths.outputs.always_affects_tvos == 'false'
     runs-on: [self-hosted, chrobalt-linux-runner]
-    permissions:
-      contents: read
     timeout-minutes: 20
     # Keeps the run's conclusion success on timeout, so the label is applied.
     continue-on-error: true
@@ -162,10 +155,8 @@ jobs:
   # treats a missing result as a cancelled run.
   report:
     needs: [check-paths, analyze-tvos-impact]
-    if: always() && !cancelled()
+    if: always() && !cancelled() && needs.check-paths.result != 'skipped'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Write Result
         env:

@@ -262,6 +262,65 @@ TEST(LayerTreeSettings, CobaltAnimationTileLookaheadSettings) {
         settings_disabled.gpu_rasterization_skewport_target_time_in_seconds);
   }
 }
+
+TEST(LayerTreeSettings, CobaltMaxMemoryForPrepaintGatesCutoff) {
+  auto generate_settings = [] {
+    return GenerateLayerTreeSettings(
+        /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+        /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+  };
+  {
+    // Default (enabled, 0%): no prepaint budget and required-only cutoff.
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY,
+              policy.priority_cutoff_when_visible);
+    EXPECT_EQ(0u, generate_settings().max_memory_for_prepaint_percentage);
+  }
+  {
+    // A non-zero budget also switches the cutoff to allow prepaint tiles.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMaxMemoryForPrepaint,
+        {{"CobaltMaxMemoryForPrepaint_percentage", "50"}});
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE,
+              policy.priority_cutoff_when_visible);
+    EXPECT_EQ(50u, generate_settings().max_memory_for_prepaint_percentage);
+  }
+  {
+    // Negative budgets are clamped to 0 and keep the required-only cutoff.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMaxMemoryForPrepaint,
+        {{"CobaltMaxMemoryForPrepaint_percentage", "-5"}});
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY,
+              policy.priority_cutoff_when_visible);
+    EXPECT_EQ(0u, generate_settings().max_memory_for_prepaint_percentage);
+  }
+  {
+    // Budgets above 100% are clamped to 100.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltMaxMemoryForPrepaint,
+        {{"CobaltMaxMemoryForPrepaint_percentage", "150"}});
+    EXPECT_EQ(100u, generate_settings().max_memory_for_prepaint_percentage);
+  }
+  {
+    // Disabled: upstream budget and upstream cutoff.
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(
+        base::features::kCobaltMaxMemoryForPrepaint);
+    auto policy =
+        GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256), gfx::Size(), 1.f);
+    EXPECT_EQ(gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE,
+              policy.priority_cutoff_when_visible);
+    EXPECT_GT(generate_settings().max_memory_for_prepaint_percentage, 0u);
+  }
+}
 #endif
 
 }  // namespace blink

@@ -32,13 +32,6 @@ BASE_FEATURE(kTestFinchFeature,
 const base::FeatureParam<std::string> kTestFinchFeatureParam{
     &kTestFinchFeature, "TestFinchFeatureParam", ""};
 
-BASE_FEATURE(kEnableUserAgentFinchToken,
-             "EnableUserAgentFinchToken",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-const base::FeatureParam<std::string> kUserAgentFinchTokenParam{
-    &kEnableUserAgentFinchToken, "token", ""};
-
 BASE_FEATURE(kHangReporting,
              "HangReporting",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -221,7 +214,7 @@ const base::FeatureParam<int> kCobaltFreezeOnBackgroundDelayMs{
 
 BASE_FEATURE(kCobaltFlushStorageOnFreeze,
              "CobaltFlushStorageOnFreeze",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltProcessStateSummary,
@@ -286,6 +279,24 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltDeferAfterStartupTasks,
                    "CobaltDeferAfterStartupTasks_failsafe_delay",
                    base::Milliseconds(8500));
+
+BASE_FEATURE(kCobaltStabilityPmaPeriodicFlush,
+             "CobaltStabilityPmaPeriodicFlush",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Finch flattens params across features into one namespace, so param names are
+// prefixed with the feature name (go/cobalt-finch-setup#naming-style-guide).
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaInitialFlushDelaySec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec",
+                   0);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltStabilityPmaFlushIntervalSec,
+                   &kCobaltStabilityPmaPeriodicFlush,
+                   "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
+                   0);
 
 }  // namespace features
 }  // namespace cobalt
