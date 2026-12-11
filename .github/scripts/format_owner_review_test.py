@@ -99,7 +99,9 @@ class FormatOwnerReviewTest(unittest.TestCase):
            "![tracker](https://evil.example/a.png)\n"
            "```mermaid\ngraph TD; A-->B;\n```\n"
            "Token ghp_123456789012345678901234567890\n"
-           "```suggestion\nrun: evil\n```")
+           "```suggestion\nrun: evil\n```\n"
+           "   ```suggestion\nrun: indented\n```\n"
+           "````suggestion\nrun: four\n````")
     cleaned = sanitize_markdown(raw, max_chars=4000, disallow_suggestions=True)
     self.assertNotIn("\ufeff", cleaned)
     self.assertIn("`@youtube/cobalt-ci-owners`", cleaned)
@@ -110,8 +112,10 @@ class FormatOwnerReviewTest(unittest.TestCase):
     self.assertNotIn("mermaid", cleaned)
     self.assertNotIn("ghp_1234567890", cleaned)
     self.assertIn("[REDACTED]", cleaned)
-    self.assertNotIn("```suggestion", cleaned)
+    self.assertNotIn("suggestion", cleaned)
     self.assertIn("```\nrun: evil\n```", cleaned)
+    self.assertIn("```\nrun: indented\n```", cleaned)
+    self.assertIn("````\nrun: four\n````", cleaned)
 
   def test_caps_comment_count(self):
     diff = "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1,0 +1,40 @@\n" + "".join(

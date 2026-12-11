@@ -36,8 +36,8 @@ _TOKEN_RE = re.compile(r'\b(?:'
                        r')\b')
 _MERMAID_BLOCK_RE = re.compile(r'```[ \t]*mermaid\b[^\n]*\n.*?```',
                                re.DOTALL | re.IGNORECASE)
-_SUGGESTION_FENCE_RE = re.compile(r'(^|\n)```[ \t]*suggestion\b[^\n]*',
-                                  re.IGNORECASE)
+_SUGGESTION_FENCE_RE = re.compile(
+    r'(^|\n)[ \t]{0,3}(`{3,})[ \t]*suggestion\b[^\n]*', re.IGNORECASE)
 _MD_IMAGE_RE = re.compile(r'!\[[^\]]*\]\([^)]*\)|!\[[^\]]*\]\[[^\]]*\]')
 _HTML_TAG_RE = re.compile(r'</?[A-Za-z][^>]*>')
 _MENTION_RE = re.compile(
@@ -96,7 +96,7 @@ def sanitize_markdown(text: str, *, max_chars: int,
   text = _TOKEN_RE.sub('[REDACTED]', text)
   text = _MERMAID_BLOCK_RE.sub('', text)
   if disallow_suggestions:
-    text = _SUGGESTION_FENCE_RE.sub(r'\1```', text)
+    text = _SUGGESTION_FENCE_RE.sub(r'\1\2', text)
 
   parts = _CODE_SPAN_RE.split(text)
   for idx in range(0, len(parts), 2):

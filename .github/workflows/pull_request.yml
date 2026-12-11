@@ -238,7 +238,7 @@ jobs:
             checkout -q --detach FETCH_HEAD
           rm -rf "${pr_src}/.git"
           find "${pr_src}" -type l -delete
-          find "${pr_src}" -iname 'GEMINI.md' -delete
+          find "${pr_src}" -type f -iname 'GEMINI.md' -delete
           chmod -R a-w "${pr_src}" .agent .github
 
       - name: 'Configure Gemini CLI settings'
