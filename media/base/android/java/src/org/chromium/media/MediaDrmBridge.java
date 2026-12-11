@@ -779,6 +779,10 @@ public class MediaDrmBridge {
      * @param optionalParameters Optional parameters to pass to the DRM plugin.
      * @return the key request.
      */
+    // SuppressLint("NewApi"): the catch of MediaDrm.SessionException (API 29) below is a catch
+    // clause, which cannot be SDK-guarded. It is runtime-safe on API 28 because the exception type
+    // is resolved lazily by ART and is only ever thrown on Q+.
+    @SuppressLint("NewApi")
     private MediaDrm.@Nullable KeyRequest getKeyRequest(
             SessionId sessionId,
             byte @Nullable [] data,
