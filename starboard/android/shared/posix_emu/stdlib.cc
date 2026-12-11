@@ -17,6 +17,8 @@
 #include <malloc.h>
 #include <stdlib.h>
 
+#include "starboard/configuration.h"
+
 ///////////////////////////////////////////////////////////////////////////////
 // Implementations below exposed externally in pure C for emulation.
 ///////////////////////////////////////////////////////////////////////////////
@@ -24,7 +26,10 @@
 extern "C" {
 
 #if __ANDROID_API__ < 28
-void* aligned_alloc(size_t alignment, size_t size) {
+// bionic only has aligned_alloc from API 28. Exported so that a non-Evergreen
+// Cobalt library, which resolves its libc symbols through the shared Starboard
+// library, finds it.
+SB_EXPORT_PLATFORM void* aligned_alloc(size_t alignment, size_t size) {
   if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
     errno = EINVAL;
     return nullptr;

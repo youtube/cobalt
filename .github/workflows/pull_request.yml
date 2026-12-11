@@ -6,7 +6,7 @@ name: 'Pull Request Automation'
 
 on: # zizmor: ignore[dangerous-triggers]
   pull_request_target:
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
 
 permissions:
   contents: read
@@ -14,7 +14,10 @@ permissions:
 jobs:
   ci-shepherd-anchor:
     name: Initialize CI Shepherd Anchor
-    if: github.event_name == 'pull_request_target'
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     concurrency:
       group: ${{ github.workflow }}-ci-shepherd-anchor @ ${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: true
