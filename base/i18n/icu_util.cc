@@ -439,13 +439,14 @@ bool InitializeICU() {
 #elif (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_FILE)
 #if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
   // Don't map icudtl.dat a second time.
-  if (IsICUDataSet()) {
-    return DoCommonInitialization();
+  if (!IsICUDataSet() && !InitializeICUFromDataFile()) {
+    return false;
   }
-#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+#else
   if (!InitializeICUFromDataFile()) {
     return false;
   }
+#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #else
 #error Unsupported ICU_UTIL_DATA_IMPL value
 #endif  // (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_STATIC)
