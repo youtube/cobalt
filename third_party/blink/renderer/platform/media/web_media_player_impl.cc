@@ -2039,14 +2039,14 @@ void WebMediaPlayerImpl::OnError(media::PipelineStatus status) {
       status.message().find(
           media::StarboardRenderer::kSbPlayerCapabilityChangedErrorMessage) !=
           std::string_view::npos;
-#else
-  constexpr bool keep_pipeline_alive_while_paused = false;
-#endif
-
-  if (!keep_pipeline_alive_while_paused) {
-    // PipelineController::Stop() is idempotent.
-    pipeline_controller_->Stop();
+  if (keep_pipeline_alive_while_paused) {
+    UpdatePlayState();
+    return;
   }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
+  // PipelineController::Stop() is idempotent.
+  pipeline_controller_->Stop();
 
   UpdatePlayState();
 }
