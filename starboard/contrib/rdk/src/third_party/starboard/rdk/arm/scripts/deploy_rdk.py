@@ -48,6 +48,8 @@ PLATFORM = "evergreen-arm-hardfp-rdk"
 DEFAULT_REMOTE_DIR = "/data/out_cobalt"
 TEST_REMOTE_DIR = "/data/test"
 MIN_SYSTEM_SOFTWARE_VERSION = "20260420"
+# Printed on the device after the archive is extracted.
+EXTRACTED_MARKER = "deploy_rdk: extracted"
 
 
 def run_command(
@@ -177,11 +179,16 @@ def package_and_deploy(
 
     if deps_file and deps_file.exists():
         tar_cmd = ["tar", "-czvf", archive_name, "-C", str(out_dir), "-T", str(deps_file)]
+        extras = []
         if not is_test:
-            tar_cmd.append("libloader_app.so")
+            extras.append("libloader_app.so")
         build_info = out_dir / "gen/build_info.json"
         if build_info.exists():
-            tar_cmd.append("gen/build_info.json")
+            extras.append("gen/build_info.json")
+        # tar stores a file that is listed twice as a hard link to itself, which
+        # BusyBox tar (RDK 7) fails to extract, so skip what deps_file lists.
+        listed = {os.path.normpath(dep) for dep in deps_file.read_text().split()}
+        tar_cmd += [extra for extra in extras if extra not in listed]
     else:
         if deps_file:
             print(f"Warning: deps_file {deps_file} not found.")
@@ -209,8 +216,14 @@ def package_and_deploy(
         "tar -xzf archive.tar.gz",
         "rm archive.tar.gz",
         f"chmod -R 777 {remote_dir}",
+        f"echo {EXTRACTED_MARKER}",
     ]
-    run_remote_command(" && ".join(extract_cmds), device_id, device_ip)
+    # adb shell on the device does not pass on the exit status of the remote
+    # command, so look for the marker instead.
+    output = run_remote_command(" && ".join(extract_cmds), device_id, device_ip)
+    if EXTRACTED_MARKER not in output:
+        print("Error: Failed to extract the archive on the device.")
+        sys.exit(1)
 
 
 def ensure_dolby_vision_policy(device_id: Optional[str], device_ip: Optional[str]) -> None:
@@ -635,7 +648,8 @@ def check_and_switch_cobalt_version(device_id: Optional[str], device_ip: Optiona
         run_remote_command("chCobalt custom_cobalt", device_id, device_ip)
 
         print("Device is being rebooted to apply changes...")
-        run_remote_command("bash -l -c 'reboot'", device_id, device_ip, check=False)
+        # By its full path: /sbin is not in the PATH of a login shell.
+        run_remote_command("/sbin/reboot", device_id, device_ip, check=False)
 
         print("Waiting 30 seconds for the device to reboot...")
         time.sleep(30)
@@ -673,7 +687,7 @@ def revert_to_cobalt_25(device_id: Optional[str], device_ip: Optional[str]) -> N
 
     print("Running 'chCobalt c25' on the device...")
     run_remote_command("chCobalt c25", device_id, device_ip)
-    run_remote_command("bash -l -c 'reboot -f'", device_id, device_ip, check=False)
+    run_remote_command("/sbin/reboot -f", device_id, device_ip, check=False)
     print("Revert to Cobalt 25 completed. The device is rebooting.")
 
 
