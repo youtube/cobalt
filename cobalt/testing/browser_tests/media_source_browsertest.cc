@@ -300,6 +300,10 @@ class OrderTrackingSbPlayerInterface : public media::SbPlayerInterface {
     return default_interface_.GetAudioConfiguration(player, index,
                                                     out_audio_configuration);
   }
+  std::optional<media::VideoFrameMetrics> GetVideoFrameMetrics(
+      SbPlayer player) override {
+    return default_interface_.GetVideoFrameMetrics(player);
+  }
 
  private:
   media::DefaultSbPlayerInterface default_interface_;

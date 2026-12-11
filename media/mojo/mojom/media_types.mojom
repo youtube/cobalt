@@ -546,6 +546,14 @@ struct DmabufVideoFrameData {
 };
 
 
+// Matches StarboardExtensionPresentedFramesAccuracy in
+// starboard/extension/experimental/player_metrics.h.
+enum StarboardPresentedFramesAccuracy {
+  kUnknown = 0,
+  kExact = 1,
+  kLowerBound = 2,
+};
+
 struct PipelineStatistics {
   uint64 audio_bytes_decoded;
   uint64 video_bytes_decoded;
@@ -553,6 +561,11 @@ struct PipelineStatistics {
   uint32 video_frames_dropped;
   int64 audio_memory_usage;
   int64 video_memory_usage;
+  uint64 starboard_decoded_video_frames;
+  bool has_starboard_decoded_video_frames;
+  uint64 starboard_presented_video_frames;
+  bool has_starboard_presented_video_frames;
+  StarboardPresentedFramesAccuracy starboard_presented_video_frames_accuracy;
 };
 
 // Set of features for MediaCapabilities prediction.

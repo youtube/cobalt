@@ -159,6 +159,7 @@ MediaCodecBridge::CreateVideoMediaCodec(
       platform_options.max_input_size,
       platform_options.enable_frame_renderer_listener,
       platform_options.skip_video_frames_over_60_fps,
+      platform_options.query_canonical_name,
       j_create_media_codec_bridge_result);
 
   ScopedJavaLocalRef<jobject> j_media_codec_bridge(
@@ -172,13 +173,33 @@ MediaCodecBridge::CreateVideoMediaCodec(
     return Failure(ConvertJavaStringToUTF8(env, j_error_message));
   }
 
-  SB_LOG(INFO) << __func__
-               << ": video_codec=" << GetMediaVideoCodecName(video_codec)
-               << ", frame_size_hint=" << frame_size_hint << ", fps=" << fps
-               << ", max_frame_size=" << max_frame_size
-               << ", has_color_metadata=" << ToString(!!color_metadata)
-               << ", platform_options=" << platform_options;
+  if (platform_options.query_canonical_name) {
+    ScopedJavaLocalRef<jstring> j_canonical_name(
+        Java_CreateMediaCodecBridgeResult_canonicalName(
+            env, j_create_media_codec_bridge_result));
+    if (j_canonical_name) {
+      native_media_codec_bridge->canonical_name_ =
+          ConvertJavaStringToUTF8(env, j_canonical_name);
+    }
+    SB_LOG(INFO) << __func__
+                 << ": video_codec=" << GetMediaVideoCodecName(video_codec)
+                 << ", canonical_name="
+                 << native_media_codec_bridge->canonical_name_
+                 << ", frame_size_hint=" << frame_size_hint << ", fps=" << fps
+                 << ", max_frame_size=" << max_frame_size
+                 << ", has_color_metadata=" << ToString(!!color_metadata)
+                 << ", platform_options=" << platform_options;
+  } else {
+    SB_LOG(INFO) << __func__
+                 << ": video_codec=" << GetMediaVideoCodecName(video_codec)
+                 << ", frame_size_hint=" << frame_size_hint << ", fps=" << fps
+                 << ", max_frame_size=" << max_frame_size
+                 << ", has_color_metadata=" << ToString(!!color_metadata)
+                 << ", platform_options=" << platform_options;
+  }
 
+  native_media_codec_bridge->is_frame_rendered_callback_enabled_ =
+      platform_options.enable_frame_renderer_listener;
   native_media_codec_bridge->Initialize(j_media_codec_bridge.obj());
   return native_media_codec_bridge;
 }

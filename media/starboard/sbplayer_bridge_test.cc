@@ -36,6 +36,8 @@
 #include "media/base/test_helpers.h"
 #include "media/base/video_decoder_config.h"
 #include "media/starboard/mock_sbplayer_interface.h"
+#include "media/starboard/sbplayer_interface.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/player.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -409,6 +411,58 @@ TEST_F(SbPlayerBridgeStatisticsTest, FrameTotalsContinueAcrossSuspendResume) {
             kTotalFramesDecoded);
 }
 
+TEST_F(SbPlayerBridgeStatisticsTest,
+       StarboardFrameMetricsForwardLiveValuesAndAreUnavailableWhileSuspended) {
+  SbPlayer first_player = CreateBridge();
+  SetVideoFramesDecoded(first_player, 5);
+  EXPECT_CALL(mock_sbplayer_interface_, GetVideoFrameMetrics(first_player))
+      .WillRepeatedly(Return(VideoFrameMetrics{
+          .decoded_video_frames = 10u,
+          .presented_video_frames = 8u,
+          .presented_video_frames_accuracy = 2u,  // LowerBound
+      }));
+
+  std::optional<VideoFrameMetrics> metrics = bridge_->GetVideoFrameMetrics();
+  ASSERT_TRUE(metrics.has_value());
+  EXPECT_EQ(metrics->decoded_video_frames, 10u);
+  EXPECT_EQ(metrics->presented_video_frames, 8u);
+  EXPECT_EQ(metrics->presented_video_frames_accuracy, 2u);
+
+  // No SbPlayer exists while suspended, so no native metrics are reported.
+  // In Chrobalt, PipelineImpl keeps the counters monotonic across
+  // background/foreground by accumulating per-renderer deltas.
+  bridge_->Suspend();
+  EXPECT_FALSE(bridge_->GetVideoFrameMetrics().has_value());
+
+  // A resumed bridge forwards the new SbPlayer's own counters.
+  SbPlayer second_player = reinterpret_cast<SbPlayer>(new MockSbPlayer());
+  EXPECT_CALL(mock_sbplayer_interface_, Create(_, _, _, _, _, _, _, _))
+      .WillOnce(Return(second_player));
+  bridge_->Resume(kSbWindowInvalid);
+  EXPECT_CALL(mock_sbplayer_interface_, GetVideoFrameMetrics(second_player))
+      .WillRepeatedly(Return(VideoFrameMetrics{
+          .decoded_video_frames = 4u,
+          .presented_video_frames = 3u,
+          .presented_video_frames_accuracy = 1u,  // Exact
+      }));
+  metrics = bridge_->GetVideoFrameMetrics();
+  ASSERT_TRUE(metrics.has_value());
+  EXPECT_EQ(metrics->decoded_video_frames, 4u);
+  EXPECT_EQ(metrics->presented_video_frames, 3u);
+  EXPECT_EQ(metrics->presented_video_frames_accuracy, 1u);
+}
+
+TEST_F(SbPlayerBridgeStatisticsTest,
+       StarboardFrameMetricsStayUnavailableAcrossSuspendWhenUnsupported) {
+  SbPlayer first_player = CreateBridge();
+  SetVideoFramesDecoded(first_player, 5);
+  // Default MockSbPlayerInterface::GetVideoFrameMetrics returns std::nullopt.
+  EXPECT_FALSE(bridge_->GetVideoFrameMetrics().has_value());
+
+  bridge_->Suspend();
+  EXPECT_FALSE(bridge_->GetVideoFrameMetrics().has_value());
+}
+
 // Repeated kSbPlayerStateInitialized statuses for the same SbPlayer must only
 // record Cobalt.Media.LatencyTiming.SbPlayerCreateToInitialized once, in the
 // same variant as the SbPlayerCreate() call that created the player.
@@ -688,6 +742,137 @@ TEST(SbPlayerBridgeLatencyTest, DoesNotRecordDestroyForInvalidPlayer) {
       histogram_tester.GetTotalCountsForPrefix(kSbPlayerDestroyHistogramPrefix),
       testing::IsEmpty());
 }
+
+TEST(DefaultSbPlayerInterfaceTest, ValidatePlayerMetricsApi) {
+  auto dummy_fn = [](SbPlayer, uint64_t*, bool*, uint64_t*, bool*,
+                     uint8_t*) -> bool { return false; };
+
+  EXPECT_FALSE(DefaultSbPlayerInterface::ValidatePlayerMetricsApi(nullptr));
+
+  StarboardExtensionPlayerMetricsApi null_name_api = {nullptr, 1, dummy_fn};
+  EXPECT_FALSE(
+      DefaultSbPlayerInterface::ValidatePlayerMetricsApi(&null_name_api));
+
+  StarboardExtensionPlayerMetricsApi non_experimental_name_api = {
+      "dev.starboard.extension.PlayerMetrics", 1, dummy_fn};
+  EXPECT_FALSE(DefaultSbPlayerInterface::ValidatePlayerMetricsApi(
+      &non_experimental_name_api));
+
+  StarboardExtensionPlayerMetricsApi version_zero_api = {
+      kStarboardExtensionPlayerMetricsName, 0, dummy_fn};
+  EXPECT_FALSE(
+      DefaultSbPlayerInterface::ValidatePlayerMetricsApi(&version_zero_api));
+
+  StarboardExtensionPlayerMetricsApi null_fn_api = {
+      kStarboardExtensionPlayerMetricsName, 1, nullptr};
+  EXPECT_FALSE(
+      DefaultSbPlayerInterface::ValidatePlayerMetricsApi(&null_fn_api));
+
+  StarboardExtensionPlayerMetricsApi valid_api = {
+      kStarboardExtensionPlayerMetricsName, 1, dummy_fn};
+  EXPECT_TRUE(DefaultSbPlayerInterface::ValidatePlayerMetricsApi(&valid_api));
+}
+
+TEST(DefaultSbPlayerInterfaceTest,
+     InvokePlayerMetricsApiClampsOutOfRangeAccuracyAndReturnsNulloptOnFalse) {
+  constexpr char kInvalidAccuracyHistogram[] =
+      "Cobalt.Media.PlayerMetrics.InvalidPresentedFramesAccuracy";
+  base::HistogramTester histogram_tester;
+
+  static uint8_t g_accuracy_to_return =
+      kStarboardExtensionPresentedFramesAccuracyUnknown;
+  static bool g_return_value = true;
+  static bool g_has_decoded = true;
+  static bool g_has_presented = true;
+
+  auto fake_get_metrics = [](SbPlayer, uint64_t* out_decoded,
+                             bool* out_has_decoded, uint64_t* out_presented,
+                             bool* out_has_presented,
+                             uint8_t* out_accuracy) -> bool {
+    *out_decoded = 42;
+    *out_has_decoded = g_has_decoded;
+    *out_presented = 40;
+    *out_has_presented = g_has_presented;
+    *out_accuracy = g_accuracy_to_return;
+    return g_return_value;
+  };
+
+  StarboardExtensionPlayerMetricsApi api = {
+      kStarboardExtensionPlayerMetricsName, 1, fake_get_metrics};
+
+  // Valid accuracy values (0, 1, 2) pass through unchanged without emitting
+  // the invalid-accuracy histogram.
+  g_return_value = true;
+  g_has_decoded = true;
+  g_has_presented = true;
+  for (uint8_t valid_accuracy :
+       {uint8_t{kStarboardExtensionPresentedFramesAccuracyUnknown},
+        uint8_t{kStarboardExtensionPresentedFramesAccuracyExact},
+        uint8_t{kStarboardExtensionPresentedFramesAccuracyLowerBound}}) {
+    g_accuracy_to_return = valid_accuracy;
+    std::optional<VideoFrameMetrics> metrics =
+        DefaultSbPlayerInterface::InvokePlayerMetricsApi(&api,
+                                                         kSbPlayerInvalid);
+    ASSERT_TRUE(metrics.has_value());
+    EXPECT_EQ(metrics->presented_video_frames_accuracy, valid_accuracy);
+  }
+  histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
+
+  // Absent capability flags map to std::nullopt fields and Unknown accuracy
+  // without emitting the invalid-accuracy histogram even if raw accuracy is
+  // out of range.
+  g_has_decoded = false;
+  g_has_presented = false;
+  g_accuracy_to_return = 99;
+  std::optional<VideoFrameMetrics> absent =
+      DefaultSbPlayerInterface::InvokePlayerMetricsApi(&api, kSbPlayerInvalid);
+  ASSERT_TRUE(absent.has_value());
+  EXPECT_FALSE(absent->decoded_video_frames.has_value());
+  EXPECT_FALSE(absent->presented_video_frames.has_value());
+  EXPECT_EQ(absent->presented_video_frames_accuracy,
+            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
+
+  // Returning false or null api returns std::nullopt without emitting UMA.
+  g_return_value = false;
+  g_has_decoded = true;
+  g_has_presented = true;
+  g_accuracy_to_return = 99;
+  EXPECT_FALSE(
+      DefaultSbPlayerInterface::InvokePlayerMetricsApi(&api, kSbPlayerInvalid)
+          .has_value());
+  EXPECT_FALSE(DefaultSbPlayerInterface::InvokePlayerMetricsApi(
+                   nullptr, kSbPlayerInvalid)
+                   .has_value());
+  histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
+
+  // Out-of-range accuracy values (> 2) are clamped to Unknown (0) at the
+  // Starboard boundary and recorded in the sparse UMA histogram.
+  g_return_value = true;
+  for (uint8_t bad_accuracy : {uint8_t{3}, uint8_t{99}, uint8_t{255}}) {
+    g_accuracy_to_return = bad_accuracy;
+    std::optional<VideoFrameMetrics> metrics =
+        DefaultSbPlayerInterface::InvokePlayerMetricsApi(&api,
+                                                         kSbPlayerInvalid);
+    ASSERT_TRUE(metrics.has_value());
+    EXPECT_EQ(metrics->decoded_video_frames, 42u);
+    EXPECT_EQ(metrics->presented_video_frames, 40u);
+    EXPECT_EQ(metrics->presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyUnknown);
+  }
+  histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 3);
+  histogram_tester.ExpectBucketCount(kInvalidAccuracyHistogram, 3, 1);
+  histogram_tester.ExpectBucketCount(kInvalidAccuracyHistogram, 99, 1);
+  histogram_tester.ExpectBucketCount(kInvalidAccuracyHistogram, 255, 1);
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+TEST(DefaultSbPlayerInterfaceTest,
+     GetVideoFrameMetricsReturnsNulloptOffAndroid) {
+  DefaultSbPlayerInterface interface;
+  EXPECT_FALSE(interface.GetVideoFrameMetrics(kSbPlayerInvalid).has_value());
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 

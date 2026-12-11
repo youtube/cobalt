@@ -129,7 +129,7 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
         platform_options.enable_frame_renderer_listener,
         platform_options.require_secured_decoder,
         platform_options.require_software_codec,
-        platform_options.max_input_size);
+        platform_options.max_input_size, platform_options.query_canonical_name);
     if (ndk_bridge) {
       return ndk_bridge;
     }
@@ -173,11 +173,6 @@ NonNullResult<std::unique_ptr<MediaCodec>> MediaCodec::CreateVideoMediaCodec(
       j_media_crypto, color_metadata, platform_options);
 }
 
-// static
-bool MediaCodec::IsFrameRenderedCallbackEnabled() {
-  return android_get_device_api_level() >= 34;
-}
-
 FrameSize::FrameSize() : FrameSize(Size(), /*has_crop_values=*/false) {}
 
 FrameSize::FrameSize(Size display_size, bool has_crop_values)
@@ -203,7 +198,9 @@ std::ostream& operator<<(std::ostream& os,
             << ", require_software_codec="
             << ToString(options.require_software_codec)
             << ", tunnel_mode_audio_session_id="
-            << ToString(options.tunnel_mode_audio_session_id) << "}";
+            << ToString(options.tunnel_mode_audio_session_id)
+            << ", query_canonical_name="
+            << ToString(options.query_canonical_name) << "}";
 }
 
 }  // namespace starboard

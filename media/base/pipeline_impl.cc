@@ -887,6 +887,25 @@ void PipelineImpl::RendererWrapper::OnStatisticsUpdate(
   shared_state_.statistics.video_frames_decoded_power_efficient +=
       stats.video_frames_decoded_power_efficient;
   shared_state_.statistics.video_frames_dropped += stats.video_frames_dropped;
+  // Capability flags latch monotonically once reported so later delta-only
+  // updates never clear them. Accuracy promotes one-way toward the least-exact
+  // valid value seen (Unknown(0) -> Exact(1) -> LowerBound(2)) so transient
+  // unknowns or post-downgrade frames cannot revert the label.
+  shared_state_.statistics.has_starboard_decoded_video_frames |=
+      stats.has_starboard_decoded_video_frames;
+  shared_state_.statistics.has_starboard_presented_video_frames |=
+      stats.has_starboard_presented_video_frames;
+  if (stats.starboard_presented_video_frames_accuracy <=
+      PipelineStatistics::kMaxStarboardPresentedFramesAccuracy) {
+    shared_state_.statistics.starboard_presented_video_frames_accuracy =
+        std::max(
+            shared_state_.statistics.starboard_presented_video_frames_accuracy,
+            stats.starboard_presented_video_frames_accuracy);
+  }
+  shared_state_.statistics.starboard_decoded_video_frames +=
+      stats.starboard_decoded_video_frames;
+  shared_state_.statistics.starboard_presented_video_frames +=
+      stats.starboard_presented_video_frames;
   shared_state_.statistics.audio_memory_usage += stats.audio_memory_usage;
   shared_state_.statistics.video_memory_usage += stats.video_memory_usage;
 

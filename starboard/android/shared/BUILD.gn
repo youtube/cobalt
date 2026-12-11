@@ -222,6 +222,8 @@ static_library("starboard_platform") {
     "player_destroy.cc",
     "player_get_maximum_number_of_samples_per_write.cc",
     "player_get_preferred_output_mode.cc",
+    "player_metrics.cc",
+    "player_metrics.h",
     "player_set_bounds.cc",
     "player_set_playback_rate.cc",
     "player_settings.cc",
@@ -451,7 +453,7 @@ static_library("test_support") {
     "//starboard/shared/starboard:features_test_util",
     "//testing/gmock",
     "//testing/gtest",
-    "//third_party/jni_zero:jni_zero",
+    "//third_party/jni_zero",
   ]
 
   sources = [
@@ -497,6 +499,7 @@ test("starboard_platform_tests") {
     "//base",
     "//starboard:starboard_group",
     "//starboard/common:common_test",
+    "//starboard/extension:extension_test",
     "//starboard/shared/starboard:starboard_test",
     "//starboard/shared/starboard/drm:drm_test_helpers",
     "//starboard/shared/starboard/player/filter/testing:test_util",

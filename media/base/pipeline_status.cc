@@ -61,12 +61,22 @@ bool operator==(const PipelineStatistics& first,
          first.video_frames_dropped == second.video_frames_dropped &&
          first.video_frames_decoded_power_efficient ==
              second.video_frames_decoded_power_efficient &&
+         first.has_starboard_decoded_video_frames ==
+             second.has_starboard_decoded_video_frames &&
+         first.has_starboard_presented_video_frames ==
+             second.has_starboard_presented_video_frames &&
+         first.starboard_presented_video_frames_accuracy ==
+             second.starboard_presented_video_frames_accuracy &&
          first.audio_memory_usage == second.audio_memory_usage &&
          first.video_memory_usage == second.video_memory_usage &&
          first.video_keyframe_distance_average ==
              second.video_keyframe_distance_average &&
          first.video_frame_duration_average ==
              second.video_frame_duration_average &&
+         first.starboard_decoded_video_frames ==
+             second.starboard_decoded_video_frames &&
+         first.starboard_presented_video_frames ==
+             second.starboard_presented_video_frames &&
          first.video_pipeline_info == second.video_pipeline_info &&
          first.audio_pipeline_info == second.audio_pipeline_info;
 }

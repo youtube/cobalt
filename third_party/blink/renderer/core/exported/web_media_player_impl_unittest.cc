@@ -495,6 +495,10 @@ class WebMediaPlayerImplTest
     wmpi_->OnDurationChange();
   }
 
+  void SetPipelineStatistics(const media::PipelineStatistics& stats) {
+    wmpi_->SetPipelineStatisticsForTest(stats);
+  }
+
   MOCK_METHOD(bool, IsShuttingDown, ());
 
   base::TimeDelta GetCurrentTimeInternal() {
@@ -3314,6 +3318,88 @@ TEST_F(WebMediaPlayerImplTest,
   HidePlayerPage();
   wmpi_->SuspendForFrameClosed();
   EXPECT_TRUE(IsSuspended());
+}
+
+TEST_F(WebMediaPlayerImplTest, StarboardFrameCountsExposeNulloptAnd64BitValues) {
+  InitializeWebMediaPlayerImpl();
+
+  media::PipelineStatistics stats;
+  stats.video_frames_decoded = 7;
+  stats.video_frames_dropped = 2;
+  SetPipelineStatistics(stats);
+  auto metrics = wmpi_->GetVideoPlaybackQualityMetrics();
+  EXPECT_EQ(metrics.total_video_frames, 7u);
+  EXPECT_EQ(metrics.dropped_video_frames, 2u);
+  EXPECT_EQ(metrics.corrupted_video_frames, 0u);
+  EXPECT_EQ(metrics.starboard_decoded_video_frames, std::nullopt);
+  EXPECT_EQ(metrics.starboard_presented_video_frames, std::nullopt);
+  EXPECT_EQ(metrics.starboard_presented_video_frames_accuracy, std::nullopt);
+
+  // Even if accuracy is non-zero, it stays nullopt unless
+  // has_starboard_presented_video_frames is true.
+  stats.starboard_presented_video_frames_accuracy = 1;
+  SetPipelineStatistics(stats);
+  metrics = wmpi_->GetVideoPlaybackQualityMetrics();
+  EXPECT_EQ(metrics.starboard_presented_video_frames_accuracy, std::nullopt);
+
+  constexpr uint64_t kLargeDecoded = (uint64_t{1} << 33) + 17;
+  constexpr uint64_t kLargePresented = (uint64_t{1} << 33) + 11;
+  stats.video_frames_decoded = 250;
+  stats.video_frames_dropped = 4;
+  stats.has_starboard_decoded_video_frames = true;
+  stats.starboard_decoded_video_frames = kLargeDecoded;
+  stats.has_starboard_presented_video_frames = true;
+  stats.starboard_presented_video_frames = kLargePresented;
+  stats.starboard_presented_video_frames_accuracy = 0;
+  SetPipelineStatistics(stats);
+  metrics = wmpi_->GetVideoPlaybackQualityMetrics();
+  EXPECT_EQ(metrics.total_video_frames, 250u);
+  EXPECT_EQ(metrics.dropped_video_frames, 4u);
+  EXPECT_EQ(metrics.corrupted_video_frames, 0u);
+  EXPECT_EQ(metrics.starboard_decoded_video_frames, kLargeDecoded);
+  EXPECT_EQ(metrics.starboard_presented_video_frames, kLargePresented);
+  EXPECT_EQ(metrics.starboard_presented_video_frames_accuracy, std::nullopt);
+
+  stats.starboard_presented_video_frames_accuracy = 1;
+  SetPipelineStatistics(stats);
+  EXPECT_EQ(wmpi_->GetVideoPlaybackQualityMetrics()
+                .starboard_presented_video_frames_accuracy,
+            1u);
+
+  stats.starboard_presented_video_frames_accuracy = 2;
+  SetPipelineStatistics(stats);
+  EXPECT_EQ(wmpi_->GetVideoPlaybackQualityMetrics()
+                .starboard_presented_video_frames_accuracy,
+            2u);
+
+  // Out-of-range accuracy values (> 2) must map to std::nullopt.
+  stats.starboard_presented_video_frames_accuracy = 3;
+  SetPipelineStatistics(stats);
+  EXPECT_EQ(wmpi_->GetVideoPlaybackQualityMetrics()
+                .starboard_presented_video_frames_accuracy,
+            std::nullopt);
+
+  stats.starboard_presented_video_frames_accuracy = 99;
+  SetPipelineStatistics(stats);
+  EXPECT_EQ(wmpi_->GetVideoPlaybackQualityMetrics()
+                .starboard_presented_video_frames_accuracy,
+            std::nullopt);
+
+  // Tunnel mode: decoded stays nullopt while presented and accuracy are active.
+  media::PipelineStatistics tunnel_stats;
+  tunnel_stats.video_frames_decoded = 50;
+  tunnel_stats.video_frames_dropped = 1;
+  tunnel_stats.has_starboard_decoded_video_frames = false;
+  tunnel_stats.has_starboard_presented_video_frames = true;
+  tunnel_stats.starboard_presented_video_frames = 42;
+  tunnel_stats.starboard_presented_video_frames_accuracy = 1;
+  SetPipelineStatistics(tunnel_stats);
+  metrics = wmpi_->GetVideoPlaybackQualityMetrics();
+  EXPECT_EQ(metrics.total_video_frames, 50u);
+  EXPECT_EQ(metrics.dropped_video_frames, 1u);
+  EXPECT_EQ(metrics.starboard_decoded_video_frames, std::nullopt);
+  EXPECT_EQ(metrics.starboard_presented_video_frames, 42u);
+  EXPECT_EQ(metrics.starboard_presented_video_frames_accuracy, 1u);
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
