@@ -15,17 +15,32 @@
 #include "cobalt/browser/page_load_metrics/cobalt_page_load_metrics_initialize.h"
 
 #include <memory>
+#include <utility>
 
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "cobalt/common/page_load_metrics/features.h"
+#include "components/page_load_metrics/browser/metrics_navigation_throttle.h"
 #include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
 #include "components/page_load_metrics/browser/observers/core/uma_page_load_metrics_observer.h"
 #include "components/page_load_metrics/browser/page_load_metrics_embedder_base.h"
 #include "components/page_load_metrics/browser/page_load_tracker.h"
+#include "components/page_load_metrics/common/page_load_metrics.mojom.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/pending_associated_receiver.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "url/gurl.h"
 
 namespace cobalt {
 
 namespace {
+
+bool IsEnabled() {
+  return base::FeatureList::IsEnabled(features::kCobaltPageLoadMetrics);
+}
 
 class CobaltPageLoadMetricsEmbedder
     : public page_load_metrics::PageLoadMetricsEmbedderBase {
@@ -72,8 +87,36 @@ class CobaltPageLoadMetricsEmbedder
 
 }  // namespace
 
-void InitializePageLoadMetricsForWebContents(
+void MaybeAddPageLoadMetricsNavigationThrottle(
+    content::NavigationThrottleRegistry& registry) {
+  if (!IsEnabled() || !registry.GetNavigationHandle().IsInMainFrame()) {
+    return;
+  }
+  page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
+}
+
+void MaybeRegisterPageLoadMetricsBinder(
+    content::RenderFrameHost& render_frame_host,
+    blink::AssociatedInterfaceRegistry& associated_registry) {
+  if (!IsEnabled()) {
+    return;
+  }
+  associated_registry.AddInterface<page_load_metrics::mojom::PageLoadMetrics>(
+      base::BindRepeating(
+          [](content::RenderFrameHost* render_frame_host,
+             mojo::PendingAssociatedReceiver<
+                 page_load_metrics::mojom::PageLoadMetrics> receiver) {
+            page_load_metrics::MetricsWebContentsObserver::BindPageLoadMetrics(
+                std::move(receiver), render_frame_host);
+          },
+          &render_frame_host));
+}
+
+void MaybeInitializePageLoadMetricsForWebContents(
     content::WebContents* web_contents) {
+  if (!IsEnabled()) {
+    return;
+  }
   page_load_metrics::MetricsWebContentsObserver::CreateForWebContents(
       web_contents,
       std::make_unique<CobaltPageLoadMetricsEmbedder>(web_contents));

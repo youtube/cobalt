@@ -15,16 +15,36 @@
 #ifndef COBALT_BROWSER_PAGE_LOAD_METRICS_COBALT_PAGE_LOAD_METRICS_INITIALIZE_H_
 #define COBALT_BROWSER_PAGE_LOAD_METRICS_COBALT_PAGE_LOAD_METRICS_INITIALIZE_H_
 
+namespace blink {
+class AssociatedInterfaceRegistry;
+}  // namespace blink
+
 namespace content {
+class NavigationThrottleRegistry;
+class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
 namespace cobalt {
 
-// Attaches a page_load_metrics::MetricsWebContentsObserver to |web_contents|
-// so that Blink's web vitals (FCP, LCP, INP, CLS) are recorded as PageLoad.*
-// UMA histograms.
-void InitializePageLoadMetricsForWebContents(
+// Browser-side wiring of //components/page_load_metrics, so that Blink's web
+// vitals (FCP, LCP, INP, CLS) are recorded as PageLoad.* UMA histograms. All
+// of these are no-ops unless features::kCobaltPageLoadMetrics is enabled.
+// They're shared by CobaltContentBrowserClient and the browser test client.
+
+// Adds a page_load_metrics::MetricsNavigationThrottle for main frame
+// navigations. Call before adding any throttle that can defer or cancel a
+// navigation.
+void MaybeAddPageLoadMetricsNavigationThrottle(
+    content::NavigationThrottleRegistry& registry);
+
+// Binds the renderer's page_load_metrics.mojom.PageLoadMetrics interface.
+void MaybeRegisterPageLoadMetricsBinder(
+    content::RenderFrameHost& render_frame_host,
+    blink::AssociatedInterfaceRegistry& associated_registry);
+
+// Attaches a page_load_metrics::MetricsWebContentsObserver to |web_contents|.
+void MaybeInitializePageLoadMetricsForWebContents(
     content::WebContents* web_contents);
 
 // Records the LCP/INP/CLS values gathered so far. Call before the app may be
