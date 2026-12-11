@@ -2,7 +2,7 @@ name: lint
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, edited, reopened, synchronize, labeled, ready_for_review]
     branches:
       - main
       - experimental/*
@@ -15,7 +15,7 @@ on:
 
 concurrency:
   # Cancel existing jobs on the same workflow, platform, and branch (or sha if merged).
-  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}${{ (github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'runcheck')) && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions: {}
@@ -23,6 +23,15 @@ permissions: {}
 jobs:
   initialize:
     name: Initialize
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        github.event.action != 'edited' &&
+        (
+          (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+          (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+        )
+      )
     runs-on: [self-hosted, odt-runner]
     outputs:
       docker_content_sha: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
@@ -49,7 +58,7 @@ jobs:
 
   docker-pre-commit-image:
     name: Build Linter Image
-    needs: [initialize]
+    needs: initialize
     runs-on: [self-hosted, odt-runner]
     if: github.event_name == 'push'
     permissions:
@@ -115,7 +124,12 @@ jobs:
 
   check-bug-id:
     name: Bug ID Check
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (
+        (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+        (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Bug ID Check
