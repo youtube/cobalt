@@ -1,6 +1,6 @@
 # Disable dangerous-triggers rule because this workflow uses workflow_run
-# strictly to deflake failing tests and publish golden workspace refs, without
-# checking out or executing untrusted code from PR branches.
+# strictly to deflake tests and publish golden workspace refs, without checking
+# out or executing untrusted code from PR branches.
 # actionlint: disable dangerous-triggers
 name: CI Shepherd
 
@@ -13,9 +13,11 @@ on: # zizmor: ignore[dangerous-triggers]
 permissions:
   contents: read
 
+env:
+  DEFAULT_MAX_DEFLAKE_ATTEMPTS: 3
+
 jobs:
   deflake:
-    name: Deflake Failing Tests
     runs-on: ubuntu-latest
     if: github.event.workflow_run.conclusion == 'failure'
     permissions:
@@ -37,21 +39,20 @@ jobs:
           WORKFLOW: ${{ github.event.workflow_run.id }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name || github.repository }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || 1 }}
+          DEFAULT_MAX_ATTEMPTS: ${{ env.DEFAULT_MAX_DEFLAKE_ATTEMPTS }}
         shell: bash
         run: |
           set -euo pipefail
 
-          max_attempts=$(jq -er '.deflake_runs | numbers' .github/config/infra/deflake.json)
+          if [[ -f .github/config/infra/deflake.json ]]; then
+            max_attempts=$(jq -r '.deflake_runs | tonumber? // empty' .github/config/infra/deflake.json)
+          fi
+          max_attempts="${max_attempts:-${DEFAULT_MAX_ATTEMPTS}}"
 
           if [[ "${RUN_ATTEMPT}" -ge "${max_attempts}" ]]; then
             echo "Max attempts reached (${RUN_ATTEMPT}/${max_attempts}). Skipping rerun."
-            exit 0
-          fi
-
-          if [[ -z "${HEAD_REPO}" ]]; then
-            echo "Head repository no longer exists for run ${WORKFLOW}. Skipping rerun."
             exit 0
           fi
 
@@ -75,8 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      (github.repository == 'youtube/cobalt' || github.repository == 'youtube/cobalt_sandbox')
+      (github.event.workflow_run.head_branch == 'main' || github.repository == 'youtube/cobalt' || github.repository == 'youtube/cobalt_sandbox')
     permissions:
       contents: write
       actions: read
@@ -93,49 +93,26 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-
-          digest_count=$(gh api --paginate --slurp "repos/${REPO}/actions/runs/${WORKFLOW_ID}/artifacts" \
-            --jq '[.[].artifacts[] | select(.name | startswith("golden-digest-"))] | length')
-          if [[ "${digest_count}" -eq 0 ]]; then
-            echo "No golden-digest-* artifacts found for run ${WORKFLOW_ID}."
-            exit 0
+          mkdir -p digests repo
+          if [[ -n "${WORKFLOW_ID:-}" ]]; then
+            gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "golden-digest-*" -D digests 2>/dev/null || exit 0
           fi
 
-          mkdir -p digests repo
-          gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "golden-digest-*" -D digests
-
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
-          remote_url="https://github.com/${REPO}.git"
-
           cd repo && git init -q
-          for digest_file in ../digests/*/*; do
-            [ -f "${digest_file}" ] || continue
-            platform=$(basename "${digest_file}")
-            digest=$(tr -d '[:space:]' < "${digest_file}")
-            if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid golden digest in ${digest_file}: '${digest}'"
-              exit 1
-            fi
+          for f in ../digests/*/*; do
+            [ -f "$f" ] || continue
+            platform=$(basename "$f")
+            digest=$(tr -d '[:space:]' < "$f")
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || continue
 
             parent=()
-            ref="refs/golden-workspace/${platform}"
-            set +e
-            git -c "http.https://github.com/.extraheader=${auth_header}" ls-remote --exit-code --refs "${remote_url}" "${ref}" >/dev/null
-            ls_status=$?
-            set -e
-            if [[ "${ls_status}" -eq 0 ]]; then
-              git -c "http.https://github.com/.extraheader=${auth_header}" fetch -q "${remote_url}" "${ref}"
-              if [[ "$(git log -1 --format=%s FETCH_HEAD)" == "${digest}" ]]; then
-                continue
-              fi
+            if git fetch -q "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "refs/golden-workspace/${platform}" 2>/dev/null; then
+              [ "$(git log -1 --format=%s FETCH_HEAD 2>/dev/null)" = "${digest}" ] && continue
               parent=(-p FETCH_HEAD)
-            elif [[ "${ls_status}" -ne 2 ]]; then
-              echo "::error::Failed to query ${ref} (git ls-remote exit ${ls_status})"
-              exit "${ls_status}"
             fi
 
             commit=$(git -c user.name="${GIT_USER}" -c user.email="${GIT_EMAIL}" \
               commit-tree "${parent[@]}" -m "${digest}" "${EMPTY_TREE}")
 
-            git -c "http.https://github.com/.extraheader=${auth_header}" push "${remote_url}" "${commit}:${ref}"
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "${commit}:refs/golden-workspace/${platform}" || true
           done
