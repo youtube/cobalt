@@ -629,16 +629,25 @@ static NSTimeInterval kAccessLogTimerInterval = 1;
     return;
   }
   [self updatePlayerState:kSbPlayerStatePrerolling];
+  const int seekTicket = _ticket;
   __weak SBDApplicationPlayer* weakSelf = self;
   [_player seekToTime:CMTimeMake(currentMediaTime, 1000000)
         toleranceBefore:kCMTimeZero
          toleranceAfter:kCMTimeZero
       completionHandler:^(BOOL finished) {
-        SBDApplicationPlayer* strongSelf = weakSelf;
-        if (!strongSelf) {
-          return;
-        }
-        [strongSelf updatePlayerState:kSbPlayerStatePresenting];
+        // AVPlayer does not document this handler's queue; |_ticket| is
+        // written on main.
+        dispatch_async(dispatch_get_main_queue(), ^{
+          SBDApplicationPlayer* strongSelf = weakSelf;
+          if (!strongSelf) {
+            return;
+          }
+          // A newer seek has replaced this one and reports its own completion.
+          if (seekTicket != strongSelf->_ticket) {
+            return;
+          }
+          [strongSelf updatePlayerState:kSbPlayerStatePresenting];
+        });
       }];
 }
 
