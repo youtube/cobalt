@@ -15,6 +15,7 @@
 #include "cobalt/browser/logging/cobalt_log_collector.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -22,18 +23,56 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/threading/thread_id_name_manager.h"
 
 namespace cobalt {
 namespace {
 
-// Guards against recursive logging from inside the collector or chained
-// handlers on the same thread.
+// Guards against recursive capture from inside the collector or from stdio
+// writes executed by forwarded __real_SbLog* calls on the same thread.
 thread_local bool g_in_cobalt_log_collector = false;
 
-std::string ExtractBasename(const char* file) {
-  std::string_view path = file ? std::string_view(file) : std::string_view();
+bool IsAllAsciiDigits(std::string_view text) {
+  if (text.empty()) {
+    return false;
+  }
+  for (char c : text) {
+    if (!base::IsAsciiDigit(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::optional<CobaltLogCollector::LogSeverity> ParseSeverityToken(
+    std::string_view token,
+    CobaltLogCollector::LogSeverity fallback_severity) {
+  if (token == "INFO") {
+    return CobaltLogCollector::LogSeverity::kInfo;
+  }
+  if (token == "WARNING") {
+    return CobaltLogCollector::LogSeverity::kWarning;
+  }
+  if (token == "ERROR") {
+    return CobaltLogCollector::LogSeverity::kError;
+  }
+  if (token == "FATAL") {
+    return CobaltLogCollector::LogSeverity::kFatal;
+  }
+  if (token == "UNKNOWN") {
+    return fallback_severity;
+  }
+  constexpr std::string_view kVerbosePrefix = "VERBOSE";
+  if (token.starts_with(kVerbosePrefix) &&
+      IsAllAsciiDigits(token.substr(kVerbosePrefix.size()))) {
+    return CobaltLogCollector::LogSeverity::kVerbose;
+  }
+  return std::nullopt;
+}
+
+std::string ExtractBasename(std::string_view path) {
   if (path.empty()) {
     return std::string();
   }
@@ -74,6 +113,22 @@ size_t EstimateEntryBytes(const CobaltLogCollector::LogEntry& entry) {
 
 }  // namespace
 
+std::atomic<CobaltLogCollector*> CobaltLogCollector::active_global_collector_{
+    nullptr};
+
+CobaltLogCollector::ScopedReentrancyGuard::ScopedReentrancyGuard() {
+  if (!g_in_cobalt_log_collector) {
+    g_in_cobalt_log_collector = true;
+    entered_ = true;
+  }
+}
+
+CobaltLogCollector::ScopedReentrancyGuard::~ScopedReentrancyGuard() {
+  if (entered_) {
+    g_in_cobalt_log_collector = false;
+  }
+}
+
 CobaltLogCollector::ScopedConsumer::ScopedConsumer(
     CobaltLogCollector* collector)
     : collector_(collector) {}
@@ -109,38 +164,87 @@ CobaltLogCollector* CobaltLogCollector::GetInstance() {
 }
 
 // static
-CobaltLogCollector::LogSeverity CobaltLogCollector::SeverityFromBaseLogLevel(
-    int base_severity) {
-  if (base_severity < logging::LOGGING_INFO) {
-    return LogSeverity::kVerbose;
-  }
-  if (base_severity == logging::LOGGING_INFO) {
-    return LogSeverity::kInfo;
-  }
-  if (base_severity == logging::LOGGING_WARNING) {
-    return LogSeverity::kWarning;
-  }
-  if (base_severity == logging::LOGGING_ERROR) {
-    return LogSeverity::kError;
-  }
-  return LogSeverity::kFatal;
-}
+CobaltLogCollector::ParsedLogLine CobaltLogCollector::ParseFormattedLogHeader(
+    std::string_view raw,
+    LogSeverity fallback_severity) {
+  ParsedLogLine fallback;
+  fallback.severity = fallback_severity;
+  fallback.message = raw;
 
-// static
-CobaltLogCollector::LogSeverity
-CobaltLogCollector::SeverityFromStarboardLogPriority(SbLogPriority priority) {
-  switch (priority) {
-    case kSbLogPriorityWarning:
-      return LogSeverity::kWarning;
-    case kSbLogPriorityError:
-      return LogSeverity::kError;
-    case kSbLogPriorityFatal:
-      return LogSeverity::kFatal;
-    case kSbLogPriorityInfo:
-    case kSbLogPriorityUnknown:
-    default:
-      return LogSeverity::kInfo;
+  if (raw.empty() || raw.front() != '[') {
+    return fallback;
   }
+
+  const size_t line_end = raw.find('\n');
+  const std::string_view first_line =
+      line_end == std::string_view::npos ? raw : raw.substr(0, line_end);
+  const size_t close_pos = first_line.find("] ");
+  if (close_pos == std::string_view::npos || close_pos <= 1) {
+    return fallback;
+  }
+
+  const std::string_view header = first_line.substr(1, close_pos - 1);
+  std::string_view file;
+  std::string_view line_str;
+  size_t before_file_colon = std::string_view::npos;
+
+  if (header.back() == ')') {
+    // Starboard format: `[...:PRIORITY:filename(line)] message`.
+    const size_t open_paren = header.rfind('(');
+    if (open_paren == std::string_view::npos || open_paren == 0) {
+      return fallback;
+    }
+    line_str = header.substr(open_paren + 1, header.size() - open_paren - 2);
+    before_file_colon = header.rfind(':', open_paren - 1);
+    if (before_file_colon == std::string_view::npos) {
+      return fallback;
+    }
+    file = header.substr(before_file_colon + 1,
+                         open_paren - before_file_colon - 1);
+  } else {
+    // Chromium format: `[...:SEVERITY:filename:line] message`.
+    const size_t last_colon = header.rfind(':');
+    if (last_colon == std::string_view::npos || last_colon == 0) {
+      return fallback;
+    }
+    line_str = header.substr(last_colon + 1);
+    before_file_colon = header.rfind(':', last_colon - 1);
+    if (before_file_colon == std::string_view::npos) {
+      return fallback;
+    }
+    file = header.substr(before_file_colon + 1,
+                         last_colon - before_file_colon - 1);
+  }
+
+  if (file.empty() || file.find_first_of(" \t\r\n") != std::string_view::npos ||
+      !IsAllAsciiDigits(line_str)) {
+    return fallback;
+  }
+
+  int parsed_line = 0;
+  if (!base::StringToInt(line_str, &parsed_line) || parsed_line < 0) {
+    return fallback;
+  }
+
+  const size_t sev_colon = before_file_colon > 0
+                               ? header.rfind(':', before_file_colon - 1)
+                               : std::string_view::npos;
+  const size_t sev_start =
+      sev_colon == std::string_view::npos ? 0 : sev_colon + 1;
+  const std::string_view severity_token =
+      header.substr(sev_start, before_file_colon - sev_start);
+  std::optional<LogSeverity> parsed_severity =
+      ParseSeverityToken(severity_token, fallback_severity);
+  if (!parsed_severity.has_value()) {
+    return fallback;
+  }
+
+  ParsedLogLine parsed;
+  parsed.severity = *parsed_severity;
+  parsed.file = file;
+  parsed.line = parsed_line;
+  parsed.message = raw.substr(close_pos + 2);
+  return parsed;
 }
 
 CobaltLogCollector::CobaltLogCollector() : CobaltLogCollector(Config()) {}
@@ -158,64 +262,50 @@ CobaltLogCollector::~CobaltLogCollector() {
 
 void CobaltLogCollector::InstallHooks() {
   DCHECK_EQ(this, GetInstance());
+  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
   base::AutoLock lock(lock_);
   if (hooks_installed_.load(std::memory_order_relaxed)) {
     return;
   }
-  logging::LogMessageHandlerFunction existing_base =
-      logging::GetLogMessageHandler();
-  if (existing_base != &CobaltLogCollector::BaseLogMessageHandler) {
-    previous_base_handler_.store(existing_base, std::memory_order_release);
-    logging::SetLogMessageHandler(&CobaltLogCollector::BaseLogMessageHandler);
-  }
-  starboard::LogMessageHandlerFunction existing_starboard =
-      starboard::GetLogMessageHandler();
-  if (existing_starboard != &CobaltLogCollector::StarboardLogMessageHandler) {
-    previous_starboard_handler_.store(existing_starboard,
-                                      std::memory_order_release);
-    starboard::SetLogMessageHandler(
-        &CobaltLogCollector::StarboardLogMessageHandler);
-  }
   hooks_installed_.store(true, std::memory_order_release);
+  if (active_consumers_.load(std::memory_order_relaxed) > 0) {
+    active_global_collector_.store(this, std::memory_order_release);
+  }
 }
 
 void CobaltLogCollector::UninstallHooksForTesting() {
   DCHECK_EQ(this, GetInstance());
+  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
   base::AutoLock lock(lock_);
   if (!hooks_installed_.load(std::memory_order_relaxed)) {
     return;
   }
-  logging::LogMessageHandlerFunction previous_base =
-      previous_base_handler_.load(std::memory_order_acquire);
-  if (logging::GetLogMessageHandler() ==
-      &CobaltLogCollector::BaseLogMessageHandler) {
-    logging::SetLogMessageHandler(previous_base);
-  }
-  previous_base_handler_.store(nullptr, std::memory_order_release);
-  starboard::LogMessageHandlerFunction previous_starboard =
-      previous_starboard_handler_.load(std::memory_order_acquire);
-  if (starboard::GetLogMessageHandler() ==
-      &CobaltLogCollector::StarboardLogMessageHandler) {
-    starboard::SetLogMessageHandler(previous_starboard);
-  }
-  previous_starboard_handler_.store(nullptr, std::memory_order_release);
   hooks_installed_.store(false, std::memory_order_release);
+  active_global_collector_.store(nullptr, std::memory_order_release);
 }
 
 CobaltLogCollector::ScopedConsumer CobaltLogCollector::RegisterConsumer() {
+  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
   base::AutoLock lock(lock_);
   active_consumers_.fetch_add(1, std::memory_order_acq_rel);
+  if (hooks_installed_.load(std::memory_order_relaxed)) {
+    active_global_collector_.store(this, std::memory_order_release);
+  }
   return ScopedConsumer(this);
 }
 
 void CobaltLogCollector::UnregisterConsumer() {
   std::deque<LogEntry> entries_to_free;
   {
+    base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
     base::AutoLock lock(lock_);
     uint32_t previous =
         active_consumers_.fetch_sub(1, std::memory_order_acq_rel);
     DCHECK_GT(previous, 0u);
     if (previous <= 1) {
+      if (hooks_installed_.load(std::memory_order_relaxed)) {
+        active_global_collector_.store(nullptr, std::memory_order_release);
+      }
       // Release ring memory immediately once the last consumer stops, freeing
       // the swapped storage outside lock_.
       entries_to_free.swap(entries_);
@@ -232,6 +322,7 @@ void CobaltLogCollector::SetNotifyCallback(
   scoped_refptr<base::SequencedTaskRunner> old_task_runner;
   base::RepeatingClosure old_callback;
   {
+    base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
     base::AutoLock lock(lock_);
     ++notify_generation_;
     old_task_runner = std::move(notify_task_runner_);
@@ -251,17 +342,48 @@ void CobaltLogCollector::RecordLogMessage(LogSeverity severity,
   if (active_consumers_.load(std::memory_order_relaxed) == 0) {
     return;
   }
-  if (g_in_cobalt_log_collector) {
+  ScopedReentrancyGuard guard;
+  if (!guard.entered()) {
     return;
   }
-  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
-  RecordLogMessageInternal(severity, file, line, message);
+  RecordLogMessageInternal(severity,
+                           file ? std::string_view(file) : std::string_view(),
+                           line, message, /*require_hooks_installed=*/false);
 }
 
-void CobaltLogCollector::RecordLogMessageInternal(LogSeverity severity,
-                                                  const char* file,
-                                                  int line,
-                                                  std::string_view message) {
+void CobaltLogCollector::RecordWrappedSbLog(LogSeverity fallback_severity,
+                                            std::string_view raw_message) {
+  ParsedLogLine parsed =
+      ParseFormattedLogHeader(raw_message, fallback_severity);
+  RecordLogMessageInternal(parsed.severity, parsed.file, parsed.line,
+                           parsed.message, /*require_hooks_installed=*/true);
+}
+
+void CobaltLogCollector::RecordWrappedStdio(std::string_view data) {
+  size_t pos = 0;
+  while (pos < data.size()) {
+    const size_t newline = data.find('\n', pos);
+    std::string_view line = newline == std::string_view::npos
+                                ? data.substr(pos)
+                                : data.substr(pos, newline - pos);
+    line = StripTrailingNewlines(line);
+    if (!line.empty()) {
+      RecordLogMessageInternal(LogSeverity::kInfo, std::string_view(), 0, line,
+                               /*require_hooks_installed=*/true);
+    }
+    if (newline == std::string_view::npos) {
+      break;
+    }
+    pos = newline + 1;
+  }
+}
+
+void CobaltLogCollector::RecordLogMessageInternal(
+    LogSeverity severity,
+    std::string_view file,
+    int line,
+    std::string_view message,
+    bool require_hooks_installed) {
   LogEntry entry;
   entry.timestamp_ms = base::Time::Now().InMillisecondsFSinceUnixEpoch();
   entry.severity = severity;
@@ -284,8 +406,10 @@ void CobaltLogCollector::RecordLogMessageInternal(LogSeverity severity,
   {
     base::AutoLock lock(lock_);
     // Re-check under lock so entries are never retained in the ring buffer
-    // after the final consumer unregisters.
+    // after the final consumer unregisters or hooks are disabled.
     if (active_consumers_.load(std::memory_order_relaxed) == 0 ||
+        (require_hooks_installed &&
+         !hooks_installed_.load(std::memory_order_relaxed)) ||
         config_.max_entries == 0 || config_.max_bytes == 0) {
       return;
     }
@@ -325,6 +449,7 @@ CobaltLogCollector::ReadResult CobaltLogCollector::ReadSince(
     size_t max_bytes,
     LogSeverity min_severity) const {
   ReadResult result;
+  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
   base::AutoLock lock(lock_);
   result.dropped_count = dropped_count_;
   result.next_seq = after_seq;
@@ -374,6 +499,7 @@ CobaltLogCollector::ReadResult CobaltLogCollector::ReadSince(
 }
 
 CobaltLogCollector::Stats CobaltLogCollector::SnapshotStats() const {
+  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
   base::AutoLock lock(lock_);
   Stats stats;
   stats.active = active_consumers_.load(std::memory_order_relaxed) > 0;
@@ -385,69 +511,12 @@ CobaltLogCollector::Stats CobaltLogCollector::SnapshotStats() const {
 }
 
 // static
-bool CobaltLogCollector::BaseLogMessageHandler(int severity,
-                                               const char* file,
-                                               int line,
-                                               size_t message_start,
-                                               const std::string& str) {
-  if (g_in_cobalt_log_collector) {
-    return false;
-  }
-  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
-
-  CobaltLogCollector* collector = GetInstance();
-  if (collector->active_consumers_.load(std::memory_order_relaxed) > 0) {
-    std::string_view message(str);
-    if (message_start <= message.size()) {
-      message.remove_prefix(message_start);
-    }
-    collector->RecordLogMessageInternal(SeverityFromBaseLogLevel(severity),
-                                        file, line, message);
-  }
-
-  logging::LogMessageHandlerFunction previous =
-      collector->previous_base_handler_.load(std::memory_order_acquire);
-  if (previous) {
-    return previous(severity, file, line, message_start, str);
-  }
-  return false;
-}
-
-// static
-bool CobaltLogCollector::StarboardLogMessageHandler(SbLogPriority priority,
-                                                    const char* file,
-                                                    int line,
-                                                    size_t message_start,
-                                                    const std::string& str) {
-  if (g_in_cobalt_log_collector) {
-    return false;
-  }
-  base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
-
-  CobaltLogCollector* collector = GetInstance();
-  if (collector->active_consumers_.load(std::memory_order_relaxed) > 0) {
-    std::string_view message(str);
-    if (message_start <= message.size()) {
-      message.remove_prefix(message_start);
-    }
-    collector->RecordLogMessageInternal(
-        SeverityFromStarboardLogPriority(priority), file, line, message);
-  }
-
-  starboard::LogMessageHandlerFunction previous =
-      collector->previous_starboard_handler_.load(std::memory_order_acquire);
-  if (previous) {
-    return previous(priority, file, line, message_start, str);
-  }
-  return false;
-}
-
-// static
 void CobaltLogCollector::DispatchNotification(
     scoped_refptr<NotifyState> notify_state,
     uint64_t generation) {
   base::RepeatingClosure callback;
   {
+    base::AutoReset<bool> reentrancy_guard(&g_in_cobalt_log_collector, true);
     base::AutoLock notify_lock(notify_state->lock);
     if (!notify_state->collector) {
       return;

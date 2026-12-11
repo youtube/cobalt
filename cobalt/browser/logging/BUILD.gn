@@ -12,16 +12,43 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/buildflag_header.gni")
+
+_enable_linker_wrappers = is_starboard && !is_apple && !is_win
+
+buildflag_header("buildflags") {
+  header = "buildflags.h"
+  flags = [
+    "COBALT_LOG_COLLECTOR_USE_LINKER_WRAPPERS=$_enable_linker_wrappers",
+    "COBALT_LOG_COLLECTOR_HERMETIC_LIBC=$is_cobalt_hermetic_build",
+  ]
+}
+
+if (_enable_linker_wrappers) {
+  config("log_wrapper_config") {
+    ldflags = [
+      "-Wl,--wrap=SbLog",
+      "-Wl,--wrap=SbLogFormat",
+      "-Wl,--wrap=writev",
+    ]
+  }
+}
+
 source_set("logging") {
   sources = [
     "cobalt_log_collector.cc",
     "cobalt_log_collector.h",
   ]
 
-  public_deps = [
-    "//base",
-    "//starboard/common",
-  ]
+  public_deps = [ "//base" ]
+
+  deps = [ ":buildflags" ]
+
+  if (_enable_linker_wrappers) {
+    sources += [ "cobalt_log_wrappers.cc" ]
+    deps += [ "//starboard:starboard_headers_only" ]
+    all_dependent_configs = [ ":log_wrapper_config" ]
+  }
 }
 
 source_set("unit_tests") {
@@ -30,9 +57,14 @@ source_set("unit_tests") {
   sources = [ "cobalt_log_collector_unittest.cc" ]
 
   deps = [
+    ":buildflags",
     ":logging",
     "//base",
     "//base/test:test_support",
     "//testing/gtest",
   ]
+
+  if (_enable_linker_wrappers) {
+    deps += [ "//starboard:starboard_headers_only" ]
+  }
 }

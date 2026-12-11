@@ -17,6 +17,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,8 +30,17 @@
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
-#include "starboard/common/log.h"
+#include "cobalt/browser/logging/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_USE_LINKER_WRAPPERS)
+#include <errno.h>
+#include <stdio.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+#include "starboard/log.h"
+#endif
 
 namespace cobalt {
 namespace {
@@ -266,9 +276,8 @@ TEST(CobaltLogCollectorTest, ReadSinceByteCapsOversizedEntryAndZeroConfig) {
 }
 
 // Verifies ScopedConsumer move semantics keep collection active across
-// ownership transfers without double-unregistering, and validates Chromium and
-// Starboard severity mappings.
-TEST(CobaltLogCollectorTest, ScopedConsumerMoveSemanticsAndSeverityMappings) {
+// ownership transfers without double-unregistering.
+TEST(CobaltLogCollectorTest, ScopedConsumerMoveSemantics) {
   CobaltLogCollector collector;
   {
     CobaltLogCollector::ScopedConsumer original = collector.RegisterConsumer();
@@ -287,36 +296,94 @@ TEST(CobaltLogCollectorTest, ScopedConsumerMoveSemanticsAndSeverityMappings) {
     EXPECT_TRUE(collector.SnapshotStats().active);
   }
   EXPECT_FALSE(collector.SnapshotStats().active);
+}
 
-  EXPECT_EQ(CobaltLogCollector::SeverityFromBaseLogLevel(-1),
-            LogSeverity::kVerbose);
-  EXPECT_EQ(CobaltLogCollector::SeverityFromBaseLogLevel(logging::LOGGING_INFO),
-            LogSeverity::kInfo);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromBaseLogLevel(logging::LOGGING_WARNING),
-      LogSeverity::kWarning);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromBaseLogLevel(logging::LOGGING_ERROR),
-      LogSeverity::kError);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromBaseLogLevel(logging::LOGGING_FATAL),
-      LogSeverity::kFatal);
+// Verifies that formatted Chromium (`:file:line] `) and Starboard
+// (`:file(line)] `) headers parse into structured severity, file, line, and
+// message fields (including CONSOLE deduplication metadata and VLOG severity),
+// while unformatted or malformed bracketed strings pass through verbatim.
+TEST(CobaltLogCollectorTest, ParseFormattedLogHeadersAndFallbacks) {
+  // Chromium LOG(INFO) format with thread name and timestamp.
+  CobaltLogCollector::ParsedLogLine chromium =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[MainThread/1234:1207/235012.123456:INFO:foo.cc:42] hello world\n",
+          LogSeverity::kError);
+  EXPECT_EQ(chromium.severity, LogSeverity::kInfo);
+  EXPECT_EQ(chromium.file, "foo.cc");
+  EXPECT_EQ(chromium.line, 42);
+  EXPECT_EQ(chromium.message, "hello world\n");
 
-  EXPECT_EQ(CobaltLogCollector::SeverityFromStarboardLogPriority(
-                kSbLogPriorityUnknown),
-            LogSeverity::kInfo);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromStarboardLogPriority(kSbLogPriorityInfo),
-      LogSeverity::kInfo);
-  EXPECT_EQ(CobaltLogCollector::SeverityFromStarboardLogPriority(
-                kSbLogPriorityWarning),
-            LogSeverity::kWarning);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromStarboardLogPriority(kSbLogPriorityError),
-      LogSeverity::kError);
-  EXPECT_EQ(
-      CobaltLogCollector::SeverityFromStarboardLogPriority(kSbLogPriorityFatal),
-      LogSeverity::kFatal);
+  // Mirrored page console.* message uses synthetic file "CONSOLE".
+  CobaltLogCollector::ParsedLogLine console =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[MainThread/1234:1207/235012.123456:INFO:CONSOLE:12] \"hi\", "
+          "source: https://example.com (12)\n",
+          LogSeverity::kInfo);
+  EXPECT_EQ(console.severity, LogSeverity::kInfo);
+  EXPECT_EQ(console.file, "CONSOLE");
+  EXPECT_EQ(console.line, 12);
+  EXPECT_EQ(console.message, "\"hi\", source: https://example.com (12)\n");
+
+  // Chromium VLOG collapses to kSbLogPriorityInfo on the SbLog call; header
+  // token recovers kVerbose.
+  CobaltLogCollector::ParsedLogLine vlog =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[MainThread/1234:1207/235012.123456:VERBOSE2:v.cc:7] verbose line",
+          LogSeverity::kInfo);
+  EXPECT_EQ(vlog.severity, LogSeverity::kVerbose);
+  EXPECT_EQ(vlog.file, "v.cc");
+  EXPECT_EQ(vlog.line, 7);
+  EXPECT_EQ(vlog.message, "verbose line");
+
+  // Starboard SB_LOG format with `(UTC)` timestamp and `file(line)] `.
+  CobaltLogCollector::ParsedLogLine starboard =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[worker/99:1207/235012.123456(UTC):WARNING:bar.cc(99)] sb warn\n",
+          LogSeverity::kInfo);
+  EXPECT_EQ(starboard.severity, LogSeverity::kWarning);
+  EXPECT_EQ(starboard.file, "bar.cc");
+  EXPECT_EQ(starboard.line, 99);
+  EXPECT_EQ(starboard.message, "sb warn\n");
+
+  // Starboard UNKNOWN header preserves the fallback severity from SbLog.
+  CobaltLogCollector::ParsedLogLine sb_unknown =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[worker/99:1207/235012.123456(UTC):UNKNOWN:foo(1).cc(0)] msg",
+          LogSeverity::kError);
+  EXPECT_EQ(sb_unknown.severity, LogSeverity::kError);
+  EXPECT_EQ(sb_unknown.file, "foo(1).cc");
+  EXPECT_EQ(sb_unknown.line, 0);
+  EXPECT_EQ(sb_unknown.message, "msg");
+
+  // Minimal header without pid, tid, or timestamp, plus multi-line body.
+  CobaltLogCollector::ParsedLogLine minimal =
+      CobaltLogCollector::ParseFormattedLogHeader(
+          "[FATAL:dir/sub/baz.cc:15] line1\nline2\n", LogSeverity::kInfo);
+  EXPECT_EQ(minimal.severity, LogSeverity::kFatal);
+  EXPECT_EQ(minimal.file, "dir/sub/baz.cc");
+  EXPECT_EQ(minimal.line, 15);
+  EXPECT_EQ(minimal.message, "line1\nline2\n");
+
+  // Malformed or unformatted inputs return verbatim with fallback severity.
+  const std::vector<std::string_view> verbatim_cases = {
+      "",
+      "plain message\n",
+      "[custom_tag:foo.cc:42] not a log severity",
+      "[INFO:foo.cc:-5] negative line",
+      "[VERBOSE:foo.cc:1] missing verbose digit",
+      "[INFO:foo.cc:99999999999999999999999] overflow line",
+      "[INFO:a b.cc:10] whitespace in filename",
+      "[unclosed\n:INFO:bar.cc:1] across newline",
+  };
+  for (std::string_view input : verbatim_cases) {
+    CobaltLogCollector::ParsedLogLine fallback =
+        CobaltLogCollector::ParseFormattedLogHeader(input,
+                                                    LogSeverity::kWarning);
+    EXPECT_EQ(fallback.severity, LogSeverity::kWarning) << input;
+    EXPECT_TRUE(fallback.file.empty()) << input;
+    EXPECT_EQ(fallback.line, 0) << input;
+    EXPECT_EQ(fallback.message, input) << input;
+  }
 }
 
 // Verifies that the collector enforces its byte-size cap even when entry count
@@ -523,144 +590,240 @@ TEST(CobaltLogCollectorTest, SetNotifyCallbackDestroysOldCallbackOutsideLock) {
   EXPECT_EQ(result.entries[0].message, "from-callback-dtor");
 }
 
-std::atomic<int> g_chained_handler_calls{0};
-std::atomic<bool> g_trigger_reentrant_log{false};
-constexpr char kBaseHookTestSentinel[] = "cobalt-collector-global-hook-test";
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_USE_LINKER_WRAPPERS)
 
-bool TestPreviousLogHandler(int severity,
-                            const char* file,
-                            int line,
-                            size_t message_start,
-                            const std::string& str) {
-  g_chained_handler_calls.fetch_add(1, std::memory_order_relaxed);
-  if (str.find(kBaseHookTestSentinel) != std::string::npos &&
-      g_trigger_reentrant_log.exchange(false, std::memory_order_acq_rel)) {
-    LOG(INFO) << "dropped-reentrant-log";
-  }
-  return false;
-}
-
-// Verifies that installing the global base::logging hook captures LOG() output,
-// chains cleanly to any pre-existing handler without infinite recursion across
-// repeated InstallHooks() calls, and drops re-entrant logs without deadlock.
-TEST(CobaltLogCollectorTest, GlobalBaseLoggingHookChainingAndIdempotency) {
-  logging::LogMessageHandlerFunction saved_handler =
-      logging::GetLogMessageHandler();
+// Verifies that enabling the process-wide linker wrappers captures Chromium
+// LOG(), direct SbLog() (including Starboard-formatted headers), and
+// SbLogFormatF() calls exactly once without duplicating nested stdio writes
+// inside SbLog, and leaves logging uncaptured when hooks are disabled or idle.
+TEST(CobaltLogCollectorTest, LinkerWrappersCaptureSbLogAndBaseLoggingOnce) {
   CobaltLogCollector* collector = CobaltLogCollector::GetInstance();
-  base::ScopedClosureRunner restore_handlers(base::BindLambdaForTesting([&]() {
-    g_trigger_reentrant_log.store(false, std::memory_order_release);
-    collector->UninstallHooksForTesting();
-    logging::SetLogMessageHandler(saved_handler);
-  }));
-
-  g_chained_handler_calls.store(0, std::memory_order_relaxed);
-  logging::SetLogMessageHandler(&TestPreviousLogHandler);
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting(
+      [collector]() { collector->UninstallHooksForTesting(); }));
 
   collector->UninstallHooksForTesting();
-  collector->InstallHooks();
-  // Repeated calls must remain idempotent and never chain to self.
-  collector->InstallHooks();
 
-  const uint64_t start_seq = collector->SnapshotStats().latest_seq;
+  constexpr char kDisabledSentinel[] = "cobalt-wrap-hooks-disabled-sentinel";
+  constexpr char kIdleSentinel[] = "cobalt-wrap-idle-sentinel";
+  constexpr char kBaseLogSentinel[] = "cobalt-wrap-base-log-warning-sentinel";
+  constexpr char kSbFormattedSentinel[] = "cobalt-wrap-sb-formatted-sentinel";
+  constexpr char kSbPlainSentinel[] = "cobalt-wrap-sb-plain-sentinel";
+  constexpr char kSbFormatFSentinel[] = "cobalt-wrap-sblogformatf-sentinel";
+
+  // With hooks uninstalled, even an active consumer must not capture wrapper
+  // traffic.
   {
     CobaltLogCollector::ScopedConsumer consumer = collector->RegisterConsumer();
-    g_trigger_reentrant_log.store(true, std::memory_order_release);
-    LOG(WARNING) << kBaseHookTestSentinel;
-
-    CobaltLogCollector::ReadResult result =
-        collector->ReadSince(start_seq, /*max_entries=*/50,
-                             /*max_bytes=*/64 * 1024);
-    bool found_warning = false;
-    bool found_reentrant = false;
-    for (const CobaltLogCollector::LogEntry& entry : result.entries) {
-      if (entry.message == kBaseHookTestSentinel &&
-          entry.severity == LogSeverity::kWarning) {
-        found_warning = true;
-      }
-      if (entry.message == "dropped-reentrant-log") {
-        found_reentrant = true;
-      }
+    const uint64_t seq = collector->SnapshotStats().latest_seq;
+    SbLog(kSbLogPriorityInfo, kDisabledSentinel);
+    CobaltLogCollector::ReadResult res =
+        collector->ReadSince(seq, /*max_entries=*/50, /*max_bytes=*/64 * 1024);
+    for (const CobaltLogCollector::LogEntry& entry : res.entries) {
+      EXPECT_EQ(entry.message.find(kDisabledSentinel), std::string::npos);
     }
-    EXPECT_TRUE(found_warning);
-    EXPECT_FALSE(found_reentrant);
   }
 
-  EXPECT_FALSE(g_trigger_reentrant_log.load(std::memory_order_acquire));
-  EXPECT_GE(g_chained_handler_calls.load(std::memory_order_relaxed), 1);
-
-  collector->UninstallHooksForTesting();
-  EXPECT_EQ(logging::GetLogMessageHandler(), &TestPreviousLogHandler);
-}
-
-std::atomic<int> g_chained_sb_handler_calls{0};
-std::atomic<bool> g_trigger_reentrant_sb_log{false};
-constexpr char kStarboardHookTestSentinel[] =
-    "cobalt-collector-sblog-hook-test";
-
-bool TestPreviousStarboardLogHandler(SbLogPriority priority,
-                                     const char* file,
-                                     int line,
-                                     size_t message_start,
-                                     const std::string& str) {
-  g_chained_sb_handler_calls.fetch_add(1, std::memory_order_relaxed);
-  if (str.find(kStarboardHookTestSentinel) != std::string::npos &&
-      g_trigger_reentrant_sb_log.exchange(false, std::memory_order_acq_rel)) {
-    SB_LOG(INFO) << "dropped-reentrant-sb-log";
-  }
-  return false;
-}
-
-// Verifies that installing hooks also captures SB_LOG() messages emitted inside
-// libcobalt.so, chains cleanly to any prior Starboard handler, and drops
-// same-thread re-entrant logs without deadlock.
-TEST(CobaltLogCollectorTest, GlobalStarboardLogHookCapturesSbLogAndChains) {
-  starboard::LogMessageHandlerFunction saved_sb_handler =
-      starboard::GetLogMessageHandler();
-  CobaltLogCollector* collector = CobaltLogCollector::GetInstance();
-  base::ScopedClosureRunner restore_handlers(base::BindLambdaForTesting([&]() {
-    g_trigger_reentrant_sb_log.store(false, std::memory_order_release);
-    collector->UninstallHooksForTesting();
-    starboard::SetLogMessageHandler(saved_sb_handler);
-  }));
-
-  g_chained_sb_handler_calls.store(0, std::memory_order_relaxed);
-  starboard::SetLogMessageHandler(&TestPreviousStarboardLogHandler);
-
-  collector->UninstallHooksForTesting();
   collector->InstallHooks();
+  // Repeated InstallHooks() calls are idempotent.
   collector->InstallHooks();
 
-  const uint64_t start_seq = collector->SnapshotStats().latest_seq;
+  // With no consumer registered, wrapper traffic stays completely idle.
+  const uint64_t idle_seq = collector->SnapshotStats().latest_seq;
+  SbLog(kSbLogPriorityInfo, kIdleSentinel);
+  EXPECT_EQ(collector->SnapshotStats().buffered_entries, 0u);
+  EXPECT_EQ(collector->SnapshotStats().latest_seq, idle_seq);
+
   {
     CobaltLogCollector::ScopedConsumer consumer = collector->RegisterConsumer();
-    g_trigger_reentrant_sb_log.store(true, std::memory_order_release);
-    SB_LOG(ERROR) << kStarboardHookTestSentinel;
+    const uint64_t start_seq = collector->SnapshotStats().latest_seq;
 
-    CobaltLogCollector::ReadResult result =
-        collector->ReadSince(start_seq, /*max_entries=*/50,
-                             /*max_bytes=*/64 * 1024);
-    bool found_error = false;
-    bool found_reentrant = false;
+    LOG(WARNING) << kBaseLogSentinel;
+
+    errno = EACCES;
+    SbLog(kSbLogPriorityError,
+          "[worker/7:1207/235012.123456(UTC):ERROR:media_sink.cc(88)] "
+          "cobalt-wrap-sb-formatted-sentinel\n");
+    EXPECT_EQ(errno, EACCES);
+
+    SbLog(kSbLogPriorityInfo, "cobalt-wrap-sb-plain-sentinel\n");
+
+    const std::string long_arg(600, 'q');
+    errno = ENOSPC;
+    SbLogFormatF("%s-%s\n", kSbFormatFSentinel, long_arg.c_str());
+    EXPECT_EQ(errno, ENOSPC);
+
+    CobaltLogCollector::ReadResult result = collector->ReadSince(
+        start_seq, /*max_entries=*/200, /*max_bytes=*/256 * 1024);
+
+    int base_log_matches = 0;
+    int sb_formatted_matches = 0;
+    int sb_plain_matches = 0;
+    int sb_formatf_matches = 0;
     for (const CobaltLogCollector::LogEntry& entry : result.entries) {
-      if (entry.message == kStarboardHookTestSentinel &&
-          entry.severity == LogSeverity::kError) {
-        found_error = true;
+      if (entry.message.find(kBaseLogSentinel) != std::string::npos) {
+        ++base_log_matches;
+        EXPECT_EQ(entry.message, kBaseLogSentinel);
+        EXPECT_EQ(entry.severity, LogSeverity::kWarning);
+        EXPECT_EQ(entry.file, "cobalt_log_collector_unittest.cc");
+        EXPECT_GT(entry.line, 0);
       }
-      if (entry.message == "dropped-reentrant-sb-log") {
-        found_reentrant = true;
+      if (entry.message.find(kSbFormattedSentinel) != std::string::npos) {
+        ++sb_formatted_matches;
+        EXPECT_EQ(entry.message, kSbFormattedSentinel);
+        EXPECT_EQ(entry.severity, LogSeverity::kError);
+        EXPECT_EQ(entry.file, "media_sink.cc");
+        EXPECT_EQ(entry.line, 88);
+      }
+      if (entry.message.find(kSbPlainSentinel) != std::string::npos) {
+        ++sb_plain_matches;
+        EXPECT_EQ(entry.message, kSbPlainSentinel);
+        EXPECT_EQ(entry.severity, LogSeverity::kInfo);
+        EXPECT_TRUE(entry.file.empty());
+        EXPECT_EQ(entry.line, 0);
+      }
+      if (entry.message.find(kSbFormatFSentinel) != std::string::npos) {
+        ++sb_formatf_matches;
+        EXPECT_EQ(entry.message,
+                  std::string(kSbFormatFSentinel) + "-" + long_arg);
+        EXPECT_EQ(entry.severity, LogSeverity::kInfo);
       }
     }
-    EXPECT_TRUE(found_error);
-    EXPECT_FALSE(found_reentrant);
+
+    // Exactly 1 match each proves the reentrancy guard prevents double-capture
+    // when __real_SbLog / __real_SbLogFormat writes to stderr in-process.
+    EXPECT_EQ(base_log_matches, 1);
+    EXPECT_EQ(sb_formatted_matches, 1);
+    EXPECT_EQ(sb_plain_matches, 1);
+    EXPECT_EQ(sb_formatf_matches, 1);
+  }
+}
+
+// Verifies that the writev() wrapper captures stdout/stderr output (splitting
+// multi-line chunks, assembling scatter-gather iovecs, and on hermetic musl
+// builds capturing fprintf), ignores non-stdio file descriptors such as pipes,
+// preserves errno on both success and failure, and leaves async-signal-safe
+// write() unwrapped.
+TEST(CobaltLogCollectorTest, LinkerWrappersCaptureStdioAndPreserveErrno) {
+  CobaltLogCollector* collector = CobaltLogCollector::GetInstance();
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting(
+      [collector]() { collector->UninstallHooksForTesting(); }));
+
+  collector->InstallHooks();
+  CobaltLogCollector::ScopedConsumer consumer = collector->RegisterConsumer();
+  const uint64_t start_seq = collector->SnapshotStats().latest_seq;
+
+  // Single-chunk writev() with multiple newline-delimited lines splits into
+  // separate entries and preserves errno.
+  constexpr char kWritevLine1[] = "cobalt-wrap-writev-line1";
+  constexpr char kWritevLine2[] = "cobalt-wrap-writev-line2";
+  const std::string multi_line =
+      std::string(kWritevLine1) + "\n" + kWritevLine2 + "\r\n";
+  struct iovec multi_iov = {const_cast<char*>(multi_line.data()),
+                            multi_line.size()};
+  errno = EAGAIN;
+  ASSERT_EQ(writev(STDERR_FILENO, &multi_iov, 1),
+            static_cast<ssize_t>(multi_line.size()));
+  EXPECT_EQ(errno, EAGAIN);
+
+  // Scatter-gather writev() combining an empty iovec with two non-empty chunks
+  // into one coherent line.
+  constexpr char kIovPart1[] = "cobalt-wrap-writev-";
+  constexpr char kIovPart2[] = "combined-line\n";
+  struct iovec iov[3] = {
+      {nullptr, 0},
+      {const_cast<char*>(kIovPart1), sizeof(kIovPart1) - 1},
+      {const_cast<char*>(kIovPart2), sizeof(kIovPart2) - 1},
+  };
+  const ssize_t expected_iov_len =
+      static_cast<ssize_t>((sizeof(kIovPart1) - 1) + (sizeof(kIovPart2) - 1));
+  errno = EBUSY;
+  ASSERT_EQ(writev(STDERR_FILENO, iov, 3), expected_iov_len);
+  EXPECT_EQ(errno, EBUSY);
+
+  // Failing writev() on an invalid descriptor (using positive iovcnt to avoid
+  // UB in Starboard's __abi_wrap_writev VLA) must propagate -1 and EBADF.
+  errno = 0;
+  EXPECT_EQ(writev(/*fd=*/-1, &multi_iov, 1), -1);
+  EXPECT_EQ(errno, EBADF);
+
+  // Raw write() to stderr must remain unwrapped so async-signal-safe crash
+  // handlers never enter the collector.
+  constexpr char kRawWriteSentinel[] = "cobalt-raw-write-unwrapped\n";
+  ASSERT_EQ(
+      write(STDERR_FILENO, kRawWriteSentinel, sizeof(kRawWriteSentinel) - 1),
+      static_cast<ssize_t>(sizeof(kRawWriteSentinel) - 1));
+
+  // Non-stdio file descriptors (e.g. a pipe) must bypass capture completely.
+  int pipe_fds[2] = {-1, -1};
+  ASSERT_EQ(pipe(pipe_fds), 0);
+  base::ScopedClosureRunner close_pipe(base::BindLambdaForTesting([&]() {
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+  }));
+  constexpr char kPipeSentinel[] = "cobalt-wrap-pipe-must-not-capture\n";
+  struct iovec pipe_iov = {const_cast<char*>(kPipeSentinel),
+                           sizeof(kPipeSentinel) - 1};
+  ASSERT_EQ(writev(pipe_fds[1], &pipe_iov, 1),
+            static_cast<ssize_t>(sizeof(kPipeSentinel) - 1));
+
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_HERMETIC_LIBC)
+  constexpr char kFprintfSentinel[] = "cobalt-wrap-musl-fprintf-sentinel";
+  fprintf(stderr, "%s\n", kFprintfSentinel);
+  fflush(stderr);
+#endif
+
+  CobaltLogCollector::ReadResult result = collector->ReadSince(
+      start_seq, /*max_entries=*/200, /*max_bytes=*/256 * 1024);
+
+  int line1_matches = 0;
+  int line2_matches = 0;
+  int writev_matches = 0;
+  int raw_write_matches = 0;
+  int pipe_matches = 0;
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_HERMETIC_LIBC)
+  int fprintf_matches = 0;
+#endif
+  for (const CobaltLogCollector::LogEntry& entry : result.entries) {
+    if (entry.message == kWritevLine1) {
+      ++line1_matches;
+      EXPECT_EQ(entry.severity, LogSeverity::kInfo);
+      EXPECT_TRUE(entry.file.empty());
+      EXPECT_EQ(entry.line, 0);
+    }
+    if (entry.message == kWritevLine2) {
+      ++line2_matches;
+      EXPECT_EQ(entry.severity, LogSeverity::kInfo);
+    }
+    if (entry.message == "cobalt-wrap-writev-combined-line") {
+      ++writev_matches;
+      EXPECT_EQ(entry.severity, LogSeverity::kInfo);
+    }
+    if (entry.message.find("cobalt-raw-write-unwrapped") != std::string::npos) {
+      ++raw_write_matches;
+    }
+    if (entry.message.find("cobalt-wrap-pipe-must-not-capture") !=
+        std::string::npos) {
+      ++pipe_matches;
+    }
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_HERMETIC_LIBC)
+    if (entry.message == kFprintfSentinel) {
+      ++fprintf_matches;
+      EXPECT_EQ(entry.severity, LogSeverity::kInfo);
+    }
+#endif
   }
 
-  EXPECT_FALSE(g_trigger_reentrant_sb_log.load(std::memory_order_acquire));
-  EXPECT_GE(g_chained_sb_handler_calls.load(std::memory_order_relaxed), 1);
-
-  collector->UninstallHooksForTesting();
-  EXPECT_EQ(starboard::GetLogMessageHandler(),
-            &TestPreviousStarboardLogHandler);
+  EXPECT_EQ(line1_matches, 1);
+  EXPECT_EQ(line2_matches, 1);
+  EXPECT_EQ(writev_matches, 1);
+  EXPECT_EQ(raw_write_matches, 0);
+  EXPECT_EQ(pipe_matches, 0);
+#if BUILDFLAG(COBALT_LOG_COLLECTOR_HERMETIC_LIBC)
+  EXPECT_EQ(fprintf_matches, 1);
+#endif
 }
+
+#endif  // BUILDFLAG(COBALT_LOG_COLLECTOR_USE_LINKER_WRAPPERS)
 
 }  // namespace
 }  // namespace cobalt
