@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "build/build_config.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -38,6 +39,13 @@
 #include "third_party/blink/renderer/platform/scheduler/test/fake_task_runner.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "third_party/blink/renderer/core/fetch/place_holder_bytes_consumer.h"
+#include "third_party/blink/renderer/platform/loader/fetch/data_pipe_bytes_consumer.h"
+#include "third_party/blink/renderer/platform/loader/fetch/response_body_loader.h"
+#include "third_party/blink/renderer/platform/loader/fetch/response_body_loader_client.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
@@ -914,6 +922,212 @@ TEST_F(BodyStreamBufferTest, KeptAliveWhileLoading) {
   ThreadState::Current()->CollectAllGarbageForTesting();
   EXPECT_EQ(nullptr, buffer);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Minimal ResponseBodyLoaderClient stub that records terminal loader callbacks.
+class TestResponseBodyLoaderClient final
+    : public GarbageCollected<TestResponseBodyLoaderClient>,
+      public ResponseBodyLoaderClient {
+ public:
+  void DidReceiveData(base::span<const char> data) override {}
+  void DidReceiveDecodedData(
+      const String& data,
+      std::unique_ptr<ParkableStringImpl::SecureDigest> digest) override {}
+  void DidFinishLoadingBody() override { finished_ = true; }
+  void DidFailLoadingBody() override { failed_ = true; }
+  void DidCancelLoadingBody() override { cancelled_ = true; }
+
+  bool finished() const { return finished_; }
+  bool cancelled() const { return cancelled_; }
+
+ private:
+  bool finished_ = false;
+  bool failed_ = false;
+  bool cancelled_ = false;
+};
+
+// Covers the end-to-end user journey where a web app calls fetch() without
+// reading or cancelling the Response body while BufferingBytesConsumer is
+// bypassed (BodyStreamBuffer -> PlaceHolderBytesConsumer -> ResponseBodyLoader
+// -> DataPipeBytesConsumer). Dropping the BodyStreamBuffer must allow GC to
+// reclaim it, close the Mojo data pipe, and cancel the ResponseBodyLoader.
+TEST_F(BodyStreamBufferTest,
+       UnreadFetchBodyGarbageCollectionCancelsResponseBodyLoader) {
+  V8TestingScope scope;
+  auto task_runner = scope.GetDocument().GetTaskRunner(TaskType::kNetworking);
+
+  mojo::ScopedDataPipeConsumerHandle consumer_end;
+  mojo::ScopedDataPipeProducerHandle producer_end;
+  ASSERT_EQ(mojo::CreateDataPipe(nullptr, producer_end, consumer_end),
+            MOJO_RESULT_OK);
+
+  size_t written = 0;
+  ASSERT_EQ(producer_end->WriteData(base::byte_span_from_cstring("pixel"),
+                                    MOJO_WRITE_DATA_FLAG_NONE, written),
+            MOJO_RESULT_OK);
+  ASSERT_EQ(written, 5u);
+
+  DataPipeBytesConsumer::CompletionNotifier* completion_notifier = nullptr;
+  auto* data_pipe_consumer = MakeGarbageCollected<DataPipeBytesConsumer>(
+      task_runner, std::move(consumer_end), &completion_notifier);
+  Persistent<TestResponseBodyLoaderClient> loader_client =
+      MakeGarbageCollected<TestResponseBodyLoaderClient>();
+  Persistent<ResponseBodyLoader> body_loader =
+      MakeGarbageCollected<ResponseBodyLoader>(
+          *data_pipe_consumer, *loader_client, task_runner,
+          /*back_forward_cache_loader_helper=*/nullptr);
+
+  WeakPersistent<BodyStreamBuffer> weak_buffer;
+  WeakPersistent<PlaceHolderBytesConsumer> weak_placeholder;
+  {
+    v8::HandleScope handle_scope(scope.GetIsolate());
+    auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+    BodyStreamBuffer* buffer = BodyStreamBuffer::Create(
+        scope.GetScriptState(), placeholder, /*abort_signal=*/nullptr,
+        /*cached_metadata_handler=*/nullptr);
+    weak_placeholder = placeholder;
+    weak_buffer = buffer;
+    placeholder->Update(&body_loader->DrainAsBytesConsumer());
+  }
+
+  test::RunPendingTasks();
+  EXPECT_FALSE(loader_client->cancelled());
+
+  ThreadState::Current()->CollectAllGarbageForTesting();
+  EXPECT_EQ(weak_buffer.Get(), nullptr);
+  EXPECT_EQ(weak_placeholder.Get(), nullptr);
+
+  test::RunPendingTasks();
+  EXPECT_TRUE(loader_client->cancelled());
+
+  written = 0;
+  EXPECT_EQ(producer_end->WriteData(base::byte_span_from_cstring("!"),
+                                    MOJO_WRITE_DATA_FLAG_NONE, written),
+            MOJO_RESULT_FAILED_PRECONDITION);
+}
+
+// Covers the user journey where a web app clones a fetch() Response via Tee():
+// discarding one clone while keeping the other must preserve the underlying
+// response stream for reading, while discarding both unread clones must cancel
+// the ResponseBodyLoader and close the Mojo data pipe.
+TEST_F(BodyStreamBufferTest,
+       TeeUnreadBranchesGarbageCollectionCancelsOnlyWhenBothDropped) {
+  V8TestingScope scope;
+  auto task_runner = scope.GetDocument().GetTaskRunner(TaskType::kNetworking);
+
+  // Part 1: Keep one branch alive across GC and verify it still reads data.
+  {
+    mojo::ScopedDataPipeConsumerHandle consumer_end;
+    mojo::ScopedDataPipeProducerHandle producer_end;
+    ASSERT_EQ(mojo::CreateDataPipe(nullptr, producer_end, consumer_end),
+              MOJO_RESULT_OK);
+
+    DataPipeBytesConsumer::CompletionNotifier* completion_notifier = nullptr;
+    auto* data_pipe_consumer = MakeGarbageCollected<DataPipeBytesConsumer>(
+        task_runner, std::move(consumer_end), &completion_notifier);
+    Persistent<DataPipeBytesConsumer::CompletionNotifier> notifier =
+        completion_notifier;
+    Persistent<TestResponseBodyLoaderClient> loader_client =
+        MakeGarbageCollected<TestResponseBodyLoaderClient>();
+    Persistent<ResponseBodyLoader> body_loader =
+        MakeGarbageCollected<ResponseBodyLoader>(
+            *data_pipe_consumer, *loader_client, task_runner,
+            /*back_forward_cache_loader_helper=*/nullptr);
+
+    Persistent<BodyStreamBuffer> kept_branch;
+    {
+      v8::HandleScope handle_scope(scope.GetIsolate());
+      auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+      BodyStreamBuffer* buffer = BodyStreamBuffer::Create(
+          scope.GetScriptState(), placeholder, /*abort_signal=*/nullptr,
+          /*cached_metadata_handler=*/nullptr);
+      placeholder->Update(&body_loader->DrainAsBytesConsumer());
+
+      BodyStreamBuffer* branch1 = nullptr;
+      BodyStreamBuffer* branch2 = nullptr;
+      buffer->Tee(&branch1, &branch2, ASSERT_NO_EXCEPTION);
+      kept_branch = branch2;
+    }
+
+    scope.PerformMicrotaskCheckpoint();
+    test::RunPendingTasks();
+    ThreadState::Current()->CollectAllGarbageForTesting();
+    test::RunPendingTasks();
+    EXPECT_FALSE(loader_client->cancelled());
+
+    size_t written = 0;
+    ASSERT_EQ(producer_end->WriteData(base::byte_span_from_cstring("cloned"),
+                                      MOJO_WRITE_DATA_FLAG_NONE, written),
+              MOJO_RESULT_OK);
+    ASSERT_EQ(written, 6u);
+    producer_end.reset();
+    notifier->SignalComplete();
+
+    auto* loader_result_client =
+        MakeGarbageCollected<MockFetchDataLoaderClient>();
+    EXPECT_CALL(*loader_result_client,
+                DidFetchDataLoadedString(String("cloned")));
+    kept_branch->StartLoading(
+        FetchDataLoader::CreateLoaderAsString(
+            TextResourceDecoderOptions::CreateUTF8Decode()),
+        loader_result_client, ASSERT_NO_EXCEPTION);
+    test::RunPendingTasks();
+    EXPECT_FALSE(loader_client->cancelled());
+  }
+
+  // Part 2: Drop both unread branches and verify GC cancels the loader.
+  {
+    mojo::ScopedDataPipeConsumerHandle consumer_end;
+    mojo::ScopedDataPipeProducerHandle producer_end;
+    ASSERT_EQ(mojo::CreateDataPipe(nullptr, producer_end, consumer_end),
+              MOJO_RESULT_OK);
+
+    DataPipeBytesConsumer::CompletionNotifier* completion_notifier = nullptr;
+    auto* data_pipe_consumer = MakeGarbageCollected<DataPipeBytesConsumer>(
+        task_runner, std::move(consumer_end), &completion_notifier);
+    Persistent<TestResponseBodyLoaderClient> loader_client =
+        MakeGarbageCollected<TestResponseBodyLoaderClient>();
+    Persistent<ResponseBodyLoader> body_loader =
+        MakeGarbageCollected<ResponseBodyLoader>(
+            *data_pipe_consumer, *loader_client, task_runner,
+            /*back_forward_cache_loader_helper=*/nullptr);
+
+    WeakPersistent<BodyStreamBuffer> weak_branch1;
+    WeakPersistent<BodyStreamBuffer> weak_branch2;
+    WeakPersistent<PlaceHolderBytesConsumer> weak_placeholder;
+    {
+      v8::HandleScope handle_scope(scope.GetIsolate());
+      auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+      BodyStreamBuffer* buffer = BodyStreamBuffer::Create(
+          scope.GetScriptState(), placeholder, /*abort_signal=*/nullptr,
+          /*cached_metadata_handler=*/nullptr);
+      placeholder->Update(&body_loader->DrainAsBytesConsumer());
+
+      BodyStreamBuffer* branch1 = nullptr;
+      BodyStreamBuffer* branch2 = nullptr;
+      buffer->Tee(&branch1, &branch2, ASSERT_NO_EXCEPTION);
+      weak_placeholder = placeholder;
+      weak_branch1 = branch1;
+      weak_branch2 = branch2;
+    }
+
+    scope.PerformMicrotaskCheckpoint();
+    test::RunPendingTasks();
+    ThreadState::Current()->CollectAllGarbageForTesting();
+    EXPECT_EQ(weak_branch1.Get(), nullptr);
+    EXPECT_EQ(weak_branch2.Get(), nullptr);
+    EXPECT_EQ(weak_placeholder.Get(), nullptr);
+
+    test::RunPendingTasks();
+    EXPECT_TRUE(loader_client->cancelled());
+
+    size_t written = 0;
+    EXPECT_EQ(producer_end->WriteData(base::byte_span_from_cstring("!"),
+                                      MOJO_WRITE_DATA_FLAG_NONE, written),
+              MOJO_RESULT_FAILED_PRECONDITION);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 
