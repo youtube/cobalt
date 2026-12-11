@@ -10,11 +10,21 @@
 
 #if BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "v8/include/v8-isolate.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
 #if BUILDFLAG(IS_COBALT)
+namespace {
+
+// Approximate off-heap cost (default 512 KiB Mojo data pipe ring buffer and
+// file descriptor) reported to V8 while an unread fetch response remains open,
+// so low-JS-allocation bursts trigger GC well below RLIMIT_NOFILE.
+constexpr size_t kUnreadResponseExternalMemoryEstimate = 512 * 1024;
+
+}  // namespace
+
 // Bridges state-change notifications from `underlying_` without strongly
 // rooting `PlaceHolderBytesConsumer` (and its `Client`, e.g. BodyStreamBuffer)
 // from the loader graph. If `PlaceHolderBytesConsumer` is collected while
@@ -43,6 +53,8 @@ class PlaceHolderBytesConsumer::WeakClientBridge final
   }
 
   void MarkDrained() { drained_ = true; }
+
+  bool IsAttached() const { return owner_.Get() != nullptr && !drained_; }
 
   void Detach() {
     owner_.Clear();
@@ -89,7 +101,7 @@ BytesConsumer::Result PlaceHolderBytesConsumer::BeginRead(
   }
   Result result = underlying_->BeginRead(buffer);
   if (result == Result::kDone || result == Result::kError) {
-    DetachClientBridge();
+    DetachAndClearExternalMemory();
   }
   return result;
 }
@@ -98,7 +110,7 @@ BytesConsumer::Result PlaceHolderBytesConsumer::EndRead(size_t read_size) {
   DCHECK(underlying_);
   Result result = underlying_->EndRead(read_size);
   if (result == Result::kDone || result == Result::kError) {
-    DetachClientBridge();
+    DetachAndClearExternalMemory();
   }
   return result;
 }
@@ -110,7 +122,7 @@ scoped_refptr<BlobDataHandle> PlaceHolderBytesConsumer::DrainAsBlobDataHandle(
   }
   auto handle = underlying_->DrainAsBlobDataHandle(policy);
   if (handle) {
-    DetachClientBridge();
+    DetachAndClearExternalMemory();
   }
   return handle;
 }
@@ -121,7 +133,7 @@ scoped_refptr<EncodedFormData> PlaceHolderBytesConsumer::DrainAsFormData() {
   }
   auto form_data = underlying_->DrainAsFormData();
   if (form_data) {
-    DetachClientBridge();
+    DetachAndClearExternalMemory();
   }
   return form_data;
 }
@@ -135,8 +147,9 @@ mojo::ScopedDataPipeConsumerHandle PlaceHolderBytesConsumer::DrainAsDataPipe() {
     if (client_bridge_) {
       client_bridge_->MarkDrained();
     }
+    ClearExternalMemory();
     if (underlying_->GetPublicState() != PublicState::kReadableOrWaiting) {
-      DetachClientBridge();
+      DetachAndClearExternalMemory();
     }
   }
   return handle;
@@ -160,7 +173,7 @@ void PlaceHolderBytesConsumer::ClearClient() {
 void PlaceHolderBytesConsumer::Cancel() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   is_cancelled_ = true;
-  DetachClientBridge();
+  DetachAndClearExternalMemory();
   if (underlying_) {
     underlying_->Cancel();
   }
@@ -267,6 +280,12 @@ void PlaceHolderBytesConsumer::Update(BytesConsumer* consumer) {
     if (client_) {
       client_->OnStateChange();
     }
+    if (client_bridge_->IsAttached()) {
+      if (v8::Isolate* isolate = v8::Isolate::TryGetCurrent()) {
+        external_memory_accounter_.Increase(
+            isolate, kUnreadResponseExternalMemoryEstimate);
+      }
+    }
   } else if (client_) {
     Client* client = client_;
     client_ = nullptr;
@@ -278,23 +297,31 @@ void PlaceHolderBytesConsumer::OnUnderlyingStateChange() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Client* client = client_;
   if (underlying_->GetPublicState() != PublicState::kReadableOrWaiting) {
-    DetachClientBridge();
+    DetachAndClearExternalMemory();
   }
   if (client) {
     client->OnStateChange();
   }
 }
 
-void PlaceHolderBytesConsumer::DetachClientBridge() {
+void PlaceHolderBytesConsumer::DetachAndClearExternalMemory() {
   client_ = nullptr;
   if (client_bridge_) {
     client_bridge_->Detach();
   }
+  ClearExternalMemory();
 }
 
 void PlaceHolderBytesConsumer::Dispose() {
+  ClearExternalMemory();
   if (client_bridge_ && client_bridge_->ShouldCancelOnDispose()) {
     client_bridge_->CancelUnderlying();
+  }
+}
+
+void PlaceHolderBytesConsumer::ClearExternalMemory() {
+  if (v8::Isolate* isolate = v8::Isolate::TryGetCurrent()) {
+    external_memory_accounter_.Clear(isolate);
   }
 }
 
