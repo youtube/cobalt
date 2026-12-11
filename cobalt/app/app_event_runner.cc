@@ -247,6 +247,11 @@ class AppEventRunnerImpl : public AppEventRunner,
   }
 
   void DoConceal() override {
+    // Record LCP/INP/CLS while the page is still alive: once concealed, the
+    // app may be frozen and killed without further notice.
+    if (auto* client = cobalt::CobaltContentBrowserClient::Get()) {
+      client->FlushPageLoadMetrics();
+    }
     content::Shell::OnConceal();
     WaitForAck(PendingAck::kConceal);
 

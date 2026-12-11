@@ -1,0 +1,94 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "cobalt/browser/page_load_metrics/cobalt_page_load_metrics_initialize.h"
+
+#include <memory>
+
+#include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
+#include "components/page_load_metrics/browser/observers/core/uma_page_load_metrics_observer.h"
+#include "components/page_load_metrics/browser/page_load_metrics_embedder_base.h"
+#include "components/page_load_metrics/browser/page_load_tracker.h"
+#include "content/public/browser/web_contents.h"
+#include "url/gurl.h"
+
+namespace cobalt {
+
+namespace {
+
+class CobaltPageLoadMetricsEmbedder
+    : public page_load_metrics::PageLoadMetricsEmbedderBase {
+ public:
+  explicit CobaltPageLoadMetricsEmbedder(content::WebContents* web_contents)
+      : PageLoadMetricsEmbedderBase(web_contents) {}
+
+  CobaltPageLoadMetricsEmbedder(const CobaltPageLoadMetricsEmbedder&) = delete;
+  CobaltPageLoadMetricsEmbedder& operator=(
+      const CobaltPageLoadMetricsEmbedder&) = delete;
+
+  ~CobaltPageLoadMetricsEmbedder() override = default;
+
+  // page_load_metrics::PageLoadMetricsEmbedderBase:
+  // Cobalt has no NTP, NoStatePrefetch, extensions or non-tab WebUI.
+  bool IsNewTabPageUrl(const GURL& url) override { return false; }
+  bool IsNoStatePrefetch(content::WebContents* web_contents) override {
+    return false;
+  }
+  bool IsExtensionUrl(const GURL& url) override { return false; }
+  bool IsNonTabWebUI(const GURL& url) override { return false; }
+  // Cobalt has no incognito mode.
+  bool IsIncognito(content::WebContents* web_contents) override {
+    return false;
+  }
+  // No V8 per-frame memory tracking.
+  page_load_metrics::PageLoadMetricsMemoryTracker*
+  GetMemoryTrackerForBrowserContext(
+      content::BrowserContext* browser_context) override {
+    return nullptr;
+  }
+
+ protected:
+  // page_load_metrics::PageLoadMetricsEmbedderBase:
+  void RegisterObservers(
+      page_load_metrics::PageLoadTracker* tracker,
+      content::NavigationHandle* navigation_handle) override {
+    // Deliberately not RegisterCommonObservers(): keep the CPU, memory and UMA
+    // log size cost small on TV devices. Only the core web vitals observer.
+    tracker->AddObserver(
+        std::make_unique<UmaPageLoadMetricsObserver>(/*is_incognito=*/false));
+  }
+};
+
+}  // namespace
+
+void InitializePageLoadMetricsForWebContents(
+    content::WebContents* web_contents) {
+  page_load_metrics::MetricsWebContentsObserver::CreateForWebContents(
+      web_contents,
+      std::make_unique<CobaltPageLoadMetricsEmbedder>(web_contents));
+}
+
+void FlushPageLoadMetrics(content::WebContents* web_contents) {
+  if (!web_contents) {
+    return;
+  }
+  auto* observer =
+      page_load_metrics::MetricsWebContentsObserver::FromWebContents(
+          web_contents);
+  if (observer) {
+    observer->FlushMetricsOnAppEnterBackground();
+  }
+}
+
+}  // namespace cobalt
