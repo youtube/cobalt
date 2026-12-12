@@ -16,9 +16,12 @@
 
 import json
 import os
+import stat
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 _REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -466,6 +469,206 @@ class StorageMonitorIntegrationTest(unittest.TestCase):
         ["--timeline", "/tmp/a.jsonl", "--compare", "a.jsonl", "b.jsonl"])
     self.assertEqual(args.timeline, "/tmp/a.jsonl")
     self.assertEqual(args.compare, ["a.jsonl", "b.jsonl"])
+
+
+class EvergreenFootprintTest(unittest.TestCase):
+  """Tests Evergreen roots, bucket table, local scanning, and report helpers."""
+
+  def test_evergreen_bucket_table_classifies_starboard_paths(self):
+    app_key = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY="
+    table = sf.evergreen_bucket_table(app_key)
+    cases = [
+        ("UserData", "Network/Cookies-wal", "Cookies"),
+        ("UserData", "Local Storage/leveldb/000003.log", "LocalStorage"),
+        ("UserData", "BrowserStabilityMetrics/1.pma", "StabilityPma"),
+        ("UserData", "Shared Dictionary/db", "CleanupTargets"),
+        ("DirCache", "Cache/Cache_Data/index", "HttpCache"),
+        ("DirCache", "Code Cache/js/abc_0", "CodeCacheJs"),
+        ("DirCache", "Code Cache/wasm/xyz_0", "CodeCacheWasm"),
+        ("DirCache", "Service Worker/CacheStorage/idx", "CacheStorage"),
+        ("DirCache", "WebStorage/QuotaManager", "DirCacheQuota"),
+        ("DirCache", "GrShaderCache/data_0", "GrShaderCache"),
+        ("DirCache", "Experiment Config", "ConfigAndMetrics"),
+        ("DirCache", "Metrics Config", "ConfigAndMetrics"),
+        ("DirCache", "Variations", "ConfigAndMetrics"),
+        ("DirCache", "migration_completed.txt", "ConfigAndMetrics"),
+        ("AppData", ".cache/cobalt/crashpad_database/settings.dat", "Crashpad"),
+        ("AppData", ".cache/cobalt/native_stability/acked.json",
+         "NativeStability"),
+        ("AppData", ".cache/cobalt/wvcdm.dat", "Widevine"),
+        ("AppData", ".cache/cobalt/upnp_udn", "DialUdn"),
+        ("AppData", ".cobalt_storage/cobalt_updater/prefs.json",
+         "EvergreenUpdater"),
+        ("AppData", ".cobalt_storage/installation_1/manifest.json",
+         "EvergreenSlots"),
+        ("AppData", ".cobalt_storage/installation_store_abc.pb",
+         "EvergreenStore"),
+        ("AppData", f".starboard.{app_key}.storage", "LegacyStorageRecord"),
+        ("AppData", ".cache/cobalt/unknown.bin", "OtherCacheRoot"),
+    ]
+    for root, path, expected in cases:
+      self.assertEqual(table.classify(root, path), expected, f"{root}:{path}")
+
+  def test_scan_local_entries_and_evergreen_report_round_trip(self):
+    app_key = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY="
+    with tempfile.TemporaryDirectory() as temp_dir:
+      home = os.path.join(temp_dir, "home")
+      ud = os.path.join(home, ".cobalt_files", app_key)
+      dc = os.path.join(home, ".cache", "cobalt", app_key)
+      os.makedirs(os.path.join(ud, "Network"), exist_ok=True)
+      os.makedirs(os.path.join(ud, "Session Storage"), exist_ok=True)
+      os.makedirs(
+          os.path.join(dc, "Service Worker", "CacheStorage"), exist_ok=True)
+      os.makedirs(
+          os.path.join(home, ".cache", "cobalt", "crashpad_database"),
+          exist_ok=True)
+      with open(os.path.join(ud, "Network", "Cookies"), "wb") as f:
+        f.write(b"a" * 8192)
+      with open(os.path.join(ud, "Session Storage", "000003.log"), "wb") as f:
+        f.write(b"b" * 4096)
+      with open(
+          os.path.join(dc, "Service Worker", "CacheStorage", "index"),
+          "wb") as f:
+        f.write(b"c" * 16384)
+      with open(
+          os.path.join(home, ".cache", "cobalt", "crashpad_database",
+                       "settings.dat"), "wb") as f:
+        f.write(b"d" * 2048)
+      os.symlink(
+          os.path.join(ud, "Network", "Cookies"),
+          os.path.join(home, "symlink_ignored"))
+
+      entries = sf.scan_local_entries([home])
+      self.assertFalse(any(e.path.endswith("symlink_ignored") for e in entries))
+
+      jsonl = os.path.join(temp_dir, "eg.jsonl")
+      html_path = os.path.join(temp_dir, "eg.html")
+      md_path = os.path.join(temp_dir, "eg.md")
+      roots = sf.evergreen_roots(home, app_key)
+      table = sf.evergreen_bucket_table(app_key)
+      tl = sf.FootprintTimeline(
+          jsonl,
+          package="evergreen-x64_qa",
+          platform="evergreen-x64",
+          cuj="mixed",
+          interval_sec=2.0,
+          extra_args="--evergreen_lite",
+          roots=roots,
+          table=table)
+      tl.event(0.0, "cuj_phase", "session_001")
+      tl.sample(0.0, entries, pid=101, io=(1024, 2048))
+      tl.event(10.0, "cuj_phase", "session_002")
+      tl.sample(10.0, entries, pid=101, io=(2048, 4096))
+      tl.close()
+
+      analysis = sf.write_reports(jsonl, html_path, md_path)
+      with open(md_path, encoding="utf-8") as f:
+        md = f.read()
+      with open(html_path, encoding="utf-8") as f:
+        html_out = f.read()
+      self.assertIn("`CacheStorage`", md)
+      self.assertIn("`Crashpad`", md)
+      self.assertIn("`CleanupTargets`", md)
+      self.assertIn("other files inside isolated HOME", md)
+      self.assertNotIn("Java app", html_out)
+      # Confirm CleanupTargets finding resolves UserData dynamically.
+      cleanup_findings = [
+          f for f in analysis.findings if "CleanupTargets" in f.title
+      ]
+      self.assertEqual(len(cleanup_findings), 1)
+      self.assertIn("Session Storage", " ".join(cleanup_findings[0].details))
+
+  def test_key_moments_caps_many_phases(self):
+    app_key = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY="
+    with tempfile.TemporaryDirectory() as temp_dir:
+      home = os.path.join(temp_dir, "home")
+      os.makedirs(os.path.join(home, ".cobalt_files", app_key), exist_ok=True)
+      entries = sf.scan_local_entries([home])
+      jsonl = os.path.join(temp_dir, "many.jsonl")
+      tl = sf.FootprintTimeline(
+          jsonl,
+          package="evergreen-x64_qa",
+          platform="evergreen-x64",
+          cuj="mixed",
+          interval_sec=1.0,
+          extra_args="",
+          roots=sf.evergreen_roots(home, app_key),
+          table=sf.evergreen_bucket_table(app_key))
+      for i in range(30):
+        tl.event(float(i * 10), "cuj_phase", f"s{i + 1}")
+        tl.sample(float(i * 10 + 1), entries, pid=10 + i)
+      tl.close()
+      analysis = sf.analyze(sf.load_timeline(jsonl))
+      # Start + up to 12 phase checkpoints + End (+ optional +10s/+30s).
+      self.assertLessEqual(len(analysis.moments), 16)
+      self.assertEqual(analysis.moments[0].label, "Start")
+      self.assertEqual(analysis.moments[-1].label, "End")
+
+  def test_scan_local_entries_avoids_redundant_nested_traversal(self):
+    with tempfile.TemporaryDirectory() as temp_dir:
+      root = os.path.join(temp_dir, "root")
+      sub = os.path.join(root, "nested")
+      os.makedirs(sub, exist_ok=True)
+      with open(os.path.join(sub, "file.bin"), "wb") as f:
+        f.write(b"x" * 1024)
+
+      real_scandir = os.scandir
+
+      def _make_counter(recorded):
+
+        def _counting_scandir(path):
+          recorded.append(os.path.normpath(path))
+          return real_scandir(path)
+
+        return _counting_scandir
+
+      for dirs in ([root, sub, root], [sub, root]):
+        scanned = []
+        with mock.patch.object(
+            os, "scandir", side_effect=_make_counter(scanned)):
+          entries = sf.scan_local_entries(dirs)
+        self.assertEqual(len(scanned), len(set(scanned)))
+        self.assertEqual(sorted(scanned), sorted([root, sub]))
+        self.assertEqual(len(entries), 3)
+
+  def test_scan_local_entries_falls_back_without_st_blocks(self):
+    with tempfile.TemporaryDirectory() as temp_dir:
+      root = os.path.join(temp_dir, "root")
+      os.makedirs(root, exist_ok=True)
+      file_path = os.path.join(root, "data.bin")
+      with open(file_path, "wb") as f:
+        f.write(b"x" * 1000)
+
+      dir_stat = types.SimpleNamespace(
+          st_mode=stat.S_IFDIR | 0o755, st_size=0, st_mtime=100)
+      file_stat = types.SimpleNamespace(
+          st_mode=stat.S_IFREG | 0o644, st_size=1000, st_mtime=200)
+
+      class _FakeEntry:
+        path = file_path
+
+        def is_symlink(self):
+          return False
+
+        def stat(self, follow_symlinks=False):
+          del follow_symlinks
+          return file_stat
+
+      class _FakeScandir:
+
+        def __enter__(self):
+          return iter([_FakeEntry()])
+
+        def __exit__(self, *args):
+          return False
+
+      with mock.patch.object(os, "lstat", return_value=dir_stat):
+        with mock.patch.object(os, "scandir", return_value=_FakeScandir()):
+          entries = sf.scan_local_entries([root])
+
+      by_path = {e.path: e for e in entries}
+      self.assertEqual(by_path[root].allocated, 0)
+      self.assertEqual(by_path[file_path].allocated, 1024)
 
 
 if __name__ == "__main__":
