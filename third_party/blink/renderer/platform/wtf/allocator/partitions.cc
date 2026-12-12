@@ -106,6 +106,13 @@ partition_alloc::PartitionOptions PartitionOptionsFromFeatures() {
   PartitionOptions opts;
   opts.backup_ref_ptr = brp_setting;
   opts.memory_tagging = {.enabled = memory_tagging};
+#if BUILDFLAG(IS_COBALT)
+  opts.fewer_memory_regions =
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltBlinkFewerMemoryRegions)
+          ? partition_alloc::PartitionOptions::kEnabled
+          : partition_alloc::PartitionOptions::kDisabled;
+#endif  // BUILDFLAG(IS_COBALT)
   opts.use_small_single_slot_spans =
       base::FeatureList::IsEnabled(
           base::features::kPartitionAllocUseSmallSingleSlotSpans)
@@ -113,6 +120,22 @@ partition_alloc::PartitionOptions PartitionOptionsFromFeatures() {
           : partition_alloc::PartitionOptions::kDisabled;
   return opts;
 }
+
+#if BUILDFLAG(IS_COBALT)
+partition_alloc::PartitionOptions ArrayBufferPartitionOptions() {
+  partition_alloc::PartitionOptions opts;
+  opts.backup_ref_ptr = partition_alloc::PartitionOptions::kDisabled;
+  opts.use_configurable_pool = partition_alloc::PartitionOptions::kAllowed;
+  opts.memory_tagging = {
+      .enabled = partition_alloc::PartitionOptions::kDisabled};
+  opts.fewer_memory_regions =
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltBlinkFewerMemoryRegions)
+          ? partition_alloc::PartitionOptions::kEnabled
+          : partition_alloc::PartitionOptions::kDisabled;
+  return opts;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 
@@ -174,6 +197,10 @@ void Partitions::InitializeArrayBufferPartition() {
 
   // BackupRefPtr disallowed because it will prevent allocations from being 16B
   // aligned as required by ArrayBufferContents.
+#if BUILDFLAG(IS_COBALT)
+  static base::NoDestructor<partition_alloc::PartitionAllocator>
+      array_buffer_allocator(ArrayBufferPartitionOptions());
+#else
   static base::NoDestructor<partition_alloc::PartitionAllocator>
       array_buffer_allocator([]() {
         partition_alloc::PartitionOptions opts;
@@ -191,9 +218,24 @@ void Partitions::InitializeArrayBufferPartition() {
             .enabled = partition_alloc::PartitionOptions::kDisabled};
         return opts;
       }());
+#endif  // BUILDFLAG(IS_COBALT)
 
   array_buffer_root_ = array_buffer_allocator->root();
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+partition_alloc::PartitionOptions
+Partitions::BufferPartitionOptionsForTesting() {
+  return PartitionOptionsFromFeatures();
+}
+
+// static
+partition_alloc::PartitionOptions
+Partitions::ArrayBufferPartitionOptionsForTesting() {
+  return ArrayBufferPartitionOptions();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // static
 void Partitions::StartMemoryReclaimer(
