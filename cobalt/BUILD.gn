@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/cast.gni")
+import("//build/config/ui.gni")
 import("//build/linux/strip_binary.gni")
 import("//build/toolchain/toolchain.gni")
 import("//cobalt/build/locales.gni")
@@ -437,6 +439,10 @@ test("cobalt_unittests") {
       "//cobalt/renderer/renderer_thread_parker_unittest.cc",
       "//cobalt/shell/common/device_authentication_test.cc",
     ]
+    if (use_aura && toolkit_views && !is_castos) {
+      sources +=
+          [ "//cobalt/shell/browser/shell_platform_delegate_views_unittest.cc" ]
+    }
   }
 
   if (is_android) {
@@ -555,6 +561,18 @@ test("cobalt_unittests") {
       "//cobalt/browser/media_session:unit_tests",
       "//ui/ozone/platform/starboard",
     ]
+    if (use_aura && toolkit_views && !is_castos) {
+      deps += [
+        "//ui/accessibility:test_support",
+        "//ui/aura:test_support",
+        "//ui/compositor:test_support",
+        "//ui/display",
+        "//ui/gl",
+        "//ui/gl:test_support",
+        "//ui/platform_window/stub",
+        "//ui/views",
+      ]
+    }
   }
 
   if (is_android) {

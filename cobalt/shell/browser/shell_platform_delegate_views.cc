@@ -60,6 +60,10 @@
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/wm/core/wm_state.h"
 
+#if BUILDFLAG(IS_STARBOARD)
+#include "ui/base/mojom/window_show_state.mojom.h"
+#endif
+
 #if defined(USE_AURA) && BUILDFLAG(IS_STARBOARD)
 #include "ui/ozone/platform/starboard/platform_window_starboard.h"
 #endif
@@ -237,6 +241,27 @@ ShellView* ShellViewForWidget(views::Widget* widget) {
   return static_cast<ShellView*>(widget->widget_delegate()->GetContentsView());
 }
 
+#if BUILDFLAG(IS_STARBOARD)
+// Preserves the native Starboard window bounds established during
+// InitNativeWidget() so Widget::SetInitialBounds() does not overwrite them
+// with fallback params.bounds when the native window is larger.
+class StarboardWidgetDelegate : public views::WidgetDelegate {
+ public:
+  bool GetSavedWindowPlacement(
+      const views::Widget* widget,
+      gfx::Rect* bounds,
+      ui::mojom::WindowShowState* show_state) const override {
+    gfx::Rect native_bounds = widget->GetWindowBoundsInScreen();
+    if (native_bounds.IsEmpty()) {
+      return false;
+    }
+    *bounds = native_bounds;
+    *show_state = ui::mojom::WindowShowState::kDefault;
+    return true;
+  }
+};
+#endif
+
 }  // namespace
 
 ShellPlatformDelegate::ShellPlatformDelegate() = default;
@@ -285,7 +310,11 @@ void ShellPlatformDelegate::CreatePlatformWindowInternal(
     const gfx::Size& initial_size) {
   ShellData& shell_data = shell_data_map_.at(shell);
 
+#if BUILDFLAG(IS_STARBOARD)
+  auto delegate = std::make_unique<StarboardWidgetDelegate>();
+#else
   auto delegate = std::make_unique<views::WidgetDelegate>();
+#endif
   delegate->SetContentsView(std::make_unique<ShellView>(shell));
   delegate->SetHasWindowSizeControls(true);
   delegate->SetOwnedByWidget(views::WidgetDelegate::OwnedByWidgetPassKey());
