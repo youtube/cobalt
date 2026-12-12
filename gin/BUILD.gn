@@ -100,6 +100,29 @@ component("gin") {
 
   defines = [ "GIN_IMPLEMENTATION" ]
 
+  if (is_cobalt) {
+    # Mirror V8's build-time JIT and Maglev availability from //v8/BUILD.gn
+    # (keep //v8 free of Cobalt-only patches for clean V8 rolls) so
+    # CobaltV8CompilationProfile never emits unsupported compiler flags (e.g.,
+    # --no-turbofan without Maglev on 32-bit x86, or JIT flags on jitless/tvOS
+    # builds). Keep in sync with v8_enable_maglev defaults in //v8/BUILD.gn.
+    _cobalt_v8_has_jit = !v8_enable_lite_mode && v8_enable_turbofan
+    _cobalt_v8_has_maglev = v8_enable_maglev
+    if (_cobalt_v8_has_maglev == "") {
+      _cobalt_v8_has_maglev =
+          v8_enable_turbofan &&
+          (v8_current_cpu == "arm" || v8_current_cpu == "x64" ||
+           v8_current_cpu == "arm64" || v8_current_cpu == "s390x" ||
+           v8_current_cpu == "riscv64")
+    }
+    if (_cobalt_v8_has_jit) {
+      defines += [ "COBALT_V8_HAS_JIT" ]
+    }
+    if (_cobalt_v8_has_jit && _cobalt_v8_has_maglev) {
+      defines += [ "COBALT_V8_HAS_MAGLEV" ]
+    }
+  }
+
   public_deps = [
     "//base",
     "//base/allocator:buildflags",
@@ -231,6 +254,10 @@ test("gin_unittests") {
     "//testing/gtest",
     "//v8",
   ]
+
+  if (is_cobalt) {
+    sources += [ "v8_initializer_unittest.cc" ]
+  }
 
   if (use_partition_alloc) {
     sources += [ "v8_platform_page_allocator_unittest.cc" ]

@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+#include <string>
+
 #include "base/files/file.h"
 #include "base/files/memory_mapped_file.h"
 #include "build/build_config.h"
@@ -15,6 +17,10 @@
 #include "gin/public/isolate_holder.h"
 #include "gin/public/v8_platform.h"
 #include "v8/include/v8-callbacks.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <vector>
+#endif  // BUILDFLAG(IS_COBALT)
 
 #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
 #include "gin/public/v8_snapshot_file_type.h"
@@ -40,6 +46,14 @@ class GIN_EXPORT V8Initializer {
   static void GetV8ExternalSnapshotData(v8::StartupData* snapshot);
   static void GetV8ExternalSnapshotData(const char** snapshot_data_out,
                                         int* snapshot_size_out);
+
+#if BUILDFLAG(IS_COBALT)
+  // Computes the V8 flags implied by `kCobaltV8CompilationProfile` given
+  // build-time JIT and Maglev availability. Exposed for unit testing.
+  static std::vector<std::string> GetCobaltV8CompilationProfileFlagsForTesting(
+      bool has_jit,
+      bool has_maglev);
+#endif  // BUILDFLAG(IS_COBALT)
 
 #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
   // Load V8 snapshot from default resources, if they are available.
