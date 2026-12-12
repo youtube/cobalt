@@ -16,6 +16,7 @@
 #define STARBOARD_ANDROID_SHARED_AUDIO_TRACK_AUDIO_SINK_TYPE_H_
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
@@ -23,6 +24,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -145,6 +147,7 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   void SetVolume(double volume) override;
   bool Flush() override;
+  void Resume() override;
   void SetStartTime(int64_t start_time_us) override {
     start_time_.store(start_time_us);
   }
@@ -156,6 +159,10 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
   class AudioTrackOutThread;
 
   void AudioThreadFunc();
+  // Called on the audio thread after it has flushed for a Flush() request.
+  // Unblocks Flush() and returns when Resume() is called or the sink is being
+  // destroyed.
+  void NotifyFlushedAndWaitForResume();
   void SpawnThread();
 
   int WriteData(const void* buffer, int size, int64_t sync_time);
@@ -202,13 +209,21 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
   int last_start_threshold_;
   std::optional<int64_t> last_start_threshold_check_at_us_;
 
-  volatile bool quit_ = false;
+  std::atomic_bool quit_{false};
   std::atomic_bool flush_requested_{false};
+  // Tracks whether AudioTrack has entered PLAYSTATE_PLAYING since the last
+  // PauseAndFlush() (used only when |pause_using_audio_track_state_| is true).
   std::atomic_bool is_flushed_{false};
   // Guaranteed to be non-null.
   const std::unique_ptr<Thread> audio_out_thread_;
 
   std::mutex mutex_;
+  std::condition_variable cv_;
+  std::thread::id audio_thread_id_;
+  // Set by the audio thread once it has flushed for a Flush() request, and
+  // cleared by Resume(). While set, the audio thread waits on |cv_|.
+  bool waiting_for_resume_ = false;  // Guarded by |mutex_|.
+  bool thread_exited_ = false;       // Guarded by |mutex_|.
   double playback_rate_ = 1.0;
 };
 

@@ -64,7 +64,16 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
     return flush_succeeds_;
   }
 
+  void Resume() override {
+    resume_called_ = true;
+    start_time_set_before_resume_ = start_time_set_;
+  }
+
   bool flush_called() const { return flush_called_; }
+  bool resume_called() const { return resume_called_; }
+  bool start_time_set_before_resume() const {
+    return start_time_set_before_resume_;
+  }
   bool start_time_set() const { return start_time_set_; }
   int64_t last_start_time_us() const { return last_start_time_us_; }
   double playback_rate() const { return playback_rate_; }
@@ -74,6 +83,8 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
   bool flush_succeeds_ = true;
   std::function<void(FakeAudioSinkAndroid*)> on_destroy_;
   bool flush_called_ = false;
+  bool resume_called_ = false;
+  bool start_time_set_before_resume_ = false;
   bool start_time_set_ = false;
   int64_t last_start_time_us_ = -1;
   double playback_rate_ = 1.0;
@@ -193,6 +204,7 @@ TEST_F(AudioRendererSinkAndroidTest, SeekWithFlushAllowedFlushesAndReusesSink) {
   // 2. Seek: Reset() should flush instead of destroy
   renderer_sink->Reset();
   EXPECT_TRUE(sink1->flush_called());
+  EXPECT_FALSE(sink1->resume_called());
   EXPECT_FALSE(fake_sink_type_->last_sink_destroyed_);
   // When flushed, HasStarted() returns false so caller knows it needs Start()
   EXPECT_FALSE(renderer_sink->HasStarted());
@@ -209,6 +221,8 @@ TEST_F(AudioRendererSinkAndroidTest, SeekWithFlushAllowedFlushesAndReusesSink) {
   EXPECT_TRUE(renderer_sink->HasStarted());
   EXPECT_EQ(fake_sink_type_->create_count_, 1);  // Reused! No new create.
   EXPECT_TRUE(sink1->start_time_set());
+  EXPECT_TRUE(sink1->resume_called());
+  EXPECT_TRUE(sink1->start_time_set_before_resume());
   EXPECT_EQ(sink1->last_start_time_us(), kSeekMediaStartTimeUs);
   EXPECT_DOUBLE_EQ(sink1->playback_rate(), 1.5);
   EXPECT_DOUBLE_EQ(sink1->volume(), 0.5);
