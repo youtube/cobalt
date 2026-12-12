@@ -289,14 +289,22 @@ void AaudioAudioSink::SetVolume(double volume) {
 bool AaudioAudioSink::Flush() {
   // Acquire |flush_mutex_| to wait for any in-flight OnAudioData() callback.
   std::lock_guard lock(flush_mutex_);
-  flush_requested_ = true;
+  flushed_ = true;
   return true;
 }
 
-void AaudioAudioSink::SetStartTime(int64_t /*start_time_us*/) {}
+void AaudioAudioSink::Resume() {
+  std::lock_guard lock(flush_mutex_);
+  flushed_ = false;
+}
+
+void AaudioAudioSink::SetStartTime(int64_t /*start_time_us*/) {
+  // Unused: AaudioAudioSink does not support tunnel mode, which is the only
+  // consumer of start_time_us.
+}
 
 // TODO: b/561166288 - Add unit tests for OnAudioData() (ring buffer
-// wrap-around, underrun padding, volume, pause, and discard after Flush()).
+// wrap-around, underrun padding, volume, and pause).
 aaudio_data_callback_result_t AaudioAudioSink::OnAudioData(void* audio_data,
                                                            int32_t num_frames) {
   if (quit_.load(std::memory_order_acquire)) {
@@ -305,11 +313,12 @@ aaudio_data_callback_result_t AaudioAudioSink::OnAudioData(void* audio_data,
 
   float* dest = static_cast<float*>(audio_data);
 
-  // If we don't acquire |flush_mutex_| (Flush() is being called) or a flush was
-  // just requested, output silence and skip consume_frames() to avoid consuming
-  // stale pre-seek frames.
+  // If we don't acquire |flush_mutex_| (Flush() or Resume() is running) or the
+  // sink is flushed, output silence and skip update_source_status() and
+  // consume_frames() until Resume() clears it so callbacks during seek never
+  // consume stale pre-seek frames.
   std::unique_lock lock(flush_mutex_, std::try_to_lock);
-  if (!lock.owns_lock() || std::exchange(flush_requested_, false)) {
+  if (!lock.owns_lock() || flushed_) {
     WriteSilence(dest, num_frames);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
   }

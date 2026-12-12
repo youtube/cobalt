@@ -272,6 +272,11 @@ bool AudioTrackAudioSink::Flush() {
   return true;
 }
 
+void AudioTrackAudioSink::Resume() {
+  // AudioThreadFunc() automatically resumes playback once UpdateSourceStatus()
+  // reports is_playing with new frames after Flush().
+}
+
 // TODO: Break down the function into manageable pieces.
 void AudioTrackAudioSink::AudioThreadFunc() {
   bool was_playing = false;

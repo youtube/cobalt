@@ -64,7 +64,19 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
     return flush_succeeds_;
   }
 
+  void Resume() override {
+    resume_called_ = true;
+    // Record what was already applied, to check that Resume() comes last.
+    start_time_us_at_resume_ = last_start_time_us_;
+    playback_rate_at_resume_ = playback_rate_;
+    volume_at_resume_ = volume_;
+  }
+
   bool flush_called() const { return flush_called_; }
+  bool resume_called() const { return resume_called_; }
+  int64_t start_time_us_at_resume() const { return start_time_us_at_resume_; }
+  double playback_rate_at_resume() const { return playback_rate_at_resume_; }
+  double volume_at_resume() const { return volume_at_resume_; }
   bool start_time_set() const { return start_time_set_; }
   int64_t last_start_time_us() const { return last_start_time_us_; }
   double playback_rate() const { return playback_rate_; }
@@ -74,6 +86,10 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
   bool flush_succeeds_ = true;
   std::function<void(FakeAudioSinkAndroid*)> on_destroy_;
   bool flush_called_ = false;
+  bool resume_called_ = false;
+  int64_t start_time_us_at_resume_ = -1;
+  double playback_rate_at_resume_ = 0.0;
+  double volume_at_resume_ = 0.0;
   bool start_time_set_ = false;
   int64_t last_start_time_us_ = -1;
   double playback_rate_ = 1.0;
@@ -209,6 +225,12 @@ TEST_F(AudioRendererSinkAndroidTest, SeekWithFlushAllowedFlushesAndReusesSink) {
   EXPECT_TRUE(renderer_sink->HasStarted());
   EXPECT_EQ(fake_sink_type_->create_count_, 1);  // Reused! No new create.
   EXPECT_TRUE(sink1->start_time_set());
+  EXPECT_TRUE(sink1->resume_called());
+  // The sink may resume consumption in Resume(), so the start time, playback
+  // rate and volume must be set before it.
+  EXPECT_EQ(sink1->start_time_us_at_resume(), kSeekMediaStartTimeUs);
+  EXPECT_DOUBLE_EQ(sink1->playback_rate_at_resume(), 1.5);
+  EXPECT_DOUBLE_EQ(sink1->volume_at_resume(), 0.5);
   EXPECT_EQ(sink1->last_start_time_us(), kSeekMediaStartTimeUs);
   EXPECT_DOUBLE_EQ(sink1->playback_rate(), 1.5);
   EXPECT_DOUBLE_EQ(sink1->volume(), 0.5);

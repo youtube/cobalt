@@ -17,7 +17,9 @@
 #include <aaudio/AAudio.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -25,9 +27,9 @@
 #include <vector>
 
 #include "starboard/android/shared/aaudio_loader.h"
-#include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
+#include "starboard/media.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -42,11 +44,13 @@ struct FakeRenderer {
                                  int* offset_in_frames,
                                  bool* is_playing,
                                  bool* is_eos_reached,
-                                 void* /*context*/) {
+                                 void* context) {
+    auto* renderer = static_cast<FakeRenderer*>(context);
     *frames_in_buffer = kFramesPerChannel;
     *offset_in_frames = 0;
     *is_playing = true;
     *is_eos_reached = false;
+    renderer->update_source_status_count.fetch_add(1);
   }
 
   static void ConsumeFrames(int frames_consumed,
@@ -63,6 +67,7 @@ struct FakeRenderer {
     renderer->error_count.fetch_add(1);
   }
 
+  std::atomic_int update_source_status_count = 0;
   std::atomic<int64_t> frames_consumed = 0;
   std::atomic_int error_count = 0;
 };
@@ -135,7 +140,7 @@ class AaudioAudioSinkTest : public ::testing::Test {
     if (!sink) {
       GTEST_SKIP() << "No working AAudio output.";
     }
-    if (!WaitForFramesConsumed(&probe)) {
+    if (!WaitForFramesConsumed(&probe, /*min_frames=*/1)) {
       GTEST_SKIP() << "AAudio output doesn't request data.";
     }
   }
@@ -150,11 +155,11 @@ class AaudioAudioSinkTest : public ::testing::Test {
         /*is_web_audio=*/false, renderer, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
   }
 
-  bool WaitForFramesConsumed(FakeRenderer* renderer) {
+  bool WaitForFramesConsumed(FakeRenderer* renderer, int64_t min_frames) {
     constexpr int64_t kTimeoutUs = 2'000'000;
     const int64_t deadline = CurrentMonotonicTime() + kTimeoutUs;
     while (CurrentMonotonicTime() < deadline) {
-      if (renderer->frames_consumed.load() > 0) {
+      if (renderer->frames_consumed.load() >= min_frames) {
         return true;
       }
       usleep(10'000);
@@ -187,7 +192,7 @@ TEST_F(AaudioAudioSinkTest, LowLatencyFallback44100HzPlaysAtSampleRate) {
   constexpr int kSampleRate44100 = 44100;
   auto sink = CreateSink(&renderer_, kSampleRate44100);
   ASSERT_TRUE(sink);
-  ASSERT_TRUE(WaitForFramesConsumed(&renderer_));
+  ASSERT_TRUE(WaitForFramesConsumed(&renderer_, /*min_frames=*/1));
   usleep(300'000);
 
   const int64_t start_frames = renderer_.frames_consumed.load();
@@ -199,6 +204,70 @@ TEST_F(AaudioAudioSinkTest, LowLatencyFallback44100HzPlaysAtSampleRate) {
   SB_LOG(INFO) << "44.1 kHz frames consumed per second: " << rate;
   EXPECT_GT(rate, kSampleRate44100 * 95 / 100);
   EXPECT_LT(rate, kSampleRate44100 * 107 / 100);
+  EXPECT_EQ(renderer_.error_count.load(), 0);
+}
+
+TEST_F(AaudioAudioSinkTest, FlushStopsConsumptionUntilResume) {
+  auto sink = CreateSink(&renderer_, kSampleRate);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed(&renderer_, /*min_frames=*/1));
+
+  ASSERT_TRUE(sink->Flush());
+  const int64_t consumed_at_flush = renderer_.frames_consumed.load();
+  const int updates_at_flush = renderer_.update_source_status_count.load();
+  // Multiple AAudio callbacks fire during this window; none may touch the
+  // renderer or consume pre-seek frames until Resume() is called.
+  usleep(200'000);
+  EXPECT_EQ(renderer_.frames_consumed.load(), consumed_at_flush);
+  EXPECT_EQ(renderer_.update_source_status_count.load(), updates_at_flush);
+
+  sink->Resume();
+  EXPECT_TRUE(WaitForFramesConsumed(&renderer_, consumed_at_flush + 1));
+  EXPECT_EQ(renderer_.error_count.load(), 0);
+}
+
+TEST_F(AaudioAudioSinkTest, OutputsSilenceWhileFlushed) {
+  constexpr int kFramesPerCallback = 256;
+  // Non-zero frames, so that frames copied from the buffer aren't silence.
+  std::fill(buffer_.begin(), buffer_.end(), 0.01f);
+  auto sink = CreateSink(&renderer_, kSampleRate);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed(&renderer_, /*min_frames=*/1));
+
+  ASSERT_TRUE(sink->Flush());
+  const int64_t consumed_at_flush = renderer_.frames_consumed.load();
+  const int updates_at_flush = renderer_.update_source_status_count.load();
+
+  // Every callback while flushed outputs silence, not only the first one.
+  for (int i = 0; i < 5; ++i) {
+    std::vector<float> output(kFramesPerCallback * kChannels, 1.0f);
+    EXPECT_EQ(sink->OnAudioData(output.data(), kFramesPerCallback),
+              AAUDIO_CALLBACK_RESULT_CONTINUE);
+    EXPECT_EQ(std::count(output.begin(), output.end(), 0.0f),
+              static_cast<std::ptrdiff_t>(output.size()))
+        << "callback " << i;
+  }
+  EXPECT_EQ(renderer_.frames_consumed.load(), consumed_at_flush);
+  EXPECT_EQ(renderer_.update_source_status_count.load(), updates_at_flush);
+}
+
+TEST_F(AaudioAudioSinkTest, RepeatedFlushAndResumeResumesConsumption) {
+  auto sink = CreateSink(&renderer_, kSampleRate);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed(&renderer_, /*min_frames=*/1));
+
+  for (int i = 0; i < 3; ++i) {
+    SCOPED_TRACE(i);
+    ASSERT_TRUE(sink->Flush());
+    const int64_t consumed_at_flush = renderer_.frames_consumed.load();
+    const int updates_at_flush = renderer_.update_source_status_count.load();
+    usleep(100'000);
+    EXPECT_EQ(renderer_.frames_consumed.load(), consumed_at_flush);
+    EXPECT_EQ(renderer_.update_source_status_count.load(), updates_at_flush);
+
+    sink->Resume();
+    ASSERT_TRUE(WaitForFramesConsumed(&renderer_, consumed_at_flush + 1));
+  }
   EXPECT_EQ(renderer_.error_count.load(), 0);
 }
 
