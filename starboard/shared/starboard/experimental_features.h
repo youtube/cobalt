@@ -260,6 +260,15 @@ inline constexpr ExperimentalFeatureKey<bool> kMediaSkipFlushOnDecoderTeardown(
 inline constexpr ExperimentalFeatureKey<bool> kMediaSkipVideoFramesOver60Fps(
     "Media.SkipVideoFramesOver60Fps");
 
+// When enabled, MediaCodecVideoDecoder anchors the 250 ms initial preroll
+// deadline before creating the initial MediaCodec in its constructor, instead
+// of starting the timeout when Seek() runs (so any time spent before the
+// initial Seek(), including codec creation, counts toward the 250 ms budget).
+// Subsequent seeks after Reset() use a fresh 250 ms deadline.
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaStartPrerollDeadlineAtCodecCreation(
+        "Media.StartPrerollDeadlineAtCodecCreation");
+
 // Number of times MediaCodecVideoDecoder re-attempts creating the platform
 // MediaCodec after a creation failure, which can be transient on devices whose
 // vendor HAL releases the previous codec instance asynchronously. While a retry
