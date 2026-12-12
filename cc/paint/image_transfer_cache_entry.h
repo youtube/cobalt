@@ -27,6 +27,10 @@
 #include "ui/gfx/color_space.h"
 #include "ui/gfx/hdr_metadata.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#endif
+
 class GrDirectContext;
 class SkColorSpace;
 class SkImage;
@@ -181,6 +185,7 @@ class CC_PAINT_EXPORT ServiceImageTransferCacheEntry final
   sk_sp<SkImage> UploadImageInProcess(GrDirectContext* gr_context,
                                       sk_sp<SkImage> img,
                                       bool mip_mapped_for_upload);
+  void RegisterInProcessImageIfApplicable(uint32_t entry_id) final;
 #endif  // BUILDFLAG(IS_COBALT)
 
   const sk_sp<SkImage>& image() const { return image_; }
@@ -233,6 +238,11 @@ class CC_PAINT_EXPORT ServiceImageTransferCacheEntry final
   std::optional<SkYUVAInfo> yuva_info_;
   std::vector<sk_sp<SkImage>> plane_images_;
   std::vector<size_t> plane_sizes_;
+#if BUILDFLAG(IS_COBALT)
+  // Declared after |image_| so RAII unregistration runs before |image_| is
+  // destroyed.
+  CobaltInProcessImageRegistry::ScopedRegistration in_process_registration_;
+#endif
 };
 
 }  // namespace cc

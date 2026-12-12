@@ -166,6 +166,12 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kCobaltAnimationTileLookaheadMaxViewportFraction);
 
+// When enabled in single-process builds, renders static PictureLayers directly
+// via PictureDrawQuad with in-process GPU transfer-cache image lookup and
+// burst single-visible texture caching. Disabled by default for controlled
+// Finch/Mendel A/B experimentation (--enable-features=CobaltDirectTiling).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.
