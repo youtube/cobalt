@@ -76,8 +76,12 @@ bool LoadSymbols() {
   RESOLVE_SYMBOL(AAudioStream_waitForStateChange, Stream_WaitForStateChange);
   RESOLVE_SYMBOL(AAudioStream_getBufferSizeInFrames,
                  Stream_GetBufferSizeInFrames);
+  RESOLVE_SYMBOL(AAudioStream_getBufferCapacityInFrames,
+                 Stream_GetBufferCapacityInFrames);
   RESOLVE_SYMBOL(AAudioStream_getFramesPerBurst, Stream_GetFramesPerBurst);
   RESOLVE_SYMBOL(AAudioStream_getFramesRead, Stream_GetFramesRead);
+  RESOLVE_SYMBOL(AAudioStream_getPerformanceMode, Stream_GetPerformanceMode);
+  RESOLVE_SYMBOL(AAudioStream_getSharingMode, Stream_GetSharingMode);
   RESOLVE_SYMBOL(AAudioStream_getXRunCount, Stream_GetXRunCount);
 #undef RESOLVE_SYMBOL
 
@@ -139,8 +143,12 @@ aaudio_result_t (*AAudio::Stream_WaitForStateChange)(AAudioStream*,
                                                      aaudio_stream_state_t*,
                                                      int64_t) = nullptr;
 int32_t (*AAudio::Stream_GetBufferSizeInFrames)(AAudioStream*) = nullptr;
+int32_t (*AAudio::Stream_GetBufferCapacityInFrames)(AAudioStream*) = nullptr;
 int32_t (*AAudio::Stream_GetFramesPerBurst)(AAudioStream*) = nullptr;
 int64_t (*AAudio::Stream_GetFramesRead)(AAudioStream*) = nullptr;
+aaudio_performance_mode_t (*AAudio::Stream_GetPerformanceMode)(AAudioStream*) =
+    nullptr;
+aaudio_sharing_mode_t (*AAudio::Stream_GetSharingMode)(AAudioStream*) = nullptr;
 int32_t (*AAudio::Stream_GetXRunCount)(AAudioStream*) = nullptr;
 
 bool AAudio::Load() {

@@ -1,0 +1,202 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "starboard/android/shared/aaudio_audio_sink.h"
+
+#include <unistd.h>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "starboard/android/shared/aaudio_loader.h"
+#include "starboard/common/log.h"
+#include "starboard/common/time.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace starboard {
+namespace {
+
+constexpr int kChannels = 2;
+constexpr int kSampleRate = 48'000;
+constexpr int kFramesPerChannel = 16384;
+
+struct FakeRenderer {
+  static void UpdateSourceStatus(int* frames_in_buffer,
+                                 int* offset_in_frames,
+                                 bool* is_playing,
+                                 bool* is_eos_reached,
+                                 void* context) {
+    auto* renderer = static_cast<FakeRenderer*>(context);
+    *frames_in_buffer = renderer->frames_in_buffer;
+    *offset_in_frames = 0;
+    *is_playing = true;
+    *is_eos_reached = false;
+  }
+
+  static void ConsumeFrames(int frames_consumed,
+                            int64_t /*frames_consumed_at*/,
+                            void* context) {
+    auto* renderer = static_cast<FakeRenderer*>(context);
+    renderer->frames_consumed.fetch_add(frames_consumed);
+  }
+
+  static void OnError(bool /*capability_changed*/,
+                      const std::string& /*error_message*/,
+                      void* context) {
+    auto* renderer = static_cast<FakeRenderer*>(context);
+    renderer->error_count.fetch_add(1);
+  }
+
+  int frames_in_buffer = kFramesPerChannel;
+  std::atomic<int64_t> frames_consumed = 0;
+  std::atomic_int error_count = 0;
+};
+
+class ScopedBufferSizeInterceptor {
+ public:
+  explicit ScopedBufferSizeInterceptor(aaudio_performance_mode_t forced_mode)
+      : orig_get_perf_mode_(AAudio::Stream_GetPerformanceMode),
+        orig_set_buf_size_(AAudio::Stream_SetBufferSizeInFrames) {
+    s_instance_ = this;
+    forced_mode_ = forced_mode;
+    AAudio::Stream_GetPerformanceMode = &GetPerformanceMode;
+    AAudio::Stream_SetBufferSizeInFrames = &SetBufferSizeInFrames;
+  }
+
+  ~ScopedBufferSizeInterceptor() {
+    AAudio::Stream_GetPerformanceMode = orig_get_perf_mode_;
+    AAudio::Stream_SetBufferSizeInFrames = orig_set_buf_size_;
+    s_instance_ = nullptr;
+  }
+
+  int32_t last_burst_frames() const { return last_burst_frames_; }
+  int32_t last_capacity_frames() const { return last_capacity_frames_; }
+  int32_t last_requested_buf_size() const { return last_requested_buf_size_; }
+
+ private:
+  static aaudio_performance_mode_t GetPerformanceMode(AAudioStream* stream) {
+    s_instance_->last_burst_frames_ = AAudio::Stream_GetFramesPerBurst(stream);
+    s_instance_->last_capacity_frames_ =
+        AAudio::Stream_GetBufferCapacityInFrames(stream);
+    return s_instance_->forced_mode_;
+  }
+
+  static aaudio_result_t SetBufferSizeInFrames(AAudioStream* stream,
+                                               int32_t num_frames) {
+    s_instance_->last_requested_buf_size_ = num_frames;
+    return s_instance_->orig_set_buf_size_(stream, num_frames);
+  }
+
+  static ScopedBufferSizeInterceptor* s_instance_;
+
+  aaudio_performance_mode_t (*orig_get_perf_mode_)(AAudioStream*);
+  aaudio_result_t (*orig_set_buf_size_)(AAudioStream*, int32_t);
+  aaudio_performance_mode_t forced_mode_;
+  int32_t last_burst_frames_ = 0;
+  int32_t last_capacity_frames_ = 0;
+  int32_t last_requested_buf_size_ = 0;
+};
+
+ScopedBufferSizeInterceptor* ScopedBufferSizeInterceptor::s_instance_ = nullptr;
+
+class AaudioAudioSinkTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    if (!AAudio::Load()) {
+      GTEST_SKIP() << "AAudio isn't supported.";
+    }
+    buffer_.assign(kFramesPerChannel * kChannels, 0.0f);
+    frame_buffers_[0] = buffer_.data();
+    // Skip on emulators or devices without a working AAudio output.
+    FakeRenderer probe;
+    auto sink = CreateSink(&probe, kSampleRate);
+    if (!sink) {
+      GTEST_SKIP() << "No working AAudio output.";
+    }
+  }
+
+  std::unique_ptr<AaudioAudioSink> CreateSink(
+      FakeRenderer* renderer,
+      int sample_rate = kSampleRate,
+      aaudio_performance_mode_t performance_mode =
+          AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) {
+    return AaudioAudioSink::Create(
+        kChannels, sample_rate, kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        kFramesPerChannel,
+        {&FakeRenderer::UpdateSourceStatus, &FakeRenderer::ConsumeFrames,
+         &FakeRenderer::OnError},
+        /*is_web_audio=*/false, renderer, performance_mode);
+  }
+
+  bool WaitForFramesConsumed(FakeRenderer* renderer,
+                             int64_t timeout_us = 2'000'000) {
+    const int64_t deadline = CurrentMonotonicTime() + timeout_us;
+    while (CurrentMonotonicTime() < deadline) {
+      if (renderer->frames_consumed.load() > 0) {
+        return true;
+      }
+      usleep(10'000);
+    }
+    return false;
+  }
+
+  std::vector<float> buffer_;
+  void* frame_buffers_[1] = {};
+  FakeRenderer renderer_;
+};
+
+TEST_F(AaudioAudioSinkTest, SetsTwoBurstsOnlyWhenLowLatencyIsNegotiated) {
+  {
+    ScopedBufferSizeInterceptor interceptor(
+        AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    auto sink = CreateSink(&renderer_);
+    ASSERT_TRUE(sink);
+    ASSERT_GT(interceptor.last_burst_frames(), 0);
+    EXPECT_EQ(interceptor.last_requested_buf_size(),
+              interceptor.last_burst_frames() * 2);
+  }
+  {
+    ScopedBufferSizeInterceptor interceptor(AAUDIO_PERFORMANCE_MODE_NONE);
+    auto sink = CreateSink(&renderer_);
+    ASSERT_TRUE(sink);
+    ASSERT_GT(interceptor.last_capacity_frames(), 0);
+    EXPECT_EQ(interceptor.last_requested_buf_size(),
+              interceptor.last_capacity_frames());
+  }
+}
+
+TEST_F(AaudioAudioSinkTest, LowLatencyFallback44100HzPlaysAtSampleRate) {
+  constexpr int kSampleRate44100 = 44'100;
+  auto sink = CreateSink(&renderer_, kSampleRate44100);
+  ASSERT_TRUE(sink);
+  ASSERT_TRUE(WaitForFramesConsumed(&renderer_));
+  usleep(300'000);
+
+  const int64_t start_frames = renderer_.frames_consumed.load();
+  const int64_t start_us = CurrentMonotonicTime();
+  usleep(2'000'000);
+  const int64_t elapsed_us = CurrentMonotonicTime() - start_us;
+  const int64_t rate = (renderer_.frames_consumed.load() - start_frames) *
+                       1'000'000 / elapsed_us;
+  SB_LOG(INFO) << "44.1 kHz frames consumed per second: " << rate;
+  EXPECT_GT(rate, kSampleRate44100 * 95 / 100);
+  EXPECT_LT(rate, kSampleRate44100 * 107 / 100);
+  EXPECT_EQ(renderer_.error_count.load(), 0);
+}
+
+}  // namespace
+}  // namespace starboard
