@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.2]
+interface r7_2_import_string_result {
+MODULE_IMPORT string get_name();
+}

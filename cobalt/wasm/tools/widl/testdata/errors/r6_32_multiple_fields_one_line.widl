@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.32]
+interface r6_32_multiple_fields_one_line {
+struct Ss { uint32_t a, b; };
+}

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.13]
+interface r6_13_double_unary_minus {
+const int32_t X = --1;
+}

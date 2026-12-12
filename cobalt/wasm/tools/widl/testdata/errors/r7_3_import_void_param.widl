@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.3]
+interface r7_3_import_void_param {
+MODULE_IMPORT void tick(void);
+}

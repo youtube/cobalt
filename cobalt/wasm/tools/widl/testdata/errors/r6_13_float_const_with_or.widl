@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.13]
+interface r6_13_float_const_with_or {
+const double X = 1 | 2;
+}

@@ -1,0 +1,5 @@
+interface r5_3_type_and_member_differ_only_in_case {
+struct Info { uint32_t info; };
+MODULE_IMPORT bool get_info(Info* info);
+MODULE_IMPORT void set_info(Info info);
+}

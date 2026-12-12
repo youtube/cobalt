@@ -1,0 +1,7 @@
+include_rules = [
+  # CobaltWebAssembly is built on the engine layer for V8 of the Cobalt Wasm
+  # IDL, and gives the version of the ABI, which the generated header of
+  # `runtime` has.
+  "+cobalt/wasm/gen/host/runtime_host.h",
+  "+cobalt/wasm/v8/v8_wasm_env.h",
+]

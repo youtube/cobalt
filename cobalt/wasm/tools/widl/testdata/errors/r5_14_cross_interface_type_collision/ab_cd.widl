@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.14]
+interface ab_cd {
+typedef uint32_t Ef;
+}

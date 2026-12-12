@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.13]
+interface r6_13_string_const_with_number {
+const string NAME = 123;
+}

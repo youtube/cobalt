@@ -1,0 +1,19 @@
+// R5.20: a constant, an enum, an enumerator, a typedef, a callback type, an
+// import and an export can't have a built-in name.
+// expect: 12: error: [R5.20]
+// expect: 13: error: [R5.20]
+// expect: 14: error: [R5.20]
+// expect: 15: error: [R5.20]
+// expect: 16: error: [R5.20]
+// expect: 17: error: [R5.20]
+// expect: 18: error: [R5.20]
+#include "runtime.widl"
+interface r5_20_builtin_as_other_declared_names {
+const uint32_t string = 1;
+enum bool { A = 0 };
+enum Mood { ARRAY = 0 };
+typedef uint32_t void;
+typedef void uint8_t();
+MODULE_IMPORT void double();
+MODULE_EXPORT void float();
+}

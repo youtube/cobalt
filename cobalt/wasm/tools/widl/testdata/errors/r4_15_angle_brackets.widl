@@ -1,0 +1,3 @@
+// expect: 2: error: [R4.15]
+#include <runtime.widl>
+interface r4_15_angle_brackets {}

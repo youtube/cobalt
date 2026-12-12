@@ -1,0 +1,7 @@
+#include "runtime.widl"
+// expect: 5: error: [R5.18]
+// expect: 6: error: [R5.18]
+interface r5_18_import_fixed_import_scope {
+MODULE_IMPORT void f1(string import_scope);
+MODULE_IMPORT void f2(uint32_t* import_scope);
+}

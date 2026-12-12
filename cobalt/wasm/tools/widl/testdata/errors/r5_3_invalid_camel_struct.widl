@@ -1,0 +1,14 @@
+// expect: 8: error: [R5.3]
+// expect: 9: error: [R5.3]
+// expect: 10: error: [R5.3]
+// expect: 11: error: [R5.3]
+// expect: 12: error: [R5.3]
+// expect: 13: error: [R5.3]
+interface r5_3_invalid_camel_struct {
+struct HTTPServer { uint32_t x; };
+struct XRay { uint32_t x; };
+struct Size2D { uint32_t x; };
+struct S { uint32_t x; };
+struct videoCodec { uint32_t x; };
+struct Video_Codec { uint32_t x; };
+}
