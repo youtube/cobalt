@@ -34,6 +34,7 @@
 #include <memory>
 
 #include "base/strings/stringprintf.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/ukm/test_ukm_recorder.h"
@@ -50,16 +51,19 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_dom_exception.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_focus_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/core/css/media_query_list_listener.h"
 #include "third_party/blink/renderer/core/css/media_query_matcher.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/dom_exception.h"
 #include "third_party/blink/renderer/core/dom/dom_implementation.h"
+#include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
 #include "third_party/blink/renderer/core/dom/node_with_index.h"
 #include "third_party/blink/renderer/core/dom/range.h"
 #include "third_party/blink/renderer/core/dom/scripted_animation_controller.h"
 #include "third_party/blink/renderer/core/dom/text.h"
+#include "third_party/blink/renderer/core/event_type_names.h"
 #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
@@ -77,6 +81,7 @@
 #include "third_party/blink/renderer/core/html/html_link_element.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
 #include "third_party/blink/renderer/core/loader/document_loader.h"
+#include "third_party/blink/renderer/core/page/focus_controller.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/page/page_animator.h"
 #include "third_party/blink/renderer/core/page/validation_message_client.h"
@@ -2190,5 +2195,147 @@ TEST_F(DocumentTest, PaymentLinkHandling_MultiplePaymentLink) {
             KURL("upi://payment_link_1"));
 }
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+namespace {
+
+class FocusLayoutObserverListener final : public NativeEventListener {
+ public:
+  explicit FocusLayoutObserverListener(Document& document)
+      : document_(&document) {}
+
+  void Invoke(ExecutionContext*, Event*) override {
+    invoked_ = true;
+    needs_layout_during_focus_event_ =
+        document_->NeedsLayoutTreeUpdate() || document_->View()->NeedsLayout();
+  }
+
+  bool invoked() const { return invoked_; }
+  bool needs_layout_during_focus_event() const {
+    return needs_layout_during_focus_event_;
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(document_);
+    NativeEventListener::Trace(visitor);
+  }
+
+ private:
+  Member<Document> document_;
+  bool invoked_ = false;
+  bool needs_layout_during_focus_event_ = false;
+};
+
+}  // namespace
+
+// User journey: Navigating YouTube TV browse cards with D-pad triggers
+// focus({preventScroll: true}) on non-editable cards, which skips
+// pre-event synchronous layout while preserving layout for scroll-into-view,
+// text controls, and dynamically-enabled contenteditable elements.
+TEST_F(DocumentTest, SkipUnneededFocusSelectionLayoutForPreventScroll) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltSkipUnneededFocusSelectionLayout);
+
+  SetBodyInnerHTML(R"HTML(
+    <div id="card1" tabindex="0">Card 1</div>
+    <div id="card2" tabindex="0">Card 2</div>
+    <input id="search" type="text" value="abc">
+    <div id="editable" tabindex="0">Editable</div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  GetDocument().GetPage()->GetFocusController().SetFocused(true);
+
+  auto* card1 = GetDocument().getElementById(AtomicString("card1"));
+  auto* card2 = GetDocument().getElementById(AtomicString("card2"));
+  auto* search = GetDocument().getElementById(AtomicString("search"));
+  auto* editable = GetDocument().getElementById(AtomicString("editable"));
+  ASSERT_TRUE(card1 && card2 && search && editable);
+
+  // Non-editable element with preventScroll: true skips the pre-event
+  // synchronous layout, so layout is still pending when the focus event fires.
+  auto* card1_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  card1->addEventListener(event_type_names::kFocus, card1_listener);
+  card1->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* prevent_scroll_opts = FocusOptions::Create();
+  prevent_scroll_opts->setPreventScroll(true);
+  card1->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card1);
+  EXPECT_TRUE(card1_listener->invoked());
+  EXPECT_TRUE(card1_listener->needs_layout_during_focus_event());
+
+  // Focusing a distinct element with preventScroll: false still runs
+  // synchronous layout before the focus event fires.
+  auto* card2_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  card2->addEventListener(event_type_names::kFocus, card2_listener);
+  card2->setAttribute(html_names::kStyleAttr, AtomicString("width: 220px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* scroll_opts = FocusOptions::Create();
+  scroll_opts->setPreventScroll(false);
+  card2->Focus(scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card2);
+  EXPECT_TRUE(card2_listener->invoked());
+  EXPECT_FALSE(card2_listener->needs_layout_during_focus_event());
+
+  // Focusing a text control (<input>) with preventScroll: true still runs
+  // synchronous layout before the focus event fires.
+  auto* search_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  search->addEventListener(event_type_names::kFocus, search_listener);
+  search->setAttribute(html_names::kStyleAttr, AtomicString("width: 240px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  search->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), search);
+  EXPECT_TRUE(search_listener->invoked());
+  EXPECT_FALSE(search_listener->needs_layout_during_focus_event());
+
+  // Dynamically setting contenteditable="true" and focusing in the same turn
+  // (before style recalc) still runs synchronous layout.
+  auto* editable_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  editable->addEventListener(event_type_names::kFocus, editable_listener);
+  editable->setAttribute(html_names::kContenteditableAttr,
+                         AtomicString("true"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  editable->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), editable);
+  EXPECT_TRUE(editable_listener->invoked());
+  EXPECT_FALSE(editable_listener->needs_layout_during_focus_event());
+}
+
+// User journey: Disabling CobaltSkipUnneededFocusSelectionLayout via Finch
+// or CLI restores upstream synchronous focus layout behavior.
+TEST_F(DocumentTest, FocusSelectionLayoutRunsWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kCobaltSkipUnneededFocusSelectionLayout);
+
+  SetBodyInnerHTML(R"HTML(<div id="card" tabindex="0">Card</div>)HTML");
+  UpdateAllLifecyclePhasesForTest();
+  GetDocument().GetPage()->GetFocusController().SetFocused(true);
+
+  auto* card = GetDocument().getElementById(AtomicString("card"));
+  ASSERT_TRUE(card);
+  auto* listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  card->addEventListener(event_type_names::kFocus, listener);
+  card->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* prevent_scroll_opts = FocusOptions::Create();
+  prevent_scroll_opts->setPreventScroll(true);
+  card->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card);
+  EXPECT_TRUE(listener->invoked());
+  EXPECT_FALSE(listener->needs_layout_during_focus_event());
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 }  // namespace blink

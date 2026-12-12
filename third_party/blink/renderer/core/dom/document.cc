@@ -44,6 +44,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_host.h"
 #include "cc/animation/animation_timeline.h"
 #include "cc/input/overscroll_behavior.h"
@@ -5663,8 +5664,30 @@ bool Document::SetFocusedElement(Element* new_focused_element,
       return false;
     }
     SetShouldUpdateSelectionAfterLayout(false);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+    // When focus options specify preventScroll and the focused element is
+    // neither editable nor a text control, Element::UpdateSelectionOnFocus
+    // performs neither text selection nor scrolling. Checking the
+    // contenteditable attribute and InDesignMode() guards against stale
+    // computed style when contenteditable is toggled in the same turn.
+    const bool needs_selection_layout =
+        !base::FeatureList::IsEnabled(
+            features::kCobaltSkipUnneededFocusSelectionLayout) ||
+        (params.selection_behavior != SelectionBehaviorOnFocus::kNone &&
+         (IsRootEditableElement(*focused_element_) ||
+          focused_element_->IsTextControl() ||
+          focused_element_->FastHasAttribute(
+              html_names::kContenteditableAttr) ||
+          InDesignMode() || !params.options ||
+          !params.options->preventScroll()));
+    if (needs_selection_layout) {
+      EnsurePaintLocationDataValidForNode(focused_element_,
+                                          DocumentUpdateReason::kFocus);
+    }
+#else
     EnsurePaintLocationDataValidForNode(focused_element_,
                                         DocumentUpdateReason::kFocus);
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
     focused_element_->UpdateSelectionOnFocus(params.selection_behavior,
                                              params.options);
 
