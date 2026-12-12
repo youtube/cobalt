@@ -84,6 +84,7 @@ AudioRendererSinkAndroid::AudioRendererSinkAndroid(
                                 ? std::move(create_audio_sink_func)
                                 : GetDefaultCreateAudioSinkFunc(options)),
       is_tunnel_mode_enabled_(options.tunnel_mode_audio_session_id.has_value()),
+      enable_ndk_audio_pull_sink_(options.enable_ndk_audio_pull_sink),
       enable_video_renderer_vsp_adjustment_(
           options.enable_video_renderer_vsp_adjustment),
       allow_flush_during_seek_(options.allow_flush_during_seek),
@@ -145,6 +146,22 @@ void AudioRendererSinkAndroid::GetAudioRendererParams(
   // stop working after pause.
   *max_cached_frames = min_frames_required * 2 +
                        AudioRendererSink::kDefaultAudioSinkMinFramesPerAppend;
+  if (enable_ndk_audio_pull_sink_ && !is_tunnel_mode_enabled_) {
+    // AaudioAudioSink reports frames as consumed only when they are presented,
+    // so frames copied to the AAudio stream stay in the renderer's buffer for
+    // the whole output latency (~200-250 ms on non-MMAP legacy streams), and
+    // the data callback asks for bursts of up to ~100 ms. AudioRendererPcm
+    // only refills its buffer once a quarter of it is free, so 3/4 of the
+    // buffer must cover frames in flight plus a burst. When
+    // TestMinRequiredFrames() lowers min_frames_required to 8192, the default
+    // buffer (~363-395 ms) leaves <300 ms at the refill watermark and pads
+    // silence, slowing playback by 4-11%. Enforce a 700 ms floor (~525 ms at
+    // 3/4) without inflating already-large buffers.
+    constexpr int kPullSinkMinBufferMs = 700;
+    const int min_pull_sink_frames =
+        output_sampling_frequency_hz * kPullSinkMinBufferMs / 1'000;
+    *max_cached_frames = std::max(*max_cached_frames, min_pull_sink_frames);
+  }
   *max_cached_frames =
       AlignUp(*max_cached_frames, AudioRendererSink::kAudioSinkFramesAlignment);
 }

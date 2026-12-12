@@ -293,5 +293,45 @@ TEST_F(AudioRendererSinkAndroidTest,
   EXPECT_TRUE(renderer_sink->HasStarted());
 }
 
+int GetMaxCachedFrames(const AudioRendererSinkAndroid::Options& options) {
+  const AudioStreamInfo audio_stream_info = CreateAudioStreamInfo();
+  int max_cached_frames = 0;
+  int min_frames_per_append = 0;
+  AudioRendererSinkAndroid(audio_stream_info, options)
+      .GetAudioRendererParams(audio_stream_info, &max_cached_frames,
+                              &min_frames_per_append);
+  EXPECT_EQ(max_cached_frames % AudioRendererSink::kAudioSinkFramesAlignment,
+            0);
+  return max_cached_frames;
+}
+
+TEST_F(AudioRendererSinkAndroidTest,
+       NdkAudioPullSinkEnforcesMinimumBufferForFramesInFlight) {
+  AudioRendererSinkAndroid::Options options;
+  const int max_cached_frames = GetMaxCachedFrames(options);
+  options.enable_ndk_audio_pull_sink = true;
+  const int max_cached_frames_with_pull_sink = GetMaxCachedFrames(options);
+
+  // Pull sink enforces at least a 700 ms floor without inflating buffers that
+  // are already at or above the floor.
+  constexpr int kMinPullSinkFrames = kSamplingFrequencyHz * 700 / 1'000;
+  EXPECT_GE(max_cached_frames_with_pull_sink, kMinPullSinkFrames);
+  EXPECT_GE(max_cached_frames_with_pull_sink, max_cached_frames);
+  if (max_cached_frames >= kMinPullSinkFrames) {
+    EXPECT_EQ(max_cached_frames_with_pull_sink, max_cached_frames);
+  }
+}
+
+TEST_F(AudioRendererSinkAndroidTest,
+       NdkAudioPullSinkDoesNotChangeTunnelModeBufferSize) {
+  AudioRendererSinkAndroid::Options options;
+  // Any id; no AudioTrack is created.
+  options.tunnel_mode_audio_session_id = 1;
+  const int max_cached_frames = GetMaxCachedFrames(options);
+  // The pull sink isn't used in tunnel mode.
+  options.enable_ndk_audio_pull_sink = true;
+  EXPECT_EQ(GetMaxCachedFrames(options), max_cached_frames);
+}
+
 }  // namespace
 }  // namespace starboard

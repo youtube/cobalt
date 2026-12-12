@@ -90,8 +90,12 @@ class AAudio {
       aaudio_stream_state_t* nextState,
       int64_t timeoutNanoseconds);
   static int32_t (*Stream_GetBufferSizeInFrames)(AAudioStream* stream);
+  static int32_t (*Stream_GetBufferCapacityInFrames)(AAudioStream* stream);
   static int32_t (*Stream_GetFramesPerBurst)(AAudioStream* stream);
   static int64_t (*Stream_GetFramesRead)(AAudioStream* stream);
+  static aaudio_performance_mode_t (*Stream_GetPerformanceMode)(
+      AAudioStream* stream);
+  static aaudio_sharing_mode_t (*Stream_GetSharingMode)(AAudioStream* stream);
   static int32_t (*Stream_GetXRunCount)(AAudioStream* stream);
 };
 
