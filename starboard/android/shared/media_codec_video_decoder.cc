@@ -539,16 +539,16 @@ MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
       !guard_surface_reset_and_cleanup ||
       (needs_surface_reset_or_cleanup_ &&
        (surface_view_ || IsVideoSurfaceAvailable()));
-  if (should_reset_or_clean_up_surface) {
-    // The video surface must be reset after tunnel mode playbacks. This
-    // prevents video distortion on some platforms. For details, see
-    // http://b/182610842.
-    if (tunnel_mode_audio_session_id_.has_value()) {
-      video_surface_->Reset();
-    } else if (output_mode_ == kSbPlayerOutputModePunchOut &&
-               !apply_transaction_to_frame_on_surface_cleanup_) {
-      video_surface_->CleanUp(decode_target_graphics_context_provider_);
-    }
+  if (should_reset_or_clean_up_surface &&
+      output_mode_ == kSbPlayerOutputModePunchOut &&
+      (tunnel_mode_audio_session_id_.has_value() ||
+       !apply_transaction_to_frame_on_surface_cleanup_)) {
+    // Clean up the surface via GL instead of recreating it after tunnel mode
+    // playbacks (http://b/596131291). Tunnel mode also bypasses
+    // MaybeHideVideoSurfaceOnTeardown(), so it still needs GL cleanup when
+    // |apply_transaction_to_frame_on_surface_cleanup_| is enabled to clear
+    // the sideband stream.
+    video_surface_->CleanUp(decode_target_graphics_context_provider_);
   }
 }
 
