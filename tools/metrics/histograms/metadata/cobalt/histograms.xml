@@ -443,6 +443,22 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.AudioBufferBudget" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer budget configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the maximum memory budget for Starboard audio decoder buffers in MiB
+    as reported by SbMediaGetAudioBufferBudget() (50 exponential buckets from 1
+    to 1000 MiB; values &gt;= 1000 MiB go to the overflow bucket). Values are
+    truncated to MiB, with positive sub-MiB values clamped to 1 MiB so that
+    bucket 0 uniquely represents a zero or negative budget. Recorded each time
+    an audio SourceBuffer is created or receives a new audio configuration.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
     expires_after="never">
 <!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
