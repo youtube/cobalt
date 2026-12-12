@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.12]
+interface r5_12_local_struct_as_enum {
+struct State { uint32_t x; };
+const uint32_t X = State::FOO;
+}

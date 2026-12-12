@@ -1,0 +1,7 @@
+#include "runtime.widl"
+// expect: 4: error: [R5.7]
+interface g5_4_broken_enum_gives_one_message {
+enum Ee { A = 0, A = 1 };
+const uint32_t X = Ee::A;
+struct Ss { Ee v; };
+}

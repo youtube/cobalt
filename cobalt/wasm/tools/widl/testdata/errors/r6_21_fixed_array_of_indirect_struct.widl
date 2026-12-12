@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.21]
+interface r6_21_fixed_array_of_indirect_struct {
+struct Item { string label; };
+typedef ARRAY(Item, 2) Bad;
+}

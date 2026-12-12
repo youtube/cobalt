@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.8]
+interface r7_8_export_string_result {
+MODULE_EXPORT string on_query();
+}

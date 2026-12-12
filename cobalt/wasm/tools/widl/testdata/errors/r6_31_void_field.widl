@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.31]
+interface r6_31_void_field {
+struct Ss { void nothing; };
+}

@@ -1,0 +1,7 @@
+// R5.14: the words of a type's name are those of a CamelCase name, also when
+// the name has no lower-case letter: `H264V2` is `H264` and `V2`.
+// expect: 6: error: [R5.14]
+interface r5_14_digit_words_enum_const_collision {
+enum H264V2 { OK = 0 };
+const uint32_t H264_V2_OK = 1;
+}

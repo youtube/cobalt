@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.31]
+interface r6_31_callback_field {
+typedef bool Cb();
+struct Ss { Cb on_ready; };
+}

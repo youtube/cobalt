@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.30]
+interface r6_30_empty_struct {
+struct Empty {};
+}

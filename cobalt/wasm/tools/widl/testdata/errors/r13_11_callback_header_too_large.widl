@@ -1,0 +1,7 @@
+#include "runtime.widl"
+// expect: 5: error: [R13.11]
+interface r13_11_callback_header_too_large {
+typedef ARRAY(uint8_t, 1 << 31) Half;
+typedef void BigCb(Half a, Half b);
+MODULE_IMPORT void sub(BigCb cb);
+}

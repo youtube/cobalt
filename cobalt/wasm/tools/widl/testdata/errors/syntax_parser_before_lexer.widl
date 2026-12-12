@@ -1,0 +1,4 @@
+// expect: 2: error: [-]
+interface 123 {
+}
+/* later block comment */

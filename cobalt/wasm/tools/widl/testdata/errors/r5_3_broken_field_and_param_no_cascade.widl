@@ -1,0 +1,9 @@
+// expect: 5: error: [R5.3]
+// expect: 7: error: [R5.15]
+// expect: 8: error: [R5.3]
+interface r5_3_broken_field_and_param_no_cascade {
+struct BadStruct { uint32_t BadField; };
+MODULE_IMPORT void uses_bad_s(BadStruct s);
+MODULE_IMPORT void bad_builtin_param(uint32_t string);
+MODULE_EXPORT void bad_upper_param(uint32_t BadParam);
+}

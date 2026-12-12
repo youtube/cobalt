@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.3]
+interface r5_3_broken_enumerator_no_cascade {
+enum State { bad_enum = 0, BAD_ENUM = 1 };
+}

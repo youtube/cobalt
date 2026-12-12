@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.37]
+interface r6_37_star_indirect_struct {
+struct Ind { string label; };
+MODULE_IMPORT void f(Ind* out);
+}

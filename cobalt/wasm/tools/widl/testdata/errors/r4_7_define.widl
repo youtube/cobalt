@@ -1,0 +1,3 @@
+// expect: 2: error: [R4.7]
+#define MAX_SIZE 16
+interface r4_7_define {}

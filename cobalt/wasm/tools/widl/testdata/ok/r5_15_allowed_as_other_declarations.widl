@@ -1,0 +1,10 @@
+#include "runtime.widl"
+interface r5_15_allowed_as_other_declarations {
+MODULE_IMPORT void errno();
+MODULE_IMPORT void size_t();
+MODULE_IMPORT void stdin();
+MODULE_IMPORT void stdout();
+MODULE_IMPORT void stderr();
+MODULE_IMPORT void linux();
+MODULE_EXPORT void unix();
+}

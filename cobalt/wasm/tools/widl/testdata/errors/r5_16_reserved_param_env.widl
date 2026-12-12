@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.16]
+interface r5_16_reserved_param_env {
+MODULE_IMPORT void f(uint32_t env);
+}
