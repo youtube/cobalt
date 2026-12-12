@@ -396,7 +396,6 @@ class MediaCodecBridge {
     if (mIsTunnelingPlayback) {
       setupTunnelingPlayback();
     }
-    mFrameRateEstimator = MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback);
   }
 
   private boolean isDecodeOnlyFlagEnabled() {
@@ -887,6 +886,7 @@ class MediaCodecBridge {
 
       maybeSetMaxVideoInputSize(format);
       mMediaCodec.get().configure(format, surface, crypto, flags);
+      mFrameRateEstimator = MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback);
       return true;
     } catch (IllegalArgumentException e) {
       Log.e(TAG, "Cannot configure the video codec with IllegalArgumentException: ", e);
