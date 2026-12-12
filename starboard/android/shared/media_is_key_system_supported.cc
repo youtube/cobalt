@@ -19,7 +19,7 @@
 #include <string>
 
 #include "starboard/android/shared/media_capabilities_cache.h"
-#include "starboard/android/shared/media_common.h"
+#include "starboard/common/drm.h"
 #include "starboard/media.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 
@@ -47,7 +47,8 @@ bool MediaIsKeySystemSupported(SbMediaVideoCodec video_codec,
     return false;
   }
   const char* key_system_type = mime_type->subtype().c_str();
-  if (!IsWidevineL1(key_system_type) && !IsWidevineL3(key_system_type)) {
+  if (!IsWidevineDefaultKeySystem(key_system_type) &&
+      !IsWidevineL3KeySystem(key_system_type)) {
     return false;
   }
 

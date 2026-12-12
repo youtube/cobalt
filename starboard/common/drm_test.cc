@@ -93,5 +93,50 @@ INSTANTIATE_TEST_SUITE_P(
         DrmStatusParam{kSbDrmStatusQuotaExceededError, "quota-exceeded-error"},
         DrmStatusParam{kSbDrmStatusUnknownError, "unknown-error"}));
 
+// The predicates are constexpr, so they must be usable in constant expressions.
+static_assert(IsWidevineDefaultKeySystem(kWidevineKeySystem));
+static_assert(IsWidevineDefaultKeySystem(kWidevineAliasKeySystem));
+static_assert(!IsWidevineDefaultKeySystem(kWidevineL3KeySystem));
+static_assert(IsWidevineL3KeySystem(kWidevineL3KeySystem));
+static_assert(!IsWidevineL3KeySystem(kWidevineKeySystem));
+
+struct KeySystemParam {
+  const char* key_system;
+  bool is_widevine_default;
+  bool is_widevine_l3;
+};
+
+class KeySystemTest : public ::testing::TestWithParam<KeySystemParam> {};
+
+TEST_P(KeySystemTest, IsWidevineDefaultKeySystem) {
+  const auto& [key_system, is_widevine_default, is_widevine_l3] = GetParam();
+
+  EXPECT_EQ(IsWidevineDefaultKeySystem(key_system), is_widevine_default)
+      << "key_system: \"" << key_system << "\"";
+}
+
+TEST_P(KeySystemTest, IsWidevineL3KeySystem) {
+  const auto& [key_system, is_widevine_default, is_widevine_l3] = GetParam();
+
+  EXPECT_EQ(IsWidevineL3KeySystem(key_system), is_widevine_l3)
+      << "key_system: \"" << key_system << "\"";
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DrmTest,
+    KeySystemTest,
+    ::testing::Values(
+        KeySystemParam{kWidevineKeySystem, true, false},
+        KeySystemParam{kWidevineAliasKeySystem, true, false},
+        KeySystemParam{kWidevineL3KeySystem, false, true},
+        KeySystemParam{kWidevineForceHdcpKeySystem, false, false},
+        // The predicates match the bare key system name exactly.
+        KeySystemParam{"", false, false},
+        KeySystemParam{"com.youtube.playready", false, false},
+        KeySystemParam{"com.widevine.alpha.invalid", false, false},
+        KeySystemParam{"com.youtube.widevine.l3.invalid", false, false},
+        KeySystemParam{"com.widevine.alpha; encryptionscheme=\"cenc\"", false,
+                       false}));
+
 }  // namespace
 }  // namespace starboard
