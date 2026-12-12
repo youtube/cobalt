@@ -169,6 +169,7 @@ enum class NdkAudioMode {
   kDisabled = 0,  // Must stay 0: matches the experiment "unset" sentinel.
   kPullSink = 1,
   kAudioTrack = 2,
+  kPullSinkPerformanceModeNone = 3,
 };
 
 inline const char* ToString(NdkAudioMode mode) {
@@ -179,6 +180,8 @@ inline const char* ToString(NdkAudioMode mode) {
       return "pull_sink";
     case NdkAudioMode::kAudioTrack:
       return "audio_track";
+    case NdkAudioMode::kPullSinkPerformanceModeNone:
+      return "pull_sink_none";
   }
   return "unknown";
 }
