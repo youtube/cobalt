@@ -111,6 +111,17 @@ class MediaCodec {
     virtual void OnMediaCodecFirstTunnelFrameReady() = 0;
   };
 
+  // A video codec that has been created and configured with its output
+  // surface, but neither started nor attached to a Handler, so it delivers no
+  // callbacks. Destroying it releases the codec, which disconnects it from the
+  // surface. It can be created and destroyed on any thread.
+  class PreparedVideoCodec {
+   public:
+    virtual ~PreparedVideoCodec() = default;
+  };
+
+  // Implementations must be thread-safe: PrepareVideoMediaCodec() is called on
+  // another thread than the other functions.
   class Factory {
    public:
     virtual ~Factory() = default;
@@ -128,6 +139,29 @@ class MediaCodec {
         const jni_zero::JavaRef<jobject>& j_media_crypto,
         const SbMediaColorMetadata* color_metadata,
         const VideoPlatformOptions& platform_options) = 0;
+    // Creates and configures a codec for a clear (not encrypted), non-tunneled
+    // video stream without starting it, so that the slow part of the creation
+    // can run on another thread than the one that is going to use the codec.
+    // Can be called on any thread. Fails if the factory doesn't support it.
+    // See |kMediaAsyncVideoCodecCreation|.
+    virtual NonNullResult<std::unique_ptr<PreparedVideoCodec>>
+    PrepareVideoMediaCodec(SbMediaVideoCodec video_codec,
+                           const Size& frame_size_hint,
+                           int fps,
+                           const std::optional<Size>& max_frame_size,
+                           const jni_zero::JavaRef<jobject>& j_surface,
+                           const SbMediaColorMetadata* color_metadata,
+                           const VideoPlatformOptions& platform_options) {
+      return Failure("PrepareVideoMediaCodec() is not supported.");
+    }
+    // Starts a codec returned by PrepareVideoMediaCodec() of the same factory
+    // and attaches it to |handler|. The result is the same as that of
+    // CreateVideoMediaCodec(). On failure, the codec is released.
+    virtual NonNullResult<std::unique_ptr<MediaCodec>> AttachVideoMediaCodec(
+        std::unique_ptr<PreparedVideoCodec> prepared_codec,
+        Handler* handler) {
+      return Failure("AttachVideoMediaCodec() is not supported.");
+    }
   };
 
   static std::unique_ptr<MediaCodec> CreateAudioMediaCodec(
@@ -200,6 +234,19 @@ class DefaultMediaCodecFactory : public MediaCodec::Factory {
       const jni_zero::JavaRef<jobject>& j_media_crypto,
       const SbMediaColorMetadata* color_metadata,
       const MediaCodec::VideoPlatformOptions& platform_options) override;
+
+  NonNullResult<std::unique_ptr<MediaCodec::PreparedVideoCodec>>
+  PrepareVideoMediaCodec(
+      SbMediaVideoCodec video_codec,
+      const Size& frame_size_hint,
+      int fps,
+      const std::optional<Size>& max_frame_size,
+      const jni_zero::JavaRef<jobject>& j_surface,
+      const SbMediaColorMetadata* color_metadata,
+      const MediaCodec::VideoPlatformOptions& platform_options) override;
+  NonNullResult<std::unique_ptr<MediaCodec>> AttachVideoMediaCodec(
+      std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec,
+      MediaCodec::Handler* handler) override;
 };
 
 std::ostream& operator<<(std::ostream& os,

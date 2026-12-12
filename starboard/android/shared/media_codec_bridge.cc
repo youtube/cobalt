@@ -14,6 +14,8 @@
 
 #include "starboard/android/shared/media_codec_bridge.h"
 
+#include <utility>
+
 #include "base/android/jni_array.h"
 #include "base/android/jni_bytebuffer.h"
 #include "base/android/jni_string.h"
@@ -39,7 +41,73 @@ using base::android::ToJavaByteArray;
 using base::android::ToJavaIntArray;
 using jni_zero::AttachCurrentThread;
 using jni_zero::JavaParamRef;
+using jni_zero::ScopedJavaGlobalRef;
 using jni_zero::ScopedJavaLocalRef;
+
+// Returns the Java ColorInfo for |color_metadata|, or null if there is no
+// |color_metadata| or it can't be expressed as one.
+ScopedJavaLocalRef<jobject> CreateColorInfo(
+    JNIEnv* env,
+    const SbMediaColorMetadata* color_metadata) {
+  if (!color_metadata) {
+    return ScopedJavaLocalRef<jobject>();
+  }
+  jint color_standard =
+      SbMediaPrimaryIdToColorStandard(color_metadata->primaries);
+  jint color_transfer =
+      SbMediaTransferIdToColorTransfer(color_metadata->transfer);
+  jint color_range = SbMediaRangeIdToColorRange(color_metadata->range);
+
+  if (color_standard == COLOR_VALUE_UNKNOWN ||
+      color_transfer == COLOR_VALUE_UNKNOWN ||
+      color_range == COLOR_VALUE_UNKNOWN) {
+    return ScopedJavaLocalRef<jobject>();
+  }
+  const auto& mastering_metadata = color_metadata->mastering_metadata;
+  return Java_ColorInfo_Constructor(
+      env, color_range, color_standard, color_transfer,
+      mastering_metadata.primary_r_chromaticity_x,
+      mastering_metadata.primary_r_chromaticity_y,
+      mastering_metadata.primary_g_chromaticity_x,
+      mastering_metadata.primary_g_chromaticity_y,
+      mastering_metadata.primary_b_chromaticity_x,
+      mastering_metadata.primary_b_chromaticity_y,
+      mastering_metadata.white_point_chromaticity_x,
+      mastering_metadata.white_point_chromaticity_y,
+      mastering_metadata.luminance_max, mastering_metadata.luminance_min,
+      color_metadata->max_cll, color_metadata->max_fall);
+}
+
+// Owns a Java MediaCodecBridge whose codec is configured, but not started, and
+// which has no native MediaCodecBridge attached.
+class PreparedVideoCodecImpl : public MediaCodec::PreparedVideoCodec {
+ public:
+  PreparedVideoCodecImpl(
+      JNIEnv* env,
+      const ScopedJavaLocalRef<jobject>& j_media_codec_bridge)
+      : j_media_codec_bridge_(env, j_media_codec_bridge.obj()) {}
+
+  ~PreparedVideoCodecImpl() override {
+    if (j_media_codec_bridge_) {
+      Java_MediaCodecBridge_release(AttachCurrentThread(),
+                                    j_media_codec_bridge_);
+    }
+  }
+
+  bool AttachAndStart(JNIEnv* env, jlong native_media_codec_bridge) {
+    return Java_MediaCodecBridge_attachAndStart(env, j_media_codec_bridge_,
+                                                native_media_codec_bridge) ==
+           JNI_TRUE;
+  }
+
+  // Passes the ownership of the Java object to the caller.
+  ScopedJavaGlobalRef<jobject> Take() {
+    return std::move(j_media_codec_bridge_);
+  }
+
+ private:
+  ScopedJavaGlobalRef<jobject> j_media_codec_bridge_;
+};
 
 }  // namespace
 
@@ -115,32 +183,8 @@ MediaCodecBridge::CreateVideoMediaCodec(
     const MediaCodec::VideoPlatformOptions& platform_options) {
   JNIEnv* env = AttachCurrentThread();
 
-  ScopedJavaLocalRef<jobject> j_color_info(nullptr);
-  if (color_metadata) {
-    jint color_standard =
-        SbMediaPrimaryIdToColorStandard(color_metadata->primaries);
-    jint color_transfer =
-        SbMediaTransferIdToColorTransfer(color_metadata->transfer);
-    jint color_range = SbMediaRangeIdToColorRange(color_metadata->range);
-
-    if (color_standard != COLOR_VALUE_UNKNOWN &&
-        color_transfer != COLOR_VALUE_UNKNOWN &&
-        color_range != COLOR_VALUE_UNKNOWN) {
-      const auto& mastering_metadata = color_metadata->mastering_metadata;
-      j_color_info.Reset(Java_ColorInfo_Constructor(
-          env, color_range, color_standard, color_transfer,
-          mastering_metadata.primary_r_chromaticity_x,
-          mastering_metadata.primary_r_chromaticity_y,
-          mastering_metadata.primary_g_chromaticity_x,
-          mastering_metadata.primary_g_chromaticity_y,
-          mastering_metadata.primary_b_chromaticity_x,
-          mastering_metadata.primary_b_chromaticity_y,
-          mastering_metadata.white_point_chromaticity_x,
-          mastering_metadata.white_point_chromaticity_y,
-          mastering_metadata.luminance_max, mastering_metadata.luminance_min,
-          color_metadata->max_cll, color_metadata->max_fall));
-    }
-  }
+  ScopedJavaLocalRef<jobject> j_color_info =
+      CreateColorInfo(env, color_metadata);
 
   ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
       Java_CreateMediaCodecBridgeResult_Constructor(env));
@@ -179,6 +223,80 @@ MediaCodecBridge::CreateVideoMediaCodec(
                << ", has_color_metadata=" << ToString(!!color_metadata)
                << ", platform_options=" << platform_options;
 
+  native_media_codec_bridge->Initialize(j_media_codec_bridge.obj());
+  return native_media_codec_bridge;
+}
+
+// static
+NonNullResult<std::unique_ptr<MediaCodec::PreparedVideoCodec>>
+MediaCodecBridge::PrepareVideoMediaCodec(
+    SbMediaVideoCodec video_codec,
+    const std::string& decoder_name,
+    const char* mime,
+    const Size& frame_size_hint,
+    int fps,
+    const std::optional<Size>& max_frame_size,
+    const jni_zero::JavaRef<jobject>& j_surface,
+    const SbMediaColorMetadata* color_metadata,
+    const MediaCodec::VideoPlatformOptions& platform_options) {
+  JNIEnv* env = AttachCurrentThread();
+
+  ScopedJavaLocalRef<jobject> j_color_info =
+      CreateColorInfo(env, color_metadata);
+  ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
+      Java_CreateMediaCodecBridgeResult_Constructor(env));
+
+  Java_MediaCodecBridge_prepareVideoMediaCodecBridge(
+      env, ConvertUTF8ToJavaString(env, mime),
+      ConvertUTF8ToJavaString(env, decoder_name), frame_size_hint.width,
+      frame_size_hint.height, fps, max_frame_size ? max_frame_size->width : -1,
+      max_frame_size ? max_frame_size->height : -1, j_surface, j_color_info,
+      platform_options.max_input_size,
+      platform_options.enable_frame_renderer_listener,
+      platform_options.skip_video_frames_over_60_fps,
+      j_create_media_codec_bridge_result);
+
+  ScopedJavaLocalRef<jobject> j_media_codec_bridge(
+      Java_CreateMediaCodecBridgeResult_mediaCodecBridge(
+          env, j_create_media_codec_bridge_result));
+  if (!j_media_codec_bridge) {
+    ScopedJavaLocalRef<jstring> j_error_message(
+        Java_CreateMediaCodecBridgeResult_errorMessage(
+            env, j_create_media_codec_bridge_result));
+    return Failure(ConvertJavaStringToUTF8(env, j_error_message));
+  }
+
+  SB_LOG(INFO) << __func__
+               << ": video_codec=" << GetMediaVideoCodecName(video_codec)
+               << ", frame_size_hint=" << frame_size_hint << ", fps=" << fps
+               << ", max_frame_size=" << max_frame_size
+               << ", has_color_metadata=" << ToString(!!color_metadata)
+               << ", platform_options=" << platform_options;
+
+  // From here on the codec is released when the returned object is destroyed.
+  return std::make_unique<PreparedVideoCodecImpl>(env, j_media_codec_bridge);
+}
+
+// static
+NonNullResult<std::unique_ptr<MediaCodecBridge>>
+MediaCodecBridge::AttachVideoMediaCodec(
+    std::unique_ptr<PreparedVideoCodec> prepared_codec,
+    Handler* handler) {
+  SB_CHECK(prepared_codec);
+  JNIEnv* env = AttachCurrentThread();
+
+  std::unique_ptr<MediaCodecBridge> native_media_codec_bridge(
+      new MediaCodecBridge(handler));
+  // The Java object stays owned by |prepared_codec| until the codec has been
+  // started, so that it is released if it can't be.
+  auto* prepared_codec_impl =
+      static_cast<PreparedVideoCodecImpl*>(prepared_codec.get());
+  if (!prepared_codec_impl->AttachAndStart(
+          env, reinterpret_cast<jlong>(native_media_codec_bridge.get()))) {
+    return Failure("Failed to start the prepared video codec.");
+  }
+  ScopedJavaGlobalRef<jobject> j_media_codec_bridge =
+      prepared_codec_impl->Take();
   native_media_codec_bridge->Initialize(j_media_codec_bridge.obj());
   return native_media_codec_bridge;
 }

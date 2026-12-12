@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_bridge.h"
@@ -61,25 +62,12 @@ bool CanUseNdkMediaCodec(
 
   return true;
 }
-}  // namespace
 
-std::unique_ptr<MediaCodec> DefaultMediaCodecFactory::CreateAudioMediaCodec(
-    const AudioStreamInfo& audio_stream_info,
-    MediaCodec::Handler* handler,
-    const jni_zero::JavaRef<jobject>& j_media_crypto) {
-  return MediaCodecBridge::CreateAudioMediaCodec(audio_stream_info, handler,
-                                                 j_media_crypto);
-}
-
-NonNullResult<std::unique_ptr<MediaCodec>>
-DefaultMediaCodecFactory::CreateVideoMediaCodec(
+// Returns the name of the decoder to create for |video_codec| and its mime
+// type.
+Result<std::pair<std::string, const char*>> FindVideoDecoder(
     SbMediaVideoCodec video_codec,
-    const Size& frame_size_hint,
-    int fps,
     const std::optional<Size>& max_frame_size,
-    MediaCodec::Handler* handler,
-    const jni_zero::JavaRef<jobject>& j_surface,
-    const jni_zero::JavaRef<jobject>& j_media_crypto,
     const SbMediaColorMetadata* color_metadata,
     const MediaCodec::VideoPlatformOptions& platform_options) {
   if (max_frame_size) {
@@ -115,6 +103,36 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
         mime, must_support_secure, /*must_support_hdr=*/false,
         /*require_software_codec=*/false, must_support_tunnel_mode);
   }
+  return std::make_pair(std::move(decoder_name), mime);
+}
+
+}  // namespace
+
+std::unique_ptr<MediaCodec> DefaultMediaCodecFactory::CreateAudioMediaCodec(
+    const AudioStreamInfo& audio_stream_info,
+    MediaCodec::Handler* handler,
+    const jni_zero::JavaRef<jobject>& j_media_crypto) {
+  return MediaCodecBridge::CreateAudioMediaCodec(audio_stream_info, handler,
+                                                 j_media_crypto);
+}
+
+NonNullResult<std::unique_ptr<MediaCodec>>
+DefaultMediaCodecFactory::CreateVideoMediaCodec(
+    SbMediaVideoCodec video_codec,
+    const Size& frame_size_hint,
+    int fps,
+    const std::optional<Size>& max_frame_size,
+    MediaCodec::Handler* handler,
+    const jni_zero::JavaRef<jobject>& j_surface,
+    const jni_zero::JavaRef<jobject>& j_media_crypto,
+    const SbMediaColorMetadata* color_metadata,
+    const MediaCodec::VideoPlatformOptions& platform_options) {
+  auto decoder = FindVideoDecoder(video_codec, max_frame_size, color_metadata,
+                                  platform_options);
+  if (!decoder) {
+    return Unexpected(std::move(decoder).error());
+  }
+  const auto& [decoder_name, mime] = *decoder;
 
   if (decoder_name.empty()) {
     return Failure(
@@ -144,6 +162,47 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
     return std::move(jni_result.value());
   }
   return Failure(jni_result.error());
+}
+
+NonNullResult<std::unique_ptr<MediaCodec::PreparedVideoCodec>>
+DefaultMediaCodecFactory::PrepareVideoMediaCodec(
+    SbMediaVideoCodec video_codec,
+    const Size& frame_size_hint,
+    int fps,
+    const std::optional<Size>& max_frame_size,
+    const jni_zero::JavaRef<jobject>& j_surface,
+    const SbMediaColorMetadata* color_metadata,
+    const MediaCodec::VideoPlatformOptions& platform_options) {
+  // The callers create these codecs with CreateVideoMediaCodec().
+  SB_CHECK(!platform_options.require_secured_decoder);
+  SB_CHECK(!platform_options.tunnel_mode_audio_session_id);
+  SB_CHECK(!platform_options.enable_ndk_video);
+
+  auto decoder = FindVideoDecoder(video_codec, max_frame_size, color_metadata,
+                                  platform_options);
+  if (!decoder) {
+    return Unexpected(std::move(decoder).error());
+  }
+  const auto& [decoder_name, mime] = *decoder;
+  if (decoder_name.empty()) {
+    return Failure(FormatString(
+        "Failed to find decoder: mime=%s, mustSupportSecure=false", mime));
+  }
+  return MediaCodecBridge::PrepareVideoMediaCodec(
+      video_codec, decoder_name, mime, frame_size_hint, fps, max_frame_size,
+      j_surface, color_metadata, platform_options);
+}
+
+NonNullResult<std::unique_ptr<MediaCodec>>
+DefaultMediaCodecFactory::AttachVideoMediaCodec(
+    std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec,
+    MediaCodec::Handler* handler) {
+  auto result = MediaCodecBridge::AttachVideoMediaCodec(
+      std::move(prepared_codec), handler);
+  if (result) {
+    return std::move(result.value());
+  }
+  return Unexpected(std::move(result).error());
 }
 
 // static

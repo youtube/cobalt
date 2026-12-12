@@ -62,6 +62,23 @@ class MediaCodecBridge : public MediaCodec {
       const SbMediaColorMetadata* color_metadata,
       const VideoPlatformOptions& platform_options);
 
+  // The two halves of CreateVideoMediaCodec() for a clear, non-tunneled video
+  // stream, see MediaCodec::Factory. PrepareVideoMediaCodec() can be called on
+  // any thread.
+  static NonNullResult<std::unique_ptr<PreparedVideoCodec>>
+  PrepareVideoMediaCodec(SbMediaVideoCodec video_codec,
+                         const std::string& decoder_name,
+                         const char* mime,
+                         const Size& frame_size_hint,
+                         int fps,
+                         const std::optional<Size>& max_frame_size,
+                         const jni_zero::JavaRef<jobject>& j_surface,
+                         const SbMediaColorMetadata* color_metadata,
+                         const VideoPlatformOptions& platform_options);
+  static NonNullResult<std::unique_ptr<MediaCodecBridge>> AttachVideoMediaCodec(
+      std::unique_ptr<PreparedVideoCodec> prepared_codec,
+      Handler* handler);
+
   explicit MediaCodecBridge(Handler* handler);
   ~MediaCodecBridge() override;
 

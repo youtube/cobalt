@@ -145,8 +145,11 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   // |video_surface| replaces the operations on the video surface of
   // VideoSurfaceView if not null, and must outlive the decoder.
+  // |media_codec_factory| may outlive the decoder: a codec creation that is in
+  // flight on the helper thread when the decoder is destroyed keeps using it,
+  // see |kMediaAsyncVideoCodecCreation|.
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>>
-  CreateForTesting(std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+  CreateForTesting(std::shared_ptr<MediaCodec::Factory> media_codec_factory,
                    VideoSurface* video_surface,
                    JobQueue* job_queue,
                    const StreamConfig& stream_config,
@@ -154,9 +157,16 @@ class MediaCodecVideoDecoder : public VideoDecoder,
                    const PipelineConfig& pipeline_config,
                    const PlatformOptions& platform_options);
 
+  // Blocks until all jobs currently queued on the async codec creation helper
+  // thread have finished.
+  static void FlushAsyncCodecCreationRunnerForTesting();
+  // Returns whether any cancelled async codec creations are still pending
+  // release on the helper thread.
+  static bool HasOrphanedCodecsForTesting();
+
   MediaCodecVideoDecoder(
       PassKey<MediaCodecVideoDecoder>,
-      std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+      std::shared_ptr<MediaCodec::Factory> media_codec_factory,
       VideoSurface* video_surface,
       JobQueue* job_queue,
       const StreamConfig& stream_config,
@@ -194,32 +204,75 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnSurfaceDestroyed() override;
 
  private:
-  // Outcome of a successful InitializeCodec() call.
-  enum class CodecInitStatus { kCreated, kRetryScheduled };
+  // Outcome of a successful InitializeCodec() call. With kPending, the codec
+  // doesn't exist yet: either a retry of its creation is scheduled, or its
+  // creation is in flight on the helper thread, see
+  // IsCodecCreationPending().
+  enum class CodecInitStatus { kCreated, kPending };
+
+  // The creation of a MediaCodec on the helper thread, shared between the
+  // decoder and that thread. See |kMediaAsyncVideoCodecCreation|.
+  class AsyncCodecCreation;
 
   // Attempt to initialize the codec: estimates the fps if needed, prepares the
   // output surface and creates the media decoder. A failure to create the
   // MediaCodec itself is retried later while retry budget remains, keeping the
-  // prepared surface, and kRetryScheduled is returned. On failure, the caller
+  // prepared surface, and kPending is returned. With
+  // |enable_async_codec_creation_|, the MediaCodec is created on the helper
+  // thread instead, and kPending is returned as well. On failure, the caller
   // tears the codec down with TeardownCodec().
   Result<CodecInitStatus> InitializeCodec(
       const VideoStreamInfo& video_stream_info);
+  // True from InitializeCodec() returning kPending until the codec is created,
+  // its creation has failed for good, or it is cancelled. Meanwhile, the
+  // decoder holds its output surface, buffers the inputs in
+  // |pending_input_buffers_|, and defers the end of stream.
+  bool IsCodecCreationPending() const {
+    return codec_creation_retry_job_ || async_codec_creation_;
+  }
   // Sets up the surface the codec renders to: the Android video surface in
   // punch-out mode, or a decode target in decode-to-texture mode. Reuses the
   // surface prepared by an earlier attempt that hasn't been torn down.
   Result<jni_zero::ScopedJavaLocalRef<jobject>> PrepareOutputSurface();
   // Creates the media decoder for |video_stream_info| rendering to
-  // |j_output_surface|.
+  // |j_output_surface|. If |prepared_codec| is not null, it is the MediaCodec
+  // to use, created for the same arguments on the helper thread.
   Result<void> CreateMediaDecoder(
       const VideoStreamInfo& video_stream_info,
+      const jni_zero::JavaRef<jobject>& j_output_surface,
+      std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec);
+  // Raises |max_video_size_| to the frame size of |video_stream_info| if
+  // needed.
+  void UpdateMaxVideoSize(const VideoStreamInfo& video_stream_info);
+  // Handles the |result| of creating the media decoder rendering to
+  // |j_output_surface|: schedules a retry on failure while retry budget
+  // remains.
+  Result<CodecInitStatus> OnMediaDecoderCreated(
+      Result<void> result,
       const jni_zero::JavaRef<jobject>& j_output_surface);
   void RetryCodecCreation();
-  // Cancels a pending codec creation retry, if any, releasing the buffered
-  // inputs and the output surface kept for it.
-  void CancelPendingCodecCreationRetry();
+  // Starts creating the MediaCodec for |video_stream_info| rendering to
+  // |j_output_surface| on the helper thread.
+  void StartAsyncCodecCreation(
+      const VideoStreamInfo& video_stream_info,
+      const jni_zero::JavaRef<jobject>& j_output_surface);
+  // Runs on the decoder thread once the helper thread has finished
+  // |creation|, to start and take over its MediaCodec. Does nothing if
+  // |creation| has been cancelled since.
+  void OnAsyncCodecCreationDone(
+      const std::shared_ptr<AsyncCodecCreation>& creation);
+  // Abandons the codec creation in flight on the helper thread, if any. The
+  // helper thread releases its MediaCodec, and no longer uses this object.
+  void CancelAsyncCodecCreation();
+  // Reports that a pending codec creation has failed for good with |error|,
+  // and tears the codec down.
+  void FailPendingCodecCreation(const std::string& error);
+  // Cancels a pending codec creation, if any, releasing the buffered inputs
+  // and the output surface kept for it.
+  void CancelPendingCodecCreation();
   // Signals kNeedMoreInput while |pending_input_buffers_| has capacity during a
-  // pending codec creation retry.
-  void NotifyNeedMoreInputForPendingRetry();
+  // pending codec creation.
+  void NotifyNeedMoreInputForPendingCreation();
   void TeardownCodec();
 
   void WriteInputBuffersInternal(const InputBuffers& input_buffers);
@@ -296,6 +349,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
+  // True if the MediaCodec is created on the helper thread, i.e. if
+  // |kMediaAsyncVideoCodecCreation| is set and this decoder supports it. It
+  // doesn't for encrypted, tunnel mode, decode-to-texture (software codec) and
+  // NDK video playbacks, whose MediaCodec is created on the decoder thread as
+  // usual.
+  const bool enable_async_codec_creation_;
   const uint32_t decoder_improvements_flags_;
   // True if the video surface of VideoSurfaceView is hidden on teardown, and
   // shown together with the first frame of the next playback, instead of being
@@ -338,8 +397,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // The last enqueued |SbMediaColorMetadata|.
   std::optional<SbMediaColorMetadata> color_metadata_;
 
-  // media_codec_factory_ cannot be null.
-  const std::unique_ptr<MediaCodec::Factory> media_codec_factory_;
+  // media_codec_factory_ cannot be null. Shared with the codec creations in
+  // flight on the helper thread, which may outlive this object.
+  const std::shared_ptr<MediaCodec::Factory> media_codec_factory_;
 
   // Forwards to the VideoSurfaceHolder base. Null if replaced in tests.
   class VideoSurfaceHolderAdapter;
@@ -371,6 +431,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool needs_surface_reset_or_cleanup_ = false;
   // Only used on the decoder thread.
   bool has_hidden_video_surface_on_teardown_ = false;
+  // True once this decoder has had a MediaCodec, which may have rendered to
+  // the output surface. Only used on the decoder thread.
+  bool has_created_codec_ = false;
   // The acquired global video surface, kept only while a codec creation retry
   // is pending so that the retry can reuse it. Reset once a codec is created
   // and in TeardownCodec().
@@ -402,14 +465,21 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // n * |codec_creation_retry_base_delay_us_|.
   const int64_t codec_creation_retry_base_delay_us_;
   // Retries scheduled in the current codec initialization episode; reset on
-  // successful codec creation, cancellation, and Reset().
+  // successful codec creation, cancellation, teardown, and Reset().
   int codec_creation_retry_attempts_ = 0;
   // The scheduled codec creation retry job, if any.
   JobQueue::JobToken codec_creation_retry_job_ =
       JobQueue::JobToken::kUnscheduled;
+  // The codec creation in flight on the helper thread, or waiting to be taken
+  // over by OnAsyncCodecCreationDone(), if any. Only used on the decoder
+  // thread. Never set together with |codec_creation_retry_job_|.
+  std::shared_ptr<AsyncCodecCreation> async_codec_creation_;
+  // The failure of a codec creation that finished before Initialize() set
+  // |error_cb_|, reported by Initialize().
+  std::optional<std::string> error_before_initialize_;
 
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
-      std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+      std::shared_ptr<MediaCodec::Factory> media_codec_factory,
       VideoSurface* video_surface,
       JobQueue* job_queue,
       const StreamConfig& stream_config,

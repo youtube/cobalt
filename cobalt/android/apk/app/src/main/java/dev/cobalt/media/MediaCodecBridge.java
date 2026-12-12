@@ -32,6 +32,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Size;
 import android.view.Surface;
 import androidx.annotation.GuardedBy;
@@ -117,6 +118,11 @@ class MediaCodecBridge {
 
   private final MediaCodec.OnFrameRenderedListener mFrameRendererListener;
   private MediaCodec.OnFirstTunnelFrameReadyListener mFirstTunnelFrameReadyListener;
+  // Set by the onError() callback, and read by attachAndStart(), possibly on another thread.
+  private volatile boolean mHasEncounteredError;
+  // True for a video decoder created by prepareVideoMediaCodecBridge() until attachAndStart()
+  // starts it and records METRIC_DECODER_FRAMEWORK.
+  private boolean mRecordDecoderFrameworkOnStart;
 
   private boolean shouldSkipVideoFrame(long presentationTimeUs, boolean isDecodeOnly) {
     final double kMaxAcceptedOperatingRate = 60.0;
@@ -307,6 +313,7 @@ class MediaCodecBridge {
         new MediaCodec.Callback() {
           @Override
           public void onError(MediaCodec codec, MediaCodec.CodecException e) {
+            mHasEncounteredError = true;
             synchronized (mNativeBridgeLock) {
               if (mNativeMediaCodecBridge == 0) {
                 return;
@@ -428,6 +435,87 @@ class MediaCodecBridge {
       boolean enableFrameRendererListener,
       boolean skipVideoFramesOver60Fps,
       CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
+    createVideoMediaCodecBridgeInternal(
+        nativeMediaCodecBridge,
+        mime,
+        decoderName,
+        widthHint,
+        heightHint,
+        fps,
+        maxWidth,
+        maxHeight,
+        surface,
+        crypto,
+        colorInfo,
+        tunnelModeAudioSessionId,
+        maxVideoInputSize,
+        enableFrameRendererListener,
+        skipVideoFramesOver60Fps,
+        /* startCodec= */ true,
+        outCreateMediaCodecBridgeResult);
+  }
+
+  /**
+   * Creates a video decoder for a clear (not encrypted), non-tunneled stream and configures it with
+   * |surface| the way createVideoMediaCodecBridge() does, but neither starts it nor gives it a
+   * native owner. A codec that has not been started delivers no buffer callbacks, so none is lost
+   * while it has no owner. It is followed by attachAndStart(), or by release() if the codec turns
+   * out not to be needed. Can be called on any thread. See "Media.AsyncVideoCodecCreation".
+   */
+  @CalledByNative
+  public static void prepareVideoMediaCodecBridge(
+      String mime,
+      String decoderName,
+      int widthHint,
+      int heightHint,
+      int fps,
+      int maxWidth,
+      int maxHeight,
+      Surface surface,
+      ColorInfo colorInfo,
+      int maxVideoInputSize,
+      boolean enableFrameRendererListener,
+      boolean skipVideoFramesOver60Fps,
+      CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
+    createVideoMediaCodecBridgeInternal(
+        /* nativeMediaCodecBridge= */ 0,
+        mime,
+        decoderName,
+        widthHint,
+        heightHint,
+        fps,
+        maxWidth,
+        maxHeight,
+        surface,
+        /* crypto= */ null,
+        colorInfo,
+        TunnelModeAudioSessionId.NONE,
+        maxVideoInputSize,
+        enableFrameRendererListener,
+        skipVideoFramesOver60Fps,
+        /* startCodec= */ false,
+        outCreateMediaCodecBridgeResult);
+  }
+
+  private static void createVideoMediaCodecBridgeInternal(
+      long nativeMediaCodecBridge,
+      String mime,
+      String decoderName,
+      int widthHint,
+      int heightHint,
+      int fps,
+      int maxWidth,
+      int maxHeight,
+      Surface surface,
+      MediaCrypto crypto,
+      ColorInfo colorInfo,
+      int tunnelModeAudioSessionId,
+      int maxVideoInputSize,
+      boolean enableFrameRendererListener,
+      boolean skipVideoFramesOver60Fps,
+      // When false, the codec is left configured: attachAndStart() starts it.
+      boolean startCodec,
+      CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
     MediaCodec mediaCodec = null;
     outCreateMediaCodecBridgeResult.mMediaCodecBridge = null;
 
@@ -438,6 +526,7 @@ class MediaCodecBridge {
       return;
     }
 
+    final long createStartMs = SystemClock.elapsedRealtime();
     try {
       Log.i(TAG, "Creating \"%s\" decoder.", decoderName);
       mediaCodec = MediaCodec.createByCodecName(decoderName);
@@ -547,11 +636,23 @@ class MediaCodecBridge {
         Log.e(TAG, "MediaFormat.getInteger(KEY_MAX_INPUT_SIZE) failed with exception: ", e);
       }
     }
+    final long configureStartMs = SystemClock.elapsedRealtime();
     if (!bridge.configureVideo(
         mediaFormat, surface, crypto, 0, maxVideoSize, outCreateMediaCodecBridgeResult)) {
       Log.e(TAG, "Failed to configure video codec.");
       bridge.release();
       // outCreateMediaCodecBridgeResult.mErrorMessage is set inside configureVideo() on error.
+      return;
+    }
+    if (!startCodec) {
+      Log.i(
+          TAG,
+          "Prepared \"%s\" decoder: create(msec)=%d, configure(msec)=%d",
+          decoderName,
+          configureStartMs - createStartMs,
+          SystemClock.elapsedRealtime() - configureStartMs);
+      bridge.mRecordDecoderFrameworkOnStart = true;
+      outCreateMediaCodecBridgeResult.mMediaCodecBridge = bridge;
       return;
     }
     if (!bridge.start(outCreateMediaCodecBridgeResult)) {
@@ -565,6 +666,43 @@ class MediaCodecBridge {
         METRIC_DECODER_FRAMEWORK, getDecoderFramework(decoderName), DecoderFramework.NUM_ENTRIES);
 
     outCreateMediaCodecBridgeResult.mMediaCodecBridge = bridge;
+  }
+
+  /**
+   * Gives a configured codec that has no native owner, e.g. one created by
+   * prepareVideoMediaCodecBridge(), its native owner and starts it.
+   *
+   * <p>The owner is set before the codec is started, so that it receives the callbacks of the
+   * started codec, as it does when createVideoMediaCodecBridge() starts the codec. The lock is not
+   * held while the codec starts: the callbacks run on the main thread and take the lock, so they
+   * would block the main thread until the codec has started.
+   *
+   * @return false if the codec has reported an error or can't be started. The bridge is then
+   *     without native owner again, and the caller must release it.
+   */
+  @CalledByNative
+  boolean attachAndStart(long nativeMediaCodecBridge) {
+    synchronized (mNativeBridgeLock) {
+      if (mHasEncounteredError) {
+        Log.e(TAG, "Failed to start codec: it has reported an error. codec=" + mCodecName);
+        return false;
+      }
+      mNativeMediaCodecBridge = nativeMediaCodecBridge;
+    }
+    if (!start()) {
+      Log.e(TAG, "Failed to start codec: codec=" + mCodecName);
+      // Waits for a callback that is using the owner, which the caller destroys next.
+      synchronized (mNativeBridgeLock) {
+        mNativeMediaCodecBridge = 0;
+      }
+      return false;
+    }
+    if (mRecordDecoderFrameworkOnStart) {
+      mRecordDecoderFrameworkOnStart = false;
+      RecordHistogram.recordEnumeratedHistogram(
+          METRIC_DECODER_FRAMEWORK, getDecoderFramework(mCodecName), DecoderFramework.NUM_ENTRIES);
+    }
+    return true;
   }
 
   public boolean start() {

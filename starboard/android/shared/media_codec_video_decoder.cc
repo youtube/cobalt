@@ -24,6 +24,7 @@
 #include <functional>
 #include <limits>
 #include <list>
+#include <utility>
 
 #include "build/build_config.h"
 #include "build/buildflag.h"
@@ -39,6 +40,7 @@
 #include "starboard/common/player.h"
 #include "starboard/common/size.h"
 #include "starboard/common/string.h"
+#include "starboard/common/time.h"
 #include "starboard/configuration.h"
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
@@ -47,6 +49,7 @@
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
+#include "starboard/shared/starboard/player/job_thread.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -210,7 +213,238 @@ bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
 #endif
 }
 
+// How long the decoder thread waits for the helper thread to release the
+// codecs whose creation was cancelled, before it uses the output surface in a
+// way that requires them to be disconnected from it.
+constexpr int64_t kOrphanedCodecReleaseTimeoutUs = 5'000'000;  // 5s
+// Same as above when the surface is being destroyed. The thread destroying it
+// waits no longer than this for the decoder, see OnSurfaceDestroyed().
+constexpr int64_t kOrphanedCodecReleaseOnSurfaceDestroyedTimeoutUs = 1'000'000;
+
+// Runs the slow part of the video codec creations of all decoders, see
+// |kMediaAsyncVideoCodecCreation|, and releases the codecs whose creation was
+// cancelled ("orphaned" codecs), on one helper thread. As its jobs run one
+// after the other, a codec is only created once the codecs orphaned before
+// have been released, i.e. disconnected from the output surface that the new
+// codec may be configured with.
+//
+// The instance and its thread, which is started on first use, are never
+// destroyed. All functions can be called on any thread.
+class AsyncCodecCreationRunner {
+ public:
+  AsyncCodecCreationRunner() = default;
+
+  static AsyncCodecCreationRunner* GetInstance() {
+    static NoDestructor<AsyncCodecCreationRunner> instance;
+    return instance.get();
+  }
+
+  void Schedule(JobQueue::Job job) {
+    std::lock_guard lock(mutex_);
+    if (!job_thread_) {
+      job_thread_ =
+          JobThread::Create("vid_codec_creat",
+                            ThreadOptions().SetPriority(ThreadPriority::kHigh));
+    }
+    job_thread_->Schedule(std::move(job));
+  }
+
+  // An orphaned codec is one that is, or is about to be, created and
+  // configured with an output surface, but is no longer wanted, until this
+  // thread has released it.
+  void AddOrphanedCodec() {
+    std::lock_guard lock(mutex_);
+    ++orphaned_codecs_;
+  }
+
+  void RemoveOrphanedCodec() {
+    {
+      std::lock_guard lock(mutex_);
+      SB_CHECK_GT(orphaned_codecs_, 0);
+      --orphaned_codecs_;
+    }
+    orphaned_codecs_condition_.notify_all();
+  }
+
+  bool HasOrphanedCodecs() {
+    std::lock_guard lock(mutex_);
+    return orphaned_codecs_ > 0;
+  }
+
+  // Blocks until all jobs queued before this call have finished running on the
+  // helper thread.
+  void FlushForTesting() {
+    JobThread* job_thread = nullptr;
+    {
+      std::lock_guard lock(mutex_);
+      job_thread = job_thread_.get();
+    }
+    if (job_thread) {
+      job_thread->ScheduleAndWait([] {});
+    }
+  }
+
+  // Waits until all orphaned codecs have been released. Returns false if
+  // |timeout_us| has elapsed first.
+  bool WaitForOrphanedCodecs(int64_t timeout_us) {
+    std::unique_lock lock(mutex_);
+    if (orphaned_codecs_ == 0) {
+      return true;
+    }
+    const int64_t start_us = CurrentMonotonicTime();
+    const bool released = orphaned_codecs_condition_.wait_for(
+        lock, std::chrono::microseconds(timeout_us),
+        [this] { return orphaned_codecs_ == 0; });
+    SB_LOG(INFO) << "Waited " << (CurrentMonotonicTime() - start_us) / 1'000
+                 << "ms for orphaned video codecs to be released: released="
+                 << ToString(released);
+    return released;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable orphaned_codecs_condition_;
+  std::unique_ptr<JobThread> job_thread_;  // Guarded by |mutex_|.
+  int orphaned_codecs_ = 0;                // Guarded by |mutex_|.
+};
+
 }  // namespace
+
+// The state is guarded by |mutex_|. The decoder thread creates the object,
+// may Cancel() it, and takes its result in
+// MediaCodecVideoDecoder::OnAsyncCodecCreationDone(). The helper thread calls
+// Run(), and only uses |decoder_| with |mutex_| held and before Cancel().
+class MediaCodecVideoDecoder::AsyncCodecCreation {
+ public:
+  using PreparedCodecResult =
+      NonNullResult<std::unique_ptr<MediaCodec::PreparedVideoCodec>>;
+
+  AsyncCodecCreation(MediaCodecVideoDecoder* decoder,
+                     std::shared_ptr<MediaCodec::Factory> media_codec_factory,
+                     const VideoStreamInfo& video_stream_info,
+                     int fps,
+                     const std::optional<Size>& max_frame_size,
+                     const JavaRef<jobject>& j_output_surface,
+                     const std::optional<SbMediaColorMetadata>& color_metadata,
+                     const MediaCodec::VideoPlatformOptions& platform_options)
+      : media_codec_factory_(std::move(media_codec_factory)),
+        video_stream_info_(video_stream_info),
+        fps_(fps),
+        max_frame_size_(max_frame_size),
+        j_output_surface_(AttachCurrentThread(), j_output_surface.obj()),
+        color_metadata_(color_metadata),
+        platform_options_(platform_options),
+        started_at_us_(CurrentMonotonicTime()),
+        decoder_(decoder) {
+    SB_CHECK(media_codec_factory_);
+    SB_CHECK(decoder_);
+  }
+
+  static void Start(const std::shared_ptr<AsyncCodecCreation>& creation) {
+    AsyncCodecCreationRunner::GetInstance()->Schedule(
+        [creation] { creation->Run(creation); });
+  }
+
+  // Called on the decoder thread. After it returns, the helper thread no
+  // longer uses the decoder, and the MediaCodec of this creation is released
+  // on the helper thread as soon as it exists.
+  void Cancel() {
+    auto* runner = AsyncCodecCreationRunner::GetInstance();
+    std::optional<PreparedCodecResult> result;
+    {
+      std::lock_guard lock(mutex_);
+      if (!decoder_) {
+        return;
+      }
+      decoder_ = nullptr;
+      if (!result_) {
+        // Run() hasn't finished, and releases the codec when it has.
+        runner->AddOrphanedCodec();
+        return;
+      }
+      result = std::move(result_);
+      result_.reset();
+    }
+    if (!result->has_value()) {
+      return;
+    }
+    // The codec is waiting to be taken over. Release it on the helper thread,
+    // as it takes long.
+    runner->AddOrphanedCodec();
+    runner->Schedule([codec = std::move(result->value())]() mutable {
+      codec.reset();
+      AsyncCodecCreationRunner::GetInstance()->RemoveOrphanedCodec();
+    });
+  }
+
+  // Called on the decoder thread once the creation is done, and at most once.
+  PreparedCodecResult TakeResult(int64_t* finished_at_us) {
+    std::lock_guard lock(mutex_);
+    SB_CHECK(decoder_);
+    SB_CHECK(result_);
+    *finished_at_us = finished_at_us_;
+    PreparedCodecResult result = std::move(*result_);
+    result_.reset();
+    return result;
+  }
+
+  const VideoStreamInfo& video_stream_info() const {
+    return video_stream_info_;
+  }
+  const JavaRef<jobject>& j_output_surface() const { return j_output_surface_; }
+  int64_t started_at_us() const { return started_at_us_; }
+
+ private:
+  // Runs on the helper thread.
+  void Run(const std::shared_ptr<AsyncCodecCreation>& self) {
+    auto* runner = AsyncCodecCreationRunner::GetInstance();
+    {
+      std::lock_guard lock(mutex_);
+      if (!decoder_) {
+        // Cancelled before it started, there is no codec to create.
+        runner->RemoveOrphanedCodec();
+        return;
+      }
+    }
+    {
+      PreparedCodecResult result = media_codec_factory_->PrepareVideoMediaCodec(
+          video_stream_info_.codec, video_stream_info_.frame_size, fps_,
+          max_frame_size_, j_output_surface_,
+          color_metadata_ ? &*color_metadata_ : nullptr, platform_options_);
+      std::lock_guard lock(mutex_);
+      finished_at_us_ = CurrentMonotonicTime();
+      if (decoder_) {
+        result_.emplace(std::move(result));
+        // Scheduled with |mutex_| held, so that the decoder exists: its
+        // destructor calls Cancel() first, which waits for |mutex_|. The job is
+        // dropped if the decoder is destroyed, or resets, before it runs.
+        MediaCodecVideoDecoder* decoder = decoder_;
+        decoder_->Schedule(
+            [decoder, self] { decoder->OnAsyncCodecCreationDone(self); });
+        return;
+      }
+      // Cancelled while the codec was being created. |result| releases the
+      // codec, if any, at the end of this block, after |mutex_| is unlocked.
+    }
+    runner->RemoveOrphanedCodec();
+  }
+
+  const std::shared_ptr<MediaCodec::Factory> media_codec_factory_;
+  const VideoStreamInfo video_stream_info_;
+  const int fps_;
+  const std::optional<Size> max_frame_size_;
+  const jni_zero::ScopedJavaGlobalRef<jobject> j_output_surface_;
+  const std::optional<SbMediaColorMetadata> color_metadata_;
+  const MediaCodec::VideoPlatformOptions platform_options_;
+  const int64_t started_at_us_;
+
+  std::mutex mutex_;
+  // Null once cancelled. Guarded by |mutex_|.
+  MediaCodecVideoDecoder* decoder_;
+  // Set once Run() has finished, unless cancelled. Guarded by |mutex_|.
+  std::optional<PreparedCodecResult> result_;
+  int64_t finished_at_us_ = 0;  // Guarded by |mutex_|.
+};
 
 // TODO: Merge this with VideoFrameTracker, maybe?
 class VideoRenderAlgorithmTunneled : public VideoRenderAlgorithm {
@@ -319,7 +553,7 @@ MediaCodecVideoDecoder::Create(JobQueue* job_queue,
                                const TunnelModeConfig& tunnel_mode_config,
                                const PipelineConfig& pipeline_config,
                                const PlatformOptions& platform_options) {
-  auto default_factory = std::make_unique<DefaultMediaCodecFactory>();
+  auto default_factory = std::make_shared<DefaultMediaCodecFactory>();
   return CreateInternal(std::move(default_factory), /*video_surface=*/nullptr,
                         job_queue, stream_config, tunnel_mode_config,
                         pipeline_config, platform_options);
@@ -328,7 +562,7 @@ MediaCodecVideoDecoder::Create(JobQueue* job_queue,
 // static
 NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>>
 MediaCodecVideoDecoder::CreateForTesting(
-    std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+    std::shared_ptr<MediaCodec::Factory> media_codec_factory,
     VideoSurface* video_surface,
     JobQueue* job_queue,
     const StreamConfig& stream_config,
@@ -342,9 +576,19 @@ MediaCodecVideoDecoder::CreateForTesting(
 }
 
 // static
+void MediaCodecVideoDecoder::FlushAsyncCodecCreationRunnerForTesting() {
+  AsyncCodecCreationRunner::GetInstance()->FlushForTesting();
+}
+
+// static
+bool MediaCodecVideoDecoder::HasOrphanedCodecsForTesting() {
+  return AsyncCodecCreationRunner::GetInstance()->HasOrphanedCodecs();
+}
+
+// static
 NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>>
 MediaCodecVideoDecoder::CreateInternal(
-    std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+    std::shared_ptr<MediaCodec::Factory> media_codec_factory,
     VideoSurface* video_surface,
     JobQueue* job_queue,
     const StreamConfig& stream_config,
@@ -362,7 +606,7 @@ MediaCodecVideoDecoder::CreateInternal(
   }
   if (stream_config.video_stream_info.codec != kSbMediaVideoCodecAv1 &&
       !video_decoder->media_decoder_ &&
-      !video_decoder->codec_creation_retry_job_) {
+      !video_decoder->IsCodecCreationPending()) {
     return Failure(
         "Video decoder was not created, but no error message was provided.");
   }
@@ -370,7 +614,7 @@ MediaCodecVideoDecoder::CreateInternal(
 }
 MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     PassKey<MediaCodecVideoDecoder>,
-    std::unique_ptr<MediaCodec::Factory> media_codec_factory,
+    std::shared_ptr<MediaCodec::Factory> media_codec_factory,
     VideoSurface* video_surface,
     JobQueue* job_queue,
     const StreamConfig& stream_config,
@@ -429,6 +673,12 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
               kMediaEnableCodecThreadImprovements)),
       enable_ndk_video_(
           pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
+      enable_async_codec_creation_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaAsyncVideoCodecCreation) &&
+          output_mode_ == kSbPlayerOutputModePunchOut && !drm_system_ &&
+          !tunnel_mode_audio_session_id_ && !require_software_codec_ &&
+          !enable_ndk_video_),
       decoder_improvements_flags_(GetAndroidVideoDecoderImprovementsFlags(
           pipeline_config.experimental_features)),
       apply_transaction_to_frame_on_surface_cleanup_(
@@ -495,6 +745,19 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     SB_DCHECK_EQ(output_mode_, kSbPlayerOutputModeDecodeToTexture);
   }
 
+  if (!enable_async_codec_creation_ &&
+      pipeline_config.experimental_features.GetBool(
+          kMediaAsyncVideoCodecCreation)) {
+    SB_LOG(INFO) << "Media.AsyncVideoCodecCreation is set, but this decoder"
+                 << " creates its MediaCodec synchronously: output mode="
+                 << GetPlayerOutputModeName(output_mode_)
+                 << ", encrypted=" << ToString(drm_system_ != nullptr)
+                 << ", tunnel mode="
+                 << ToString(tunnel_mode_audio_session_id_.has_value())
+                 << ", software codec=" << ToString(require_software_codec_)
+                 << ", ndk video=" << ToString(enable_ndk_video_);
+  }
+
   if (!needs_fps_to_initialize_codec_) {
     auto result = InitializeCodec(stream_config.video_stream_info);
     if (!result) {
@@ -523,7 +786,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(apply_transaction_to_frame_on_surface_cleanup_)
                << ", codec_creation_retries=" << max_codec_creation_retries_
                << ", codec_creation_retry_base_delay_ms="
-               << codec_creation_retry_base_delay_us_ / 1'000;
+               << codec_creation_retry_base_delay_us_ / 1'000
+               << ", async_codec_creation="
+               << ToString(enable_async_codec_creation_);
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
@@ -547,7 +812,23 @@ MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
       video_surface_->Reset();
     } else if (output_mode_ == kSbPlayerOutputModePunchOut &&
                !apply_transaction_to_frame_on_surface_cleanup_) {
-      video_surface_->CleanUp(decode_target_graphics_context_provider_);
+      // The clean-up draws to the surface via EGL, which can't connect to it
+      // while a codec is connected. A codec whose creation was cancelled, e.g.
+      // by TeardownCodec() above, stays connected until the helper thread has
+      // released it. Wait for that if this decoder may have rendered to the
+      // surface. Otherwise the surface is as the previous decoder left it,
+      // and the clean-up is skipped rather than blocking this thread.
+      auto* runner = AsyncCodecCreationRunner::GetInstance();
+      const bool can_clean_up =
+          !runner->HasOrphanedCodecs() ||
+          (has_created_codec_ &&
+           runner->WaitForOrphanedCodecs(kOrphanedCodecReleaseTimeoutUs));
+      if (can_clean_up) {
+        video_surface_->CleanUp(decode_target_graphics_context_provider_);
+      } else {
+        SB_LOG(INFO) << "Skipped the clean-up of the video surface, as a"
+                     << " cancelled MediaCodec creation is in flight.";
+      }
     }
   }
 }
@@ -581,6 +862,12 @@ void MediaCodecVideoDecoder::Initialize(
 
   decoder_status_cb_ = decoder_status_cb;
   error_cb_ = error_cb;
+
+  if (error_before_initialize_) {
+    Schedule(std::bind(&MediaCodecVideoDecoder::ReportError, this,
+                       kSbPlayerErrorDecode, *error_before_initialize_));
+    error_before_initialize_.reset();
+  }
 
   // There's a race condition when suspending the app. If surface view is
   // destroyed before this function is called, |media_decoder_| could be null
@@ -635,9 +922,9 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
           SB_LOG(ERROR) << "Video frame size " << frame_size
                         << " exceeds max resolution " << max_video_size_.value()
                         << ". Raising kSbPlayerErrorCapabilityChanged.";
-          // The player is replaced after this error, so release the codec
-          // creation retry and its surface for the replacement.
-          CancelPendingCodecCreationRetry();
+          // The player is replaced after this error, so release the pending
+          // codec creation and its surface for the replacement.
+          CancelPendingCodecCreation();
           ReportError(kSbPlayerErrorCapabilityChanged,
                       "Video frame size exceeds max resolution.");
           return;
@@ -677,7 +964,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
       // While a codec creation retry is pending there is no codec to rebuild;
       // keep the prepared surface for the retry, which picks up
-      // |color_metadata_|.
+      // |color_metadata_|. A codec creation in flight on the helper thread is
+      // torn down like a codec: it is configured without the metadata.
       if (!codec_creation_retry_job_) {
         TeardownCodec();
       }
@@ -686,9 +974,9 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
     // Re-initialize the codec now if it was torn down either in |Reset| or
     // because we need to change the color metadata. Skip this when a codec
-    // creation retry is already pending; the retry job will create it.
+    // creation is already pending; it will create the codec.
     if (!needs_fps_to_initialize_codec_ && media_decoder_ == nullptr &&
-        !codec_creation_retry_job_) {
+        !IsCodecCreationPending()) {
       auto result = InitializeCodec(input_buffers.front()->video_stream_info());
       if (!result) {
         std::string error_message =
@@ -703,12 +991,13 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
   input_buffer_written_ += input_buffers.size();
 
-  // A retry may already have been pending (e.g. from the constructor) or just
-  // scheduled by InitializeCodec() above. Buffer the inputs until it succeeds.
-  if (codec_creation_retry_job_) {
+  // A codec creation may already have been pending (e.g. from the
+  // constructor) or just started by InitializeCodec() above. Buffer the inputs
+  // until it succeeds.
+  if (IsCodecCreationPending()) {
     pending_input_buffers_.insert(pending_input_buffers_.end(),
                                   input_buffers.begin(), input_buffers.end());
-    NotifyNeedMoreInputForPendingRetry();
+    NotifyNeedMoreInputForPendingCreation();
     return;
   }
 
@@ -732,10 +1021,10 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       ReportError(kSbPlayerErrorDecode, error_message);
       return;
     }
-    if (*result == CodecInitStatus::kRetryScheduled) {
-      // Keep requesting inputs while the retry is pending, as is done above
-      // for later inputs.
-      NotifyNeedMoreInputForPendingRetry();
+    if (*result == CodecInitStatus::kPending) {
+      // Keep requesting inputs while the codec creation is pending, as is
+      // done above for later inputs.
+      NotifyNeedMoreInputForPendingCreation();
     }
     return;
   }
@@ -756,8 +1045,8 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
   if (input_buffer_written_ == 0) {
     // In this case, |media_decoder_|'s decoder thread is not initialized,
     // return EOS frame directly. A codec is no longer needed for this stream,
-    // so drop any pending creation retry.
-    CancelPendingCodecCreationRetry();
+    // so drop any pending creation.
+    CancelPendingCodecCreation();
     first_buffer_timestamp_ = 0;
     decoder_status_cb_(kBufferFull, VideoFrame::CreateEOSFrame());
     // With no input written, the MediaCodec produces no output, so the output
@@ -772,9 +1061,9 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
     return;
   }
 
-  if (codec_creation_retry_job_) {
-    // RetryCodecCreation() forwards the end of stream once it creates the
-    // codec.
+  if (IsCodecCreationPending()) {
+    // RetryCodecCreation() or OnAsyncCodecCreationDone() forwards the end of
+    // stream once it creates the codec.
     return;
   }
 
@@ -793,9 +1082,9 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
       ReportError(kSbPlayerErrorDecode, error_message);
       return;
     }
-    if (*result == CodecInitStatus::kRetryScheduled) {
-      // RetryCodecCreation() forwards the end of stream once it creates the
-      // codec.
+    if (*result == CodecInitStatus::kPending) {
+      // RetryCodecCreation() or OnAsyncCodecCreationDone() forwards the end of
+      // stream once it creates the codec.
       return;
     }
   }
@@ -945,7 +1234,7 @@ Result<MediaCodecVideoDecoder::CodecInitStatus>
 MediaCodecVideoDecoder::InitializeCodec(
     const VideoStreamInfo& video_stream_info) {
   SB_CHECK(BelongsToCurrentThread());
-  SB_CHECK(!codec_creation_retry_job_);
+  SB_CHECK(!IsCodecCreationPending());
 
   if (needs_fps_to_initialize_codec_) {
     video_fps_ = GuesstimateVideoFps(pending_input_buffers_);
@@ -958,7 +1247,27 @@ MediaCodecVideoDecoder::InitializeCodec(
     // TODO(b/545652710): Retry when the surface is missing too.
     return Unexpected(std::move(j_output_surface).error());
   }
-  auto result = CreateMediaDecoder(video_stream_info, *j_output_surface);
+  if (enable_async_codec_creation_) {
+    StartAsyncCodecCreation(video_stream_info, *j_output_surface);
+    return CodecInitStatus::kPending;
+  }
+  if (output_mode_ == kSbPlayerOutputModePunchOut) {
+    // A codec whose creation was cancelled, by this or by another decoder,
+    // may still be connected to the surface, which makes configuring another
+    // codec with it fail. Only happens with |kMediaAsyncVideoCodecCreation|.
+    AsyncCodecCreationRunner::GetInstance()->WaitForOrphanedCodecs(
+        kOrphanedCodecReleaseTimeoutUs);
+  }
+  return OnMediaDecoderCreated(
+      CreateMediaDecoder(video_stream_info, *j_output_surface,
+                         /*prepared_codec=*/nullptr),
+      *j_output_surface);
+}
+
+Result<MediaCodecVideoDecoder::CodecInitStatus>
+MediaCodecVideoDecoder::OnMediaDecoderCreated(
+    Result<void> result,
+    const jni_zero::JavaRef<jobject>& j_output_surface) {
   if (result) {
     codec_creation_retry_attempts_ = 0;
     // The codec now holds the surface; drop the reference kept for a retry.
@@ -975,7 +1284,7 @@ MediaCodecVideoDecoder::InitializeCodec(
   // still cancels the retry on suspend.
   if (output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
       !j_acquired_video_surface_) {
-    j_acquired_video_surface_.Reset(*j_output_surface);
+    j_acquired_video_surface_.Reset(j_output_surface);
   }
   ++codec_creation_retry_attempts_;
   const int64_t delay_us =
@@ -992,7 +1301,7 @@ MediaCodecVideoDecoder::InitializeCodec(
     // the creation failure instead of leaving no codec and no retry.
     return Unexpected(std::move(result).error());
   }
-  return CodecInitStatus::kRetryScheduled;
+  return CodecInitStatus::kPending;
 }
 
 Result<jni_zero::ScopedJavaLocalRef<jobject>>
@@ -1077,15 +1386,8 @@ MediaCodecVideoDecoder::PrepareOutputSurface() {
   return j_output_surface;
 }
 
-Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
-    const VideoStreamInfo& video_stream_info,
-    const jni_zero::JavaRef<jobject>& j_output_surface) {
-  if (needs_fps_to_initialize_codec_) {
-    SB_DCHECK_GT(video_fps_, 0);
-  } else {
-    SB_DCHECK_EQ(video_fps_, 0);
-  }
-
+void MediaCodecVideoDecoder::UpdateMaxVideoSize(
+    const VideoStreamInfo& video_stream_info) {
   // If initial stream resolution exceeds max_video_capabilities, update
   // max_video_size_ to requested stream resolution so MediaCodec is initialized
   // with adequate buffer allocation instead of returning an error.
@@ -1098,6 +1400,19 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
                     << ". Updating max_video_size to requested stream size.";
     max_video_size_ = video_stream_info.frame_size;
   }
+}
+
+Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
+    const VideoStreamInfo& video_stream_info,
+    const jni_zero::JavaRef<jobject>& j_output_surface,
+    std::unique_ptr<MediaCodec::PreparedVideoCodec> prepared_codec) {
+  if (needs_fps_to_initialize_codec_) {
+    SB_DCHECK_GT(video_fps_, 0);
+  } else {
+    SB_DCHECK_EQ(video_fps_, 0);
+  }
+
+  UpdateMaxVideoSize(video_stream_info);
 
   // TODO(b/281431214): Evaluate if we should also parse the fps from
   //                    `max_video_capabilities_` and pass to MediaCodecDecoder
@@ -1117,9 +1432,11 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
           /*enable_ndk_video=*/enable_ndk_video_,
           /*enable_trivial_optimizations=*/enable_trivial_optimizations_,
           /*enable_codec_thread_improvements=*/
-          enable_codec_thread_improvements_});
+          enable_codec_thread_improvements_},
+      std::move(prepared_codec));
   if (result) {
     media_decoder_ = std::move(result.value());
+    has_created_codec_ = true;
     if (error_cb_) {
       media_decoder_->Initialize(
           std::bind(&MediaCodecVideoDecoder::ReportError, this, _1, _2));
@@ -1128,10 +1445,11 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
 
     // Inputs may be pending either because codec initialization is gated on
     // the fps estimate (|needs_fps_to_initialize_codec_|), or because they
-    // arrived while a codec creation retry was pending.
+    // arrived while a codec creation was pending.
     if (needs_fps_to_initialize_codec_) {
       SB_DCHECK(!pending_input_buffers_.empty());
-    } else if (max_codec_creation_retries_ == 0) {
+    } else if (max_codec_creation_retries_ == 0 &&
+               !enable_async_codec_creation_) {
       SB_DCHECK(pending_input_buffers_.empty());
     }
     if (!pending_input_buffers_.empty()) {
@@ -1155,18 +1473,12 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
 
   auto result = InitializeCodec(stream_info_);
   if (!result) {
-    std::string error_message =
-        "Failed to create MediaCodec after " +
-        std::to_string(codec_creation_retry_attempts_) +
-        (codec_creation_retry_attempts_ == 1 ? " retry: " : " retries: ") +
-        result.error();
-    SB_LOG(ERROR) << error_message;
-    TeardownCodec();
-    pending_input_buffers_.clear();
-    ReportError(kSbPlayerErrorDecode, error_message);
+    FailPendingCodecCreation(result.error());
     return;
   }
-  if (*result == CodecInitStatus::kRetryScheduled) {
+  if (*result == CodecInitStatus::kPending) {
+    // Another retry is scheduled, or the codec is being created on the helper
+    // thread, which is followed by OnAsyncCodecCreationDone().
     return;
   }
   SB_LOG(INFO) << "MediaCodec created successfully after retry.";
@@ -1176,21 +1488,134 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
   }
 }
 
-void MediaCodecVideoDecoder::CancelPendingCodecCreationRetry() {
+void MediaCodecVideoDecoder::StartAsyncCodecCreation(
+    const VideoStreamInfo& video_stream_info,
+    const jni_zero::JavaRef<jobject>& j_output_surface) {
+  SB_CHECK(enable_async_codec_creation_);
+  SB_CHECK(!media_decoder_);
+  SB_CHECK(!async_codec_creation_);
+
+  UpdateMaxVideoSize(video_stream_info);
+
+  // The same options as MediaCodecDecoder passes to
+  // MediaCodec::Factory::CreateVideoMediaCodec() for a clear, non-tunneled,
+  // hardware decoded stream. See |enable_async_codec_creation_|.
+  MediaCodec::VideoPlatformOptions platform_options;
+  platform_options.max_input_size = max_video_input_size_;
+  platform_options.skip_video_frames_over_60_fps =
+      skip_video_frames_over_60_fps_;
+  platform_options.enable_frame_renderer_listener =
+      is_video_frame_tracker_enabled_;
+  platform_options.is_high_bit_depth =
+      video_stream_info.color_metadata.bits_per_channel > 8;
+
+  // From here on IsCodecCreationPending() is true. The decoder keeps holding
+  // the output surface that the codec is being configured with, until the
+  // codec is created or TeardownCodec() cancels the creation.
+  async_codec_creation_ = std::make_shared<AsyncCodecCreation>(
+      this, media_codec_factory_, video_stream_info, video_fps_,
+      max_video_size_, j_output_surface, color_metadata_, platform_options);
+  AsyncCodecCreation::Start(async_codec_creation_);
+}
+
+void MediaCodecVideoDecoder::OnAsyncCodecCreationDone(
+    const std::shared_ptr<AsyncCodecCreation>& creation) {
   SB_CHECK(BelongsToCurrentThread());
-  if (!codec_creation_retry_job_) {
+  if (creation != async_codec_creation_) {
+    // Cancelled after this job was scheduled.
     return;
   }
-  SB_LOG(INFO) << "Cancelling pending MediaCodec creation retry.";
-  RemoveJobByToken(&codec_creation_retry_job_);
-  codec_creation_retry_attempts_ = 0;
+  SB_CHECK(!media_decoder_);
+  SB_CHECK(!codec_creation_retry_job_);
+  async_codec_creation_.reset();
+
+  int64_t creation_finished_at_us = 0;
+  auto prepared_codec = creation->TakeResult(&creation_finished_at_us);
+  const int64_t attach_started_at_us = CurrentMonotonicTime();
+  const size_t pending_inputs = pending_input_buffers_.size();
+  // On failure, a retry is scheduled while retry budget remains, as for a
+  // codec created on this thread.
+  auto result = OnMediaDecoderCreated(
+      prepared_codec
+          ? CreateMediaDecoder(creation->video_stream_info(),
+                               creation->j_output_surface(),
+                               std::move(prepared_codec.value()))
+          : Result<void>(Unexpected("Failed to prepare MediaCodec: " +
+                                    prepared_codec.error())),
+      creation->j_output_surface());
+  const int64_t now_us = CurrentMonotonicTime();
+  SB_LOG(INFO) << "Asynchronous MediaCodec creation done: created="
+               << ToString(media_decoder_ != nullptr) << ", prepare(msec)="
+               << (creation_finished_at_us - creation->started_at_us()) / 1'000
+               << ", waited_for_decoder_thread(msec)="
+               << (attach_started_at_us - creation_finished_at_us) / 1'000
+               << ", attach_and_start(msec)="
+               << (now_us - attach_started_at_us) / 1'000
+               << ", pending_inputs=" << pending_inputs
+               << ", end_of_stream_written="
+               << ToString(end_of_stream_written_);
+  if (!result) {
+    FailPendingCodecCreation(result.error());
+    return;
+  }
+  if (*result == CodecInitStatus::kPending) {
+    return;
+  }
+  // The end of stream may have been written while the creation was pending.
+  if (end_of_stream_written_) {
+    media_decoder_->WriteEndOfStream();
+  }
+}
+
+void MediaCodecVideoDecoder::CancelAsyncCodecCreation() {
+  SB_CHECK(BelongsToCurrentThread());
+  if (!async_codec_creation_) {
+    return;
+  }
+  SB_LOG(INFO) << "Cancelling the asynchronous MediaCodec creation.";
+  async_codec_creation_->Cancel();
+  async_codec_creation_.reset();
+}
+
+void MediaCodecVideoDecoder::FailPendingCodecCreation(
+    const std::string& error) {
+  std::string error_message = "Failed to create MediaCodec";
+  if (codec_creation_retry_attempts_ > 0) {
+    error_message +=
+        " after " + std::to_string(codec_creation_retry_attempts_) +
+        (codec_creation_retry_attempts_ == 1 ? " retry" : " retries");
+  }
+  error_message += ": " + error;
+  SB_LOG(ERROR) << error_message;
+  TeardownCodec();
   pending_input_buffers_.clear();
-  // Release the output surface kept for the retry, so that it's available to
-  // other players.
+  if (!error_cb_ && enable_async_codec_creation_) {
+    // The creation started in the constructor and failed before Initialize()
+    // was called, which reports the error. Without
+    // |enable_async_codec_creation_|, the constructor fails instead.
+    error_before_initialize_ = error_message;
+    return;
+  }
+  ReportError(kSbPlayerErrorDecode, error_message);
+}
+
+void MediaCodecVideoDecoder::CancelPendingCodecCreation() {
+  SB_CHECK(BelongsToCurrentThread());
+  if (!IsCodecCreationPending()) {
+    return;
+  }
+  if (codec_creation_retry_job_) {
+    SB_LOG(INFO) << "Cancelling pending MediaCodec creation retry.";
+    RemoveJobByToken(&codec_creation_retry_job_);
+  }
+  pending_input_buffers_.clear();
+  // Cancel the codec creation in flight, if any, reset the retry budget, and
+  // release the output surface kept for the pending creation, so that it's
+  // available to other players.
   TeardownCodec();
 }
 
-void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingRetry() {
+void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingCreation() {
   // Apply the same back-pressure as MediaCodecDecoder's input queue.
   if (pending_input_buffers_.size() <
       static_cast<size_t>(kMaxPendingInputsSize)) {
@@ -1200,6 +1625,11 @@ void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingRetry() {
 
 void MediaCodecVideoDecoder::TeardownCodec() {
   SB_CHECK(BelongsToCurrentThread());
+  // Cancelled before the surface is released below: a codec creation that
+  // another decoder starts after acquiring the surface then runs on the helper
+  // thread after the codec of this one has been released.
+  CancelAsyncCodecCreation();
+  codec_creation_retry_attempts_ = 0;
   if (owns_video_surface_) {
     video_surface_->Release();
     owns_video_surface_ = false;
@@ -1537,11 +1967,15 @@ void MediaCodecVideoDecoder::OnSurfaceDestroyed() {
   // When this function is called, the decoder no longer owns the surface.
   owns_video_surface_ = false;
   needs_surface_reset_or_cleanup_ = false;
-  // A retry would fail without a surface; cancel it silently to keep the
-  // suspend behavior unchanged (no error is reported). TeardownCodec() below
-  // handles the case without a pending retry.
-  CancelPendingCodecCreationRetry();
+  // A pending codec creation would fail without a surface; cancel it silently
+  // to keep the suspend behavior unchanged (no error is reported).
+  // TeardownCodec() below handles the case without a pending creation.
+  CancelPendingCodecCreation();
   TeardownCodec();
+  // As with a codec, wait for a codec whose creation was cancelled to be
+  // released from the surface before reporting that the codec is stopped.
+  AsyncCodecCreationRunner::GetInstance()->WaitForOrphanedCodecs(
+      kOrphanedCodecReleaseOnSurfaceDestroyedTimeoutUs);
   {
     std::lock_guard lock(surface_destroy_mutex_);
     surface_destroyed_ = true;
