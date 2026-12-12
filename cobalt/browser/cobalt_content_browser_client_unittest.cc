@@ -93,6 +93,20 @@
 #include "third_party/blink/public/mojom/v8_cache_options.mojom.h"
 #include "url/origin.h"
 
+#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+#include "base/functional/callback_helpers.h"
+#include "cobalt/browser/proxy_server_support.h"
+#include "content/public/browser/render_process_host.h"
+#include "gin/public/isolate_holder.h"
+#include "gin/test/v8_test.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_anonymization_key.h"
+#include "net/proxy_resolution/proxy_config.h"
+#include "net/proxy_resolution/proxy_info.h"
+#include "services/proxy_resolver/public/mojom/proxy_resolver.mojom.h"
+#include "url/gurl.h"
+#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+
 namespace cobalt {
 namespace {
 
@@ -1617,6 +1631,266 @@ TEST_F(CobaltPlatformServiceBinderTest,
   service.reset();
   close_loop.Run();
 }
+
+#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
+  // Default: no proxy switches leaves NetworkContextParams unchanged.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    EXPECT_FALSE(params->initial_proxy_config.has_value());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+
+  // Invalid --proxy-pac-url is ignored.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyPacUrlSwitch, "not a valid url");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    EXPECT_FALSE(params->initial_proxy_config.has_value());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+
+  // Valid --proxy-pac-url takes precedence over --proxy-server and binds the
+  // in-process proxy resolver factory.
+  {
+    constexpr char kPacUrl[] = "http://localhost:10610/google/pac";
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyPacUrlSwitch, kPacUrl);
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyServerSwitch, "localhost:8080");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    ASSERT_TRUE(params->initial_proxy_config.has_value());
+    EXPECT_TRUE(params->initial_proxy_config->value().has_pac_url());
+    EXPECT_EQ(params->initial_proxy_config->value().pac_url(), GURL(kPacUrl));
+    EXPECT_TRUE(params->proxy_resolver_factory.is_valid());
+    params->proxy_resolver_factory.reset();
+    task_environment_.RunUntilIdle();
+  }
+
+  // Manual --proxy-server without --proxy-pac-url does not bind PAC resolver.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyServerSwitch, "localhost:8080");
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyBypassListSwitch, "localhost");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    ASSERT_TRUE(params->initial_proxy_config.has_value());
+    const net::ProxyConfig& config = params->initial_proxy_config->value();
+    EXPECT_FALSE(config.has_pac_url());
+    EXPECT_EQ(config.proxy_rules().type,
+              net::ProxyConfig::ProxyRules::Type::PROXY_LIST);
+    EXPECT_FALSE(config.proxy_rules().bypass_rules.rules().empty());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+}
+
+class CobaltContentBrowserClientProxyPacTest : public gin::V8Test {
+ protected:
+  struct FactoryClient
+      : proxy_resolver::mojom::ProxyResolverFactoryRequestClient {
+    void ReportResult(int32_t error) override { future.SetValue(error); }
+    void Alert(const std::string&) override {}
+    void OnError(int32_t, const std::string&) override {}
+    void ResolveDns(
+        const std::string&,
+        net::ProxyResolveDnsOperation,
+        const net::NetworkAnonymizationKey&,
+        mojo::PendingRemote<proxy_resolver::mojom::HostResolverRequestClient>)
+        override {}
+    base::test::TestFuture<int32_t> future;
+  };
+
+  struct RequestClient : proxy_resolver::mojom::ProxyResolverRequestClient {
+    void ReportResult(int32_t error, const net::ProxyInfo& info) override {
+      future.SetValue(error, info);
+    }
+    void Alert(const std::string&) override {}
+    void OnError(int32_t, const std::string&) override {}
+    void ResolveDns(
+        const std::string&,
+        net::ProxyResolveDnsOperation,
+        const net::NetworkAnonymizationKey&,
+        mojo::PendingRemote<proxy_resolver::mojom::HostResolverRequestClient>)
+        override {}
+    base::test::TestFuture<int32_t, net::ProxyInfo> future;
+  };
+};
+
+TEST_F(CobaltContentBrowserClientProxyPacTest,
+       DefersUntilV8InitializedAndResolvesPacScript) {
+  ASSERT_TRUE(gin::IsolateHolder::Initialized());
+
+  base::test::ScopedCommandLine scoped_command_line;
+  // Set --lang before SetRunRendererInProcess(true) so it does not query
+  // GetContentClient()->browser()->GetApplicationLocale() in this unit test.
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
+                                                                 "en-US");
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      browser::kProxyPacUrlSwitch, "http://localhost:10610/google/pac");
+
+  const bool was_in_process =
+      content::RenderProcessHost::run_renderer_in_process();
+  content::RenderProcessHost::SetRunRendererInProcess(true);
+  base::ScopedClosureRunner reset_in_process(base::BindOnce(
+      &content::RenderProcessHost::SetRunRendererInProcess, was_in_process));
+
+  auto params = network::mojom::NetworkContextParams::New();
+  browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+  ASSERT_TRUE(params->proxy_resolver_factory.is_valid());
+
+  int v8_init_checks = 0;
+  bool v8_ready = false;
+  base::RunLoop deferred_loop;
+  browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+    if (++v8_init_checks == 2) {
+      deferred_loop.Quit();
+    }
+    return v8_ready && gin::IsolateHolder::Initialized();
+  }));
+  base::ScopedClosureRunner reset_v8_override(
+      base::BindOnce(&browser::SetIsV8InitializedForTesting,
+                     base::RepeatingCallback<bool()>()));
+
+  mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> factory(
+      std::move(params->proxy_resolver_factory));
+  mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+
+  constexpr char kPacScript[] = R"js(
+    function FindProxyForURL(url, host) {
+      if (host === 'localhost') return 'DIRECT';
+      return 'PROXY localhost:11849; DIRECT';
+    }
+  )js";
+  FactoryClient factory_client;
+  mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+      factory_client_receiver(&factory_client);
+  factory->CreateResolver(kPacScript, resolver.BindNewPipeAndPassReceiver(),
+                          factory_client_receiver.BindNewPipeAndPassRemote());
+
+  // Verify CreateResolver defers and retries across the 10ms delay while V8 is
+  // not yet initialized in --single-process mode.
+  deferred_loop.Run();
+  EXPECT_GE(v8_init_checks, 2);
+  EXPECT_FALSE(factory_client.future.IsReady());
+
+  // Once V8 is initialized, the next delayed retry proceeds and creates the
+  // resolver without re-initializing V8.
+  v8_ready = true;
+  ASSERT_EQ(factory_client.future.Get(), net::OK);
+
+  {
+    RequestClient client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverRequestClient> receiver(
+        &client);
+    resolver->GetProxyForUrl(GURL("https://www.youtube.com/tv"),
+                             net::NetworkAnonymizationKey(),
+                             receiver.BindNewPipeAndPassRemote());
+    ASSERT_EQ(client.future.Get<0>(), net::OK);
+    EXPECT_EQ(client.future.Get<1>().ToPacString(),
+              "PROXY localhost:11849;DIRECT");
+  }
+
+  {
+    RequestClient client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverRequestClient> receiver(
+        &client);
+    resolver->GetProxyForUrl(GURL("http://localhost:58525/"),
+                             net::NetworkAnonymizationKey(),
+                             receiver.BindNewPipeAndPassRemote());
+    ASSERT_EQ(client.future.Get<0>(), net::OK);
+    EXPECT_TRUE(client.future.Get<1>().is_direct());
+  }
+}
+
+TEST_F(CobaltContentBrowserClientProxyPacTest,
+       DeferralStopsOnTimeoutAndClientDisconnect) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
+                                                                 "en-US");
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      browser::kProxyPacUrlSwitch, "http://localhost:10610/google/pac");
+
+  const bool was_in_process =
+      content::RenderProcessHost::run_renderer_in_process();
+  content::RenderProcessHost::SetRunRendererInProcess(true);
+  base::ScopedClosureRunner reset_in_process(base::BindOnce(
+      &content::RenderProcessHost::SetRunRendererInProcess, was_in_process));
+
+  auto params = network::mojom::NetworkContextParams::New();
+  browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+  ASSERT_TRUE(params->proxy_resolver_factory.is_valid());
+
+  mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> factory(
+      std::move(params->proxy_resolver_factory));
+
+  // 1. Times out with ERR_TIMED_OUT when V8 never initializes.
+  {
+    int v8_init_checks = 0;
+    browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+      ++v8_init_checks;
+      return false;
+    }));
+    browser::SetV8InitWaitTimeoutForTesting(base::Milliseconds(25));
+    base::ScopedClosureRunner reset_overrides(base::BindLambdaForTesting([] {
+      browser::SetIsV8InitializedForTesting(base::RepeatingCallback<bool()>());
+      browser::SetV8InitWaitTimeoutForTesting(std::nullopt);
+    }));
+
+    mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+    FactoryClient factory_client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+        factory_client_receiver(&factory_client);
+    factory->CreateResolver("function FindProxyForURL() { return 'DIRECT'; }",
+                            resolver.BindNewPipeAndPassReceiver(),
+                            factory_client_receiver.BindNewPipeAndPassRemote());
+
+    EXPECT_EQ(factory_client.future.Get(), net::ERR_TIMED_OUT);
+    EXPECT_GE(v8_init_checks, 2);
+  }
+
+  // 2. Stops polling when the request client disconnects while waiting.
+  {
+    int v8_init_checks = 0;
+    base::RunLoop first_check_loop;
+    browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+      if (++v8_init_checks == 1) {
+        first_check_loop.Quit();
+      }
+      return false;
+    }));
+    base::ScopedClosureRunner reset_override(
+        base::BindOnce(&browser::SetIsV8InitializedForTesting,
+                       base::RepeatingCallback<bool()>()));
+
+    mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+    FactoryClient factory_client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+        factory_client_receiver(&factory_client);
+    factory->CreateResolver("function FindProxyForURL() { return 'DIRECT'; }",
+                            resolver.BindNewPipeAndPassReceiver(),
+                            factory_client_receiver.BindNewPipeAndPassRemote());
+    first_check_loop.Run();
+    ASSERT_EQ(v8_init_checks, 1);
+
+    // Drop the client before the 10ms retry fires; subsequent ticks must not
+    // keep polling V8 initialization.
+    factory_client_receiver.reset();
+    base::RunLoop wait_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, wait_loop.QuitClosure(), base::Milliseconds(25));
+    wait_loop.Run();
+    EXPECT_EQ(v8_init_checks, 1);
+  }
+}
+#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 
 TEST(CobaltAfterStartupTaskTest,
      DefaultDisabledPostsImmediatelyAndReportsStartupComplete) {

@@ -200,8 +200,14 @@ if (!cobalt_is_release_build) {
     ]
     deps = [
       "//base",
+      "//content/public/browser",
+      "//gin",
+      "//mojo/public/cpp/bindings",
       "//net",
       "//services/network/public/mojom",
+      "//services/proxy_resolver:lib",
+      "//services/proxy_resolver/public/mojom",
+      "//url",
     ]
   }
 }
