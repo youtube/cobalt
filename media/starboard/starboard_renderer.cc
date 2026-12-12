@@ -1348,15 +1348,18 @@ void StarboardRenderer::OnPlayerError(SbPlayerError error,
       MEDIA_LOG(ERROR, media_log_) << message;
       NotifyError(PIPELINE_ERROR_DECODE);
       break;
-    case kSbPlayerErrorCapabilityChanged:
-      MEDIA_LOG(ERROR, media_log_)
-          << (message.empty()
-                  ? kSbPlayerCapabilityChangedErrorMessage
-                  : base::StringPrintf("%s: %s",
-                                       kSbPlayerCapabilityChangedErrorMessage,
-                                       message.c_str()));
-      NotifyError(PIPELINE_ERROR_DECODE);
+    case kSbPlayerErrorCapabilityChanged: {
+      const std::string capability_changed_message =
+          message.empty()
+              ? kSbPlayerCapabilityChangedErrorMessage
+              : base::StringPrintf("%s: %s",
+                                   kSbPlayerCapabilityChangedErrorMessage,
+                                   message.c_str());
+      MEDIA_LOG(ERROR, media_log_) << capability_changed_message;
+      NotifyError(
+          PipelineStatus(PIPELINE_ERROR_DECODE, capability_changed_message));
       break;
+    }
     case kSbPlayerErrorMax:
       NOTREACHED();
       break;
