@@ -22,8 +22,6 @@ namespace features {
 
 extern const base::Feature kOomIntervention;
 extern const base::FeatureParam<double> kPhysicalMemoryThresholdRatio;
-extern const base::FeatureParam<int> kDetectionWindowSeconds;
-extern const base::FeatureParam<double> kSwapMemoryThresholdRatio;
 
 }  // namespace features
 

@@ -19,10 +19,8 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/unsafe_shared_memory_region.h"
-#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
-#include "base/timer/timer.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -69,20 +67,12 @@ class OomInterventionTabHelper
   // Starts detecting near-OOM situation in renderer.
   void StartDetectionInRenderer();
 
-  // Called when NearOomMonitor detects near-OOM situation.
-  void OnNearOomDetected();
-
-  // Called when we stop monitoring high memory usage in the foreground
-  // renderer.
-  void OnDetectionWindowElapsedWithoutHighMemoryUsage();
-
   void ResetInterventionState();
 
   void ResetInterfaces();
 
   bool navigation_started_ = false;
   std::optional<base::TimeTicks> near_oom_detected_time_;
-  base::OneShotTimer renderer_detection_timer_;
 
   mojo::Remote<blink::mojom::OomIntervention> intervention_;
 
@@ -92,11 +82,6 @@ class OomInterventionTabHelper
   base::TimeTicks start_monitor_timestamp_;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
-
-  // NOTE: Do not add member variables after weak_factory_
-  // It should be the first one destroyed among all members.
-  // See base/memory/weak_ptr.h.
-  base::WeakPtrFactory<OomInterventionTabHelper> weak_factory_{this};
 };
 
 #endif  // COBALT_ANDROID_OOM_INTERVENTION_OOM_INTERVENTION_TAB_HELPER_H_
