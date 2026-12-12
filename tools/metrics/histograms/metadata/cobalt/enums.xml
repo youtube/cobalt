@@ -45,6 +45,14 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="2" label="Codec2 (C2)"/>
 </enum>
 
+<enum name="AndroidPerformancePointsSupport">
+  <int value="0" label="API unavailable (below Android 10)"/>
+  <int value="1" label="No hardware decoder"/>
+  <int value="2" label="Not declared (null)"/>
+  <int value="3" label="Declared none (empty list)"/>
+  <int value="4" label="Declared one or more points"/>
+</enum>
+
 <enum name="BooleanHung">
   <int value="0" label="Is not hung"/>
   <int value="1" label="Is hung"/>
