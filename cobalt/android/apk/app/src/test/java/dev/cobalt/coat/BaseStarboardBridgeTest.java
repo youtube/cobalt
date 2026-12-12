@@ -44,6 +44,8 @@ import dev.cobalt.media.VideoSurfaceViewJni;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.ProcessExitReasonHelper;
 import java.util.Collections;
+import java.util.SimpleTimeZone;
+import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
@@ -781,6 +783,39 @@ public class BaseStarboardBridgeTest {
       serviceThread1.join(5000);
       serviceThread2.quitSafely();
       serviceThread2.join(5000);
+    }
+  }
+
+  // Verifies that when an Android device (API < 36) is configured with a legacy
+  // timezone alias, a renamed modern IANA zone, or an unmapped/custom timezone,
+  // Cobalt reports a standard IANA identifier without downgrading modern zone
+  // names or dropping unmapped fallback IDs.
+  @Test
+  @Config(sdk = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+  public void getTimeZoneId_mapsLegacyAliasesAndPreservesModernIanaIds() {
+    TimeZone originalTimeZone = TimeZone.getDefault();
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("US/Pacific"));
+      assertEquals("America/Los_Angeles", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+      assertEquals("Etc/UTC", bridge.getTimeZoneId());
+
+      // Modern IANA IDs must not be downgraded to older CLDR canonical IDs.
+      TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+      assertEquals("Asia/Kolkata", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("Europe/Kyiv"));
+      assertEquals("Europe/Kyiv", bridge.getTimeZoneId());
+
+      // Custom offset and unrecognized IDs fall back to the original ID rather than null.
+      TimeZone.setDefault(TimeZone.getTimeZone("GMT+05:30"));
+      assertEquals("GMT+05:30", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(new SimpleTimeZone(0, "Bogus"));
+      assertEquals("Bogus", bridge.getTimeZoneId());
+    } finally {
+      TimeZone.setDefault(originalTimeZone);
     }
   }
 

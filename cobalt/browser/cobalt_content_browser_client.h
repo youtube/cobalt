@@ -74,6 +74,7 @@ namespace cobalt {
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
+class StabilityPmaFlushController;
 #if BUILDFLAG(IS_STARBOARD)
 class MediaSessionExtensionBridge;
 #endif  // BUILDFLAG(IS_STARBOARD)
@@ -251,6 +252,10 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // callbacks and Chromium's `BrowserTaskExecutor` / `ThreadPool`
   // `BEST_EFFORT` startup gates.
   void OnBrowserStartupComplete() override;
+  StabilityPmaFlushController* InitStabilityPmaFlushController();
+  void DestroyStabilityPmaFlushController();
+  StabilityPmaFlushController* stability_pma_flush_controller();
+  void ResumeStabilityPmaFlushTimer();
 
   // Discards any unexecuted `PostAfterStartupTask` callbacks during browser
   // shutdown without running them, destroying cross-sequence closures on their
@@ -350,8 +355,10 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   const std::optional<int64_t> startup_timestamp_;
   const std::string deep_link_;
   bool is_visible_;
+  bool stability_pma_paused_;
   std::optional<CacheQuotas> startup_cache_quotas_;
 
+  std::unique_ptr<StabilityPmaFlushController> stability_pma_flush_controller_;
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
 #if BUILDFLAG(IS_STARBOARD)
   // Connects the main WebContents' MediaSession to the platform's Starboard

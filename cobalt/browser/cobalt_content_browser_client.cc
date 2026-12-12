@@ -56,6 +56,7 @@
 #include "cobalt/browser/h5vcc_settings_impl.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
 #include "cobalt/browser/metrics/cobalt_metrics_services_manager_client.h"
+#include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/mojom/h5vcc_settings.mojom.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/browser/user_agent/user_agent_platform_info.h"
@@ -74,7 +75,9 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
 #include "components/variations/pref_names.h"
+#include "components/variations/service/buildflags.h"
 #include "components/variations/service/variations_service.h"
+#include "components/variations/variations_switches.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/overlay_window.h"
@@ -103,6 +106,13 @@
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom-shared.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
+
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+#include "base/functional/callback_helpers.h"
+#include "components/variations/client_filterable_state.h"
+#include "components/variations/field_trial_config/field_trial_util.h"
+#include "components/variations/proto/study.pb.h"
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
 
 #if BUILDFLAG(IS_STARBOARD)
 #include "cobalt/browser/h5vcc_system/h5vcc_system_impl_base.h"
@@ -553,7 +563,8 @@ CobaltContentBrowserClient::CobaltContentBrowserClient(
     bool is_visible)
     : startup_timestamp_(startup_timestamp),
       deep_link_(deep_link),
-      is_visible_(is_visible) {
+      is_visible_(is_visible),
+      stability_pma_paused_(!is_visible) {
   COBALT_DETACH_FROM_THREAD(thread_checker_);
 #if BUILDFLAG(IS_STARBOARD)
   // TODO: b/476434249 - Revisit if Cobalt supports multiple tabs/windows.
@@ -1254,6 +1265,11 @@ void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
 }
 
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  stability_pma_paused_ = true;
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->OnAppPaused();
+  }
   auto start_time = std::make_unique<base::ElapsedTimer>();
   FlushCookiesAndLocalStorage(base::BindOnce(
       [](std::unique_ptr<base::ElapsedTimer> timer) {
@@ -1265,6 +1281,14 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         // Cobalt.Storage.LocalStorage.CommitDuration.
         UMA_HISTOGRAM_TIMES("Cobalt.Storage.OnPause.FlushDuration",
                             timer->Elapsed());
+        // Sequence the stability PMA atomic flush after the cookie store flush
+        // completes so it does not contend on half-duplex eMMC with
+        // OnPause.FlushDuration.
+        if (auto* client = CobaltContentBrowserClient::Get()) {
+          if (auto* flusher = client->stability_pma_flush_controller()) {
+            flusher->RequestFlush();
+          }
+        }
       },
       std::move(start_time)));
   // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
@@ -1291,6 +1315,34 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
   }
 }
 
+StabilityPmaFlushController*
+CobaltContentBrowserClient::InitStabilityPmaFlushController() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  stability_pma_flush_controller_ =
+      std::make_unique<StabilityPmaFlushController>(
+          /*initially_paused=*/stability_pma_paused_);
+  return stability_pma_flush_controller_.get();
+}
+
+void CobaltContentBrowserClient::DestroyStabilityPmaFlushController() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  stability_pma_flush_controller_.reset();
+}
+
+StabilityPmaFlushController*
+CobaltContentBrowserClient::stability_pma_flush_controller() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  return stability_pma_flush_controller_.get();
+}
+
+void CobaltContentBrowserClient::ResumeStabilityPmaFlushTimer() {
+  CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  stability_pma_paused_ = false;
+  if (stability_pma_flush_controller_) {
+    stability_pma_flush_controller_->OnAppResumed();
+  }
+}
+
 void CobaltContentBrowserClient::DispatchBlur() {
   if (web_contents_observer_) {
     auto* web_contents = web_contents_observer_->web_contents();
@@ -1308,6 +1360,7 @@ void CobaltContentBrowserClient::DispatchFocus() {
       web_contents->GetRenderViewHost()->GetWidget()->Focus();
     }
   }
+  ResumeStabilityPmaFlushTimer();
 }
 
 void CobaltContentBrowserClient::AddPendingWindowReceiver(
@@ -1396,17 +1449,71 @@ void CobaltContentBrowserClient::FlushHttpServerProperties(
   network_context->FlushHttpServerProperties(std::move(callback));
 }
 
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+namespace {
+bool ShouldUseFieldTrialTestingConfig(const base::CommandLine& command_line) {
+  // Explicit opt-in always wins, regardless of build type.
+  const bool explicitly_enabled =
+      command_line.HasSwitch(
+          variations::switches::kEnableFieldTrialTestingConfig) ||
+      command_line.GetSwitchValueASCII(
+          variations::switches::kEnableBenchmarking) ==
+          variations::switches::kEnableFieldTrialTestingConfig;
+  if (explicitly_enabled) {
+    return true;
+  }
+
+#if defined(OFFICIAL_BUILD)
+  // Official builds that compile the testing config in (qa) default to off,
+  // so on-device tests exercise the persisted Finch experiment config. Gold
+  // builds never reach this function: the testing config is compiled out.
+  return false;
+#else
+  // Non-official (debug/devel) builds default to on, unless explicitly
+  // disabled or pointed at a custom variations server.
+  const bool explicitly_disabled =
+      command_line.HasSwitch(
+          variations::switches::kDisableFieldTrialTestingConfig) ||
+      command_line.HasSwitch(variations::switches::kVariationsServerURL);
+  return !explicitly_disabled;
+#endif  // defined(OFFICIAL_BUILD)
+}
+}  // namespace
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+
 void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
     base::FeatureList* feature_list) {
+  auto* global_features = GlobalFeatures::GetInstance();
+  auto* experiment_config_manager =
+      global_features->experiment_config_manager();
+  const base::CommandLine& command_line =
+      *base::CommandLine::ForCurrentProcess();
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+  if (ShouldUseFieldTrialTestingConfig(command_line)) {
+    LOG(INFO) << "Applying FieldTrialTestingConfig.";
+    experiment_config_manager->RecordFieldTrialTestingConfigApplied();
+    variations::AssociateDefaultFieldTrialConfig(
+        base::DoNothing(),
+        variations::ClientFilterableState::GetCurrentPlatform(),
+        variations::Study::TV, feature_list);
+    return;
+  }
+#else
+  // The testing config is compiled out of this build (gold), so the switch
+  // cannot be honored. Warn and fall through to the persisted Finch config.
+  if (command_line.HasSwitch(
+          variations::switches::kEnableFieldTrialTestingConfig)) {
+    LOG(WARNING) << "--" << variations::switches::kEnableFieldTrialTestingConfig
+                 << " was passed, but the field trial testing config was "
+                    "excluded from the build.";
+  }
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+
   // All Cobalt features are associated with the same field trial. This is for
   // easier feature param lookup.
   base::FieldTrial* cobalt_field_trial = base::FieldTrialList::CreateFieldTrial(
       kCobaltExperimentName, kCobaltGroupName);
   CHECK(cobalt_field_trial) << "Unexpected name conflict.";
-
-  auto* global_features = GlobalFeatures::GetInstance();
-  auto* experiment_config_manager =
-      global_features->experiment_config_manager();
 
   // It is critical that GetExperimentConfigType() is evaluated after
   // InstantiateFieldTrialList(), because the latter triggers

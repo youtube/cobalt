@@ -142,7 +142,7 @@ BASE_FEATURE(kCobaltAllowCriticalMemoryPressureHandlingInForeground,
 // EGL teardown.
 BASE_FEATURE(kCobaltSkipSyncGpuChannelWhenHidden,
              "CobaltSkipSyncGpuChannelWhenHidden",
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // When enabled, code cache does not use a browsing_data filter for deletions.

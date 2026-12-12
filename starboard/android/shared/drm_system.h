@@ -55,10 +55,21 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
                                            void* context,
                                            Callbacks callbacks);
 
+  // Creates a DrmSystem that uses |media_drm| instead of MediaDrmBridge.
+  // Tests stand in for Java by calling the MediaDrmBridge::Host methods of the
+  // returned DrmSystem directly.
+  static std::unique_ptr<DrmSystem> CreateForTesting(
+      std::string_view key_system,
+      void* context,
+      Callbacks callbacks,
+      std::unique_ptr<MediaDrm> media_drm);
+
+  // |media_drm| replaces MediaDrmBridge if not null.
   DrmSystem(PassKey<DrmSystem>,
             std::string_view key_system,
             void* context,
-            Callbacks callbacks);
+            Callbacks callbacks,
+            std::unique_ptr<MediaDrm> media_drm);
 
   ~DrmSystem() override;
   // SbDrmSystemPrivate override begins
@@ -79,7 +90,7 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   // SbDrmSystemPrivate override ends.
 
   const jni_zero::JavaRef<jobject>& GetMediaCrypto() const {
-    return media_drm_bridge_->GetMediaCrypto();
+    return media_drm_->GetMediaCrypto();
   }
 
   // MediaDrmBridge::Host methods.
@@ -124,8 +135,7 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
                          span<const uint8_t> initialization_data);
     ~SessionUpdateRequest() = default;
 
-    MediaDrmBridge::OperationResult Generate(
-        const MediaDrmBridge* media_drm_bridge) const;
+    MediaDrm::OperationResult Generate(const MediaDrm* media_drm) const;
 
     // Returns the ticket. On the first call, it returns a valid ticket and
     // resets its internal state to kSbDrmTicketInvalid. Subsequent calls will
@@ -181,10 +191,10 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   // operation cannot miss an intervening key state change.
   std::atomic<uint64_t> key_state_generation_{0};
 
-  // Guaranteed to be non-null for any instance returned by the factory method.
-  // However, it can be null during destruction if the factory method fails
-  // to create the bridge and destroys the instance.
-  const std::unique_ptr<MediaDrmBridge> media_drm_bridge_;
+  // Never null in an instance returned by Create() or CreateForTesting().
+  // Create() destroys the instance instead of returning it if MediaDrmBridge
+  // could not be created, so this can be null in the destructor.
+  const std::unique_ptr<MediaDrm> media_drm_;
 
   ThreadChecker thread_checker_;
 };

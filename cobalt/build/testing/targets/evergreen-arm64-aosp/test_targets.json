@@ -48,6 +48,12 @@
     "test_type": "gtest"
   },
   {
+    "target": "storage:storage_unittests_loader",
+    "executable": "out/evergreen-arm64-aosp_devel/storage_unittests_loader_apk/storage_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
+  },
+  {
     "target": "ui/gl:gl_unittests_loader",
     "executable": "out/evergreen-arm64-aosp_devel/gl_unittests_loader_apk/gl_unittests_loader-debug.apk",
     "runs_on": "device",
