@@ -289,5 +289,10 @@ jobs:
               -f "reviewers[]=linxinan-yt" \
               -f "reviewers[]=oxve" \
               -f "reviewers[]=briantting"
+            python3 "${RUNNER_TEMP}/autoroll_lib.py" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --pr-number "${PR_NUMBER}" \
+              --branch "${BRANCH}" \
+              --exclude linxinan-yt oxve briantting
             git checkout "${ROLL_BRANCH}"
           done
