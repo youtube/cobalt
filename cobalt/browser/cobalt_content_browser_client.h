@@ -182,6 +182,9 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       service_manager::BinderRegistry* registry,
       blink::AssociatedInterfaceRegistry* associated_registry,
       content::RenderProcessHost* render_process_host) override;
+  void RegisterAssociatedInterfaceBindersForRenderFrameHost(
+      content::RenderFrameHost& render_frame_host,
+      blink::AssociatedInterfaceRegistry& associated_registry) override;
 
   // Initializes all necessary parameters to create the feature list and calls
   // base::FeatureList::SetInstance() to set the global instance.
@@ -228,6 +231,11 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       base::OnceCallback<void(bool flushed)> callback);
   void DispatchBlur();
   void DispatchFocus();
+  // Records the page load metrics (LCP, INP) gathered so far, before the
+  // app may be frozen and killed. See features::kCobaltPageLoadMetrics. Only
+  // called on Starboard platforms, from AppEventRunner on conceal; Android TV
+  // doesn't call it yet.
+  void FlushPageLoadMetrics();
 
   // Holds an explicit
   // `base::ThreadPoolInstance::ScopedBestEffortExecutionFence` when

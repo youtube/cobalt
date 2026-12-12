@@ -58,6 +58,7 @@
 #include "cobalt/browser/metrics/cobalt_metrics_services_manager_client.h"
 #include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/mojom/h5vcc_settings.mojom.h"
+#include "cobalt/browser/page_load_metrics/cobalt_page_load_metrics_initialize.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/browser/user_agent/user_agent_platform_info.h"
 #include "cobalt/build/configs/buildflags.h"
@@ -811,6 +812,9 @@ CobaltContentBrowserClient::CreateDevToolsManagerDelegate() {
 void CobaltContentBrowserClient::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& navigation_handle = registry.GetNavigationHandle();
+  // Must be added before any throttle that can defer or cancel a navigation,
+  // such as CobaltSecureNavigationThrottle.
+  MaybeAddPageLoadMetricsNavigationThrottle(registry);
   registry.AddThrottle(
       std::make_unique<content::CobaltSecureNavigationThrottle>(
           &navigation_handle));
@@ -1188,6 +1192,7 @@ void CobaltContentBrowserClient::OnWebContentsCreated(
   }
   VLOG(1) << "NativeSplash: Observing main frame WebContents.";
   web_contents_observer_.reset(new CobaltWebContentsObserver(web_contents));
+  MaybeInitializePageLoadMetricsForWebContents(web_contents);
   // Initialize the lifecycle tracker for this WebContents to ensure we track
   // and register its frames (including the main frame) for lifecycle events
   // from the very start.
@@ -1234,6 +1239,16 @@ void CobaltContentBrowserClient::ExposeInterfacesToRenderer(
   registry->AddInterface<cobalt::mojom::H5vccSettings>(
       base::BindRepeating(&H5vccSettingsImpl::Create),
       base::SingleThreadTaskRunner::GetCurrentDefault());
+}
+
+void CobaltContentBrowserClient::
+    RegisterAssociatedInterfaceBindersForRenderFrameHost(
+        content::RenderFrameHost& render_frame_host,
+        blink::AssociatedInterfaceRegistry& associated_registry) {
+  ShellContentBrowserClient::
+      RegisterAssociatedInterfaceBindersForRenderFrameHost(render_frame_host,
+                                                           associated_registry);
+  MaybeRegisterPageLoadMetricsBinder(render_frame_host, associated_registry);
 }
 
 void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
@@ -1361,6 +1376,12 @@ void CobaltContentBrowserClient::DispatchFocus() {
     }
   }
   ResumeStabilityPmaFlushTimer();
+}
+
+void CobaltContentBrowserClient::FlushPageLoadMetrics() {
+  if (web_contents_observer_) {
+    cobalt::FlushPageLoadMetrics(web_contents_observer_->web_contents());
+  }
 }
 
 void CobaltContentBrowserClient::AddPendingWindowReceiver(
