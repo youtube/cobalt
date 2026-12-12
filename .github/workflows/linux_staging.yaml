@@ -2,7 +2,7 @@ name: linux_staging
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - staging
       - autoroll-chromium/main-to-staging
@@ -22,6 +22,10 @@ permissions: read-all
 jobs:
   # This is default Chromium build config
   chromium_linux-x64:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -33,6 +37,10 @@ jobs:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   # This is default Cobalt build config
   linux:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -44,6 +52,10 @@ jobs:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   # This is cobalt on linux using modular build config
   linux-modular:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -55,6 +67,10 @@ jobs:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
   # This is content_shell without starboard
   linux-web-tests:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write

@@ -4,7 +4,7 @@ name: tvos_staging
 # is added.
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - staging
       - autoroll-chromium/main-to-staging
@@ -19,14 +19,14 @@ on:
         type: boolean
         default: false
 
-permissions:
-  actions: read
-  contents: read
-  pull-requests: read
-  statuses: read
+permissions: read-all
 
 jobs:
   get-sha:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.set-sha.outputs.sha }}
@@ -44,6 +44,10 @@ jobs:
           fi
 
   get-targets:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.short-targets.outputs.targets }}
@@ -182,7 +186,7 @@ jobs:
           exit 1
 
   download-artifacts:
-    needs: [get-sha, wait-for-kokoro-build, get-targets]
+    needs: [wait-for-kokoro-build, get-targets]
     if: needs.wait-for-kokoro-build.outputs.skipped != 'true'
     runs-on: [self-hosted, odt-runner]
     container:
@@ -211,7 +215,7 @@ jobs:
   # TODO(b/519669027): Refactor below steps to reuse the logic from main.yaml.
   run-tests:
     name: tvos_${{ matrix.target }}
-    needs: [get-targets, wait-for-kokoro-build, download-artifacts]
+    needs: [wait-for-kokoro-build, get-targets, download-artifacts]
     if: needs.wait-for-kokoro-build.outputs.skipped != 'true'
     runs-on: macos-latest
     strategy:
@@ -309,10 +313,10 @@ jobs:
           path: results/*
 
   validate-test-result:
+    name: tvos_tests_passing
     needs: [wait-for-kokoro-build, run-tests]
     if: always() && !cancelled() && needs.wait-for-kokoro-build.result == 'success'
     runs-on: ubuntu-latest
-    name: tvos_tests_passing
     steps:
       - name: Check test results
         env:
