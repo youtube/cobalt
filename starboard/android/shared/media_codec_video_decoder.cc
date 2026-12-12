@@ -546,7 +546,11 @@ MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
     if (tunnel_mode_audio_session_id_.has_value()) {
       video_surface_->Reset();
     } else if (output_mode_ == kSbPlayerOutputModePunchOut &&
-               !apply_transaction_to_frame_on_surface_cleanup_) {
+               !apply_transaction_to_frame_on_surface_cleanup_ &&
+               // A decoder that rendered to its own surface_view (e.g. an
+               // extra surface from video_surface_registry.h) must not clear
+               // the shared video window, which another player may be using.
+               !surface_view_) {
       video_surface_->CleanUp(decode_target_graphics_context_provider_);
     }
   }

@@ -957,6 +957,34 @@ public class BaseStarboardBridge {
     }
   }
 
+  @SuppressWarnings("unused")
+  @CalledByNative
+  public Surface createExtraVideoSurface(int id) {
+    Activity activity = mActivityHolder.get();
+    if (activity instanceof BaseCobaltActivity) {
+      return ((BaseCobaltActivity) activity).createExtraVideoSurface(id);
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unused")
+  @CalledByNative
+  public void setExtraVideoSurfaceBounds(int id, int x, int y, int width, int height) {
+    Activity activity = mActivityHolder.get();
+    if (activity instanceof BaseCobaltActivity) {
+      ((BaseCobaltActivity) activity).setExtraVideoSurfaceBounds(id, x, y, width, height);
+    }
+  }
+
+  @SuppressWarnings("unused")
+  @CalledByNative
+  public void releaseExtraVideoSurface(int id) {
+    Activity activity = mActivityHolder.get();
+    if (activity instanceof BaseCobaltActivity) {
+      ((BaseCobaltActivity) activity).releaseExtraVideoSurface(id);
+    }
+  }
+
   /**
    * Called when |player| is playing, i.e. its playback rate is set to a value greater than 0. The
    * screen is kept on while any player is playing. Can be called from any thread. Calling it for a

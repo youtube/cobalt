@@ -19,6 +19,7 @@
 #include <jni.h>
 
 #include "starboard/android/shared/starboard_bridge.h"
+#include "starboard/android/shared/video_surface_registry.h"
 #include "starboard/common/log.h"
 #include "starboard/common/rect.h"
 #include "starboard/shared/starboard/player/player_internal.h"
@@ -35,8 +36,13 @@ void SbPlayerSetBounds(SbPlayer player,
     return;
   }
 
-  JNIEnv* env = jni_zero::AttachCurrentThread();
-  starboard::StarboardBridge::GetInstance()->SetVideoSurfaceBounds(
-      env, x, y, width, height);
+  // A player with its own extra surface moves that surface, not the shared
+  // one.
+  if (!starboard::PunchOutSurfaceRegistry::GetInstance()->SetBounds(
+          player, x, y, width, height)) {
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    starboard::StarboardBridge::GetInstance()->SetVideoSurfaceBounds(
+        env, x, y, width, height);
+  }
   player->SetBounds(z_index, starboard::Rect(x, y, width, height));
 }

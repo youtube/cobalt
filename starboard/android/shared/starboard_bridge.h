@@ -90,6 +90,19 @@ class StarboardBridge {
   void ResetVideoSurface(JNIEnv* env);
   void SetVideoSurfaceBounds(JNIEnv* env, int x, int y, int width, int height);
 
+  // Extra video surfaces for a second punch-out player, see
+  // video_surface_registry.h. CreateExtraVideoSurface() waits for the UI
+  // thread, so it must not be called on it.
+  jni_zero::ScopedJavaLocalRef<jobject> CreateExtraVideoSurface(JNIEnv* env,
+                                                                int id);
+  void SetExtraVideoSurfaceBounds(JNIEnv* env,
+                                  int id,
+                                  int x,
+                                  int y,
+                                  int width,
+                                  int height);
+  void ReleaseExtraVideoSurface(JNIEnv* env, int id);
+
   // Tracks the SbPlayers that are currently playing, i.e. whose playback rate
   // is greater than 0. The screen is kept on while any player is playing.
   // Adding a player that is already tracked, or removing a player that isn't

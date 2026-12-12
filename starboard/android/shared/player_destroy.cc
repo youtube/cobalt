@@ -17,6 +17,7 @@
 // clang-format on
 
 #include "starboard/android/shared/starboard_bridge.h"
+#include "starboard/android/shared/video_surface_registry.h"
 #include "starboard/shared/starboard/player/player_internal.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -29,6 +30,11 @@ void SbPlayerDestroy(SbPlayer player) {
   // allocated at the same address afterwards, and must not be affected.
   starboard::StarboardBridge::GetInstance()->RemoveActivePlayer(
       jni_zero::AttachCurrentThread(), player);
+  // Likewise, detach |player|'s extra video surface, if it has one. The surface
+  // is destroyed after |player|, and so its video decoder, is deleted.
+  auto* registry = starboard::PunchOutSurfaceRegistry::GetInstance();
+  const int extra_surface_id = registry->Detach(player);
 
   delete player;
+  registry->DestroySurface(extra_surface_id);
 }
