@@ -193,6 +193,17 @@ void MojoRendererService::OnBufferingStateChange(
     BufferingState state,
     BufferingStateChangeReason reason) {
   DVLOG(2) << __func__ << "(" << state << ", " << reason << ")";
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  if (state == BUFFERING_HAVE_ENOUGH && time_update_timer_.IsRunning() &&
+      renderer_ && renderer_->GetRendererType() == RendererType::kStarboard) {
+    auto* starboard_wrapper =
+        static_cast<StarboardRendererWrapper*>(renderer_.get());
+    if (!starboard_wrapper->IsBypassing() &&
+        starboard_wrapper->ShouldUpdateMediaTimeOnBufferingHaveEnough()) {
+      UpdateMediaTime(/*force=*/true);
+    }
+  }
+#endif
   client_->OnBufferingStateChange(state, reason);
 }
 

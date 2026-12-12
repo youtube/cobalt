@@ -2,6 +2,7 @@
 """Library for autoroller scripts."""
 from collections import defaultdict
 import enum
+import fnmatch
 import json
 import re
 import shutil
@@ -28,6 +29,26 @@ def run(cmd, cwd=None):
 def get_out(cmd):
   res = subprocess.run(cmd, capture_output=True, text=True, check=True)
   return res.stdout
+
+
+def _matches_path_pattern(path, pattern):
+  """Returns True if `path` matches a prefix or glob `pattern`."""
+  if any(c in pattern for c in '*?['):
+    if pattern.startswith('**/'):
+      return (fnmatch.fnmatchcase(path, pattern) or
+              fnmatch.fnmatchcase(path, pattern[3:]))
+    return fnmatch.fnmatchcase(path, pattern)
+  norm = pattern.rstrip('/')
+  return path == norm or path.startswith(norm + '/')
+
+
+def only_touches(sha, patterns):
+  """Returns True if every file changed by `sha` matches `patterns`."""
+  out = get_out(
+      ['git', 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', sha])
+  changed = [f for f in out.split('\0') if f]
+  return bool(changed) and all(
+      any(_matches_path_pattern(f, p) for p in patterns) for f in changed)
 
 
 def cleanup_conflict_branch(branch):

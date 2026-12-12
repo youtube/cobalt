@@ -211,6 +211,10 @@ extern "C" {
 #define MUSL_W_OK 2
 #define MUSL_X_OK 1
 
+SB_EXPORT unsigned int __abi_wrap_alarm(unsigned int seconds);
+
+SB_EXPORT int __abi_wrap_close(int fildes);
+
 SB_EXPORT int __abi_wrap_ftruncate(int fildes, musl_off_t length);
 
 SB_EXPORT musl_off_t __abi_wrap_lseek(int fildes,

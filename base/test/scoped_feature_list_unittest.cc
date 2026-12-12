@@ -11,7 +11,12 @@
 #include "base/features.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/field_trial_params.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/test/test_suite.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace base::test {
 
@@ -718,5 +723,64 @@ TEST_F(ScopedFeatureListTest, FeatureParameterCache) {
       kTestFeature1, {{kTestFeatureParam1.name, "true"}});
   ASSERT_TRUE(kTestFeatureParam1.Get());
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Covers the Cobalt browser-test teardown scenario on Android and Starboard
+// where leaked background browser/GPU/renderer threads remain alive after a
+// test finishes. Verifies that enabling SkipGlobalTeardownForLeakedThreads
+// prevents ScopedFeatureList::Reset() and ~ScopedFeatureList() from destroying
+// the active process-global FeatureList or FieldTrialList, while leaving
+// standard unit-test reset behavior intact when disabled.
+TEST_F(ScopedFeatureListTest,
+       SkipGlobalTeardownForLeakedThreadsPreservesGlobals) {
+  ASSERT_FALSE(TestSuite::ShouldSkipGlobalTeardownForLeakedThreads());
+
+  // Isolate from the outer test fixture's FeatureList/FieldTrialList so we can
+  // cleanly free the intentionally-leaked test instances after verifying.
+  std::unique_ptr<FeatureList> saved_feature_list =
+      FeatureList::ClearInstanceForTesting();
+  FieldTrialList* saved_field_trial_list =
+      FieldTrialList::BackupInstanceForTesting();
+
+  FeatureList* active_feature_list = nullptr;
+  FieldTrialList* active_field_trial_list = nullptr;
+  {
+    test::ScopedFeatureList scoped_list;
+    scoped_list.InitAndEnableFeature(kTestFeature1);
+    active_feature_list = FeatureList::GetInstance();
+    active_field_trial_list = FieldTrialList::GetInstance();
+    ASSERT_NE(active_feature_list, nullptr);
+    ASSERT_NE(active_field_trial_list, nullptr);
+    ASSERT_TRUE(FeatureList::IsEnabled(kTestFeature1));
+
+    TestSuite::SetSkipGlobalTeardownForLeakedThreads(true);
+    scoped_list.Reset();
+    EXPECT_EQ(FeatureList::GetInstance(), active_feature_list);
+    EXPECT_EQ(FieldTrialList::GetInstance(), active_field_trial_list);
+  }
+
+  // Both globals must still remain alive and usable after ~ScopedFeatureList().
+  EXPECT_EQ(FeatureList::GetInstance(), active_feature_list);
+  EXPECT_EQ(FieldTrialList::GetInstance(), active_field_trial_list);
+  EXPECT_TRUE(FeatureList::IsEnabled(kTestFeature1));
+
+  // Restore standard unit-test teardown and clean up the test instances.
+  TestSuite::SetSkipGlobalTeardownForLeakedThreads(false);
+  EXPECT_EQ(FeatureList::ClearInstanceForTesting().get(), active_feature_list);
+  delete active_field_trial_list;
+  FieldTrialList::RestoreInstanceForTesting(saved_field_trial_list);
+  FeatureList::RestoreInstanceForTesting(std::move(saved_feature_list));
+
+  // Confirm normal ScopedFeatureList reset behavior still applies once the
+  // leaked-thread flag is cleared.
+  EXPECT_FALSE(FeatureList::IsEnabled(kTestFeature1));
+  {
+    test::ScopedFeatureList normal_list;
+    normal_list.InitAndEnableFeature(kTestFeature1);
+    EXPECT_TRUE(FeatureList::IsEnabled(kTestFeature1));
+  }
+  EXPECT_FALSE(FeatureList::IsEnabled(kTestFeature1));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace base::test
