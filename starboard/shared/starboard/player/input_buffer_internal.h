@@ -21,6 +21,7 @@
 
 #include "starboard/common/check_op.h"
 #include "starboard/common/ref_counted.h"
+#include "starboard/common/span.h"
 #include "starboard/drm.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
@@ -42,6 +43,10 @@ class InputBuffer : public RefCountedThreadSafe<InputBuffer> {
   SbMediaType sample_type() const { return sample_type_; }
   const uint8_t* data() const { return data_; }
   int size() const { return size_; }
+  span<const uint8_t> as_span() const {
+    SB_CHECK_GE(size_, 0);
+    return {data_, static_cast<size_t>(size_)};
+  }
 
   const std::vector<uint8_t>& side_data() const { return side_data_; }
 
