@@ -658,6 +658,19 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.PlayerMetrics.InvalidPresentedFramesAccuracy"
+    units="accuracy" expires_after="2027-06-01">
+  <owner>vmo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the raw out-of-range StarboardExtensionPresentedFramesAccuracy byte
+    value (&gt; kStarboardExtensionPresentedFramesAccuracyLowerBound) returned
+    by the Starboard PlayerMetrics extension before clamping it to Unknown. Only
+    recorded when an invalid value is observed during
+    DefaultSbPlayerInterface::InvokePlayerMetricsApi().
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Network.NavigationTimeout" enum="Boolean"
     expires_after="never">
   <owner>charleykim@google.com</owner>

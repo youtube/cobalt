@@ -671,6 +671,11 @@ void SbPlayerBridge::Suspend() {
 
   // Also updates the frame counters with the final values from |player_|.
   preroll_timestamp_ = GetInfo().media_time;
+  // TODO(b/326497953): If SbPlayerBridge-level Resume() is enabled, snapshot
+  // GetVideoFrameMetrics() here so the native frame counters stay monotonic
+  // like video_frames_decoded_. Today Chrobalt never resumes a suspended
+  // bridge: PipelineImpl destroys StarboardRenderer on suspend and accumulates
+  // per-renderer deltas, which keeps the counters monotonic.
   // The SbPlayer created on Resume() restarts its counters at 0.
   video_frames_decoded_.OnPlayerDestroyed();
   video_frames_dropped_.OnPlayerDestroyed();
@@ -1134,6 +1139,15 @@ SbPlayerBridge::PlayerInfo SbPlayerBridge::GetInfo() {
     info.duration = base::Microseconds(sb_player_info.duration);
   }
   return info;
+}
+
+std::optional<VideoFrameMetrics> SbPlayerBridge::GetVideoFrameMetrics() {
+  DCHECK(task_runner_->RunsTasksInCurrentSequence());
+
+  if (state_ == kSuspended || !SbPlayerIsValid(player_)) {
+    return std::nullopt;
+  }
+  return sbplayer_interface_->GetVideoFrameMetrics(player_);
 }
 
 void SbPlayerBridge::UpdateBounds() {

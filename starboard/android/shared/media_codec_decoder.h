@@ -58,6 +58,13 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
   };
 
   MediaCodec* media_codec() const { return media_codec_bridge_.get(); }
+  bool IsFrameRenderedCallbackEnabled() const {
+    return media_codec_bridge_ &&
+           media_codec_bridge_->IsFrameRenderedCallbackEnabled();
+  }
+  std::string GetCanonicalName() const {
+    return media_codec_bridge_ ? media_codec_bridge_->GetCanonicalName() : "";
+  }
 
   // This class should be implemented by the users of MediaCodecDecoder to
   // receive various notifications.  Note that all such functions are called on
@@ -115,6 +122,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       int max_video_input_size,
       int64_t flush_delay_usec,
       bool use_dual_threads,
+      bool query_canonical_name,
       const VideoExperimentalOptions& experimental_options);
 
   MediaCodecDecoder(PassKey<MediaCodecDecoder>,
@@ -147,6 +155,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       int max_video_input_size,
       int64_t flush_delay_usec,
       bool use_dual_threads,
+      bool query_canonical_name,
       const VideoExperimentalOptions& experimental_options,
       std::string* error_message);
   ~MediaCodecDecoder();

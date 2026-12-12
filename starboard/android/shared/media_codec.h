@@ -89,6 +89,9 @@ class MediaCodec {
     bool enable_ndk_video = false;
     // True for video with more than 8 bits per channel.
     bool is_high_bit_depth = false;
+    // When true, query and cache the created codec's canonical component name
+    // (MediaCodec.getCanonicalName() / AMediaCodec_getName()).
+    bool query_canonical_name = false;
   };
 
   static constexpr int32_t kBufferFlagCodecConfig = 2;
@@ -146,9 +149,10 @@ class MediaCodec {
       const SbMediaColorMetadata* color_metadata,
       const VideoPlatformOptions& platform_options);
 
-  static bool IsFrameRenderedCallbackEnabled();
-
   virtual ~MediaCodec() = default;
+
+  virtual bool IsFrameRenderedCallbackEnabled() const { return false; }
+  virtual std::string GetCanonicalName() const { return ""; }
 
   virtual span<uint8_t> GetInputBufferAddress(jint index) = 0;
   virtual jint QueueInputBuffer(jint index,

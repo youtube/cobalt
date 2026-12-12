@@ -31,6 +31,7 @@
 #ifndef THIRD_PARTY_BLINK_PUBLIC_PLATFORM_WEB_MEDIA_PLAYER_H_
 #define THIRD_PARTY_BLINK_PUBLIC_PLATFORM_WEB_MEDIA_PLAYER_H_
 
+#include <cstdint>
 #include <optional>
 
 #include "base/memory/scoped_refptr.h"
@@ -286,9 +287,27 @@ class WebMediaPlayer {
 
   virtual double MediaTimeForTimeValue(double time_value) const = 0;
 
+  struct VideoPlaybackQualityMetrics {
+    unsigned total_video_frames = 0;
+    unsigned dropped_video_frames = 0;
+    unsigned corrupted_video_frames = 0;
+    std::optional<uint64_t> starboard_decoded_video_frames;
+    std::optional<uint64_t> starboard_presented_video_frames;
+    std::optional<uint8_t> starboard_presented_video_frames_accuracy;
+  };
+
   virtual unsigned DecodedFrameCount() const = 0;
   virtual unsigned DroppedFrameCount() const = 0;
   virtual unsigned CorruptedFrameCount() const { return 0; }
+  // Fetches a consistent snapshot of playback-quality frame metrics in a single
+  // lock acquisition when supported by the implementation.
+  virtual VideoPlaybackQualityMetrics GetVideoPlaybackQualityMetrics() const {
+    VideoPlaybackQualityMetrics metrics;
+    metrics.total_video_frames = DecodedFrameCount();
+    metrics.dropped_video_frames = DroppedFrameCount();
+    metrics.corrupted_video_frames = CorruptedFrameCount();
+    return metrics;
+  }
   virtual uint64_t AudioDecodedByteCount() const = 0;
   virtual uint64_t VideoDecodedByteCount() const = 0;
 

@@ -50,18 +50,17 @@ SbPlayerPrivateImpl::SbPlayerPrivateImpl(
     : sample_deallocate_func_(sample_deallocate_func),
       context_(context),
       media_time_updated_at_(CurrentMonotonicTime()),
-      worker_(std::make_unique<PlayerWorker>(
-          audio_codec,
-          video_codec,
-          std::move(player_worker_handler),
-          [this](auto&&... args) {
-            UpdateMediaInfo(std::forward<decltype(args)>(args)...);
-          },
-          decoder_status_func,
-          player_status_func,
-          player_error_func,
-          /*player=*/this,
-          context)) {
+      has_video_(video_codec != kSbMediaVideoCodecNone) {
+  if (player_worker_handler) {
+    player_worker_handler->SetPlayerMetricsState(&metrics_state_);
+  }
+  worker_ = std::make_unique<PlayerWorker>(
+      audio_codec, video_codec, std::move(player_worker_handler),
+      [this](auto&&... args) {
+        UpdateMediaInfo(std::forward<decltype(args)>(args)...);
+      },
+      decoder_status_func, player_status_func, player_error_func,
+      /*player=*/this, context);
   ++number_of_players_;
   SB_LOG(INFO) << "Creating SbPlayerPrivateImpl. There are "
                << number_of_players_ << " players.";
@@ -204,6 +203,46 @@ bool SbPlayerPrivateImpl::GetAudioConfiguration(
   }
 
   return false;
+}
+
+bool SbPlayerPrivateImpl::GetVideoFrameMetrics(
+    uint64_t* out_decoded_video_frames,
+    bool* out_has_decoded_video_frames,
+    uint64_t* out_presented_video_frames,
+    bool* out_has_presented_video_frames,
+    uint8_t* out_presented_video_frames_accuracy) const {
+  auto zero_outputs = [&]() {
+    if (out_decoded_video_frames) {
+      *out_decoded_video_frames = 0;
+    }
+    if (out_has_decoded_video_frames) {
+      *out_has_decoded_video_frames = false;
+    }
+    if (out_presented_video_frames) {
+      *out_presented_video_frames = 0;
+    }
+    if (out_has_presented_video_frames) {
+      *out_has_presented_video_frames = false;
+    }
+    if (out_presented_video_frames_accuracy) {
+      *out_presented_video_frames_accuracy = 0;
+    }
+  };
+  if (!has_video_ || !out_decoded_video_frames ||
+      !out_has_decoded_video_frames || !out_presented_video_frames ||
+      !out_has_presented_video_frames || !out_presented_video_frames_accuracy) {
+    zero_outputs();
+    return false;
+  }
+  metrics_state_.Read(out_decoded_video_frames, out_has_decoded_video_frames,
+                      out_presented_video_frames,
+                      out_has_presented_video_frames,
+                      out_presented_video_frames_accuracy);
+  if (!*out_has_decoded_video_frames && !*out_has_presented_video_frames) {
+    zero_outputs();
+    return false;
+  }
+  return true;
 }
 
 SbPlayerPrivateImpl::~SbPlayerPrivateImpl() {

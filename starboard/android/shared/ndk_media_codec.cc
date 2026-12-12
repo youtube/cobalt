@@ -108,7 +108,8 @@ std::unique_ptr<NdkMediaCodec> NdkMediaCodec::Create(
     bool enable_frame_renderer_listener,
     bool require_secured_decoder,
     bool require_software_codec,
-    int max_video_input_size) {
+    int max_video_input_size,
+    bool query_canonical_name) {
   const char* mime = SupportedVideoCodecToMimeType(video_codec);
   if (!mime) {
     SB_LOG(ERROR) << "Unsupported video codec: "
@@ -203,10 +204,24 @@ std::unique_ptr<NdkMediaCodec> NdkMediaCodec::Create(
                        "found in libmediandk.so.";
   }
 
-  SB_LOG(INFO) << "NdkMediaCodec created: decoder=" << decoder_name
-               << ", codec=" << GetMediaVideoCodecName(video_codec)
-               << ", frame_size_hint=" << frame_size_hint
-               << ", max_frame_size=" << ToString(max_frame_size);
+  if (query_canonical_name) {
+    char* raw_name = nullptr;
+    if (AMediaCodec_getName && AMediaCodec_releaseName &&
+        AMediaCodec_getName(codec, &raw_name) == AMEDIA_OK && raw_name) {
+      bridge->canonical_name_ = raw_name;
+      AMediaCodec_releaseName(codec, raw_name);
+    }
+    SB_LOG(INFO) << "NdkMediaCodec created: decoder=" << decoder_name
+                 << ", canonical_name=" << bridge->canonical_name_
+                 << ", codec=" << GetMediaVideoCodecName(video_codec)
+                 << ", frame_size_hint=" << frame_size_hint
+                 << ", max_frame_size=" << ToString(max_frame_size);
+  } else {
+    SB_LOG(INFO) << "NdkMediaCodec created: decoder=" << decoder_name
+                 << ", codec=" << GetMediaVideoCodecName(video_codec)
+                 << ", frame_size_hint=" << frame_size_hint
+                 << ", max_frame_size=" << ToString(max_frame_size);
+  }
   return bridge;
 }
 

@@ -31,6 +31,36 @@ struct StructTraits<media::mojom::PipelineStatisticsDataView,
   static int64_t video_memory_usage(const media::PipelineStatistics& input) {
     return input.video_memory_usage;
   }
+  static uint64_t starboard_decoded_video_frames(
+      const media::PipelineStatistics& input) {
+    return input.starboard_decoded_video_frames;
+  }
+  static bool has_starboard_decoded_video_frames(
+      const media::PipelineStatistics& input) {
+    return input.has_starboard_decoded_video_frames;
+  }
+  static uint64_t starboard_presented_video_frames(
+      const media::PipelineStatistics& input) {
+    return input.starboard_presented_video_frames;
+  }
+  static bool has_starboard_presented_video_frames(
+      const media::PipelineStatistics& input) {
+    return input.has_starboard_presented_video_frames;
+  }
+  static media::mojom::StarboardPresentedFramesAccuracy
+  starboard_presented_video_frames_accuracy(
+      const media::PipelineStatistics& input) {
+    switch (input.starboard_presented_video_frames_accuracy) {
+      case 0u:
+        return media::mojom::StarboardPresentedFramesAccuracy::kUnknown;
+      case 1u:
+        return media::mojom::StarboardPresentedFramesAccuracy::kExact;
+      case 2u:
+        return media::mojom::StarboardPresentedFramesAccuracy::kLowerBound;
+      default:
+        return media::mojom::StarboardPresentedFramesAccuracy::kUnknown;
+    }
+  }
 
   static bool Read(media::mojom::PipelineStatisticsDataView data,
                    media::PipelineStatistics* output) {
@@ -40,6 +70,27 @@ struct StructTraits<media::mojom::PipelineStatisticsDataView,
     output->video_frames_dropped = data.video_frames_dropped();
     output->audio_memory_usage = data.audio_memory_usage();
     output->video_memory_usage = data.video_memory_usage();
+    output->starboard_decoded_video_frames =
+        data.starboard_decoded_video_frames();
+    output->has_starboard_decoded_video_frames =
+        data.has_starboard_decoded_video_frames();
+    output->starboard_presented_video_frames =
+        data.starboard_presented_video_frames();
+    output->has_starboard_presented_video_frames =
+        data.has_starboard_presented_video_frames();
+    switch (data.starboard_presented_video_frames_accuracy()) {
+      case media::mojom::StarboardPresentedFramesAccuracy::kUnknown:
+        output->starboard_presented_video_frames_accuracy = 0u;
+        break;
+      case media::mojom::StarboardPresentedFramesAccuracy::kExact:
+        output->starboard_presented_video_frames_accuracy = 1u;
+        break;
+      case media::mojom::StarboardPresentedFramesAccuracy::kLowerBound:
+        output->starboard_presented_video_frames_accuracy = 2u;
+        break;
+      default:
+        return false;
+    }
     return true;
   }
 };

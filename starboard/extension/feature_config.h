@@ -124,6 +124,11 @@ STARBOARD_FEATURE(kEnableAv1StartupOptimization,
 // Enables the ExoPlayer-based SbPlayer for playback.
 STARBOARD_FEATURE(kEnableExoPlayer, "EnableExoPlayer", false)
 
+// Enables native PlayerMetrics decoded and presented video frame counters.
+STARBOARD_FEATURE(kEnablePlayerMetricsFrameCounters,
+                  "EnablePlayerMetricsFrameCounters",
+                  false)
+
 // By default, Cobalt destroys and recreates AudioTrack during Seek().
 // Set the following variable to true to force it to Flush() AudioTrack
 // during Seek().

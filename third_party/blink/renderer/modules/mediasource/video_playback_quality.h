@@ -31,31 +31,50 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASOURCE_VIDEO_PLAYBACK_QUALITY_H_
 #define THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASOURCE_VIDEO_PLAYBACK_QUALITY_H_
 
+#include <cstdint>
+#include <optional>
+
+#include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 namespace blink {
 
 class Document;
 
-class VideoPlaybackQuality : public ScriptWrappable {
+class MODULES_EXPORT VideoPlaybackQuality : public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  VideoPlaybackQuality(const Document&,
-                       unsigned total_video_frames,
-                       unsigned dropped_video_frames,
-                       unsigned corrupted_video_frames);
+  VideoPlaybackQuality(
+      const Document&,
+      unsigned total_video_frames,
+      unsigned dropped_video_frames,
+      unsigned corrupted_video_frames,
+      std::optional<uint64_t> decoded_video_frames = std::nullopt,
+      std::optional<uint64_t> presented_video_frames = std::nullopt,
+      std::optional<uint8_t> presented_video_frames_accuracy = std::nullopt);
 
   double creationTime() const { return creation_time_; }
   unsigned totalVideoFrames() const { return total_video_frames_; }
   unsigned droppedVideoFrames() const { return dropped_video_frames_; }
   unsigned corruptedVideoFrames() const { return corrupted_video_frames_; }
+  std::optional<uint64_t> DecodedVideoFrames() const {
+    return decoded_video_frames_;
+  }
+  std::optional<uint64_t> PresentedVideoFrames() const {
+    return presented_video_frames_;
+  }
+  String PresentedVideoFramesAccuracy() const;
 
  private:
   double creation_time_;
   unsigned total_video_frames_;
   unsigned dropped_video_frames_;
   unsigned corrupted_video_frames_;
+  std::optional<uint64_t> decoded_video_frames_;
+  std::optional<uint64_t> presented_video_frames_;
+  std::optional<uint8_t> presented_video_frames_accuracy_;
 };
 
 }  // namespace blink

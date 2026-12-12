@@ -271,11 +271,15 @@ class MediaCodecBridge {
     private MediaCodecBridge mMediaCodecBridge;
     // Contains the error message when mMediaCodecBridge is null.
     private String mErrorMessage;
+    // Canonical component name of the created MediaCodec (API 29+ getCanonicalName(),
+    // falling back to decoderName on API 28).
+    private String mCanonicalName;
 
     @CalledByNative("CreateMediaCodecBridgeResult")
     private CreateMediaCodecBridgeResult() {
       mMediaCodecBridge = null;
       mErrorMessage = "";
+      mCanonicalName = "";
     }
 
     @CalledByNative("CreateMediaCodecBridgeResult")
@@ -286,6 +290,11 @@ class MediaCodecBridge {
     @CalledByNative("CreateMediaCodecBridgeResult")
     private String errorMessage() {
       return mErrorMessage;
+    }
+
+    @CalledByNative("CreateMediaCodecBridgeResult")
+    private String canonicalName() {
+      return mCanonicalName;
     }
   }
 
@@ -427,6 +436,7 @@ class MediaCodecBridge {
       int maxVideoInputSize,
       boolean enableFrameRendererListener,
       boolean skipVideoFramesOver60Fps,
+      boolean queryCanonicalName,
       CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
     MediaCodec mediaCodec = null;
     outCreateMediaCodecBridgeResult.mMediaCodecBridge = null;
@@ -564,6 +574,22 @@ class MediaCodecBridge {
     RecordHistogram.recordEnumeratedHistogram(
         METRIC_DECODER_FRAMEWORK, getDecoderFramework(decoderName), DecoderFramework.NUM_ENTRIES);
 
+    if (queryCanonicalName) {
+      String canonicalName = "";
+      if (Build.VERSION.SDK_INT >= 29) {
+        try {
+          String name = mediaCodec.getCanonicalName();
+          if (name != null) {
+            canonicalName = name;
+          }
+        } catch (Exception e) {
+          Log.w(TAG, "Failed to get MediaCodec canonical name.", e);
+        }
+      } else {
+        canonicalName = decoderName;
+      }
+      outCreateMediaCodecBridgeResult.mCanonicalName = canonicalName;
+    }
     outCreateMediaCodecBridgeResult.mMediaCodecBridge = bridge;
   }
 
@@ -667,12 +693,11 @@ class MediaCodecBridge {
       if (mFrameRateEstimator != null) {
         mFrameRateEstimator.reset();
       }
-      mMainHandler.post(
-          () -> {
-            synchronized (mNativeBridgeLock) {
-              mIsFlushing = false;
-            }
-          });
+      mMainHandler.post(() -> {
+        synchronized (mNativeBridgeLock) {
+          mIsFlushing = false;
+        }
+      });
     }
     return MediaCodecStatus.OK;
   }

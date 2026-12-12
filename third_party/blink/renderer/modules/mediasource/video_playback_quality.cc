@@ -37,17 +37,42 @@
 
 namespace blink {
 
-VideoPlaybackQuality::VideoPlaybackQuality(const Document& document,
-                                           unsigned total_video_frames,
-                                           unsigned dropped_video_frames,
-                                           unsigned corrupted_video_frames)
+VideoPlaybackQuality::VideoPlaybackQuality(
+    const Document& document,
+    unsigned total_video_frames,
+    unsigned dropped_video_frames,
+    unsigned corrupted_video_frames,
+    std::optional<uint64_t> decoded_video_frames,
+    std::optional<uint64_t> presented_video_frames,
+    std::optional<uint8_t> presented_video_frames_accuracy)
     : creation_time_(0),
       total_video_frames_(total_video_frames),
       dropped_video_frames_(dropped_video_frames),
-      corrupted_video_frames_(corrupted_video_frames) {
+      corrupted_video_frames_(corrupted_video_frames),
+      decoded_video_frames_(decoded_video_frames),
+      presented_video_frames_(presented_video_frames),
+      presented_video_frames_accuracy_(presented_video_frames_accuracy) {
   if (document.domWindow())
     creation_time_ =
         DOMWindowPerformance::performance(*(document.domWindow()))->now();
+}
+
+String VideoPlaybackQuality::PresentedVideoFramesAccuracy() const {
+  if (!presented_video_frames_.has_value() ||
+      !presented_video_frames_accuracy_.has_value()) {
+    return String();
+  }
+  // Matches StarboardExtensionPresentedFramesAccuracy in
+  // starboard/extension/experimental/player_metrics.h (1 = Exact,
+  // 2 = LowerBound).
+  switch (*presented_video_frames_accuracy_) {
+    case 1:
+      return String("exact");
+    case 2:
+      return String("lower-bound");
+    default:
+      return String();
+  }
 }
 
 }  // namespace blink

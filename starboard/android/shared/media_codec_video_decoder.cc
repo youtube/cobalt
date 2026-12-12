@@ -15,6 +15,7 @@
 #include "starboard/android/shared/media_codec_video_decoder.h"
 
 #include <jni.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -42,6 +43,7 @@
 #include "starboard/configuration.h"
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
@@ -368,6 +370,33 @@ MediaCodecVideoDecoder::CreateInternal(
   }
   return video_decoder;
 }
+
+// static
+uint8_t MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(
+    int api_level,
+    bool is_tunnel_mode,
+    const std::string& canonical_name) {
+  if (api_level >= 34) {
+    return kStarboardExtensionPresentedFramesAccuracyExact;
+  }
+  // Before API 34, how far OnFrameRendered callbacks can be trusted depends on
+  // which codec framework backs the MediaCodec instance:
+  // - Legacy OMX components ("OMX.*", driven by ACodec) track renders with
+  //   FrameRenderTracker. ACodec drops still-queued frames from that tracker
+  //   whenever the decoder returns an output buffer, so some displayed frames
+  //   never get a callback. Counts can only be too low, never too high, which
+  //   makes them a lower bound that is still useful as a liveness signal.
+  // - Codec2 components ("c2.*") may report a frame when it is queued to the
+  //   surface rather than when it is displayed, so counts can include frames
+  //   that were never shown. Their accuracy is unknown.
+  // - Tunnel mode callbacks come from the vendor's tunneled video path, not
+  //   ACodec's tracker, so the OMX reasoning above does not apply.
+  if (!is_tunnel_mode && strncasecmp(canonical_name.c_str(), "omx.", 4) == 0) {
+    return kStarboardExtensionPresentedFramesAccuracyLowerBound;
+  }
+  return kStarboardExtensionPresentedFramesAccuracyUnknown;
+}
+
 MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     PassKey<MediaCodecVideoDecoder>,
     std::unique_ptr<MediaCodec::Factory> media_codec_factory,
@@ -434,6 +463,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       apply_transaction_to_frame_on_surface_cleanup_(
           output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
           ShouldApplyTransactionToFrameOnSurfaceCleanup()),
+      metrics_state_(stream_config.metrics_state),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
@@ -1102,6 +1132,7 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
   // TODO(b/281431214): Evaluate if we should also parse the fps from
   //                    `max_video_capabilities_` and pass to MediaCodecDecoder
   //                    ctor.
+  const bool query_canonical_name = metrics_state_ != nullptr;
   auto result = MediaCodecDecoder::CreateForVideo(
       *media_codec_factory_, job_queue(), /*host=*/this,
       video_stream_info.codec, video_stream_info.frame_size, max_video_size_,
@@ -1112,6 +1143,7 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
       std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this),
       tunnel_mode_audio_session_id_, is_video_frame_tracker_enabled_,
       max_video_input_size_, flush_delay_usec_, use_dual_threads_,
+      query_canonical_name,
       MediaCodecDecoder::VideoExperimentalOptions{
           /*skip_video_frames_over_60_fps=*/skip_video_frames_over_60_fps_,
           /*enable_ndk_video=*/enable_ndk_video_,
@@ -1120,6 +1152,29 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
           enable_codec_thread_improvements_});
   if (result) {
     media_decoder_ = std::move(result.value());
+    if (metrics_state_) {
+      // Latch only after a codec exists, so a failed initialization never
+      // exposes decodedVideoFrames == 0 instead of null. In tunneled playback,
+      // decoded frames bypass MediaCodec output buffer callbacks and go
+      // directly from the hardware decoder to the display, so they cannot be
+      // counted and decodedVideoFrames stays unset (null).
+      if (!tunnel_mode_audio_session_id_) {
+        metrics_state_->SetHasDecodedVideoFrames(true);
+      }
+      const bool has_presented =
+          output_mode_ == kSbPlayerOutputModePunchOut &&
+          media_decoder_->IsFrameRenderedCallbackEnabled();
+      if (has_presented) {
+        // Publish accuracy strictly before SetHasPresentedVideoFrames(true) so
+        // 8 Hz readers never observe has_presented == true with stale accuracy.
+        metrics_state_->SetPresentedFramesAccuracy(
+            ClassifyPresentedFramesAccuracy(
+                android_get_device_api_level(),
+                tunnel_mode_audio_session_id_.has_value(),
+                media_decoder_->GetCanonicalName()));
+      }
+      metrics_state_->SetHasPresentedVideoFrames(has_presented);
+    }
     if (error_cb_) {
       media_decoder_->Initialize(
           std::bind(&MediaCodecVideoDecoder::ReportError, this, _1, _2));
@@ -1299,6 +1354,9 @@ void MediaCodecVideoDecoder::ProcessOutputBuffer(
       dequeue_output_result.flags & MediaCodec::kBufferFlagEndOfStream;
   if (!is_end_of_stream) {
     ++decoded_output_frames_;
+    if (metrics_state_) {
+      metrics_state_->AddDecodedVideoFrames(1);
+    }
     if (output_format_) {
       ++buffered_output_frames_;
       // We have to wait until we feed enough inputs to the decoder and receive
@@ -1425,10 +1483,12 @@ void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
 }
 
 void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
-  SB_DCHECK(is_video_frame_tracker_enabled_);
-  SB_CHECK(video_frame_tracker_);
-
-  video_frame_tracker_->OnFrameRendered(frame_timestamp);
+  if (metrics_state_ && output_mode_ == kSbPlayerOutputModePunchOut) {
+    metrics_state_->AddPresentedVideoFrames(1);
+  }
+  if (video_frame_tracker_) {
+    video_frame_tracker_->OnFrameRendered(frame_timestamp);
+  }
 }
 
 void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {

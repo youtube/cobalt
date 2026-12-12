@@ -39,6 +39,18 @@ FakeMediaCodec::~FakeMediaCodec() {
   }
 }
 
+bool FakeMediaCodec::IsFrameRenderedCallbackEnabled() const {
+  is_frame_rendered_callback_enabled_calls_.fetch_add(
+      1, std::memory_order_relaxed);
+  return frame_rendered_callback_enabled_.load(std::memory_order_acquire);
+}
+
+std::string FakeMediaCodec::GetCanonicalName() const {
+  get_canonical_name_calls_.fetch_add(1, std::memory_order_relaxed);
+  std::lock_guard lock(mutex_);
+  return canonical_name_;
+}
+
 span<uint8_t> FakeMediaCodec::GetInputBufferAddress(jint index) {
   std::lock_guard lock(mutex_);
   if (index < 0 || index >= kNumBuffers) {
@@ -156,6 +168,19 @@ void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
   handler_->OnMediaCodecFirstTunnelFrameReady();
 }
 
+void FakeMediaCodec::SimulateFrameRendered(int64_t presentation_time_us) {
+  handler_->OnMediaCodecFrameRendered(presentation_time_us);
+}
+
+void FakeMediaCodec::SetFrameRenderedCallbackEnabled(bool enabled) {
+  frame_rendered_callback_enabled_.store(enabled, std::memory_order_release);
+}
+
+void FakeMediaCodec::SetCanonicalName(std::string canonical_name) {
+  std::lock_guard lock(mutex_);
+  canonical_name_ = std::move(canonical_name);
+}
+
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
   std::unique_lock<std::mutex> lock(mutex_);
   return cv_.wait_for(
@@ -205,10 +230,15 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
     const SbMediaColorMetadata* color_metadata,
     const MediaCodec::VideoPlatformOptions& platform_options) {
   SB_LOG(INFO) << "[FakeMediaCodec] CreateVideoMediaCodec called";
+  std::optional<bool> frame_rendered_override;
+  std::string canonical_name;
   {
     std::lock_guard lock(mutex_);
     last_video_color_metadata_ =
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
+    last_video_platform_options_ = platform_options;
+    frame_rendered_override = frame_rendered_callback_enabled_override_;
+    canonical_name = canonical_name_override_;
   }
   video_codec_create_count_++;
   if (video_codec_creation_failures_remaining_ > 0) {
@@ -218,6 +248,11 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
   }
   auto fake =
       std::make_unique<FakeMediaCodec>(handler, &last_created_video_codec_);
+  fake->SetFrameRenderedCallbackEnabled(frame_rendered_override.value_or(
+      platform_options.enable_frame_renderer_listener));
+  fake->SetCanonicalName(platform_options.query_canonical_name
+                             ? std::move(canonical_name)
+                             : std::string());
   last_created_video_codec_ = fake.get();
   return std::move(fake);
 }

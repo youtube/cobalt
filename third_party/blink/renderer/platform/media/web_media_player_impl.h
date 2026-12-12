@@ -249,6 +249,7 @@ class PLATFORM_EXPORT WebMediaPlayerImpl
 
   unsigned DecodedFrameCount() const override;
   unsigned DroppedFrameCount() const override;
+  VideoPlaybackQualityMetrics GetVideoPlaybackQualityMetrics() const override;
   uint64_t AudioDecodedByteCount() const override;
   uint64_t VideoDecodedByteCount() const override;
 

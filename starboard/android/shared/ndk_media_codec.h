@@ -57,7 +57,8 @@ class NdkMediaCodec : public MediaCodec {
       bool enable_frame_renderer_listener,
       bool require_secured_decoder,
       bool require_software_codec,
-      int max_video_input_size);
+      int max_video_input_size,
+      bool query_canonical_name);
 
   explicit NdkMediaCodec(PassKey<NdkMediaCodec>,
                          Handler* handler,
@@ -68,6 +69,11 @@ class NdkMediaCodec : public MediaCodec {
   // Disallow copy and assign.
   NdkMediaCodec(const NdkMediaCodec&) = delete;
   void operator=(const NdkMediaCodec&) = delete;
+
+  bool IsFrameRenderedCallbackEnabled() const override {
+    return is_frame_rendered_callback_enabled_;
+  }
+  std::string GetCanonicalName() const override { return canonical_name_; }
 
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
@@ -105,6 +111,7 @@ class NdkMediaCodec : public MediaCodec {
   int fps_ = 0;
   double playback_rate_ = 1.0;
   bool is_frame_rendered_callback_enabled_ = false;
+  std::string canonical_name_;
 };
 
 }  // namespace starboard

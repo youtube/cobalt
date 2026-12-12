@@ -65,6 +65,7 @@ class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
   void SetExperimentalFeatures(
       const ExperimentalFeatures& experimental_features) override;
   void SetVideoSurfaceView(void* surface_view) override;
+  void SetPlayerMetricsState(PlayerMetricsState* metrics_state) override;
   void Stop() override;
 
   void Update();
@@ -123,6 +124,7 @@ class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
   std::string max_video_resolution_;
   ExperimentalFeatures experimental_features_;
   void* surface_view_ = nullptr;
+  PlayerMetricsState* player_metrics_state_ = nullptr;
   SbDecodeTargetGraphicsContextProvider*
       decode_target_graphics_context_provider_;
   const VideoStreamInfo video_stream_info_;

@@ -239,7 +239,7 @@ class MediaCodecDecoderVideoDualThreadsTest
         /*tunnel_mode_audio_session_id=*/std::nullopt,
         /*enable_frame_renderer_listener=*/false,
         /*max_video_input_size=*/0, /*flush_delay_usec=*/0,
-        /*use_dual_threads=*/true,
+        /*use_dual_threads=*/true, /*query_canonical_name=*/false,
         MediaCodecDecoder::VideoExperimentalOptions{
             /*skip_video_frames_over_60_fps=*/false,
             /*enable_ndk_video=*/false,

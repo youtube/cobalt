@@ -553,9 +553,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 #if !BUILDFLAG(IS_STARBOARD)
     int64_t flush_delay_usec = features::kFlushDelayUsec.Get();
     int64_t reset_delay_usec = features::kResetDelayUsec.Get();
+    bool enable_player_metrics =
+        FeatureList::IsEnabled(features::kEnablePlayerMetricsFrameCounters);
 #else
     int64_t flush_delay_usec = 0;
     int64_t reset_delay_usec = 0;
+    bool enable_player_metrics = false;
 #endif
 
     SB_LOG_IF(INFO, enable_flush_during_seek)
@@ -580,18 +583,34 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           tunnel_mode_config->force_secure_pipeline;
     }
 
+    MediaCodecVideoDecoder::StreamConfig stream_config;
+    stream_config.video_stream_info = creation_parameters.video_stream_info();
+    stream_config.drm_system = creation_parameters.drm_system();
+    stream_config.output_mode = creation_parameters.output_mode();
+    stream_config.decode_target_graphics_context_provider =
+        creation_parameters.decode_target_graphics_context_provider();
+    stream_config.surface_view = creation_parameters.surface_view();
+    stream_config.max_video_capabilities =
+        creation_parameters.max_video_capabilities();
+    stream_config.max_video_resolution =
+        creation_parameters.max_video_resolution();
+    stream_config.metrics_state =
+        enable_player_metrics ? creation_parameters.player_metrics_state()
+                              : nullptr;
+
+    MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+    pipeline_config.max_input_size = max_video_input_size;
+    pipeline_config.enable_flush_during_seek = enable_flush_during_seek;
+    pipeline_config.use_dual_threads = use_dual_threads;
+    pipeline_config.experimental_features = experimental_features;
+
+    MediaCodecVideoDecoder::PlatformOptions platform_options;
+    platform_options.reset_delay_usec = reset_delay_usec;
+    platform_options.flush_delay_usec = flush_delay_usec;
+
     return MediaCodecVideoDecoder::Create(
-        creation_parameters.job_queue(),
-        {creation_parameters.video_stream_info(),
-         creation_parameters.drm_system(), creation_parameters.output_mode(),
-         creation_parameters.decode_target_graphics_context_provider(),
-         creation_parameters.surface_view(),
-         creation_parameters.max_video_capabilities(),
-         creation_parameters.max_video_resolution()},
-        decoder_tunnel_mode_config,
-        {max_video_input_size, enable_flush_during_seek, use_dual_threads,
-         experimental_features},
-        {reset_delay_usec, flush_delay_usec});
+        creation_parameters.job_queue(), stream_config,
+        decoder_tunnel_mode_config, pipeline_config, platform_options);
   }
 
   bool IsTunnelModeSupported(const CreationParameters& creation_parameters,
