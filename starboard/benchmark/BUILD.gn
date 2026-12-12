@@ -140,3 +140,27 @@ test("audio_sink_benchmarks") {
 
   configs += [ "//starboard/build/config:starboard_implementation" ]
 }
+
+# The SbMedia benchmarks.
+test("media_benchmarks") {
+  testonly = true
+
+  sources = [ "media/media_get_audio_configuration_benchmark.cc" ]
+
+  deps = cobalt_platform_dependencies + [
+           ":gtest_wrapper",
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
+           "//starboard/common",
+           "//testing/gtest",
+           "//third_party/google_benchmark",
+         ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
