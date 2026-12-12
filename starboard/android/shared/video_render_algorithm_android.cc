@@ -86,8 +86,13 @@ void VideoRenderAlgorithmAndroid::Render(
       // audio playback hasn't advanced past the current seek_to_time (or
       // initial time 0). This ensures video doesn't run ahead if audio is
       // stalled or hasn't consumed frames yet.
+      // Once audio has played to its end the media time may never advance
+      // (e.g. there is no audio after the seek time), so stop holding frames
+      // and let the end of stream handling below drain them.
+      const bool audio_started =
+          playback_time != seek_to_time_ || media_time_info.is_eos_played;
       if (first_frame_released_ &&
-          (!media_time_info.is_playing || playback_time == seek_to_time_)) {
+          (!media_time_info.is_playing || !audio_started)) {
         break;
       }
     } else {
