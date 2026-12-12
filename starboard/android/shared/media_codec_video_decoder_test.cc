@@ -1543,6 +1543,23 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
 }
 
+TEST_F(MediaCodecVideoDecoderTest,
+       TunnelModeCleansUpSurfaceWithoutRecreatingOnTeardown) {
+#if !BUILDFLAG(IS_STARBOARD)
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+#endif
+  CreateDecoderForVideoSurfaceView(/*enable_flush_during_seek=*/false,
+                                   /*tunnel_mode_audio_session_id=*/1);
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+
+  decoder_.reset();
+  EXPECT_EQ(fake_video_surface_.reset_count(), 0);
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
+  EXPECT_TRUE(fake_video_surface_.visibility_changes().empty());
+}
+
 TEST_F(MediaCodecVideoDecoderTest, AndroidVideoDecoderImprovementsBitfield) {
   using android_video_decoder_improvements::
       kGuardSurfaceResetAndCleanupByOwnership;
@@ -1825,11 +1842,11 @@ TEST_F(MediaCodecVideoDecoderTest,
   fake_codec->SimulateFirstTunnelFrameReady();
   EXPECT_EQ(fake_video_surface_.visibility_changes(), std::vector<bool>{true});
 
-  // Tunnel mode playbacks reset the surface on teardown, instead of hiding or
-  // cleaning it up.
+  // Tunnel mode playbacks clean up the surface via GL on teardown instead of
+  // recreating or hiding it.
   decoder_.reset();
-  EXPECT_EQ(fake_video_surface_.reset_count(), 1);
-  EXPECT_EQ(fake_video_surface_.clean_up_count(), 0);
+  EXPECT_EQ(fake_video_surface_.reset_count(), 0);
+  EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
   EXPECT_EQ(fake_video_surface_.show_with_next_frame_count(), 0);
   EXPECT_EQ(fake_video_surface_.visibility_changes(), std::vector<bool>{true});
 }
