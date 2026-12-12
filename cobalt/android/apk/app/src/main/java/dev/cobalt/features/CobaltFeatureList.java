@@ -14,14 +14,19 @@
 
 package dev.cobalt.features;
 
+import static dev.cobalt.util.Log.TAG;
+
 import androidx.annotation.VisibleForTesting;
+import dev.cobalt.util.Log;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.chromium.base.BaseFeatures;
+import org.chromium.base.CommandLine;
 import org.chromium.base.SysUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.components.cached_flags.CachedFeatureParam;
+import org.chromium.components.cached_flags.CachedFlag;
 import org.chromium.components.cached_flags.CachedFlagUtils;
 import org.chromium.components.cached_flags.IntCachedFeatureParam;
 
@@ -75,6 +80,25 @@ public final class CobaltFeatureList {
           "LowMemoryDeviceThresholdMB",
           DEFAULT_LOW_MEMORY_DEVICE_THRESHOLD_MB);
 
+  /** Name of the Finch feature that enables Android TV multi-process mode. */
+  public static final String COBALT_ANDROID_MULTI_PROCESS = "CobaltAndroidMultiProcess";
+
+  /** Command-line switch matching {@code cobalt::switches::kCobaltMultiProcess}. */
+  public static final String COBALT_MULTI_PROCESS_SWITCH = "cobalt-multi-process";
+
+  /**
+   * Cached flag for {@code cobalt::features::kCobaltAndroidMultiProcess}, evaluated before native
+   * library loading because {@code --single-process} is read before {@code
+   * CreateFeatureListAndFieldTrials()}.
+   */
+  public static final CachedFlag sCobaltAndroidMultiProcess =
+      new CachedFlag(
+          CobaltFeatureMap.getInstance(), COBALT_ANDROID_MULTI_PROCESS, /* defaultValue= */ false);
+
+  /** All CachedFlags that are persisted for the next launch. */
+  private static final List<CachedFlag> sFlagsCached =
+      Collections.unmodifiableList(Arrays.asList(sCobaltAndroidMultiProcess));
+
   /** All CachedFeatureParams that are persisted for the next launch. */
   private static final List<CachedFeatureParam<?>> sParamsCached =
       Collections.unmodifiableList(Arrays.asList(sLowMemoryDeviceThresholdMb));
@@ -82,10 +106,21 @@ public final class CobaltFeatureList {
   private CobaltFeatureList() {}
 
   /**
-   * Applies the cached feature param values persisted by the previous launch. Must be called in the
-   * browser process before the native library is loaded.
+   * Applies the cached flags and feature param values persisted by the previous launch. Must be
+   * called in the browser process before the native library is loaded.
    */
   public static void applyCachedValuesBeforeNative() {
+    if (sCobaltAndroidMultiProcess.isEnabled()) {
+      if (CommandLine.isInitialized()) {
+        CommandLine.getInstance().appendSwitch(COBALT_MULTI_PROCESS_SWITCH);
+      } else {
+        Log.w(
+            TAG,
+            "CobaltAndroidMultiProcess cached flag is enabled, but CommandLine is not initialized;"
+                + " skipping --cobalt-multi-process.");
+      }
+    }
+
     // Otherwise, --enable-low-end-device-mode is on, and SysUtils keeps base's default threshold.
     if (isLowMemoryDeviceThresholdSet()) {
       SysUtils.setLowMemoryDeviceThresholdMb(sLowMemoryDeviceThresholdMb.getValue());
@@ -104,10 +139,11 @@ public final class CobaltFeatureList {
   }
 
   /**
-   * Persists the current values of the cached feature params for the next launch. Must be called
-   * after the native FeatureList is initialized.
+   * Persists the current values of the cached flags and feature params for the next launch. Must be
+   * called after the native FeatureList is initialized.
    */
   public static void cacheNativeValues() {
+    CachedFlagUtils.cacheNativeFlags(Collections.singletonList(sFlagsCached));
     CachedFlagUtils.cacheFeatureParams(Collections.singletonList(sParamsCached));
   }
 }

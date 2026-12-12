@@ -151,10 +151,12 @@ void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
 
 std::optional<int> CobaltMainDelegate::BasicStartupComplete() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-#if BUILDFLAG(IS_ANDROIDTV)
-  starboard::StarboardBridge::GetInstance()->SetStartupMilestone(14);
-#endif
   base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+#if BUILDFLAG(IS_ANDROIDTV)
+  if (!cl->HasSwitch(switches::kProcessType)) {
+    starboard::StarboardBridge::GetInstance()->SetStartupMilestone(14);
+  }
+#endif
   cl->AppendSwitch(switches::kEnableAggressiveDOMStorageFlushing);
   // Disabled unconditionally here, exactly as before kCobaltGpuShaderDiskCache
   // existed, so the control arm is unchanged. PostEarlyInitialization() removes
@@ -194,8 +196,13 @@ CobaltMainDelegate::CreateContentUtilityClient() {
 std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
     InvokedIn invoked_in) {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  const std::string process_type =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kProcessType);
 #if BUILDFLAG(IS_ANDROIDTV)
-  starboard::StarboardBridge::GetInstance()->SetStartupMilestone(15);
+  if (process_type.empty()) {
+    starboard::StarboardBridge::GetInstance()->SetStartupMilestone(15);
+  }
 #endif
   content::RenderFrameHost::AllowInjectingJavaScript();
 
@@ -246,10 +253,6 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
   cobalt::browser::CobaltHangWatcherDelegate::Initialize();
 #endif
 
-  const std::string process_type =
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          switches::kProcessType);
-
   // ShellMainDelegate has GWP-ASan as well as Profiling Client disabled.
   // Consequently, we provide no parameters for these two. The memory_system
   // includes the PoissonAllocationSampler dynamically only if the Profiling
@@ -281,7 +284,9 @@ std::variant<int, content::MainFunctionParams> CobaltMainDelegate::RunProcess(
     content::MainFunctionParams main_function_params) {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 #if BUILDFLAG(IS_ANDROIDTV)
-  starboard::StarboardBridge::GetInstance()->SetStartupMilestone(16);
+  if (process_type.empty()) {
+    starboard::StarboardBridge::GetInstance()->SetStartupMilestone(16);
+  }
 #endif
   // For non-browser process, return and have the caller run the main loop.
   if (!process_type.empty()) {
@@ -321,6 +326,14 @@ void CobaltMainDelegate::PreSandboxStartup() {
     const std::string process_type =
         base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
             switches::kProcessType);
+#if BUILDFLAG(IS_ANDROIDTV)
+    // TODO: Validate Crashpad SandboxedHandler + kCrashDumpSignal in Android
+    // child processes before production rollout.
+    if (!process_type.empty()) {
+      ShellMainDelegate::PreSandboxStartup();
+      return;
+    }
+#endif  // BUILDFLAG(IS_ANDROIDTV)
     CobaltCrashReporterClient::Create();
     if (process_type != switches::kZygoteProcess) {
       crash_reporter::InitializeCrashpad(process_type.empty(), process_type);

@@ -172,7 +172,9 @@ public class CobaltFeatureListTest {
     simulateRelaunch();
     CobaltFeatureList.applyCachedValuesBeforeNative();
     assertThat(getSysUtilsThresholdMb()).isEqualTo(EXPERIMENT_THRESHOLD_MB);
+    FeatureOverrides.disable(CobaltFeatureList.COBALT_ANDROID_MULTI_PROCESS);
     CobaltFeatureList.cacheNativeValues();
+    FeatureOverrides.removeAllIncludingAnnotations();
 
     // Launch 3: back to the default, so SysUtils is not updated.
     simulateRelaunch();
@@ -181,10 +183,80 @@ public class CobaltFeatureListTest {
     assertThat(getSysUtilsThresholdMb()).isEqualTo(UNSET_THRESHOLD_MB);
   }
 
+  @Test
+  public void applyCachedValuesBeforeNative_multiProcessDefaultOff_doesNotAppendSwitch() {
+    CommandLine.resetForTesting(true);
+    try {
+      CobaltFeatureList.applyCachedValuesBeforeNative();
+
+      assertThat(CobaltFeatureList.sCobaltAndroidMultiProcess.isEnabled()).isFalse();
+      assertThat(CommandLine.getInstance().hasSwitch(CobaltFeatureList.COBALT_MULTI_PROCESS_SWITCH))
+          .isFalse();
+    } finally {
+      CommandLine.resetForTesting(false);
+    }
+  }
+
+  @Test
+  public void applyCachedValuesBeforeNative_multiProcessCached_appendsSwitchOnNextLaunch() {
+    CommandLine.resetForTesting(true);
+    try {
+      // Launch 1: default-off before caching; Finch enables the flag after native init.
+      CobaltFeatureList.applyCachedValuesBeforeNative();
+      assertThat(CommandLine.getInstance().hasSwitch(CobaltFeatureList.COBALT_MULTI_PROCESS_SWITCH))
+          .isFalse();
+
+      FeatureOverrides.enable(CobaltFeatureList.COBALT_ANDROID_MULTI_PROCESS);
+      CobaltFeatureList.cacheNativeValues();
+      FeatureOverrides.removeAllIncludingAnnotations();
+
+      // Still false during Launch 1.
+      assertThat(CobaltFeatureList.sCobaltAndroidMultiProcess.isEnabled()).isFalse();
+
+      // Launch 2: cached flag takes effect before native load and appends --cobalt-multi-process.
+      simulateRelaunch();
+      CommandLine.resetForTesting(true);
+      CobaltFeatureList.applyCachedValuesBeforeNative();
+      assertThat(CobaltFeatureList.sCobaltAndroidMultiProcess.isEnabled()).isTrue();
+      assertThat(CommandLine.getInstance().hasSwitch(CobaltFeatureList.COBALT_MULTI_PROCESS_SWITCH))
+          .isTrue();
+
+      // Launch 2 caches default-off again; Launch 3 reverts to single-process.
+      FeatureOverrides.disable(CobaltFeatureList.COBALT_ANDROID_MULTI_PROCESS);
+      CobaltFeatureList.cacheNativeValues();
+      FeatureOverrides.removeAllIncludingAnnotations();
+      simulateRelaunch();
+      CommandLine.resetForTesting(true);
+      CobaltFeatureList.applyCachedValuesBeforeNative();
+      assertThat(CobaltFeatureList.sCobaltAndroidMultiProcess.isEnabled()).isFalse();
+      assertThat(CommandLine.getInstance().hasSwitch(CobaltFeatureList.COBALT_MULTI_PROCESS_SWITCH))
+          .isFalse();
+    } finally {
+      CommandLine.resetForTesting(false);
+    }
+  }
+
+  @Test
+  public void applyCachedValuesBeforeNative_multiProcessCachedWithoutCommandLine_doesNotThrow() {
+    // Launch 1 caches CobaltAndroidMultiProcess = true.
+    CobaltFeatureList.applyCachedValuesBeforeNative();
+    FeatureOverrides.enable(CobaltFeatureList.COBALT_ANDROID_MULTI_PROCESS);
+    CobaltFeatureList.cacheNativeValues();
+    FeatureOverrides.removeAllIncludingAnnotations();
+
+    // Launch 2 with uninitialized CommandLine should log a warning and not throw.
+    simulateRelaunch();
+    CommandLine.resetForTesting(false);
+    CobaltFeatureList.applyCachedValuesBeforeNative();
+    assertThat(CobaltFeatureList.sCobaltAndroidMultiProcess.isEnabled()).isTrue();
+    assertThat(CommandLine.isInitialized()).isFalse();
+  }
+
   /** Calls cacheNativeValues() as if native had {@code thresholdMb} as the param value. */
   private static void cacheNativeValuesWithThreshold(int thresholdMb) {
     // A test override stands in for the native value. Remove it after caching, because overrides
     // also take precedence over the value used for this launch.
+    FeatureOverrides.disable(CobaltFeatureList.COBALT_ANDROID_MULTI_PROCESS);
     CobaltFeatureList.sLowMemoryDeviceThresholdMb.setForTesting(thresholdMb);
     CobaltFeatureList.cacheNativeValues();
     FeatureOverrides.removeAllIncludingAnnotations();

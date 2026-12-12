@@ -312,6 +312,16 @@ BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
+#if BUILDFLAG(IS_ANDROID)
+// Enables multi-process mode on Android TV (sandboxed isolated renderer process
+// with an in-process GPU thread), omitting --single-process and force-disabling
+// single-process-only raw-pointer GPU shortcuts. Because --single-process is
+// evaluated before CreateFeatureListAndFieldTrials(), Finch updates take effect
+// on the next launch via CobaltFeatureList's CachedFlag (or immediately when
+// passed via --cobalt-multi-process or --enable-features).
+BASE_DECLARE_FEATURE(kCobaltAndroidMultiProcess);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 }  // namespace features
 }  // namespace cobalt
 

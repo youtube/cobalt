@@ -24,9 +24,17 @@
 #include "base/files/file_path.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
+#include "build/buildflag.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "content/public/common/content_switches.h"
 #include "third_party/blink/public/common/switches.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/features.h"
+#include "base/strings/string_split.h"
+#include "cobalt/browser/features.h"
+#include "gpu/config/gpu_finch_features.h"
+#endif
 
 namespace {
 
@@ -55,6 +63,53 @@ void MergeFeatures(base::CommandLine* cmd_line,
   }
 }
 
+#if BUILDFLAG(IS_ANDROID)
+bool FeatureListContains(std::string_view list, std::string_view feature_name) {
+  for (std::string_view token : base::SplitStringPiece(
+           list, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    if (!token.empty() && token.front() == '*') {
+      token.remove_prefix(1);
+    }
+    const size_t sep = token.find_first_of(":</");
+    if (sep != std::string_view::npos) {
+      token = token.substr(0, sep);
+    }
+    if (token == feature_name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns the trigger source if Android TV multi-process mode should be
+// enabled, or nullptr if single-process mode should be kept.
+const char* GetAndroidMultiProcessTrigger(const base::CommandLine& cmd_line) {
+  // Explicit --single-process always wins.
+  if (cmd_line.HasSwitch(::switches::kSingleProcess)) {
+    return nullptr;
+  }
+  const std::string_view mp_feature =
+      cobalt::features::kCobaltAndroidMultiProcess.name;
+  const std::string disable_features =
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures);
+  // Explicit --disable-features=CobaltAndroidMultiProcess overrides both
+  // --cobalt-multi-process (including CachedFlag carry-over) and
+  // --enable-features so control arms cannot bleed over from a prior run.
+  if (FeatureListContains(disable_features, mp_feature)) {
+    return nullptr;
+  }
+  if (cmd_line.HasSwitch(cobalt::switches::kCobaltMultiProcess)) {
+    return "--cobalt-multi-process (CLI or CachedFlag)";
+  }
+  const std::string enable_features =
+      cmd_line.GetSwitchValueASCII(::switches::kEnableFeatures);
+  if (FeatureListContains(enable_features, mp_feature)) {
+    return "--enable-features=CobaltAndroidMultiProcess";
+  }
+  return nullptr;
+}
+#endif
+
 }  // namespace
 
 namespace cobalt {
@@ -63,8 +118,26 @@ namespace cobalt {
 void CommandLinePreprocessor::ApplyDefaults(base::CommandLine* cmd_line) {
   CHECK(cmd_line);
 
+#if BUILDFLAG(IS_ANDROID)
+  const char* android_multi_process_trigger =
+      GetAndroidMultiProcessTrigger(*cmd_line);
+  const bool enable_android_multi_process =
+      android_multi_process_trigger != nullptr;
+  if (enable_android_multi_process) {
+    LOG(INFO) << "Android TV multi-process mode enabled via "
+              << android_multi_process_trigger
+              << " (omitting --single-process, enabling --in-process-gpu)";
+  }
+#endif
+
   // Toggle-switch defaults are just turned on by default.
   for (const auto& cobalt_switch : GetCobaltToggleSwitches()) {
+#if BUILDFLAG(IS_ANDROID)
+    if (enable_android_multi_process &&
+        std::string_view(cobalt_switch) == ::switches::kSingleProcess) {
+      continue;
+    }
+#endif
     cmd_line->AppendSwitch(cobalt_switch);
   }
 
@@ -114,6 +187,26 @@ void CommandLinePreprocessor::ApplyDefaults(base::CommandLine* cmd_line) {
       cmd_line->AppendSwitchNative(switch_key, switch_val);
     }
   }
+
+#if BUILDFLAG(IS_ANDROID)
+  if (enable_android_multi_process) {
+    cmd_line->AppendSwitch(::switches::kInProcessGPU);
+    // Force-disable single-process-only raw-pointer GPU shortcuts so the
+    // out-of-process renderer uses standard serialized IPC.
+    const std::string forced_disables = base::StrCat({
+        ::features::kCobaltInProcessDirectRaster.name,
+        ",",
+        base::features::kCobaltInProcessImageTransferCache.name,
+    });
+    const std::string existing_disables =
+        cmd_line->GetSwitchValueASCII(::switches::kDisableFeatures);
+    cmd_line->AppendSwitchASCII(
+        ::switches::kDisableFeatures,
+        existing_disables.empty()
+            ? forced_disables
+            : base::StrCat({forced_disables, ",", existing_disables}));
+  }
+#endif
 }
 
 CommandLinePreprocessor::CommandLinePreprocessor(int argc,

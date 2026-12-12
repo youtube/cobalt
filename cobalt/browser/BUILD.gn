@@ -279,6 +279,7 @@ if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
       "//base",
       "//cobalt/browser/h5vcc_native_stability",
       "//cobalt/build/configs:buildflags",
+      "//content/public/common",
       "//starboard:starboard_headers_only",
     ]
     if (is_androidtv || (is_ios && target_platform == "tvos")) {

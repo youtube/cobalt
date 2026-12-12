@@ -18,6 +18,7 @@
 #include <string>
 #include <variant>
 
+#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -26,6 +27,7 @@
 #include "cobalt/browser/global_features.h"
 #include "cobalt/browser/h5vcc_native_stability/native_stability_manager.h"
 #include "cobalt/build/configs/buildflags.h"
+#include "content/public/common/content_switches.h"
 #include "starboard/extension/native_stability.h"
 
 #if BUILDFLAG(USE_EVERGREEN)
@@ -82,6 +84,13 @@ CobaltHangWatcherDelegate::CobaltHangWatcherDelegate(
 GlobalFeatures* CobaltHangWatcherDelegate::GetGlobalFeatures() {
   if (global_features_) {
     return global_features_;
+  }
+
+  // GlobalFeatures reads browser-only cache prefs; child processes fall back to
+  // Finch defaults.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          ::switches::kProcessType)) {
+    return nullptr;
   }
 
   // GlobalFeatures::GetInstance() may require ThreadPool to initialize or

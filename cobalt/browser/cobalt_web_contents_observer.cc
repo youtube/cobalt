@@ -14,9 +14,11 @@
 
 #include "cobalt/browser/cobalt_web_contents_observer.h"
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/process/process.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
@@ -25,6 +27,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/content_switches.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/net_errors.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
@@ -206,6 +209,20 @@ void CobaltWebContentsObserver::OnVisibilityChanged(
     in_app_dial::DialService::GetInstance()->Start();
   }
 #endif
+}
+
+void CobaltWebContentsObserver::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+#if BUILDFLAG(IS_ANDROIDTV)
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
+          ::switches::kSingleProcess) &&
+      status != base::TERMINATION_STATUS_NORMAL_TERMINATION) {
+    LOG(ERROR) << "Primary main frame render process gone (status=" << status
+               << ") in Android TV multi-process mode; terminating browser "
+                  "process to preserve crash visibility.";
+    base::Process::TerminateCurrentProcessImmediately(1);
+  }
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 }
 
 void CobaltWebContentsObserver::SetStartupDiagnosisInfo(const char* key,

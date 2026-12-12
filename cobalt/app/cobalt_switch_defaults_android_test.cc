@@ -112,5 +112,169 @@ TEST(CobaltSwitchDefaultsAndroidTest, MergeFeaturesAndFlagsWithUserOverrides) {
             cmd_line.GetSwitchValueASCII(switches::kMaxHttpCacheSize));
 }
 
+TEST(CobaltSwitchDefaultsAndroidTest, DefaultOffMatchesMainSingleProcess) {
+  base::CommandLine cmd_line(base::CommandLine::NO_PROGRAM);
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessSwitchConfiguresInProcessGpu) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--cobalt-multi-process",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+  EXPECT_EQ(
+      "CobaltInProcessDirectRaster,"
+      "CobaltInProcessImageTransferCache,"
+      "UseAAudioInput,"
+      "FontSrcLocalMatching,"
+      "DeferAudioFocusUntilAudible",
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessFeatureFlagConfiguresInProcessGpu) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--enable-features=CobaltAndroidMultiProcess",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+  EXPECT_EQ(
+      "CobaltInProcessDirectRaster,"
+      "CobaltInProcessImageTransferCache,"
+      "UseAAudioInput,"
+      "FontSrcLocalMatching,"
+      "DeferAudioFocusUntilAudible",
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessFeatureDisabledStaysSingleProcess) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--enable-features=CobaltAndroidMultiProcess",
+      "--disable-features=CobaltAndroidMultiProcess",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     DisableFeaturesOverridesMultiProcessSwitch) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--cobalt-multi-process",
+      "--disable-features=CobaltAndroidMultiProcess",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+  EXPECT_EQ(
+      "CobaltAndroidMultiProcess,"
+      "UseAAudioInput,"
+      "FontSrcLocalMatching,"
+      "DeferAudioFocusUntilAudible",
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     ExplicitSingleProcessOverridesMultiProcessSwitch) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--single-process",
+      "--cobalt-multi-process",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+  EXPECT_EQ(
+      "UseAAudioInput,"
+      "FontSrcLocalMatching,"
+      "DeferAudioFocusUntilAudible",
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessFeatureCommaSeparatedAndParamsAndTrial) {
+  for (const char* feature_arg : {
+           "--enable-features=Foo,CobaltAndroidMultiProcess",
+           "--enable-features=CobaltAndroidMultiProcess:k/v<Study",
+           "--enable-features=*CobaltAndroidMultiProcess",
+           "--enable-features= Foo , CobaltAndroidMultiProcess ",
+       }) {
+    const auto input_argv = std::to_array<const char*>({
+        "PROGRAM",
+        feature_arg,
+    });
+    base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                               input_argv.data());
+    CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+    EXPECT_FALSE(cmd_line.HasSwitch(::switches::kSingleProcess)) << feature_arg;
+    EXPECT_TRUE(cmd_line.HasSwitch(::switches::kInProcessGPU)) << feature_arg;
+  }
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessFeaturePrefixLookAlikeStaysSingleProcess) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--enable-features=CobaltAndroidMultiProcessFoo",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+}
+
+TEST(CobaltSwitchDefaultsAndroidTest,
+     MultiProcessPreservesUserDisableFeatures) {
+  const auto input_argv = std::to_array<const char*>({
+      "PROGRAM",
+      "--cobalt-multi-process",
+      "--disable-features=Foo",
+  });
+  base::CommandLine cmd_line(static_cast<int>(input_argv.size()),
+                             input_argv.data());
+  CommandLinePreprocessor::ApplyDefaults(&cmd_line);
+
+  EXPECT_FALSE(cmd_line.HasSwitch(::switches::kSingleProcess));
+  EXPECT_TRUE(cmd_line.HasSwitch(::switches::kInProcessGPU));
+  EXPECT_EQ(
+      "CobaltInProcessDirectRaster,"
+      "CobaltInProcessImageTransferCache,"
+      "Foo,"
+      "UseAAudioInput,"
+      "FontSrcLocalMatching,"
+      "DeferAudioFocusUntilAudible",
+      cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
+}
+
 }  // namespace
 }  // namespace cobalt
