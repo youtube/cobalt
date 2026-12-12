@@ -16,9 +16,11 @@
 #define COBALT_STORAGE_STORAGE_MANAGER_H_
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base/callback.h"
+#include "base/optional.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/task/current_thread.h"
 #include "base/task/sequenced_task_runner.h"
@@ -28,6 +30,10 @@
 #include "cobalt/storage/savegame.h"
 #include "cobalt/storage/savegame_thread.h"
 #include "cobalt/storage/store/memory_store.h"
+
+namespace base {
+class CommandLine;
+}  // namespace base
 
 namespace cobalt {
 namespace storage {
@@ -45,7 +51,24 @@ class StorageManager : public base::CurrentThread::DestructionObserver {
  public:
   struct Options {
     Savegame::Options savegame_options;
+    // Raw initial URL matching Cobalt 27's CommandLinePreprocessor precedence
+    // (first positional argument if present, else --url, or empty string for
+    // Cobalt 27's default URL) to run orphaned Cobalt 27 storage cleanup before
+    // SavegameThread opens storage. Leave unset to skip cleanup (for example
+    // under --null_savegame).
+    base::Optional<std::string> c27_cleanup_url;
+    // Savegame record id paired with |c27_cleanup_url|. Leave unset to derive
+    // the id from |c27_cleanup_url| if a digestless profile is removed.
+    base::Optional<std::string> c27_cleanup_savegame_id;
   };
+
+  // Computes Options::c27_cleanup_url from the process command line to match
+  // Cobalt 27's CommandLinePreprocessor (first positional argument overrides
+  // --url). Callers should note that Cobalt 25's GetInitialURL() instead
+  // prefers --url when both are supplied.
+  static base::Optional<std::string> ResolveC27CleanupUrl(
+      const base::CommandLine& command_line, const char* initial_url_switch,
+      bool null_savegame);
 
   typedef base::OnceCallback<void(const MemoryStore&)>
       ReadOnlyMemoryStoreCallback;
@@ -186,6 +209,11 @@ class StorageManager : public base::CurrentThread::DestructionObserver {
   // An object that wraps Savegame inside of an I/O thread so that we can
   // flush data asynchronously.
   std::unique_ptr<SavegameThread> savegame_thread_;
+
+  // Background thread started on demand to delete bulk per-app Cobalt 27 cache
+  // files without blocking initial savegame loading. Joined on destruction
+  // after |storage_thread_| exits.
+  std::unique_ptr<base::Thread> c27_cache_cleanup_thread_;
 
   DISALLOW_COPY_AND_ASSIGN(StorageManager);
 };

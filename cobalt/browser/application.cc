@@ -762,8 +762,10 @@ Application::Application(const base::Closure& quit_closure, bool should_preload,
         true;
   }
 
+  bool use_null_savegame = false;
 #if defined(ENABLE_DEBUG_COMMAND_LINE_SWITCHES)
   if (command_line->HasSwitch(browser::switches::kNullSavegame)) {
+    use_null_savegame = true;
     network_module_options.storage_manager_options.savegame_options.factory =
         &storage::SavegameFake::Create;
   }
@@ -798,6 +800,21 @@ Application::Application(const base::Closure& quit_closure, bool should_preload,
   }
   network_module_options.storage_manager_options.savegame_options.id =
       partition_key;
+
+  // Schedule orphaned Cobalt 27 storage cleanup on the storage thread before
+  // SavegameThread opens the savegame record. Cobalt 27's
+  // CommandLinePreprocessor prefers the first positional argument over --url,
+  // whereas Cobalt 25's GetInitialURL() prefers --url when both are supplied.
+  // Omit c27_cleanup_savegame_id in the mixed case so cleanup derives the
+  // record key from the positional URL rather than targeting --url's savegame.
+  network_module_options.storage_manager_options.c27_cleanup_url =
+      storage::StorageManager::ResolveC27CleanupUrl(
+          *command_line, browser::switches::kInitialURL, use_null_savegame);
+  if (command_line->GetArgs().empty() ||
+      !command_line->HasSwitch(browser::switches::kInitialURL)) {
+    network_module_options.storage_manager_options.c27_cleanup_savegame_id =
+        partition_key;
+  }
 
   base::Optional<std::string> default_key =
       base::GetApplicationKey(GURL(kDefaultURL));

@@ -20,9 +20,11 @@
 #include <vector>
 
 #include "base/bind.h"
+#include "base/command_line.h"
 #include "base/strings/stringprintf.h"
 #include "base/trace_event/trace_event.h"
 #include "cobalt/base/task_runner_util.h"
+#include "cobalt/storage/c27_storage_cleanup.h"
 #include "cobalt/storage/savegame_thread.h"
 
 namespace cobalt {
@@ -35,6 +37,20 @@ namespace {
 const int kDatabaseFlushOnLastChangeDelayMs = 500;
 const int kDatabaseFlushOnChangeMaxDelayMs = 2000;
 }  // namespace
+
+// static
+base::Optional<std::string> StorageManager::ResolveC27CleanupUrl(
+    const base::CommandLine& command_line, const char* initial_url_switch,
+    bool null_savegame) {
+  if (null_savegame) {
+    return base::nullopt;
+  }
+  const base::CommandLine::StringVector& args = command_line.GetArgs();
+  if (!args.empty()) {
+    return args.front();
+  }
+  return command_line.GetSwitchValueASCII(initial_url_switch);
+}
 
 StorageManager::StorageManager(const Options& options)
     : options_(options),
@@ -69,7 +85,24 @@ void StorageManager::InitializeTaskInThread() {
   base::CurrentThread::Get()->AddDestructionObserver(this);
 
   memory_store_.reset(new MemoryStore());
+  base::FilePath deferred_c27_cache_dir;
+  if (options_.c27_cleanup_url) {
+    deferred_c27_cache_dir = DeleteOrphanedC27StorageAtStartup(
+        *options_.c27_cleanup_url, options_.c27_cleanup_savegame_id);
+  }
   savegame_thread_.reset(new SavegameThread(options_.savegame_options));
+  if (!deferred_c27_cache_dir.empty()) {
+    c27_cache_cleanup_thread_.reset(new base::Thread("C27CacheCleanup"));
+    base::Thread::Options thread_options(base::ThreadType::kBackground);
+    if (c27_cache_cleanup_thread_->StartWithOptions(
+            std::move(thread_options))) {
+      c27_cache_cleanup_thread_->task_runner()->PostTask(
+          FROM_HERE, base::BindOnce(&DeleteOrphanedC27CacheDirectory,
+                                    deferred_c27_cache_dir));
+    } else {
+      c27_cache_cleanup_thread_.reset();
+    }
+  }
 
   flush_on_last_change_timer_.reset(new base::OneShotTimer());
   flush_on_change_max_delay_timer_.reset(new base::OneShotTimer());
@@ -91,6 +124,9 @@ StorageManager::~StorageManager() {
     // and wait for it to finish.
     storage_thread_.reset();
   }
+  // Safe after |storage_thread_| stops; guarantees deferred bulk cache removal
+  // completes without leaving a detached worker behind.
+  c27_cache_cleanup_thread_.reset();
 }
 
 void StorageManager::WithReadOnlyMemoryStore(
