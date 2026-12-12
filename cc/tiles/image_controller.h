@@ -17,6 +17,7 @@
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/draw_image.h"
@@ -24,6 +25,12 @@
 #include "cc/tiles/image_decode_cache.h"
 
 namespace cc {
+
+#if BUILDFLAG(IS_COBALT)
+namespace cobalt {
+class ParallelImageDecodeWorker;
+}
+#endif
 
 class CC_EXPORT ImageController {
  public:
@@ -77,6 +84,13 @@ class CC_EXPORT ImageController {
   virtual ImageDecodeRequestId QueueImageDecode(const DrawImage& draw_image,
                                                 ImageDecodedCallback callback,
                                                 bool speculative);
+#if BUILDFLAG(IS_COBALT)
+  virtual bool HasCachedImageForDraw(const DrawImage& draw_image) const;
+  void EnableParallelDecodeWorkers(size_t max_concurrent_decodes);
+  const cobalt::ParallelImageDecodeWorker* parallel_worker_for_testing() const {
+    return parallel_worker_.get();
+  }
+#endif
 
   // Signals that an external dependency of `task` has completed.
   void ExternalDependencyCompletedForTask(scoped_refptr<TileTask> task);
@@ -172,6 +186,14 @@ class CC_EXPORT ImageController {
 
   std::unique_ptr<WorkerState> worker_state_;
   base::RepeatingClosure worker_task_;
+#if BUILDFLAG(IS_COBALT)
+  friend class cobalt::ParallelImageDecodeWorker;
+
+  // Declared after |worker_state_| and also reset in ~ImageController() before
+  // |worker_state_| is moved to |worker_task_runner_| so queued ThreadPool
+  // callbacks never access destroyed WorkerState.
+  std::unique_ptr<cobalt::ParallelImageDecodeWorker> parallel_worker_;
+#endif
 
   const base::RepeatingCallback<void(scoped_refptr<TileTask>)>
       notify_external_dependent_;

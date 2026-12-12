@@ -9,6 +9,7 @@
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
 #include "cc/base/devtools_instrumentation.h"
 #include "cc/cc_export.h"
 #include "cc/paint/decoded_draw_image.h"
@@ -192,6 +193,10 @@ class CC_EXPORT ImageDecodeCache {
   // to add additional logic. However, they should eventually use this to have a
   // new client id generated.
   virtual ClientId GenerateClientId();
+
+#if BUILDFLAG(IS_COBALT)
+  virtual bool HasCachedImageForDraw(const DrawImage& image) const;
+#endif
 
  protected:
   static const ClientId kDefaultClientId;
