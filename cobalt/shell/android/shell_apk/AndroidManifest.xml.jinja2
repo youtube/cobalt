@@ -1,5 +1,7 @@
 {% set enable_ad_id_permission = enable_ad_id_permission | default(True) %}
 {% set debuggable = debuggable | default('true') %}
+{# 3P AOSP apks don't contain Chromium's content Java or CoaT's PiP activity. #}
+{% set include_coat_components = include_coat_components | default('true') %}
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Copyright 2016 The Cobalt Authors. All Rights Reserved.
@@ -54,7 +56,9 @@
     <application android:name="{% block application_name %}dev.cobalt.app.CobaltApplication{% endblock %}"
             android:icon="@mipmap/ic_app"
             android:banner="@drawable/app_banner"
+            {% if include_coat_components == 'true' %}
             android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
+            {% endif %}
             android:debuggable="{{ debuggable }}"
             android:enableOnBackInvokedCallback="true"
             android:label="{% block application_label %}Cobalt Shell{% endblock %}">
@@ -98,6 +102,7 @@
         </activity>
         {% endblock %}
 
+        {% if include_coat_components == 'true' %}
         <activity android:name="dev.cobalt.coat.CobaltPictureInPictureActivity"
                   android:exported="false"
                   android:noHistory="true"
@@ -137,20 +142,7 @@
         <meta-data android:name="org.chromium.content.browser.SMART_CLIP_PROVIDER"
                    android:value="org.chromium.content.browser.SmartClipProvider" />
 
-        <service android:name="org.chromium.content_shell_apk.ChildProcessLauncherTestHelperService"
-            android:process=":ChildProcessLauncherHelper" />
-
-        <!-- The following entries are for ChildProcessLauncherTest. They should eventually be moved
-             to base. -->
-        {% set num_test_services = 2 %}
-        <meta-data android:name="org.chromium.content.browser.NUM_TEST_SERVICES"
-                   android:value="{{ num_test_services }}"/>
-        {% for i in range(num_test_services) %}
-        <service android:name="org.chromium.content_shell_apk.TestChildProcessService{{ i }}"
-                 android:process=":test_child_service_process{{ i }}"
-                 android:isolatedProcess="true"
-                 android:exported="false" />
-        {% endfor %}
+        {% endif %}
         {% block extra_application_definitions_for_test %}
         {% endblock %}
 

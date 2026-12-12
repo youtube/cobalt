@@ -143,6 +143,7 @@ template("modular_apk") {
 
     android_manifest = cobalt_manifest
     android_manifest_dep = "//cobalt/android:cobalt_manifest"
+    proguard_enabled = !_testonly && !is_java_debug
     include_size_info = is_official_build
 
     deps = [

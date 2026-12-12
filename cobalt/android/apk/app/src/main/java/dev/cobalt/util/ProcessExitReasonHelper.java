@@ -55,6 +55,17 @@ public final class ProcessExitReasonHelper {
   private static ActivityManager sActivityManagerForTesting;
   private static volatile boolean sDeduplicationEnabled;
 
+  private static final Object sExitInfoLock = new Object();
+
+  @GuardedBy("sExitInfoLock")
+  private static boolean sExitInfoQueried;
+
+  @GuardedBy("sExitInfoLock")
+  private static boolean sExitReasonRecorded;
+
+  @GuardedBy("sExitInfoLock")
+  private static @Nullable ApplicationExitInfo sCachedExitInfo;
+
   private ProcessExitReasonHelper() {}
 
   // These values are persisted to logs (AndroidProcessExitReason in enums.xml).
@@ -161,8 +172,8 @@ public final class ProcessExitReasonHelper {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
       return false;
     }
-    ActivityManager am = ApiHelperForR.getActivityManager(context);
-    return am != null && ApiHelperForR.getWasLowMemoryKilled(am);
+    ActivityManager am = getActivityManager(context);
+    return am != null && getWasLowMemoryKilled(am);
   }
 
   private static @Nullable Context getApplicationContextSafe() {
@@ -176,13 +187,13 @@ public final class ProcessExitReasonHelper {
   /** Returns the ActivityManager using the application context (or test override). */
   @RequiresApi(Build.VERSION_CODES.R)
   public static @Nullable ActivityManager getActivityManager() {
-    return ApiHelperForR.getActivityManager(getApplicationContextSafe());
+    return getActivityManager(getApplicationContextSafe());
   }
 
   /** Returns the cached latest historical ApplicationExitInfo for the process. */
   @RequiresApi(Build.VERSION_CODES.R)
   public static @Nullable ApplicationExitInfo getLatestProcessExitInfo() {
-    return ApiHelperForR.getLatestProcessExitInfo(getActivityManager());
+    return getLatestProcessExitInfo(getActivityManager());
   }
 
   /** Records historical process exit reasons into UMA histograms without prior timestamp filter. */
@@ -200,109 +211,96 @@ public final class ProcessExitReasonHelper {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
       return -1L;
     }
-    return ApiHelperForR.recordHistoricalProcessExitReason(
-        getApplicationContextSafe(), lastLoggedTimestampMs);
+    return recordHistoricalProcessExitReason(getApplicationContextSafe(), lastLoggedTimestampMs);
+  }
+
+  private static @Nullable ActivityManager getActivityManager(@Nullable Context context) {
+    if (sActivityManagerForTesting != null) {
+      return sActivityManagerForTesting;
+    }
+    return context != null
+        ? (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)
+        : null;
   }
 
   @RequiresApi(Build.VERSION_CODES.R)
-  static final class ApiHelperForR {
-    private static final Object sExitInfoLock = new Object();
-
-    @GuardedBy("sExitInfoLock")
-    private static boolean sExitInfoQueried;
-
-    @GuardedBy("sExitInfoLock")
-    private static boolean sExitReasonRecorded;
-
-    @GuardedBy("sExitInfoLock")
-    private static @Nullable ApplicationExitInfo sCachedExitInfo;
-
-    private ApiHelperForR() {}
-
-    static @Nullable ActivityManager getActivityManager(@Nullable Context context) {
-      if (sActivityManagerForTesting != null) {
-        return sActivityManagerForTesting;
-      }
-      return context != null
-          ? (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE)
-          : null;
-    }
-
-    static @Nullable ApplicationExitInfo getLatestProcessExitInfo(@Nullable ActivityManager am) {
-      synchronized (sExitInfoLock) {
-        if (sExitInfoQueried) {
-          return sCachedExitInfo;
-        }
-        if (am == null) {
-          return null;
-        }
-        try {
-          List<ApplicationExitInfo> reasons =
-              am.getHistoricalProcessExitReasons(
-                  /* package_name= */ null, /* pid= */ 0, /* maxNum= */ 1);
-          if (reasons != null && !reasons.isEmpty() && reasons.get(0) != null) {
-            sCachedExitInfo = reasons.get(0);
-          }
-          sExitInfoQueried = true;
-        } catch (RuntimeException e) {
-          Log.w(TAG, "Failed to get historical process exit reasons", e);
-          sExitInfoQueried = true;
-        }
+  private static @Nullable ApplicationExitInfo getLatestProcessExitInfo(
+      @Nullable ActivityManager am) {
+    synchronized (sExitInfoLock) {
+      if (sExitInfoQueried) {
         return sCachedExitInfo;
       }
-    }
-
-    static boolean getWasLowMemoryKilled(ActivityManager am) {
-      ApplicationExitInfo info = getLatestProcessExitInfo(am);
-      return info != null && info.getReason() == ApplicationExitInfo.REASON_LOW_MEMORY;
-    }
-
-    static long recordHistoricalProcessExitReason(
-        @Nullable Context context, long lastLoggedTimestampMs) {
-      ActivityManager am = getActivityManager(context);
       if (am == null) {
-        Log.w(TAG, "ActivityManager is null, cannot get process exit reasons.");
-        return -1L;
+        return null;
       }
-      ApplicationExitInfo info;
-      synchronized (sExitInfoLock) {
-        if (sExitReasonRecorded) {
-          return -1L;
+      try {
+        List<ApplicationExitInfo> reasons =
+            am.getHistoricalProcessExitReasons(
+                /* package_name= */ null, /* pid= */ 0, /* maxNum= */ 1);
+        if (reasons != null && !reasons.isEmpty() && reasons.get(0) != null) {
+          sCachedExitInfo = reasons.get(0);
         }
-        info = getLatestProcessExitInfo(am);
-        sExitReasonRecorded = true;
+        sExitInfoQueried = true;
+      } catch (RuntimeException e) {
+        Log.w(TAG, "Failed to get historical process exit reasons", e);
+        sExitInfoQueried = true;
       }
-      if (info == null) {
-        return -1L;
-      }
-      long exitTimestamp = info.getTimestamp();
-      if (isDeduplicationEnabled()
-          && exitTimestamp > 0
-          && lastLoggedTimestampMs > 0
-          && exitTimestamp <= lastLoggedTimestampMs) {
-        RecordHistogram.recordBooleanHistogram(HISTOGRAM_SYSTEM_EXIT_REASON_DEDUPLICATED, true);
-        return -1L;
-      }
-      Integer exitReason = convertToExitReason(info.getReason());
-      if (exitReason != null) {
-        RecordHistogram.recordBooleanHistogram(HISTOGRAM_SYSTEM_EXIT_REASON_DEDUPLICATED, false);
-        RecordHistogram.recordEnumeratedHistogram(
-            HISTOGRAM_SYSTEM_EXIT_REASON, exitReason, ExitReason.NUM_ENTRIES);
-        if (info.getImportance() <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
-          RecordHistogram.recordEnumeratedHistogram(
-              HISTOGRAM_SYSTEM_EXIT_REASON_FOREGROUND, exitReason, ExitReason.NUM_ENTRIES);
-        }
-        return exitTimestamp > 0 ? exitTimestamp : -1L;
-      }
+      return sCachedExitInfo;
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  private static boolean getWasLowMemoryKilled(ActivityManager am) {
+    ApplicationExitInfo info = getLatestProcessExitInfo(am);
+    return info != null && info.getReason() == ApplicationExitInfo.REASON_LOW_MEMORY;
+  }
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  private static long recordHistoricalProcessExitReason(
+      @Nullable Context context, long lastLoggedTimestampMs) {
+    ActivityManager am = getActivityManager(context);
+    if (am == null) {
+      Log.w(TAG, "ActivityManager is null, cannot get process exit reasons.");
       return -1L;
     }
-
-    static void resetForTesting() {
-      synchronized (sExitInfoLock) {
-        sExitInfoQueried = false;
-        sExitReasonRecorded = false;
-        sCachedExitInfo = null;
+    ApplicationExitInfo info;
+    synchronized (sExitInfoLock) {
+      if (sExitReasonRecorded) {
+        return -1L;
       }
+      info = getLatestProcessExitInfo(am);
+      sExitReasonRecorded = true;
+    }
+    if (info == null) {
+      return -1L;
+    }
+    long exitTimestamp = info.getTimestamp();
+    if (isDeduplicationEnabled()
+        && exitTimestamp > 0
+        && lastLoggedTimestampMs > 0
+        && exitTimestamp <= lastLoggedTimestampMs) {
+      RecordHistogram.recordBooleanHistogram(HISTOGRAM_SYSTEM_EXIT_REASON_DEDUPLICATED, true);
+      return -1L;
+    }
+    Integer exitReason = convertToExitReason(info.getReason());
+    if (exitReason != null) {
+      RecordHistogram.recordBooleanHistogram(HISTOGRAM_SYSTEM_EXIT_REASON_DEDUPLICATED, false);
+      RecordHistogram.recordEnumeratedHistogram(
+          HISTOGRAM_SYSTEM_EXIT_REASON, exitReason, ExitReason.NUM_ENTRIES);
+      if (info.getImportance() <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+        RecordHistogram.recordEnumeratedHistogram(
+            HISTOGRAM_SYSTEM_EXIT_REASON_FOREGROUND, exitReason, ExitReason.NUM_ENTRIES);
+      }
+      return exitTimestamp > 0 ? exitTimestamp : -1L;
+    }
+    return -1L;
+  }
+
+  private static void resetForTesting() {
+    synchronized (sExitInfoLock) {
+      sExitInfoQueried = false;
+      sExitReasonRecorded = false;
+      sCachedExitInfo = null;
     }
   }
 
@@ -310,8 +308,6 @@ public final class ProcessExitReasonHelper {
   public static void setActivityManagerForTesting(@Nullable ActivityManager am) {
     sActivityManagerForTesting = am;
     sDeduplicationEnabled = false;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      ApiHelperForR.resetForTesting();
-    }
+    resetForTesting();
   }
 }
