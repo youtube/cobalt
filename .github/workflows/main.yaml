@@ -72,6 +72,40 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: ${{ env.CI_ESSENTIALS }}
+      - name: Compute Cobalt build ID
+        id: compute-build-id
+        env:
+          IS_PROD_NON_PR: ${{ github.event_name != 'pull_request' && github.repository != 'youtube/cobalt_sandbox' }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${IS_PROD_NON_PR}" != "true" ]]; then
+            echo "build_id=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          retry() {
+            for delay in 0 5 15; do
+              sleep "${delay}"
+              "$@" && return 0
+            done
+            return 1
+          }
+
+          # Unshallow commit history only (treeless partial fetch) once in initialize
+          # so build matrix jobs do not need a full-history clone to compute build IDs.
+          if [ -f .git/shallow ]; then
+            retry git fetch -q --filter=tree:0 --unshallow --no-tags origin "${TARGET_SHA}"
+          fi
+
+          build_id=$(python3 -c 'from cobalt.build import build_info; print(build_info.get_build_id(cwd="."))' 2>/dev/null || true)
+          if [[ ! "${build_id}" =~ ^[1-9][0-9]{6,}$ ]]; then
+            commit_count=$(git rev-list --count HEAD)
+            build_id=$((commit_count + 1000000))
+          fi
+          echo "Computed COBALT_BUILD_VERSION_NUMBER=${build_id}"
+          echo "build_id=${build_id}" >> "${GITHUB_OUTPUT}"
       - name: Set Up GitHub CLI
         env:
           GH_VERSION: '2.101.0'
@@ -438,6 +472,7 @@ jobs:
       expected_tests_json: ${{ steps.generate-expected-test-targets-json.outputs.expected_tests_json }}
       internal_test_matrix: ${{ steps.generate-expected-test-targets-json.outputs.internal_test_matrix }}
       run_on_device_test: ${{ steps.generate-expected-test-targets-json.outputs.run_on_device_test }}
+      cobalt_build_version_number: ${{ steps.compute-build-id.outputs.build_id }}
 
   # Builds, tags, and pushes Cobalt docker build images to ghr.
   docker-build-image:
@@ -526,6 +561,7 @@ jobs:
         - /runner-cache:/runner-cache
     env:
       TEST_ARTIFACTS_KEY: ${{ github.workflow }}/${{ github.run_number }}/${{ matrix.platform }}
+      COBALT_BUILD_VERSION_NUMBER: ${{ needs.initialize.outputs.cobalt_build_version_number }}
       DEPOT_TOOLS_UPDATE: 0
       DEPOT_TOOLS_REPORT_BUILD: 0
       DEPOT_TOOLS_COLLECT_METRICS: 0
@@ -564,10 +600,14 @@ jobs:
         if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.cache_hit == 'true' }}
         shell: bash
         run: echo "Golden workspace found on SSD."
-      - name: Runner Cache Cold
-        if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.cache_hit != 'true' }}
+      - name: Runner Cache Hydrated from GCS
+        if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.cache_hit != 'true' && steps.overlay_workspace.outputs.overlay_mounted == 'true' }}
         shell: bash
-        run: echo "Golden workspace missing or corrupted. Triggered full initialization sync."
+        run: echo "Golden workspace hydrated from GCS and mounted via OverlayFS."
+      - name: Runner Cache Cold
+        if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.overlay_mounted != 'true' }}
+        shell: bash
+        run: echo "Golden workspace missing or incompatible with DEPS. Triggered full initialization sync."
 
       - name: Checkout
         uses: ./.github/actions/checkout
@@ -575,11 +615,11 @@ jobs:
           path: cobalt/src
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           squash_merge: ${{ github.event_name == 'pull_request' }}
-          # Set fetch-depth to 2 to make checkout faster for pull requests and cobalt_sandbox repo.
-          # Set fetch-dept to 0 for non pull request workflows in production repo which is needed
-          # to properly calculate build id.
-          fetch_depth: ${{ ( github.event_name == 'pull_request' || github.repository == 'youtube/cobalt_sandbox' ) && 2 || 0 }}
+          # Build ID (COBALT_BUILD_VERSION_NUMBER) is precomputed once in initialize,
+          # so build runners no longer need a full-history clone.
+          fetch_depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           use_cache: true
+          exclude_web_tests: ${{ needs.initialize.outputs.web_tests != 'true' }}
 
       - name: Set Up Depot Tools
         id: setup-depot-tools
@@ -910,10 +950,14 @@ jobs:
         if: steps.overlay_workspace.outputs.cache_hit == 'true'
         shell: bash
         run: echo "Golden workspace found on SSD."
-      - name: Runner Cache Cold
-        if: steps.overlay_workspace.outputs.cache_hit != 'true'
+      - name: Runner Cache Hydrated from GCS
+        if: steps.overlay_workspace.outputs.cache_hit != 'true' && steps.overlay_workspace.outputs.overlay_mounted == 'true'
         shell: bash
-        run: echo "Golden workspace missing or corrupted. Triggered full initialization sync."
+        run: echo "Golden workspace hydrated from GCS and mounted via OverlayFS."
+      - name: Runner Cache Cold
+        if: steps.overlay_workspace.outputs.overlay_mounted != 'true'
+        shell: bash
+        run: echo "Golden workspace missing or incompatible with DEPS. Triggered full initialization sync."
 
       - name: Checkout
         uses: ./.github/actions/checkout
@@ -921,7 +965,7 @@ jobs:
           path: cobalt/src
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           squash_merge: ${{ github.event_name == 'pull_request' }}
-          fetch_depth: ${{ ( github.event_name == 'pull_request' || github.repository == 'youtube/cobalt_sandbox' ) && 2 || 0 }}
+          fetch_depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           use_cache: true
 
       - name: Set Up Depot Tools
