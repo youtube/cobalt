@@ -50,6 +50,9 @@
 #include "cc/base/math_util.h"
 #include "cc/base/switches.h"
 #include "cc/benchmarks/benchmark_instrumentation.h"
+#if BUILDFLAG(IS_COBALT)
+#include "cc/cobalt/direct_tiling_controller.h"
+#endif
 #include "cc/debug/rendering_stats_instrumentation.h"
 #include "cc/input/browser_controls_offset_manager.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
@@ -541,6 +544,12 @@ LayerTreeHostImpl::LayerTreeHostImpl(
   if (settings_.is_layer_tree_for_ui) {
     total_invalidated_area_ = 0u;
   }
+#if BUILDFLAG(IS_COBALT)
+  if (settings_.use_direct_picture_quads_when_static) {
+    direct_tiling_controller_ =
+        std::make_unique<cobalt::DirectTilingController>(this);
+  }
+#endif
 }
 
 LayerTreeHostImpl::~LayerTreeHostImpl() {
@@ -810,6 +819,11 @@ void LayerTreeHostImpl::CommitComplete() {
     else
       frame_trackers_.StopCustomSequence(sequence_id);
   }
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+  }
+#endif
 }
 
 void LayerTreeHostImpl::UpdateSyncTreeAfterCommitOrImplSideInvalidation() {
@@ -1090,6 +1104,12 @@ void LayerTreeHostImpl::AnimateInternal() {
   did_animate |= AnimateBrowserControls(monotonic_time);
 
   if (did_animate) {
+#if BUILDFLAG(IS_COBALT)
+    if (direct_tiling_controller_) {
+      direct_tiling_controller_->RefreshHoldoff(
+          /*schedule_prepare_tiles=*/true);
+    }
+#endif
     // Animating stuff can change the root scroll offset, so inform the
     // synchronous input handler.
     if (input_delegate_)
@@ -1104,6 +1124,14 @@ void LayerTreeHostImpl::AnimateInternal() {
 bool LayerTreeHostImpl::PrepareTiles() {
   DCHECK(!settings_.trees_in_viz_in_viz_process);
 
+#if BUILDFLAG(IS_COBALT)
+  PaintImageIdFlatSet direct_settled_checker_images;
+  if (direct_tiling_controller_) {
+    direct_settled_checker_images =
+        direct_tiling_controller_->OnPrepareTilesStart();
+  }
+#endif
+
   tile_priorities_dirty_ |= active_tree() && active_tree()->UpdateTiles();
   tile_priorities_dirty_ |= pending_tree() && pending_tree()->UpdateTiles();
 
@@ -1113,6 +1141,12 @@ bool LayerTreeHostImpl::PrepareTiles() {
   bool did_prepare_tiles = tile_manager_.PrepareTiles(global_tile_state_);
   if (did_prepare_tiles)
     tile_priorities_dirty_ = false;
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_ && !direct_settled_checker_images.empty()) {
+    direct_tiling_controller_->OnPrepareTilesFinished(
+        direct_settled_checker_images, did_prepare_tiles);
+  }
+#endif
   client_->DidPrepareTiles();
   return did_prepare_tiles;
 }
@@ -2092,6 +2126,13 @@ bool LayerTreeHostImpl::CheckColorSpaceContainsSrgb(
 }
 
 void LayerTreeHostImpl::RequestImplSideInvalidationForCheckerImagedTiles() {
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_ &&
+      settings_.checker_images_without_async_hint) {
+    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+    return;
+  }
+#endif
   // When using impl-side invalidation for checker-imaging, a pending tree does
   // not need to be flushed as an independent update through the pipeline.
   bool needs_first_draw_on_activation = false;
@@ -2202,6 +2243,37 @@ void LayerTreeHostImpl::NotifyTileStateChanged(const Tile* tile,
     SetNeedsRedraw();
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+void LayerTreeHostImpl::NotifyWhenWorkerRasterCommandsComplete(
+    base::OnceClosure callback) {
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->NotifyWhenWorkerRasterCommandsComplete(
+        std::move(callback));
+    return;
+  }
+  std::move(callback).Run();
+}
+
+void LayerTreeHostImpl::DidUpdateDirectPictureImages() {
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->DidUpdateDirectPictureImages();
+  }
+}
+
+bool LayerTreeHostImpl::ShouldHoldDirectPictureTilesInTexture(
+    const LayerTreeImpl* tree) const {
+  return direct_tiling_controller_ &&
+         direct_tiling_controller_->ShouldHoldDirectPictureTilesInTexture(tree);
+}
+
+void LayerTreeHostImpl::SetDirectTileCacheHoldoffTickClockForTesting(
+    const base::TickClock* tick_clock) {
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->SetHoldoffTickClockForTesting(tick_clock);
+  }
+}
+#endif
 
 void LayerTreeHostImpl::SetMemoryPolicy(const ManagedMemoryPolicy& policy) {
   DCHECK(task_runner_provider_->IsImplThread());
@@ -4009,6 +4081,12 @@ void LayerTreeHostImpl::ActivateSyncTree() {
   if (input_delegate_)
     input_delegate_->DidActivatePendingTree();
 
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+  }
+#endif
+
   // Dump property trees and layers if VerboseLogEnabled().
   VERBOSE_LOG() << "After activating sync tree, the active tree:"
                 << "\nproperty_trees:\n"
@@ -4118,6 +4196,11 @@ void LayerTreeHostImpl::SetVisible(bool visible) {
       SetNeedsRedraw();
     }
   } else if (!settings_.trees_in_viz_in_viz_process) {
+#if BUILDFLAG(IS_COBALT)
+    if (direct_tiling_controller_) {
+      direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/true);
+    }
+#endif
     EvictAllUIResources();
     // Call PrepareTiles to evict tiles when we become invisible.
     PrepareTiles();
@@ -4163,6 +4246,11 @@ ManagedMemoryPolicy LayerTreeHostImpl::ActualManagedMemoryPolicy() const {
 }
 
 void LayerTreeHostImpl::ReleaseTreeResources() {
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+  }
+#endif
   active_tree_->ReleaseResources();
   if (pending_tree_)
     pending_tree_->ReleaseResources();
@@ -4176,6 +4264,11 @@ void LayerTreeHostImpl::ReleaseTileResources() {
   if (settings_.trees_in_viz_in_viz_process) {
     return;
   }
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+  }
+#endif
 
   active_tree_->ReleaseTileResources();
   if (pending_tree_)
@@ -4386,6 +4479,12 @@ void LayerTreeHostImpl::ClearCaches() {
   // comes with an invalidation and the image ids are never reused.
   bool can_clear_decode_policy_tracking = true;
   tile_manager_.ClearCheckerImageTracking(can_clear_decode_policy_tracking);
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+  }
+  tile_manager_.ClearDirectPictureCaches();
+#endif
   if (GetImageDecodeCache())
     GetImageDecodeCache()->ClearCache();
   image_animation_controller_.set_did_navigate();
@@ -5149,12 +5248,27 @@ void LayerTreeHostImpl::UpdateAnimationState(bool start_ready_animations) {
     if (!mutator_events_->IsEmpty())
       SetNeedsCommit();
   }
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    if (has_active_animations) {
+      direct_tiling_controller_->RefreshHoldoff(
+          /*schedule_prepare_tiles=*/true);
+    }
+    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+  }
+#endif
 }
 
 void LayerTreeHostImpl::ActivateAnimations() {
   const bool activated =
       mutator_host_->ActivateAnimations(mutator_events_.get());
   if (activated) {
+#if BUILDFLAG(IS_COBALT)
+    if (direct_tiling_controller_) {
+      direct_tiling_controller_->RefreshHoldoff(
+          /*schedule_prepare_tiles=*/true);
+    }
+#endif
     // Activating an animation changes layer draw properties, such as
     // screen_space_transform_is_animating. So when we see a new animation get
     // activated, we need to update the draw properties on the active tree.

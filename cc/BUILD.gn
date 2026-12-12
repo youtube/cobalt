@@ -516,6 +516,12 @@ cc_component("cc") {
     sources += [
       "cobalt/async_checker_image_policy.cc",
       "cobalt/async_checker_image_policy.h",
+      "cobalt/direct_picture_tile_coordinator.cc",
+      "cobalt/direct_picture_tile_coordinator.h",
+      "cobalt/direct_tiling_controller.cc",
+      "cobalt/direct_tiling_controller.h",
+      "cobalt/direct_tiling_geometry.cc",
+      "cobalt/direct_tiling_geometry.h",
       "cobalt/parallel_image_decode_worker.cc",
       "cobalt/parallel_image_decode_worker.h",
     ]
@@ -943,6 +949,7 @@ cc_test("cc_unittests") {
   if (is_cobalt) {
     sources += [
       "cobalt/async_checker_image_policy_unittest.cc",
+      "cobalt/direct_tiling_unittest.cc",
       "cobalt/parallel_image_decode_worker_unittest.cc",
       "paint/cobalt_in_process_image_registry_unittest.cc",
     ]

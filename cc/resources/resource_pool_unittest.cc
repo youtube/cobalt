@@ -909,6 +909,133 @@ TEST_F(ResourcePoolTest, TileMemoryMetricsDisabled) {
 
   pool->ReleaseResource(std::move(resource));
 }
-#endif
+
+// Verifies the user experience when scrolling from a shorter shelf row
+// (1792x584) to a taller shelf row (1792x708) alongside active strip tiles
+// (1920x288): on a pool miss, only the superseded smaller shelf texture
+// (1792x584) is evicted and flushed before allocating 1792x708, while
+// orthogonal strip textures (1920x288) are preserved.
+TEST_F(ResourcePoolTest, EvictsSmallerUnusedTextureOnPoolMissAndReusesLarger) {
+  const gfx::Size kStripTile(1920, 288);
+  const gfx::Size kSmallerShelf(1792, 584);
+  const gfx::Size kTallerShelf(1792, 708);
+  const viz::SharedImageFormat format = viz::SinglePlaneFormat::kRGBA_8888;
+  const gfx::ColorSpace color_space = gfx::ColorSpace::CreateSRGB();
+
+  // Populate an orthogonal 1920x288 strip texture and a 1792x584 shelf texture.
+  ResourcePool::InUsePoolResource strip_res = resource_pool_->AcquireResource(
+      kStripTile, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(strip_res);
+  const size_t strip_id = strip_res.unique_id_for_testing();
+  resource_pool_->ReleaseResource(std::move(strip_res));
+
+  ResourcePool::InUsePoolResource small_res = resource_pool_->AcquireResource(
+      kSmallerShelf, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(small_res);
+  resource_pool_->ReleaseResource(std::move(small_res));
+  EXPECT_EQ(2u, resource_pool_->GetTotalResourceCountForTesting());
+
+  // Acquiring 1792x708 evicts only the superseded 1792x584 texture and keeps
+  // the orthogonal 1920x288 strip texture intact.
+  EXPECT_CALL(*context_support_, FlushPendingWork()).Times(1);
+  ResourcePool::InUsePoolResource tall_res = resource_pool_->AcquireResource(
+      kTallerShelf, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(tall_res);
+  const size_t tall_id = tall_res.unique_id_for_testing();
+  EXPECT_EQ(2u, resource_pool_->GetTotalResourceCountForTesting());
+  resource_pool_->ReleaseResource(std::move(tall_res));
+
+  // Both 1920x288 and 1792x708 (reused for 1792x584) remain warm in the pool.
+  ResourcePool::InUsePoolResource reused_strip =
+      resource_pool_->AcquireResource(kStripTile, format, color_space, "",
+                                      /*evict_unused_on_miss=*/true);
+  EXPECT_EQ(strip_id, reused_strip.unique_id_for_testing());
+
+  ResourcePool::InUsePoolResource reused_for_small =
+      resource_pool_->AcquireResource(kSmallerShelf, format, color_space, "",
+                                      /*evict_unused_on_miss=*/true);
+  EXPECT_EQ(tall_id, reused_for_small.unique_id_for_testing());
+  resource_pool_->ReleaseResource(std::move(reused_strip));
+  resource_pool_->ReleaseResource(std::move(reused_for_small));
+}
+
+// Verifies the user experience when a row-to-row scroll animation settles into
+// static direct PictureDrawQuad rendering: calling EvictUnusedResources()
+// immediately reclaims idle tile textures and flushes GPU deletions rather than
+// retaining unused tile VRAM until the 5-second expiration timer fires.
+TEST_F(ResourcePoolTest, EvictUnusedResourcesReclaimsIdleBackingImmediately) {
+  const gfx::Size kShelfSize(1792, 584);
+  const viz::SharedImageFormat format = viz::SinglePlaneFormat::kRGBA_8888;
+  const gfx::ColorSpace color_space = gfx::ColorSpace::CreateSRGB();
+
+  ResourcePool::InUsePoolResource shelf_res =
+      resource_pool_->AcquireResource(kShelfSize, format, color_space);
+  SetBackingOnResource(shelf_res);
+  EXPECT_GT(resource_pool_->GetTotalMemoryUsageForTesting(), 0u);
+
+  resource_pool_->ReleaseResource(std::move(shelf_res));
+  EXPECT_GT(resource_pool_->GetTotalMemoryUsageForTesting(), 0u);
+
+  EXPECT_CALL(*context_support_, FlushPendingWork()).Times(1);
+  resource_pool_->EvictUnusedResources();
+  EXPECT_EQ(0u, resource_pool_->GetTotalMemoryUsageForTesting());
+  EXPECT_EQ(0u, resource_pool_->GetTotalResourceCountForTesting());
+}
+
+// Verifies the user experience on Android TV (where exact-size resource reuse
+// is required) when scrolling from a shorter shelf row (1792x584) to a taller
+// shelf row (1792x708) alongside an active strip tile (1920x288): a pool miss
+// with evict_unused_on_miss still evicts and flushes only the superseded
+// smaller shelf texture while preserving the orthogonal strip and continuing
+// to enforce exact-size reuse.
+TEST_F(ResourcePoolTest,
+       EvictsSmallerUnusedTextureOnPoolMissEvenWhenNonExactReuseDisallowed) {
+  auto exact_pool = std::make_unique<ResourcePool>(
+      resource_provider_.get(), context_provider_.get(), test_task_runner_,
+      ResourcePool::kDefaultExpirationDelay,
+      /*disallow_non_exact_reuse=*/true);
+
+  const gfx::Size kStripTile(1920, 288);
+  const gfx::Size kSmallerShelf(1792, 584);
+  const gfx::Size kTallerShelf(1792, 708);
+  const viz::SharedImageFormat format = viz::SinglePlaneFormat::kRGBA_8888;
+  const gfx::ColorSpace color_space = gfx::ColorSpace::CreateSRGB();
+
+  ResourcePool::InUsePoolResource strip_res = exact_pool->AcquireResource(
+      kStripTile, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(strip_res);
+  const size_t strip_id = strip_res.unique_id_for_testing();
+  exact_pool->ReleaseResource(std::move(strip_res));
+
+  ResourcePool::InUsePoolResource small_res = exact_pool->AcquireResource(
+      kSmallerShelf, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(small_res);
+  exact_pool->ReleaseResource(std::move(small_res));
+  EXPECT_EQ(2u, exact_pool->GetTotalResourceCountForTesting());
+
+  // Acquiring 1792x708 must still evict and flush only the superseded 1792x584
+  // texture while keeping the orthogonal 1920x288 strip texture warm.
+  EXPECT_CALL(*context_support_, FlushPendingWork()).Times(1);
+  ResourcePool::InUsePoolResource tall_res = exact_pool->AcquireResource(
+      kTallerShelf, format, color_space, "", /*evict_unused_on_miss=*/true);
+  SetBackingOnResource(tall_res);
+  const size_t tall_id = tall_res.unique_id_for_testing();
+  EXPECT_EQ(2u, exact_pool->GetTotalResourceCountForTesting());
+  exact_pool->ReleaseResource(std::move(tall_res));
+
+  // Orthogonal strip is still reused by exact match.
+  ResourcePool::InUsePoolResource reused_strip = exact_pool->AcquireResource(
+      kStripTile, format, color_space, "", /*evict_unused_on_miss=*/true);
+  EXPECT_EQ(strip_id, reused_strip.unique_id_for_testing());
+
+  // Non-exact reuse remains strictly disallowed: requesting 1792x584 must not
+  // reuse the larger 1792x708 backing.
+  ResourcePool::InUsePoolResource fresh_small = exact_pool->AcquireResource(
+      kSmallerShelf, format, color_space, "", /*evict_unused_on_miss=*/true);
+  EXPECT_NE(tall_id, fresh_small.unique_id_for_testing());
+  exact_pool->ReleaseResource(std::move(reused_strip));
+  exact_pool->ReleaseResource(std::move(fresh_small));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace cc

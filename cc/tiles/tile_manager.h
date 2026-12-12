@@ -23,6 +23,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/target_color_params.h"
@@ -38,6 +39,11 @@
 #include "gpu/command_buffer/client/client_shared_image.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/common/quads/cobalt_direct_picture_payload.h"
+#include "components/viz/common/quads/picture_draw_quad.h"
+#endif
+
 namespace base {
 namespace trace_event {
 class ConvertableToTraceFormat;
@@ -48,6 +54,12 @@ class TracedValue;
 namespace cc {
 class EvictionTilePriorityQueue;
 class ImageDecodeCache;
+#if BUILDFLAG(IS_COBALT)
+class PictureLayerTilingClient;
+namespace cobalt {
+class DirectPictureTileCoordinator;
+}  // namespace cobalt
+#endif
 class RasterBufferProvider;
 class RasterQueryQueue;
 class TaskGraphRunner;
@@ -147,6 +159,29 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   void DidActivateSyncTree();
   void ClearCheckerImageTracking(bool can_clear_decode_policy_tracking);
   void SetCheckerImagingForceDisabled(bool force_disable);
+#if BUILDFLAG(IS_COBALT)
+  bool HasTileTaskManager() const { return tile_task_manager_ != nullptr; }
+  void ClearDirectPictureCaches();
+  bool HasPendingCheckerInvalidations() const {
+    return checker_image_tracker_.HasPendingInvalidations();
+  }
+  bool HasCheckerImagesPendingSyncTreeActivation() const {
+    return checker_image_tracker_
+        .HasImagesOnCurrentSyncTreePendingActivation();
+  }
+  PaintImageIdFlatSet TakePendingCheckerInvalidationsForDirectPicture() {
+    return checker_image_tracker_.TakePendingInvalidationsForDirectPicture();
+  }
+  void ReleaseDirectPictureSettledCheckerDecodes(
+      const PaintImageIdFlatSet& settled_images) {
+    checker_image_tracker_.ReleaseDirectPictureSettledDecodes(settled_images);
+  }
+  bool HasPendingDirectPictureImageUpdates() const;
+  const cobalt::DirectPictureTileCoordinator*
+  direct_picture_coordinator_for_testing() const {
+    return direct_picture_coordinator_.get();
+  }
+#endif
 
   std::unique_ptr<base::trace_event::ConvertableToTraceFormat>
   BasicStateAsValue() const;
@@ -221,6 +256,11 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   CheckerImageTracker& checker_image_tracker() {
     return checker_image_tracker_;
   }
+#if BUILDFLAG(IS_COBALT)
+  const CheckerImageTracker& checker_image_tracker() const {
+    return checker_image_tracker_;
+  }
+#endif
   DecodedImageTracker& decoded_image_tracker() {
     return decoded_image_tracker_;
   }
@@ -237,6 +277,17 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
                     base::trace_event::ProcessMemoryDump* pmd) override;
+
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<const viz::CobaltDirectPictureImagePayload>
+  CreateDirectPictureImagePayload(
+      const PictureLayerTilingClient* tiling_client,
+      const gfx::Rect& enclosing_layer_rect,
+      float contents_scale_key,
+      WhichTree tree,
+      const TargetColorParams& target_color_params,
+      viz::PictureDrawQuad::ImageAnimationMap* out_image_animation_map);
+#endif
 
  protected:
   friend class Tile;
@@ -290,6 +341,9 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
     // are not necessarily associated with any tile.
     std::vector<DrawImage> extra_prepaint_images;
     CheckerImageTracker::ImageDecodeQueue checker_image_decode_queue;
+#if BUILDFLAG(IS_COBALT)
+    std::vector<DrawImage> direct_picture_images;
+#endif
   };
 
   // Frees the resources of all occluded tiles.
@@ -449,6 +503,12 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   // has completed.
   bool has_pending_queries_ = false;
   base::CancelableOnceClosure check_pending_tile_queries_callback_;
+
+#if BUILDFLAG(IS_COBALT)
+  friend class cobalt::DirectPictureTileCoordinator;
+  std::unique_ptr<cobalt::DirectPictureTileCoordinator>
+      direct_picture_coordinator_;
+#endif
 
   // We need two WeakPtrFactory objects as the invalidation pattern of each is
   // different. The |task_set_finished_weak_ptr_factory_| is invalidated any
