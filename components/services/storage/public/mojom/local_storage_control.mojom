@@ -35,6 +35,12 @@ interface LocalStorageControl {
   // Tells the service to immediately commit any pending operations to disk.
   Flush();
 
+  // Commits pending operations for all loaded storage areas to disk and
+  // reports whether every triggered or in-flight commit succeeded on a
+  // persistent database (returns false when running in memory, without a
+  // backing database, or if any commit fails).
+  FlushWithStatus() => (bool success);
+
   // Returns true if there is any storage area that has pending, un-committed
   // writes.
   NeedsFlushForTesting() => (bool commits_pending);

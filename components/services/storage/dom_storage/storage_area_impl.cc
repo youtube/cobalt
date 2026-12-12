@@ -4,7 +4,10 @@
 
 #include "components/services/storage/dom_storage/storage_area_impl.h"
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
+#include <utility>
 
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -85,10 +88,30 @@ StorageAreaImpl::StorageAreaImpl(AsyncDomStorageDatabase* database,
       &StorageAreaImpl::OnConnectionError, weak_ptr_factory_.GetWeakPtr()));
 }
 
+StorageAreaImpl::PendingCommitWaiter::PendingCommitWaiter(
+    uint64_t target_seq,
+    bool ok,
+    base::OnceCallback<void(bool)> callback)
+    : target_seq(target_seq), ok(ok), callback(std::move(callback)) {}
+
+StorageAreaImpl::PendingCommitWaiter::PendingCommitWaiter(
+    PendingCommitWaiter&& other) = default;
+
+StorageAreaImpl::PendingCommitWaiter&
+StorageAreaImpl::PendingCommitWaiter::operator=(PendingCommitWaiter&& other) =
+    default;
+
+StorageAreaImpl::PendingCommitWaiter::~PendingCommitWaiter() = default;
+
 StorageAreaImpl::~StorageAreaImpl() {
   DCHECK(!has_pending_load_tasks());
   if (commit_batch_)
     CommitChanges();
+  auto waiters = std::move(pending_commit_waiters_);
+  pending_commit_waiters_.clear();
+  for (auto& waiter : waiters) {
+    std::move(waiter.callback).Run(false);
+  }
   if (database_) {
     database_->RemoveCommitter(this);
   }
@@ -155,17 +178,34 @@ void StorageAreaImpl::EnableAggressiveCommitDelay() {
   s_aggressive_flushing_enabled_ = true;
 }
 
-void StorageAreaImpl::ScheduleImmediateCommit() {
+void StorageAreaImpl::ScheduleImmediateCommit(
+    base::OnceCallback<void(bool)> callback) {
   if (!on_load_complete_tasks_.empty()) {
     LoadMap(base::BindOnce(&StorageAreaImpl::ScheduleImmediateCommit,
-                           weak_ptr_factory_.GetWeakPtr()));
+                           weak_ptr_factory_.GetWeakPtr(),
+                           std::move(callback)));
     return;
   }
 
-  if (!database_ || !commit_batch_) {
+  if (!database_) {
+    if (callback) {
+      std::move(callback).Run(false);
+    }
     return;
   }
-  CommitChanges();
+  if (commit_batch_) {
+    CommitChanges();
+  }
+  if (!callback) {
+    return;
+  }
+  if (commit_batches_in_flight_ == 0) {
+    std::move(callback).Run(true);
+    return;
+  }
+  pending_commit_waiters_.emplace_back(
+      completed_commit_seq_ + commit_batches_in_flight_, /*ok=*/true,
+      std::move(callback));
 }
 
 void StorageAreaImpl::OnMemoryDump(const std::string& name,
@@ -836,13 +876,40 @@ StorageAreaImpl::CollectCommit() {
 void StorageAreaImpl::OnCommitComplete(leveldb::Status status) {
   has_committed_data_ = true;
   --commit_batches_in_flight_;
+  ++completed_commit_seq_;
   StartCommitTimer();
 
   if (!status.ok())
     SetCacheMode(CacheMode::KEYS_AND_VALUES);
 
+  std::vector<PendingCommitWaiter> ready_waiters;
+  if (!pending_commit_waiters_.empty()) {
+    for (auto& waiter : pending_commit_waiters_) {
+      if (!status.ok()) {
+        waiter.ok = false;
+      }
+    }
+    auto it = std::stable_partition(
+        pending_commit_waiters_.begin(), pending_commit_waiters_.end(),
+        [this](const PendingCommitWaiter& waiter) {
+          return waiter.target_seq > completed_commit_seq_;
+        });
+    ready_waiters.assign(
+        std::make_move_iterator(it),
+        std::make_move_iterator(pending_commit_waiters_.end()));
+    pending_commit_waiters_.erase(it, pending_commit_waiters_.end());
+  }
+
   // Call before |DidCommit| as delegate can destroy this object.
   UnloadMapIfPossible();
+
+  base::WeakPtr<StorageAreaImpl> weak_this = weak_ptr_factory_.GetWeakPtr();
+  for (auto& waiter : ready_waiters) {
+    std::move(waiter.callback).Run(waiter.ok);
+  }
+  if (!weak_this) {
+    return;
+  }
 
   delegate_->DidCommit(status);
 }

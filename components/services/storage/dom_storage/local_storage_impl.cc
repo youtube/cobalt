@@ -7,12 +7,14 @@
 #include <inttypes.h>
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/barrier_callback.h"
 #include "base/barrier_closure.h"
 #include "base/containers/contains.h"
 #include "base/debug/dump_without_crashing.h"
@@ -40,6 +42,7 @@
 #include "components/services/storage/dom_storage/local_storage_database.pb.h"
 #include "components/services/storage/dom_storage/storage_area_impl.h"
 #include "components/services/storage/public/cpp/constants.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "storage/common/database/database_identifier.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
@@ -460,6 +463,41 @@ void LocalStorageImpl::Flush() {
 
   for (const auto& it : areas_)
     it.second->storage_area()->ScheduleImmediateCommit();
+}
+
+void LocalStorageImpl::FlushWithStatus(FlushWithStatusCallback callback) {
+  callback =
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false);
+  if (connection_state_ == CONNECTION_SHUTDOWN) {
+    std::move(callback).Run(false);
+    return;
+  }
+  if (connection_state_ != CONNECTION_FINISHED) {
+    RunWhenConnected(base::BindOnce(&LocalStorageImpl::FlushWithStatus,
+                                    weak_ptr_factory_.GetWeakPtr(),
+                                    std::move(callback)));
+    return;
+  }
+  if (!database_ || in_memory_) {
+    std::move(callback).Run(false);
+    return;
+  }
+  if (areas_.empty()) {
+    std::move(callback).Run(true);
+    return;
+  }
+  auto barrier = base::BarrierCallback<bool>(
+      areas_.size(),
+      base::BindOnce(
+          [](FlushWithStatusCallback done, std::vector<bool> results) {
+            std::move(done).Run(std::ranges::all_of(results, std::identity{}));
+          },
+          std::move(callback)));
+  for (const auto& it : areas_) {
+    it.second->storage_area()->ScheduleImmediateCommit(
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::OnceCallback<void(bool)>(barrier), false));
+  }
 }
 
 void LocalStorageImpl::NeedsFlushForTesting(
