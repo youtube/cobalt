@@ -103,6 +103,12 @@ class PlatformWindowStarboard : public PlatformWindow,
     kInactive,
   };
 
+  // Updates bounds_ and PlatformScreenStarboard from Starboard-reported sizing.
+  // Notifies the delegate if |notify_bounds_changed| is set and the bounds
+  // changed.
+  void UpdateBoundsFromPlatform(const gfx::Rect& new_bounds,
+                                bool notify_bounds_changed);
+
   // Creates the SbWindow if there isn't one. Returns false if that fails.
   bool CreateSbWindow(bool notify_bounds_changed);
   void EnsureAcceleratedWidgetAvailable();

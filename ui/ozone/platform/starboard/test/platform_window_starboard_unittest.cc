@@ -33,6 +33,9 @@ ui::Event* CreateTestEvent() {
                             gfx::Point(0, 0), base::TimeTicks::Now(), 0, 0);
 }
 
+// Creating the window adopts the size Starboard reports, a native size change
+// is picked up, and Minimize() followed by Restore() recreates the SbWindow at
+// the native size again.
 TEST(PlatformWindowStarboardTest, CreateAndDestroy) {
   PlatformScreenStarboard screen;
   screen.InitScreen();
@@ -57,19 +60,20 @@ TEST(PlatformWindowStarboardTest, CreateAndDestroy) {
   EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
   EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), expected_bounds);
 
-  // Verify Minimize() and Restore() recreate the native window and notify the
-  // delegate if the bounds changed prior to Restore().
-  window->SetBoundsInPixels(kBounds);
+  // Report a native size that differs from the one Starboard created, so that
+  // Restore() below has to change the bounds back.
+  window->ProcessWindowSizeChangedEvent(sb_size.width + 1, sb_size.height + 1);
   EXPECT_EQ(delegate.bounds_changed_count(), 1);
+
+  // Verify Minimize() and Restore() recreate the native window and notify the
+  // delegate that the bounds changed.
   window->Minimize();
   EXPECT_FALSE(window->IsVisible());
   window->Restore();
   EXPECT_TRUE(window->IsVisible());
   EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
   EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), expected_bounds);
-  if (expected_bounds != kBounds) {
-    EXPECT_EQ(delegate.bounds_changed_count(), 2);
-  }
+  EXPECT_EQ(delegate.bounds_changed_count(), 2);
 
   ui::PlatformWindowStarboard::ClearWindowCreatedCallback();
 
@@ -78,23 +82,72 @@ TEST(PlatformWindowStarboardTest, CreateAndDestroy) {
   EXPECT_TRUE(delegate.closed());
 }
 
-TEST(PlatformWindowStarboardTest, SetBoundsInPixels) {
+// A resize requested by Chromium leaves the window and primary display at the
+// size Starboard reports, because an SbWindow cannot be resized after it is
+// created. The delegate is still notified.
+TEST(PlatformWindowStarboardTest, SetBoundsInPixelsPreservesNativeBounds) {
+  PlatformScreenStarboard screen;
+  screen.InitScreen();
+
+  SbWindow created_window = kSbWindowInvalid;
+  ui::PlatformWindowStarboard::SetWindowCreatedCallback(base::BindRepeating(
+      [](SbWindow* out_window, SbWindow window) { *out_window = window; },
+      &created_window));
+
   TestPlatformWindowDelegate delegate;
   constexpr gfx::Rect kInitialBounds(100, 200, 300, 400);
   std::unique_ptr<ui::PlatformWindowStarboard> window =
       std::make_unique<ui::PlatformWindowStarboard>(&delegate, kInitialBounds);
 
-  constexpr gfx::Rect kNewBounds(150, 250, 350, 450);
-  window->SetBoundsInPixels(kNewBounds);
+  EXPECT_TRUE(SbWindowIsValid(created_window));
+  SbWindowSize sb_size{};
+  EXPECT_TRUE(SbWindowGetSize(created_window, &sb_size));
+  const gfx::Rect expected_bounds(kInitialBounds.x(), kInitialBounds.y(),
+                                  sb_size.width, sb_size.height);
 
-  EXPECT_EQ(window->GetBoundsInPixels(), kNewBounds);
+  constexpr gfx::Rect kRequestedBounds(150, 250, 350, 450);
+  window->SetBoundsInPixels(kRequestedBounds);
+  EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
+  EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), expected_bounds);
   EXPECT_EQ(delegate.bounds_changed_count(), 1);
 
-  // Set the same bounds.  The delegate should still be notified.
-  window->SetBoundsInPixels(kNewBounds);
+  window->SetBoundsInPixels(kRequestedBounds);
+  EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
+  EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), expected_bounds);
   EXPECT_EQ(delegate.bounds_changed_count(), 2);
+
+  ui::PlatformWindowStarboard::ClearWindowCreatedCallback();
 }
 
+// A resize requested by Chromium while the window is minimized, when there is
+// no SbWindow, is also ignored, and Restore() brings the window back at the
+// native size.
+TEST(PlatformWindowStarboardTest, SetBoundsInPixelsIgnoredWhileMinimized) {
+  PlatformScreenStarboard screen;
+  screen.InitScreen();
+
+  TestPlatformWindowDelegate delegate;
+  constexpr gfx::Rect kInitialBounds(100, 200, 300, 400);
+  std::unique_ptr<ui::PlatformWindowStarboard> window =
+      std::make_unique<ui::PlatformWindowStarboard>(&delegate, kInitialBounds);
+  const gfx::Rect native_bounds = window->GetBoundsInPixels();
+
+  window->Minimize();
+  EXPECT_FALSE(window->IsVisible());
+
+  constexpr gfx::Rect kRequestedBounds(150, 250, 350, 450);
+  window->SetBoundsInPixels(kRequestedBounds);
+  EXPECT_EQ(window->GetBoundsInPixels(), native_bounds);
+  EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), native_bounds);
+
+  window->Restore();
+  EXPECT_TRUE(window->IsVisible());
+  EXPECT_EQ(window->GetBoundsInPixels(), native_bounds);
+  EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), native_bounds);
+}
+
+// An event dispatched to the window reaches the delegate and stops
+// propagating.
 TEST(PlatformWindowStarboardTest, DispatchEvent) {
   TestPlatformWindowDelegate delegate;
   constexpr gfx::Rect kBounds(100, 200, 300, 400);
@@ -112,6 +165,8 @@ TEST(PlatformWindowStarboardTest, DispatchEvent) {
   delete event;
 }
 
+// A native size change reported by Starboard updates the window bounds and
+// notifies the delegate.
 TEST(PlatformWindowStarboardTest, ProcessWindowSizeChangedEvent) {
   TestPlatformWindowDelegate delegate;
   constexpr gfx::Rect kInitial_bounds(100, 200, 300, 400);
@@ -127,6 +182,9 @@ TEST(PlatformWindowStarboardTest, ProcessWindowSizeChangedEvent) {
   EXPECT_EQ(delegate.bounds_changed_count(), 1);
 }
 
+// With --content-shell-host-window-size set, the window and primary display
+// bounds follow the size Starboard reports, both at creation and after a
+// native size change.
 TEST(PlatformWindowStarboardTest,
      CreateWithHostWindowSizeSwitchUsesRequestedBoundsAndUpdatesScreen) {
   // Append the host window size switch via ScopedCommandLine to exercise the
