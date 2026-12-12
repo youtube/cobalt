@@ -283,6 +283,8 @@ android_library("cobalt_main_java") {
       "apk/app/src/main/java/dev/cobalt/coat/ArtworkLoader.java",
       "apk/app/src/main/java/dev/cobalt/coat/CobaltA11yHelper.java",
       "apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java",
+      "apk/app/src/main/java/dev/cobalt/coat/CobaltExternalNavigationDelegate.java",
+      "apk/app/src/main/java/dev/cobalt/coat/CobaltInterceptNavigationDelegateClient.java",
       "apk/app/src/main/java/dev/cobalt/coat/CobaltMediaSession.java",
       "apk/app/src/main/java/dev/cobalt/coat/NetworkStatus.java",
       "apk/app/src/main/java/dev/cobalt/coat/PlatformError.java",
@@ -305,6 +307,8 @@ android_library("cobalt_main_java") {
       "//cobalt/shell/android:cobalt_shell_jni_headers",
       "//components/cached_flags:java",
       "//components/embedder_support/android:view_java",
+      "//components/external_intents/android:java",
+      "//components/navigation_interception/android:navigation_interception_java",
       "//content/public/android:content_java",
       "//media/capture/video/android:capture_java",
       "//mojo/public/java:base_java",
@@ -369,6 +373,24 @@ android_assets("coat_assets") {
 }
 
 # TODO(b/450024477): just a shared library once jni migration is complete
+# Native side of the JNI used by //components/external_intents and its
+# transitive Java deps. jni_zero requires every native library that packages
+# that Java code to link these.
+source_set("external_intents_natives") {
+  sources = [ "chrome_flags_jni_stubs.cc" ]
+  deps = [
+    "//base",
+    "//chrome/browser/flags:jni_headers",
+  ]
+  public_deps = [
+    "//components/browser_ui/notifications/android",
+    "//components/embedder_support/android:util",
+    "//components/external_intents/android",
+    "//components/messages/android",
+    "//components/messages/android:feature_flags",
+  ]
+}
+
 shared_library_with_jni("libchrobalt") {
   remove_uncalled_jni = true
 
@@ -391,6 +413,7 @@ shared_library_with_jni("libchrobalt") {
     "//gpu/command_buffer/service",
 
     # TODO: what can be removed in the dependencies?
+    ":external_intents_natives",
     "//cobalt/shell:cobalt_shell_app",
     "//cobalt/shell:cobalt_shell_lib",
     "//cobalt/shell:pak",

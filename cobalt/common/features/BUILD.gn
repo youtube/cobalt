@@ -37,6 +37,7 @@ if (is_android) {
     deps = [
       "//base",
       "//cobalt/android:cobalt_feature_map_jni",
+      "//cobalt/browser:features",
     ]
   }
 }
