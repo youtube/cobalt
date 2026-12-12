@@ -145,6 +145,10 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
                      DeleteStorageCallback callback) override {}
   void CleanUpStorage(CleanUpStorageCallback callback) override {}
   void Flush() override { flush_call_count_++; }
+  void FlushWithStatus(FlushWithStatusCallback callback) override {
+    flush_call_count_++;
+    std::move(callback).Run(true);
+  }
   void PurgeMemory() override { purge_memory_call_count_++; }
   void ApplyPolicyUpdates(std::vector<::storage::mojom::StoragePolicyUpdatePtr>
                               policy_updates) override {}

@@ -20,6 +20,7 @@
 #include "base/threading/sequence_bound.h"
 #include "base/trace_event/memory_allocator_dump.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "components/services/storage/dom_storage/async_dom_storage_database.h"
 #include "components/services/storage/dom_storage/dom_storage_database.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
@@ -95,6 +96,9 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
                      DeleteStorageCallback callback) override;
   void CleanUpStorage(CleanUpStorageCallback callback) override;
   void Flush() override;
+#if BUILDFLAG(IS_COBALT)
+  void FlushWithStatus(FlushWithStatusCallback callback) override;
+#endif  // BUILDFLAG(IS_COBALT)
   void NeedsFlushForTesting(NeedsFlushForTestingCallback callback) override;
   void PurgeMemory() override;
   void ApplyPolicyUpdates(

@@ -45,7 +45,11 @@
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <functional>
+
+#include "base/barrier_callback.h"
 #include "base/features.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/leveldatabase/env_chromium.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -483,6 +487,43 @@ void LocalStorageImpl::Flush() {
   for (const auto& it : areas_)
     it.second->storage_area()->ScheduleImmediateCommit();
 }
+
+#if BUILDFLAG(IS_COBALT)
+void LocalStorageImpl::FlushWithStatus(FlushWithStatusCallback callback) {
+  callback =
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false);
+  if (connection_state_ == CONNECTION_SHUTDOWN) {
+    std::move(callback).Run(false);
+    return;
+  }
+  if (connection_state_ != CONNECTION_FINISHED) {
+    RunWhenConnected(base::BindOnce(&LocalStorageImpl::FlushWithStatus,
+                                    weak_ptr_factory_.GetWeakPtr(),
+                                    std::move(callback)));
+    return;
+  }
+  if (!database_ || in_memory_) {
+    std::move(callback).Run(false);
+    return;
+  }
+  if (areas_.empty()) {
+    std::move(callback).Run(true);
+    return;
+  }
+  auto barrier = base::BarrierCallback<bool>(
+      areas_.size(),
+      base::BindOnce(
+          [](FlushWithStatusCallback done, std::vector<bool> results) {
+            std::move(done).Run(std::ranges::all_of(results, std::identity{}));
+          },
+          std::move(callback)));
+  for (const auto& it : areas_) {
+    it.second->storage_area()->ScheduleImmediateCommitWithStatus(
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::OnceCallback<void(bool)>(barrier), false));
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void LocalStorageImpl::NeedsFlushForTesting(
     NeedsFlushForTestingCallback callback) {
