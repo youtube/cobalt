@@ -1,0 +1,4 @@
+#include "a.widl"
+interface b {
+MODULE_IMPORT void destroy(a::Handle h);
+}

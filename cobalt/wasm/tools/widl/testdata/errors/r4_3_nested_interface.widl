@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.3]
+interface r4_3_nested_interface {
+interface inner {}
+}

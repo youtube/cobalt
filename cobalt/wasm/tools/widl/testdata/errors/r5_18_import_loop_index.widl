@@ -1,0 +1,9 @@
+// expect: 6: error: [R5.18]
+// expect: 7: error: [R5.18]
+// expect: 8: error: [R5.18]
+interface r5_18_import_loop_index {
+typedef ARRAY(string) StrList;
+MODULE_IMPORT void f1(ARRAY(string) a, uint32_t* i0);
+MODULE_IMPORT void f2(ARRAY(string) i0);
+MODULE_IMPORT void f3(ARRAY(StrList) a, string i1);
+}

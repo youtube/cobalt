@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.6]
+interface r7_11_export_default_value {
+MODULE_EXPORT void on_tick(uint32_t x = 1);
+}

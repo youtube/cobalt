@@ -1,0 +1,8 @@
+interface runtime {
+const uint32_t ABI_VERSION_MAJOR = 1;
+const uint32_t ABI_VERSION_MINOR = 0;
+const uint32_t MAX_CALLBACK_PARAMS = 5;
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+MODULE_EXPORT void run_vjd(uint32_t id, uint64_t custom_pos, double custom_rate);
+MODULE_EXPORT float run_ff(uint32_t id, float unused_sig_arg);
+}

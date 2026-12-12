@@ -1,0 +1,5 @@
+// expect: 3: error: [R5.3]
+interface r5_3_broken_decl_no_cascade {
+struct Bad_Name { uint32_t x; };
+struct BadName { uint32_t x; };
+}

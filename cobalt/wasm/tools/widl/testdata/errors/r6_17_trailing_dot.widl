@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.17]
+interface r6_17_trailing_dot {
+const double X = 1.;
+}

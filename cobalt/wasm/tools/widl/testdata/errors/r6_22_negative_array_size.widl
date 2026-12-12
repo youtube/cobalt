@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.22]
+interface r6_22_negative_array_size {
+typedef ARRAY(uint8_t, -4) Bad;
+}

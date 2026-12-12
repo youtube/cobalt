@@ -1,0 +1,2 @@
+// expect: 2: warning: [R4.12]
+interface different_name {}

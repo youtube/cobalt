@@ -1,0 +1,4 @@
+// expect: 4: error: [R6.29]
+interface r6_29_struct_missing_semicolon {
+struct Ss { uint32_t x; }
+}

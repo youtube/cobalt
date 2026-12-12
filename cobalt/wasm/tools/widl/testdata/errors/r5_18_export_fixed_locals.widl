@@ -1,0 +1,10 @@
+// expect: 6: error: [R5.18]
+// expect: 7: error: [R5.18]
+// expect: 8: error: [R5.18]
+// expect: 9: error: [R5.18]
+interface r5_18_export_fixed_locals {
+MODULE_EXPORT void e1(ARRAY(string) instance);
+MODULE_EXPORT void e2(ARRAY(string) export_scope);
+MODULE_EXPORT void e3(ARRAY(string) payload);
+MODULE_EXPORT void e4(ARRAY(string) header);
+}

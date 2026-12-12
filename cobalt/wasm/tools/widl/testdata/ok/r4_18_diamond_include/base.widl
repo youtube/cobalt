@@ -1,0 +1,3 @@
+interface base {
+typedef uint32_t Token;
+}

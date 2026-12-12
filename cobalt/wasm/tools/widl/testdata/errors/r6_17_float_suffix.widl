@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.17]
+interface r6_17_float_suffix {
+const float X = 1.5f;
+}

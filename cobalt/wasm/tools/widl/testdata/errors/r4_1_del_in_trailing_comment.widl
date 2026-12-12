@@ -1,0 +1,5 @@
+#include "runtime.widl"
+// expect: 4: error: [R4.1]
+interface r4_1_del_in_trailing_comment {
+const uint32_t X = 1; // ab
+}

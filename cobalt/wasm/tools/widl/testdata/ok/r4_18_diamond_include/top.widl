@@ -1,0 +1,6 @@
+#include "left.widl"
+#include "right.widl"
+#include "base.widl"
+interface top {
+MODULE_IMPORT void combine(base::Token a, left::LeftToken b, right::RightToken c);
+}

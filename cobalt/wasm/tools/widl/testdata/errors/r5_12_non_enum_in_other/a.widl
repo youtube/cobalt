@@ -1,0 +1,3 @@
+interface a {
+struct Box { uint32_t x; };
+}

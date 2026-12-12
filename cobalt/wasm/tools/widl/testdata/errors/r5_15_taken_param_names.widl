@@ -1,0 +1,17 @@
+#include "runtime.widl"
+// expect: 10: error: [R5.15]
+// expect: 11: error: [R5.15]
+// expect: 12: error: [R5.15]
+// expect: 13: error: [R5.15]
+// expect: 14: error: [R5.15]
+// expect: 15: error: [R5.15]
+// expect: 16: error: [R5.15]
+interface r5_15_taken_param_names {
+MODULE_IMPORT void f1(uint32_t size_t);
+MODULE_IMPORT void f2(uint32_t errno);
+MODULE_EXPORT void f3(uint32_t stdin);
+MODULE_EXPORT void f4(uint32_t stdout);
+typedef void Cb5(uint32_t stderr);
+typedef void Cb6(uint32_t linux);
+MODULE_IMPORT void f7(uint32_t unix);
+}

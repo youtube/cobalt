@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.46]
+interface r6_46_callback_in_callback {
+typedef bool Cb1();
+typedef void Cb2(Cb1 inner);
+}
