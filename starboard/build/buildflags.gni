@@ -22,4 +22,13 @@ declare_args() {
   use_starboard_media =
       is_cobalt && current_toolchain != host_toolchain &&
       (!is_starboard || current_toolchain != v8_snapshot_toolchain)
+
+  # Enables experimental support for the AV2 video codec
+  # (kSbMediaVideoCodecAv2) in Starboard (AV2 codec string parsing and MIME
+  # acceptance). Starboard reads it as BUILDFLAG(STARBOARD_ENABLE_AV2) from
+  # //starboard/common:media_buildflags. It is intended to also drive
+  # COBALT_MEDIA_ENABLE_AV2_SUPPORT in //media/starboard. Platforms must also
+  # report AV2 support for AV2 playback.
+  # TODO(b/505744317): Remove once AV2 support is finalized.
+  cobalt_media_enable_av2_support = false
 }
