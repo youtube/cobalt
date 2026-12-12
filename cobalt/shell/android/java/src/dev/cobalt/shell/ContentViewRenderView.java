@@ -8,6 +8,7 @@ import static dev.cobalt.shell.Shell.TAG;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
@@ -16,7 +17,9 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.widget.FrameLayout;
 import org.chromium.base.Log;
@@ -25,6 +28,7 @@ import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.EventForwarder;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.display.DisplayAndroid;
+import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
 
@@ -42,6 +46,12 @@ public class ContentViewRenderView extends FrameLayout {
   private WindowAndroid mWindowAndroid;
 
   private final WindowSurfaceBridge mSurfaceBridge = new WindowSurfaceBridge();
+  private SurfaceView mUiSurfaceView;
+  private SurfaceHolder.Callback mUiSurfaceCallback;
+  private boolean mUiPlaneHidden;
+  private ViewTreeObserver.OnPreDrawListener mPreDrawGuard;
+  private View.OnAttachStateChangeListener mAttachGuard;
+  private View.OnLayoutChangeListener mLayoutGuard;
   protected WebContents mWebContents;
 
   // Viewport size in physical pixels, seeded from window/display bounds before the first layout.
@@ -59,7 +69,6 @@ public class ContentViewRenderView extends FrameLayout {
    */
   public ContentViewRenderView(Context context) {
     super(context);
-
     Log.i(TAG, "ContentViewRenderView: created using WindowSurfaceBridge");
   }
 
@@ -108,6 +117,7 @@ public class ContentViewRenderView extends FrameLayout {
           @Override
           public void surfaceCreated(SurfaceHolder holder) {
             assert mNativeContentViewRenderView != 0;
+            mUiPlaneHidden = false;
             ContentViewRenderViewJni.get()
                 .surfaceCreated(mNativeContentViewRenderView, ContentViewRenderView.this);
 
@@ -117,13 +127,89 @@ public class ContentViewRenderView extends FrameLayout {
           @Override
           public void surfaceDestroyed(SurfaceHolder holder) {
             assert mNativeContentViewRenderView != 0;
+            mUiPlaneHidden = false;
             mSurfaceWidth = 0;
             mSurfaceHeight = 0;
             ContentViewRenderViewJni.get()
                 .surfaceDestroyed(mNativeContentViewRenderView, ContentViewRenderView.this);
           }
         };
-    mSurfaceBridge.connect(surfaceCallback, rootWindow);
+    mSurfaceBridge.connect(
+        surfaceCallback, rootWindow, () -> attachUiSurfaceViewForEglHide(surfaceCallback));
+  }
+
+  private void attachUiSurfaceViewForEglHide(SurfaceHolder.Callback surfaceCallback) {
+    if (mUiSurfaceView != null) {
+      return;
+    }
+    Log.i(TAG, "ContentViewRenderView: switching to child UI SurfaceView (EGL hide)");
+    mUiSurfaceCallback = surfaceCallback;
+    mUiSurfaceView = new SurfaceView(getContext());
+    mUiSurfaceView.setZOrderMediaOverlay(true);
+    mUiSurfaceView.setBackgroundColor(Color.TRANSPARENT);
+    mUiSurfaceView.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+    mUiSurfaceView.getHolder().addCallback(mUiSurfaceCallback);
+    mPreDrawGuard =
+        () -> {
+          if (mUiPlaneHidden) {
+            applyUiSurfaceVisibility(false);
+          }
+          return true;
+        };
+    mAttachGuard =
+        new View.OnAttachStateChangeListener() {
+          @Override
+          public void onViewAttachedToWindow(View v) {
+            if (mPreDrawGuard != null) {
+              v.getViewTreeObserver().addOnPreDrawListener(mPreDrawGuard);
+            }
+          }
+
+          @Override
+          public void onViewDetachedFromWindow(View v) {
+            if (mPreDrawGuard != null) {
+              v.getViewTreeObserver().removeOnPreDrawListener(mPreDrawGuard);
+            }
+          }
+        };
+    mLayoutGuard =
+        (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+          if (mUiPlaneHidden) {
+            applyUiSurfaceVisibility(false);
+          }
+        };
+    mUiSurfaceView.addOnAttachStateChangeListener(mAttachGuard);
+    mUiSurfaceView.addOnLayoutChangeListener(mLayoutGuard);
+    addView(
+        mUiSurfaceView,
+        new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+  }
+
+  private void detachUiSurfaceViewForEglHide() {
+    if (mUiSurfaceView == null) {
+      return;
+    }
+    if (mUiSurfaceCallback != null) {
+      mUiSurfaceView.getHolder().removeCallback(mUiSurfaceCallback);
+      mUiSurfaceCallback = null;
+    }
+    if (mPreDrawGuard != null) {
+      if (mUiSurfaceView.isAttachedToWindow()) {
+        mUiSurfaceView.getViewTreeObserver().removeOnPreDrawListener(mPreDrawGuard);
+      }
+      mPreDrawGuard = null;
+    }
+    if (mAttachGuard != null) {
+      mUiSurfaceView.removeOnAttachStateChangeListener(mAttachGuard);
+      mAttachGuard = null;
+    }
+    if (mLayoutGuard != null) {
+      mUiSurfaceView.removeOnLayoutChangeListener(mLayoutGuard);
+      mLayoutGuard = null;
+    }
+    removeView(mUiSurfaceView);
+    mUiSurfaceView = null;
   }
 
   @Override
@@ -167,7 +253,9 @@ public class ContentViewRenderView extends FrameLayout {
    * resource can be freed.
    */
   public void destroy() {
+    detachUiSurfaceViewForEglHide();
     mSurfaceBridge.disconnect();
+    mUiPlaneHidden = false;
     mSurfaceWidth = 0;
     mSurfaceHeight = 0;
     mWindowAndroid = null;
@@ -242,9 +330,32 @@ public class ContentViewRenderView extends FrameLayout {
    */
   public void setOverlayVideoMode(boolean enabled) {
     int format = enabled ? PixelFormat.TRANSLUCENT : PixelFormat.OPAQUE;
-    mSurfaceBridge.setFormat(format);
+    if (mUiSurfaceView != null) {
+      mUiSurfaceView.getHolder().setFormat(format);
+    } else {
+      mSurfaceBridge.setFormat(format);
+    }
     ContentViewRenderViewJni.get()
         .setOverlayVideoMode(mNativeContentViewRenderView, ContentViewRenderView.this, enabled);
+  }
+
+  @CalledByNative
+  private void setUiPlaneHidden(boolean hidden) {
+    mUiPlaneHidden = hidden;
+    applyUiSurfaceVisibility(!hidden);
+  }
+
+  private void applyUiSurfaceVisibility(boolean visible) {
+    if (mUiSurfaceView == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+      return;
+    }
+    SurfaceControl sc = mUiSurfaceView.getSurfaceControl();
+    if (sc == null || !sc.isValid()) {
+      return;
+    }
+    try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+      t.setVisibility(sc, visible).apply();
+    }
   }
 
   /**
@@ -269,6 +380,7 @@ public class ContentViewRenderView extends FrameLayout {
     private final java.util.List<Runnable> mPendingTasks = new java.util.ArrayList<>();
     private boolean mIsNativeStarted;
     private boolean mIsSurfaceCreatedDispatched;
+    private boolean mUseUiSurfaceViewForEglHide;
 
     private static Window getWindow(WindowAndroid windowAndroid) {
       if (windowAndroid == null || windowAndroid.getActivity() == null) {
@@ -370,7 +482,10 @@ public class ContentViewRenderView extends FrameLayout {
               });
     }
 
-    private void connect(SurfaceHolder.Callback surfaceCallback, WindowAndroid windowAndroid) {
+    private void connect(
+        SurfaceHolder.Callback surfaceCallback,
+        WindowAndroid windowAndroid,
+        Runnable onUseUiSurfaceViewForEglHide) {
       mWindow = getWindow(windowAndroid);
       if (mWindow == null) {
         Log.w(
@@ -390,6 +505,9 @@ public class ContentViewRenderView extends FrameLayout {
           new SurfaceHolder.Callback2() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
+              if (mUseUiSurfaceViewForEglHide) {
+                return;
+              }
               mWindowSurfaceHolder = holder;
               if (!mIsNativeStarted) {
                 mPendingTasks.add(() -> handleSurfaceCreated(holder));
@@ -400,6 +518,9 @@ public class ContentViewRenderView extends FrameLayout {
 
             @Override
             public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+              if (mUseUiSurfaceViewForEglHide) {
+                return;
+              }
               mWindowSurfaceHolder = holder;
               if (!mIsNativeStarted) {
                 mPendingTasks.add(
@@ -423,13 +544,25 @@ public class ContentViewRenderView extends FrameLayout {
 
             @Override
             public void surfaceRedrawNeeded(SurfaceHolder holder) {
-              if (!(surfaceCallback instanceof SurfaceHolder.Callback2)) {
+              if (mUseUiSurfaceViewForEglHide
+                  || !(surfaceCallback instanceof SurfaceHolder.Callback2)) {
                 return;
               }
               ((SurfaceHolder.Callback2) surfaceCallback).surfaceRedrawNeeded(holder);
             }
 
             private void handleSurfaceCreated(SurfaceHolder holder) {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                  && ContentViewRenderViewJni.get().isHideUiPlaneInEglModeEnabled()) {
+                // Keep the Activity Window taken (0-buffer, 0 HWC layers) and hand UI rendering
+                // to a child SurfaceView that can be hidden via SurfaceControl.Transaction.
+                mUseUiSurfaceViewForEglHide = true;
+                mWindowSurfaceHolder = null;
+                mPendingSurfaceFormat = null;
+                mPendingTasks.clear();
+                onUseUiSurfaceViewForEglHide.run();
+                return;
+              }
               Log.i(TAG, "ContentViewRenderView: Surface created");
               ensureSurfaceControl();
               applyPendingSurfaceFormat();
@@ -451,6 +584,7 @@ public class ContentViewRenderView extends FrameLayout {
       mPendingSurfaceFormat = null;
       mPendingTasks.clear();
       mIsSurfaceCreatedDispatched = false;
+      mUseUiSurfaceViewForEglHide = false;
     }
 
     private SurfaceControl getSurfaceControl() {
@@ -458,6 +592,9 @@ public class ContentViewRenderView extends FrameLayout {
     }
 
     private void setFormat(int format) {
+      if (mUseUiSurfaceViewForEglHide) {
+        return;
+      }
       mPendingSurfaceFormat = format;
       applyPendingSurfaceFormat();
     }
@@ -544,5 +681,7 @@ public class ContentViewRenderView extends FrameLayout {
         long nativeContentViewRenderView, ContentViewRenderView caller, boolean enabled);
 
     boolean shouldUseWindowSurfaceControl();
+
+    boolean isHideUiPlaneInEglModeEnabled();
   }
 }
