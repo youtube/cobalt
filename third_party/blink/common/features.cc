@@ -452,12 +452,6 @@ BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
              "CobaltBypassBufferingBytesConsumer",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Bypasses Blink HTMLPreloadScanner and HTMLResourcePreloader in Cobalt
-// since Cobalt UI is a single-page app with dynamically generated DOM.
-BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
-             "CobaltBypassHTMLPreloadScanner",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end
 // devices so that shelf tracks and carousels are promoted to dedicated
 // hardware-composited cc::PictureLayers rather than triggering CPU repaints.
