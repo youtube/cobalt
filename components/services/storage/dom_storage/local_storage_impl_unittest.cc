@@ -1718,4 +1718,77 @@ TEST_F(LocalStorageImplTest, CobaltCommitErrorWipeResultIsRecorded) {
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
+TEST_F(LocalStorageImplTest, FlushWithStatusWhenCleanReturnsTrue) {
+  WaitForDatabaseOpen();
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_TRUE(flush_future.Take());
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusCommitsDirtyAndInFlightWrites) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto key1 = StdStringToUint8Vector("key1");
+  auto value1 = StdStringToUint8Vector("value1");
+  auto key2 = StdStringToUint8Vector("key2");
+  auto value2 = StdStringToUint8Vector("value2");
+
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+
+  base::test::TestFuture<bool> put1;
+  area->Put(key1, value1, std::nullopt, "source", put1.GetCallback());
+  EXPECT_TRUE(put1.Take());
+
+  // Trigger an async flush, then immediately enqueue a second write and wait
+  // via FlushWithStatus() so both in-flight and queued batches are covered.
+  context()->Flush();
+  base::test::TestFuture<bool> put2;
+  area->Put(key2, value2, std::nullopt, "source", put2.GetCallback());
+  EXPECT_TRUE(put2.Take());
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_TRUE(flush_future.Take());
+
+  base::test::TestFuture<bool> needs_flush;
+  context()->NeedsFlushForTesting(needs_flush.GetCallback());
+  EXPECT_FALSE(needs_flush.Take());
+
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(key1, &result));
+  EXPECT_EQ(value1, result);
+  EXPECT_TRUE(DoTestGet(key2, &result));
+  EXPECT_EQ(value2, result);
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseOnCommitFailure) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(base::BindOnce(
+      [](DomStorageDatabase* db) { db->MakeAllCommitsFailForTesting(); }));
+
+  base::test::TestFuture<bool> put_future;
+  area->Put(StdStringToUint8Vector("key"), StdStringToUint8Vector("value"),
+            std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.Take());
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseWhenInMemory) {
+  ResetStorage(base::FilePath());
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.Take());
+}
+
 }  // namespace storage
