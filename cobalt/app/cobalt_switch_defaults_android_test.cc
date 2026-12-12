@@ -47,8 +47,9 @@ TEST(CobaltSwitchDefaultsAndroidTest, DefaultSwitchesApplied) {
             cmd_line.GetSwitchValueASCII(::switches::kAutoplayPolicy));
   EXPECT_EQ("2", cmd_line.GetSwitchValueASCII(::switches::kNumRasterThreads));
   EXPECT_FALSE(cmd_line.HasSwitch(switches::kMaxHttpCacheSize));
-  EXPECT_EQ("--no-decommit-pooled-pages,--no-concurrent-marking",
-            cmd_line.GetSwitchValueASCII(blink::switches::kJavaScriptFlags));
+  EXPECT_EQ(
+      "--no-decommit-pooled-pages,--no-concurrent-marking,--bytecode-old-age=2",
+      cmd_line.GetSwitchValueASCII(blink::switches::kJavaScriptFlags));
   EXPECT_EQ("PreciseMemoryInfo",
             cmd_line.GetSwitchValueASCII(::switches::kEnableBlinkFeatures));
   EXPECT_EQ(
@@ -103,7 +104,7 @@ TEST(CobaltSwitchDefaultsAndroidTest, MergeFeaturesAndFlagsWithUserOverrides) {
       "DeferAudioFocusUntilAudible",
       cmd_line.GetSwitchValueASCII(::switches::kDisableFeatures));
   EXPECT_EQ(
-      "--no-decommit-pooled-pages,--no-concurrent-marking,"
+      "--no-decommit-pooled-pages,--no-concurrent-marking,--bytecode-old-age=2,"
       "--test-flag,--another-flag",
       cmd_line.GetSwitchValueASCII(blink::switches::kJavaScriptFlags));
   EXPECT_EQ("TestBlinkFeature,PreciseMemoryInfo",

@@ -78,7 +78,9 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
        // fragmentation.
        "--no-decommit-pooled-pages,"
        // Disable v8 concurrent marking by default.
-       "--no-concurrent-marking"},
+       "--no-concurrent-marking,"
+       // Flush cold V8 bytecode after 2 GCs (default 6) to cut JS heap on TVs.
+       "--bytecode-old-age=2"},
       // Enable precise memory info so we can make accurate client-side
       // measurements.
       {::switches::kEnableBlinkFeatures, "PreciseMemoryInfo"},
