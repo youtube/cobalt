@@ -36,6 +36,7 @@ namespace {
 
 const std::initializer_list<int> kAllSignals = {SIGUSR1, SIGUSR2, SIGCONT,
                                                 SIGTSTP, SIGPWR,  SIGWINCH};
+const std::initializer_list<int> kStopSignals = {SIGHUP, SIGINT, SIGTERM};
 
 int SignalMask(std::initializer_list<int> signal_ids, int action) {
   sigset_t mask;
@@ -54,51 +55,63 @@ void SetSignalHandler(int signal_id, SignalHandlerFunction handler) {
   action.sa_handler = handler;
   action.sa_flags = 0;
   ::sigemptyset(&action.sa_mask);
+  // Atomically block all suspend and stop signals on handler entry (and restore
+  // the mask on sigreturn) so signals like SIGCONT, SIGPWR, or SIGTERM cannot
+  // nest inside suspend handlers and invert queue order or self-deadlock on
+  // Application::lifecycle_inject_mutex_.
+  if (handler != SIG_DFL && handler != SIG_IGN) {
+    for (auto masked_signal : kAllSignals) {
+      ::sigaddset(&action.sa_mask, masked_signal);
+    }
+    for (auto masked_signal : kStopSignals) {
+      ::sigaddset(&action.sa_mask, masked_signal);
+    }
+  }
 
   ::sigaction(signal_id, &action, nullptr);
 }
 
 void Conceal(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  SbSystemRequestConceal();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (Application::GetIfExists()) {
+    SbSystemRequestConceal();
+  }
 }
 
 void Blur(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  Application::Get()->Blur(nullptr, nullptr);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (auto* app = Application::GetIfExists()) {
+    app->Blur(nullptr, nullptr);
+  }
 }
 
 void Focus(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
   // TODO: Unfreeze or Focus based on state before frozen?
-  Application::Get()->Focus(nullptr, nullptr);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  guard.Focus(nullptr, nullptr);
 }
 
 void Freeze(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  SbSystemRequestFreeze();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (Application::GetIfExists()) {
+    SbSystemRequestFreeze();
+  }
 }
 
 void Stop(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
-  Application::Get()->Stop(0);
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  guard.Stop(0);
 }
 
 void LowMemory(int signal_id) {
-  SignalMask(kAllSignals, SIG_BLOCK);
   LogSignalCaught(signal_id);
-  Application::Get()->InjectLowMemoryEvent();
-  SignalMask(kAllSignals, SIG_UNBLOCK);
+  if (auto* app = Application::GetIfExists()) {
+    app->InjectLowMemoryEvent();
+  }
 }
 
 #if !defined(MSG_NOSIGNAL)
@@ -124,6 +137,10 @@ class SignalHandlerThread : public ::starboard::Thread {
   SignalHandlerThread() : Thread("SignalHandlTh") {}
 
   void Run() override {
+    // Keep process-wide stop signals off SignalHandlTh so they cannot nest with
+    // suspend handlers in either direction and self-deadlock on
+    // Application::lifecycle_inject_mutex_.
+    SignalMask(kStopSignals, SIG_BLOCK);
     SignalMask(kAllSignals, SIG_UNBLOCK);
     while (!WaitForJoin(std::numeric_limits<int64_t>::max())) {
     }
@@ -170,6 +187,7 @@ void UninstallSuspendSignalHandlers() {
   SetSignalHandler(SIGWINCH, SIG_DFL);
   SetSignalHandler(SIGUSR2, SIG_DFL);
   SetSignalHandler(SIGCONT, SIG_DFL);
+  SetSignalHandler(SIGTSTP, SIG_DFL);
   SetSignalHandler(SIGPWR, SIG_DFL);
   ConfigureSignalHandlerThread(false);
 }
