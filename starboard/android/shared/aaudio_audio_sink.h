@@ -106,7 +106,9 @@ class AaudioAudioSink final : public AudioSinkAndroid {
   void* const context_;
 
   std::mutex flush_mutex_;
-  bool flush_requested_ = false;  // Guarded by |flush_mutex_|.
+  // Latched true by Flush() until SetStartTime() resumes playback. Guarded by
+  // |flush_mutex_|.
+  bool flushed_ = false;
   std::atomic<float> volume_ = 1.0f;
   std::atomic<float> playback_rate_ = 1.0f;
   std::atomic_bool quit_ = false;
