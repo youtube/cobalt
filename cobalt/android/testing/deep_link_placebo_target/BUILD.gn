@@ -1,0 +1,34 @@
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/config/android/config.gni")
+import("//build/config/android/rules.gni")
+
+# Test-only "placebo" destination app for outbound deep link end-to-end tests
+# (outbound_deep_link_browsertest.cc). It records every intent it receives in
+# a ContentProvider that the tests read. cobalt_browsertests lists it in
+# additional_apks, so its test runner installs it. See README.md.
+android_apk("cobalt_deep_link_placebo_target_apk") {
+  testonly = true
+  never_incremental = true
+  apk_name = "CobaltDeepLinkPlaceboTarget"
+  android_manifest = "AndroidManifest.xml"
+  sources = [
+    "java/src/dev/cobalt/deeplinkplacebotarget/BrowsableActivity.java",
+    "java/src/dev/cobalt/deeplinkplacebotarget/InternalActivity.java",
+    "java/src/dev/cobalt/deeplinkplacebotarget/ProtectedActivity.java",
+    "java/src/dev/cobalt/deeplinkplacebotarget/ReceivedIntentsProvider.java",
+    "java/src/dev/cobalt/deeplinkplacebotarget/RecordingActivity.java",
+  ]
+}

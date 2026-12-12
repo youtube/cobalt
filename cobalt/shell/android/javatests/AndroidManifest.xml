@@ -30,6 +30,10 @@ limitations under the License.
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- Placebo app used by the outbound deep link E2E browser tests. -->
+    <queries>
+        <package android:name="dev.cobalt.deeplinkplacebotarget" />
+    </queries>
 {% endblock %}
 
 {% block ad_id_permission_block %}{% endblock %}

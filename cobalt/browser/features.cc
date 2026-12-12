@@ -298,5 +298,12 @@ BASE_FEATURE_PARAM(int,
                    "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
                    0);
 
+BASE_FEATURE(kCobaltOutboundDeepLinks,
+             "CobaltOutboundDeepLinks",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+const base::FeatureParam<std::string> kCobaltOutboundDeepLinksAllowedPackages{
+    &kCobaltOutboundDeepLinks, "CobaltOutboundDeepLinks_allowed_packages", ""};
+
 }  // namespace features
 }  // namespace cobalt

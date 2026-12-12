@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+Copyright 2026 The Cobalt Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+<!-- Test-only destination app for Cobalt outbound deep link tests. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.cobalt.deeplinkplacebotarget">
+
+  <!-- Nobody else holds this, so starting ProtectedActivity always throws
+       SecurityException: "installed app failed to launch". -->
+  <permission android:name="dev.cobalt.deeplinkplacebotarget.permission.PROTECTED"
+      android:protectionLevel="signature" />
+
+  <application android:label="Cobalt Deep Link Placebo Target">
+    <!-- Opted in to web links: the happy path. -->
+    <activity android:name=".BrowsableActivity"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="cobalt-placebo" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="placebo.cobalt.test" />
+      </intent-filter>
+      <!-- Custom action and category, for intent:...;action=;category=. -->
+      <intent-filter>
+        <action android:name="dev.cobalt.deeplinkplacebotarget.action.CUSTOM" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <category android:name="dev.cobalt.deeplinkplacebotarget.category.CUSTOM" />
+        <data android:scheme="cobalt-placebo" />
+      </intent-filter>
+      <!-- A MIME type, for intent:...;type=. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="cobalt-placebo-typed" android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+
+    <!-- Exported, but not BROWSABLE: web content must not reach it. -->
+    <activity android:name=".InternalActivity"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="cobalt-placebo-internal" />
+      </intent-filter>
+    </activity>
+
+    <!-- BROWSABLE, but launching it needs a permission the caller lacks. -->
+    <activity android:name=".ProtectedActivity"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:permission="dev.cobalt.deeplinkplacebotarget.permission.PROTECTED"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="cobalt-placebo-protected" />
+      </intent-filter>
+    </activity>
+
+    <!-- Exposes the recorded intents to the tests. -->
+    <provider android:name=".ReceivedIntentsProvider"
+        android:authorities="dev.cobalt.deeplinkplacebotarget.received"
+        android:exported="true" />
+  </application>
+</manifest>
