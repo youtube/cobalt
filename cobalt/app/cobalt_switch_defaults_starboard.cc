@@ -83,7 +83,8 @@ CommandLinePreprocessor::GetCobaltParamSwitchDefaults() {
        "ReclaimPrepaintTilesWhenIdle, "
        "ReclaimOldPrepaintTiles, "
        "WebAudioRemoveAudioDestinationResampler, "
-       "DomStorageSmartFlushing"},
+       "DomStorageSmartFlushing, "
+       "PreventDuplicateImageDecodes"},
   // Force some ozone settings.
 #if BUILDFLAG(IS_OZONE)
       {::switches::kUseGL, "angle"},
