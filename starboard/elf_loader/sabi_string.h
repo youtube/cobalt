@@ -15,14 +15,14 @@
 #ifndef STARBOARD_ELF_LOADER_SABI_STRING_H_
 #define STARBOARD_ELF_LOADER_SABI_STRING_H_
 
-#include "starboard/export.h"
+#include "starboard/configuration.h"
 
 extern "C" {
 
 // Retrieve the SABI ID. The function is exported by all Evergreen
 // binaries for verification purposes. The loader should call it
 // to enforce matching of the Evergreen SABI to its own SABI configuration.
-SB_IMPORT const char* GetEvergreenSabiString();
+SB_EXPORT_PLATFORM const char* GetEvergreenSabiString();
 
 }  // extern "C"
 
