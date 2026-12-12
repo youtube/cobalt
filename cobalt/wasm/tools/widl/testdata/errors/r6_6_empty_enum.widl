@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.6]
+interface r6_6_empty_enum {
+enum Empty {};
+}

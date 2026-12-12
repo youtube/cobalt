@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.6]
+interface r4_6_include_inside_interface {
+#include "runtime.widl"
+}

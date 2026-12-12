@@ -1,0 +1,9 @@
+include_rules = [
+  # The host code of the media APIs asks Starboard: media through
+  # media::SbMediaInterface, the player through media::SbPlayerInterface, and
+  # the rest directly. The buffers of a buffer store are in memory of the
+  # media allocator of //media.
+  "+media/base",
+  "+media/starboard/sbplayer_interface.h",
+  "+starboard",
+]

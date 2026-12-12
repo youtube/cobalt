@@ -1,0 +1,4 @@
+// expect: 3: error: [-]
+interface r8_1_anonymous_struct {
+struct { uint32_t x; };
+}

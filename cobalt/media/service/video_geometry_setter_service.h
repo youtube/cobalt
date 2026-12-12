@@ -59,6 +59,19 @@ class VideoGeometrySetterService final
       void(mojo::PendingReceiver<mojom::VideoGeometryChangeSubscriber>)>
   GetBindSubscriberCallback();
 
+  // Cobalt runs in a single process, so code outside the GPU service can
+  // subscribe to the service without going through its owner. The owner calls
+  // SetAsInProcessService(), on the sequence of the service, to make this
+  // service the one that BindSubscriberInProcess() binds to, until the
+  // service is destroyed.
+  void SetAsInProcessService();
+  // Binds |pending_receiver| to the in-process service. Can be called on any
+  // sequence. |pending_receiver| is dropped if there is no in-process service,
+  // e.g., in a process that doesn't have the GPU service.
+  static void BindSubscriberInProcess(
+      mojo::PendingReceiver<mojom::VideoGeometryChangeSubscriber>
+          pending_receiver);
+
  private:
   // What a VideoGeometryChangeClient is told about its video hole: its geometry
   // and its z-index (stacking order).
@@ -89,6 +102,9 @@ class VideoGeometrySetterService final
       const base::UnguessableToken overlay_plane_id);
 
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
+
+  // Whether SetAsInProcessService() was called on this service.
+  bool is_in_process_service_ = false;
 
   base::flat_map<base::UnguessableToken,
                  mojo::Remote<mojom::VideoGeometryChangeClient>>

@@ -1,0 +1,2 @@
+// expect: 3: error: [R4.3]
+#include "runtime.widl"

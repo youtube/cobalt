@@ -120,6 +120,11 @@ void CobaltContentGpuClient::CreateVideoGeometrySetterService() {
           new media::VideoGeometrySetterService,
           base::OnTaskRunnerDeleter(
               base::SingleThreadTaskRunner::GetCurrentDefault()));
+  // Cobalt runs in a single process. This lets the web player of a <video>
+  // that shows the video of a Wasm host player, which lives in the renderer,
+  // subscribe to the geometry of its video hole, the same way a
+  // StarboardRenderer does for a regular <video>.
+  video_geometry_setter_service_->SetAsInProcessService();
 }
 
 }  // namespace cobalt

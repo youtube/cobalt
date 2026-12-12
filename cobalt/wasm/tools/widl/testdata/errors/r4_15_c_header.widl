@@ -1,0 +1,3 @@
+// expect: 2: error: [R4.15]
+#include "stdint.h"
+interface r4_15_c_header {}

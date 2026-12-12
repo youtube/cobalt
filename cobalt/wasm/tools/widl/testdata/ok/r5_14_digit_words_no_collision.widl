@@ -1,0 +1,12 @@
+// R5.14: `H264V2` and `H264v2` are two names, and the enumerator `OK` of
+// `H264V2` is `..._H264_V2_OK`, which is not the constant `H264V2_OK`.
+#include "runtime.widl"
+interface r5_14_digit_words_no_collision {
+struct H264V2 { uint32_t a; };
+struct H264v2 { uint32_t b; };
+enum A1B2 { OK = 0 };
+const uint32_t A1B2_OK = 1;
+typedef void V1A2(uint32_t a);
+typedef void V1a2(uint32_t a);
+MODULE_IMPORT void f(H264V2* a, H264v2* b, A1B2 c, V1A2 d, V1a2 e);
+}

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.12]
+interface r6_12_const_missing_equals {
+const uint32_t X 10;
+}

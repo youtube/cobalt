@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.46]
+interface r6_46_callback_with_star {
+typedef bool Cb();
+MODULE_IMPORT void f(Cb* on_ready);
+}

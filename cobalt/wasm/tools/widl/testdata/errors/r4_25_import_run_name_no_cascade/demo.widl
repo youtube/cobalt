@@ -1,0 +1,5 @@
+#include "runtime.widl"
+interface demo {
+typedef void Cb(uint32_t x);
+MODULE_IMPORT void f(Cb c);
+}

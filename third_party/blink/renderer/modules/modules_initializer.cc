@@ -61,6 +61,9 @@
 #include "third_party/blink/renderer/modules/device_orientation/device_orientation_inspector_agent.h"
 #if BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/cobalt/cobalt_lifecycle_controller.h"
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "third_party/blink/renderer/modules/cobalt/wasm/wasm_web_media_player_impl.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #endif
 #include "third_party/blink/renderer/modules/document_metadata/document_metadata_server.h"
 #include "third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.h"
@@ -367,6 +370,17 @@ std::unique_ptr<WebMediaPlayer> ModulesInitializer::CreateWebMediaPlayer(
     HTMLMediaElement& html_media_element,
     const WebMediaPlayerSource& source,
     WebMediaPlayerClient* media_player_client) const {
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  // An element whose URL has a video surface id shows the video of a Wasm
+  // host player: a player that a guest module of the Cobalt Wasm IDL makes.
+  // Its web player plays nothing, and needs nothing of the embedder.
+  if (std::unique_ptr<WebMediaPlayer> wasm_web_media_player =
+          WasmWebMediaPlayerImpl::MaybeCreate(html_media_element, source,
+                                              media_player_client)) {
+    return wasm_web_media_player;
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+
   HTMLMediaElementEncryptedMedia& encrypted_media =
       HTMLMediaElementEncryptedMedia::From(html_media_element);
   WebString sink_id(

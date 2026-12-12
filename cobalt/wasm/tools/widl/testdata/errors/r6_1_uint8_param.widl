@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.1]
+interface r6_1_uint8_param {
+MODULE_IMPORT void f(uint8_t b);
+}

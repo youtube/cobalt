@@ -1,0 +1,7 @@
+// expect: 6: error: [R4.24]
+interface runtime {
+const uint32_t ABI_VERSION_MAJOR = 1;
+const uint32_t ABI_VERSION_MINOR = 0;
+const uint32_t MAX_CALLBACK_PARAMS = 5;
+MODULE_IMPORT uint32_t take(uint32_t dst, uint32_t size);
+}

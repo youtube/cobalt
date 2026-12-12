@@ -1,0 +1,692 @@
+#!/usr/bin/env python3
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Direct unit tests for `widl.emit_rust`."""
+
+import os
+import re
+import struct
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+
+_TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+_TOOLS_DIR = os.path.dirname(os.path.dirname(_TESTS_DIR))
+for _p in (_TOOLS_DIR, _TESTS_DIR):
+  if _p not in sys.path:
+    sys.path.insert(0, _p)
+
+# Reason: sys.path must be configured before importing local test/widl modules.
+# pylint: disable=wrong-import-position
+import testing_util
+from widl import emit_rust
+# pylint: enable=wrong-import-position
+
+
+def _use_lines(text):
+  return [line for line in text.splitlines() if line.startswith('use ')]
+
+
+class RustLibUsesAndOrderTest(unittest.TestCase):
+  """G8.1 to G8.5: `lib.rs`, `use` lines, and item order across the 3 files."""
+
+  def test_lib_rs_and_file_set_g8_2(self):
+    files = {
+        'runtime.widl': testing_util.runtime_text(),
+        'empty.widl': 'interface empty {}\n',
+        'zeta.widl': 'interface zeta { const uint32_t X = 1; }\n',
+        'alpha.widl': 'interface alpha { const uint32_t Y = 2; }\n',
+    }
+    mod, rep = testing_util.analyze_files(
+        files,
+        order=['runtime.widl', 'empty.widl', 'zeta.widl', 'alpha.widl'],
+        support_modules=('wire', 'callbacks'))
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod, ('wire', 'callbacks')).files()
+
+    self.assertEqual(
+        sorted(rs.keys()), [
+            'alpha.rs',
+            'alpha_glue.rs',
+            'alpha_raw.rs',
+            'lib.rs',
+            'runtime.rs',
+            'runtime_glue.rs',
+            'runtime_raw.rs',
+            'zeta.rs',
+            'zeta_glue.rs',
+            'zeta_raw.rs',
+        ])
+    lib = rs['lib.rs']
+    self.assertIn('#![no_std]\n\nextern crate alloc;', lib)
+    self.assertIn(
+        '#[allow(dead_code)]\nmod callbacks;\n'
+        '#[allow(dead_code)]\nmod wire;', lib)
+    # Interface modules are declared in alphabetical order, omitting `empty`.
+    self.assertNotIn('empty', lib)
+    self.assertIn(
+        'pub mod alpha;\nmod alpha_glue;\nmod alpha_raw;\n'
+        'pub mod runtime;\nmod runtime_glue;\nmod runtime_raw;\n'
+        'pub mod zeta;\nmod zeta_glue;\nmod zeta_raw;', lib)
+
+  def test_lib_rs_with_and_without_support_dir(self):
+    mod, rep = testing_util.analyze_idl(
+        'interface demo { const uint32_t X = 1; }\n',
+        support_modules=('wire', 'callbacks'))
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+
+    lib_default = emit_rust.RustEmitter(mod,
+                                        ('wire', 'callbacks')).files()['lib.rs']
+    self.assertIn(
+        '#[allow(dead_code)]\nmod callbacks;\n'
+        '#[allow(dead_code)]\nmod wire;', lib_default)
+    self.assertNotIn('#[path', lib_default)
+
+    lib_parent = emit_rust.RustEmitter(
+        mod, ('wire', 'callbacks'), support_dir='..').files()['lib.rs']
+    self.assertIn(
+        '#[allow(dead_code)]\n#[path = "../callbacks.rs"]\nmod callbacks;\n'
+        '#[allow(dead_code)]\n#[path = "../wire.rs"]\nmod wire;', lib_parent)
+
+    lib_sub = emit_rust.RustEmitter(
+        mod, ('wire', 'callbacks'), support_dir='../support').files()['lib.rs']
+    self.assertIn(
+        '#[allow(dead_code)]\n#[path = "../support/callbacks.rs"]\n'
+        'mod callbacks;\n'
+        '#[allow(dead_code)]\n#[path = "../support/wire.rs"]\n'
+        'mod wire;', lib_sub)
+
+  def test_license_header_and_regen_paragraph_in_all_rust_files(self):
+    expected_license = (
+        '// Copyright 2026 The Cobalt Authors. All Rights Reserved.\n'
+        '//\n'
+        '// Licensed under the Apache License, Version 2.0 (the "License");\n'
+        '// you may not use this file except in compliance with the License.\n'
+        '// You may obtain a copy of the License at\n'
+        '//\n'
+        '//     http://www.apache.org/licenses/LICENSE-2.0\n'
+        '//\n'
+        '// Unless required by applicable law or agreed to in writing, '
+        'software\n'
+        '// distributed under the License is distributed on an "AS IS" '
+        'BASIS,\n'
+        '// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or '
+        'implied.\n'
+        '// See the License for the specific language governing permissions '
+        'and\n'
+        '// limitations under the License.\n'
+        '\n')
+    expected_regen_one = (
+        '//!\n'
+        '//! To change this file, change the IDL file and run\n'
+        '//! cobalt/wasm/tools/regen.py.\n')
+    expected_regen_all = (
+        '//!\n'
+        '//! To change this file, change the IDL files and run\n'
+        '//! cobalt/wasm/tools/regen.py.\n')
+    files = {
+        'runtime.widl':
+            testing_util.runtime_text(),
+        'demo.widl': ('#include "runtime.widl"\n'
+                      '// Demo interface doc.\n'
+                      'interface demo {\n'
+                      'struct Item { string label; };\n'
+                      'MODULE_IMPORT void put(Item item);\n'
+                      'MODULE_EXPORT void got(Item item);\n'
+                      '}\n'),
+        # `bare` has only a variable-array typedef, so all three generated
+        # files (`bare.rs`, `bare_raw.rs`, `bare_glue.rs`) have empty bodies.
+        'bare.widl': ('#include "runtime.widl"\n'
+                      'interface bare {\n'
+                      'typedef ARRAY(uint8_t) Blob;\n'
+                      '}\n'),
+    }
+    mod, rep = testing_util.analyze_files(files)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod, ('callbacks', 'wire'), '..').files()
+
+    self.assertEqual(
+        sorted(rs.keys()), [
+            'bare.rs',
+            'bare_glue.rs',
+            'bare_raw.rs',
+            'demo.rs',
+            'demo_glue.rs',
+            'demo_raw.rs',
+            'lib.rs',
+            'runtime.rs',
+            'runtime_glue.rs',
+            'runtime_raw.rs',
+        ])
+    for name, text in rs.items():
+      with self.subTest(file=name):
+        self.assertTrue(text.startswith(expected_license), name)
+        after_license = text[len(expected_license):]
+        self.assertNotIn('\r', text)
+        self.assertTrue(text.endswith('\n'))
+        self.assertFalse(text.endswith('\n\n'))
+        for line in text.splitlines():
+          self.assertFalse(line.endswith(' '), f'{name}: {line!r}')
+        if name == 'lib.rs':
+          self.assertTrue(
+              after_license.startswith(
+                  '//! Generated, once for all IDL files.'), name)
+          self.assertIn(expected_regen_all + '#![no_std]\n', after_license)
+        else:
+          src_name = name.split('.')[0].split('_')[0] + '.widl'
+          self.assertTrue(
+              after_license.startswith(f'//! Generated from {src_name}. '),
+              name)
+          first_block = after_license.split('\n\n', 1)[0].rstrip('\n') + '\n'
+          self.assertTrue(first_block.endswith(expected_regen_one), first_block)
+          self.assertNotIn('IDL files', first_block)
+
+    # Interface doc appears after the `//!` regen paragraph in `demo.rs`.
+    self.assertIn(expected_regen_one + '\n// Demo interface doc.\n',
+                  rs['demo.rs'])
+
+    # Empty-body files contain only the license + blank line + `//!` comment.
+    for empty_name in ('bare.rs', 'bare_raw.rs', 'bare_glue.rs'):
+      text = rs[empty_name]
+      self.assertTrue(text.endswith(expected_regen_one), empty_name)
+      self.assertEqual(_use_lines(text), [])
+      self.assertNotIn('pub ', text)
+
+  def test_use_lines_sorting_grouping_and_no_unused_uses_g8_1(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'enum Tag { ONE = 1 };\n'
+             'struct Meta { uint32_t id; };\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'struct Item { other::Meta m; other::Tag t; };\n'
+            'MODULE_EXPORT void on_item(other::Meta m, other::Tag t);\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+
+    # In `demo.rs`, multiple symbols from `crate::other` are merged & sorted.
+    self.assertEqual(
+        _use_lines(rs['demo.rs']),
+        ['use crate::other::{CobaltOtherMeta, CobaltOtherTag};'])
+
+    # In `demo_raw.rs`, `core::mem::offset_of` comes in its own group before
+    # `crate::...` lines, separated by a blank line.
+    raw_text = rs['demo_raw.rs']
+    self.assertIn(
+        'use core::mem::offset_of;\n\n'
+        'use crate::demo::CobaltDemoItem;\n'
+        'use crate::demo_glue;\n'
+        'use crate::wire::assert_slice_layout;', raw_text)
+
+    # In `demo_glue.rs`, the declaration of the app's function and the header
+    # of the payload use both names, so both are in the `use` line. The macro
+    # is expanded in the app's crate, so it writes `$crate::other::...`.
+    glue = rs['demo_glue.rs']
+    self.assertEqual(
+        _use_lines(glue), [
+            'use crate::other::{CobaltOtherMeta, CobaltOtherTag};',
+            'use crate::payload::Payload;'
+        ])
+    self.assertIn(
+        'safe fn __cobalt_demo_on_item(m: &CobaltOtherMeta, '
+        't: CobaltOtherTag);', glue)
+    self.assertIn('m: CobaltOtherMeta,', glue)
+    self.assertIn('$crate::other::CobaltOtherMeta', glue)
+
+  def test_ordering_in_api_raw_and_glue_files_g8_3_to_g8_5(self):
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'const uint32_t C1 = 1;\n'
+           'const uint32_t C2 = 2;\n'
+           'enum Mode { A = 0 };\n'
+           'struct PlainStruct { uint32_t x; };\n'
+           'struct IndStruct { string label; };\n'
+           'typedef void Cb(uint32_t x);\n'
+           'MODULE_EXPORT void exp_fn(IndStruct s);\n'
+           'MODULE_IMPORT Mode imp_fn(PlainStruct s, Cb c);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+
+    api = rs['demo.rs']
+    self.assertIn(
+        'pub const COBALT_DEMO_C1: u32 = 1;\n'
+        'pub const COBALT_DEMO_C2: u32 = 2;', api)
+    self.assertTrue(
+        api.index('pub const COBALT_DEMO_C1') < api.index(
+            'pub enum CobaltDemoMode') < api.index('pub fn cobalt_demo_imp_fn(')
+        < api.index('pub trait CobaltDemoExports {') < api.index(
+            'pub use crate::cobalt_demo_exports;'))
+
+    raw = rs['demo_raw.rs']
+    self.assertTrue(
+        raw.index('size_of::<CobaltDemoPlainStruct>()') < raw.index(
+            'assert_slice_layout::<CobaltDemoMode>') < raw.index(
+                '#[link(wasm_import_module = "cobalt_demo")]') < raw.index(
+                    'pub extern "C" fn cobalt_demo_exp_fn('))
+
+    glue = rs['demo_glue.rs']
+    self.assertTrue(
+        glue.index('fn from_raw(') < glue.index('unsafe fn resolve(') <
+        glue.index('fn new_cobalt_demo_cb(') < glue.index(
+            'pub(crate) fn cobalt_demo_imp_fn(') < glue.index(
+                'unsafe extern "Rust" {') < glue.index(
+                    'pub(crate) fn cobalt_demo_exp_fn(') < glue.index(
+                        'macro_rules! cobalt_demo_exports {'))
+
+
+class RustGlueOfBasicInterfaceTest(unittest.TestCase):
+  """The glue of `testing_util.BASIC_IDL`, function by function (17.8)."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.BASIC_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.files = emit_rust.RustEmitter(mod).files()
+    cls.glue = cls.files['demo_glue.rs']
+
+  def test_import_passes_each_argument_as_wasm_values(self):
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_load(url: &str, data: &[u8], '
+        'out: &mut CobaltDemoInfo, buffer: &mut [u32], s: CobaltDemoState, '
+        'cb: &CobaltDemoReadyCallback) -> bool {\n'
+        '// SAFETY: the addresses are valid for the call '
+        '(R12.4, R12.5, R12.6, R12.7).\n'
+        'let result_ = unsafe { demo_raw::cobalt_demo_load('
+        # A string and an array: the address, and then the count.
+        'url.as_ptr() as u32, url.len() as u32, '
+        'data.as_ptr() as u32, data.len() as u32, '
+        # `T*` and `ARRAY(T)*`: the guest's own data, to be changed.
+        'out as *mut CobaltDemoInfo as u32, '
+        'buffer.as_mut_ptr() as u32, buffer.len() as u32, '
+        # An enum as its value, and a callback as its id.
+        's as u32, cb.id) };\n'
+        'result_ != 0\n'
+        '}\n',
+        self.glue)
+
+  def test_imports_with_an_enum_result_and_with_none(self):
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_get_state() -> CobaltDemoState {\n'
+        'let result_ = unsafe { demo_raw::cobalt_demo_get_state() };\n'
+        'CobaltDemoState::from_raw(result_)\n'
+        '}\n', self.glue)
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_stop() {\n'
+        'unsafe { demo_raw::cobalt_demo_stop() }\n'
+        '}\n', self.glue)
+
+  def test_export_takes_the_payload_and_checks_the_enum(self):
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_on_event(payload_size: u32) -> u32 {\n'
+        '#[repr(C)]\n'
+        "struct Header_<'a> {\n"
+        "name: &'a str,\n"
+        # An enum of the header is a `u32` until `from_raw` has looked at it.
+        's: u32,\n'
+        "infos: &'a [CobaltDemoInfo],\n"
+        '}\n',
+        self.glue)
+    self.assertIn(
+        'let header_ = unsafe {\n'
+        "let at_ = payload_.header_ptr::<Header_<'_>>();\n"
+        'payload_.resolve_str(&raw mut (*at_).name);\n'
+        'payload_.resolve_slice(&raw mut (*at_).infos);\n'
+        "payload_.header::<Header_<'_>>()\n"
+        '};\n'
+        'let result_ = __cobalt_demo_on_event(header_.name, '
+        'CobaltDemoState::from_raw(header_.s), header_.infos);\n'
+        'result_ as u32\n'
+        '}\n', self.glue)
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_on_tick(n: u32) -> u32 {\n'
+        'let result_ = __cobalt_demo_on_tick(n);\n'
+        'result_ as u32\n'
+        '}\n', self.glue)
+
+  def test_macro_of_the_exports(self):
+    self.assertIn(
+        'unsafe extern "Rust" {\n'
+        'safe fn __cobalt_demo_on_event(name: &str, s: CobaltDemoState, '
+        'infos: &[CobaltDemoInfo]) -> CobaltDemoState;\n'
+        'safe fn __cobalt_demo_on_tick(n: u32) -> bool;\n'
+        '}\n', self.glue)
+    self.assertIn(
+        '#[macro_export]\n'
+        'macro_rules! cobalt_demo_exports {\n'
+        '($app:ty) => {\n'
+        'const _: () = {\n'
+        '#[unsafe(no_mangle)]\n'
+        'fn __cobalt_demo_on_event(name_: &str, '
+        's_: $crate::demo::CobaltDemoState, '
+        'infos_: &[$crate::demo::CobaltDemoInfo]) -> '
+        '$crate::demo::CobaltDemoState {\n'
+        '<$app as $crate::demo::CobaltDemoExports>::cobalt_demo_on_event('
+        'name_, s_, infos_)\n'
+        '}\n'
+        '\n'
+        '#[unsafe(no_mangle)]\n'
+        'fn __cobalt_demo_on_tick(n_: u32) -> bool {\n'
+        '<$app as $crate::demo::CobaltDemoExports>::cobalt_demo_on_tick(n_)\n'
+        '}\n'
+        '};\n'
+        '};\n'
+        '}\n', self.glue)
+
+  def test_float_constant_with_a_whole_value(self):
+    self.assertIn('pub const COBALT_DEMO_WHOLE: f32 = 4.0;',
+                  self.files['demo.rs'])
+
+
+class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
+  """R17.39, R17.43, G8.6, G7.5: `f_`, `from_raw` dead_code, `runtime` types."""
+
+  def test_closure_f_underscore_and_result_conversion_r17_39(self):
+    rt = testing_util.runtime_text(
+        'MODULE_EXPORT uint32_t run_iii(uint32_t id, uint32_t a0, '
+        'uint32_t a1);\n'
+        'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n')
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'enum Mood { CALM = 0, WILD = 1 };\n'
+           'typedef Mood MoodCb(Mood previous, bool f);\n'
+           'typedef uint32_t U32Cb(uint32_t f);\n'
+           'MODULE_IMPORT void listen(MoodCb a, U32Cb b);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl, runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+
+    # `<interface>.rs` uses `f` on `pub fn new(f: ...)`:
+    self.assertIn(
+        'pub fn new(f: impl FnMut(CobaltDemoMood, bool) -> '
+        "CobaltDemoMood + 'static) -> CobaltDemoMoodCb {\n"
+        'demo_glue::new_cobalt_demo_mood_cb(f)', rs['demo.rs'])
+
+    # `<interface>_glue.rs` uses `mut f_`, avoiding collision with param `f`,
+    # and converts enum result via `let result_ = f_(...); result_ as u32`:
+    glue = rs['demo_glue.rs']
+    self.assertIn(
+        'pub(crate) fn new_cobalt_demo_mood_cb(mut f_: '
+        'impl FnMut(CobaltDemoMood, bool) -> CobaltDemoMood + \'static) '
+        '-> CobaltDemoMoodCb {\n'
+        'let run_ = move |(previous, f,): (u32, u32,)| -> u32 {\n'
+        'let result_ = f_(CobaltDemoMood::from_raw(previous), f != 0);\n'
+        'result_ as u32\n'
+        '};', glue)
+    # `u32` result needs no `let result_` conversion:
+    self.assertIn('let run_ = move |(f,): (u32,)| -> u32 {\n'
+                  'f_(f)\n'
+                  '};', glue)
+
+  def test_allow_dead_code_on_from_raw_g8_6(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'enum UncheckedFieldEnum { A = 0 };\n'
+             'enum CheckedCrossCbEnum { B = 0 };\n'
+             'struct BoxStruct { UncheckedFieldEnum e; };\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'enum UncheckedImpParamEnum { C = 0 };\n'
+            'enum CheckedImpResEnum { D = 0 };\n'
+            'enum CheckedExpParamEnum { E = 0 };\n'
+            'typedef void Cb(other::CheckedCrossCbEnum x);\n'
+            'MODULE_IMPORT CheckedImpResEnum imp('
+            'UncheckedImpParamEnum p, other::BoxStruct b, Cb c);\n'
+            'MODULE_EXPORT void exp(CheckedExpParamEnum e);\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+
+    other_glue = rs['other_glue.rs']
+    demo_glue = rs['demo_glue.rs']
+    self.assertIn(
+        'impl CobaltOtherUncheckedFieldEnum {\n'
+        '#[allow(dead_code)]\n'
+        'pub(crate) fn from_raw(', other_glue)
+    self.assertIn(
+        'impl CobaltOtherCheckedCrossCbEnum {\n'
+        'pub(crate) fn from_raw(', other_glue)
+    self.assertIn(
+        'impl CobaltDemoUncheckedImpParamEnum {\n'
+        '#[allow(dead_code)]\n'
+        'pub(crate) fn from_raw(', demo_glue)
+    self.assertIn(
+        'impl CobaltDemoCheckedImpResEnum {\n'
+        'pub(crate) fn from_raw(', demo_glue)
+    self.assertIn(
+        'impl CobaltDemoCheckedExpParamEnum {\n'
+        'pub(crate) fn from_raw(', demo_glue)
+
+  def test_types_and_callbacks_declared_in_runtime_r17_43(self):
+    rt = ('interface runtime {\n'
+          'const uint32_t ABI_VERSION_MAJOR = 1;\n'
+          'const uint32_t ABI_VERSION_MINOR = 0;\n'
+          'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
+          'enum Status { OK = 0, FAIL = 1 };\n'
+          'struct Packet { string tag; };\n'
+          'typedef void TickCb(uint32_t step);\n'
+          'typedef bool MsgCb(Packet p, Status s);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
+          'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n'
+          '}\n')
+    demo = ('#include "runtime.widl"\n'
+            'interface demo {\n'
+            'MODULE_IMPORT void watch(TickCb on_tick, MsgCb on_msg);\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(
+        mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+
+    rt_rs = rs['runtime.rs']
+    rt_glue = rs['runtime_glue.rs']
+    self.assertIn('runtime_glue::new_cobalt_runtime_tick_cb(f)', rt_rs)
+    self.assertIn('runtime_glue::new_cobalt_runtime_msg_cb(f)', rt_rs)
+    self.assertNotIn('use crate::runtime_glue;', rt_glue)
+    self.assertNotIn('runtime_glue::CALLBACKS_', rt_glue)
+    self.assertIn('impl CobaltRuntimeStatus {\npub(crate) fn from_raw(',
+                  rt_glue)
+    self.assertIn("impl CobaltRuntimePacket<'_> {", rt_glue)
+    self.assertIn('CobaltRuntimeTickCb { id: CALLBACKS_VI.register(run_) }',
+                  rt_glue)
+    self.assertIn('CALLBACKS_VI.unregister(self.id);', rt_glue)
+    self.assertIn('CobaltRuntimeMsgCb { id: CALLBACKS_II.register(run_) }',
+                  rt_glue)
+
+  def test_constants_comments_no_alignas_and_testdata(self):
+    idl = ('// Interface doc.\n'
+           'interface demo {\n'
+           '// Constant doc.\n'
+           'const int64_t MIN_I64 = -(1 << 63); // min val\n'
+           'const uint64_t MAX_U64 = (1 << 63) | ((1 << 63) - 1);\n'
+           'const string GREET = "hi";\n'
+           'const float MAX_FLOAT = '
+           '340282346638528859811704183484516925440.0;\n'
+           'const float SUBNORMAL_MIN = '
+           '0.000000000000000000000000000000000000000000001401298464324817;\n'
+           'struct WidePlain { bool flag; int64_t val; };\n'
+           'struct WideInd { string name; double score; };\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+    for fname, text in rs.items():
+      self.assertNotIn('alignas', text, fname)
+      self.assertNotIn('align(', text, fname)
+
+    demo_rs = rs['demo.rs']
+    self.assertIn('// Interface doc.', demo_rs)
+    self.assertIn('// Constant doc.', demo_rs)
+    self.assertIn(
+        'pub const COBALT_DEMO_MIN_I64: i64 = -9223372036854775808; // min val',
+        demo_rs)
+    self.assertIn('pub const COBALT_DEMO_MAX_U64: u64 = 18446744073709551615;',
+                  demo_rs)
+    self.assertIn('pub const COBALT_DEMO_GREET: &str = "hi";', demo_rs)
+    self.assertIn(
+        '#[repr(C)]\n#[derive(Clone, Copy, Debug)]\n'
+        'pub struct CobaltDemoWidePlain {', demo_rs)
+    self.assertIn(
+        '#[repr(C)]\n#[derive(Clone, Copy, Debug)]\n'
+        "pub struct CobaltDemoWideInd<'a> {", demo_rs)
+    self.assertIn(
+        'assert!(size_of::<CobaltDemoWidePlain>() == 16 && '
+        'align_of::<CobaltDemoWidePlain>() == 8);', rs['demo_raw.rs'])
+
+    for decl in mod.interface('demo').of_kind('constant'):
+      if decl.type_name != 'float':
+        continue
+      rs_m = re.search(rf'pub const COBALT_DEMO_{decl.name}: f32 = ([^;]+);',
+                       demo_rs)
+      self.assertIsNotNone(rs_m, demo_rs)
+      rs_lit = rs_m.group(1)
+      self.assertFalse(rs_lit.endswith('f'), rs_lit)
+      rs_f32 = struct.unpack('<f', struct.pack('<f', float(rs_lit)))[0]
+      self.assertEqual(rs_f32, decl.value)
+
+    zoo_mod, _ = testing_util.analyze_zoo()
+    zoo_rs = emit_rust.RustEmitter(
+        zoo_mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+    self.assertEqual(len(zoo_rs), 10)  # lib.rs + 3 * (runtime, shapes, zoo)
+    self.assertIn('resolve_slice_with', zoo_rs['zoo_glue.rs'])
+
+    wide_mod, _ = testing_util.analyze_wide()
+    wide_rs = emit_rust.RustEmitter(
+        wide_mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+    self.assertEqual(len(wide_rs), 7)  # lib.rs + 3 * (runtime, wide)
+    self.assertIn("struct Header_<'a> {", wide_rs['wide_glue.rs'])
+    self.assertIn('struct Header_ {', wide_rs['wide_glue.rs'])
+
+  def test_const_of_typedef_emits_builtin_type_and_no_extra_use(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'typedef uint32_t Handle;\n'
+             'typedef Handle PlayerHandle;\n'
+             'typedef int64_t Ticks;\n'
+             'typedef double Seconds;\n'
+             'typedef float Ratio;\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'typedef uint32_t LocalHandle;\n'
+            'typedef LocalHandle DeepHandle;\n'
+            'const other::Handle CROSS = 7;\n'
+            'const other::PlayerHandle CROSS_CHAIN = 8;\n'
+            'const DeepHandle LOCAL_CHAIN = 9;\n'
+            'const other::Ticks NEG = -1;\n'
+            'const other::Seconds SEC = 2;\n'
+            'const other::Ratio RAT = 0.5;\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    demo_rs = emit_rust.RustEmitter(mod).files()['demo.rs']
+
+    # Constants use their underlying built-in Rust type, never the typedef
+    # alias.
+    self.assertIn('pub const COBALT_DEMO_CROSS: u32 = 7;', demo_rs)
+    self.assertIn('pub const COBALT_DEMO_CROSS_CHAIN: u32 = 8;', demo_rs)
+    self.assertIn('pub const COBALT_DEMO_LOCAL_CHAIN: u32 = 9;', demo_rs)
+    self.assertIn('pub const COBALT_DEMO_NEG: i64 = -1;', demo_rs)
+    self.assertIn('pub const COBALT_DEMO_SEC: f64 = 2.0;', demo_rs)
+    self.assertIn('pub const COBALT_DEMO_RAT: f32 = 0.5;', demo_rs)
+    self.assertNotIn('CobaltOther', demo_rs)
+    self.assertEqual(_use_lines(demo_rs), [])
+
+  def test_multiword_camel_enum_and_callback_names_and_echo(self):
+    idl = ('#include "runtime.widl"\n'
+           'interface player {\n'
+           'enum VideoCodec { H264 = 0, VP9 = 1 };\n'
+           'typedef void ErrorCallback(uint32_t code);\n'
+           'MODULE_IMPORT VideoCodec set_codec(VideoCodec codec,\n'
+           '                                   ErrorCallback on_error);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_files({
+        'runtime.widl': testing_util.runtime_text(),
+        'player.widl': idl,
+    })
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+    player_rs = rs['player.rs']
+    player_glue = rs['player_glue.rs']
+
+    self.assertIn(
+        'pub enum CobaltPlayerVideoCodec {\n'
+        'H264 = 0,\n'
+        'Vp9 = 1,\n'
+        '}', player_rs)
+    self.assertIn(
+        '// typedef void ErrorCallback(uint32_t code);\n'
+        'pub struct CobaltPlayerErrorCallback {', player_rs)
+    self.assertIn('player_glue::new_cobalt_player_error_callback(f)', player_rs)
+    self.assertIn(
+        '// MODULE_IMPORT VideoCodec set_codec(VideoCodec codec, '
+        'ErrorCallback on_error);', player_rs)
+    self.assertIn('pub(crate) fn new_cobalt_player_error_callback(',
+                  player_glue)
+    self.assertIn('impl CobaltPlayerVideoCodec {\npub(crate) fn from_raw(',
+                  player_glue)
+
+  def test_long_callback_import_echo_case_3_g6_7(self):
+    rt = testing_util.runtime_text('MODULE_EXPORT void run_v(uint32_t id);\n')
+    idl = (
+        '#include "runtime.widl"\n'
+        'interface drm {\n'
+        'typedef uint32_t Handle;\n'
+        'typedef void SessionUpdateRequestCallback();\n'
+        'typedef void SessionUpdatedCallback();\n'
+        'typedef void SessionKeyStatusesChangedCallback();\n'
+        'typedef void ServerCertificateUpdatedCallback();\n'
+        'typedef void SessionClosedCallback();\n'
+        'MODULE_IMPORT Handle create_system(\n'
+        '    string key_system,\n'
+        '    SessionUpdateRequestCallback update_request_callback,\n'
+        '    SessionUpdatedCallback session_updated_callback,\n'
+        '    SessionKeyStatusesChangedCallback key_statuses_changed_callback,\n'
+        '    ServerCertificateUpdatedCallback '
+        'server_certificate_updated_callback,\n'
+        '    SessionClosedCallback session_closed_callback);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_files({
+        'runtime.widl': rt,
+        'drm.widl': idl,
+    })
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod).files()
+    expected_echo = ('// MODULE_IMPORT Handle create_system(\n'
+                     '//     string key_system, '
+                     'SessionUpdateRequestCallback update_request_callback,\n'
+                     '//     SessionUpdatedCallback session_updated_callback,\n'
+                     '//     SessionKeyStatusesChangedCallback '
+                     'key_statuses_changed_callback,\n'
+                     '//     ServerCertificateUpdatedCallback '
+                     'server_certificate_updated_callback,\n'
+                     '//     SessionClosedCallback session_closed_callback);\n')
+    self.assertIn(expected_echo, rs['drm.rs'])
+    for name in ('drm.rs', 'drm_glue.rs'):
+      for line in rs[name].splitlines():
+        if line.lstrip().startswith('//'):
+          self.assertLessEqual(len(line), 80, f'{name}: {line}')
+
+
+if __name__ == '__main__':
+  unittest.main()
