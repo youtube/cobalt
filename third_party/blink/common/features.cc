@@ -1369,11 +1369,20 @@ BASE_FEATURE(kAttributionReportingInBrowserMigration,
 BASE_FEATURE(kLimitLayerMergeDistance,
              "LimitLayerMergeDistance",
              base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// Android is excluded pending Android TV verification.
+BASE_FEATURE_PARAM(size_t,
+                   kLayerMergeDistanceLimit,
+                   &kLimitLayerMergeDistance,
+                   "limit",
+                   16);
+#else
 BASE_FEATURE_PARAM(size_t,
                    kLayerMergeDistanceLimit,
                    &kLimitLayerMergeDistance,
                    "limit",
                    0x10000000);
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kLCPCriticalPathPredictor,
              "LCPCriticalPathPredictor",
