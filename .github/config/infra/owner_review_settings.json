@@ -1,0 +1,14 @@
+{
+  "context": {
+    "includeDirectories": [],
+    "loadMemoryFromIncludeDirectories": false
+  },
+  "tools": {
+    "core": [
+      "list_directory",
+      "read_file",
+      "glob",
+      "grep_search"
+    ]
+  }
+}
