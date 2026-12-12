@@ -928,20 +928,23 @@ jobs:
       - on-device-test
       - on-host-test
       - internal-test
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.initialize.outputs.expected_tests_json != '[]' }}
+      - browser-test-on-host
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && (
+        needs.initialize.outputs.expected_tests_json != '[]' ||
+        needs.browser-test-on-host.result == 'success' ||
+        needs.browser-test-on-host.result == 'failure'
+      ) }}
     permissions: {}
     runs-on: [self-hosted, odt-runner]
-    name: ${{ matrix.test_info.target }}
-    continue-on-error: ${{ toJSON(matrix.test_info.required) == 'false' }}
+    name: ${{ matrix.name }}_failed_tests
     env:
       TEST_RESULTS_KEY: ${{ matrix.platform }}_${{ matrix.name }}_test_results
     strategy:
-      fail-fast: false
       matrix:
         platform: ${{ fromJson(needs.initialize.outputs.platforms) }}
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
         config: [devel]
-        test_info: ${{ fromJson(needs.initialize.outputs.expected_tests_json) }}
     steps:
       - name: Restore CI Essentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -956,35 +959,12 @@ jobs:
           test_results_key: ${{ env.TEST_RESULTS_KEY }}
           platform: ${{ matrix.platform }}
           retry_all: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
-      - name: Extract Test Target Name
-        id: extract-target-name
-        env:
-          test_target_with_path: ${{ matrix.test_info.target }}
-        run: echo "test_target=${test_target_with_path#*:}" >> "${GITHUB_OUTPUT}"
-        shell: bash
-      - name: Check if ${{ matrix.test_info.target }} is skipped in test filters
-        id: filter
-        env:
-          TEST_TARGET: ${{ steps.extract-target-name.outputs.test_target }}
-          FILTER_DIR: ${{ steps.prepare-test-filters.outputs.filter_dir }}
-        run: |
-          set -ex
-          test_filter=$(python3 cobalt/devinfra/github/test_filter.py \
-              --filter-dir "${FILTER_DIR}" \
-              --target "${TEST_TARGET}")
-          skipped="false"
-          if [ "${test_filter}" == "-*" ]; then
-            echo "${TEST_TARGET} was skipped due to test filter."
-            skipped="true"
-          fi
-          echo "skipped=${skipped}" >> "${GITHUB_OUTPUT}"
-        shell: bash
       - name: Download Test Results
-        if: steps.filter.outputs.skipped != 'true'
         uses: ./.github/actions/download_test_results
         with:
           pattern: ${{ matrix.platform }}_${{ matrix.name }}_*_results[-_][0-9]*
           path: results/
+<<<<<<< ours
       - name: Test Results
         id: test-results
         if: steps.filter.outputs.skipped != 'true'
@@ -1025,63 +1005,145 @@ jobs:
           target_name: ${{ steps.extract-target-name.outputs.test_target }}
           test_results_key: ${{ env.TEST_RESULTS_KEY }}
           outcome: ${{ steps.test-results.outcome }}
-
-  browser-test-results:
-    needs: [initialize, build, browser-test-on-host]
-    if: ${{ !cancelled() && needs.initialize.outputs.run_browser_tests == 'true' && (needs.browser-test-on-host.result == 'success' || needs.browser-test-on-host.result == 'failure') }}
-    permissions: {}
-    runs-on: [self-hosted, odt-runner]
-    name: ${{ matrix.test_target }}
-    env:
-      TEST_RESULTS_KEY: ${{ matrix.platform }}_${{ matrix.name }}_browsertest_results
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: ${{ fromJson(needs.initialize.outputs.platforms) }}
-        include: ${{ fromJson(needs.initialize.outputs.includes) }}
-        config: [devel]
-        test_target: ${{ fromJson(needs.initialize.outputs.browser_test_targets_json || '[]') }}
-    steps:
-      - name: Restore CI Essentials
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: ${{ env.CI_ESSENTIALS }}
-      - name: Extract Test Target Name
-        id: extract-target-name
+=======
+      - name: List Expected Targets
+        id: expected-targets
         env:
-          test_target_with_path: ${{ matrix.test_target }}
-        run: echo "test_target=${test_target_with_path#*:}" >> "${GITHUB_OUTPUT}"
+          EXPECTED_TESTS_JSON: ${{ needs.initialize.outputs.expected_tests_json }}
+          BROWSER_TEST_RESULT: ${{ needs.browser-test-on-host.result }}
+          BROWSER_TEST_TARGETS_JSON: ${{ needs.initialize.outputs.browser_test_targets_json }}
+          NUM_GTEST_SHARDS: ${{ needs.initialize.outputs.num_gtest_shards }}
+          FILTER_DIR: ${{ steps.prepare-test-filters.outputs.filter_dir }}
         shell: bash
-      - name: Download Test Results
-        uses: ./.github/actions/download_test_results
-        continue-on-error: true
-        with:
-          pattern: ${{ env.TEST_RESULTS_KEY }}*
-          path: results/
+        run: |
+          set -euo pipefail
+>>>>>>> theirs
+
+          browser_targets="[]"
+          if [[ "${BROWSER_TEST_RESULT}" == "success" || "${BROWSER_TEST_RESULT}" == "failure" ]]; then
+            browser_targets="${BROWSER_TEST_TARGETS_JSON}"
+          fi
+
+          raw_targets=$(jq -r \
+            --argjson shards "${NUM_GTEST_SHARDS}" \
+            --argjson browser "${browser_targets}" \
+            '
+            (
+              .[] | [
+                .target,
+                (.shards // (if .test_type == "gtest" or .test_type == "junit" then $shards else 1 end)),
+                .required
+              ]
+            ),
+            (
+              $browser[] | [., 1, true]
+            ) | @tsv
+            ' <<< "${EXPECTED_TESTS_JSON}")
+
+          active_targets=()
+          num_results=0
+          while IFS=$'\t' read -r target shards required; do
+            if [[ -z "${target}" ]]; then
+              continue
+            fi
+            name="${target#*:}"
+            test_filter=$(python3 cobalt/devinfra/github/test_filter.py \
+              --filter-dir "${FILTER_DIR}" \
+              --target "${name}")
+            if [[ "${test_filter}" == "-*" ]]; then
+              echo "${name} was skipped due to test filter."
+              continue
+            fi
+            active_targets+=("${name} ${shards} ${required}")
+            num_results=$((num_results + shards))
+          done <<< "${raw_targets}"
+
+          {
+            echo "num_results=${num_results}"
+            if (( ${#active_targets[@]} > 0 )); then
+              echo "targets<<EOF"
+              printf '%s\n' "${active_targets[@]}"
+              echo "EOF"
+            fi
+          } >> "${GITHUB_OUTPUT}"
+      - name: Find Failed Tests
+        id: find
+        if: ${{ steps.expected-targets.outputs.targets != '' }}
+        env:
+          TARGETS: ${{ steps.expected-targets.outputs.targets }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+
+          failed=0
+          xmls=()
+          logs=()
+          outcomes=()
+
+          while read -r name shards required; do
+            if [[ -z "${name}" ]]; then
+              continue
+            fi
+            target_xmls=(results/**/"${name}"*.xml)
+            xmls+=("${target_xmls[@]}")
+
+            if (( ${#target_xmls[@]} == shards )) && ! grep -q -e '<failure' -e '<error' "${target_xmls[@]}"; then
+              outcomes+=("${name} success")
+              continue
+            fi
+
+            outcomes+=("${name} failure")
+            logs+=(results/**/"${name}"*{log.txt,.log,logcat.txt,symbolized_crash.txt})
+            if [[ "${required}" == "true" ]]; then
+              level="error"
+              failed=1
+            else
+              level="warning"
+            fi
+            msg="${name} has failed tests or missing results (found ${#target_xmls[@]} of ${shards} result xmls)."
+            echo "::${level}::${msg}"
+            echo "- **${level}**: ${msg}" >> "${GITHUB_STEP_SUMMARY}"
+          done <<< "${TARGETS}"
+
+          write_output() {
+            local key="$1"
+            shift
+            if (( $# == 0 )); then
+              return 0
+            fi
+            {
+              echo "${key}<<EOF"
+              printf '%s\n' "$@"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          }
+
+          write_output xmls "${xmls[@]}"
+          write_output logs "${logs[@]}"
+          write_output outcomes "${outcomes[@]}"
+          exit "${failed}"
       - name: Test Results
+        if: ${{ !cancelled() && steps.find.outputs.xmls != '' }}
+        continue-on-error: true
         uses: ./.github/actions/process_test_results
         with:
-          target_name: ${{ matrix.test_target }}
-          results_glob: results/**/${{ steps.extract-target-name.outputs.test_target }}*.xml
-          log_glob: results/**/${{ steps.extract-target-name.outputs.test_target }}*log.txt
+          target_name: ${{ matrix.platform }}
+          results_glob: ${{ steps.find.outputs.xmls }}
+          log_glob: ${{ steps.find.outputs.logs }}
           datadog_api_key: ${{ secrets.datadog_api_key }}
-          num_gtest_shards: 1
-      - name: ${{ matrix.test_target }} Device Logs
-        if: ${{ !cancelled() && needs.initialize.outputs.test_on_device == 'true' }}
-        continue-on-error: true
+          num_gtest_shards: ${{ steps.expected-targets.outputs.num_results }}
+      - name: Failed Test Logs
+        if: ${{ !cancelled() && steps.find.outputs.logs != '' }}
         uses: ./.github/actions/print_logs
         with:
-          log_glob: results/**/${{ steps.extract-target-name.outputs.test_target }}*logcat.txt
-          symbolize: 'false'
-      - name: ${{ matrix.test_target }} Test Logs
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/print_logs
+          log_glob: ${{ steps.find.outputs.logs }}
+      - name: Generate Retry Filter
+        if: ${{ !cancelled() && steps.find.outputs.outcomes != '' }}
+        uses: ./.github/actions/generate_retry_filter
         with:
-          log_glob: results/**/${{ steps.extract-target-name.outputs.test_target }}*log.txt
-          results_glob: results/**/${{ steps.extract-target-name.outputs.test_target }}*.xml
-          symbolize: 'false'
+          targets: ${{ steps.find.outputs.outcomes }}
+          test_results_key: ${{ env.TEST_RESULTS_KEY }}
 
   validate-result:
     # List required jobs here.
