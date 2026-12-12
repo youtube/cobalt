@@ -528,9 +528,17 @@ BASE_FEATURE(kCompressParkableStrings,
 
 // Enables more conservative settings for ParkableString: suspend parking in
 // foreground, and increase aging tick intervals.
+#if BUILDFLAG(IS_COBALT)
+// Disabled by default on Cobalt so ParkableStrings compress in the foreground
+// on memory-constrained TVs while remaining overridable via Finch/CLI.
+BASE_FEATURE(kLessAggressiveParkableString,
+             "LessAggressiveParkableString",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
 BASE_FEATURE(kLessAggressiveParkableString,
              "LessAggressiveParkableString",
              base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Limits maximum capacity of disk data allocator per renderer process.
 // DiskDataAllocator and its clients(ParkableString, ParkableImage) will try
@@ -579,7 +587,6 @@ BASE_FEATURE_PARAM(int,
                    "polling_interval_ms",
                    1000);
 #endif
-
 
 // Enables the constant streaming in the ContentCapture task.
 BASE_FEATURE(kContentCaptureConstantStreaming,
