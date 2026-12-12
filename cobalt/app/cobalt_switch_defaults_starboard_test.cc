@@ -75,7 +75,8 @@ TEST(CobaltSwitchDefaultsTest, MergeEnabledFeatures) {
                         "ReclaimPrepaintTilesWhenIdle, "
                         "ReclaimOldPrepaintTiles, "
                         "WebAudioRemoveAudioDestinationResampler, "
-                        "DomStorageSmartFlushing"),
+                        "DomStorageSmartFlushing, "
+                        "PreventDuplicateImageDecodes"),
             enabled_features);
 }
 
@@ -319,6 +320,27 @@ TEST(PreloadGpuShaderDiskCacheTest, DisableSwitchLeavesCacheDisabled) {
   EXPECT_FALSE(DiskCacheEnabled(command_line));
   EXPECT_FALSE(command_line.HasSwitch(::switches::kGpuShaderDiskCacheGrOnly));
   EXPECT_FALSE(command_line.HasSwitch(::switches::kGpuDiskCacheSizeKB));
+}
+
+// User journey: Browsing YouTube TV shelves on Starboard/RDK enables
+// PreventDuplicateImageDecodes by default to avoid duplicate thumbnail
+// decodes, while --disable-features=PreventDuplicateImageDecodes acts
+// as a CLI killswitch.
+TEST(CobaltSwitchDefaultsTest, PreventDuplicateImageDecodesDefaultAndOverride) {
+  const auto default_argv = std::to_array<const char*>({"PROGRAM"});
+  CommandLinePreprocessor default_pxr(static_cast<int>(default_argv.size()),
+                                      default_argv.data());
+  EXPECT_NE(GetSwitchValue(default_pxr, ::switches::kEnableFeatures)
+                .find("PreventDuplicateImageDecodes"),
+            std::string::npos);
+
+  const auto killswitch_argv = std::to_array<const char*>(
+      {"PROGRAM", "--disable-features=PreventDuplicateImageDecodes"});
+  CommandLinePreprocessor killswitch_pxr(
+      static_cast<int>(killswitch_argv.size()), killswitch_argv.data());
+  EXPECT_NE(GetSwitchValue(killswitch_pxr, ::switches::kDisableFeatures)
+                .find("PreventDuplicateImageDecodes"),
+            std::string::npos);
 }
 
 }  // namespace
