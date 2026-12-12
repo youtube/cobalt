@@ -174,7 +174,7 @@ bool IsFrameSizeExceedingCapabilities(const Size& frame_size,
 // |input_buffers|.
 int GuesstimateVideoFps(
     const std::vector<scoped_refptr<InputBuffer>>& input_buffers) {
-  SB_DCHECK_GT(input_buffers.size(), 0u);
+  SB_CHECK_GT(input_buffers.size(), 0u);
 
   if (input_buffers.size() == 1) {
     return 30;
