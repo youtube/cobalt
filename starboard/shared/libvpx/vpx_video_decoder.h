@@ -15,7 +15,6 @@
 #ifndef STARBOARD_SHARED_LIBVPX_VPX_VIDEO_DECODER_H_
 #define STARBOARD_SHARED_LIBVPX_VPX_VIDEO_DECODER_H_
 
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -48,8 +47,8 @@ class VpxVideoDecoder : public VideoDecoder, private JobQueue::JobOwner {
   void Initialize(const DecoderStatusCB& decoder_status_cb,
                   const ErrorCB& error_cb) override;
   size_t GetPrerollFrameCount() const override { return 8; }
-  int64_t GetPrerollTimeout() const override {
-    return std::numeric_limits<int64_t>::max();
+  std::optional<int64_t> GetPrerollDeadlineUs() const override {
+    return std::nullopt;
   }
   size_t GetMaxNumberOfCachedFrames() const override { return 12; }
 

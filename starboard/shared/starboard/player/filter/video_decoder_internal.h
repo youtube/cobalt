@@ -16,7 +16,7 @@
 #define STARBOARD_SHARED_STARBOARD_PLAYER_FILTER_VIDEO_DECODER_INTERNAL_H_
 
 #include <functional>
-#include <limits>
+#include <optional>
 
 #include "starboard/common/ref_counted.h"
 #include "starboard/configuration.h"
@@ -61,13 +61,12 @@ class VideoDecoder {
   // is considered to be complete.
   virtual size_t GetPrerollFrameCount() const = 0;
 
-  // Returns the timeout (in microseconds) that preroll is considered to be
-  // finished.  Once the first frame is decoded and the timeout has passed, the
-  // preroll will be considered as finished even if there isn't enough frames
-  // decoded as suggested by GetPrerollFrameCount().
-  // On most platforms this can be simply set to
-  // |std::numeric_limits<int64_t>::max()|.
-  virtual int64_t GetPrerollTimeout() const = 0;
+  // Returns the monotonic timestamp (in microseconds, matching
+  // CurrentMonotonicTime()) when preroll should time out, or std::nullopt if
+  // there is no preroll timeout.  Once the first frame is decoded and the
+  // deadline has passed, the preroll will be considered as finished even if
+  // there aren't enough frames decoded as suggested by GetPrerollFrameCount().
+  virtual std::optional<int64_t> GetPrerollDeadlineUs() const = 0;
 
   // Returns a soft limit of the maximum number of frames the user of this class
   // (usually the VideoRenderer) should cache, i.e. the user won't write more

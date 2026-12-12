@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 #include "starboard/common/string.h"
@@ -93,8 +94,11 @@ TEST_P(VideoDecoderTest, MaxNumberOfCachedFrames) {
   EXPECT_GT(fixture_.video_decoder()->GetMaxNumberOfCachedFrames(), 1u);
 }
 
-TEST_P(VideoDecoderTest, PrerollTimeout) {
-  EXPECT_GE(fixture_.video_decoder()->GetPrerollTimeout(), 0);
+TEST_P(VideoDecoderTest, PrerollDeadline) {
+  auto deadline_us = fixture_.video_decoder()->GetPrerollDeadlineUs();
+  if (deadline_us) {
+    EXPECT_GE(*deadline_us, 0);
+  }
 }
 
 // Ensure that OutputModeSupported() is callable on all combinations.
@@ -401,8 +405,8 @@ TEST_P(VideoDecoderTest, MultipleInputs) {
 }
 
 TEST_P(VideoDecoderTest, Preroll) {
-  int64_t start = CurrentMonotonicTime();
-  int64_t preroll_timeout = fixture_.video_decoder()->GetPrerollTimeout();
+  std::optional<int64_t> preroll_deadline_us =
+      fixture_.video_decoder()->GetPrerollDeadlineUs();
   bool error_occurred = false;
   ASSERT_NO_FATAL_FAILURE(fixture_.WriteMultipleInputs(
       0, fixture_.dmp_reader().number_of_video_buffers(),
@@ -417,9 +421,10 @@ TEST_P(VideoDecoderTest, Preroll) {
           *continue_process = false;
           return;
         }
-        if (CurrentMonotonicTime() - start >= preroll_timeout) {
-          // After preroll timeout, we should get at least 1 decoded frame.
-          ASSERT_GT(fixture_.GetDecodedFramesCount(), 0u);
+        if (preroll_deadline_us && fixture_.GetDecodedFramesCount() > 0 &&
+            CurrentMonotonicTime() >= *preroll_deadline_us) {
+          // After preroll deadline with at least 1 decoded frame, preroll is
+          // considered finished.
           *continue_process = false;
           return;
         }
