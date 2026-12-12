@@ -67,6 +67,10 @@ class AppEventRunner {
   // because the application went to the background during startup.
   virtual bool HasValidPlatformWindow() const = 0;
 
+  // Waits until deferred initial window creation triggered by Start finishes
+  // (or is canceled during shutdown). Returns immediately when none is pending.
+  virtual void WaitForPendingInitialWindow() = 0;
+
   // Lifecycle signals called from the application.
   // These functions check and update the running, visible, focused, and frozen
   // state values and call their matching DoFoo() functions for the actual

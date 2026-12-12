@@ -793,6 +793,70 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.MatchedKeyCount"
+    units="entries" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Number of allowlisted credential and PIN/parental control localStorage keys
+    present in the initial-URL origin when LegacyStorageWriter evaluates a write
+    to the Cobalt 25 rollback storage record on Starboard platforms.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.PayloadOverCap"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records true whenever LegacyStorageWriter skips writing the Cobalt 25
+    rollback storage record because a security key value exceeds 4 KiB or the
+    serialized payload exceeds the 32 KiB write cap.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.RebindExhausted"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records true when LegacyStorageWriter exhausts its bounded StorageArea
+    reconnect backoff attempts after repeated Mojo disconnects.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.WriteSuccess"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records whether LegacyStorageWriter successfully persisted the Cobalt 25
+    rollback storage record via Starboard storage. Records false when the write
+    fails, including when sign-out falls back to deleting the prior record.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.Reconcile.Duration" units="ms"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Wall-clock time spent evaluating and (when needed) applying rollback
+    credential reconciliation from the Cobalt 25 storage record during startup
+    on Starboard platforms.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.Reconcile.Outcome"
+    enum="CobaltRollbackReconcileOutcome" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Outcome of evaluating and reconciling the Cobalt 25 rollback storage record
+    against Cobalt 27 localStorage during startup on Starboard platforms.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.SplashScreen.ClearCachedFilesResult"
     enum="SplashCacheClearResult" expires_after="never">
   <owner>linxinan@google.com</owner>
@@ -1563,8 +1627,8 @@ Always run the pretty print utility on this file after editing:
     expires_after="never">
   <owner>colinliang@google.com</owner>
   <summary>
-    Records the total time taken to check for the migration fast path during
-    startup.
+    Records the total time taken for the migration fast path during startup,
+    including rollback credential reconciliation when active on Starboard.
   </summary>
 </histogram>
 

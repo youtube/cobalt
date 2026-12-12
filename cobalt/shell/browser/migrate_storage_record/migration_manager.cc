@@ -16,28 +16,36 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "base/barrier_closure.h"
 #include "base/base64url.h"
+#include "base/cancelable_callback.h"
 #include "base/command_line.h"
 #include "base/containers/adapters.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/path_service.h"
 #include "base/strings/stringprintf.h"
-#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "build/build_config.h"
+#include "build/buildflag.h"
 #include "cobalt/browser/switches.h"
+#include "cobalt/shell/browser/migrate_storage_record/storage_record_util.h"
+#include "cobalt/shell/common/shell_paths.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
 #include "components/url_matcher/url_util.h"
@@ -80,8 +88,12 @@ struct SharedClosureState : public base::RefCounted<SharedClosureState> {
   base::OnceClosure cb;
   // Keeps the StorageArea Mojo connection alive during the injection process.
   mojo::Remote<blink::mojom::StorageArea> storage_area;
+  base::CancelableOnceClosure timeout_callback;
 
   void Run() {
+    scoped_refptr<SharedClosureState> self(this);
+    timeout_callback.Cancel();
+    storage_area.reset();
     if (cb) {
       std::move(cb).Run();
     }
@@ -124,56 +136,124 @@ base::FilePath GetOldCachePath() {
 }
 
 // Retrieves the path to the sentinel file used to fast-path skip the migration.
-// If this file exists, it means the migration was already completed on a prior
-// app launch.
+// Colocated in content::SHELL_DIR_USER_DATA so marker lifetime matches the
+// profile directory.
 base::FilePath GetMigrationSentinelPath() {
-  base::FilePath current_cache_path;
-  if (!base::PathService::Get(base::DIR_CACHE, &current_cache_path)) {
-    LOG(ERROR) << "Failed to get cache directory for migration sentinel file.";
+  base::FilePath user_data_path;
+  if (!base::PathService::Get(content::SHELL_DIR_USER_DATA, &user_data_path)) {
+    LOG(ERROR) << "Failed to get user data directory for migration sentinel "
+                  "file.";
     return base::FilePath();
   }
-  return current_cache_path.Append("migration_completed.txt");
+  return user_data_path.Append(kMigrationSentinelFileName);
 }
 
-// Writes the sentinel file `migration_completed.txt` in the background so that
-// future app launches can skip the migration process.
-void WriteMigrationSentinelAsync(scoped_refptr<MigrationState> state) {
+enum class SentinelStatus {
+  kAbsent,
+  kPresent,
+  kPromotionFailed,
+};
+
+// Performs a one-time atomic promotion of legacy record digest (on Starboard,
+// promoted first so the sentinel never appears without its digest) and sentinel
+// files from base::DIR_CACHE to content::SHELL_DIR_USER_DATA.
+SentinelStatus HasOrPromoteMigrationSentinel() {
+  constexpr size_t kMaxLegacyMetadataBytes = 128;
+  const base::FilePath sentinel_path = GetMigrationSentinelPath();
+  if (sentinel_path.empty()) {
+    return SentinelStatus::kAbsent;
+  }
+  if (base::PathExists(sentinel_path)) {
+    return SentinelStatus::kPresent;
+  }
+  base::FilePath legacy_cache_dir;
+  if (!base::PathService::Get(base::DIR_CACHE, &legacy_cache_dir) ||
+      legacy_cache_dir == sentinel_path.DirName()) {
+    return SentinelStatus::kAbsent;
+  }
+  const base::FilePath legacy_sentinel_path =
+      legacy_cache_dir.Append(kMigrationSentinelFileName);
+  if (!base::PathExists(legacy_sentinel_path)) {
+    return SentinelStatus::kAbsent;
+  }
+
+  std::vector<base::FilePath> legacy_files_to_delete;
+#if BUILDFLAG(IS_STARBOARD)
+  const base::FilePath legacy_digest_path =
+      legacy_cache_dir.Append(kLegacyRecordDigestFileName);
+  if (base::PathExists(legacy_digest_path)) {
+    const base::FilePath digest_path = GetLegacyRecordDigestPath();
+    if (digest_path.empty()) {
+      LOG(WARNING) << "Failed to resolve user data path for legacy record "
+                      "digest promotion.";
+      return SentinelStatus::kPromotionFailed;
+    }
+    if (!base::PathExists(digest_path)) {
+      std::string digest_contents;
+      if (!base::ReadFileToStringWithMaxSize(
+              legacy_digest_path, &digest_contents, kMaxLegacyMetadataBytes) ||
+          !base::CreateDirectory(digest_path.DirName()) ||
+          !base::ImportantFileWriter::WriteFileAtomically(digest_path,
+                                                          digest_contents)) {
+        LOG(WARNING) << "Failed to promote legacy record digest file to "
+                     << digest_path.value();
+        return SentinelStatus::kPromotionFailed;
+      }
+    }
+    legacy_files_to_delete.push_back(legacy_digest_path);
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
+
+  std::string sentinel_contents;
+  if (!base::ReadFileToStringWithMaxSize(
+          legacy_sentinel_path, &sentinel_contents, kMaxLegacyMetadataBytes)) {
+    sentinel_contents = "0-0-0";
+  }
+  if (!base::CreateDirectory(sentinel_path.DirName()) ||
+      !base::ImportantFileWriter::WriteFileAtomically(sentinel_path,
+                                                      sentinel_contents)) {
+    LOG(WARNING) << "Failed to promote legacy migration sentinel file to "
+                 << sentinel_path.value();
+    return SentinelStatus::kPromotionFailed;
+  }
+  legacy_files_to_delete.push_back(legacy_sentinel_path);
+
+  GetSharedStorageTaskRunner()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](std::vector<base::FilePath> paths) {
+                       for (const base::FilePath& path : paths) {
+                         base::DeleteFile(path);
+                       }
+                     },
+                     std::move(legacy_files_to_delete)));
+  return SentinelStatus::kPresent;
+}
+
+// Atomically writes the sentinel file `migration_completed.txt` in the
+// background so future app launches take the fast path.
+void WriteMigrationSentinelBlocking(scoped_refptr<MigrationState> state) {
   base::FilePath sentinel_path = GetMigrationSentinelPath();
   SentinelWriteResult result = SentinelWriteResult::kSuccess;
 
   if (sentinel_path.empty()) {
     LOG(ERROR) << "Sentinel path is empty, cannot write sentinel file.";
     result = SentinelWriteResult::kEmptyPath;
-  } else {
-    // WriteFile returns a boolean indicating success.
-    // state->GetStatusString() is used as the file content.
-    if (!base::WriteFile(sentinel_path, state->GetStatusString())) {
-      LOG(ERROR) << "Failed to write migration sentinel file to "
-                 << sentinel_path.value();
-      result = SentinelWriteResult::kWriteFailed;
-    }
+  } else if (!base::CreateDirectory(sentinel_path.DirName()) ||
+             !base::ImportantFileWriter::WriteFileAtomically(
+                 sentinel_path, state->GetStatusString())) {
+    LOG(ERROR) << "Failed to write migration sentinel file to "
+               << sentinel_path.value();
+    result = SentinelWriteResult::kWriteFailed;
   }
 
   // Record the result to UMA.
   base::UmaHistogramEnumeration(kSentinelWriteResultHistogram, result);
 }
 
-// Generates the Base64 encoded key used to look up the legacy Starboard storage
-// record for the given URL.
-std::string GetApplicationKey(const GURL& url) {
-  std::string encoded_url;
-  base::Base64UrlEncode(url_matcher::util::Normalize(url).spec(),
-                        base::Base64UrlEncodePolicy::INCLUDE_PADDING,
-                        &encoded_url);
-  return encoded_url;
-}
-
-// Deletes the C25 Starboard Storage Record file from disk.
-// Returns true if the deletion was successful or the record was already
-// invalid.
+#if !BUILDFLAG(IS_STARBOARD)
 bool DeleteLegacyStorageRecord(starboard::StorageRecord* record) {
   if (!record || !record->IsValid()) {
-    return true;  // Nothing to delete if null or not valid.
+    return true;
   }
   if (!record->Delete()) {
     LOG(ERROR) << "Failed to delete legacy storage record.";
@@ -182,23 +262,18 @@ bool DeleteLegacyStorageRecord(starboard::StorageRecord* record) {
   return true;
 }
 
-// Deletes the legacy starboard storage files asynchronously.
-void DeleteLegacyStorageFilesAsync() {
-  // Logic extracted from the internal lambda.
-  GURL initial_url(
-      switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
-
+void DeleteLegacyStorageFilesBlocking(const std::string& raw_url) {
+  GURL initial_url(raw_url);
   if (initial_url.is_valid()) {
     std::string partition_key = GetApplicationKey(initial_url);
     auto record =
         std::make_unique<starboard::StorageRecord>(partition_key.c_str());
     DeleteLegacyStorageRecord(record.get());
   }
-
-  // Also attempt to delete the fallback default record.
   auto fallback_record = std::make_unique<starboard::StorageRecord>();
   DeleteLegacyStorageRecord(fallback_record.get());
 }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
 // Deletes legacy cache subdirectories asynchronously to free up disk space.
 // It ensures that it does not accidentally delete the current actively used
@@ -257,37 +332,224 @@ void SetMigrationStatusUrlParameter(scoped_refptr<MigrationState> state) {
   g_migration_status_param = "migration_status=" + state->GetStatusString();
 }
 
-// Triggers the deletion of old cache directories, deletes the legacy storage
-// files, and writes the migration sentinel file.
-void CleanupLegacyFilesAsync(scoped_refptr<MigrationState> state) {
+// Triggers deletion of old cache directories, writes the migration sentinel
+// file atomically, and serializes Starboard storage cleanup/manifest writes on
+// GetSharedStorageTaskRunner().
+void CleanupLegacyFilesAsync(scoped_refptr<MigrationState> state,
+                             const std::string& raw_url) {
   base::UmaHistogramEnumeration(kOutcomeHistogram, state->GetOutcome());
   SetMigrationStatusUrlParameter(state);
 
-  // M138 Style: Use direct PostTask with explicit power traits.
-  // We don't need a SequencedTaskRunner because these three functions
-  // can actually run in parallel or on any available worker.
   auto traits =
       base::TaskTraits{base::MayBlock(), base::TaskPriority::BEST_EFFORT,
                        base::ThreadPolicy::PREFER_BACKGROUND,
                        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN};
   base::ThreadPool::PostTask(FROM_HERE, traits,
                              base::BindOnce(&DeleteOldCacheDirectoryAsync));
-  base::ThreadPool::PostTask(FROM_HERE, traits,
-                             base::BindOnce(&DeleteLegacyStorageFilesAsync));
-  base::ThreadPool::PostTask(
-      FROM_HERE, traits, base::BindOnce(&WriteMigrationSentinelAsync, state));
+#if BUILDFLAG(IS_STARBOARD)
+  const bool rollback_active = IsLegacyRollbackActive();
+  const bool rollback_sunset = IsLegacyRollbackSunset();
+  GetSharedStorageTaskRunner()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](scoped_refptr<MigrationState> state, std::string raw_url,
+             bool rollback_active, bool rollback_sunset) {
+            WriteMigrationSentinelBlocking(state);
+            if (rollback_sunset) {
+              RunSunsetLegacyRollbackCleanup(raw_url);
+            } else if (rollback_active) {
+              DeleteUnnamedFallbackRecord();
+              EnsureCleanupManifestWritten(raw_url);
+            }
+          },
+          std::move(state), raw_url, rollback_active, rollback_sunset));
+#else
+  GetSharedStorageTaskRunner()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](scoped_refptr<MigrationState> state, std::string raw_url) {
+            WriteMigrationSentinelBlocking(state);
+            DeleteLegacyStorageFilesBlocking(raw_url);
+          },
+          std::move(state), raw_url));
+#endif  // BUILDFLAG(IS_STARBOARD)
 }
 
 // Creates a task that runs the legacy files cleanup and then immediately
 // advances the migration pipeline.
-Task CleanupLegacyFilesTask(scoped_refptr<MigrationState> state) {
+Task CleanupLegacyFilesTask(
+    scoped_refptr<MigrationState> state,
+    std::string raw_url,
+    scoped_refptr<base::RefCountedData<bool>> prune_ok) {
   return base::BindOnce(
-      [](scoped_refptr<MigrationState> state, base::OnceClosure callback) {
-        CleanupLegacyFilesAsync(state);
+      [](scoped_refptr<MigrationState> state, std::string raw_url,
+         scoped_refptr<base::RefCountedData<bool>> prune_ok,
+         base::OnceClosure callback) {
+        bool should_cleanup = !prune_ok || prune_ok->data;
+#if BUILDFLAG(IS_STARBOARD)
+        if (IsLegacyRollbackActive() &&
+            state->local_storage_result.load(std::memory_order_relaxed) !=
+                InjectionResult::kSuccess) {
+          should_cleanup = false;
+        }
+#endif  // BUILDFLAG(IS_STARBOARD)
+        if (should_cleanup) {
+          CleanupLegacyFilesAsync(std::move(state), raw_url);
+        } else {
+          const MigrationOutcome outcome =
+              state->GetOutcome() == MigrationOutcome::kTimeout
+                  ? MigrationOutcome::kTimeout
+                  : MigrationOutcome::kFailed;
+          base::UmaHistogramEnumeration(kOutcomeHistogram, outcome);
+          SetMigrationStatusUrlParameter(state);
+        }
         std::move(callback).Run();
       },
-      state);
+      std::move(state), std::move(raw_url), std::move(prune_ok));
 }
+
+#if BUILDFLAG(IS_STARBOARD)
+// Defense-in-depth for non-fast-path migration when the sentinel was absent:
+// deletes any mirrored localStorage keys absent from the migrated payload plus
+// cached access tokens for allowed namespaces.
+class PruneStaleKeysState : public base::RefCounted<PruneStaleKeysState> {
+ public:
+  PruneStaleKeysState(content::StoragePartition* partition,
+                      url::Origin origin,
+                      std::set<std::string> migrated_keys,
+                      scoped_refptr<base::RefCountedData<bool>> prune_ok,
+                      base::OnceClosure done)
+      : partition_(partition),
+        origin_(std::move(origin)),
+        migrated_keys_(std::move(migrated_keys)),
+        prune_ok_(std::move(prune_ok)),
+        done_(std::move(done)) {}
+
+  void Start() {
+    timeout_callback_.Reset(
+        base::BindOnce(&PruneStaleKeysState::OnFailure, this));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, timeout_callback_.callback(), kReconcileTimeout);
+    partition_->GetLocalStorageControl()->BindStorageArea(
+        blink::StorageKey::CreateFirstParty(origin_),
+        area_.BindNewPipeAndPassReceiver());
+    area_.set_disconnect_handler(
+        base::BindOnce(&PruneStaleKeysState::OnFailure, this));
+    area_->GetAll(mojo::NullRemote(),
+                  base::BindOnce(&PruneStaleKeysState::OnGetAll, this));
+  }
+
+ private:
+  friend class base::RefCounted<PruneStaleKeysState>;
+  ~PruneStaleKeysState() = default;
+
+  void OnGetAll(std::vector<blink::mojom::KeyValuePtr> data) {
+    if (!done_) {
+      return;
+    }
+    std::vector<std::string> keys_to_delete;
+    for (const auto& kv : data) {
+      std::optional<std::string> key = DecodeLocalStorageString(kv->key);
+      if (!key) {
+        continue;
+      }
+      const KeyCategory category = ClassifyLocalStorageKey(*key);
+      if (category == KeyCategory::kDropOnReconcile ||
+          (IsMirroredKey(*key) &&
+           migrated_keys_.find(*key) == migrated_keys_.end())) {
+        keys_to_delete.push_back(std::move(*key));
+      }
+    }
+    if (keys_to_delete.empty()) {
+      Finish();
+      return;
+    }
+    base::RepeatingClosure barrier = base::BarrierClosure(
+        keys_to_delete.size(),
+        base::BindOnce(&PruneStaleKeysState::OnDeletesComplete, this));
+    for (const std::string& key : keys_to_delete) {
+      area_->Delete(
+          EncodeLocalStorageString(key), std::nullopt, kReconcileSource,
+          base::BindOnce(&PruneStaleKeysState::OnDelete, this, barrier, key));
+    }
+  }
+
+  void OnDelete(base::RepeatingClosure barrier,
+                const std::string& key,
+                bool success) {
+    if (!success) {
+      LOG(ERROR) << "MigrationManager: failed to prune stale key " << key;
+      prune_ok_->data = false;
+    }
+    barrier.Run();
+  }
+
+  void OnDeletesComplete() {
+    if (!done_) {
+      return;
+    }
+    if (!prune_ok_->data) {
+      Finish();
+      return;
+    }
+    partition_->GetLocalStorageControl()->FlushWithStatus(
+        base::BindOnce(&PruneStaleKeysState::OnFlushComplete, this));
+  }
+
+  void OnFlushComplete(bool success) {
+    if (!done_) {
+      return;
+    }
+    if (!success) {
+      LOG(ERROR) << "MigrationManager: failed to flush pruned localStorage "
+                    "changes.";
+      prune_ok_->data = false;
+    }
+    Finish();
+  }
+
+  void OnFailure() {
+    prune_ok_->data = false;
+    Finish();
+  }
+
+  void Finish() {
+    if (!done_) {
+      return;
+    }
+    timeout_callback_.Cancel();
+    area_.reset();
+    std::move(done_).Run();
+  }
+
+  raw_ptr<content::StoragePartition> partition_;
+  const url::Origin origin_;
+  const std::set<std::string> migrated_keys_;
+  scoped_refptr<base::RefCountedData<bool>> prune_ok_;
+  base::OnceClosure done_;
+  mojo::Remote<blink::mojom::StorageArea> area_;
+  base::CancelableOnceClosure timeout_callback_;
+};
+
+Task PruneStaleLocalStorageTask(
+    content::StoragePartition* partition,
+    const url::Origin& origin,
+    std::set<std::string> migrated_keys,
+    scoped_refptr<base::RefCountedData<bool>> prune_ok) {
+  return base::BindOnce(
+      [](content::StoragePartition* partition, url::Origin origin,
+         std::set<std::string> migrated_keys,
+         scoped_refptr<base::RefCountedData<bool>> prune_ok,
+         base::OnceClosure callback) {
+        auto state = base::MakeRefCounted<PruneStaleKeysState>(
+            partition, std::move(origin), std::move(migrated_keys),
+            std::move(prune_ok), std::move(callback));
+        state->Start();
+      },
+      base::Unretained(partition), origin, std::move(migrated_keys),
+      std::move(prune_ok));
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 // Emits UMA metrics for the total duration of the migration process.
 Task RecordMigrationDurationTask(
@@ -308,72 +570,64 @@ Task RecordMigrationDurationTask(
 // Legacy Storage Reader
 // ============================================================================
 
-// Reads the legacy Starboard storage record from disk and parses it into a
-// cobalt::storage::Storage protobuf, alongside the final StorageReadResult.
-std::pair<StorageReadResult, std::unique_ptr<cobalt::storage::Storage>>
-ReadAndParseLegacyStorageRecord() {
-  // Legacy Storage records start with the header 'SAV1'.
-  constexpr char kRecordHeader[] = "SAV1";
-  constexpr size_t kRecordHeaderSize = 4;
-
+struct LegacyStorageReadOutput {
   StorageReadResult result = StorageReadResult::kSuccess;
   std::unique_ptr<cobalt::storage::Storage> storage;
+  bool truncated_record = false;
+};
+
+// Reads the legacy Starboard storage record from disk and parses it into a
+// cobalt::storage::Storage protobuf, alongside the final StorageReadResult.
+LegacyStorageReadOutput ReadAndParseLegacyStorageRecord(
+    const GURL& initial_url) {
+  StorageReadResult result = StorageReadResult::kSuccess;
+  std::unique_ptr<cobalt::storage::Storage> storage;
+  bool truncated_record = false;
 
   [&]() {
-    GURL initial_url(
-        switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
     if (!initial_url.is_valid()) {
       result = StorageReadResult::kRecordInvalid;
       return;
     }
 
-    std::string partition_key = GetApplicationKey(initial_url);
-    auto record =
-        std::make_unique<starboard::StorageRecord>(partition_key.c_str());
-    if (!record->IsValid()) {
-      bool fallback =
-          partition_key == GetApplicationKey(GURL(::switches::kDefaultURL));
-      if (!fallback) {
-        result = StorageReadResult::kPartitionKeyNotDefault;
-        return;
+    const std::string partition_key = GetApplicationKey(initial_url);
+    auto read_result =
+        ReadStorageRecord(partition_key, kMaxMigrationRecordReadBytes);
+    if (!read_result.has_value() &&
+        read_result.error() == StorageRecordReadError::kAbsentOrEmpty &&
+        partition_key == GetApplicationKey(GURL(::switches::kDefaultURL))) {
+      read_result = ReadStorageRecord("", kMaxMigrationRecordReadBytes);
+    }
+    if (!read_result.has_value()) {
+      switch (read_result.error()) {
+        case StorageRecordReadError::kAbsentOrEmpty:
+          result = StorageReadResult::kSizeTooSmall;
+          return;
+        case StorageRecordReadError::kTooLarge:
+          result = StorageReadResult::kSizeTooLarge;
+          return;
+        case StorageRecordReadError::kIoError:
+          result = StorageReadResult::kReadMismatch;
+          return;
       }
+    }
 
-      record = std::make_unique<starboard::StorageRecord>();
-      if (!record->IsValid()) {
-        result = StorageReadResult::kRecordInvalid;
-        return;
+    auto parsed = ParseLegacyStorageRecord(*read_result);
+    if (!parsed.has_value()) {
+      switch (parsed.error()) {
+        case StorageRecordParseError::kTooSmall:
+          result = StorageReadResult::kSizeTooSmall;
+          truncated_record = true;
+          return;
+        case StorageRecordParseError::kHeaderMismatch:
+          result = StorageReadResult::kHeaderMismatch;
+          return;
+        case StorageRecordParseError::kParseError:
+          result = StorageReadResult::kParseError;
+          return;
       }
     }
-
-    if (record->GetSize() < static_cast<int64_t>(kRecordHeaderSize)) {
-      result = StorageReadResult::kSizeTooSmall;
-      return;
-    }
-
-    auto bytes = std::vector<uint8_t>(record->GetSize());
-    const int read_result =
-        record->Read(reinterpret_cast<char*>(bytes.data()), bytes.size());
-
-    if (read_result < 0 || static_cast<size_t>(read_result) != bytes.size()) {
-      result = StorageReadResult::kReadMismatch;
-      return;
-    }
-
-    std::string version(reinterpret_cast<const char*>(bytes.data()),
-                        kRecordHeaderSize);
-    if (version != kRecordHeader) {
-      result = StorageReadResult::kHeaderMismatch;
-      return;
-    }
-
-    storage = std::make_unique<cobalt::storage::Storage>();
-    if (!storage->ParseFromArray(
-            reinterpret_cast<const char*>(bytes.data() + kRecordHeaderSize),
-            bytes.size() - kRecordHeaderSize)) {
-      result = StorageReadResult::kParseError;
-      storage.reset();
-      return;
-    }
+    storage = std::move(*parsed);
   }();
 
   if (storage) {
@@ -383,7 +637,7 @@ ReadAndParseLegacyStorageRecord() {
   } else {
     LOG(INFO) << "Legacy storage was not found or failed to parse.";
   }
-  return {result, std::move(storage)};
+  return {result, std::move(storage), truncated_record};
 }
 
 // ============================================================================
@@ -413,33 +667,18 @@ void GetLocalStorageArea(content::StoragePartition* partition,
 // Formats a string to match the internal binary layout expected by the
 // Chromium LocalStorage database backend (LevelDB).
 std::vector<uint8_t> FormatStringForLocalStorage(const std::string& input) {
-  std::u16string utf16_str = base::UTF8ToUTF16(input);
-  bool is_latin1 = true;
-  for (char16_t c : utf16_str) {
-    if (c > 0xFF) {
-      is_latin1 = false;
-      break;
-    }
-  }
-
-  std::vector<uint8_t> result;
-  if (is_latin1) {
-    result.reserve(utf16_str.size() + 1);
-    result.push_back(1);  // StorageFormat::Latin1
-    for (char16_t c : utf16_str) {
-      result.push_back(static_cast<uint8_t>(c));
-    }
-  } else {
-    result.reserve(utf16_str.size() * sizeof(char16_t) + 1);
-    result.push_back(0);  // StorageFormat::UTF16
-    const uint8_t* chars = reinterpret_cast<const uint8_t*>(utf16_str.data());
-    result.insert(result.end(), chars,
-                  chars + utf16_str.size() * sizeof(char16_t));
-  }
-  return result;
+  return EncodeLocalStorageString(input);
 }
 
 }  // namespace
+
+std::string GetApplicationKey(const GURL& url) {
+  std::string encoded_url;
+  base::Base64UrlEncode(url_matcher::util::Normalize(url).spec(),
+                        base::Base64UrlEncodePolicy::INCLUDE_PADDING,
+                        &encoded_url);
+  return encoded_url;
+}
 
 // static
 std::string MigrationManager::GetMigrationStatusUrlParameter() {
@@ -472,84 +711,223 @@ Task MigrationManager::GroupTasks(std::vector<Task> tasks) {
 // If the migration has already completed on a previous launch (determined by
 // the presence of a sentinel file), this function instantly invokes the
 // done_callback to resume app startup immediately.
+#if BUILDFLAG(IS_STARBOARD)
+void MigrationManager::RunMigration(content::StoragePartition* partition,
+                                    ReconcileCallback done_callback) {
+#else
 void MigrationManager::RunMigration(content::StoragePartition* partition,
                                     base::OnceClosure done_callback) {
+#endif  // BUILDFLAG(IS_STARBOARD)
   LOG(INFO) << "Starting Pre-MainLoop Migration.";
 
-  // TODO: re-enable this.
-  // base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
-  // if (command_line->HasSwitch(switches::kDisableStorageMigration)) {
-  //   LOG(INFO) << "Storage migration disabled via switch.";
-  //   std::move(done_callback).Run();
-  //   return;
-  // }
-
   auto elapsed_timer = std::make_unique<base::ElapsedTimer>();
+  const std::string raw_url =
+      switches::GetInitialURL(*base::CommandLine::ForCurrentProcess());
 
-  // Fast Path: If the sentinel file exists, migration is already done.
-  base::ElapsedTimer sentinel_timer;
-  base::FilePath sentinel_path = GetMigrationSentinelPath();
-  bool sentinel_exists =
-      !sentinel_path.empty() && base::PathExists(sentinel_path);
-  if (sentinel_exists) {
+  // Fast Path: If the sentinel file exists (or is promoted from legacy
+  // base::DIR_CACHE), migration is already done.
+  const SentinelStatus sentinel_status = HasOrPromoteMigrationSentinel();
+  if (sentinel_status == SentinelStatus::kPromotionFailed) {
+    LOG(WARNING) << "Legacy migration marker promotion failed; skipping "
+                    "migration and rollback writer until next launch.";
+#if BUILDFLAG(IS_STARBOARD)
+    std::move(done_callback).Run(ReconcileResult(/*ok=*/false, std::nullopt));
+#else
+    std::move(done_callback).Run();
+#endif  // BUILDFLAG(IS_STARBOARD)
+    return;
+  }
+  if (sentinel_status == SentinelStatus::kPresent) {
     LOG(INFO) << "Migration sentinel file found. Skipping migration.";
+    base::UmaHistogramEnumeration(kOutcomeHistogram,
+                                  MigrationOutcome::kFastPath);
+#if BUILDFLAG(IS_STARBOARD)
+    if (IsLegacyRollbackSunset()) {
+      LOG(INFO) << "RunMigration fast path took "
+                << elapsed_timer->Elapsed().InMilliseconds() << " ms.";
+      base::UmaHistogramTimes(kFastPathDurationHistogram,
+                              elapsed_timer->Elapsed());
+      GetSharedStorageTaskRunner()->PostTask(
+          FROM_HERE, base::BindOnce(&RunSunsetLegacyRollbackCleanup, raw_url));
+      std::move(done_callback).Run(ReconcileResult(/*ok=*/true, std::nullopt));
+      return;
+    }
+    if (!IsLegacyRollbackActive()) {
+      LOG(INFO) << "RunMigration fast path took "
+                << elapsed_timer->Elapsed().InMilliseconds() << " ms.";
+      base::UmaHistogramTimes(kFastPathDurationHistogram,
+                              elapsed_timer->Elapsed());
+      std::move(done_callback).Run(ReconcileResult(/*ok=*/true, std::nullopt));
+      return;
+    }
+    ReconcileCredentialsFromLegacyRecordForInitialUrl(
+        partition, base::BindOnce(
+                       [](std::unique_ptr<base::ElapsedTimer> timer,
+                          ReconcileCallback done, ReconcileResult result) {
+                         const base::TimeDelta elapsed = timer->Elapsed();
+                         LOG(INFO) << "RunMigration fast path took "
+                                   << elapsed.InMilliseconds() << " ms.";
+                         base::UmaHistogramTimes(kFastPathDurationHistogram,
+                                                 elapsed);
+                         std::move(done).Run(std::move(result));
+                       },
+                       std::move(elapsed_timer), std::move(done_callback)));
+    GetSharedStorageTaskRunner()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](std::string raw_url) {
+                         DeleteUnnamedFallbackRecord();
+                         EnsureCleanupManifestWritten(raw_url);
+                       },
+                       raw_url));
+#else
     LOG(INFO) << "RunMigration fast path took "
               << elapsed_timer->Elapsed().InMilliseconds() << " ms.";
     base::UmaHistogramTimes(kFastPathDurationHistogram,
                             elapsed_timer->Elapsed());
-    base::UmaHistogramEnumeration(kOutcomeHistogram,
-                                  MigrationOutcome::kFastPath);
     std::move(done_callback).Run();
+#endif  // BUILDFLAG(IS_STARBOARD)
     return;
   }
 
-  // Attempt to read the legacy storage protobuf from disk.
-  GURL initial_url(
-      switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
+  GURL initial_url(raw_url);
   if (!initial_url.is_valid()) {
     LOG(INFO) << "RunMigration invalid URL early exit.";
+#if BUILDFLAG(IS_STARBOARD)
+    std::move(done_callback).Run(ReconcileResult(/*ok=*/true, std::nullopt));
+#else
     std::move(done_callback).Run();
+#endif  // BUILDFLAG(IS_STARBOARD)
     return;
   }
   url::Origin origin = url::Origin::Create(initial_url);
 
-  auto parsed_storage = ReadAndParseLegacyStorageRecord();
-  StorageReadResult read_result = parsed_storage.first;
-  auto storage = std::move(parsed_storage.second);
-  base::UmaHistogramEnumeration(kReadResultHistogram, read_result);
+  // Offload Starboard storage I/O onto the shared serialized sequence so no
+  // record is ever opened on the browser UI sequence.
+  GetSharedStorageTaskRunner()->PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&ReadAndParseLegacyStorageRecord, initial_url),
+      base::BindOnce(
+          [](content::StoragePartition* partition, std::string raw_url,
+             url::Origin origin,
+             std::unique_ptr<base::ElapsedTimer> elapsed_timer,
+#if BUILDFLAG(IS_STARBOARD)
+             ReconcileCallback done_callback,
+#else
+             base::OnceClosure done_callback,
+#endif  // BUILDFLAG(IS_STARBOARD)
+             LegacyStorageReadOutput parsed_storage) {
+            StorageReadResult read_result = parsed_storage.result;
+            auto storage = std::move(parsed_storage.storage);
+            base::UmaHistogramEnumeration(kReadResultHistogram, read_result);
 
-  auto state = base::MakeRefCounted<MigrationState>();
-  state->read_result = read_result;
-  state->has_data_to_migrate = storage && (storage->cookies_size() > 0 ||
-                                           storage->local_storages_size() > 0);
+            auto state = base::MakeRefCounted<MigrationState>();
+            state->read_result = read_result;
+            state->has_data_to_migrate =
+                storage && (storage->cookies_size() > 0 ||
+                            storage->local_storages_size() > 0);
 
-  if (!state->has_data_to_migrate) {
-    LOG(INFO) << "Nothing to migrate.";
-    CleanupLegacyFilesAsync(state);
-    std::move(done_callback).Run();
-    return;
-  }
+            if (!state->has_data_to_migrate) {
+#if BUILDFLAG(IS_STARBOARD)
+              if (IsLegacyRollbackActive() &&
+                  read_result == StorageReadResult::kSuccess) {
+                ReconcileLocalStorageWithEntries(
+                    partition, origin, /*c25_mirrored=*/{},
+                    base::BindOnce(
+                        [](scoped_refptr<MigrationState> state,
+                           std::string raw_url, ReconcileCallback done,
+                           ReconcileResult result) {
+                          if (result.ok) {
+                            CleanupLegacyFilesAsync(std::move(state), raw_url);
+                          } else {
+                            base::UmaHistogramEnumeration(
+                                kOutcomeHistogram, MigrationOutcome::kFailed);
+                            SetMigrationStatusUrlParameter(state);
+                          }
+                          std::move(done).Run(std::move(result));
+                        },
+                        state, std::move(raw_url), std::move(done_callback)));
+                return;
+              }
+              const bool unreadable_record =
+                  parsed_storage.truncated_record ||
+                  read_result == StorageReadResult::kSizeTooLarge ||
+                  read_result == StorageReadResult::kReadMismatch ||
+                  read_result == StorageReadResult::kHeaderMismatch ||
+                  read_result == StorageReadResult::kParseError;
+              LOG(INFO) << "Nothing to migrate.";
+              if (unreadable_record) {
+                base::UmaHistogramEnumeration(kOutcomeHistogram,
+                                              state->GetOutcome());
+                SetMigrationStatusUrlParameter(state);
+              } else {
+                CleanupLegacyFilesAsync(state, raw_url);
+              }
+              std::move(done_callback)
+                  .Run(ReconcileResult(!unreadable_record, std::nullopt));
+#else
+              LOG(INFO) << "Nothing to migrate.";
+              CleanupLegacyFilesAsync(state, raw_url);
+              std::move(done_callback).Run();
+#endif  // BUILDFLAG(IS_STARBOARD)
+              return;
+            }
 
-  base::UmaHistogramCounts1000(kCookiesCountHistogram, storage->cookies_size());
-  base::UmaHistogramCounts1000(kLocalStorageCountHistogram,
-                               storage->local_storages_size());
+            base::UmaHistogramCounts1000(kCookiesCountHistogram,
+                                         storage->cookies_size());
+            base::UmaHistogramCounts1000(kLocalStorageCountHistogram,
+                                         storage->local_storages_size());
 
-  LOG(INFO) << "RunMigration synchronous setup took "
-            << elapsed_timer->Elapsed().InMilliseconds() << " ms.";
+            LOG(INFO) << "RunMigration setup took "
+                      << elapsed_timer->Elapsed().InMilliseconds() << " ms.";
 
-  // Build the pipeline of tasks to execute asynchronously.
-  std::vector<Task> tasks;
-  // Run LocalStorageTask first. In M138, there is no callback for the flush()
-  // API. It is not garanteed it will be finished before Kabuki loads.
-  tasks.push_back(CookieTask(partition, ToCanonicalCookies(*storage), state));
-  tasks.push_back(LocalStorageTask(
-      partition, origin, ToLocalStorageItems(origin, *storage), state));
-  tasks.push_back(RecordMigrationDurationTask(std::move(elapsed_timer)));
-  tasks.push_back(CleanupLegacyFilesTask(state));
+            auto local_storage_items = ToLocalStorageItems(origin, *storage);
+            auto prune_ok =
+                base::MakeRefCounted<base::RefCountedData<bool>>(true);
+            std::vector<Task> tasks;
+            tasks.push_back(
+                CookieTask(partition, ToCanonicalCookies(*storage), state));
+#if BUILDFLAG(IS_STARBOARD)
+            const bool rollback_active = IsLegacyRollbackActive();
+            std::set<std::string> migrated_keys;
+            if (rollback_active) {
+              for (const auto& item : local_storage_items) {
+                migrated_keys.insert(item->first);
+              }
+            }
+#endif  // BUILDFLAG(IS_STARBOARD)
+            tasks.push_back(LocalStorageTask(
+                partition, origin, std::move(local_storage_items), state));
+#if BUILDFLAG(IS_STARBOARD)
+            if (rollback_active) {
+              tasks.push_back(PruneStaleLocalStorageTask(
+                  partition, origin, std::move(migrated_keys), prune_ok));
+            }
+#endif  // BUILDFLAG(IS_STARBOARD)
+            tasks.push_back(
+                RecordMigrationDurationTask(std::move(elapsed_timer)));
+            tasks.push_back(
+                CleanupLegacyFilesTask(state, std::move(raw_url), prune_ok));
 
-  // Execute the chained tasks. The done_callback will be invoked when all
-  // steps, including async background work, have completed.
-  std::move(GroupTasks(std::move(tasks))).Run(std::move(done_callback));
+#if BUILDFLAG(IS_STARBOARD)
+            base::OnceClosure finish = base::BindOnce(
+                [](scoped_refptr<MigrationState> state,
+                   scoped_refptr<base::RefCountedData<bool>> prune_ok,
+                   ReconcileCallback done) {
+                  const bool local_storage_ok =
+                      state->local_storage_result.load(
+                          std::memory_order_relaxed) ==
+                      InjectionResult::kSuccess;
+                  std::move(done).Run(ReconcileResult(
+                      local_storage_ok && prune_ok->data, std::nullopt));
+                },
+                state, prune_ok, std::move(done_callback));
+            std::move(GroupTasks(std::move(tasks))).Run(std::move(finish));
+#else
+            std::move(GroupTasks(std::move(tasks)))
+                .Run(std::move(done_callback));
+#endif  // BUILDFLAG(IS_STARBOARD)
+          },
+          base::Unretained(partition), raw_url, origin,
+          std::move(elapsed_timer), std::move(done_callback)));
 }
 
 // static
@@ -719,9 +1097,7 @@ MigrationManager::ToLocalStorageItems(const url::Origin& page_origin,
                                       const cobalt::storage::Storage& storage) {
   std::vector<std::unique_ptr<std::pair<std::string, std::string>>> entries;
   for (const auto& local_storages : storage.local_storages()) {
-    GURL local_storage_origin(local_storages.serialized_origin());
-    if (!local_storage_origin.SchemeIs("https") ||
-        !page_origin.IsSameOriginWith(local_storage_origin)) {
+    if (!IsHttpsSameOrigin(page_origin, local_storages.serialized_origin())) {
       continue;
     }
 
@@ -763,6 +1139,32 @@ Task MigrationManager::LocalStorageTask(
         shared_state->cb = std::move(callback);
 
         GetLocalStorageArea(partition, origin, shared_state->storage_area);
+        shared_state->storage_area.set_disconnect_handler(base::BindOnce(
+            [](scoped_refptr<SharedClosureState> shared_state,
+               scoped_refptr<MigrationState> migration_state) {
+              if (shared_state->cb) {
+                LOG(ERROR) << "LocalStorage migration disconnected.";
+                migration_state->UpdateLocalStorageResult(
+                    InjectionResult::kError);
+                shared_state->Run();
+              }
+            },
+            shared_state, state));
+        shared_state->timeout_callback.Reset(base::BindOnce(
+            [](scoped_refptr<SharedClosureState> shared_state,
+               scoped_refptr<MigrationState> migration_state) {
+              if (shared_state->cb) {
+                LOG(ERROR) << "LocalStorage migration timed out after 2 "
+                              "seconds. Proceeding anyway.";
+                migration_state->UpdateLocalStorageResult(
+                    InjectionResult::kTimeout);
+                shared_state->Run();
+              }
+            },
+            shared_state, state));
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, shared_state->timeout_callback.callback(),
+            base::Seconds(2));
 
         // STEP 2: Flush step.
         // Tells the Storage Service to commit the LevelDB transactions to disk.
@@ -771,6 +1173,9 @@ Task MigrationManager::LocalStorageTask(
             [](content::StoragePartition* partition,
                scoped_refptr<MigrationState> state,
                scoped_refptr<SharedClosureState> shared_state) {
+              if (!shared_state->cb) {
+                return;
+              }
               LOG(INFO) << "LocalStorage Puts complete. Flushing...";
               partition->GetLocalStorageControl()->Flush();
 
@@ -795,7 +1200,7 @@ Task MigrationManager::LocalStorageTask(
 
           LOG(INFO) << "Put for key: " << key_str;
           shared_state->storage_area->Put(
-              key, value, std::nullopt, "migration",
+              key, value, std::nullopt, "migration\n",
               base::BindOnce(
                   [](base::RepeatingClosure barrier, std::string key_str,
                      scoped_refptr<MigrationState> state,

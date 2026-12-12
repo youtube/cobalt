@@ -220,6 +220,11 @@ class ShellContentBrowserClient : public ContentBrowserClient {
   // readiness (`h5vcc.system.notifyMainReady()`) to release process-wide
   // deferred startup tasks (distinct from per-window `Shell::OnMainReady()`).
   virtual void OnBrowserStartupComplete() {}
+  // Flushes any pending Starboard legacy rollback storage record write and runs
+  // |callback| once queued background storage tasks finish.
+  virtual void FlushLegacyStorage(base::OnceClosure callback) {
+    std::move(callback).Run();
+  }
   // Returns the app's SbWindow, which the SbPlayers of some platforms need to
   // show their video, as a handle: 0 if there is none.
   virtual uint64_t GetSbWindowHandle() const;

@@ -57,6 +57,19 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
 </enum>
 
+<enum name="CobaltRollbackReconcileOutcome">
+  <int value="0" label="Unchanged"/>
+  <int value="1" label="No record and no digest"/>
+  <int value="2" label="Reconciled"/>
+  <int value="3" label="Reconciled with origin clear"/>
+  <int value="4" label="Read too large"/>
+  <int value="5" label="Read I/O error"/>
+  <int value="6" label="Parse error"/>
+  <int value="7" label="Operation failed"/>
+  <int value="8" label="Timed out"/>
+  <int value="9" label="Invalid URL"/>
+</enum>
+
 <enum name="CobaltSplashScreenSwitchTrigger">
   <int value="0" label="Minimum splash screen duration elapsed"/>
   <int value="1" label="Splash screen closed itself"/>
@@ -244,6 +257,7 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="5" label="Read mismatch"/>
   <int value="6" label="Header mismatch"/>
   <int value="7" label="Parse error"/>
+  <int value="8" label="Size too large"/>
 </enum>
 
 <enum name="VariationsConfigState">

@@ -16,7 +16,9 @@
 #define COBALT_BROWSER_COBALT_BROWSER_MAIN_PARTS_H_
 
 #include <memory>
+#include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker_impl.h"
@@ -67,6 +69,13 @@ class CobaltContentBrowserClient;
 class CobaltMetricsServiceClient;
 class CobaltMetricsServicesManagerClient;
 class GlobalFeatures;
+
+#if BUILDFLAG(IS_STARBOARD)
+namespace migrate_storage_record {
+class LegacyStorageWriter;
+struct ReconcileResult;
+}  // namespace migrate_storage_record
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 // Cleans up legacy/orphaned cache directories ("Cache", "Code Cache",
 // "ShaderCache", "GrShaderCache") under |user_data_dir| using
@@ -124,6 +133,20 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   void PostCreateMainMessageLoop() override;
 #endif  // BUILDFLAG(IS_LINUX)
 
+  // Returns true while non-Android initial window creation is waiting for
+  // startup storage migration to finish.
+  bool has_pending_initial_window() const;
+
+  // Runs |callback| once deferred initial window creation completes (or is
+  // canceled during shutdown), or immediately if no initial window is pending.
+  void SetInitialWindowCreatedCallback(base::OnceClosure callback);
+
+#if BUILDFLAG(IS_STARBOARD)
+  // Flushes any pending rollback legacy storage write and invokes |callback|
+  // once queued background storage record tasks finish.
+  void FlushLegacyStorage(base::OnceClosure callback);
+#endif  // BUILDFLAG(IS_STARBOARD)
+
  private:
   // Initializes, but doesn't start, UMA.
   void SetupMetrics();
@@ -133,20 +156,36 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
 
   // C25 Storage Migration
   void StartStorageMigration();
+#if BUILDFLAG(IS_STARBOARD)
+  void OnMigrationComplete(
+      migrate_storage_record::ReconcileResult reconcile_result);
+#else
   void OnMigrationComplete();
+#endif  // BUILDFLAG(IS_STARBOARD)
   // Deletes the cached splash assets in Finch's crash safe mode.
   void MaybeClearCachedSplashFiles();
   void PostOrRunIfStorageMigrationFinished(base::OnceClosure task) override;
+  void RunInitialWindowCreation();
+  void FinishPendingInitialWindow();
 
  protected:
   void InitializeMessageLoopContext() override;
+  // Creates the initial shell window / starts initial URL navigation on
+  // non-Android platforms. Virtual for unit testing migration deferral.
+  virtual void CreateInitialWindow();
+  // Marks storage migration finished and executes any deferred startup task
+  // without requiring a full BrowserContext.
+  void MarkStorageMigrationFinishedForTesting();
 
  private:
   const raw_ptr<CobaltContentBrowserClient> browser_client_;
   base::SequenceCheckerImpl sequence_checker_;
 
   bool migration_finished_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+  bool initial_window_pending_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
   base::OnceClosure pending_task_ GUARDED_BY_CONTEXT(sequence_checker_);
+  std::vector<base::OnceClosure> initial_window_created_callbacks_
+      GUARDED_BY_CONTEXT(sequence_checker_);
 
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
   std::unique_ptr<memory_pressure::MultiSourceMemoryPressureMonitor>
@@ -156,6 +195,11 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   std::unique_ptr<memory::AndroidOsSignalEvaluator>
       android_os_signal_evaluator_;
 #endif
+
+#if BUILDFLAG(IS_STARBOARD)
+  std::unique_ptr<migrate_storage_record::LegacyStorageWriter>
+      legacy_storage_writer_ GUARDED_BY_CONTEXT(sequence_checker_);
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   base::WeakPtrFactory<CobaltBrowserMainParts> weak_ptr_factory_{this};
 };

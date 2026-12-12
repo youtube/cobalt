@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_SERVICES_STORAGE_DOM_STORAGE_STORAGE_AREA_IMPL_H_
 #define COMPONENTS_SERVICES_STORAGE_DOM_STORAGE_STORAGE_AREA_IMPL_H_
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -13,6 +14,7 @@
 
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
@@ -169,7 +171,8 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   // waiting on the result of initializing our map the commit won't happen
   // until the load has finished. If provided, |callback| is run only once the
   // commit is fully completed.
-  void ScheduleImmediateCommit();
+  void ScheduleImmediateCommit(
+      base::OnceCallback<void(bool)> callback = base::NullCallback());
 
   // Clears the in-memory cache if currently no changes are pending. If there
   // are uncommitted changes this method does nothing.
@@ -355,7 +358,22 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   base::TimeDelta default_commit_delay_;
   RateLimiter data_rate_limiter_;
   RateLimiter commit_rate_limiter_;
+  struct PendingCommitWaiter {
+    PendingCommitWaiter(uint64_t target_seq,
+                        bool ok,
+                        base::OnceCallback<void(bool)> callback);
+    PendingCommitWaiter(PendingCommitWaiter&& other);
+    PendingCommitWaiter& operator=(PendingCommitWaiter&& other);
+    ~PendingCommitWaiter();
+
+    uint64_t target_seq;
+    bool ok;
+    base::OnceCallback<void(bool)> callback;
+  };
+
   int commit_batches_in_flight_ = 0;
+  uint64_t completed_commit_seq_ = 0;
+  std::vector<PendingCommitWaiter> pending_commit_waiters_;
   bool has_committed_data_ = false;
   std::unique_ptr<CommitBatch> commit_batch_;
 
