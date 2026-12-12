@@ -21,4 +21,10 @@ rdk_home_dir = getenv("RDK_HOME")
 assert(rdk_home_dir != "",
        "RDK builds require the 'RDK_HOME' environment variable to be set.")
 
-rdk_sysroot = "$rdk_home_dir/sysroots/aarch64-rdk-linux"
+# RDK 7 SDKs name the target sysroot armv8a-rdk-linux. RDK 6 SDKs name it
+# aarch64-rdk-linux.
+if (path_exists("$rdk_home_dir/sysroots/armv8a-rdk-linux")) {
+  rdk_sysroot = "$rdk_home_dir/sysroots/armv8a-rdk-linux"
+} else {
+  rdk_sysroot = "$rdk_home_dir/sysroots/aarch64-rdk-linux"
+}
