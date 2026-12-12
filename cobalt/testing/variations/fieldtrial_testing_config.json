@@ -155,6 +155,22 @@
             ]
         }
     ],
+    "CobaltHiddenMediaControlsAblationStudy": [
+        {
+            "platforms": [
+                "android"
+            ],
+            "experiments": [
+                {
+                    "//0": "TODO(b/595686252): Switch to CombinedBlinkOptimizations (adding CobaltSkipHiddenMediaControlsCreation) and fix the PiP test once it wins the ablation study.",
+                    "name": "SkipProgressLayoutOnly",
+                    "enable_features": [
+                        "CobaltSkipMediaProgressLayoutUpdate"
+                    ]
+                }
+            ]
+        }
+    ],
     "CobaltMaxOldSpaceSizeStudy": [
         {
             "platforms": [
