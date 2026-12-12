@@ -219,6 +219,9 @@ class SkiaOutputSurfaceImplOnGpu
 
 #if BUILDFLAG(IS_ANDROID)
   void SetFrameRate(gfx::SurfaceControlFrameRate frame_rate);
+#if BUILDFLAG(IS_COBALT)
+  void SetNominalVSyncInterval(base::TimeDelta interval);
+#endif  // BUILDFLAG(IS_COBALT)
 #endif
 
   bool was_context_lost() { return context_state_->context_lost(); }
