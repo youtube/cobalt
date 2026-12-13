@@ -3,3 +3,17 @@ include_rules = [
   "+cobalt/wasm/gen/host/runtime_host.h",
   "+cobalt/wasm/v8/v8_wasm_env.h",
 ]
+
+specific_include_rules = {
+  # The fetch backend of a guest's instance: it implements the backend that
+  # the host code of the interface fetch declares, in //cobalt/wasm, and
+  # takes the requests of the guest as the generated header of `fetch` has
+  # them: in the guest's memory. It asks the env of the thread whether a
+  # read of that memory has ended the instance.
+  "wasm_fetch_backend\\.(cc|h)": [
+    "+cobalt/wasm/gen/host/fetch_host.h",
+    "+cobalt/wasm/host/core/wasm_env.h",
+    "+cobalt/wasm/host/network/fetch_backend.h",
+    "+net/base/net_errors.h",
+  ],
+}
