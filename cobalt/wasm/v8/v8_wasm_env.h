@@ -58,11 +58,14 @@ class V8WasmEnv final : public WasmEnv {
   //
   // 1. Creates the env of the instance that is about to be made in
   // `context`, on the current thread, which becomes the thread of the
-  // instance. `task_runner` runs tasks on that thread. Returns null if the
-  // thread has an env, or has had one.
+  // instance. `task_runner` runs tasks on that thread. `fetch_backend`
+  // makes the requests of the interface fetch, and the env owns it: null
+  // for an instance with no network. Returns null if the thread has an env,
+  // or has had one.
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
-      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+      std::unique_ptr<FetchBackend> fetch_backend);
 
   // 2. Adds the import binding to `import_object`: one object for each
   // `cobalt_` namespace, with a function for each import. The embedder then
@@ -152,7 +155,8 @@ class V8WasmEnv final : public WasmEnv {
 
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
-            scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+            scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+            std::unique_ptr<FetchBackend> fetch_backend);
 
   // What FromOptions() and FromV8Info() share.
   static V8WasmEnv* ForImport();

@@ -21,11 +21,14 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "cobalt/wasm/host/network/fetch_backend.h"
 
 namespace cobalt::wasm {
 
-WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
-    : task_runner_(std::move(task_runner)) {
+WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                 std::unique_ptr<FetchBackend> fetch_backend)
+    : task_runner_(std::move(task_runner)),
+      fetch_backend_(std::move(fetch_backend)) {
   weak_this_ = weak_factory_.GetWeakPtr();
 }
 
@@ -37,6 +40,8 @@ WasmEnv::~WasmEnv() {
   // from this one is gone already: a resource can't reach the env, because
   // every WasmEnvPtr is null.
   Shutdown();
+  // The resources are gone: no request of the fetch backend is left when the
+  // backend is destroyed, with the members of this object.
 }
 
 void WasmEnv::Fault() {

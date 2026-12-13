@@ -20,6 +20,7 @@
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "cobalt/wasm/host/network/fetch_backend.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-exception.h"
@@ -65,12 +66,13 @@ std::string ExceptionText(v8::Isolate* isolate, const v8::TryCatch& try_catch) {
 // static
 std::unique_ptr<V8WasmEnv> V8WasmEnv::Create(
     v8::Local<v8::Context> context,
-    scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+    std::unique_ptr<FetchBackend> fetch_backend) {
   if (thread_had_env) {
     return nullptr;
   }
   return std::unique_ptr<V8WasmEnv>(
-      new V8WasmEnv(context, std::move(task_runner)));
+      new V8WasmEnv(context, std::move(task_runner), std::move(fetch_backend)));
 }
 
 bool V8WasmEnv::AddImports(v8::Local<v8::Object> import_object) {
@@ -157,8 +159,9 @@ void V8WasmEnv::OnInstanceCollected(
 }
 
 V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
-                     scoped_refptr<base::SingleThreadTaskRunner> task_runner)
-    : WasmEnv(std::move(task_runner)),
+                     scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                     std::unique_ptr<FetchBackend> fetch_backend)
+    : WasmEnv(std::move(task_runner), std::move(fetch_backend)),
       isolate_(v8::Isolate::GetCurrent()),
       context_(isolate_, context) {
   DCHECK(!thread_had_env);

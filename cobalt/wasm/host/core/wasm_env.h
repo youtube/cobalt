@@ -31,6 +31,7 @@
 
 namespace cobalt::wasm {
 
+class FetchBackend;
 class WasmEnv;
 
 // A weak pointer to the WasmEnv of an instance. It is null once the instance
@@ -110,6 +111,13 @@ class WasmEnv {
     return task_runner_->RunsTasksInCurrentSequence();
   }
 
+  // The backend that makes the requests of the interface fetch
+  // (host/network/fetch_backend.h), or null if the env was given none: the
+  // instance then has no network, and start() of fetch.widl gives 0. The
+  // env owns the backend, which lives as long as the env does. The caller
+  // uses the pointer on the instance's thread, and does not keep it.
+  FetchBackend* fetch_backend() const { return fetch_backend_.get(); }
+
   // The WasmEnvPtr of this env. It is the same object each time, so a caller
   // that passes it on copies nothing.
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
@@ -139,8 +147,12 @@ class WasmEnv {
   [[nodiscard]] ExportScope BeginExport();
 
  protected:
-  // `task_runner` runs tasks on the instance's thread.
-  explicit WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+  // `task_runner` runs tasks on the instance's thread. `fetch_backend`
+  // makes the requests of the interface fetch: null for an instance with no
+  // network. The env destroys it when it is destroyed, after the resources
+  // of the instance.
+  WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+          std::unique_ptr<FetchBackend> fetch_backend);
 
   // The first step of the end of an instance (R15.7), on the instance's
   // thread: the instance is dead from now on. Every WasmEnvPtr to it is
@@ -173,6 +185,7 @@ class WasmEnv {
   void Shutdown();
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
+  const std::unique_ptr<FetchBackend> fetch_backend_;
   bool is_import_running_ = false;
   bool is_export_running_ = false;
   bool is_shut_down_ = false;

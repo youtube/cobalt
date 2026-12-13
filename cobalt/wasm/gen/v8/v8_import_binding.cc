@@ -27,6 +27,7 @@
 
 #include "cobalt/wasm/gen/host/buffer_store_raw.h"
 #include "cobalt/wasm/gen/host/drm_raw.h"
+#include "cobalt/wasm/gen/host/fetch_raw.h"
 #include "cobalt/wasm/gen/host/media_raw.h"
 #include "cobalt/wasm/gen/host/player_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
@@ -236,6 +237,45 @@ void cobalt_drm_destroy_system(v8::Local<v8::Object> receiver_,
     return;
   }
   raw::cobalt_drm_destroy_system(*env_, drm_system);
+}
+
+// cobalt_fetch.start: [i32 i32 i32 i32] -> [i32]
+uint32_t cobalt_fetch_start(v8::Local<v8::Object> receiver_,
+                            uint32_t request,
+                            uint32_t response_callback,
+                            uint32_t readable_callback,
+                            uint32_t error_callback,
+                            v8::FastApiCallbackOptions& options_) {
+  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);
+  if (!env_) {
+    return 0;
+  }
+  return raw::cobalt_fetch_start(*env_, request, response_callback,
+                                 readable_callback, error_callback);
+}
+
+// cobalt_fetch.read: [i32 i32 i32] -> [i32]
+uint32_t cobalt_fetch_read(v8::Local<v8::Object> receiver_,
+                           uint32_t request,
+                           uint32_t data,
+                           uint32_t data_count,
+                           v8::FastApiCallbackOptions& options_) {
+  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);
+  if (!env_) {
+    return 0;
+  }
+  return raw::cobalt_fetch_read(*env_, request, data, data_count);
+}
+
+// cobalt_fetch.close: [i32] -> []
+void cobalt_fetch_close(v8::Local<v8::Object> receiver_,
+                        uint32_t request,
+                        v8::FastApiCallbackOptions& options_) {
+  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);
+  if (!env_) {
+    return;
+  }
+  raw::cobalt_fetch_close(*env_, request);
 }
 
 // cobalt_media.can_play_mime_and_key_system: [i32 i32 i32 i32] -> [i32]
@@ -912,6 +952,67 @@ void cobalt_drm_destroy_system(
   raw::cobalt_drm_destroy_system(*env_, drm_system);
 }
 
+// cobalt_fetch.start: [i32 i32 i32 i32] -> [i32]
+void cobalt_fetch_start(const v8::FunctionCallbackInfo<v8::Value>& info_) {
+  v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
+  uint32_t request;
+  uint32_t response_callback;
+  uint32_t readable_callback;
+  uint32_t error_callback;
+  if (!ArgFromV8(context_, info_[0], &request) ||
+      !ArgFromV8(context_, info_[1], &response_callback) ||
+      !ArgFromV8(context_, info_[2], &readable_callback) ||
+      !ArgFromV8(context_, info_[3], &error_callback)) {
+    return;  // The conversion has thrown.
+  }
+  // After the conversions: they can run a script, which can shut the
+  // instance down.
+  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  if (!env_) {
+    SetResult(info_, uint32_t{0});
+    return;
+  }
+  SetResult(info_, raw::cobalt_fetch_start(*env_, request, response_callback,
+                                           readable_callback, error_callback));
+}
+
+// cobalt_fetch.read: [i32 i32 i32] -> [i32]
+void cobalt_fetch_read(const v8::FunctionCallbackInfo<v8::Value>& info_) {
+  v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
+  uint32_t request;
+  uint32_t data;
+  uint32_t data_count;
+  if (!ArgFromV8(context_, info_[0], &request) ||
+      !ArgFromV8(context_, info_[1], &data) ||
+      !ArgFromV8(context_, info_[2], &data_count)) {
+    return;  // The conversion has thrown.
+  }
+  // After the conversions: they can run a script, which can shut the
+  // instance down.
+  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  if (!env_) {
+    SetResult(info_, uint32_t{0});
+    return;
+  }
+  SetResult(info_, raw::cobalt_fetch_read(*env_, request, data, data_count));
+}
+
+// cobalt_fetch.close: [i32] -> []
+void cobalt_fetch_close(const v8::FunctionCallbackInfo<v8::Value>& info_) {
+  v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
+  uint32_t request;
+  if (!ArgFromV8(context_, info_[0], &request)) {
+    return;  // The conversion has thrown.
+  }
+  // After the conversions: they can run a script, which can shut the
+  // instance down.
+  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  if (!env_) {
+    return;
+  }
+  raw::cobalt_fetch_close(*env_, request);
+}
+
 // cobalt_media.can_play_mime_and_key_system: [i32 i32 i32 i32] -> [i32]
 void cobalt_media_can_play_mime_and_key_system(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
@@ -1483,6 +1584,12 @@ base::span<const V8Import> GetV8Imports() {
        v8::CFunction::Make(&fast::cobalt_drm_get_metrics, kBigInt)},
       {"cobalt_drm", "destroy_system", &slow::cobalt_drm_destroy_system,
        v8::CFunction::Make(&fast::cobalt_drm_destroy_system, kBigInt)},
+      {"cobalt_fetch", "start", &slow::cobalt_fetch_start,
+       v8::CFunction::Make(&fast::cobalt_fetch_start, kBigInt)},
+      {"cobalt_fetch", "read", &slow::cobalt_fetch_read,
+       v8::CFunction::Make(&fast::cobalt_fetch_read, kBigInt)},
+      {"cobalt_fetch", "close", &slow::cobalt_fetch_close,
+       v8::CFunction::Make(&fast::cobalt_fetch_close, kBigInt)},
       {"cobalt_media", "can_play_mime_and_key_system",
        &slow::cobalt_media_can_play_mime_and_key_system,
        v8::CFunction::Make(&fast::cobalt_media_can_play_mime_and_key_system,

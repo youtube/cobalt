@@ -27,6 +27,7 @@ enum class WasmResourceType : uint16_t {
   kDrmSystem = 2,
   kBufferStore = 3,
   kPlayer = 4,
+  kFetch = 5,
 };
 
 // Something that host code creates for an instance, and that the guest names

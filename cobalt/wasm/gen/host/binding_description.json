@@ -45,6 +45,17 @@
       "exports": []
     },
     {
+      "name": "fetch",
+      "namespace": "cobalt_fetch",
+      "raw_header": "cobalt/wasm/gen/host/fetch_raw.h",
+      "imports": [
+        {"name": "start", "raw_function": "cobalt_fetch_start", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["request", "response_callback", "readable_callback", "error_callback"]},
+        {"name": "read", "raw_function": "cobalt_fetch_read", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["request", "data", "data_count"]},
+        {"name": "close", "raw_function": "cobalt_fetch_close", "params": ["i32"], "results": [], "raw_params": ["request"]}
+      ],
+      "exports": []
+    },
+    {
       "name": "media",
       "namespace": "cobalt_media",
       "raw_header": "cobalt/wasm/gen/host/media_raw.h",

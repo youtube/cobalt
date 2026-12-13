@@ -819,7 +819,7 @@ MODULE_IMPORT void cancel_timer(Handle timer);
 
 }
 ```
-The file includes `runtime.widl`, which is shown in 4.7. `Handle` is declared there. What `system` does not have is shown with declarations of the other interfaces of the source tree, which are `media.widl`, `drm.widl`, `buffer_store.widl` and `player.widl` in the same directory, and with `app.widl` (10.2).
+The file includes `runtime.widl`, which is shown in 4.7. `Handle` is declared there. What `system` does not have is shown with declarations of other interfaces of the source tree, which are `media.widl`, `drm.widl`, `buffer_store.widl` and `player.widl` in the same directory, and with `app.widl` (10.2).
 
 ### 10.2 `app.widl`
 `app.widl` declares the interface `app`, which is an example for this document and the two others: it is not in the source tree. It shows what no interface of the source tree has: exports other than the run functions of `runtime`, a callback type with a result, and an array of strings. This is the whole file, without its licence header:
