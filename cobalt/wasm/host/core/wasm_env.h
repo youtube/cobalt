@@ -36,6 +36,7 @@
 
 namespace cobalt::wasm {
 
+class FetchBackend;
 class WasmEnv;
 
 // Weak pointer to a WasmEnv, invalidated on Fault() or destruction.
@@ -160,6 +161,10 @@ class WasmEnv {
     return task_runner_->RunsTasksInCurrentSequence();
   }
 
+  // Returns the backend handling `fetch` requests, or nullptr if none was
+  // provided (start() returns 0). Owned by the env; valid on the instance
+  // thread for the env's lifetime.
+  FetchBackend* fetch_backend() const { return fetch_backend_.get(); }
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
   // Host-to-guest payload transfer (at most one call in flight at a time).
@@ -201,7 +206,10 @@ class WasmEnv {
   [[nodiscard]] bool EndExport();
 
  protected:
-  explicit WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+  // `fetch_backend` may be null for an instance without network access; it is
+  // destroyed after all resources.
+  WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+          std::unique_ptr<FetchBackend> fetch_backend);
 
   // Implemented by the engine layer to return the current guest memory span.
   // Called until `is_fixed` is reported true. Must not invoke guest or script
@@ -258,6 +266,7 @@ class WasmEnv {
   static constinit thread_local WasmEnv* current_;
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
+  const std::unique_ptr<FetchBackend> fetch_backend_;
   // Cached guest memory, capped at kMaxGuestMemorySize.
   GuestMemory guest_memory_;
   // Re-entrancy flags updated only when DCHECK is enabled.

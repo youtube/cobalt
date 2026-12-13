@@ -44,11 +44,13 @@ class V8WasmEnv final : public WasmEnv {
   // Embedder instantiation sequence (on the instance thread with `context`
   // entered): Create() -> AddImports() -> V8 instantiate -> Attach().
 
-  // Creates an env bound to `context` and `task_runner`. Returns nullptr if
+  // Creates an env bound to `context` and `task_runner`, taking ownership of
+  // `fetch_backend` (may be null for no network access). Returns nullptr if
   // the current thread already has a V8WasmEnv (even if faulted).
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
-      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+      std::unique_ptr<FetchBackend> fetch_backend);
 
   // Populates `import_object` with `cobalt_*` namespace objects and import
   // functions. Returns false if V8 threw an exception.
@@ -101,7 +103,8 @@ class V8WasmEnv final : public WasmEnv {
 
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
-            scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+            scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+            std::unique_ptr<FetchBackend> fetch_backend);
 
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 

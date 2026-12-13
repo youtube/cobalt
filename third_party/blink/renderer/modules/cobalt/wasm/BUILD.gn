@@ -26,6 +26,8 @@ blink_modules_sources("wasm") {
     "cobalt_wasm_context.h",
     "cobalt_web_assembly.cc",
     "cobalt_web_assembly.h",
+    "wasm_fetch_backend.cc",
+    "wasm_fetch_backend.h",
   ]
 
   deps = [ "//cobalt/wasm:v8" ]

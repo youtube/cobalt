@@ -24,6 +24,7 @@
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/strings/stringprintf.h"
+#include "cobalt/wasm/host/network/fetch_backend.h"
 
 namespace cobalt::wasm {
 
@@ -36,8 +37,10 @@ WasmEnv::ResourceSlot& WasmEnv::ResourceSlot::operator=(
     ResourceSlot&&) noexcept = default;
 WasmEnv::ResourceSlot::~ResourceSlot() = default;
 
-WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
-    : task_runner_(std::move(task_runner)) {
+WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                 std::unique_ptr<FetchBackend> fetch_backend)
+    : task_runner_(std::move(task_runner)),
+      fetch_backend_(std::move(fetch_backend)) {
   weak_this_ = weak_factory_.GetWeakPtr();
   DCHECK(!current_);
   current_ = this;
@@ -52,6 +55,8 @@ WasmEnv::~WasmEnv() {
   // partially destroyed env.
   weak_factory_.InvalidateWeakPtrs();
   Shutdown();
+  // The resources are gone: no request of the fetch backend is left when the
+  // backend is destroyed, with the members of this object.
 }
 
 void WasmEnv::Fault(std::string message) {
