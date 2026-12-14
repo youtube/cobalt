@@ -443,6 +443,28 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.Android.PerformancePointsSupport.{Codec}"
+    enum="AndroidPerformancePointsSupport" expires_after="never">
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Whether the hardware {Codec} video decoders on the device declare
+    performance points via
+    MediaCodecInfo.VideoCapabilities.getSupportedPerformancePoints(). If several
+    hardware decoders support {Codec}, the most informative result is recorded
+    (declared points, then explicitly none, then not declared). Recorded once
+    per process, on a background task scheduled from CobaltActivity.onStart().
+    Because a device records a sample on every process start, use client counts
+    rather than sample counts to estimate the share of devices.
+  </summary>
+  <token key="Codec">
+    <variant name="AV1" summary="AV1 (video/av01)"/>
+    <variant name="H264" summary="H.264 (video/avc)"/>
+    <variant name="H265" summary="H.265 (video/hevc)"/>
+    <variant name="VP9" summary="VP9 (video/x-vnd.on2.vp9)"/>
+  </token>
+</histogram>
+
 <histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
     expires_after="never">
 <!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
