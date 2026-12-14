@@ -32,6 +32,19 @@ inline jclass {escaped_name}_clazz(JNIEnv* env) {{
 #endif
 
 """)
+    if java_class.is_prefixed():
+      unprefixed_name = java_class.class_without_prefix.to_cpp()
+      # Provide an unprefixed alias so C++ callers referencing <pkg>_clazz(env)
+      # directly compile regardless of --package-prefix.
+      sb(f"""\
+#ifndef {unprefixed_name}_clazz_defined
+#define {unprefixed_name}_clazz_defined
+inline jclass {unprefixed_name}_clazz(JNIEnv* env) {{
+  return {escaped_name}_clazz(env);
+}}
+#endif
+
+""")
 
 
 def class_accessor_expression(java_class):
