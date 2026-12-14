@@ -151,6 +151,9 @@ jobs:
             --max-commits "${MAX_COMMITS}"
             --existing-pr-sha "${FIRST_SHA}"
             --mode "${ROLL_MODE}"
+            --repo "${GITHUB_REPOSITORY}"
+            --bot-committer-email "${GIT_COMMITTER_EMAIL}"
+            --conflicts-summary-file "${RUNNER_TEMP}/isolated_conflicts.md"
           )
 
           if [[ "${ROLL_MODE}" == "label" ]]; then
@@ -237,6 +240,11 @@ jobs:
               echo ""
               echo "Original pull requests:"
               echo "${PR_LINKS}"
+              if [[ -s "${RUNNER_TEMP}/isolated_conflicts.md" ]]; then
+                echo ""
+                echo "Isolated conflicts (not included in this PR):"
+                cat "${RUNNER_TEMP}/isolated_conflicts.md"
+              fi
               echo ""
               echo "To merge these changes, run the autoroll script:"
               echo ""
@@ -278,16 +286,27 @@ jobs:
           gh extension list | grep -q 'gh-stack' || \
             gh extension install github/gh-stack
           ROLL_BRANCH="autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}"
-          git push origin "${ROLL_BRANCH}"
           PREFIX="refs/heads/autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}"
-          for BRANCH in $(git for-each-ref --format='%(refname:short)' \
-            "${PREFIX}-conflict-*"); do
-            gh stack init --base "${ROLL_BRANCH}" "${BRANCH}"
-            gh stack submit --auto
-            PR_NUMBER=$(gh pr view "${BRANCH}" --json number --jq .number)
+          mapfile -t CONFLICT_BRANCHES < <(git for-each-ref \
+            --format='%(refname:short)' "${PREFIX}-conflict-*")
+          if (( ${#CONFLICT_BRANCHES[@]} > 0 )); then
+            git push origin "${ROLL_BRANCH}"
+          fi
+          FAILED=0
+          for BRANCH in "${CONFLICT_BRANCHES[@]}"; do
+            git checkout "${ROLL_BRANCH}"
+            gh stack init --base "${ROLL_BRANCH}" "${BRANCH}" || { FAILED=1; continue; }
+            gh stack submit --auto || { FAILED=1; continue; }
+            PR_NUMBER=$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty' || true)
+            if [[ -z "${PR_NUMBER}" ]]; then
+              echo "::warning::No open PR created for ${BRANCH} after gh stack submit; will retry on next run."
+              FAILED=1
+              continue
+            fi
             gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
               -f "reviewers[]=linxinan-yt" \
               -f "reviewers[]=oxve" \
-              -f "reviewers[]=briantting"
-            git checkout "${ROLL_BRANCH}"
+              -f "reviewers[]=briantting" || FAILED=1
           done
+          git checkout "${ROLL_BRANCH}"
+          exit "${FAILED}"

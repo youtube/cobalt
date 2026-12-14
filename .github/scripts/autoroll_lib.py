@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
 
 
 @enum.unique
@@ -51,15 +52,25 @@ def only_touches(sha, patterns):
       any(_matches_path_pattern(f, p) for p in patterns) for f in changed)
 
 
-def cleanup_conflict_branch(branch):
-  """Deletes obsolete local and remote conflict branches."""
+def cleanup_conflict_branch(branch, expected_remote_sha=None):
+  """Deletes obsolete local and remote conflict branches.
+
+  When `expected_remote_sha` is provided, pins the deletion with
+  `--force-with-lease` so concurrent pushes to the remote branch are never
+  clobbered.
+  """
   remote_refs = set(
       get_out([
           'git', 'for-each-ref', '--format=%(refname:short)',
           'refs/remotes/origin/'
       ]).splitlines())
   if branch in remote_refs or f'origin/{branch}' in remote_refs:
-    run(['git', 'push', 'origin', '--delete', branch])
+    cmd = ['git', 'push']
+    if expected_remote_sha:
+      cmd.append(
+          f'--force-with-lease=refs/heads/{branch}:{expected_remote_sha}')
+    cmd.extend(['origin', '--delete', branch])
+    run(cmd)
 
   local_refs = set(
       get_out(
@@ -67,6 +78,105 @@ def cleanup_conflict_branch(branch):
            'refs/heads/']).splitlines())
   if branch in local_refs:
     run(['git', 'branch', '-D', branch])
+
+
+def is_untouched_bot_conflict_branch(ref, bot_committer_email):
+  """Returns (is_untouched, tip_sha) for a conflict branch ref.
+
+  Checks committer email (%ce), never author email (%ae), because
+  bot-created cherry-picks preserve the original PR author.
+  """
+  out = get_out(['git', 'log', '-1', '--format=%H%x00%ce%x00%s', ref])
+  sha, committer_email, subject = out.rstrip('\n').split('\x00', 2)
+  untouched = (
+      bool(bot_committer_email) and
+      committer_email.lower() == bot_committer_email.lower() and
+      subject.startswith('CONFLICTED '))
+  return untouched, sha
+
+
+def get_conflict_branch_pr_state(repo, branch):
+  """Returns (state, pr_number) for PRs whose head ref is `branch`.
+
+  States:
+    - 'open': an open PR exists (targeting roll branch or target branch).
+    - 'orphaned_no_pr': no PR exists (e.g., transient API error after push).
+    - 'orphaned_base_deleted': latest PR was auto-closed by base deletion.
+    - 'orphaned_merged_earlier': latest PR merged into an earlier roll branch
+      that never reached the target branch.
+    - 'manually_closed': latest PR was closed without base_ref_deleted.
+    - 'unknown': GitHub API query failed; caller should preserve the branch.
+  """
+  owner = repo.split('/', 1)[0]
+  pulls_query = urllib.parse.urlencode({
+      'state': 'all',
+      'head': f'{owner}:{branch}',
+      'sort': 'created',
+      'direction': 'desc',
+      'per_page': 100,
+  })
+  try:
+    prs = json.loads(
+        get_out(['gh', 'api', f'repos/{repo}/pulls?{pulls_query}']))
+  except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+    log(f'::warning::Failed to query PR state for {branch}: {e}')
+    return 'unknown', None
+
+  if not isinstance(prs, list):
+    log(f'::warning::Unexpected PR list payload for {branch}.')
+    return 'unknown', None
+
+  for pr in prs:
+    if isinstance(pr, dict) and pr.get('state') == 'open':
+      return 'open', pr.get('number')
+
+  if not prs:
+    return 'orphaned_no_pr', None
+
+  latest = prs[0]
+  if not isinstance(latest, dict) or 'number' not in latest:
+    return 'unknown', None
+  if latest.get('merged_at'):
+    return 'orphaned_merged_earlier', latest['number']
+
+  pr_num = latest['number']
+  try:
+    pages = json.loads(
+        get_out([
+            'gh', 'api', '--paginate', '--slurp',
+            f'repos/{repo}/issues/{pr_num}/timeline?per_page=100'
+        ]))
+  except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+    log(f'::warning::Failed to query timeline for PR #{pr_num} ({branch}): {e}')
+    return 'unknown', pr_num
+
+  if not isinstance(pages, list):
+    log(f'::warning::Unexpected timeline payload for PR #{pr_num} ({branch}).')
+    return 'unknown', pr_num
+
+  events = []
+  for item in pages:
+    if isinstance(item, list):
+      events.extend(e for e in item if isinstance(e, dict))
+    elif isinstance(item, dict):
+      events.append(item)
+
+  closed_by_base_deletion = False
+  saw_base_deleted = False
+  for event in events:
+    kind = event.get('event')
+    if kind == 'base_ref_deleted':
+      saw_base_deleted = True
+    elif kind == 'closed':
+      closed_by_base_deletion = saw_base_deleted
+      saw_base_deleted = False
+    elif kind == 'reopened':
+      closed_by_base_deletion = False
+      saw_base_deleted = False
+
+  if closed_by_base_deletion:
+    return 'orphaned_base_deleted', pr_num
+  return 'manually_closed', pr_num
 
 
 def get_start_sha(branch, autoroll_file):
