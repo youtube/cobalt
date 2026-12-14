@@ -221,7 +221,7 @@ def package_and_deploy(
     # adb shell on the device does not pass on the exit status of the remote
     # command, so look for the marker instead.
     output = run_remote_command(" && ".join(extract_cmds), device_id, device_ip)
-    if EXTRACTED_MARKER not in output:
+    if not any(line.strip() == EXTRACTED_MARKER for line in output.splitlines()):
         print("Error: Failed to extract the archive on the device.")
         sys.exit(1)
 

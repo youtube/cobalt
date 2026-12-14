@@ -236,7 +236,8 @@ class TestDeployRdk(unittest.TestCase):
 
         calls = [str(c) for c in self.mock_run.call_args_list]
         self.assertTrue(any("chCobalt c25" in c for c in calls), "chCobalt c25 not called")
-        self.assertTrue(any("reboot -f" in c for c in calls), "reboot -f not called")
+        reboot_call = next(c for c in self.mock_run.call_args_list if "reboot" in str(c[0][0]))
+        self.assertEqual(reboot_call[0][0][-1], "/sbin/reboot -f")
 
     def test_no_rbe_flag(self):
         """Verifies --no-rbe flag passes --no-rbe to GN."""
