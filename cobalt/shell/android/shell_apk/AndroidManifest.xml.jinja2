@@ -1,6 +1,5 @@
 {% set enable_ad_id_permission = enable_ad_id_permission | default(True) %}
 {% set debuggable = debuggable | default('true') %}
-{# 3P AOSP apks don't contain Chromium's content Java or CoaT's PiP activity. #}
 {% set include_coat_components = include_coat_components | default('true') %}
 <?xml version="1.0" encoding="utf-8"?>
 <!--

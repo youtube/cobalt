@@ -35,9 +35,7 @@ jinja_template("cobalt_manifest") {
 
   # 3P AOSP apks lack the Java classes behind CoAT's child process services and
   # PiP activity.
-  if (!is_androidtv) {
-    variables += [ "include_coat_components=false" ]
-  }
+  variables += [ "include_coat_components=$is_androidtv" ]
 }
 
 java_cpp_features("java_features_srcjar") {
