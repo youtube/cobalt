@@ -18,6 +18,9 @@
 #include <android/log.h>
 #include <string.h>
 
+#include <algorithm>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -121,7 +124,9 @@ AAsset* OpenAndroidAsset(const char* path) {
   return AAssetManager_open(g_asset_manager, asset_path, AASSET_MODE_RANDOM);
 }
 
-std::vector<std::string> ListAndroidAssetDir(const char* path) {
+namespace {
+
+std::vector<std::string> ListAndroidAssetDirUncached(const char* path) {
   std::vector<std::string> names;
   if (!IsAndroidAssetPath(path) || g_java_asset_manager.is_null()) {
     return names;
@@ -151,6 +156,47 @@ std::vector<std::string> ListAndroidAssetDir(const char* path) {
   }
   base::android::AppendJavaStringArrayToStringVector(env, j_names, &names);
   return names;
+}
+
+// Returns true if `path` isn't in its parent asset directory, so the JNI check
+// for whether it's an asset directory can be skipped.
+// Directory contents are cached, as APK assets don't change.
+bool CanSkipAndroidAssetDirCheck(const char* path) {
+  const std::string full_path(path);
+  const size_t slash = full_path.rfind('/');
+  if (slash == std::string::npos) {
+    // A relative path has no asset directory to look in, so don't skip.
+    return false;
+  }
+  const std::string parent = full_path.substr(0, slash);
+  const std::string name = full_path.substr(slash + 1);
+  if (name.empty() || name == "." || name == ".." || parent.empty() ||
+      parent.back() == '/' || !IsAndroidAssetPath(parent.c_str())) {
+    // Not a file or directory name inside an asset directory, so don't skip.
+    return false;
+  }
+
+  static auto* mutex = new std::mutex();
+  static auto* dir_contents =
+      new std::map<std::string, std::vector<std::string>>();
+  std::lock_guard<std::mutex> lock(*mutex);
+  auto [it, inserted] = dir_contents->try_emplace(parent);
+  if (inserted) {
+    it->second = ListAndroidAssetDirUncached(parent.c_str());
+  }
+  const std::vector<std::string>& entries = it->second;
+  return std::find(entries.begin(), entries.end(), name) == entries.end();
+}
+
+}  // namespace
+
+std::vector<std::string> ListAndroidAssetDir(const char* path) {
+  // Listing `path` is a JNI call. Skip it when `path` isn't in the APK, e.g.
+  // for fonts in fonts.xml that are loaded from /system/fonts instead.
+  if (CanSkipAndroidAssetDirCheck(path)) {
+    return {};
+  }
+  return ListAndroidAssetDirUncached(path);
 }
 
 // NOTE: While Cobalt now provides a mechanism for loading system fonts through
