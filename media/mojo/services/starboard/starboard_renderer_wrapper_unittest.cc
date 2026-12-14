@@ -895,8 +895,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
   EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
@@ -930,8 +929,7 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
   EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
@@ -995,8 +993,7 @@ TEST_F(
 
   base::TimeDelta current_media_time = base::Seconds(0);
   EXPECT_CALL(*mock_renderer_, GetMediaTime())
-      .WillRepeatedly(
-          Invoke([&current_media_time]() { return current_media_time; }));
+      .WillRepeatedly([&current_media_time]() { return current_media_time; });
 
   // Before StartPlayingFrom(), the timer is stopped so BUFFERING_HAVE_ENOUGH
   // must not post a time update.
@@ -1075,12 +1072,12 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   RendererClient* captured_client = nullptr;
   EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
-      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
-                                          RendererClient* client,
-                                          PipelineStatusCallback& init_cb) {
+      .WillOnce([&captured_client](MediaResource* media_resource,
+                                   RendererClient* client,
+                                   PipelineStatusCallback& init_cb) {
         captured_client = client;
         std::move(init_cb).Run(PIPELINE_OK);
-      }));
+      });
   base::MockOnceCallback<void(bool)> init_cb;
   EXPECT_CALL(init_cb, Run(true));
   remote_renderer->Initialize(
@@ -1128,12 +1125,12 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
 
   RendererClient* captured_client = nullptr;
   EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
-      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
-                                          RendererClient* client,
-                                          PipelineStatusCallback& init_cb) {
+      .WillOnce([&captured_client](MediaResource* media_resource,
+                                   RendererClient* client,
+                                   PipelineStatusCallback& init_cb) {
         captured_client = client;
         std::move(init_cb).Run(PIPELINE_OK);
-      }));
+      });
   base::MockOnceCallback<void(bool)> init_cb;
   EXPECT_CALL(init_cb, Run(true));
   remote_renderer->Initialize(
@@ -1255,12 +1252,12 @@ TEST_F(
 
   RendererClient* captured_client = nullptr;
   EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
-      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
-                                          RendererClient* client,
-                                          PipelineStatusCallback& init_cb) {
+      .WillOnce([&captured_client](MediaResource* media_resource,
+                                   RendererClient* client,
+                                   PipelineStatusCallback& init_cb) {
         captured_client = client;
         std::move(init_cb).Run(PIPELINE_OK);
-      }));
+      });
   base::MockOnceCallback<void(bool)> init_cb;
   EXPECT_CALL(init_cb, Run(true));
   remote_renderer->Initialize(
