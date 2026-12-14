@@ -6,19 +6,20 @@ name: Outside Collaborator
 
 on: # zizmor: ignore[dangerous-triggers]
   pull_request_target:
-    types:
-      - opened
-      - reopened
-
-concurrency:
-  group: '${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}'
-  cancel-in-progress: true
+    types: [opened, reopened, labeled, ready_for_review]
 
 permissions:
   contents: read
 
 jobs:
   assign-reviewer:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write

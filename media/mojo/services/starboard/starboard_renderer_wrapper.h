@@ -24,6 +24,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/threading/sequence_bound.h"
 #include "base/threading/thread_checker.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "cobalt/media/service/mojom/video_geometry_setter.mojom.h"
@@ -45,10 +46,6 @@
 #include "gpu/command_buffer/service/ref_counted_lock.h"
 #include "media/base/android_overlay_mojo_factory.h"
 #endif  // BUILDFLAG(IS_ANDROID)
-
-namespace base {
-class TimeDelta;
-}  // namespace base
 
 namespace media {
 
@@ -108,20 +105,25 @@ class StarboardRendererWrapper
       uint32_t bypass_bridge_id,
       InitializeWithBypassBridgeCallback callback) override;
 #if BUILDFLAG(IS_IOS_TVOS)
-  void SetSourceUrl(const std::string& source_url) override;
+  void InitializeWithUrl(const std::string& url,
+                         InitializeWithUrlCallback callback) override;
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 #if BUILDFLAG(IS_ANDROID)
   void OnOverlayInfoChanged(const OverlayInfo& overlay_info) override;
 #endif  // BUILDFLAG(IS_ANDROID)
 
   bool IsBypassing() const { return !!bypass_bridge_; }
+  bool ShouldUpdateMediaTimeOnBufferingHaveEnough() const {
+    return update_media_time_on_buffering_have_enough_;
+  }
 
   StarboardRenderer* GetRenderer();
   base::SequenceBound<StarboardGpuFactory>* GetGpuFactory();
 
   // cobalt::media::mojom::VideoGeometryChangeClient implementation.
   void OnVideoGeometryChange(const gfx::RectF& rect_f,
-                             gfx::OverlayTransform transform) override;
+                             gfx::OverlayTransform transform,
+                             int32_t z_index) override;
 
   void SetRendererForTesting(StarboardRenderer* renderer) {
     test_renderer_ = renderer;
@@ -155,6 +157,8 @@ class StarboardRendererWrapper
   void OnDurationChange(base::TimeDelta duration);
   void OnBufferedTimeRangesChange(base::TimeDelta start,
                                   base::TimeDelta length);
+  void OnUrlPlayerMetadata(base::TimeDelta duration,
+                           const gfx::Size& natural_size);
 #endif  // BUILDFLAG(IS_IOS_TVOS)
   void OnSubscribeToVideoGeometryChange(MediaResource* media_resource,
                                         RendererClient* client);
@@ -175,14 +179,16 @@ class StarboardRendererWrapper
       SbDecodeTargetGraphicsContextProvider* graphics_context_provider,
       SbDecodeTargetGlesContextRunnerTarget target_function,
       void* target_function_context);
-  void PollMediaTime();
-  void StartMediaTimePollingIfNeeded();
-  void StopMediaTimePolling();
+  void UpdateMediaTime(bool force);
+  void OnBufferingHaveEnough();
+  void CancelPeriodicMediaTimeUpdates();
+  void SchedulePeriodicMediaTimeUpdates();
 
   THREAD_CHECKER(thread_checker_);
 
   cobalt::media::VideoGeometrySetterService* video_geometry_setter_service_;
   const base::UnguessableToken overlay_plane_id_;
+  const bool update_media_time_on_buffering_have_enough_;
   mojom::CommandBufferIdPtr command_buffer_id_;
   base::SequenceBound<StarboardGpuFactory> gpu_factory_;
   scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;
@@ -218,6 +224,7 @@ class StarboardRendererWrapper
   mojo::Receiver<cobalt::media::mojom::VideoGeometryChangeClient>
       video_geometry_change_client_receiver_{this};
   base::RepeatingTimer time_update_timer_;
+  base::TimeDelta last_media_time_;
 
   // NOTE: Do not add member variables after weak_factory_
   // It should be the first one destroyed among all members.

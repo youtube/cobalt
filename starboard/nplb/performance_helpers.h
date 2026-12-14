@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
@@ -34,14 +35,19 @@ template <const size_t count_calls,
           const int64_t max_time_per_call,
           typename R,
           typename... Args>
-void TestPerformanceOfFunction(const char* const name_of_f,
+void TestPerformanceOfFunction(std::string_view name_of_f,
                                R (*const f)(Args...),
                                Args... args) {
-  // Measure time pre calls to |f|.
-  const int64_t time_start = starboard::CurrentMonotonicTime();
-
   SbLogPriority initial_log_level = starboard::GetMinLogLevel();
   starboard::SetMinLogLevel(kSbLogPriorityFatal);
+
+  // Call `f` once untimed, so that one-time initialization, such as filling
+  // a cache on the first call, doesn't make the result depend on which tests
+  // ran before in the same process.
+  f(args...);
+
+  // Measure time pre calls to `f`.
+  const int64_t time_start = starboard::CurrentMonotonicTime();
 
   // Call |f| |count_calls| times.
   for (size_t i = 0; i < count_calls; ++i) {

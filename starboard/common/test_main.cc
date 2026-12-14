@@ -72,6 +72,7 @@ int InitAndRunAllTests(int argc, char** argv) {
   char** final_argv = argv;
 #endif
 
+  starboard::InitializePlatformTestSuite();
   ::testing::InitGoogleTest(&argc, final_argv);
   return starboard::RunPlatformTestSuite(argc, final_argv, &RunTests);
 }
@@ -79,7 +80,7 @@ int InitAndRunAllTests(int argc, char** argv) {
 
 #if BUILDFLAG(IS_STARBOARD)
 // For the Starboard OS define SbEventHandle as the entry point
-SB_EXPORT STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
+STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
 
 #if !SB_IS(EVERGREEN)
 // Define main() for non-Evergreen Starboard OS.

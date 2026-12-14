@@ -63,7 +63,8 @@ class AaudioAudioSink final : public AudioSinkAndroid {
       int frames_per_channel,
       Callbacks callbacks,
       bool is_web_audio,
-      void* context);
+      void* context,
+      aaudio_performance_mode_t performance_mode);
 
   AaudioAudioSink(PassKey<AaudioAudioSink>,
                   int channels,

@@ -2,14 +2,9 @@
   "failing_tests": [
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
     "SearchPosetMaximalElementsTests.*",
-    "MaximumPlayerConfigurationExplorerTests/*",
     "SbMediaSetAudioWriteDurationTests/*aac*",
     "MultiplePlayerTest.*",
-    "MultiplePlayerTests/*",
-    "SbPlayerGetAudioConfigurationTests/*",
-    "SbPlayerGetMediaTimeTests/*",
-    "SbPlayerWriteSampleTests/*",
-    "SbDrmSessionTest.*",
+    "SbPlayerGetMediaTimeTests/SbPlayerGetMediaTimeTest.TimeAfterSeek/audio_beneath_the_canopy_aac_5_1*",
     "SbSocketAddressTypes/*",
     "PosixSocketHints/*",
     "SbDirectoryCanOpenTest.*",
@@ -21,5 +16,8 @@
     "PosixDirectoryOpenTest.*",
     "PosixFileGetPathInfoTest.*",
     "PixelTest.*"
-  ]
+  ],
+  "_reasons": {
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport": "The CI device, an NVIDIA Shield, has no AV1 decoder."
+  }
 }

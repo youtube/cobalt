@@ -39,6 +39,14 @@
 #include "ui/gfx/hdr_metadata.h"
 #include "ui/gfx/mojom/hdr_metadata.mojom.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <memory>
+#include <tuple>
+#include <vector>
+
+#include "base/memory/ptr_util.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 namespace {
 
@@ -59,6 +67,8 @@ struct InProcessImageTransferCachePayload {
   base::ScopedClosureRunner unref_runner;
 };
 
+// Process-wide registry of in-flight in-process image payloads, tagged by the
+// context that registered them.
 class InProcessImageTransferCachePayloadRegistry {
  public:
   static InProcessImageTransferCachePayloadRegistry& GetInstance() {
@@ -72,34 +82,56 @@ class InProcessImageTransferCachePayloadRegistry {
   InProcessImageTransferCachePayloadRegistry& operator=(
       const InProcessImageTransferCachePayloadRegistry&) = delete;
 
-  void Register(InProcessImageTransferCachePayload* payload) {
+  // Takes ownership of |payload| on behalf of |owner|.
+  void Register(InProcessImageTransferCachePayload* payload,
+                const void* owner) {
     base::AutoLock lock(lock_);
-    entries_.push_back(payload);
+    entries_.push_back(
+        {base::WrapUnique(payload), reinterpret_cast<uintptr_t>(owner)});
   }
 
+  // Transfers ownership of |payload| to the caller; false if not registered.
   bool Take(InProcessImageTransferCachePayload* payload) {
     base::AutoLock lock(lock_);
-    auto it = std::find(entries_.begin(), entries_.end(), payload);
+    auto it = std::find_if(entries_.begin(), entries_.end(),
+                           [payload](const Entry& entry) {
+                             return entry.payload.get() == payload;
+                           });
     if (it != entries_.end()) {
+      std::ignore = it->payload.release();
       entries_.erase(it);
       return true;
     }
     return false;
   }
 
-  void Clear() {
-    base::circular_deque<InProcessImageTransferCachePayload*> to_clear;
+  // Deletes |owner|'s payloads that were never taken.
+  void ClearForOwner(const void* owner) {
+    const uintptr_t owner_key = reinterpret_cast<uintptr_t>(owner);
+    std::vector<std::unique_ptr<InProcessImageTransferCachePayload>> to_delete;
     {
       base::AutoLock lock(lock_);
-      to_clear.swap(entries_);
+      base::circular_deque<Entry> kept;
+      for (auto& entry : entries_) {
+        if (entry.owner == owner_key) {
+          to_delete.push_back(std::move(entry.payload));
+        } else {
+          kept.push_back(std::move(entry));
+        }
+      }
+      entries_.swap(kept);
     }
-    for (auto* payload : to_clear) {
-      delete payload;
-    }
+    // |to_delete| is destroyed (running unref_runner) outside the lock.
   }
 
  private:
   friend class base::NoDestructor<InProcessImageTransferCachePayloadRegistry>;
+
+  struct Entry {
+    std::unique_ptr<InProcessImageTransferCachePayload> payload;
+    // Opaque context key; never dereferenced.
+    uintptr_t owner;
+  };
 
   InProcessImageTransferCachePayloadRegistry() = default;
   ~InProcessImageTransferCachePayloadRegistry() = default;
@@ -110,8 +142,7 @@ class InProcessImageTransferCachePayloadRegistry {
   // command buffer streams, allowing O(1) push and pop without memory shifting.
   // A fallback search handles any out-of-order interleaving from concurrent
   // worker threads.
-  base::circular_deque<InProcessImageTransferCachePayload*> entries_
-      GUARDED_BY(lock_);
+  base::circular_deque<Entry> entries_ GUARDED_BY(lock_);
 };
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -614,6 +645,7 @@ uint32_t ClientImageTransferCacheEntry::SerializedSizeInProcess() const {
 
 bool ClientImageTransferCacheEntry::SerializeInProcess(
     base::span<uint8_t> data,
+    const void* owner,
     base::ScopedClosureRunner unref_runner) const {
   auto* payload = new InProcessImageTransferCachePayload();
   if (IsYuv()) {
@@ -654,15 +686,17 @@ bool ClientImageTransferCacheEntry::SerializeInProcess(
   payload->target_color_space = target_color_space_;
   payload->unref_runner = std::move(unref_runner);
 
-  InProcessImageTransferCachePayloadRegistry::GetInstance().Register(payload);
+  InProcessImageTransferCachePayloadRegistry::GetInstance().Register(payload,
+                                                                     owner);
 
   UNSAFE_BUFFERS(std::memcpy(data.data(), &payload, sizeof(payload)));
   return true;
 }
 
 // static
-void ClientImageTransferCacheEntry::ClearInProcessRegistry() {
-  InProcessImageTransferCachePayloadRegistry::GetInstance().Clear();
+void ClientImageTransferCacheEntry::ClearInProcessRegistry(const void* owner) {
+  InProcessImageTransferCachePayloadRegistry::GetInstance().ClearForOwner(
+      owner);
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

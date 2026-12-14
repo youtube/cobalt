@@ -41,11 +41,15 @@
 #include <string>
 #include <type_traits>
 
+#include "starboard/common/file.h"
 #include "starboard/nplb/file_helpers.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace nplb {
 namespace {
+
+constexpr time_t kTime = 123456789;
+constexpr timespec kTimes[2] = {{kTime, 0}, {kTime, 0}};
 
 // Helper function to get the modification time of a file.
 time_t GetMTime(const char* path) {
@@ -67,19 +71,12 @@ time_t GetLinkMTime(const char* path) {
 TEST(PosixUtimensatTest, SetToCurrentTimeFromOldTimestamp) {
   ScopedRandomFile file;
 
-  timespec old_times[2];
-  old_times[0].tv_sec = 123456789;
-  old_times[0].tv_nsec = 0;
-  old_times[1].tv_sec = 123456789;
-  old_times[1].tv_nsec = 0;
-
   int initial_set_result =
-      utimensat(AT_FDCWD, file.filename().c_str(), old_times, 0);
+      utimensat(AT_FDCWD, file.filename().c_str(), kTimes, 0);
   ASSERT_EQ(0, initial_set_result) << "Failed to set initial old timestamp.";
 
   time_t mtime_before = GetMTime(file.filename().c_str());
-  ASSERT_EQ(123456789, mtime_before)
-      << "Initial timestamp was not set correctly.";
+  ASSERT_EQ(kTime, mtime_before) << "Initial timestamp was not set correctly.";
 
   int result = utimensat(AT_FDCWD, file.filename().c_str(), NULL, 0);
   ASSERT_EQ(0, result) << "utimensat failed: " << strerror(errno);
@@ -93,19 +90,46 @@ TEST(PosixUtimensatTest, SetToCurrentTimeFromOldTimestamp) {
 
 TEST(PosixUtimensatTest, SetToSpecificTime) {
   ScopedRandomFile file;
-  timespec times[2];
-  times[0].tv_sec = 123456789;
-  times[0].tv_nsec = 0;
-  times[1].tv_sec = 123456789;
-  times[1].tv_nsec = 0;
 
-  int result = utimensat(AT_FDCWD, file.filename().c_str(), times, 0);
+  int result = utimensat(AT_FDCWD, file.filename().c_str(), kTimes, 0);
   ASSERT_EQ(0, result) << "utimensat failed: " << strerror(errno);
 
   time_t mtime_after = GetMTime(file.filename().c_str());
   ASSERT_NE(-1, mtime_after) << "Failed to get updated mtime.";
-  EXPECT_EQ(123456789, mtime_after)
+  EXPECT_EQ(kTime, mtime_after)
       << "Timestamp was not set to the specific value.";
+}
+
+TEST(PosixFutimensTest, SetToSpecificTime) {
+  ScopedRandomFile file;
+  starboard::ScopedFile fd(file.filename().c_str(), O_RDWR);
+  ASSERT_TRUE(fd.IsValid()) << "open failed: " << strerror(errno);
+
+  ASSERT_EQ(0, futimens(fd.file(), kTimes))
+      << "futimens failed: " << strerror(errno);
+
+  EXPECT_EQ(kTime, GetMTime(file.filename().c_str()))
+      << "Timestamp was not set to the specific value.";
+}
+
+TEST(PosixFutimensTest, SetToCurrentTimeFromOldTimestamp) {
+  ScopedRandomFile file;
+  ASSERT_EQ(0, utimensat(AT_FDCWD, file.filename().c_str(), kTimes, 0))
+      << "Failed to set initial old timestamp.";
+
+  starboard::ScopedFile fd(file.filename().c_str(), O_RDWR);
+  ASSERT_TRUE(fd.IsValid()) << "open failed: " << strerror(errno);
+
+  ASSERT_EQ(0, futimens(fd.file(), nullptr))
+      << "futimens failed: " << strerror(errno);
+
+  EXPECT_GT(GetMTime(file.filename().c_str()), kTime)
+      << "Timestamp should have been updated to the current time.";
+}
+
+TEST(PosixFutimensTest, FailsOnInvalidFileDescriptor) {
+  EXPECT_EQ(-1, futimens(-1, nullptr));
+  EXPECT_EQ(EBADF, errno);
 }
 
 TEST(PosixUtimensatTest, SetAccessTimeWithUtimeNow) {
@@ -153,19 +177,13 @@ TEST(PosixUtimensatTest, SymlinkNoFollow) {
 
   time_t original_file_mtime_before = GetMTime(target_file.filename().c_str());
 
-  timespec times[2];
-  times[0].tv_sec = 987654321;
-  times[0].tv_nsec = 0;
-  times[1].tv_sec = 987654321;
-  times[1].tv_nsec = 0;
-
   int result =
-      utimensat(AT_FDCWD, link_path.c_str(), times, AT_SYMLINK_NOFOLLOW);
+      utimensat(AT_FDCWD, link_path.c_str(), kTimes, AT_SYMLINK_NOFOLLOW);
   ASSERT_EQ(0, result) << "utimensat with AT_SYMLINK_NOFOLLOW failed: "
                        << strerror(errno);
 
   time_t symlink_mtime_after = GetLinkMTime(link_path.c_str());
-  EXPECT_EQ(987654321, symlink_mtime_after)
+  EXPECT_EQ(kTime, symlink_mtime_after)
       << "Symlink modification time was not updated correctly.";
 
   time_t original_file_mtime_after = GetMTime(target_file.filename().c_str());

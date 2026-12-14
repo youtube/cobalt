@@ -44,6 +44,20 @@ BASE_FEATURE(kCobaltEnableModerateMemoryPressure,
              "CobaltEnableModerateMemoryPressure",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kCobaltDiscardableSingleMapping,
+             "CobaltDiscardableSingleMapping",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltDiscardableModeratePressureLimit,
+             "CobaltDiscardableModeratePressureLimit",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(double,
+                   kCobaltDiscardableModeratePressureLimitFraction,
+                   &kCobaltDiscardableModeratePressureLimit,
+                   "moderate_limit_fraction",
+                   0.25);
+
 BASE_FEATURE(kCobaltMemoryPressureCooldown,
              "CobaltMemoryPressureCooldown",
              FEATURE_DISABLED_BY_DEFAULT);
@@ -93,13 +107,19 @@ BASE_FEATURE_PARAM(int,
                    "force_gpu_mem_available_mb",
                    64);
 
-// Enabled by default on 3P/Starboard platforms so that they use the 1 MB GPU
-// discardable cache limit that upstream only applies to low-end Android
-// devices, instead of the upstream desktop default of 192 MB (256 MB with 4 GB+
-// of RAM). Disabled by default on Android, where Cobalt runs in low-end device
-// mode and upstream already uses 1 MB. Setting the parameter to a larger value
-// restores a bigger cache via Finch without requiring a binary change;
-// disabling the feature falls back to the upstream per-platform defaults.
+// Enabled by default on 3P/Starboard platforms so that they use a 32 MB GPU
+// discardable cache limit instead of the upstream desktop default of 192 MB
+// (256 MB with 4 GB+ of RAM). Disabled by default on Android, where Cobalt runs
+// in low-end device mode and upstream already uses 1 MB. The parameter resizes
+// the cache via Finch without requiring a binary change; disabling the feature
+// falls back to the upstream per-platform defaults.
+//
+// The default used to be 1 MB, which is too small for the GPU-side copies of
+// decoded thumbnails (the transfer cache shares this limit): they were evicted
+// and re-uploaded inside row-to-row navigation frames, lowering R2R FPS on the
+// RDK reference device. There, 20 MB and below still lowered it, 24 MB was
+// borderline and 32 MB matched the uncapped cache, while every limit from 16 MB
+// up used about the same memory.
 BASE_FEATURE(kCobaltGpuDiscardableCacheLimit,
              "CobaltGpuDiscardableCacheLimit",
 #if BUILDFLAG(IS_ANDROID)
@@ -112,7 +132,7 @@ BASE_FEATURE_PARAM(int,
                    kCobaltGpuDiscardableCacheLimitMb,
                    &kCobaltGpuDiscardableCacheLimit,
                    "CobaltGpuDiscardableCacheLimit_mb",
-                   1);
+                   32);
 
 BASE_FEATURE(kCobaltV8MaxOldSpaceSize,
              "CobaltV8MaxOldSpaceSize",
@@ -132,7 +152,21 @@ BASE_FEATURE_PARAM(int,
                    kCobaltV8InitialOldSpaceSizeMb,
                    &kCobaltV8InitialOldSpaceSize,
                    "initial_old_space_size_mb",
+#if BUILDFLAG(IS_ANDROID)
+                   64);
+#else
                    16);
+#endif
+
+BASE_FEATURE(kCobaltV8HeapGrowingPercent,
+             "CobaltV8HeapGrowingPercent",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltV8HeapGrowingPercentValue,
+                   &kCobaltV8HeapGrowingPercent,
+                   "heap_growing_percent",
+                   0);
 
 // Enabled by default on Android to preserve existing production behavior, and
 // disabled by default on 3P (non-Android) platforms to avoid V8 MemorySaverMode
@@ -144,6 +178,10 @@ BASE_FEATURE(kCobaltV8OptimizeForSize,
 #else
              FEATURE_DISABLED_BY_DEFAULT);
 #endif
+
+BASE_FEATURE(kCobaltV8FlushCodeOnCriticalMemoryPressure,
+             "CobaltV8FlushCodeOnCriticalMemoryPressure",
+             FEATURE_DISABLED_BY_DEFAULT);
 
 // Enabled by default, except on Android where the upstream Chromium defaults
 // are kept until a dedicated experiment has been run there. The memory and
@@ -170,9 +208,11 @@ BASE_FEATURE_PARAM(double,
                    0.0);
 
 // Enabled by default so that all Cobalt platforms disable prepaint raster.
-// Setting the parameter to a non-zero percentage (e.g. 50 or 67) restores a
-// prepaint budget via Finch without requiring a binary change; disabling the
-// feature falls back to the upstream per-platform defaults.
+// Setting the parameter to a non-zero percentage (e.g. 50 or 67) turns prepaint
+// raster on via Finch without requiring a binary change: it restores a prepaint
+// budget and switches the GPU memory priority cutoff from
+// CUTOFF_ALLOW_REQUIRED_ONLY to CUTOFF_ALLOW_NICE_TO_HAVE. Disabling the
+// feature falls back to the upstream per-platform defaults for both.
 BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
              "CobaltMaxMemoryForPrepaint",
              FEATURE_ENABLED_BY_DEFAULT);
@@ -180,18 +220,46 @@ BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
 BASE_FEATURE_PARAM(int,
                    kCobaltMaxMemoryForPrepaintPercentage,
                    &kCobaltMaxMemoryForPrepaint,
-                   "max_memory_for_prepaint_percentage",
+                   "CobaltMaxMemoryForPrepaint_percentage",
                    0);
 
 BASE_FEATURE(kCobaltStorageCleanup,
              "CobaltStorageCleanup",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kCobaltSkipCookieUpdateAccess,
+             "CobaltSkipCookieUpdateAccess",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltLocalStorageReuseLogsAndSkipEmptyCommits,
+             "CobaltLocalStorageReuseLogsAndSkipEmptyCommits",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltAnimationTileLookahead,
+             "CobaltAnimationTileLookahead",
+#if BUILDFLAG(IS_ANDROID)
+             FEATURE_DISABLED_BY_DEFAULT);
+#else
+             FEATURE_ENABLED_BY_DEFAULT);
+#endif
+
+BASE_FEATURE_PARAM(double,
+                   kCobaltAnimationTileLookaheadMaxViewportFraction,
+                   &kCobaltAnimationTileLookahead,
+                   "max_viewport_fraction",
+                   0.4);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
              FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_STARBOARD)
+BASE_FEATURE(kCobaltReduceStarboardThreadStackSize,
+             "CobaltReduceStarboardThreadStackSize",
+             FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Controls caching within BASE_FEATURE_PARAM(). This is feature-controlled

@@ -15,10 +15,19 @@
 # The "common" target contains facilities provided by Starboard that are common
 # to all platforms.
 
+import("//build/buildflag_header.gni")
+import("//starboard/build/buildflags.gni")
+
+buildflag_header("media_buildflags") {
+  header = "media_buildflags.h"
+  flags = [ "STARBOARD_ENABLE_AV2=$cobalt_media_enable_av2_support" ]
+}
+
 source_set("common_headers_only") {
   sources = [
     "log.h",
     "string.h",
+    "string_util.h",
     "system_property.h",
   ]
 
@@ -30,6 +39,7 @@ static_library("common") {
 
   public_deps = [
     ":common_headers_only",
+    ":media_buildflags",
     "//starboard:starboard_headers_only",
   ]
 
@@ -105,6 +115,7 @@ static_library("common") {
     "storage.h",
     "string.cc",
     "string.h",
+    "string_util.h",
     "thread.cc",
     "thread.h",
     "thread_options.h",
@@ -151,6 +162,7 @@ source_set("common_test") {
     "span_test.cc",
     "starboard_common_time_test.cc",
     "string_test.cc",
+    "string_util_test.cc",
   ]
   deps = [
     ":common",

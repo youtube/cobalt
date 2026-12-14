@@ -25,7 +25,7 @@ runs:
       with:
         paths: ${{ inputs.results_glob }}
         output: test-report-summary.md
-        show: "fail, skip"
+        show: "fail"
 
     - name: Populate GitHub Summary
       if: steps.test-summary.outputs.failed > 0
@@ -33,7 +33,7 @@ runs:
       shell: bash
 
     - name: Check Failed Tests
-      if: always()
+      if: ${{ !cancelled() }}
       env:
         TESTS_FAILED: ${{ steps.test-summary.outputs.failed }}
         TESTS_PASSED: ${{ steps.test-summary.outputs.passed }}
@@ -112,7 +112,7 @@ runs:
     - name: Get Datadog CLI
       id: download-dd-cli
       # The API key is not available on PRs created from a fork.
-      if: always() && inputs.datadog_api_key != ''
+      if: ${{ !cancelled() && inputs.datadog_api_key != '' }}
       continue-on-error: true
       env:
         DD_VERSION: 'v2.18.0'
@@ -126,7 +126,7 @@ runs:
       shell: bash
 
     - name: Upload Results to Datadog
-      if: always() && steps.download-dd-cli.outcome == 'success'
+      if: ${{ !cancelled() && steps.download-dd-cli.outcome == 'success' }}
       continue-on-error: true
       env:
         DATADOG_SITE: us5.datadoghq.com

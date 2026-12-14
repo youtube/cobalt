@@ -15,6 +15,7 @@
 #ifndef STARBOARD_SHARED_STARBOARD_EXPERIMENTAL_FEATURES_H_
 #define STARBOARD_SHARED_STARBOARD_EXPERIMENTAL_FEATURES_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -168,6 +169,7 @@ enum class NdkAudioMode {
   kDisabled = 0,  // Must stay 0: matches the experiment "unset" sentinel.
   kPullSink = 1,
   kAudioTrack = 2,
+  kPullSinkPerformanceModeNone = 3,
 };
 
 inline const char* ToString(NdkAudioMode mode) {
@@ -178,6 +180,8 @@ inline const char* ToString(NdkAudioMode mode) {
       return "pull_sink";
     case NdkAudioMode::kAudioTrack:
       return "audio_track";
+    case NdkAudioMode::kPullSinkPerformanceModeNone:
+      return "pull_sink_none";
   }
   return "unknown";
 }
@@ -192,6 +196,14 @@ inline const char* ToString(NdkAudioMode mode) {
 inline constexpr ExperimentalFeatureKey<bool> kMediaAllowAudioWritingOnPause(
     "Media.AllowAudioWritingOnPause");
 
+// Bitfield controlling Android video decoder improvements. Non-positive values
+// (<= 0) are treated as disabled/placebo. Follow-up changes will expand the
+// supported bits.
+// TODO: b/588129850 - Remove this flag once the experiment is complete.
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaAndroidVideoDecoderImprovements(
+        "Media.AndroidVideoDecoderImprovements");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 
@@ -203,10 +215,6 @@ inline constexpr ExperimentalFeatureKey<bool> kMediaEnableFlushDuringSeek(
 
 inline constexpr ExperimentalFeatureKey<bool> kMediaEnableResetAudioDecoder(
     "Media.EnableResetAudioDecoder");
-
-inline constexpr ExperimentalFeatureKey<bool>
-    kMediaEnableSimdBasedAudioFormatSwitching(
-        "Media.EnableSimdBasedAudioFormatSwitching");
 
 inline constexpr ExperimentalFeatureKey<bool> kMediaEnableTrivialOptimizations(
     "Media.EnableTrivialOptimizations");
@@ -254,6 +262,35 @@ inline constexpr ExperimentalFeatureKey<bool> kMediaSkipFlushOnDecoderTeardown(
 
 inline constexpr ExperimentalFeatureKey<bool> kMediaSkipVideoFramesOver60Fps(
     "Media.SkipVideoFramesOver60Fps");
+
+// When enabled, MediaCodecVideoDecoder anchors the 250 ms initial preroll
+// deadline before creating the initial MediaCodec in its constructor, instead
+// of starting the timeout when Seek() runs (so any time spent before the
+// initial Seek(), including codec creation, counts toward the 250 ms budget).
+// Subsequent seeks after Reset() use a fresh 250 ms deadline.
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaStartPrerollDeadlineAtCodecCreation(
+        "Media.StartPrerollDeadlineAtCodecCreation");
+
+// Number of times MediaCodecVideoDecoder re-attempts creating the platform
+// MediaCodec after a creation failure, which can be transient on devices whose
+// vendor HAL releases the previous codec instance asynchronously. While a retry
+// is pending, inputs are buffered and the decoder keeps its output surface. A
+// decode error is reported only once the retries are exhausted. The retry
+// budget applies to each codec creation, and is refilled after a successful
+// creation and on seek. Retries are disabled when unset, 0 or negative, in
+// which case a creation failure is reported immediately.
+inline constexpr ExperimentalFeatureKey<int> kMediaVideoCodecCreationRetryCount(
+    "Media.VideoCodecCreationRetryCount");
+
+// Base delay in milliseconds before a codec creation retry (see
+// kMediaVideoCodecCreationRetryCount); attempt n waits n times this delay.
+// Unset, 0 or negative retries without waiting. With N retries, playback may
+// stall for up to N * (N + 1) / 2 times this delay before an error is
+// reported, so keep both values small (e.g. a total wait well under a second).
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaVideoCodecCreationRetryDelayMs(
+        "Media.VideoCodecCreationRetryDelayMs");
 
 inline constexpr ExperimentalFeatureKey<int>
     kMediaVideoDecoderInitialPrerollCount(

@@ -28,7 +28,6 @@
 #include "base/system/sys_info.h"
 #include "base/system/sys_info_starboard.h"
 #include "build/build_config.h"
-#include "cobalt/browser/features.h"
 #include "cobalt/cobalt_build_id.h"  // Generated
 #include "cobalt/version.h"
 #include "starboard/common/system_property.h"
@@ -254,20 +253,6 @@ void UserAgentPlatformInfo::InitializeUserAgentPlatformInfoFields() {
   InitializePlatformDependentFieldsTvOS();
 #endif
 
-#if defined(ENABLE_DEBUG_COMMAND_LINE_SWITCHES)
-  // Because we add Cobalt's user agent string to Crashpad before we actually
-  // start Cobalt, the command line won't be initialized when we first try to
-  // get the user agent string.
-  if (base::CommandLine::InitializedForCurrentProcess()) {
-    base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
-    const char kUserAgentOsNameVersion[] = "user_agent_os_name_version";
-    if (command_line->HasSwitch(kUserAgentOsNameVersion)) {
-      set_os_name_and_version(
-          command_line->GetSwitchValueASCII(kUserAgentOsNameVersion));
-    }
-  }
-#endif  // ENABLE_DEBUG_COMMAND_LINE_SWITCHES
-
   // Below UA info fields can NOT be retrieved directly from platform's native
   // system properties.
 
@@ -330,13 +315,6 @@ void UserAgentPlatformInfo::InitializeUserAgentPlatformInfoFields() {
 #else
   set_build_configuration("devel");
 #endif
-
-  if (base::FeatureList::IsEnabled(features::kEnableUserAgentFinchToken)) {
-    const std::string& finch_token = features::kUserAgentFinchTokenParam.Get();
-    if (!finch_token.empty()) {
-      set_finch_version(finch_token);
-    }
-  }
 
 // Apply overrides from command line
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
@@ -519,11 +497,6 @@ void UserAgentPlatformInfo::set_evergreen_version(
   evergreen_version_ = Sanitize(evergreen_version, isTCHAR);
 }
 
-void UserAgentPlatformInfo::set_finch_version(
-    const std::string& finch_version) {
-  finch_version_ = Sanitize(finch_version, isTCHAR);
-}
-
 void UserAgentPlatformInfo::set_android_build_fingerprint(
     const std::string& android_build_fingerprint) {
   android_build_fingerprint_ =
@@ -570,9 +543,6 @@ std::string UserAgentPlatformInfo::ToString() const {
   //   Evergreen/Version
   //   Evergreen-Type
   //   Evergreen-FileType
-  //
-  // In the case of Finch experiment verification:
-  //   Finch/Version
 
   std::string user_agent =
       base::StringPrintf("Mozilla/5.0 (%s)", os_name_and_version_.c_str());
@@ -605,10 +575,6 @@ std::string UserAgentPlatformInfo::ToString() const {
 
   if (!starboard_version_.empty()) {
     base::StringAppendF(&user_agent, " %s", starboard_version_.c_str());
-  }
-
-  if (!finch_version_.empty()) {
-    base::StringAppendF(&user_agent, " Finch/%s", finch_version_.c_str());
   }
 
   const std::string kUnknownFieldName = "Unknown";

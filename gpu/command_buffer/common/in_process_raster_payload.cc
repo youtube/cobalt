@@ -15,7 +15,12 @@
 #include "gpu/command_buffer/common/in_process_raster_payload.h"
 
 #include <algorithm>
+#include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
 
+#include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
 
 namespace gpu {
@@ -37,30 +42,51 @@ InProcessRasterPayloadRegistry& InProcessRasterPayloadRegistry::GetInstance() {
 InProcessRasterPayloadRegistry::InProcessRasterPayloadRegistry() = default;
 InProcessRasterPayloadRegistry::~InProcessRasterPayloadRegistry() = default;
 
-void InProcessRasterPayloadRegistry::Register(InProcessRasterPayload* payload) {
+InProcessRasterPayloadRegistry::Entry::Entry(
+    std::unique_ptr<InProcessRasterPayload> payload,
+    uintptr_t owner)
+    : payload(std::move(payload)), owner(owner) {}
+InProcessRasterPayloadRegistry::Entry::Entry(Entry&& other) = default;
+InProcessRasterPayloadRegistry::Entry&
+InProcessRasterPayloadRegistry::Entry::operator=(Entry&& other) = default;
+InProcessRasterPayloadRegistry::Entry::~Entry() = default;
+
+void InProcessRasterPayloadRegistry::Register(InProcessRasterPayload* payload,
+                                              const void* owner) {
   base::AutoLock lock(lock_);
-  entries_.push_back(payload);
+  entries_.emplace_back(base::WrapUnique(payload),
+                        reinterpret_cast<uintptr_t>(owner));
 }
 
 bool InProcessRasterPayloadRegistry::Take(InProcessRasterPayload* payload) {
   base::AutoLock lock(lock_);
-  auto it = std::find(entries_.begin(), entries_.end(), payload);
+  auto it = std::find_if(
+      entries_.begin(), entries_.end(),
+      [payload](const Entry& entry) { return entry.payload.get() == payload; });
   if (it != entries_.end()) {
+    std::ignore = it->payload.release();
     entries_.erase(it);
     return true;
   }
   return false;
 }
 
-void InProcessRasterPayloadRegistry::Clear() {
-  base::circular_deque<InProcessRasterPayload*> to_clear;
+void InProcessRasterPayloadRegistry::ClearForOwner(const void* owner) {
+  const uintptr_t owner_key = reinterpret_cast<uintptr_t>(owner);
+  std::vector<std::unique_ptr<InProcessRasterPayload>> to_delete;
   {
     base::AutoLock lock(lock_);
-    to_clear.swap(entries_);
+    base::circular_deque<Entry> kept;
+    for (auto& entry : entries_) {
+      if (entry.owner == owner_key) {
+        to_delete.push_back(std::move(entry.payload));
+      } else {
+        kept.push_back(std::move(entry));
+      }
+    }
+    entries_.swap(kept);
   }
-  for (auto* payload : to_clear) {
-    delete payload;
-  }
+  // |to_delete| is destroyed outside the lock.
 }
 
 }  // namespace raster

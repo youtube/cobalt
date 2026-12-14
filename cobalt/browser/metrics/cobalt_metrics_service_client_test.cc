@@ -154,7 +154,7 @@ class TestProcessMemoryMetricsEmitter : public CobaltMemoryMetricsEmitter {
 
     // Add LevelDatabase dump
     auto leveldb_dump = memory_instrumentation::mojom::AllocatorMemDump::New();
-    leveldb_dump->numeric_entries["effective_size"] = 512 * 1024;
+    leveldb_dump->numeric_entries["size"] = 512 * 1024;
     browser_dump->chrome_allocator_dumps["leveldatabase"] =
         std::move(leveldb_dump);
 
@@ -952,8 +952,8 @@ TEST_F(CobaltMetricsServiceClientBaseTest,
 }
 
 TEST_F(CobaltMetricsServiceClientBaseTest,
-       StabilityMetricsDeduplicationDisabledByDefault) {
-  EXPECT_FALSE(base::FeatureList::IsEnabled(
+       StabilityMetricsDeduplicationEnabledByDefault) {
+  EXPECT_TRUE(base::FeatureList::IsEnabled(
       features::kCobaltStabilityMetricsDeduplication));
 
   auto synthetic_trial_registry =
@@ -966,11 +966,11 @@ TEST_F(CobaltMetricsServiceClientBaseTest,
 }
 
 TEST_F(CobaltMetricsServiceClientBaseTest,
-       StabilityMetricsDeduplicationEnabledSkipsFileMetricsProvider) {
+       StabilityMetricsDeduplicationDisabledRegistersFileMetricsProvider) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(
+  feature_list.InitAndDisableFeature(
       features::kCobaltStabilityMetricsDeduplication);
-  EXPECT_TRUE(base::FeatureList::IsEnabled(
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
       features::kCobaltStabilityMetricsDeduplication));
 
   auto synthetic_trial_registry =

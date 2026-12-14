@@ -49,14 +49,27 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
     SbDrmSessionKeyStatusesChangedFunc key_statuses_changed;
     SbDrmSessionClosedFunc session_closed;
   };
+  using KeyStateChangedCallback = std::function<void()>;
+
   static std::unique_ptr<DrmSystem> Create(std::string_view key_system,
                                            void* context,
                                            Callbacks callbacks);
 
+  // Creates a DrmSystem that uses |media_drm| instead of MediaDrmBridge.
+  // Tests stand in for Java by calling the MediaDrmBridge::Host methods of the
+  // returned DrmSystem directly.
+  static std::unique_ptr<DrmSystem> CreateForTesting(
+      std::string_view key_system,
+      void* context,
+      Callbacks callbacks,
+      std::unique_ptr<MediaDrm> media_drm);
+
+  // |media_drm| replaces MediaDrmBridge if not null.
   DrmSystem(PassKey<DrmSystem>,
             std::string_view key_system,
             void* context,
-            Callbacks callbacks);
+            Callbacks callbacks,
+            std::unique_ptr<MediaDrm> media_drm);
 
   ~DrmSystem() override;
   // SbDrmSystemPrivate override begins
@@ -77,7 +90,7 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   // SbDrmSystemPrivate override ends.
 
   const jni_zero::JavaRef<jobject>& GetMediaCrypto() const {
-    return media_drm_bridge_->GetMediaCrypto();
+    return media_drm_->GetMediaCrypto();
   }
 
   // MediaDrmBridge::Host methods.
@@ -100,6 +113,20 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   // Return true when the drm system is ready for secure input buffers.
   bool IsReady();
 
+  // Observers of DRM key state changes (e.g. when IsReady() becomes true, a
+  // license is provided, or key statuses change).  Callbacks run on arbitrary
+  // threads under an internal lock, so they must be lightweight and must not
+  // call back into DrmSystem.  UnregisterKeyStateChangedCallback() blocks until
+  // any in-flight callback returns.
+  void RegisterKeyStateChangedCallback(const void* observer,
+                                       KeyStateChangedCallback callback);
+  void UnregisterKeyStateChangedCallback(const void* observer);
+  // Incremented before registered callbacks run so observers snapshotting
+  // before an operation cannot miss an intervening key state change.
+  uint64_t GetKeyStateGeneration() const {
+    return key_state_generation_.load(std::memory_order_acquire);
+  }
+
  private:
   class SessionUpdateRequest {
    public:
@@ -108,8 +135,7 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
                          span<const uint8_t> initialization_data);
     ~SessionUpdateRequest() = default;
 
-    MediaDrmBridge::OperationResult Generate(
-        const MediaDrmBridge* media_drm_bridge) const;
+    MediaDrm::OperationResult Generate(const MediaDrm* media_drm) const;
 
     // Returns the ticket. On the first call, it returns a valid ticket and
     // resets its internal state to kSbDrmTicketInvalid. Subsequent calls will
@@ -126,6 +152,9 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   void HandlePendingRequests();
   void GenerateSessionUpdateRequest(
       std::unique_ptr<SessionUpdateRequest> request);
+  // Bumps |key_state_generation_| and runs registered callbacks; must not be
+  // called with |mutex_| held.
+  void NotifyKeyStateChanged();
 
   const std::string key_system_;
   const raw_ptr<void> context_;
@@ -151,10 +180,21 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   // session ID to interact with the Cobalt CDM module.
   DrmSessionIdMapper session_id_mapper_;  //  Guarded by |mutex_|.
 
-  // Guaranteed to be non-null for any instance returned by the factory method.
-  // However, it can be null during destruction if the factory method fails
-  // to create the bridge and destroys the instance.
-  const std::unique_ptr<MediaDrmBridge> media_drm_bridge_;
+  // Guards |key_state_callbacks_| and is held while callbacks run; never
+  // acquired while |mutex_| is held.
+  std::mutex key_state_callbacks_mutex_;
+  std::map<const void*, KeyStateChangedCallback>
+      key_state_callbacks_;  // Guarded by |key_state_callbacks_mutex_|.
+
+  std::atomic_bool has_key_state_callbacks_{false};
+  // Incremented before callbacks run so observers snapshotting before an
+  // operation cannot miss an intervening key state change.
+  std::atomic<uint64_t> key_state_generation_{0};
+
+  // Never null in an instance returned by Create() or CreateForTesting().
+  // Create() destroys the instance instead of returning it if MediaDrmBridge
+  // could not be created, so this can be null in the destructor.
+  const std::unique_ptr<MediaDrm> media_drm_;
 
   ThreadChecker thread_checker_;
 };

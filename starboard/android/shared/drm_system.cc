@@ -63,23 +63,37 @@ std::unique_ptr<DrmSystem> DrmSystem::Create(std::string_view key_system,
                                              void* context,
                                              Callbacks callbacks) {
   auto drm_system = std::make_unique<DrmSystem>(PassKey<DrmSystem>(),
-                                                key_system, context, callbacks);
-  if (!drm_system->media_drm_bridge_) {
+                                                key_system, context, callbacks,
+                                                /*media_drm=*/nullptr);
+  if (!drm_system->media_drm_) {
     return nullptr;
   }
   return drm_system;
 }
 
+// static
+std::unique_ptr<DrmSystem> DrmSystem::CreateForTesting(
+    std::string_view key_system,
+    void* context,
+    Callbacks callbacks,
+    std::unique_ptr<MediaDrm> media_drm) {
+  SB_CHECK(media_drm);
+  return std::make_unique<DrmSystem>(PassKey<DrmSystem>(), key_system, context,
+                                     callbacks, std::move(media_drm));
+}
+
 DrmSystem::DrmSystem(PassKey<DrmSystem>,
                      std::string_view key_system,
                      void* context,
-                     Callbacks callbacks)
+                     Callbacks callbacks,
+                     std::unique_ptr<MediaDrm> media_drm)
     : key_system_(key_system),
       context_(context),
       callbacks_(callbacks),
       hdcp_lost_(false),
-      media_drm_bridge_(
-          MediaDrmBridge::Create(base::raw_ref<MediaDrmBridge::Host>(*this),
+      media_drm_(media_drm ? std::move(media_drm)
+                           : MediaDrmBridge::Create(
+                                 base::raw_ref<MediaDrmBridge::Host>(*this),
                                  key_system_)) {
   SB_CHECK(callbacks_.update_request);
   SB_CHECK(callbacks_.session_updated);
@@ -88,13 +102,18 @@ DrmSystem::DrmSystem(PassKey<DrmSystem>,
 
   ON_INSTANCE_CREATED(AndroidDrmSystem);
 
-  if (!media_drm_bridge_) {
+  if (!media_drm_) {
     return;
   }
   SB_LOG(INFO) << "Creating DrmSystem: key_system=" << key_system;
 }
 
 DrmSystem::~DrmSystem() {
+  {
+    std::lock_guard lock(key_state_callbacks_mutex_);
+    SB_CHECK(key_state_callbacks_.empty())
+        << "Decoders must be destroyed before the DRM system.";
+  }
   ON_INSTANCE_RELEASED(AndroidDrmSystem);
 }
 
@@ -110,11 +129,11 @@ int DrmSystem::SessionUpdateRequest::TakeTicket() {
   return std::exchange(ticket_, kSpontaneousDrmTicketId);
 }
 
-MediaDrmBridge::OperationResult DrmSystem::SessionUpdateRequest::Generate(
-    const MediaDrmBridge* media_drm_bridge) const {
+MediaDrm::OperationResult DrmSystem::SessionUpdateRequest::Generate(
+    const MediaDrm* media_drm) const {
   SB_LOG(INFO) << __func__;
-  SB_CHECK(media_drm_bridge);
-  return media_drm_bridge->CreateSession(ticket_, init_data_, mime_);
+  SB_CHECK(media_drm);
+  return media_drm->CreateSession(ticket_, init_data_, mime_);
 }
 
 void DrmSystem::GenerateSessionUpdateRequest(
@@ -128,6 +147,12 @@ void DrmSystem::GenerateSessionUpdateRequest(
 
 void DrmSystem::CloseSession(std::string_view session_id) {
   SB_CHECK(thread_checker_.CalledOnValidThread());
+  // An empty ID names no session. Without this check it would be taken for a
+  // provisioning session below, whose MediaDrm session ID is also empty, and
+  // reported as closed.
+  if (session_id.empty()) {
+    return;
+  }
   {
     std::lock_guard scoped_lock(mutex_);
     auto iter = cached_drm_key_ids_.find(session_id);
@@ -140,15 +165,17 @@ void DrmSystem::CloseSession(std::string_view session_id) {
     std::lock_guard lock(mutex_);
     return std::string(session_id_mapper_.GetMediaDrmSessionId(session_id));
   }();
-  if (media_drm_session_id.empty()) {
-    // Skip closing the session because it's a provisioning session, which
-    // doesn't have a corresponding session in MediaDrm.
-    return;
+  // A provisioning session has no corresponding session in MediaDrm until its
+  // deferred request is generated after provisioning, so there is nothing to
+  // close there yet.
+  if (!media_drm_session_id.empty()) {
+    media_drm_->CloseSession(media_drm_session_id);
   }
-  media_drm_bridge_->CloseSession(media_drm_session_id);
 
   // Notify the client that the session has been closed. MediaDrm does not
-  // deliver a close event of its own, so do it here.
+  // deliver a close event of its own, so do it here. This includes
+  // provisioning sessions: the client was given their session ID, so it
+  // expects the close to be reported like any other.
   callbacks_.session_closed(this, context_, session_id.data(),
                             static_cast<int>(session_id.size()));
 }
@@ -166,7 +193,7 @@ DrmSystem::DecryptStatus DrmSystem::Decrypt(InputBuffer* buffer) {
 
 std::optional<std::string_view> DrmSystem::GetMetrics() {
   SB_CHECK(thread_checker_.CalledOnValidThread());
-  return media_drm_bridge_->GetMetrics();
+  return media_drm_->GetMetrics();
 }
 
 void DrmSystem::OnSessionUpdate(int ticket,
@@ -222,21 +249,30 @@ void DrmSystem::OnKeyStatusChange(
     eme_session_id = session_id_mapper_.GetEmeSessionId(session_id);
   }
 
+  bool reported_as_restricted = false;
   {
     std::lock_guard scoped_lock(mutex_);
     if (cached_drm_key_ids_[eme_session_id] != drm_key_ids) {
       cached_drm_key_ids_[eme_session_id] = drm_key_ids;
       if (hdcp_lost_) {
         CallKeyStatusesChangedCallbackWithKeyStatusRestricted_Locked();
-        return;
+        if (!has_key_state_callbacks_.load()) {
+          return;
+        }
+        reported_as_restricted = true;
       }
     }
   }
 
-  callbacks_.key_statuses_changed(this, context_, eme_session_id.data(),
-                                  eme_session_id.size(),
-                                  static_cast<int>(drm_key_ids.size()),
-                                  drm_key_ids.data(), drm_key_statuses.data());
+  if (!reported_as_restricted) {
+    callbacks_.key_statuses_changed(
+        this, context_, eme_session_id.data(), eme_session_id.size(),
+        static_cast<int>(drm_key_ids.size()), drm_key_ids.data(),
+        drm_key_statuses.data());
+  }
+  // Notify on every path, including when HDCP is lost, so a decoder in
+  // output-protection backoff is woken up when key statuses change.
+  NotifyKeyStateChanged();
 }
 
 void DrmSystem::OnInsufficientOutputProtection() {
@@ -252,6 +288,35 @@ void DrmSystem::OnInsufficientOutputProtection() {
 
 bool DrmSystem::IsReady() {
   return created_media_crypto_session_.load();
+}
+
+void DrmSystem::RegisterKeyStateChangedCallback(
+    const void* observer,
+    KeyStateChangedCallback callback) {
+  SB_DCHECK(observer);
+  SB_DCHECK(callback);
+  std::lock_guard lock(key_state_callbacks_mutex_);
+  key_state_callbacks_[observer] = std::move(callback);
+  has_key_state_callbacks_.store(true);
+}
+
+void DrmSystem::UnregisterKeyStateChangedCallback(const void* observer) {
+  std::lock_guard lock(key_state_callbacks_mutex_);
+  key_state_callbacks_.erase(observer);
+}
+
+void DrmSystem::NotifyKeyStateChanged() {
+  if (!has_key_state_callbacks_.load()) {
+    return;
+  }
+  key_state_generation_.fetch_add(1, std::memory_order_release);
+  // Hold |key_state_callbacks_mutex_| while invoking callbacks so
+  // UnregisterKeyStateChangedCallback() blocks until any in-flight callback
+  // returns, allowing observers to safely unregister in their destructors.
+  std::lock_guard lock(key_state_callbacks_mutex_);
+  for (const auto& entry : key_state_callbacks_) {
+    entry.second();
+  }
 }
 
 void DrmSystem::CallKeyStatusesChangedCallbackWithKeyStatusRestricted_Locked() {
@@ -296,11 +361,12 @@ void DrmSystem::GenerateSessionUpdateRequest(
   SB_LOG(INFO) << __func__;
   // |update_request_callback_| will be called asynchronously by Java calling
   // into |OnSessionUpdate| or |OnProvisioningRequest|.
-  MediaDrmBridge::OperationResult result =
-      request->Generate(media_drm_bridge_.get());
+  MediaDrm::OperationResult result = request->Generate(media_drm_.get());
   switch (result.status) {
     case DRM_OPERATION_STATUS_SUCCESS:
       created_media_crypto_session_ = true;
+      // IsReady() just became true; decoders waiting for it may proceed.
+      NotifyKeyStateChanged();
       return;
     case DRM_OPERATION_STATUS_NOT_PROVISIONED:
       SB_LOG(INFO) << "Device is not provisioned. Generating provision request";
@@ -308,7 +374,7 @@ void DrmSystem::GenerateSessionUpdateRequest(
         std::lock_guard scoped_lock(mutex_);
         deferred_session_update_requests_.push_back(std::move(request));
       }
-      OnProvisioningRequest(media_drm_bridge_->GenerateProvisionRequest());
+      OnProvisioningRequest(media_drm_->GenerateProvisionRequest());
       return;
     case DRM_OPERATION_STATUS_OPERATION_FAILED:
     default: {
@@ -343,20 +409,19 @@ void DrmSystem::UpdateSession(int ticket,
   }();
 
   bool provisioning_ok = false;
-  const MediaDrmBridge::OperationResult result = [this, ticket, key,
-                                                  media_drm_session_id,
-                                                  &provisioning_ok]() {
-    if (!media_drm_session_id) {
-      SB_LOG(INFO) << " >  Handles the given key as provision response.";
-      auto result = media_drm_bridge_->ProvideProvisionResponse(key);
-      if (result.ok()) {
-        provisioning_ok = true;
-      }
-      return result;
-    }
+  const MediaDrm::OperationResult result =
+      [this, ticket, key, media_drm_session_id, &provisioning_ok]() {
+        if (!media_drm_session_id) {
+          SB_LOG(INFO) << " >  Handles the given key as provision response.";
+          auto result = media_drm_->ProvideProvisionResponse(key);
+          if (result.ok()) {
+            provisioning_ok = true;
+          }
+          return result;
+        }
 
-    return media_drm_bridge_->UpdateSession(ticket, key, *media_drm_session_id);
-  }();
+        return media_drm_->UpdateSession(ticket, key, *media_drm_session_id);
+      }();
 
   SB_LOG_IF(ERROR, !result.ok()) << "UpdateSession failed: " << result;
 
@@ -367,6 +432,10 @@ void DrmSystem::UpdateSession(int ticket,
 
   if (provisioning_ok) {
     HandlePendingRequests();
+  } else if (result.ok()) {
+    // Wake up decoders waiting on MEDIA_CODEC_NO_KEY when a license response
+    // is accepted.
+    NotifyKeyStateChanged();
   }
 }
 

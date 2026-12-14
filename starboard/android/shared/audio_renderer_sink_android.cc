@@ -36,6 +36,18 @@ namespace {
 
 using jni_zero::AttachCurrentThread;
 
+std::optional<aaudio_performance_mode_t> ToAAudioPerformanceMode(
+    AudioRendererSinkAndroid::NdkAudioPullSinkMode mode) {
+  switch (mode) {
+    case AudioRendererSinkAndroid::NdkAudioPullSinkMode::kLowLatency:
+      return AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
+    case AudioRendererSinkAndroid::NdkAudioPullSinkMode::kPerformanceModeNone:
+      return AAUDIO_PERFORMANCE_MODE_NONE;
+    case AudioRendererSinkAndroid::NdkAudioPullSinkMode::kDisabled:
+      return std::nullopt;
+  }
+}
+
 AudioRendererSinkImpl::CreateAudioSinkFunc GetDefaultCreateAudioSinkFunc(
     const AudioRendererSinkAndroid::Options& options) {
   return [=](int64_t start_media_time, int channels, int sampling_frequency_hz,
@@ -46,14 +58,15 @@ AudioRendererSinkImpl::CreateAudioSinkFunc GetDefaultCreateAudioSinkFunc(
              SbAudioSinkPrivate::ConsumeFramesFunc consume_frames_func,
              SbAudioSinkPrivate::ErrorFunc error_func,
              void* context) -> SbAudioSink {
-    if (options.enable_ndk_audio_pull_sink &&
-        AaudioAudioSink::IsSupported(audio_sample_type) &&
+    if (const auto performance_mode =
+            ToAAudioPerformanceMode(options.ndk_audio_pull_sink_mode);
+        performance_mode && AaudioAudioSink::IsSupported(audio_sample_type) &&
         !options.tunnel_mode_audio_session_id) {
       auto aaudio_sink = AaudioAudioSink::Create(
           channels, sampling_frequency_hz, audio_sample_type, frame_buffers,
           frame_buffers_size_in_frames,
           {update_source_status_func, consume_frames_func, error_func},
-          /*is_web_audio=*/false, context);
+          /*is_web_audio=*/false, context, *performance_mode);
       if (aaudio_sink != nullptr) {
         return aaudio_sink.release();
       }
@@ -70,8 +83,7 @@ AudioRendererSinkImpl::CreateAudioSinkFunc GetDefaultCreateAudioSinkFunc(
         frame_buffers_size_in_frames,
         {update_source_status_func, consume_frames_func, error_func},
         start_media_time, options.tunnel_mode_audio_session_id,
-        /*is_web_audio=*/false, options.allow_audio_writing_on_pause,
-        options.pause_using_audio_track_state, context);
+        /*is_web_audio=*/false, options.audio_track_options, context);
   };
 }
 
@@ -250,9 +262,9 @@ AudioRendererSinkAndroid::GetPlatformRequiredFormat(
 
   // Used when none of the formats below is reported as supported.
   const AudioFormat kFallbackFormat = {
-      .channels = 2,
-      .sample_type = sample_type,
-      .sampling_frequency_hz = 48000,
+      /*channels=*/2,
+      /*sample_type=*/sample_type,
+      /*sampling_frequency_hz=*/48000,
   };
 
   // In non-tunnel mode, Android's AudioMixer (MixerThread) automatically
@@ -274,9 +286,9 @@ AudioRendererSinkAndroid::GetPlatformRequiredFormat(
   if (cache->IsTunneledAudioSupported(encoding, sampling_frequency_hz,
                                       channels)) {
     return {
-        .channels = channels,
-        .sample_type = sample_type,
-        .sampling_frequency_hz = sampling_frequency_hz,
+        /*channels=*/channels,
+        /*sample_type=*/sample_type,
+        /*sampling_frequency_hz=*/sampling_frequency_hz,
     };
   }
 
@@ -284,9 +296,9 @@ AudioRendererSinkAndroid::GetPlatformRequiredFormat(
       cache->IsTunneledAudioSupported(encoding, sampling_frequency_hz,
                                       kFallbackFormat.channels)) {
     return {
-        .channels = kFallbackFormat.channels,
-        .sample_type = sample_type,
-        .sampling_frequency_hz = sampling_frequency_hz,
+        /*channels=*/kFallbackFormat.channels,
+        /*sample_type=*/sample_type,
+        /*sampling_frequency_hz=*/sampling_frequency_hz,
     };
   }
 

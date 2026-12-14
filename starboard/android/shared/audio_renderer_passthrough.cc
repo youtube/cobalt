@@ -22,6 +22,7 @@
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
 #include "starboard/common/check_op.h"
+#include "starboard/common/media.h"
 #include "starboard/common/string.h"
 #include "starboard/common/thread_options.h"
 #include "starboard/common/time.h"
@@ -75,10 +76,12 @@ int ParseAc3SyncframeAudioSampleCount(const uint8_t* buffer, int size) {
 
 // static
 NonNullResult<std::unique_ptr<AudioRendererPassthrough>>
-AudioRendererPassthrough::Create(JobQueue* job_queue,
-                                 const AudioStreamInfo& audio_stream_info,
-                                 SbDrmSystem drm_system,
-                                 bool enable_flush_during_seek) {
+AudioRendererPassthrough::Create(
+    JobQueue* job_queue,
+    const AudioStreamInfo& audio_stream_info,
+    SbDrmSystem drm_system,
+    bool enable_flush_during_seek,
+    std::optional<int> tunnel_mode_audio_session_id) {
   std::unique_ptr<AudioDecoder> decoder;
   if (SbDrmSystemIsValid(drm_system)) {
     SB_LOG(INFO) << "Creating AudioDecoder as decryptor.";
@@ -98,7 +101,7 @@ AudioRendererPassthrough::Create(JobQueue* job_queue,
 
   return std::make_unique<AudioRendererPassthrough>(
       PassKey<AudioRendererPassthrough>(), job_queue, audio_stream_info,
-      std::move(decoder), &AudioTrack::Create);
+      std::move(decoder), &AudioTrack::Create, tunnel_mode_audio_session_id);
 }
 
 // static
@@ -107,11 +110,13 @@ AudioRendererPassthrough::CreateForTesting(
     JobQueue* job_queue,
     const AudioStreamInfo& audio_stream_info,
     std::unique_ptr<AudioDecoder> decoder,
-    AudioTrackFactory audio_track_factory) {
+    AudioTrackFactory audio_track_factory,
+    std::optional<int> tunnel_mode_audio_session_id) {
   SB_CHECK(audio_track_factory);
   return std::make_unique<AudioRendererPassthrough>(
       PassKey<AudioRendererPassthrough>(), job_queue, audio_stream_info,
-      std::move(decoder), std::move(audio_track_factory));
+      std::move(decoder), std::move(audio_track_factory),
+      tunnel_mode_audio_session_id);
 }
 
 // static
@@ -126,9 +131,11 @@ AudioRendererPassthrough::AudioRendererPassthrough(
     JobQueue* job_queue,
     const AudioStreamInfo& audio_stream_info,
     std::unique_ptr<AudioDecoder> decoder,
-    AudioTrackFactory audio_track_factory)
+    AudioTrackFactory audio_track_factory,
+    std::optional<int> tunnel_mode_audio_session_id)
     : JobOwner(job_queue),
       audio_stream_info_(audio_stream_info),
+      tunnel_mode_audio_session_id_(tunnel_mode_audio_session_id),
       decoder_(std::move(decoder)),
       audio_track_factory_(std::move(audio_track_factory)) {
   SB_CHECK(decoder_);
@@ -202,6 +209,13 @@ void AudioRendererPassthrough::WriteEndOfStream() {
 
   SB_LOG(INFO) << "Audio eos reached without any samples written.";
   end_of_stream_played_.store(true);
+  // No samples were written, so the AudioTrack thread, where
+  // prerolled_cb_() is normally called on end of stream, is never started.
+  // Preroll here, otherwise the player never reaches the presenting state
+  // and stays stuck
+  if (!prerolled_.exchange(true)) {
+    prerolled_cb_();
+  }
   ended_cb_();
 }
 
@@ -320,9 +334,7 @@ void AudioRendererPassthrough::Seek(int64_t seek_to_time) {
 
   end_of_stream_written_ = false;
 
-  stop_called_ = false;
-  playback_head_position_when_stopped_ = 0;
-  stopped_at_ = 0;
+  stopped_timestamp_.reset();
   first_audio_timestamp_ = -1;
   if (!seek_to_time_set) {
     seek_to_time_ = seek_to_time;
@@ -335,23 +347,17 @@ void AudioRendererPassthrough::Seek(int64_t seek_to_time) {
 }
 
 // This function can be called from *any* threads.
-int64_t AudioRendererPassthrough::GetCurrentMediaTime(bool* is_playing,
-                                                      bool* is_eos_played,
-                                                      bool* is_underflow,
-                                                      double* playback_rate) {
-  SB_DCHECK(is_playing);
-  SB_DCHECK(is_eos_played);
-  SB_DCHECK(is_underflow);
-  SB_DCHECK(playback_rate);
-
+MediaTimeInfo AudioRendererPassthrough::GetCurrentMediaTime() {
+  MediaTimeInfo info;
   std::lock_guard scoped_lock(mutex_);
-  *is_playing = !paused_;
-  *is_eos_played = end_of_stream_played_.load();
-  *is_underflow = false;  // TODO: Support underflow
-  *playback_rate = playback_rate_;
+  info.is_playing = !paused_;
+  info.is_eos_played = end_of_stream_played_.load();
+  info.is_underflow = false;  // TODO: Support underflow
+  info.playback_rate = playback_rate_;
 
   if (!audio_track_) {
-    return seek_to_time_;
+    info.media_time = seek_to_time_;
+    return info;
   }
 
   int64_t audio_start_time;
@@ -362,30 +368,34 @@ int64_t AudioRendererPassthrough::GetCurrentMediaTime(bool* is_playing,
   }
 
   int64_t playback_time;
-  if (stop_called_) {
+  if (stopped_timestamp_) {
     // When AudioTrack::Stop() is called, the playback will continue until
     // all the frames written are played, as the AudioTrack is created in
     // MODE_STREAM.
     auto now = CurrentMonotonicTime();
-    SB_DCHECK_GE(now, stopped_at_);
-    auto time_elapsed = now - stopped_at_;
+    SB_DCHECK_GE(now, stopped_timestamp_->updated_at_us);
+    auto time_elapsed = now - stopped_timestamp_->updated_at_us;
     int64_t frames_played =
         time_elapsed * audio_stream_info_.samples_per_second / 1'000'000LL;
     int64_t total_frames_played =
-        frames_played + playback_head_position_when_stopped_;
+        frames_played + stopped_timestamp_->frame_position;
     total_frames_played = std::min(total_frames_played, total_frames_written_);
     playback_time =
         audio_start_time + total_frames_played * 1'000'000LL /
                                audio_stream_info_.samples_per_second;
-    return std::max(playback_time, seek_to_time_);
+    info.media_time = std::max(playback_time, seek_to_time_);
+    return info;
   }
 
-  int64_t updated_at;
-  auto playback_head_position = audio_track_->GetAudioTimestamp(&updated_at);
+  const AudioTrack::AudioTimestamp audio_timestamp =
+      audio_track_->GetAudioTimestamp();
+  const int64_t playback_head_position = audio_timestamp.frame_position;
+  const int64_t updated_at = audio_timestamp.updated_at_us;
   if (playback_head_position <= 0) {
     // The playback is warming up, don't adjust the media time by the monotonic
     // system time.
-    return std::max(audio_start_time, seek_to_time_);
+    info.media_time = std::max(audio_start_time, seek_to_time_);
+    return info;
   }
 
   // TODO: This may cause time regression, because the unadjusted time will be
@@ -402,7 +412,8 @@ int64_t AudioRendererPassthrough::GetCurrentMediaTime(bool* is_playing,
   // before calling AudioTrack.Play(), the returned playback time and last frame
   // consumed time would be the same as at when we pause the video.
   if (audio_track_paused_) {
-    return std::max(playback_time, seek_to_time_);
+    info.media_time = std::max(playback_time, seek_to_time_);
+    return info;
   }
 
   // TODO: Cap this to the maximum frames written to the AudioTrack.
@@ -416,7 +427,8 @@ int64_t AudioRendererPassthrough::GetCurrentMediaTime(bool* is_playing,
 
   playback_time += std::max<int64_t>(now - updated_at, 0);
 
-  return std::max(playback_time, seek_to_time_);
+  info.media_time = std::max(playback_time, seek_to_time_);
+  return info;
 }
 
 void AudioRendererPassthrough::CreateAudioTrackAndStartProcessing() {
@@ -441,11 +453,17 @@ void AudioRendererPassthrough::CreateAudioTrackAndStartProcessing() {
       /*sample_type=*/std::nullopt,  // Not required in passthrough mode
       audio_stream_info_.number_of_channels,
       audio_stream_info_.samples_per_second, kPreferredBufferSizeInBytes,
-      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      tunnel_mode_audio_session_id_,
       /*is_web_audio=*/false);
 
   if (!audio_track) {
-    error_cb_(kSbPlayerErrorDecode, "Error creating AudioTrack");
+    // In tunnel mode, there is no fallback to non-tunnel mode, as the video
+    // decoder has already been created with the same audio session id.
+    error_cb_(kSbPlayerErrorDecode,
+              FormatString("Error creating AudioTrack for %s passthrough "
+                           "(tunnel mode: %s).",
+                           GetMediaAudioCodecName(audio_stream_info_.codec),
+                           tunnel_mode_audio_session_id_ ? "true" : "false"));
     return;
   }
 
@@ -493,7 +511,7 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
   SB_DCHECK(audio_track_thread_);
   SB_DCHECK(audio_track_thread_->BelongsToCurrentThread());
   SB_DCHECK(error_cb_);
-  SB_DCHECK(audio_track_);
+  SB_CHECK(audio_track_);
 
   // Encoded passthrough bitstreams (e.g. AC3/E-AC3) cannot be seamlessly routed
   // across different sinks (e.g. Bluetooth or built-in speakers), so any device
@@ -531,7 +549,7 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
       audio_track_paused_ = false;
       SB_LOG(INFO) << "Played on AudioTrack thread.";
       std::lock_guard scoped_lock(mutex_);
-      stop_called_ = false;
+      stopped_timestamp_.reset();
     } else {
       audio_track_->Pause();
       audio_track_paused_ = true;
@@ -547,17 +565,13 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
         prerolled_cb_();
       }
       std::lock_guard scoped_lock(mutex_);
-      if (current_state.playing() && !stop_called_) {
+      if (current_state.playing() && !stopped_timestamp_) {
         // TODO: Check if we can apply the same stop logic to non-passthrough.
         audio_track_->Stop();
-        stop_called_ = true;
-        playback_head_position_when_stopped_ =
-            audio_track_->GetAudioTimestamp(&stopped_at_);
+        stopped_timestamp_ = audio_track_->GetAudioTimestamp();
         total_frames_written_ = total_frames_written_on_audio_track_thread_;
         decoded_audio_writing_in_progress_ = std::nullopt;
-        SB_LOG(INFO) << "Audio track stopped at " << stopped_at_
-                     << ", playback head: "
-                     << playback_head_position_when_stopped_;
+        SB_LOG(INFO) << "Audio track stopped: " << *stopped_timestamp_;
       }
     } else {
       auto sample_buffer = decoded_audio_writing_in_progress_->data() +
@@ -565,9 +579,11 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
       auto samples_to_write =
           (decoded_audio_writing_in_progress_->size_in_bytes() -
            decoded_audio_writing_offset_);
-      // TODO: |sync_time| currently doesn't take partial writes into account.
-      //       It is not used in non-tunneled mode so it doesn't matter, but we
-      //       should revisit this.
+      // |sync_time| is only used in tunnel mode, where it's written into the
+      // A/V sync header of the buffer.  On a partial write, AudioTrack keeps
+      // track of the remaining bytes of the current A/V sync packet, and
+      // ignores |sync_time| when the rest of the buffer is written.  So it's
+      // fine to always pass the timestamp of the buffer.
       auto sync_time = decoded_audio_writing_in_progress_->timestamp();
       int samples_written = audio_track_->WriteSample(
           make_span(sample_buffer, samples_to_write), sync_time);
@@ -616,11 +632,12 @@ void AudioRendererPassthrough::UpdateStatusAndWriteData(
 
   // EOS is handled on this thread instead of in GetCurrentMediaTime(), because
   // GetCurrentMediaTime() is not guaranteed to be called.
-  if (stop_called_ && !end_of_stream_played_.load()) {
-    auto time_elapsed = CurrentMonotonicTime() - stopped_at_;
+  if (stopped_timestamp_ && !end_of_stream_played_.load()) {
+    auto time_elapsed =
+        CurrentMonotonicTime() - stopped_timestamp_->updated_at_us;
     auto frames_played =
         time_elapsed * audio_stream_info_.samples_per_second / 1'000'000LL;
-    if (frames_played + playback_head_position_when_stopped_ >=
+    if (frames_played + stopped_timestamp_->frame_position >=
         total_frames_written_on_audio_track_thread_) {
       end_of_stream_played_.store(true);
       ended_cb_();
@@ -675,6 +692,12 @@ void AudioRendererPassthrough::OnDecoderOutput() {
   }
 
   std::lock_guard scoped_lock(mutex_);
+  // Passthrough can't trim e/ac3 syncframes, so drop those that start before
+  // the seek target, instead of playing them all after a seek.
+  if (!decoded_audio->is_end_of_stream() &&
+      decoded_audio->timestamp() < seek_to_time_) {
+    return;
+  }
   decoded_audios_.push(std::move(*decoded_audio));
 }
 

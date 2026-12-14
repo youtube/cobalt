@@ -102,6 +102,15 @@ FEATURE_LIST_START
 
 #if BUILDFLAG(IS_ANDROID) && (SB_API_VERSION >= 17)
 // keep-sorted start newline_separated=yes
+// If enabled on Android 14 (API level 34) and above, hides VideoSurfaceView
+// on decoder teardown and shows it together with the next playback's first
+// frame via SurfaceView.applyTransactionToFrame(), instead of clearing the
+// surface via EGL calls on the GPU thread. Has no effect on playbacks
+// rendering to an AndroidOverlay, or if EnableExoPlayer is enabled.
+STARBOARD_FEATURE(kApplyTransactionToFrameOnSurfaceCleanup,
+                  "ApplyTransactionToFrameOnSurfaceCleanup",
+                  false)
+
 // Set to true to enable area-based video buffer budget calculation.
 STARBOARD_FEATURE(kAreaBasedVideoBufferBudget,
                   "AreaBasedVideoBufferBudget",
@@ -143,12 +152,31 @@ STARBOARD_FEATURE(kForceResetAudioDecoder, "ForceResetAudioDecoder", false)
 // enabling tunnel mode on all playbacks.
 STARBOARD_FEATURE(kForceTunnelMode, "ForceTunnelMode", false)
 
+// By default, when no max video size is provided, H264 MediaCodec is
+// configured with the decoder's maximum supported size as
+// KEY_MAX_WIDTH/KEY_MAX_HEIGHT. Set the following variable to true to cap it at
+// 1080p.
+STARBOARD_FEATURE(kLimitH264MaxVideoSizeTo1080p,
+                  "LimitH264MaxVideoSizeTo1080p",
+                  false)
+
 // Cobalt VideoRenderAlgorithm used to release video frames immediately after
 // playback starts. Set the following variable to true to make it release video
 // frames until the underlying audio sink actually starts.
 STARBOARD_FEATURE(kReleaseVideoFramesAfterAudioStarts,
                   "ReleaseVideoFramesAfterAudioStarts",
                   false)
+
+// When the AudioTrack playback head is stalled and its start threshold has
+// grown (e.g. after the platform recreated the track for a higher-latency
+// route), flush and re-feed the track or raise a capability changed error to
+// restart playback if the new threshold exceeds the sink buffer.
+// TODO: b/573043984 - Remove this flag (and
+// AudioTrackAudioSinkType::Options::restart_on_audio_threshold_growth) if no
+// regression is reported by 2026-12-31.
+STARBOARD_FEATURE(kRestartPlaybackOnAudioThresholdGrowth,
+                  "RestartPlaybackOnAudioThresholdGrowth",
+                  true)
 
 // By default, stub audio decoder is disabled.
 STARBOARD_FEATURE(kUseStubAudioDecoder, "UseStubAudioDecoder", false)
@@ -169,6 +197,13 @@ STARBOARD_FEATURE(kVideoDecoderDelayUsecOverride,
                   false)
 // keep-sorted end
 #endif  // BUILDFLAG(IS_ANDROID) && (SB_API_VERSION >= 17)
+
+#if BUILDFLAG(IS_IOS_TVOS)
+// keep-sorted start newline_separated=yes
+// Enables video support up to 120 FPS (instead of the default 60 FPS cap).
+STARBOARD_FEATURE(kSupport120FpsVideo, "Support120FpsVideo", false)
+// keep-sorted end
+#endif  // BUILDFLAG(IS_IOS_TVOS)
 FEATURE_LIST_END
 
 // To add a parameter to Starboard, use the macro:

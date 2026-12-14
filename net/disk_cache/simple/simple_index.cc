@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/check_op.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/numerics/safe_conversions.h"
@@ -36,6 +37,10 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #endif
+
+#if BUILDFLAG(IS_COBALT)
+#include <functional>
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace {
 
@@ -352,6 +357,39 @@ std::unique_ptr<SimpleIndex::HashList> SimpleIndex::GetAllHashes() {
   return GetEntriesBetween(base::Time(), base::Time());
 }
 
+#if BUILDFLAG(IS_COBALT)
+std::unique_ptr<SimpleIndex::HashList> SimpleIndex::GetMostRecentHashes(
+    size_t max_entries,
+    base::Time min_last_used_time) {
+  DCHECK(initialized_);
+  auto ret_hashes = std::make_unique<HashList>();
+  if (max_entries == 0 || entries_set_.empty()) {
+    return ret_hashes;
+  }
+
+  std::vector<std::pair<uint32_t, uint64_t>> timed_hashes;
+  timed_hashes.reserve(entries_set_.size());
+  for (const auto& [entry_hash, metadata] : entries_set_) {
+    if (!min_last_used_time.is_null() &&
+        metadata.GetLastUsedTime() < min_last_used_time) {
+      continue;
+    }
+    timed_hashes.emplace_back(metadata.RawTimeForSorting(), entry_hash);
+  }
+  const size_t top_k = std::min(max_entries, timed_hashes.size());
+  std::partial_sort(timed_hashes.begin(), timed_hashes.begin() + top_k,
+                    timed_hashes.end(), std::greater<>());
+
+  // SimpleIterator pops from back(), so push the top-K entries from K-th most
+  // recent to #1 most recent.
+  ret_hashes->reserve(top_k);
+  for (size_t i = top_k; i > 0; --i) {
+    ret_hashes->push_back(timed_hashes[i - 1].second);
+  }
+  return ret_hashes;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 int32_t SimpleIndex::GetEntryCount() const {
   // TODO(pasko): return a meaningful initial estimate before initialized.
   return entries_set_.size();
@@ -611,6 +649,31 @@ void SimpleIndex::PostponeWritingToDisk() {
     return;
   const int delay = app_on_background_ ? kWriteToDiskOnBackgroundDelayMSecs
                                        : kWriteToDiskDelayMSecs;
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(
+          net::features::kCobaltSimpleCacheIndexBound)) {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    const base::TimeDelta max_delay =
+        std::max(base::TimeDelta(),
+                 net::features::kCobaltSimpleCacheIndexMaxWriteDelay.Get());
+    if (!write_to_disk_timer_.IsRunning() ||
+        write_to_disk_deadline_.is_null()) {
+      write_to_disk_deadline_ = now + max_delay;
+    } else if (now >= write_to_disk_deadline_) {
+      WriteToDisk(INDEX_WRITE_REASON_IDLE);
+      return;
+    }
+    const base::TimeTicks desired_run_time =
+        std::min(now + base::Milliseconds(delay), write_to_disk_deadline_);
+    if (write_to_disk_timer_.IsRunning() &&
+        write_to_disk_timer_.desired_run_time() == desired_run_time) {
+      return;
+    }
+    write_to_disk_timer_.Start(FROM_HERE, desired_run_time - now,
+                               write_to_disk_cb_);
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   // If the timer is already active, Start() will just Reset it, postponing it.
   write_to_disk_timer_.Start(FROM_HERE, base::Milliseconds(delay),
                              write_to_disk_cb_);
@@ -714,6 +777,9 @@ void SimpleIndex::WriteToDisk(IndexWriteToDiskReason reason) {
 
   // Cancel any pending writes since we are about to write to disk now.
   write_to_disk_timer_.Stop();
+#if BUILDFLAG(IS_COBALT)
+  write_to_disk_deadline_ = base::TimeTicks();
+#endif  // BUILDFLAG(IS_COBALT)
 
   base::OnceClosure after_write;
   if (cleanup_tracker_) {

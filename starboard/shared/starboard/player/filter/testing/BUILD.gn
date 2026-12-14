@@ -45,7 +45,7 @@ if (current_toolchain == starboard_toolchain) {
 
     public_deps = [
       ":test_util",
-      "//starboard:starboard_with_main",
+      "//starboard:starboard_group",
       "//starboard/shared/starboard/media:media_util",
       "//testing/gmock",
     ]
@@ -83,7 +83,6 @@ if (current_toolchain == starboard_toolchain) {
     sources = [
       "//starboard/common/benchmark_main.cc",
       "audio_decoder_benchmark.cc",
-      "decoded_audio_benchmark.cc",
     ]
 
     public_deps = [

@@ -316,12 +316,6 @@
 #define BUILDFLAG_INTERNAL_USE_EVERGREEN() (0)
 #endif
 
-#if defined(ENABLE_BUILDFLAG_IS_MODULAR_BUILD)
-#define BUILDFLAG_INTERNAL_MODULAR_BUILD() (1)
-#else
-#define BUILDFLAG_INTERNAL_MODULAR_BUILD() (0)
-#endif
-
 #if defined(ENABLE_BUILDFLAG_COBALT_IS_RELEASE_BUILD)
 #define BUILDFLAG_INTERNAL_COBALT_IS_RELEASE_BUILD() (1)
 #else
@@ -356,6 +350,14 @@
 #define BUILDFLAG_INTERNAL_IS_STARBOARD_TOOLCHAIN() (1)
 #else
 #define BUILDFLAG_INTERNAL_IS_STARBOARD_TOOLCHAIN() (0)
+#endif
+
+// TODO(b/492704919): remove when the AOSP workaround to remove cobalt deps from
+// starboard is fixed.
+#if defined(ENABLE_BUILDFLAG_IS_PARTNER_TOOLCHAIN)
+#define BUILDFLAG_INTERNAL_IS_PARTNER_TOOLCHAIN() (1)
+#else
+#define BUILDFLAG_INTERNAL_IS_PARTNER_TOOLCHAIN() (0)
 #endif
 
 // Compiler detection. Note: clang masquerades as GCC on POSIX and as MSVC on

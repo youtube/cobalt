@@ -162,6 +162,7 @@ ExperimentConfigType ExperimentConfigManager::GetExperimentConfigType() {
 
   if (num_crashes >= crash_streak_empty_config_threshold) {
     cached_config_type_ = ExperimentConfigType::kEmptyConfig;
+    is_crash_safe_mode_ = true;
     return log_and_return(ExperimentConfigType::kEmptyConfig,
                           FinchConfigOutcome::kEmptyConfigCrashStreak);
   }
@@ -245,6 +246,15 @@ void ExperimentConfigManager::StoreSafeConfig() {
       experiment_config_->GetString(kExperimentConfigMinVersion));
   experiment_config_->CommitPendingWrite();
   called_store_safe_config_ = true;
+}
+
+void ExperimentConfigManager::RecordFieldTrialTestingConfigApplied() {
+  if (cached_config_type_) {
+    return;
+  }
+  cached_config_type_ = ExperimentConfigType::kEmptyConfig;
+  base::UmaHistogramEnumeration("Cobalt.Finch.ConfigOutcome",
+                                FinchConfigOutcome::kFieldTrialTestingConfig);
 }
 
 }  // namespace cobalt

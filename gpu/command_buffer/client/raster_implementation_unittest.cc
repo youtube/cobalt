@@ -39,6 +39,19 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <vector>
+
+#include "base/functional/callback_helpers.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/test/bind.h"
+#include "cc/paint/display_item_list.h"
+#include "cc/paint/image_transfer_cache_entry.h"
+#include "gpu/command_buffer/common/in_process_raster_payload.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkImageInfo.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using gpu::gles2::QueryTracker;
 using testing::_;
 using testing::AtLeast;
@@ -285,6 +298,12 @@ class RasterImplementationTest : public testing::Test {
   bool GetBucketContents(uint32_t bucket_id, std::vector<int8_t>* data) {
     return gl_->GetBucketContents(bucket_id, data);
   }
+
+#if BUILDFLAG(IS_COBALT)
+  static const void* InProcessPayloadOwner(RasterImplementation* gl) {
+    return gl->InProcessPayloadOwner();
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   static SharedMemoryLimits SharedMemoryLimitsForTesting() {
     SharedMemoryLimits limits;
@@ -886,6 +905,62 @@ TEST_F(RasterImplementationTest, SetActiveURLCHROMIUM) {
   gl_->SetActiveURLCHROMIUM(url.c_str());
   EXPECT_TRUE(NoCommandsWritten());
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Destroying one context must free only its own payloads and keep another
+// live context's in-flight raster and image payloads.
+TEST_F(RasterImplementationTest, DestroyingContextKeepsOtherContextsPayloads) {
+  TestContext other;
+  ASSERT_TRUE(other.Initialize(/*bind_generates_resource_client=*/true,
+                               /*lose_context_when_out_of_memory=*/false,
+                               /*transfer_buffer_initialize_fail=*/false,
+                               /*sync_query=*/true));
+  // GpuImageDecodeCache registers image payloads under the ContextSupport.
+  gpu::ContextSupport* live_support = gl_.get();
+  gpu::ContextSupport* destroyed_support = other.gl_.get();
+
+  auto& registry = InProcessRasterPayloadRegistry::GetInstance();
+  auto live_list = base::MakeRefCounted<cc::DisplayItemList>();
+  auto destroyed_list = base::MakeRefCounted<cc::DisplayItemList>();
+  auto* live_payload = new InProcessRasterPayload();
+  live_payload->display_item_list = live_list;
+  auto* destroyed_payload = new InProcessRasterPayload();
+  destroyed_payload->display_item_list = destroyed_list;
+  registry.Register(live_payload, InProcessPayloadOwner(gl_));
+  registry.Register(destroyed_payload, InProcessPayloadOwner(other.gl_.get()));
+
+  SkBitmap bitmap;
+  bitmap.allocPixels(SkImageInfo::MakeN32Premul(4, 4));
+  cc::ClientImageTransferCacheEntry image_entry(
+      cc::ClientImageTransferCacheEntry::Image(&bitmap.pixmap()),
+      /*needs_mips=*/false);
+  std::vector<uint8_t> live_image(image_entry.SerializedSizeInProcess());
+  std::vector<uint8_t> destroyed_image(image_entry.SerializedSizeInProcess());
+  bool live_image_freed = false;
+  bool destroyed_image_freed = false;
+  ASSERT_TRUE(image_entry.SerializeInProcess(
+      live_image, live_support,
+      base::ScopedClosureRunner(
+          base::BindLambdaForTesting([&] { live_image_freed = true; }))));
+  ASSERT_TRUE(image_entry.SerializeInProcess(
+      destroyed_image, destroyed_support,
+      base::ScopedClosureRunner(
+          base::BindLambdaForTesting([&] { destroyed_image_freed = true; }))));
+
+  other.TearDown();
+
+  // The destroyed context's leftovers are freed...
+  EXPECT_TRUE(destroyed_list->HasOneRef());
+  EXPECT_TRUE(destroyed_image_freed);
+  // ...but the live context's in-flight payloads are kept.
+  EXPECT_FALSE(live_list->HasOneRef());
+  EXPECT_FALSE(live_image_freed);
+  ASSERT_TRUE(registry.Take(live_payload));
+  delete live_payload;
+  cc::ClientImageTransferCacheEntry::ClearInProcessRegistry(live_support);
+  EXPECT_TRUE(live_image_freed);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 #include "gpu/command_buffer/client/raster_implementation_unittest_autogen.h"
 
