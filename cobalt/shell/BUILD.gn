@@ -210,16 +210,32 @@ static_library("cobalt_shell_switches") {
   public_deps = [ "//cobalt/browser:features" ]
 }
 
+# Not in cobalt_shell_lib, so that //content/renderer, which cobalt_shell_lib
+# depends on, can use it too.
+source_set("url_constants") {
+  sources = [ "common/url_constants.h" ]
+}
+
 static_library("cobalt_shell_lib") {
-  deps = [ "//cobalt/browser:features" ]
+  deps = [
+    "//cobalt/browser:features",
+    "//ui/display",
+  ]
 
   public_deps = [
     ":cobalt_shell_lib_deps",
     ":cobalt_shell_switches",
+    ":url_constants",
   ]
+
+  # TODO(cobalt, b/574620132): Move the splash screen files, e.g.,
+  # browser/native_splash_video_player.* and browser/splash_screen_*, into
+  # browser/splash_screen/.
   sources = [
     "browser/h5vcc_scheme_url_loader_factory.cc",
     "browser/h5vcc_scheme_url_loader_factory.h",
+    "browser/native_splash_video_player.cc",
+    "browser/native_splash_video_player.h",
     "browser/picture_in_picture/picture_in_picture_window_manager.cc",
     "browser/picture_in_picture/picture_in_picture_window_manager.h",
     "browser/shell.cc",
@@ -257,11 +273,12 @@ static_library("cobalt_shell_lib") {
     "browser/splash_screen_web_contents_delegate.h",
     "browser/splash_screen_web_contents_observer.cc",
     "browser/splash_screen_web_contents_observer.h",
+    "browser/splash_video_webm_indexer.cc",
+    "browser/splash_video_webm_indexer.h",
     "common/shell_content_client.cc",
     "common/shell_content_client.h",
     "common/shell_paths.cc",
     "common/shell_paths.h",
-    "common/url_constants.h",
     "renderer/shell_content_renderer_client.cc",
     "renderer/shell_content_renderer_client.h",
   ]

@@ -8,10 +8,6 @@ on: # zizmor: ignore[dangerous-triggers]
   pull_request_target:
     types: [opened, reopened, synchronize]
 
-concurrency:
-  group: ${{ github.workflow }} @ ${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -19,6 +15,9 @@ jobs:
   ci-shepherd-anchor:
     name: Initialize CI Shepherd Anchor
     if: github.event_name == 'pull_request_target'
+    concurrency:
+      group: ${{ github.workflow }}-ci-shepherd-anchor @ ${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
