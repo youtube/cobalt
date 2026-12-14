@@ -73,6 +73,17 @@ bool PathProvider(int key, base::FilePath* result) {
       break;
 #endif
     case UI_TEST_PAK:
+#if BUILDFLAG(IS_STARBOARD)
+      // ui_test.pak is a test output, not an app asset. On AOSP,
+      // DIR_OUT_TEST_DATA_ROOT is the pushed test data, where the test runner
+      // puts .pak files in paks/. Elsewhere it is the content directory.
+      if (!base::PathService::Get(base::DIR_OUT_TEST_DATA_ROOT, &cur))
+        return false;
+      if (base::FilePath paks = cur.Append(FILE_PATH_LITERAL("paks"));
+          base::PathExists(paks.AppendASCII("ui_test.pak"))) {
+        cur = paks;
+      }
+#else
 #if BUILDFLAG(IS_ANDROID)
       if (!base::PathService::Get(ui::DIR_RESOURCE_PAKS_ANDROID, &cur))
         return false;
@@ -80,6 +91,7 @@ bool PathProvider(int key, base::FilePath* result) {
       if (!base::PathService::Get(base::DIR_ASSETS, &cur))
         return false;
 #endif
+#endif  // BUILDFLAG(IS_STARBOARD)
       cur = cur.AppendASCII("ui_test.pak");
       break;
     default:
