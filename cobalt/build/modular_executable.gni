@@ -80,6 +80,8 @@ template("loader_final_target") {
       } else {
         data_deps = [ ":${original_target_name}_loader($starboard_toolchain)" ]
       }
+
+      write_runtime_deps = "$root_build_dir/${target_name}.runtime_deps"
     }
 
     shared_library(original_target_name) {
@@ -110,7 +112,6 @@ template("loader_final_target") {
       deps = [ "//starboard:starboard_shared" ]
 
       data_deps = [ ":${original_target_name}($default_toolchain)" ]
-      write_runtime_deps = "$root_build_dir/${target_name}.runtime_deps"
     }
   }
 }
