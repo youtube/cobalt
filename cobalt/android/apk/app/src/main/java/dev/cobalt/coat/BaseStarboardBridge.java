@@ -202,11 +202,12 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = false;
     mNativeApp = 0;
     sInstance = this;
-    BaseStarboardBridgeJni.get().initializeFilesForTesting(
-        getAssetsFromContext(),
-        getFilesCanonicalPath(),
-        getCacheCanonicalPath(),
-        getNativeLibraryDir());
+    BaseStarboardBridgeJni.get()
+        .initializeFilesForTesting(
+            getAssetsFromContext(),
+            getFilesCanonicalPath(),
+            getCacheCanonicalPath(),
+            getNativeLibraryDir());
   }
 
   public BaseStarboardBridge(

@@ -137,8 +137,7 @@ class GnTest(unittest.TestCase):
         mock.patch('builtins.open', new_callable=mock.mock_open) as mock_open, \
         mock.patch('subprocess.check_call'):
       gn.main()
-      return ''.join(
-          call.args[0] for call in mock_open().write.call_args_list)
+      return ''.join(call.args[0] for call in mock_open().write.call_args_list)
 
   def test_java_debug_for_android_developer_builds(self):
     for platform in ['android-arm', 'evergreen-arm-softfp-aosp', 'aosp-arm']:
@@ -153,7 +152,8 @@ class GnTest(unittest.TestCase):
                                  ('linux-x64x11', 'devel'),
                                  ('evergreen-arm-softfp', 'devel')]:
       with self.subTest(platform=platform, build_type=build_type):
-        self.assertNotIn('is_java_debug', self._write_args(platform, build_type))
+        self.assertNotIn('is_java_debug',
+                         self._write_args(platform, build_type))
 
 
 if __name__ == '__main__':
