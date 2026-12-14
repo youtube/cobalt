@@ -80,6 +80,7 @@ const char kUserSetingsCallsign[] = "org.rdk.UserSettings.1";
 const char kUserPreferencesCallsign[] = "org.rdk.UserPreferences.1";
 const char kDeviceInfoCallsign[] = "DeviceInfo.1";
 const char kBluetoothCallsign[] = "org.rdk.Bluetooth.1";
+const char kSystemCallsign[] = "org.rdk.System.1";
 
 const char kAuthServiceExperienceFile[] = "/opt/www/authService/experience.dat";
 
@@ -1021,6 +1022,7 @@ struct DeviceInfoImpl {
     }
     device_info_.Teardown();
     bluetooth_.Teardown();
+    system_.Teardown();
     needs_refresh_.store(true);
   }
 
@@ -1028,6 +1030,7 @@ struct DeviceInfoImpl {
   std::optional<std::string> GetChipset();
   std::optional<std::string> GetFirmwareVersion();
   std::optional<std::string> GetDeviceType();
+  std::optional<std::string> GetFriendlyName();
 
 private:
   struct DeviceDetailsData : public Core::JSON::Container {
@@ -1124,6 +1127,7 @@ private:
 
   ServiceLink device_info_ { kDeviceInfoCallsign };
   ServiceLink bluetooth_ { kBluetoothCallsign };
+  ServiceLink system_{kSystemCallsign};
 
   std::atomic_bool did_subscribe_ { false };
   std::atomic_bool needs_refresh_ { true };
@@ -1417,6 +1421,30 @@ std::optional<std::string> DeviceInfoImpl::GetDeviceType() {
     }
   }
   return device_type_;
+}
+
+std::optional<std::string> DeviceInfoImpl::GetFriendlyName() {
+  struct FriendlyNameInfo : public Core::JSON::Container {
+    FriendlyNameInfo() : Core::JSON::Container() {
+      Add(_T("friendlyName"), &FriendlyName);
+      Add(_T("success"), &Success);
+    }
+    Core::JSON::String FriendlyName;
+    Core::JSON::Boolean Success;
+  } info;
+  uint32_t rc = system_.Get(kDefaultTimeoutMs, "getFriendlyName", info);
+  if (Core::ERROR_NONE != rc) {
+    SB_LOG(ERROR) << "Failed to get '" << kSystemCallsign
+                  << ".getFriendlyName', rc=" << rc << " ( "
+                  << Core::ErrorToString(rc) << " ).";
+    return {};
+  }
+  if (!info.Success.Value() || !info.FriendlyName.IsSet() ||
+      info.FriendlyName.Value().empty()) {
+    return {};
+  }
+  SB_LOG(INFO) << "Device friendlyName: " << info.FriendlyName.Value();
+  return info.FriendlyName.Value();
 }
 
 struct UserSettingsImpl {
@@ -1773,6 +1801,10 @@ std::optional<std::string> RDKServicesInterface::RDKDevice::device_type() {
 
 std::optional<std::string> RDKServicesInterface::RDKDevice::firmware_version() {
   return GetDeviceInfo()->GetFirmwareVersion();
+}
+
+std::optional<std::string> RDKServicesInterface::RDKDevice::friendly_name() {
+  return GetDeviceInfo()->GetFriendlyName();
 }
 
 std::optional<bool> RDKServicesInterface::RDKDevice::is_connection_type_wireless() {

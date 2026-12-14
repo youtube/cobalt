@@ -76,6 +76,9 @@ public:
   // Get the firmware version of the device.
   virtual std::optional<std::string> firmware_version() = 0;
 
+  // Get the user-configured friendly name of the device.
+  virtual std::optional<std::string> friendly_name() = 0;
+
   // Check if the device has a wireless connection.
   virtual std::optional<bool> is_connection_type_wireless() = 0;
 
