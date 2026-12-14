@@ -182,6 +182,7 @@ android_library("cobalt_browser_java") {
 
 android_library("cobalt_main_java") {
   resources_package = "dev.cobalt.coat"
+  proguard_configs = [ "proguard.flags" ]
   deps = [
     "//base:base_java",
     "//build/android:build_java",
