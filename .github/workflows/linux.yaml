@@ -1,4 +1,4 @@
-name: android_staging
+name: linux
 
 on:
   pull_request:
@@ -20,64 +20,47 @@ on:
 permissions: read-all
 
 jobs:
-  chromium_android-arm64:
+  # This is default Chromium build config
+  chromium_linux-x64:
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
       pull-requests: write
     with:
-      platform: chromium_android-arm64
+      platform: chromium_linux
       nightly: ${{ github.event.inputs.nightly }}
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
-  chromium_android-arm:
+  # This is default Cobalt build config
+  linux:
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
       pull-requests: write
     with:
-      platform: chromium_android-arm
+      platform: linux
       nightly: ${{ github.event.inputs.nightly }}
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
-  chromium_android-x86:
+  # This is cobalt on linux using modular build config
+  linux-modular:
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
       pull-requests: write
     with:
-      platform: chromium_android-x86
+      platform: linux-modular
       nightly: ${{ github.event.inputs.nightly }}
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}
-  # Cobalt specific build configs
-  android-arm64:
+  # This is content_shell without starboard
+  linux-web-tests:
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
       pull-requests: write
     with:
-      platform: android-arm64
-      nightly: ${{ github.event.inputs.nightly }}
-    secrets:
-      datadog_api_key: ${{ secrets.DD_API_KEY }}
-  android-arm:
-    uses: ./.github/workflows/main.yaml
-    permissions:
-      packages: write
-      pull-requests: write
-    with:
-      platform: android-arm
-      nightly: ${{ github.event.inputs.nightly }}
-    secrets:
-      datadog_api_key: ${{ secrets.DD_API_KEY }}
-  android-x86:
-    uses: ./.github/workflows/main.yaml
-    permissions:
-      packages: write
-      pull-requests: write
-    with:
-      platform: android-x86
+      platform: linux-web-tests
       nightly: ${{ github.event.inputs.nightly }}
     secrets:
       datadog_api_key: ${{ secrets.DD_API_KEY }}

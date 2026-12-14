@@ -1,4 +1,4 @@
-name: evergreen_staging
+name: evergreen
 
 on:
   pull_request:
