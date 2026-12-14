@@ -31,6 +31,7 @@ import android.media.UnsupportedSchemeException;
 import android.os.Build;
 import android.util.Base64;
 import androidx.annotation.RequiresApi;
+import androidx.annotation.VisibleForTesting;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -38,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.chromium.base.Log;
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
@@ -74,6 +76,14 @@ public class MediaDrmBridge {
 
   // Scheme UUID for Widevine. See http://dashif.org/identifiers/protection/
   private static final UUID WIDEVINE_UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed");
+
+  // Once Widevine is confirmed supported on a device, cache the positive result.
+  // Re-querying MediaDrm.isCryptoSchemeSupported() during a Widevine HAL restart on
+  // Android 12 can abort the process inside libmediadrm.so/libhidlbase.so (b/594373742,
+  // b/258027221). Negative results are intentionally not cached so transient HAL
+  // unavailability can recover.
+  private static volatile boolean sIsWidevineSupported;
+  private static Predicate<UUID> sCryptoSchemeSupportChecker = MediaDrm::isCryptoSchemeSupported;
 
   // Deprecated in API 26, but we still log it on earlier devices.
   // We do handle STATUS_EXPIRED in onKeyStatusChange() for API 23+ devices.
@@ -156,7 +166,7 @@ public class MediaDrmBridge {
   @CalledByNative
   static MediaDrmBridge create(String keySystem, long nativeMediaDrmBridge) {
     UUID cryptoScheme = WIDEVINE_UUID;
-    if (!MediaDrm.isCryptoSchemeSupported(cryptoScheme)) {
+    if (!isWidevineCryptoSchemeSupported()) {
       return null;
     }
 
@@ -189,7 +199,25 @@ public class MediaDrmBridge {
    */
   @CalledByNative
   static boolean isWidevineCryptoSchemeSupported() {
-    return MediaDrm.isCryptoSchemeSupported(WIDEVINE_UUID);
+    if (sIsWidevineSupported) {
+      return true;
+    }
+    boolean supported = sCryptoSchemeSupportChecker.test(WIDEVINE_UUID);
+    if (supported) {
+      sIsWidevineSupported = true;
+    }
+    return supported;
+  }
+
+  @VisibleForTesting
+  static void setCryptoSchemeSupportCheckerForTesting(Predicate<UUID> checker) {
+    sCryptoSchemeSupportChecker = checker != null ? checker : MediaDrm::isCryptoSchemeSupported;
+  }
+
+  @VisibleForTesting
+  static void resetWidevineSupportCacheForTesting() {
+    sIsWidevineSupported = false;
+    sCryptoSchemeSupportChecker = MediaDrm::isCryptoSchemeSupported;
   }
 
   /**
