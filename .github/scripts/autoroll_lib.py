@@ -100,17 +100,21 @@ def get_commits(branch, start):
   return commits
 
 
+_CHERRY_PICK_SHA_RE = re.compile(
+    r'\(cherry picked from commit ([0-9a-fA-F]+)\)')
+_ORIGINAL_PR_RE = re.compile(r'(?:Refer to (?:the )?original PR: '
+                             r'(?:https://github\.com/[^/]+/[^/]+/pull/)?#?|'
+                             r'Cherry pick PR #)(\d+)')
+_AUTOROLL_SUBJECT_RE = re.compile(
+    r'^(?:CONFLICTED )?Cherry pick (?:PR #(\d+)|commit ([0-9a-fA-F]+)):')
+_SUBJECT_PR_RE = re.compile(r'(?:^| )\(#(\d+)\)$')
+
+
 def get_rolled_source_items(rev_range):
   """Returns (rolled_shas, rolled_pr_nums) cherry-picked in rev_range."""
   output = get_out(['git', 'log', rev_range, '--format=%B'])
-  shas = set(
-      re.findall(r'\(cherry picked from commit ([0-9a-fA-F]+)\)', output))
-  prs = set()
-  pattern = (r'(?:Refer to (?:the )?original PR: '
-             r'(?:https://github\.com/[^/]+/[^/]+/pull/)?#?|'
-             r'Cherry pick PR #)(\d+)')
-  for m in re.finditer(pattern, output):
-    prs.add(int(m.group(1)))
+  shas = set(_CHERRY_PICK_SHA_RE.findall(output))
+  prs = {int(m.group(1)) for m in _ORIGINAL_PR_RE.finditer(output)}
   for block in re.findall(
       r'^Original pull requests:\r?\n'
       r'((?:- (?:#\d+|[0-9a-fA-F]{7,40})(?:\r?\n|\Z))+)', output, re.MULTILINE):
@@ -121,6 +125,29 @@ def get_rolled_source_items(rev_range):
       else:
         shas.add(item)
   return shas, prs
+
+
+def get_rolled_commit_links(rev_range):
+  """Returns PR/commit link bullets for all commits in rev_range."""
+  output = get_out([
+      'git', 'log', '--no-show-signature', '--reverse', '-z', '--format=%H%n%B',
+      rev_range
+  ])
+  links = []
+  for entry in filter(None, output.split('\x00')):
+    commit_sha, _, msg = entry.partition('\n')
+    subject, _, body = msg.partition('\n')
+    subject = subject.strip()
+    if m := _AUTOROLL_SUBJECT_RE.match(subject):
+      item = f'#{m.group(1)}' if m.group(1) else m.group(2)
+    elif m := (_SUBJECT_PR_RE.search(subject) or _ORIGINAL_PR_RE.search(body)):
+      item = f'#{m.group(1)}'
+    elif shas := _CHERRY_PICK_SHA_RE.findall(body):
+      item = shas[-1]
+    else:
+      item = commit_sha
+    links.append(f'- {item}')
+  return links
 
 
 _PR_LABELS_CACHE = {}
