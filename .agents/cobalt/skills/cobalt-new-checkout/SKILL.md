@@ -20,10 +20,11 @@ workspace/
   ├── tools/
   │   └── depot_tools/            <- Native chromium build utilities
   └── src/                        <- Repository checkout root
-      └── .agent/
-          └── skills/
-              └── cobalt-new-checkout/
-                  └── scripts/
+      └── .agents/
+          └── cobalt/
+              └── skills/
+                  └── cobalt-new-checkout/
+                      └── scripts/
                       └── cobalt_new_checkout.py  <- Setup automation orchestrator
 ```
 
@@ -84,7 +85,7 @@ Confirm stability metrics on completed compilation workspace environments:
 ### Programmatic / Non-Interactive Operation (Recommended)
 
 ```bash
-python3 .agent/skills/cobalt-new-checkout/scripts/cobalt_new_checkout.py --non-interactive --internal --github-user "<github_user>"
+python3 .agents/cobalt/skills/cobalt-new-checkout/scripts/cobalt_new_checkout.py --non-interactive --internal --github-user "<github_user>"
 ```
 
 Options:
@@ -96,7 +97,7 @@ Options:
 ### Standalone User Interaction
 
 ```bash
-python3 .agent/skills/cobalt-new-checkout/scripts/cobalt_new_checkout.py
+python3 .agents/cobalt/skills/cobalt-new-checkout/scripts/cobalt_new_checkout.py
 ```
 
 ---

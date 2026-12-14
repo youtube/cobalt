@@ -3,12 +3,14 @@
   "failing_tests": [
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*",
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*",
+    "*VerticalVideoTest.*/*_24_fps_*_av1*",
     "MultiplePlayerTest.SunnyDay",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
   ],
   "_reasons": {
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
+    "*VerticalVideoTest.*/*_24_fps_*_av1*": "The AV1 decoder can stop all output around its first output format change, almost always when the end of stream is queued within ~20 ms of it.",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
   }
 }

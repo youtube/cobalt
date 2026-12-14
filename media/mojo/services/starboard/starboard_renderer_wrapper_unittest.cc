@@ -30,17 +30,22 @@
 #include "gpu/command_buffer/client/client_shared_image.h"
 #include "media/base/media_util.h"
 #include "media/base/mock_filters.h"
+#include "media/base/starboard/experimental_features.h"
 #include "media/base/test_helpers.h"
 #include "media/base/video_frame.h"
 #include "media/gpu/starboard/starboard_gpu_factory_impl.h"
 #include "media/mojo/common/starboard/mojo_renderer_bypass_bridge.h"
+#include "media/mojo/mojom/renderer.mojom.h"
 #include "media/mojo/mojom/renderer_extensions.mojom.h"
+#include "media/mojo/services/mojo_renderer_service.h"
+#include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "starboard/decode_target.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 using ::base::test::RunOnceCallback;
 using ::testing::_;
+using ::testing::InSequence;
 using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
@@ -206,19 +211,40 @@ class StarboardRendererWrapperTest : public testing::Test {
     // it can overwrite |gpu_factory_| in StarboardRendererWrapper
     // via SetGpuFactoryForTesting().
     gpu_factory_ = std::move(mock_gpu_factory_);
-    // Setup traits required by MockStarboardRendererWrapper.
+    CreateWrapper(StarboardRendererConfig::ExperimentalFeatures{});
+
+    EXPECT_CALL(media_resource_, GetAllStreams())
+        .WillRepeatedly(
+            Invoke(this, &StarboardRendererWrapperTest::GetAllStreams));
+  }
+
+  ~StarboardRendererWrapperTest() override {
+    renderer_wrapper_.reset();
+    mock_renderer_.reset();
+  }
+
+  void CreateWrapper(
+      const StarboardRendererConfig::ExperimentalFeatures& features) {
+    renderer_wrapper_.reset();
+    media_log_.reset();
+    renderer_extension_.reset();
+    client_extension_.reset();
     auto media_log_remote = media_log_.InitWithNewPipeAndPassRemote();
     auto renderer_extension_receiver =
         renderer_extension_.BindNewPipeAndPassReceiver();
     auto client_extension_remote =
         client_extension_.InitWithNewPipeAndPassRemote();
+    const base::UnguessableToken overlay_plane_id =
+        base::UnguessableToken::Create();
+    const std::string max_video_capabilities;
+    const std::string max_video_resolution;
+    const gfx::Size viewport_size;
     StarboardRendererTraits traits(
         task_environment_.GetMainThreadTaskRunner(),
         task_environment_.GetMainThreadTaskRunner(),
         std::move(media_log_remote), &video_geometry_setter_service_,
-        base::UnguessableToken::Create(), base::Seconds(1), base::Seconds(1),
-        std::string(), std::string(),
-        StarboardRendererConfig::ExperimentalFeatures{}, gfx::Size(),
+        overlay_plane_id, base::Seconds(1), base::Seconds(1),
+        max_video_capabilities, max_video_resolution, features, viewport_size,
         std::move(renderer_extension_receiver),
         std::move(client_extension_remote), base::NullCallback());
     renderer_wrapper_ =
@@ -230,15 +256,6 @@ class StarboardRendererWrapperTest : public testing::Test {
         );
     renderer_wrapper_->SetRendererForTesting(mock_renderer_.get());
     renderer_wrapper_->SetGpuFactoryForTesting(&gpu_factory_);
-
-    EXPECT_CALL(media_resource_, GetAllStreams())
-        .WillRepeatedly(
-            Invoke(this, &StarboardRendererWrapperTest::GetAllStreams));
-  }
-
-  ~StarboardRendererWrapperTest() override {
-    renderer_wrapper_.reset();
-    mock_renderer_.reset();
   }
 
   void AddStream(DemuxerStream::Type type, bool encrypted) {
@@ -829,6 +846,444 @@ TEST_F(StarboardRendererWrapperMockTimeTest,
   testing::Mock::VerifyAndClearExpectations(&time_update_cb);
 
   renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+ExperimentalFeatures UpdateMediaTimeOnBufferingHaveEnoughFeatures() {
+  ExperimentalFeatures::Map settings;
+  settings.emplace(
+      std::string(kMediaUpdateMediaTimeOnBufferingHaveEnough.key()),
+      int64_t{1});
+  return ExperimentalFeatures(std::move(settings));
+}
+
+class MockMojomRendererClient : public mojom::RendererClient {
+ public:
+  MOCK_METHOD3(OnTimeUpdate,
+               void(base::TimeDelta time,
+                    base::TimeDelta max_time,
+                    base::TimeTicks capture_time));
+  MOCK_METHOD2(OnBufferingStateChange,
+               void(BufferingState state, BufferingStateChangeReason reason));
+  MOCK_METHOD0(OnEnded, void());
+  MOCK_METHOD1(OnError, void(const PipelineStatus& status));
+  MOCK_METHOD1(OnAudioConfigChange, void(const AudioDecoderConfig& config));
+  MOCK_METHOD1(OnVideoConfigChange, void(const VideoDecoderConfig& config));
+  MOCK_METHOD1(OnVideoNaturalSizeChange, void(const gfx::Size& size));
+  MOCK_METHOD1(OnVideoOpacityChange, void(bool opaque));
+  MOCK_METHOD1(OnStatisticsUpdate, void(const PipelineStatistics& stats));
+  MOCK_METHOD1(OnWaiting, void(WaitingReason reason));
+};
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_BufferingHaveEnough_DisabledByDefault) {
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  RendererClient* captured_client =
+      InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+  ASSERT_NE(captured_client, nullptr);
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // With the flag off, BUFFERING_HAVE_ENOUGH must not force a time update.
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       BypassTimeUpdate_BufferingHaveEnough_EnabledForcesImmediateUpdate) {
+  CreateWrapper(UpdateMediaTimeOnBufferingHaveEnoughFeatures());
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  RendererClient* captured_client =
+      InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+  ASSERT_NE(captured_client, nullptr);
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  renderer_wrapper_->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // BUFFERING_HAVE_NOTHING must not trigger a forced update.
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_NOTHING,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_NOTHING,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // BUFFERING_HAVE_ENOUGH forces an immediate update with 2 * 125 ms slop even
+  // though media_time is still 0.
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(0), base::Milliseconds(250), _));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // If media_time has advanced to a non-zero value by BUFFERING_HAVE_ENOUGH,
+  // it reports that timestamp with slop and updates last_media_time_ so the
+  // next stationary 125 ms tick does not emit a duplicate update.
+  current_media_time = base::Milliseconds(50);
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  EXPECT_CALL(time_update_cb,
+              Run(base::Milliseconds(50), base::Milliseconds(300), _));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  task_environment_.FastForwardBy(base::Milliseconds(125));
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(
+    StarboardRendererWrapperMockTimeTest,
+    BypassTimeUpdate_BufferingHaveEnough_PausedOmitsAllowanceAndStoppedSkips) {
+  CreateWrapper(UpdateMediaTimeOnBufferingHaveEnoughFeatures());
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  RendererClient* captured_client =
+      InitializeWithBypassAndTimeCallback(time_update_cb.Get());
+  ASSERT_NE(captured_client, nullptr);
+
+  base::TimeDelta current_media_time = base::Seconds(0);
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(
+          Invoke([&current_media_time]() { return current_media_time; }));
+
+  // Before StartPlayingFrom(), the timer is stopped so BUFFERING_HAVE_ENOUGH
+  // must not post a time update.
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // While paused (playback_rate == 0), BUFFERING_HAVE_ENOUGH omits the 250 ms
+  // interpolation allowance.
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // After Flush(), the timer is stopped so BUFFERING_HAVE_ENOUGH must not post.
+  base::MockOnceClosure flush_cb;
+  EXPECT_CALL(*mock_renderer_, OnFlush(_)).WillOnce(RunOnceCallback<0>());
+  EXPECT_CALL(flush_cb, Run());
+  renderer_wrapper_->Flush(flush_cb.Get());
+  task_environment_.RunUntilIdle();
+
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  // Restart and verify OnEnded() also stops the timer so BUFFERING_HAVE_ENOUGH
+  // does not post afterward.
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  renderer_wrapper_->StartPlayingFrom(base::Seconds(0));
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  EXPECT_CALL(renderer_client_, OnEnded());
+  captured_client->OnEnded();
+  EXPECT_CALL(renderer_client_,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+
+  renderer_wrapper_.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       MojoRendererService_BufferingHaveEnough_DisabledByDefault) {
+  mojo::Remote<mojom::Renderer> remote_renderer;
+  StrictMock<MockMojomRendererClient> mojom_client;
+  mojo::AssociatedReceiver<mojom::RendererClient> client_receiver(
+      &mojom_client);
+
+  MojoRendererService::Create(
+      /*mojo_cdm_service_context=*/nullptr, std::move(renderer_wrapper_),
+      remote_renderer.BindNewPipeAndPassReceiver());
+
+  RendererClient* captured_client = nullptr;
+  EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
+      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
+                                          RendererClient* client,
+                                          PipelineStatusCallback& init_cb) {
+        captured_client = client;
+        std::move(init_cb).Run(PIPELINE_OK);
+      }));
+  base::MockOnceCallback<void(bool)> init_cb;
+  EXPECT_CALL(init_cb, Run(true));
+  remote_renderer->Initialize(
+      client_receiver.BindNewEndpointAndPassRemote(),
+      std::vector<mojo::PendingRemote<mojom::DemuxerStream>>{}, init_cb.Get());
+  task_environment_.RunUntilIdle();
+  ASSERT_NE(captured_client, nullptr);
+
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(Return(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  EXPECT_CALL(mojom_client,
+              OnTimeUpdate(base::Seconds(0), base::Seconds(0), _));
+  remote_renderer->StartPlayingFrom(base::Seconds(0));
+  remote_renderer->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // With the flag off, BUFFERING_HAVE_ENOUGH forwards the buffering event only.
+  EXPECT_CALL(mojom_client,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  remote_renderer.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(StarboardRendererWrapperMockTimeTest,
+       MojoRendererService_BufferingHaveEnough_EnabledForcesUpdateBeforeEvent) {
+  CreateWrapper(UpdateMediaTimeOnBufferingHaveEnoughFeatures());
+
+  mojo::Remote<mojom::Renderer> remote_renderer;
+  StrictMock<MockMojomRendererClient> mojom_client;
+  mojo::AssociatedReceiver<mojom::RendererClient> client_receiver(
+      &mojom_client);
+
+  MojoRendererService::Create(
+      /*mojo_cdm_service_context=*/nullptr, std::move(renderer_wrapper_),
+      remote_renderer.BindNewPipeAndPassReceiver());
+
+  RendererClient* captured_client = nullptr;
+  EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
+      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
+                                          RendererClient* client,
+                                          PipelineStatusCallback& init_cb) {
+        captured_client = client;
+        std::move(init_cb).Run(PIPELINE_OK);
+      }));
+  base::MockOnceCallback<void(bool)> init_cb;
+  EXPECT_CALL(init_cb, Run(true));
+  remote_renderer->Initialize(
+      client_receiver.BindNewEndpointAndPassRemote(),
+      std::vector<mojo::PendingRemote<mojom::DemuxerStream>>{}, init_cb.Get());
+  task_environment_.RunUntilIdle();
+  ASSERT_NE(captured_client, nullptr);
+
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(Return(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  EXPECT_CALL(mojom_client,
+              OnTimeUpdate(base::Seconds(0), base::Seconds(0), _));
+  remote_renderer->StartPlayingFrom(base::Seconds(0));
+  remote_renderer->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // BUFFERING_HAVE_NOTHING does not force a time update.
+  EXPECT_CALL(mojom_client,
+              OnBufferingStateChange(BUFFERING_HAVE_NOTHING,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_NOTHING,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // BUFFERING_HAVE_ENOUGH sends OnTimeUpdate (with 250 ms allowance) BEFORE
+  // OnBufferingStateChange on the associated Mojo pipe.
+  {
+    InSequence seq;
+    EXPECT_CALL(mojom_client,
+                OnTimeUpdate(base::Seconds(0), base::Milliseconds(250), _));
+    EXPECT_CALL(mojom_client,
+                OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                       BUFFERING_CHANGE_REASON_UNKNOWN));
+  }
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // While paused (playback_rate == 0), BUFFERING_HAVE_ENOUGH omits the 250 ms
+  // allowance.
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(0.0));
+  remote_renderer->SetPlaybackRate(0.0);
+  task_environment_.RunUntilIdle();
+  {
+    InSequence seq;
+    EXPECT_CALL(mojom_client,
+                OnTimeUpdate(base::Seconds(0), base::Seconds(0), _));
+    EXPECT_CALL(mojom_client,
+                OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                       BUFFERING_CHANGE_REASON_UNKNOWN));
+  }
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // After Flush(), the timer is stopped so BUFFERING_HAVE_ENOUGH does not send
+  // OnTimeUpdate.
+  base::MockOnceClosure flush_cb;
+  EXPECT_CALL(*mock_renderer_, OnFlush(_)).WillOnce(RunOnceCallback<0>());
+  EXPECT_CALL(flush_cb, Run());
+  remote_renderer->Flush(flush_cb.Get());
+  task_environment_.RunUntilIdle();
+
+  EXPECT_CALL(mojom_client,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  remote_renderer.reset();
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(
+    StarboardRendererWrapperMockTimeTest,
+    MojoRendererService_BufferingHaveEnough_BypassDoesNotDuplicateMojoUpdate) {
+  CreateWrapper(UpdateMediaTimeOnBufferingHaveEnoughFeatures());
+
+  StrictMock<base::MockCallback<MojoRendererBypassBridge::TimeUpdateCB>>
+      time_update_cb;
+  auto bypass_bridge = base::MakeRefCounted<MojoRendererBypassBridge>(
+      task_environment_.GetMainThreadTaskRunner(), time_update_cb.Get(),
+      base::DoNothing());
+  AddStream(DemuxerStream::AUDIO, false);
+  AddStream(DemuxerStream::VIDEO, false);
+  AudioDecoderConfig audio_config = streams_[0]->audio_decoder_config();
+  audio_config.set_mime_type("audio/mp4");
+  streams_[0]->set_audio_decoder_config(audio_config);
+  VideoDecoderConfig video_config = streams_[1]->video_decoder_config();
+  video_config.set_mime_type("video/mp4");
+  streams_[1]->set_video_decoder_config(video_config);
+  bypass_bridge->SetStreams(streams_[0].get(), streams_[1].get());
+
+  constexpr uint32_t kBridgeId = 54321;
+  BypassBridgeRegistry::Register(kBridgeId, bypass_bridge);
+  base::ScopedClosureRunner unregister_runner(
+      base::BindOnce(&BypassBridgeRegistry::Unregister, kBridgeId));
+
+  base::MockOnceCallback<void(bool)> bypass_init_cb;
+  EXPECT_CALL(bypass_init_cb, Run(true));
+  renderer_wrapper_->InitializeWithBypassBridge(kBridgeId,
+                                                bypass_init_cb.Get());
+
+  mojo::Remote<mojom::Renderer> remote_renderer;
+  StrictMock<MockMojomRendererClient> mojom_client;
+  mojo::AssociatedReceiver<mojom::RendererClient> client_receiver(
+      &mojom_client);
+  MojoRendererService::Create(
+      /*mojo_cdm_service_context=*/nullptr, std::move(renderer_wrapper_),
+      remote_renderer.BindNewPipeAndPassReceiver());
+
+  RendererClient* captured_client = nullptr;
+  EXPECT_CALL(*mock_renderer_, OnInitialize(_, _, _))
+      .WillOnce(Invoke([&captured_client](MediaResource* media_resource,
+                                          RendererClient* client,
+                                          PipelineStatusCallback& init_cb) {
+        captured_client = client;
+        std::move(init_cb).Run(PIPELINE_OK);
+      }));
+  base::MockOnceCallback<void(bool)> init_cb;
+  EXPECT_CALL(init_cb, Run(true));
+  remote_renderer->Initialize(
+      client_receiver.BindNewEndpointAndPassRemote(),
+      std::vector<mojo::PendingRemote<mojom::DemuxerStream>>{}, init_cb.Get());
+  task_environment_.RunUntilIdle();
+  ASSERT_NE(captured_client, nullptr);
+
+  EXPECT_CALL(*mock_renderer_, GetMediaTime())
+      .WillRepeatedly(Return(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, StartPlayingFrom(base::Seconds(0)));
+  EXPECT_CALL(*mock_renderer_, SetPlaybackRate(1.0));
+  EXPECT_CALL(time_update_cb, Run(base::Seconds(0), base::Seconds(0), _));
+  remote_renderer->StartPlayingFrom(base::Seconds(0));
+  remote_renderer->SetPlaybackRate(1.0);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  // Only the bypass bridge receives OnTimeUpdate; MojoRendererClient receives
+  // OnBufferingStateChange only (no duplicate Mojo OnTimeUpdate).
+  EXPECT_CALL(time_update_cb,
+              Run(base::Seconds(0), base::Milliseconds(250), _));
+  EXPECT_CALL(mojom_client,
+              OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                     BUFFERING_CHANGE_REASON_UNKNOWN));
+  captured_client->OnBufferingStateChange(BUFFERING_HAVE_ENOUGH,
+                                          BUFFERING_CHANGE_REASON_UNKNOWN);
+  task_environment_.RunUntilIdle();
+  testing::Mock::VerifyAndClearExpectations(&time_update_cb);
+  testing::Mock::VerifyAndClearExpectations(&mojom_client);
+
+  remote_renderer.reset();
   task_environment_.RunUntilIdle();
 }
 

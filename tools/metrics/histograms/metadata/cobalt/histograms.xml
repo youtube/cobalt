@@ -460,6 +460,22 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.InitialBufferCapacity" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the initial capacity of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetInitialBufferCapacity() as a sparse histogram of exact
+    MiB values. Values are truncated to MiB, with positive sub-MiB values
+    clamped to 1 MiB so that bucket 0 uniquely represents no initial
+    pre-allocation. Recorded during DecoderBufferAllocator initialization
+    (skipped when CobaltDisableDecoderBufferAllocator is enabled).
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.IsBufferPoolAllocateOnDemand" enum="Boolean"
     expires_after="never">
   <owner>sideboard@google.com</owner>
@@ -530,6 +546,23 @@ Always run the pretty print utility on this file after editing:
     the first call was slow in only some runs, and other Starboard code (such as
     SbPlayer's own audio sinks) may already have warmed up the platform audio
     stack, so the first call recorded here isn't reliably cold.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmGetMetrics"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM metrics query latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmGetMetrics() Starboard call that Cobalt
+    makes when handling a MediaKeys.getMetrics() request. Runs synchronously on
+    the CDM service sequence and crosses JNI/Binder IPC (Android) or OCDM IPC
+    (RDK) into the platform DRM stack. Recorded for every SbDrmGetMetrics() call
+    when the underlying SbDrmSystem is valid, including calls that return null
+    or empty. It is usually called after DRM sessions have populated the
+    metrics, so the payload can be larger than for a newly created DRM system.
   </summary>
 </histogram>
 

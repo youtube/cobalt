@@ -25,10 +25,10 @@ runs:
       with:
         paths: ${{ inputs.results_glob }}
         output: test-report-summary.md
-        show: "fail, skip"
+        show: "fail"
 
     - name: Populate GitHub Summary
-      if: steps.test_summary.outputs.failed > 0
+      if: steps.test-summary.outputs.failed > 0
       run: cat test-report-summary.md >> $GITHUB_STEP_SUMMARY
       shell: bash
 
