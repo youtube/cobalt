@@ -135,6 +135,7 @@ TEST(CobaltSwitchDefaultsAndroidTest,
   EXPECT_EQ(
       "CobaltInProcessDirectRaster,"
       "CobaltInProcessImageTransferCache,"
+      "CobaltBypassMojoForMedia,"
       "UseAAudioInput,"
       "FontSrcLocalMatching,"
       "DeferAudioFocusUntilAudible",
@@ -156,6 +157,7 @@ TEST(CobaltSwitchDefaultsAndroidTest,
   EXPECT_EQ(
       "CobaltInProcessDirectRaster,"
       "CobaltInProcessImageTransferCache,"
+      "CobaltBypassMojoForMedia,"
       "UseAAudioInput,"
       "FontSrcLocalMatching,"
       "DeferAudioFocusUntilAudible",
@@ -269,6 +271,7 @@ TEST(CobaltSwitchDefaultsAndroidTest,
   EXPECT_EQ(
       "CobaltInProcessDirectRaster,"
       "CobaltInProcessImageTransferCache,"
+      "CobaltBypassMojoForMedia,"
       "Foo,"
       "UseAAudioInput,"
       "FontSrcLocalMatching,"

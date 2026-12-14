@@ -16,6 +16,7 @@
 
 #include <atomic>
 
+#include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
@@ -47,6 +48,9 @@
 namespace media {
 
 namespace {
+// Matches content::switches::kSingleProcess (not included directly due to
+// media/ DEPS layering).
+constexpr char kSingleProcessSwitch[] = "single-process";
 std::atomic<uint32_t> g_next_bypass_id{1};
 }  // namespace
 
@@ -428,7 +432,13 @@ void StarboardRendererClient::InitializeMojoRenderer(
   is_url_player = IsUrlPlayer();
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
-  if (!is_url_player &&
+  // The bypass bridge shares raw in-process object references via
+  // BypassBridgeRegistry, so it is only valid in single-process mode.
+  const bool is_single_process =
+      base::CommandLine::InitializedForCurrentProcess() &&
+      base::CommandLine::ForCurrentProcess()->HasSwitch(kSingleProcessSwitch);
+
+  if (!is_url_player && is_single_process &&
       (base::FeatureList::IsEnabled(kCobaltBypassMojoForMedia) ||
        bypass_mojo_for_media_)) {
     bypass_bridge_ = base::MakeRefCounted<MojoRendererBypassBridge>(

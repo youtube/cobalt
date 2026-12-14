@@ -34,6 +34,7 @@
 #include "base/strings/string_split.h"
 #include "cobalt/browser/features.h"
 #include "gpu/config/gpu_finch_features.h"
+#include "media/base/media_switches.h"
 #endif
 
 namespace {
@@ -191,12 +192,14 @@ void CommandLinePreprocessor::ApplyDefaults(base::CommandLine* cmd_line) {
 #if BUILDFLAG(IS_ANDROID)
   if (enable_android_multi_process) {
     cmd_line->AppendSwitch(::switches::kInProcessGPU);
-    // Force-disable single-process-only raw-pointer GPU shortcuts so the
-    // out-of-process renderer uses standard serialized IPC.
+    // Force-disable single-process-only raw-pointer GPU and media shortcuts so
+    // the out-of-process renderer uses standard serialized IPC.
     const std::string forced_disables = base::StrCat({
         ::features::kCobaltInProcessDirectRaster.name,
         ",",
         base::features::kCobaltInProcessImageTransferCache.name,
+        ",",
+        media::kCobaltBypassMojoForMedia.name,
     });
     const std::string existing_disables =
         cmd_line->GetSwitchValueASCII(::switches::kDisableFeatures);
