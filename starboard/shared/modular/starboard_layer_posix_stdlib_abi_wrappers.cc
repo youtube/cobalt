@@ -14,25 +14,64 @@
 
 #include "starboard/shared/modular/starboard_layer_posix_stdlib_abi_wrappers.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 
-static_assert(O_APPEND == 02000,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_CLOEXEC == 02000000,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_CREAT == 0100,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_DSYNC == 010000,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_EXCL == 0200,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_RSYNC == 04010000,
-              "The Starboard layer wrapper expects this value from musl");
-static_assert(O_SYNC == 04010000,
-              "The Starboard layer wrapper expects this value from musl");
+#include "starboard/common/log.h"
+#include "starboard/shared/modular/starboard_layer_posix_fcntl_abi_wrappers.h"
+#include "starboard/shared/modular/starboard_layer_posix_pipe2_abi_wrappers.h"
 
-// On AOSP, -Wl,--wrap=mkostemp routes this to posix_emu's `__wrap_mkostemp()`.
+namespace {
+
+int musl_flags_to_platform_flags(int flags) {
+  int remaining_bits = flags;
+  int platform_flags = 0;
+  if (flags & MUSL_O_APPEND) {
+    platform_flags |= O_APPEND;
+    remaining_bits &= ~MUSL_O_APPEND;
+  }
+  if (flags & MUSL_O_CLOEXEC) {
+    platform_flags |= O_CLOEXEC;
+    remaining_bits &= ~MUSL_O_CLOEXEC;
+  }
+  if (flags & MUSL_O_CREAT) {
+    platform_flags |= O_CREAT;
+    remaining_bits &= ~MUSL_O_CREAT;
+  }
+  if (flags & MUSL_O_EXCL) {
+    platform_flags |= O_EXCL;
+    remaining_bits &= ~MUSL_O_EXCL;
+  }
+  if ((flags & MUSL_O_ACCMODE) == MUSL_O_RDWR) {
+    platform_flags |= O_RDWR;
+    remaining_bits &= ~MUSL_O_RDWR;
+  }
+  // musl's O_SYNC (and O_RSYNC) includes the O_DSYNC bit.
+  if ((flags & MUSL_O_SYNC) == MUSL_O_SYNC) {
+    platform_flags |= O_SYNC;
+    remaining_bits &= ~MUSL_O_SYNC;
+  } else if (flags & MUSL_O_DSYNC) {
+    platform_flags |= O_DSYNC;
+    remaining_bits &= ~MUSL_O_DSYNC;
+  }
+
+  if (remaining_bits) {
+    SB_LOG(WARNING) << "Unexplained bits remaining in flags after conversion: "
+                    << remaining_bits;
+    return -1;
+  }
+
+  return platform_flags;
+}
+
+}  // namespace
+
 int __abi_wrap_mkostemp(char* tmpl, int flags) {
-  return mkostemp(tmpl, flags);
+  int platform_flags = musl_flags_to_platform_flags(flags);
+  if (platform_flags == -1) {
+    errno = EINVAL;
+    return -1;
+  }
+  return mkostemp(tmpl, platform_flags);
 }
