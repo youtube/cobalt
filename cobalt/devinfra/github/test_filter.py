@@ -31,7 +31,7 @@ def parse_filter_file(filter_file: str) -> Tuple[List[str], List[str]]:
   - Empty lines and lines starting with '#' are ignored.
   - If '#' is present and not preceded by a space (unless at start of line),
     a warning is logged.
-  - Lines starting with '//' raise a ValueError.
+  - Lines starting with '//' or '+' raise a ValueError.
   - Lines starting with '-' are treated as negative (failing/excluded) filters.
   - All other lines are treated as positive (included) filters.
 
@@ -62,6 +62,10 @@ def parse_filter_file(filter_file: str) -> Tuple[List[str], List[str]]:
         raise ValueError(
             f'Line {line_num} in {filter_file} starts with //, use # for'
             ' comments.')
+      if line.startswith('+'):
+        raise ValueError(
+            f'Line {line_num} in {filter_file} starts with +, positive'
+            ' patterns must be unprefixed.')
 
       # Treat an empty line (or comment-only line) as a comment / skip.
       if not line:

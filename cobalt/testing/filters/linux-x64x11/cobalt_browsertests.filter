@@ -1,3 +1,4 @@
+# Temporarily disable tests in NavigationBrowserTest. See b/433354983.
 -*DeferSpeculativeRFHCreationRenderProcessTest*
 -*NavigationBrowserTestDeprecateUnloadOptOut*
 -*NavigationBrowserTestPaintHoldingSubframe*

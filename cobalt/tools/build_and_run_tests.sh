@@ -43,20 +43,23 @@ autoninja -C "${BUILD_DIR}" "${TEST_SUITE}"
 # --- Run Step ---
 echo "🚀 Running ${TEST_SUITE}..."
 
-GTEST_FILTER_FLAG=""
+gtest_args=()
 
 # Evaluate test filter using centralized test_filter utility.
 FILTER_DIR="cobalt/testing/filters/${FILTER_PLATFORM}"
-TEST_FILTER=$(python3 cobalt/devinfra/github/test_filter.py --filter-dir "${FILTER_DIR}" --target "${TEST_SUITE}" 2>/dev/null || echo "*")
+if ! TEST_FILTER=$(python3 cobalt/devinfra/github/test_filter.py --filter-dir "${FILTER_DIR}" --target "${TEST_SUITE}"); then
+  echo "⚠️ Warning: failed to parse test filter for ${TEST_SUITE} in ${FILTER_DIR}; falling back to '*'." >&2
+  TEST_FILTER="*"
+fi
 if [ -n "$TEST_FILTER" ] && [ "$TEST_FILTER" != "*" ]; then
-  GTEST_FILTER_FLAG="--gtest_filter=${TEST_FILTER}"
-  echo "🔬 Applying gtest_filter: ${GTEST_FILTER_FLAG}"
+  gtest_args+=("--gtest_filter=${TEST_FILTER}")
+  echo "🔬 Applying gtest_filter: --gtest_filter=${TEST_FILTER}"
 fi
 
 # Check if the C++ executable exists before trying to run it
 if [ -f "$EXECUTABLE_PATH" ]; then
-  echo "Executing C++ test: ${EXECUTABLE_PATH} --single-process-tests $GTEST_FILTER_FLAG"
-  "${EXECUTABLE_PATH}" --single-process-tests $GTEST_FILTER_FLAG
+  echo "Executing C++ test: ${EXECUTABLE_PATH} --single-process-tests ${gtest_args[*]}"
+  "${EXECUTABLE_PATH}" --single-process-tests "${gtest_args[@]}"
 else
     echo "❌ Error: test executable not found at ${EXECUTABLE_PATH}"
     exit 1

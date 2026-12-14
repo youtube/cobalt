@@ -18,6 +18,7 @@ Tests for the run_coverage.py script.
 
 import argparse
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -556,6 +557,17 @@ class RunCoverageTest(unittest.TestCase):
         '/test/src/root/third_party/llvm-build/Release+Asserts')
     mock_logging_info.assert_any_call('Please run `gclient sync --no-history` '
                                       'to ensure a complete installation.')
+
+  def test_direct_script_invocation_without_pythonpath(self):
+    script_path = os.path.join(os.path.dirname(__file__), 'run_coverage.py')
+    env = dict(os.environ)
+    env.pop('PYTHONPATH', None)
+    res = subprocess.run([sys.executable, script_path, '--help'],
+                         env=env,
+                         capture_output=True,
+                         text=True,
+                         check=False)
+    self.assertEqual(res.returncode, 0, msg=res.stderr)
 
 
 class TestIsTargetSkipped(unittest.TestCase):

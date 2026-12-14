@@ -71,14 +71,13 @@ Suite.Test2
     self.assertEqual(
         get_gtest_filter(self.temp_dir, 'my_target'), 'Suite.Test1:Suite.Test2')
 
-  def test_plus_prefixed_line_treated_as_positive_filter(self):
+  def test_plus_prefixed_line_raises_value_error(self):
     content = """+Suite.Test1
 +Suite.Test2
 """
     self._write_filter_text('my_target.filter', content)
-    self.assertEqual(
-        get_gtest_filter(self.temp_dir, 'my_target'),
-        '+Suite.Test1:+Suite.Test2')
+    with self.assertRaises(ValueError):
+      get_gtest_filter(self.temp_dir, 'my_target')
 
   def test_mixed_positive_and_negative(self):
     content = """# Run Test1 but exclude Test2

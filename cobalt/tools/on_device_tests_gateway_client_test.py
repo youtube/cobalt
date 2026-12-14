@@ -75,7 +75,7 @@ class ProcessTestRequestsTest(unittest.TestCase):
             'android',
         'targets':
             json.dumps(targets),
-        'filter_json_dir':
+        'filter_dir':
             self.filter_dir,
         'gtest_filter':
             None,
@@ -359,7 +359,7 @@ class ProcessTestRequestsTest(unittest.TestCase):
         'android',
         '--targets',
         targets_json,
-        '--filter_json_dir',
+        '--filter_dir',
         self.filter_dir,
         '--label',
         'chrobalt_on_device_test',
@@ -385,6 +385,11 @@ class ProcessTestRequestsTest(unittest.TestCase):
     self.assertEqual(token, 'fake-token')
     self.assertEqual(labels, ['chrobalt_on_device_test'])
     self.assertEqual(len(test_requests), 4)
+
+  def test_has_shard_retry_filter_ignores_directory(self):
+    os.makedirs(os.path.join(self.filter_dir, 'cobalt_browsertests_0.filter'))
+    fn = on_device_tests_gateway_client._has_shard_retry_filter  # pylint: disable=protected-access
+    self.assertFalse(fn(self.filter_dir, 'cobalt_browsertests', 0, 'S.T'))
 
   def test_yts_test_uses_build_apk(self):
     args = self._make_args(
