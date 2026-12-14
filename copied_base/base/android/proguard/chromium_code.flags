@@ -19,10 +19,10 @@
 -keepclasseswithmembers,allowaccessmodification class !cr_allowunused,** {
   @org.chromium.base.annotations.AccessedByNative <fields>;
 }
--keepclasseswithmembers,includedescriptorclasses,allowaccessmodification class !cr_allowunused,** {
+-keepclasseswithmembers,includedescriptorclasses,allowaccessmodification,allowoptimization class !cr_allowunused,** {
   @org.chromium.base.annotations.CalledByNative <methods>;
 }
--keepclasseswithmembers,includedescriptorclasses,allowaccessmodification class !cr_allowunused,** {
+-keepclasseswithmembers,includedescriptorclasses,allowaccessmodification,allowoptimization class !cr_allowunused,** {
   @org.chromium.base.annotations.CalledByNativeUnchecked <methods>;
 }
 
