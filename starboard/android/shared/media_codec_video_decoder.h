@@ -244,6 +244,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void MaybeHideVideoSurfaceOnTeardown();
 
   void ReportError(SbPlayerError error, const std::string& error_message);
+  // Handles an error from |media_decoder_|, on the decoder thread. Reports it
+  // via ReportError(), after activating the video resolution cap when the cap
+  // may avoid the error on the next playback attempt, see
+  // |kMediaVideoResolutionCapOnInsufficientResourcesSec|.
+  void OnMediaDecoderError(SbPlayerError error,
+                           const std::string& error_message);
 
   void ResetInternal(bool skip_flush);
   bool NeedsCodecTransition(
@@ -414,6 +420,16 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // The scheduled codec creation retry job, if any.
   JobQueue::JobToken codec_creation_retry_job_ =
       JobQueue::JobToken::kUnscheduled;
+
+  // From kMediaVideoResolutionCapOnInsufficientResourcesSec. 0 when the video
+  // resolution cap is never activated by this decoder.
+  const int64_t video_resolution_cap_duration_us_;
+  // Whether the current codec was configured for a max resolution within the
+  // video resolution cap, in which case activating the cap cannot help. Only
+  // used on the decoder thread.
+  bool is_codec_within_video_resolution_cap_ = false;
+  // Whether the current codec has produced any output.
+  std::atomic_bool has_codec_produced_output_{false};
 
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,

@@ -158,6 +158,12 @@ void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
   handler_->OnMediaCodecFirstTunnelFrameReady();
 }
 
+void FakeMediaCodec::SimulateError(bool is_recoverable,
+                                   bool is_transient,
+                                   const std::string& error_message) {
+  handler_->OnMediaCodecError(is_recoverable, is_transient, error_message);
+}
+
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
   std::unique_lock<std::mutex> lock(mutex_);
   return cv_.wait_for(
@@ -211,6 +217,7 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
     std::lock_guard lock(mutex_);
     last_video_color_metadata_ =
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
+    last_video_max_frame_size_ = max_frame_size;
   }
   video_codec_create_count_++;
   const int64_t delay_us = video_codec_creation_delay_us_.load();

@@ -301,6 +301,20 @@ inline constexpr ExperimentalFeatureKey<int>
 
 inline constexpr ExperimentalFeatureKey<int> kMediaVideoRendererMinInputBuffers(
     "Media.VideoRendererMinInputBuffers");
+
+// Number of seconds for which the video resolution is capped to 1080p after a
+// hardware video decoder fails with an insufficient resources error before
+// producing any output. Some devices raise this error when another hardware
+// video decoder (usually of another app) is alive and either of the two is
+// configured above 1080p (b/581505988). The error is still reported as
+// kSbPlayerErrorDecode. Until the cap expires, new decoders are configured for
+// 1080p at most, so that the web app's retry of the playback may work, and
+// capability queries reject videos above 1080p. Disabled when unset, 0 or
+// negative. Android only, and not supported together with kMediaNdkVideo,
+// whose errors don't carry the diagnostic info that identifies this error.
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaVideoResolutionCapOnInsufficientResourcesSec(
+        "Media.VideoResolutionCapOnInsufficientResourcesSec");
 // keep-sorted end
 
 }  // namespace starboard

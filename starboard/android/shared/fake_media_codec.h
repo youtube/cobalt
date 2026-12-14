@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "starboard/android/shared/media_codec.h"
@@ -93,6 +94,9 @@ class FakeMediaCodec : public MediaCodec {
                                int64_t pts,
                                int size);
   void SimulateFirstTunnelFrameReady();
+  void SimulateError(bool is_recoverable,
+                     bool is_transient,
+                     const std::string& error_message);
   bool WaitForInputQueue(size_t num_packets, int timeout_ms);
   bool WaitForOutputReleased(size_t num_packets, int timeout_ms);
 
@@ -159,6 +163,10 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
     std::lock_guard lock(mutex_);
     return last_video_color_metadata_;
   }
+  std::optional<Size> last_video_max_frame_size() const {
+    std::lock_guard lock(mutex_);
+    return last_video_max_frame_size_;
+  }
 
  private:
   std::atomic<FakeMediaCodec*> last_created_audio_codec_{nullptr};
@@ -168,7 +176,8 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   std::atomic<int64_t> video_codec_creation_delay_us_{0};
   mutable std::mutex mutex_;
   std::optional<SbMediaColorMetadata>
-      last_video_color_metadata_;  // Guarded by |mutex_|.
+      last_video_color_metadata_;                  // Guarded by |mutex_|.
+  std::optional<Size> last_video_max_frame_size_;  // Guarded by |mutex_|.
 };
 
 }  // namespace starboard

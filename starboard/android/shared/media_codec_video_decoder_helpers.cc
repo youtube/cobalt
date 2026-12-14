@@ -120,6 +120,15 @@ std::optional<Size> ParseMaxResolution(const std::string& max_video_param,
   return max_size;
 }
 
+bool IsInsufficientResourcesError(std::string_view error_message) {
+  // MediaCodec.CodecException.getDiagnosticInfo() for 0x80001000, i.e.
+  // OMX_ErrorInsufficientResources.
+  constexpr std::string_view kInsufficientResourcesDiagnosticInfo =
+      "error_neg_2147479552";
+  return error_message.find(kInsufficientResourcesDiagnosticInfo) !=
+         std::string_view::npos;
+}
+
 bool Equal(const SbMediaMasteringMetadata& lhs,
            const SbMediaMasteringMetadata& rhs) {
   return std::memcmp(&lhs, &rhs, sizeof(SbMediaMasteringMetadata)) == 0;

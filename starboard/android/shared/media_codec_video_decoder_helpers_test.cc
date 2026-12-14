@@ -223,5 +223,15 @@ TEST(MediaCodecVideoDecoderHelpersTest, GetLowestResolution) {
   EXPECT_EQ(GetLowestResolution(narrow_tall, wide_short), size_720p);
 }
 
+TEST(MediaCodecVideoDecoderHelpersTest, IsInsufficientResourcesError) {
+  EXPECT_TRUE(IsInsufficientResourcesError(
+      "OnMediaCodecError (video): android.media.MediaCodec.error_neg_2147479552"
+      ", unrecoverable "));
+  EXPECT_FALSE(IsInsufficientResourcesError(
+      "OnMediaCodecError (video): android.media.MediaCodec.error_neg_2147479533"
+      ", unrecoverable "));
+  EXPECT_FALSE(IsInsufficientResourcesError(""));
+}
+
 }  // namespace
 }  // namespace starboard
