@@ -147,7 +147,7 @@ MediaCodecBridge::CreateVideoMediaCodec(
 
   std::unique_ptr<MediaCodecBridge> native_media_codec_bridge(
       new MediaCodecBridge(handler));
-  Java_MediaCodecBridge_createVideoMediaCodecBridge(
+  Java_MediaCodecBridgeBuilder_createVideoDecoder(
       env, reinterpret_cast<jlong>(native_media_codec_bridge.get()),
       ConvertUTF8ToJavaString(env, mime),
       ConvertUTF8ToJavaString(env, decoder_name), frame_size_hint.width,

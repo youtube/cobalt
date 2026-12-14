@@ -23,22 +23,17 @@ import static dev.cobalt.media.Log.TAG;
 import android.media.MediaCodec;
 import android.media.MediaCodec.CryptoInfo;
 import android.media.MediaCodec.CryptoInfo.Pattern;
-import android.media.MediaCodecInfo;
-import android.media.MediaCodecInfo.CodecCapabilities;
-import android.media.MediaCodecInfo.VideoCapabilities;
 import android.media.MediaCrypto;
 import android.media.MediaFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Size;
 import android.view.Surface;
 import androidx.annotation.GuardedBy;
 import androidx.annotation.IntDef;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.VisibleForTesting;
 import dev.cobalt.media.MediaCodecFrameRateEstimator.FrameRateEstimator;
 import dev.cobalt.util.Log;
 import dev.cobalt.util.SynchronizedHolder;
@@ -47,7 +42,6 @@ import java.lang.annotation.RetentionPolicy;
 import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.chromium.base.metrics.RecordHistogram;
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
@@ -61,7 +55,6 @@ class MediaCodecBridge {
   private static final String KEY_CROP_BOTTOM = "crop-bottom";
   private static final String KEY_CROP_TOP = "crop-top";
 
-  @VisibleForTesting
   static final String METRIC_DECODER_FRAMEWORK = "Cobalt.Media.Android.DecoderFramework";
 
   // These values are persisted to logs. Entries should not be renumbered and
@@ -69,7 +62,6 @@ class MediaCodecBridge {
   // AndroidDecoderFramework in tools/metrics/histograms/metadata/cobalt/enums.xml.
   @IntDef({DecoderFramework.UNKNOWN, DecoderFramework.OMX, DecoderFramework.CODEC2})
   @Retention(RetentionPolicy.SOURCE)
-  @VisibleForTesting
   @interface DecoderFramework {
     int UNKNOWN = 0;
     int OMX = 1;
@@ -77,7 +69,6 @@ class MediaCodecBridge {
     int NUM_ENTRIES = 3;
   }
 
-  @VisibleForTesting
   static @DecoderFramework int getDecoderFramework(String decoderName) {
     if (decoderName == null) {
       return DecoderFramework.UNKNOWN;
@@ -267,13 +258,13 @@ class MediaCodecBridge {
     }
   }
 
-  private static class CreateMediaCodecBridgeResult {
-    private MediaCodecBridge mMediaCodecBridge;
+  static class CreateMediaCodecBridgeResult {
+    MediaCodecBridge mMediaCodecBridge;
     // Contains the error message when mMediaCodecBridge is null.
-    private String mErrorMessage;
+    String mErrorMessage;
 
     @CalledByNative("CreateMediaCodecBridgeResult")
-    private CreateMediaCodecBridgeResult() {
+    CreateMediaCodecBridgeResult() {
       mMediaCodecBridge = null;
       mErrorMessage = "";
     }
@@ -408,163 +399,8 @@ class MediaCodecBridge {
     return Build.VERSION.SDK_INT >= 34;
   }
 
-  @CalledByNative
-  public static void createVideoMediaCodecBridge(
-      long nativeMediaCodecBridge,
-      String mime,
-      String decoderName,
-      // `widthHint` and `heightHint` are used to create the Android video format, which don't have
-      // to be directly related to the resolution of the video.
-      int widthHint,
-      int heightHint,
-      int fps,
-      int maxWidth,
-      int maxHeight,
-      Surface surface,
-      MediaCrypto crypto,
-      ColorInfo colorInfo,
-      int tunnelModeAudioSessionId,
-      int maxVideoInputSize,
-      boolean enableFrameRendererListener,
-      boolean skipVideoFramesOver60Fps,
-      CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
-    MediaCodec mediaCodec = null;
-    outCreateMediaCodecBridgeResult.mMediaCodecBridge = null;
-
-    if (decoderName.equals("")) {
-      String message = "Invalid decoder name.";
-      Log.e(TAG, message);
-      outCreateMediaCodecBridgeResult.mErrorMessage = message;
-      return;
-    }
-
-    try {
-      Log.i(TAG, "Creating \"%s\" decoder.", decoderName);
-      mediaCodec = MediaCodec.createByCodecName(decoderName);
-    } catch (Exception e) {
-      String message =
-          String.format(
-              Locale.US,
-              "Failed to create MediaCodec: %s, mustSupportSecure: %s," + " DecoderName: %s",
-              mime,
-              crypto != null,
-              decoderName);
-      message += ", exception: " + e.toString();
-      Log.e(TAG, message);
-      outCreateMediaCodecBridgeResult.mErrorMessage = message;
-      return;
-    }
-    if (mediaCodec == null) {
-      outCreateMediaCodecBridgeResult.mErrorMessage = "mediaCodec is null";
-      return;
-    }
-
-    MediaCodecInfo codecInfo = mediaCodec.getCodecInfo();
-    if (codecInfo == null) {
-      outCreateMediaCodecBridgeResult.mErrorMessage = "codecInfo is null";
-      return;
-    }
-    CodecCapabilities codecCapabilities = codecInfo.getCapabilitiesForType(mime);
-    if (codecCapabilities == null) {
-      outCreateMediaCodecBridgeResult.mErrorMessage = "codecCapabilities is null";
-      return;
-    }
-    VideoCapabilities videoCapabilities = codecCapabilities.getVideoCapabilities();
-    if (videoCapabilities == null) {
-      outCreateMediaCodecBridgeResult.mErrorMessage = "videoCapabilities is null";
-      return;
-    }
-    // Fail when the stream is larger than the decoder supports, for example 8K on a 4K device.
-    // Starting the decoder anyway fails inside the vendor codec, which could lead to a platform
-    // crash. Only the upper bounds are checked, because isSizeSupported() also rejects sizes that
-    // decoders play fine, such as odd heights.
-    if (widthHint > videoCapabilities.getSupportedWidths().getUpper()
-        || heightHint > videoCapabilities.getSupportedHeights().getUpper()) {
-      String message =
-          String.format(
-              Locale.US,
-              "%s doesn't support the frame size %dx%d",
-              decoderName,
-              widthHint,
-              heightHint);
-      Log.e(TAG, message);
-      mediaCodec.release();
-      outCreateMediaCodecBridgeResult.mErrorMessage = message;
-      return;
-    }
-
-    MediaCodecBridge bridge =
-        new MediaCodecBridge(
-            nativeMediaCodecBridge,
-            mediaCodec,
-            decoderName,
-            tunnelModeAudioSessionId,
-            enableFrameRendererListener);
-    bridge.mSkipVideoFramesOver60Fps = skipVideoFramesOver60Fps;
-    MediaCodecOutputTracker.get().register(bridge);
-    Size frameSizeHint = new Size(widthHint, heightHint);
-    MediaFormat mediaFormat = createVideoDecoderFormat(mime, frameSizeHint, videoCapabilities);
-
-    boolean shouldConfigureHdr =
-        colorInfo != null && MediaCodecUtil.isHdrCapableVideoDecoder(mime, codecCapabilities);
-    if (shouldConfigureHdr) {
-      Log.d(TAG, "Setting HDR info.");
-      mediaFormat.setInteger(MediaFormat.KEY_COLOR_TRANSFER, colorInfo.colorTransfer);
-      mediaFormat.setInteger(MediaFormat.KEY_COLOR_STANDARD, colorInfo.colorStandard);
-      // If color range is unspecified, don't set it.
-      if (colorInfo.colorRange != 0) {
-        mediaFormat.setInteger(MediaFormat.KEY_COLOR_RANGE, colorInfo.colorRange);
-      }
-      mediaFormat.setByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO, colorInfo.hdrStaticInfo);
-    }
-
-    if (tunnelModeAudioSessionId != TunnelModeAudioSessionId.NONE) {
-      mediaFormat.setFeatureEnabled(CodecCapabilities.FEATURE_TunneledPlayback, true);
-      mediaFormat.setInteger(MediaFormat.KEY_AUDIO_SESSION_ID, tunnelModeAudioSessionId);
-      Log.d(TAG, "Enabled tunnel mode playback on audio session " + tunnelModeAudioSessionId);
-
-      // TODO (b/495868363): KEY_PRIORITY might be also needed for non tunnel playback.
-      // Set KEY_PRIORITY to realtime priority.
-      mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
-    }
-
-    Size requestedMaxSize = maxWidth > 0 && maxHeight > 0 ? new Size(maxWidth, maxHeight) : null;
-    Size maxVideoSize =
-        VideoCodecSizeResolver.resolveMaxVideoSize(
-            mime, requestedMaxSize, frameSizeHint, fps, videoCapabilities);
-
-    if (maxVideoInputSize > 0) {
-      mediaFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxVideoInputSize);
-      try {
-        Log.i(
-            TAG,
-            "Overwrite KEY_MAX_INPUT_SIZE to "
-                + maxVideoInputSize
-                + " (actual: "
-                + mediaFormat.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)
-                + ").");
-      } catch (Exception e) {
-        Log.e(TAG, "MediaFormat.getInteger(KEY_MAX_INPUT_SIZE) failed with exception: ", e);
-      }
-    }
-    if (!bridge.configureVideo(
-        mediaFormat, surface, crypto, 0, maxVideoSize, outCreateMediaCodecBridgeResult)) {
-      Log.e(TAG, "Failed to configure video codec.");
-      bridge.release();
-      // outCreateMediaCodecBridgeResult.mErrorMessage is set inside configureVideo() on error.
-      return;
-    }
-    if (!bridge.start(outCreateMediaCodecBridgeResult)) {
-      Log.e(TAG, "Failed to start video codec.");
-      bridge.release();
-      // outCreateMediaCodecBridgeResult.mErrorMessage is set inside start() on error.
-      return;
-    }
-
-    RecordHistogram.recordEnumeratedHistogram(
-        METRIC_DECODER_FRAMEWORK, getDecoderFramework(decoderName), DecoderFramework.NUM_ENTRIES);
-
-    outCreateMediaCodecBridgeResult.mMediaCodecBridge = bridge;
+  void setSkipVideoFramesOver60Fps(boolean skipVideoFramesOver60Fps) {
+    mSkipVideoFramesOver60Fps = skipVideoFramesOver60Fps;
   }
 
   public boolean start() {
@@ -874,18 +710,13 @@ class MediaCodecBridge {
     }
   }
 
-  private boolean configureVideo(
+  boolean configureVideo(
       MediaFormat format,
       Surface surface,
       MediaCrypto crypto,
       int flags,
-      Size maxVideoSize,
       CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
     try {
-      format.setInteger(MediaFormat.KEY_MAX_WIDTH, maxVideoSize.getWidth());
-      format.setInteger(MediaFormat.KEY_MAX_HEIGHT, maxVideoSize.getHeight());
-
-      maybeSetMaxVideoInputSize(format);
       mMediaCodec.get().configure(format, surface, crypto, flags);
       return true;
     } catch (IllegalArgumentException e) {
@@ -906,81 +737,6 @@ class MediaCodecBridge {
           "Cannot configure the video codec with Exception: " + e.toString();
     }
     return false;
-  }
-
-  private static MediaFormat createVideoDecoderFormat(
-      String mime, Size frameSizeHint, VideoCapabilities videoCapabilities) {
-    Size alignedSize = VideoCodecSizeResolver.alignVideoSize(frameSizeHint, videoCapabilities);
-    return MediaFormat.createVideoFormat(mime, alignedSize.getWidth(), alignedSize.getHeight());
-  }
-
-  // Use some heuristics to set KEY_MAX_INPUT_SIZE (the size of the input buffers).
-  // Taken from ExoPlayer:
-  // https://github.com/google/ExoPlayer/blob/8595c65678a181296cdf673eacb93d8135479340/library/src/main/java/com/google/android/exoplayer/MediaCodecVideoTrackRenderer.java
-  private void maybeSetMaxVideoInputSize(MediaFormat format) {
-    if (format.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
-      try {
-        Log.i(
-            TAG,
-            "Use default value for KEY_MAX_INPUT_SIZE: "
-                + format.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)
-                + '.');
-      } catch (Exception e) {
-        Log.e(TAG, "MediaFormat.getInteger(KEY_MAX_INPUT_SIZE) failed with exception: ", e);
-      }
-      // Already set. The source of the format may know better, so do nothing.
-      return;
-    }
-    int maxHeight = format.getInteger(MediaFormat.KEY_HEIGHT);
-    if (format.containsKey(MediaFormat.KEY_MAX_HEIGHT)) {
-      maxHeight = Math.max(maxHeight, format.getInteger(MediaFormat.KEY_MAX_HEIGHT));
-    }
-    int maxWidth = format.getInteger(MediaFormat.KEY_WIDTH);
-    if (format.containsKey(MediaFormat.KEY_MAX_WIDTH)) {
-      maxWidth = Math.max(maxWidth, format.getInteger(MediaFormat.KEY_MAX_WIDTH));
-    }
-    int maxPixels;
-    int minCompressionRatio;
-    switch (format.getString(MediaFormat.KEY_MIME)) {
-      case MimeTypes.VIDEO_H264:
-        if ("BRAVIA 4K 2015".equals(Build.MODEL)) {
-          // The Sony BRAVIA 4k TV has input buffers that are too small for the calculated
-          // 4k video maximum input size, so use the default value.
-          return;
-        }
-        // Round up width/height to an integer number of macroblocks.
-        maxPixels = ((maxWidth + 15) / 16) * ((maxHeight + 15) / 16) * 16 * 16;
-        minCompressionRatio = 2;
-        break;
-      case MimeTypes.VIDEO_VP8:
-        // VPX does not specify a ratio so use the values from the platform's SoftVPX.cpp.
-        maxPixels = maxWidth * maxHeight;
-        minCompressionRatio = 2;
-        break;
-      case MimeTypes.VIDEO_H265:
-      case MimeTypes.VIDEO_VP9:
-      case MimeTypes.VIDEO_AV1:
-        maxPixels = maxWidth * maxHeight;
-        minCompressionRatio = 4;
-        break;
-      default:
-        // Leave the default max input size.
-        return;
-    }
-    // Estimate the maximum input size assuming three channel 4:2:0 subsampled input frames.
-    int maxVideoInputSize = (maxPixels * 3) / (2 * minCompressionRatio);
-    format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxVideoInputSize);
-    try {
-      Log.i(
-          TAG,
-          "Set KEY_MAX_INPUT_SIZE to "
-              + maxVideoInputSize
-              + " (actual: "
-              + format.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)
-              + ").");
-    } catch (Exception e) {
-      Log.e(TAG, "MediaFormat.getInteger(KEY_MAX_INPUT_SIZE) failed with exception: ", e);
-    }
   }
 
   private void setupTunnelingPlayback() {
