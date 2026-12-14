@@ -34,10 +34,7 @@ const void* SbSystemGetExtension(const char* name) {
     return nullptr;
   }
   if (strcmp(name, kCobaltExtensionMediaSessionName) == 0) {
-    // Copied from Android's system_get_extensions.cc:
-    // TODO: b/377019873 - Re-enable
-    // return starboard::GetMediaSessionApi();
-    return nullptr;
+    return starboard::GetMediaSessionApi();
   }
   if (strcmp(name, kCobaltExtensionPlatformServiceName) == 0) {
     SB_LOG(INFO) << "The platform service extension is not supported on tvOS";

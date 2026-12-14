@@ -152,6 +152,7 @@ source_set("browser") {
   if (is_ios && target_platform == "tvos") {
     deps += [
       "//cobalt/browser:cobalt_crash_annotations",
+      "//cobalt/browser/media_session",
       "//cobalt/browser/tvos:network_error_handler",
     ]
   }
