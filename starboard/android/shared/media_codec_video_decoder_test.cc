@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "base/android/jni_string.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "starboard/android/shared/fake_media_codec.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/video_window.h"
@@ -2412,6 +2413,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   PlayerMetricsState metrics_state;
   auto factory = std::make_unique<FakeMediaCodecFactory>();
   factory->set_frame_rendered_callback_enabled_override(false);
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
   fake_factory_ = factory.get();
 
   MediaCodecVideoDecoder::StreamConfig stream_config;
@@ -2445,6 +2447,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   PlayerMetricsState metrics_state;
   auto factory = std::make_unique<FakeMediaCodecFactory>();
   factory->set_frame_rendered_callback_enabled_override(true);
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
   fake_factory_ = factory.get();
 
   MediaCodecVideoDecoder::StreamConfig stream_config;
@@ -2468,6 +2471,7 @@ TEST_F(MediaCodecVideoDecoderTest,
 
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
+  EXPECT_EQ(fake_codec->get_canonical_name_calls(), 0u);
   fake_codec->SimulateFrameRendered(1000);
   fake_codec->SimulateFrameRendered(2000);
 
@@ -2685,22 +2689,65 @@ TEST_F(MediaCodecVideoDecoderTest,
 }
 
 TEST_F(MediaCodecVideoDecoderTest, PlayerMetricsAccuracyClassificationRules) {
-  // API >= 34 classifies as Exact.
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(34),
+  // API >= 34 always classifies as Exact (Codec2 / Android 14+ ACodec).
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                34, /*is_tunnel_mode=*/false, "c2.mtk.vp9.decoder"),
             kStarboardExtensionPresentedFramesAccuracyExact);
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(35),
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                34, /*is_tunnel_mode=*/true, "c2.mtk.vp9.decoder"),
+            kStarboardExtensionPresentedFramesAccuracyExact);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                35, /*is_tunnel_mode=*/false, ""),
             kStarboardExtensionPresentedFramesAccuracyExact);
 
-  // API < 34 stays Unknown until the pre-API-34 follow-up inspects the codec
-  // framework.
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(33),
+  // API < 34, non-tunneled, canonical name starting with "omx." (case
+  // insensitive) classifies as LowerBound.
+  EXPECT_EQ(
+      MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+          30, /*is_tunnel_mode=*/false, "OMX.amlogic.vp9.decoder.awesome2"),
+      kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                29, /*is_tunnel_mode=*/false, "omx.qcom.video.decoder.avc"),
+            kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                28, /*is_tunnel_mode=*/false, "OmX.vendor.av1.decoder"),
+            kStarboardExtensionPresentedFramesAccuracyLowerBound);
+
+  // API < 34 Codec2, missing/malformed name, or tunnel mode stays Unknown.
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                30, /*is_tunnel_mode=*/false, "c2.android.vp9.decoder"),
             kStarboardExtensionPresentedFramesAccuracyUnknown);
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(30),
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                30, /*is_tunnel_mode=*/false, ""),
             kStarboardExtensionPresentedFramesAccuracyUnknown);
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(29),
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+                30, /*is_tunnel_mode=*/false, "omx"),
             kStarboardExtensionPresentedFramesAccuracyUnknown);
-  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(28),
-            kStarboardExtensionPresentedFramesAccuracyUnknown);
+  EXPECT_EQ(
+      MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracyForTesting(
+          30, /*is_tunnel_mode=*/true, "OMX.amlogic.vp9.decoder.awesome2"),
+      kStarboardExtensionPresentedFramesAccuracyUnknown);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsAccuracyOnCodecRecreationClassification) {
+  using Recreation = MediaCodecVideoDecoder::PresentedFramesAccuracyRecreation;
+  constexpr uint8_t kUnknown =
+      kStarboardExtensionPresentedFramesAccuracyUnknown;
+  constexpr uint8_t kLowerBound =
+      kStarboardExtensionPresentedFramesAccuracyLowerBound;
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyAccuracyOnCodecRecreation(
+                kLowerBound, kUnknown),
+            Recreation::kLowerBoundThenUnknown);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyAccuracyOnCodecRecreation(
+                kUnknown, kLowerBound),
+            Recreation::kUnknownThenLowerBound);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyAccuracyOnCodecRecreation(
+                kLowerBound, kLowerBound),
+            Recreation::kSame);
+  EXPECT_EQ(MediaCodecVideoDecoder::ClassifyAccuracyOnCodecRecreation(kUnknown,
+                                                                      kUnknown),
+            Recreation::kSame);
 }
 
 TEST_F(MediaCodecVideoDecoderTest,
@@ -2773,11 +2820,12 @@ TEST_F(MediaCodecVideoDecoderTest,
        PlayerMetricsAccuracyClassificationAndLatchAcrossReset) {
   const bool is_api_34_plus = android_get_device_api_level() >= 34;
 
-  // 1. Reports Exact on API >= 34 and Unknown on API < 34.
+  // 1. Missing canonical name leaves Unknown on API < 34 (Exact on API >= 34).
   {
     PlayerMetricsState metrics_state;
     auto factory = std::make_unique<FakeMediaCodecFactory>();
     factory->set_frame_rendered_callback_enabled_override(true);
+    factory->set_canonical_name_override("");
     fake_factory_ = factory.get();
 
     MediaCodecVideoDecoder::StreamConfig stream_config;
@@ -2806,11 +2854,21 @@ TEST_F(MediaCodecVideoDecoderTest,
     decoder_.reset();
   }
 
-  // 2. Latched LowerBound never downgrades across Reset() + codec recreation.
+  // 2. With the pre-API-34 counter on, an OMX canonical name sets LowerBound on
+  // API < 34 (Exact on API >= 34) and never downgrades across Reset() + codec
+  // recreation to a c2.* codec. On API < 34, the recreation histogram records
+  // kSame, kLowerBoundThenUnknown, and kUnknownThenLowerBound accurately.
   {
+    constexpr char kHistogramName[] =
+        "Cobalt.Media.PlayerMetrics.PreApi34AccuracyOnCodecRecreation";
+    using Recreation =
+        MediaCodecVideoDecoder::PresentedFramesAccuracyRecreation;
+    base::HistogramTester histogram_tester;
+
     PlayerMetricsState metrics_state;
     auto factory = std::make_unique<FakeMediaCodecFactory>();
     factory->set_frame_rendered_callback_enabled_override(true);
+    factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
     fake_factory_ = factory.get();
 
     MediaCodecVideoDecoder::StreamConfig stream_config;
@@ -2822,11 +2880,13 @@ TEST_F(MediaCodecVideoDecoderTest,
     stream_config.surface_view = dummy_surface_.obj();
     stream_config.metrics_state = &metrics_state;
 
+    MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+    pipeline_config.enable_batched_frame_rendered_counter = true;
+
     auto result = MediaCodecVideoDecoder::CreateForTesting(
         std::move(factory), /*video_surface=*/nullptr, &job_queue_,
         stream_config, MediaCodecVideoDecoder::TunnelModeConfig{},
-        MediaCodecVideoDecoder::PipelineConfig{},
-        MediaCodecVideoDecoder::PlatformOptions{});
+        pipeline_config, MediaCodecVideoDecoder::PlatformOptions{});
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
     InitializeDecoder();
@@ -2834,18 +2894,29 @@ TEST_F(MediaCodecVideoDecoderTest,
     {
       const auto metrics = metrics_state.Read();
       EXPECT_TRUE(metrics.has_presented_video_frames);
-      EXPECT_EQ(metrics.presented_video_frames_accuracy,
-                is_api_34_plus
-                    ? kStarboardExtensionPresentedFramesAccuracyExact
-                    : kStarboardExtensionPresentedFramesAccuracyUnknown);
+      const uint8_t expected_initial =
+          is_api_34_plus ? kStarboardExtensionPresentedFramesAccuracyExact
+                         : kStarboardExtensionPresentedFramesAccuracyLowerBound;
+      EXPECT_EQ(metrics.presented_video_frames_accuracy, expected_initial);
     }
+    // First codec of a decoder is not a recreation.
+    histogram_tester.ExpectTotalCount(kHistogramName, 0);
 
+    // Same framework recreation: OMX.* -> OMX.*.
+    decoder_->Reset();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(5000, 512)});
+    EXPECT_GE(fake_factory_->video_codec_create_count(), 2);
+
+    // Latch LowerBound explicitly too so even on API >= 34 we verify Reset() +
+    // c2.* codec re-creation cannot downgrade LowerBound -> Exact.
     metrics_state.SetPresentedFramesAccuracy(
         kStarboardExtensionPresentedFramesAccuracyLowerBound);
 
+    // OMX.* -> c2.* recreation.
+    fake_factory_->set_canonical_name_override("c2.android.vp9.decoder");
     decoder_->Reset();
     decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
-    EXPECT_GE(fake_factory_->video_codec_create_count(), 2);
+    EXPECT_GE(fake_factory_->video_codec_create_count(), 3);
 
     {
       const auto metrics = metrics_state.Read();
@@ -2854,6 +2925,38 @@ TEST_F(MediaCodecVideoDecoderTest,
                 kStarboardExtensionPresentedFramesAccuracyLowerBound);
     }
     decoder_.reset();
+
+    // Reverse transition on a fresh decoder: c2.* -> OMX.*.
+    auto factory2 = std::make_unique<FakeMediaCodecFactory>();
+    factory2->set_frame_rendered_callback_enabled_override(true);
+    factory2->set_canonical_name_override("c2.android.vp9.decoder");
+    fake_factory_ = factory2.get();
+    PlayerMetricsState metrics_state2;
+    stream_config.metrics_state = &metrics_state2;
+
+    auto result2 = MediaCodecVideoDecoder::CreateForTesting(
+        std::move(factory2), /*video_surface=*/nullptr, &job_queue_,
+        stream_config, MediaCodecVideoDecoder::TunnelModeConfig{},
+        pipeline_config, MediaCodecVideoDecoder::PlatformOptions{});
+    ASSERT_TRUE(result2);
+    decoder_ = std::move(result2.value());
+    InitializeDecoder();
+    fake_factory_->set_canonical_name_override(
+        "OMX.amlogic.vp9.decoder.awesome2");
+    decoder_->Reset();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(15000, 512)});
+    decoder_.reset();
+
+    if (is_api_34_plus) {
+      histogram_tester.ExpectTotalCount(kHistogramName, 0);
+    } else {
+      histogram_tester.ExpectBucketCount(kHistogramName, Recreation::kSame, 1);
+      histogram_tester.ExpectBucketCount(kHistogramName,
+                                         Recreation::kLowerBoundThenUnknown, 1);
+      histogram_tester.ExpectBucketCount(kHistogramName,
+                                         Recreation::kUnknownThenLowerBound, 1);
+      histogram_tester.ExpectTotalCount(kHistogramName, 3);
+    }
   }
 }
 
@@ -2880,6 +2983,9 @@ TEST_F(MediaCodecVideoDecoderTest,
       MediaCodecVideoDecoder::PlatformOptions{});
   ASSERT_TRUE(result);
   decoder_ = std::move(result.value());
+  auto sink = decoder_->GetSink();
+  ASSERT_NE(sink, nullptr);
+  sink->SetRenderCB([](const VideoRendererSink::DrawFrameCB&) {});
   InitializeDecoder();
 
   // Delayed AV1 init: no codec exists yet, so decodedVideoFrames stays null
@@ -2906,6 +3012,7 @@ TEST_F(MediaCodecVideoDecoderTest,
        PlayerMetricsNullMetricsStateSkipsCodecQueriesAndFrameCounting) {
   auto factory = std::make_unique<FakeMediaCodecFactory>();
   factory->set_frame_rendered_callback_enabled_override(true);
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
   fake_factory_ = factory.get();
 
   MediaCodecVideoDecoder::StreamConfig stream_config;
@@ -2930,7 +3037,12 @@ TEST_F(MediaCodecVideoDecoderTest,
 
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
+  auto options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(options.has_value());
+  EXPECT_NE(options->frame_rendered_callback_mode,
+            FrameRenderedCallbackMode::kCounterOnly);
   EXPECT_EQ(fake_codec->is_frame_rendered_callback_enabled_calls(), 0u);
+  EXPECT_EQ(fake_codec->get_canonical_name_calls(), 0u);
 
   std::mutex output_mutex;
   std::condition_variable output_cv;
@@ -2960,8 +3072,65 @@ TEST_F(MediaCodecVideoDecoderTest,
   }
 
   fake_codec->SimulateFrameRendered(10000);
+  fake_codec->SimulateFramesPresented(5);
   EXPECT_EQ(fake_codec->is_frame_rendered_callback_enabled_calls(), 0u);
+  EXPECT_EQ(fake_codec->get_canonical_name_calls(), 0u);
   EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsCounterOnlyAndCanonicalNameGatedToPreApi34) {
+  auto counter_only_for = [this](PlayerMetricsState* metrics_state,
+                                 bool enable_batched_counter) {
+    auto factory = std::make_unique<FakeMediaCodecFactory>();
+    factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
+    fake_factory_ = factory.get();
+
+    MediaCodecVideoDecoder::StreamConfig stream_config;
+    stream_config.video_stream_info = kDefaultVideoStreamInfo;
+    stream_config.drm_system = kSbDrmSystemInvalid;
+    stream_config.output_mode = kSbPlayerOutputModePunchOut;
+    stream_config.decode_target_graphics_context_provider =
+        &fake_graphics_context_provider_;
+    stream_config.surface_view = dummy_surface_.obj();
+    stream_config.metrics_state = metrics_state;
+
+    MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+    pipeline_config.enable_batched_frame_rendered_counter =
+        enable_batched_counter;
+
+    auto result = MediaCodecVideoDecoder::CreateForTesting(
+        std::move(factory), /*video_surface=*/nullptr, &job_queue_,
+        stream_config, MediaCodecVideoDecoder::TunnelModeConfig{},
+        pipeline_config, MediaCodecVideoDecoder::PlatformOptions{});
+    EXPECT_TRUE(result);
+    if (!result) {
+      return false;
+    }
+    decoder_ = std::move(result.value());
+    auto options = fake_factory_->last_video_platform_options();
+    EXPECT_TRUE(options.has_value());
+    const bool enabled =
+        options.has_value() && options->frame_rendered_callback_mode ==
+                                   FrameRenderedCallbackMode::kCounterOnly;
+    FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+    EXPECT_NE(fake_codec, nullptr);
+    if (fake_codec) {
+      EXPECT_EQ(fake_codec->get_canonical_name_calls(), enabled ? 1u : 0u);
+    }
+    decoder_.reset();
+    return enabled;
+  };
+
+  PlayerMetricsState metrics_state;
+  // Master flag off (no metrics state): never enabled.
+  EXPECT_FALSE(counter_only_for(nullptr, /*enable_batched_counter=*/true));
+  // Master flag on, batched counter off: never enabled.
+  EXPECT_FALSE(
+      counter_only_for(&metrics_state, /*enable_batched_counter=*/false));
+  // Both flags on: enabled only when VideoFrameTracker is inactive (API < 34).
+  EXPECT_EQ(counter_only_for(&metrics_state, /*enable_batched_counter=*/true),
+            android_get_device_api_level() < 34);
 }
 
 TEST_F(MediaCodecVideoDecoderTest,
@@ -2982,6 +3151,255 @@ TEST_F(MediaCodecVideoDecoderTest,
 
   EXPECT_FALSE(features::FeatureList::IsEnabled(
       features::kEnablePlayerMetricsFrameCounters));
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsBatchedCounterFeatureFlagDefaultsOffAndToggles) {
+  EXPECT_STREQ(features::kEnableBatchedFrameRenderedCounter.name,
+               "EnableBatchedFrameRenderedCounter");
+  EXPECT_FALSE(features::kEnableBatchedFrameRenderedCounter.is_enabled);
+  EXPECT_FALSE(features::FeatureList::IsEnabled(
+      features::kEnableBatchedFrameRenderedCounter));
+
+  {
+    features::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kEnableBatchedFrameRenderedCounter);
+    EXPECT_TRUE(features::FeatureList::IsEnabled(
+        features::kEnableBatchedFrameRenderedCounter));
+    // Master flag remains false unless explicitly enabled.
+    EXPECT_FALSE(features::FeatureList::IsEnabled(
+        features::kEnablePlayerMetricsFrameCounters));
+  }
+
+  EXPECT_FALSE(features::FeatureList::IsEnabled(
+      features::kEnableBatchedFrameRenderedCounter));
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsBatchedCounterFlagEnablesFramesPresentedDeltaPush) {
+  PlayerMetricsState metrics_state;
+  base::HistogramTester histogram_tester;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  pipeline_config.enable_batched_frame_rendered_counter = true;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{}, pipeline_config,
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  auto options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(options.has_value());
+  EXPECT_EQ(options->frame_rendered_callback_mode,
+            android_get_device_api_level() >= 34
+                ? FrameRenderedCallbackMode::kFull
+                : FrameRenderedCallbackMode::kCounterOnly);
+  // Canonical name is queried on-demand only on pre-API-34 non-tunnel codecs.
+  EXPECT_EQ(fake_codec->get_canonical_name_calls(),
+            android_get_device_api_level() >= 34 ? 0u : 1u);
+
+  // Batch delta push from pre-API-34 CobaltFrameRendered thread accumulates
+  // monotonically in PlayerMetricsState, and OMX canonical name classifies as
+  // LowerBound on pre-API-34 (Exact on API 34+).
+  fake_codec->SimulateFramesPresented(1);
+  fake_codec->SimulateFramesPresented(14);
+  fake_codec->SimulateFramesPresented(6);
+
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_TRUE(metrics.has_presented_video_frames);
+    EXPECT_EQ(metrics.presented_video_frames, 21u);
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              android_get_device_api_level() >= 34
+                  ? kStarboardExtensionPresentedFramesAccuracyExact
+                  : kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  }
+  // The first codec of a playback is not a recreation, so nothing is recorded.
+  histogram_tester.ExpectTotalCount(
+      "Cobalt.Media.PlayerMetrics.PreApi34AccuracyOnCodecRecreation", 0);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsBatchedCounterFlagOffLeavesCounterOnlyDisabled) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  pipeline_config.enable_batched_frame_rendered_counter = false;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{}, pipeline_config,
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  auto options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(options.has_value());
+  EXPECT_EQ(options->frame_rendered_callback_mode,
+            android_get_device_api_level() >= 34
+                ? FrameRenderedCallbackMode::kFull
+                : FrameRenderedCallbackMode::kDisabled);
+
+  if (android_get_device_api_level() < 34) {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_FALSE(metrics.has_presented_video_frames);
+    EXPECT_EQ(metrics.presented_video_frames, 0u);
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyUnknown);
+  }
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsBatchedCounterNullMetricsStateDisablesCounterOnly) {
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = nullptr;
+
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  pipeline_config.enable_batched_frame_rendered_counter = true;
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{}, pipeline_config,
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  auto options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(options.has_value());
+  EXPECT_EQ(options->frame_rendered_callback_mode,
+            android_get_device_api_level() >= 34
+                ? FrameRenderedCallbackMode::kFull
+                : FrameRenderedCallbackMode::kDisabled);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ShouldAllowNdkVideoGuardsLatchedCounterOnlyOnApiBelow33) {
+  // NDK disabled stays disabled regardless of mode or API level.
+  EXPECT_FALSE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+      /*enable_ndk_video=*/false, FrameRenderedCallbackMode::kCounterOnly,
+      /*api_level=*/33, /*has_prior_presented_video_frames=*/false));
+
+  // First codec (no prior latched presentedVideoFrames): NDK stays allowed on
+  // all APIs so Media.NdkVideo is never silently disabled.
+  for (int api : {28, 31, 32, 33, 34}) {
+    EXPECT_TRUE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+        /*enable_ndk_video=*/true, FrameRenderedCallbackMode::kCounterOnly, api,
+        /*has_prior_presented_video_frames=*/false))
+        << "api=" << api;
+  }
+
+  // After a prior codec has latched presentedVideoFrames = true (e.g. HDR ->
+  // SDR or Java-fallback -> seek), block switching to callback-less NDK on
+  // API < 33 so the counter cannot freeze, while keeping NDK on API >= 33.
+  for (int api : {28, 31, 32}) {
+    EXPECT_FALSE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+        /*enable_ndk_video=*/true, FrameRenderedCallbackMode::kCounterOnly, api,
+        /*has_prior_presented_video_frames=*/true))
+        << "api=" << api;
+  }
+  for (int api : {33, 34}) {
+    EXPECT_TRUE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+        /*enable_ndk_video=*/true, FrameRenderedCallbackMode::kCounterOnly, api,
+        /*has_prior_presented_video_frames=*/true))
+        << "api=" << api;
+  }
+
+  // Full and Disabled modes never block NDK even after prior presentation.
+  EXPECT_TRUE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+      /*enable_ndk_video=*/true, FrameRenderedCallbackMode::kFull,
+      /*api_level=*/31, /*has_prior_presented_video_frames=*/true));
+  EXPECT_TRUE(MediaCodecVideoDecoder::ShouldAllowNdkVideoForTesting(
+      /*enable_ndk_video=*/true, FrameRenderedCallbackMode::kDisabled,
+      /*api_level=*/31, /*has_prior_presented_video_frames=*/true));
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PlayerMetricsNdkVideoAllowedOnFirstCodecAndGuardedOnRecreation) {
+  PlayerMetricsState metrics_state;
+  auto factory = std::make_unique<FakeMediaCodecFactory>();
+  factory->set_canonical_name_override("OMX.amlogic.vp9.decoder.awesome2");
+  fake_factory_ = factory.get();
+
+  MediaCodecVideoDecoder::StreamConfig stream_config;
+  stream_config.video_stream_info = kDefaultVideoStreamInfo;
+  stream_config.drm_system = kSbDrmSystemInvalid;
+  stream_config.output_mode = kSbPlayerOutputModePunchOut;
+  stream_config.decode_target_graphics_context_provider =
+      &fake_graphics_context_provider_;
+  stream_config.surface_view = dummy_surface_.obj();
+  stream_config.metrics_state = &metrics_state;
+
+  MediaCodecVideoDecoder::PipelineConfig pipeline_config;
+  pipeline_config.enable_batched_frame_rendered_counter = true;
+  pipeline_config.experimental_features =
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaNdkVideo.key()), int64_t{1}}});
+
+  auto result = MediaCodecVideoDecoder::CreateForTesting(
+      std::move(factory), /*video_surface=*/nullptr, &job_queue_, stream_config,
+      MediaCodecVideoDecoder::TunnelModeConfig{}, pipeline_config,
+      MediaCodecVideoDecoder::PlatformOptions{});
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+  auto sink = decoder_->GetSink();
+  ASSERT_NE(sink, nullptr);
+  sink->SetRenderCB([](const VideoRendererSink::DrawFrameCB&) {});
+  InitializeDecoder();
+
+  // First codec always permits NDK (never disabled by counter-only flag).
+  auto first_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(first_options.has_value());
+  EXPECT_TRUE(first_options->enable_ndk_video);
+
+  // On recreation after presentedVideoFrames has latched true, API < 33 keeps
+  // the codec off callback-less NDK while API >= 33 keeps NDK enabled.
+  decoder_->Reset();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(15000, 512)});
+  auto second_options = fake_factory_->last_video_platform_options();
+  ASSERT_TRUE(second_options.has_value());
+  EXPECT_EQ(second_options->enable_ndk_video,
+            android_get_device_api_level() >= 33);
 }
 
 }  // namespace

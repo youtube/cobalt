@@ -62,6 +62,14 @@ void OnFrameRenderedCallback(AMediaCodec* codec,
   bridge->OnFrameRendered(mediaTimeUs);
 }
 
+void OnFrameRenderedCounterCallback(AMediaCodec* codec,
+                                    void* userdata,
+                                    int64_t mediaTimeUs,
+                                    int64_t systemNano) {
+  auto* bridge = reinterpret_cast<NdkMediaCodec*>(userdata);
+  bridge->OnFrameRenderedCounter();
+}
+
 void OnInputBufferAvailableCallback(AMediaCodec* codec,
                                     void* userdata,
                                     int32_t index) {
@@ -105,7 +113,7 @@ std::unique_ptr<NdkMediaCodec> NdkMediaCodec::Create(
     const jni_zero::JavaRef<jobject>& j_surface,
     const jni_zero::JavaRef<jobject>& j_media_crypto,
     const SbMediaColorMetadata* color_metadata,
-    bool enable_frame_renderer_listener,
+    FrameRenderedCallbackMode frame_rendered_callback_mode,
     bool require_secured_decoder,
     bool require_software_codec,
     int max_video_input_size) {
@@ -185,22 +193,35 @@ std::unique_ptr<NdkMediaCodec> NdkMediaCodec::Create(
     return nullptr;
   }
 
-  if (enable_frame_renderer_listener &&
-      AMediaCodec_setOnFrameRenderedCallback) {
-    status = AMediaCodec_setOnFrameRenderedCallback(
-        codec, OnFrameRenderedCallback, bridge.get());
-    if (status == AMEDIA_OK) {
-      bridge->is_frame_rendered_callback_enabled_ = true;
-      SB_LOG(INFO) << "AMediaCodec_setOnFrameRenderedCallback successfully "
-                      "registered.";
+  if (frame_rendered_callback_mode != FrameRenderedCallbackMode::kDisabled) {
+    if (AMediaCodec_setOnFrameRenderedCallback) {
+      AMediaCodecOnFrameRendered callback =
+          frame_rendered_callback_mode ==
+                  FrameRenderedCallbackMode::kCounterOnly
+              ? OnFrameRenderedCounterCallback
+              : OnFrameRenderedCallback;
+      status =
+          AMediaCodec_setOnFrameRenderedCallback(codec, callback, bridge.get());
+      if (status == AMEDIA_OK) {
+        bridge->is_frame_rendered_callback_enabled_ = true;
+        SB_LOG(INFO) << "AMediaCodec_setOnFrameRenderedCallback successfully "
+                        "registered (mode="
+                     << frame_rendered_callback_mode << ").";
+      } else {
+        SB_LOG(WARNING) << "AMediaCodec_setOnFrameRenderedCallback failed with "
+                           "status "
+                        << status;
+      }
+    } else if (frame_rendered_callback_mode ==
+               FrameRenderedCallbackMode::kFull) {
+      SB_LOG(WARNING) << "AMediaCodec_setOnFrameRenderedCallback fn not "
+                         "found in libmediandk.so.";
     } else {
-      SB_LOG(WARNING) << "AMediaCodec_setOnFrameRenderedCallback failed with "
-                         "status "
-                      << status;
+      // Expected on Android 9-12 (API 28-32), where libmediandk.so predates
+      // AMediaCodec_setOnFrameRenderedCallback (API 33).
+      SB_LOG(INFO) << "AMediaCodec_setOnFrameRenderedCallback unavailable for "
+                      "counter-only mode; presentedVideoFrames stays unset.";
     }
-  } else if (enable_frame_renderer_listener) {
-    SB_LOG(WARNING) << "AMediaCodec_setOnFrameRenderedCallback fn not "
-                       "found in libmediandk.so.";
   }
 
   SB_LOG(INFO) << "NdkMediaCodec created: decoder=" << decoder_name
@@ -230,6 +251,19 @@ NdkMediaCodec::~NdkMediaCodec() {
   }
   AMediaCodec_stop(codec_);
   AMediaCodec_delete(codec_);
+}
+
+std::string NdkMediaCodec::GetCanonicalName() const {
+  if (!codec_ || !AMediaCodec_getName || !AMediaCodec_releaseName) {
+    return "";
+  }
+  char* raw_name = nullptr;
+  if (AMediaCodec_getName(codec_, &raw_name) != AMEDIA_OK || !raw_name) {
+    return "";
+  }
+  std::string canonical_name(raw_name);
+  AMediaCodec_releaseName(codec_, raw_name);
+  return canonical_name;
 }
 
 span<uint8_t> NdkMediaCodec::GetInputBufferAddress(jint index) {
@@ -365,6 +399,10 @@ void NdkMediaCodec::OnError(media_status_t error,
 
 void NdkMediaCodec::OnFrameRendered(int64_t presentation_time_us) {
   handler_->OnMediaCodecFrameRendered(presentation_time_us);
+}
+
+void NdkMediaCodec::OnFrameRenderedCounter() {
+  handler_->OnMediaCodecFramesPresented(1);
 }
 
 }  // namespace starboard

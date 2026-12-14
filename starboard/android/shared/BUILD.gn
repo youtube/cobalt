@@ -499,6 +499,7 @@ test("starboard_platform_tests") {
     ":starboard_platform",
     ":test_support",
     "//base",
+    "//base/test:test_support",
     "//starboard:starboard_group",
     "//starboard/common:common_test",
     "//starboard/extension:extension_test",

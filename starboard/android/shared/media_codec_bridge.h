@@ -69,8 +69,10 @@ class MediaCodecBridge : public MediaCodec {
 
   // MediaCodec implementation
   bool IsFrameRenderedCallbackEnabled() const override {
-    return is_frame_rendered_callback_enabled_;
+    return frame_rendered_callback_mode_ !=
+           FrameRenderedCallbackMode::kDisabled;
   }
+  std::string GetCanonicalName() const override;
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,
@@ -112,11 +114,13 @@ class MediaCodecBridge : public MediaCodec {
   void OnMediaCodecFrameRendered(JNIEnv* env,
                                  jlong presentation_time_us,
                                  jlong render_at_system_time_ns);
+  void OnMediaCodecFramesPresented(JNIEnv* env, jint delta);
   void OnMediaCodecFirstTunnelFrameReady(JNIEnv* env);
 
  private:
   Handler* const handler_;
-  bool is_frame_rendered_callback_enabled_ = false;
+  FrameRenderedCallbackMode frame_rendered_callback_mode_ =
+      FrameRenderedCallbackMode::kDisabled;
   jni_zero::ScopedJavaGlobalRef<jobject> j_media_codec_bridge_ = NULL;
 
   MediaCodecBridge(const MediaCodecBridge&) = delete;

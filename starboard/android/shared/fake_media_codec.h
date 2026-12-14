@@ -22,6 +22,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "starboard/android/shared/media_codec.h"
@@ -58,6 +60,7 @@ class FakeMediaCodec : public MediaCodec {
 
   // MediaCodec implementation
   bool IsFrameRenderedCallbackEnabled() const override;
+  std::string GetCanonicalName() const override;
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,
@@ -95,10 +98,15 @@ class FakeMediaCodec : public MediaCodec {
                                int size);
   void SimulateFirstTunnelFrameReady();
   void SimulateFrameRendered(int64_t presentation_time_us);
+  void SimulateFramesPresented(uint32_t delta);
   void SetFrameRenderedCallbackEnabled(bool enabled);
+  void SetCanonicalName(std::string canonical_name);
   size_t is_frame_rendered_callback_enabled_calls() const {
     return is_frame_rendered_callback_enabled_calls_.load(
         std::memory_order_relaxed);
+  }
+  size_t get_canonical_name_calls() const {
+    return get_canonical_name_calls_.load(std::memory_order_relaxed);
   }
   bool WaitForInputQueue(size_t num_packets, int timeout_ms);
   bool WaitForOutputReleased(size_t num_packets, int timeout_ms);
@@ -116,8 +124,10 @@ class FakeMediaCodec : public MediaCodec {
   std::vector<std::vector<uint8_t>> buffers_;     // Guarded by |mutex_|.
   std::vector<QueuedInput> queued_inputs_;        // Guarded by |mutex_|.
   std::vector<ReleasedOutput> released_outputs_;  // Guarded by |mutex_|.
+  std::string canonical_name_;                    // Guarded by |mutex_|.
   std::atomic<bool> frame_rendered_callback_enabled_{false};
   mutable std::atomic<size_t> is_frame_rendered_callback_enabled_calls_{0};
+  mutable std::atomic<size_t> get_canonical_name_calls_{0};
   std::atomic<FakeMediaCodec*>* const tracker_ = nullptr;
 };
 
@@ -178,6 +188,10 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
     std::lock_guard lock(mutex_);
     frame_rendered_callback_enabled_override_ = enabled;
   }
+  void set_canonical_name_override(std::string canonical_name) {
+    std::lock_guard lock(mutex_);
+    canonical_name_override_ = std::move(canonical_name);
+  }
 
  private:
   std::atomic<FakeMediaCodec*> last_created_audio_codec_{nullptr};
@@ -192,6 +206,7 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
       last_video_platform_options_;  // Guarded by |mutex_|.
   std::optional<bool>
       frame_rendered_callback_enabled_override_;  // Guarded by |mutex_|.
+  std::string canonical_name_override_;           // Guarded by |mutex_|.
 };
 
 }  // namespace starboard

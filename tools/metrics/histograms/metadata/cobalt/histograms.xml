@@ -726,6 +726,23 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.PlayerMetrics.PreApi34AccuracyOnCodecRecreation"
+    enum="PlayerMetricsAccuracyOnCodecRecreation" expires_after="2027-06-01">
+  <owner>vmo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Compares the presented-frame accuracy of a re-created MediaCodec with the
+    accuracy already latched for the same video decoder on the pre-API-34
+    counter-only path (EnablePlayerMetricsFrameCounters and
+    EnableBatchedFrameRenderedCounter on). Recorded once per codec re-creation
+    that exposes presented frames (including startup color-metadata re-inits
+    and post-seek re-creations); never recorded for a decoder's first codec.
+    Because the latched label never moves back from lower-bound, repeated c2.*
+    re-creations after an OMX.* latch each record &quot;Lower-bound latched,
+    new codec unknown&quot;.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Network.NavigationTimeout" enum="Boolean"
     expires_after="never">
   <owner>charleykim@google.com</owner>

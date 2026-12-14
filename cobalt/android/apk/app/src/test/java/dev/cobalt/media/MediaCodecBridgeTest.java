@@ -23,20 +23,30 @@ import static org.mockito.Mockito.verify;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import dev.cobalt.media.MediaCodecBridge.DecoderFramework;
+import dev.cobalt.media.MediaCodecBridge.PresentedFrameCoalescer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 /**
  * Unit tests for {@link MediaCodecBridge}.
  *
- * <p>This test suite verifies decoder framework detection logic (Codec2 vs OpenMAX vs unknown) used
- * for UMA telemetry, and operating-rate estimation gating.
+ * <p>This test suite verifies decoder framework detection (Codec2 vs OpenMAX vs unknown) used for
+ * UMA telemetry, operating-rate estimation gating, and the coalescing of counter-only
+ * presented-frame callbacks.
  *
  * <p>Lifetime and ownership: Instantiated and owned by the JUnit test runner for the duration of
  * test execution.
@@ -64,7 +74,7 @@ public class MediaCodecBridgeTest {
         mockCodec,
         decoderName,
         TunnelModeAudioSessionId.NONE,
-        /* enableFrameRendererListener= */ false,
+        FrameRenderedCallbackMode.DISABLED,
         enableFrameRateEstimator);
     ArgumentCaptor<MediaCodec.Callback> callbackCaptor =
         ArgumentCaptor.forClass(MediaCodec.Callback.class);
@@ -136,5 +146,129 @@ public class MediaCodecBridgeTest {
     ArgumentCaptor<Bundle> bundleCaptor = ArgumentCaptor.forClass(Bundle.class);
     verify(mockCodec).setParameters(bundleCaptor.capture());
     assertEquals(60.0f, bundleCaptor.getValue().getFloat(MediaFormat.KEY_OPERATING_RATE), 0.01f);
+  }
+
+  @Test
+  public void testPresentedFrameCoalescer_firstFramePushesImmediatelyWithNoExtraTimer() {
+    Handler handler = new Handler(Looper.getMainLooper());
+    List<Integer> pushed = new ArrayList<>();
+    PresentedFrameCoalescer[] ref = new PresentedFrameCoalescer[1];
+    ref[0] =
+        new PresentedFrameCoalescer(
+            handler,
+            () -> {
+              int frames = ref[0].takePendingFramesLocked();
+              if (frames > 0) {
+                pushed.add(frames);
+              }
+            });
+
+    ref[0].onFrameRendered();
+    assertEquals(Collections.singletonList(1), pushed);
+
+    // Advancing the looper should not trigger any extra pushes.
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(1000, TimeUnit.MILLISECONDS);
+    assertEquals(Collections.singletonList(1), pushed);
+  }
+
+  @Test
+  public void testPresentedFrameCoalescer_coalescesWithinIntervalAndFlushesTrailingFrames() {
+    Handler handler = new Handler(Looper.getMainLooper());
+    List<Integer> pushed = new ArrayList<>();
+    PresentedFrameCoalescer[] ref = new PresentedFrameCoalescer[1];
+    ref[0] =
+        new PresentedFrameCoalescer(
+            handler,
+            () -> {
+              int frames = ref[0].takePendingFramesLocked();
+              if (frames > 0) {
+                pushed.add(frames);
+              }
+            });
+
+    // Frame 1 pushes immediately.
+    ref[0].onFrameRendered();
+    assertEquals(Collections.singletonList(1), pushed);
+
+    // Frames 2..4 coalesce within the 250 ms window without pushing early.
+    ref[0].onFrameRendered();
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS);
+    ref[0].onFrameRendered();
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(149, TimeUnit.MILLISECONDS);
+    ref[0].onFrameRendered();
+    assertEquals(Collections.singletonList(1), pushed);
+
+    // At 250 ms from frame 2, all 3 trailing frames flush even though callbacks stopped.
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.MILLISECONDS);
+    assertEquals(Arrays.asList(1, 3), pushed);
+
+    // Idle after trailing flush triggers no redundant wakeups/pushes.
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(1000, TimeUnit.MILLISECONDS);
+    assertEquals(Arrays.asList(1, 3), pushed);
+  }
+
+  @Test
+  public void testPresentedFrameCoalescer_drainOnFlushResetsImmediatePushWithoutStranding() {
+    Handler handler = new Handler(Looper.getMainLooper());
+    List<Integer> pushed = new ArrayList<>();
+    PresentedFrameCoalescer[] ref = new PresentedFrameCoalescer[1];
+    ref[0] =
+        new PresentedFrameCoalescer(
+            handler,
+            () -> {
+              int frames = ref[0].takePendingFramesLocked();
+              if (frames > 0) {
+                pushed.add(frames);
+              }
+            });
+
+    ref[0].onFrameRendered(); // immediate push: 1
+    ref[0].onFrameRendered(); // buffered, schedules 250 ms timer
+    ref[0].onFrameRendered(); // buffered
+    assertEquals(2, ref[0].drainOnFlush());
+    assertEquals(0, ref[0].drainOnFlush());
+
+    // First frame after drainOnFlush() pushes right away.
+    ref[0].onFrameRendered();
+    assertEquals(Arrays.asList(1, 1), pushed);
+
+    // Next frame arrives before old timer expires; old timer flushes it without stranding.
+    ref[0].onFrameRendered();
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
+    assertEquals(Arrays.asList(1, 1, 1), pushed);
+
+    // Subsequent frame schedules a fresh timer normally.
+    ref[0].onFrameRendered();
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
+    assertEquals(Arrays.asList(1, 1, 1, 1), pushed);
+  }
+
+  @Test
+  public void testPresentedFrameCoalescer_releaseDrainsAndSuppressesPostReleaseCallbacks() {
+    Handler handler = new Handler(Looper.getMainLooper());
+    List<Integer> pushed = new ArrayList<>();
+    PresentedFrameCoalescer[] ref = new PresentedFrameCoalescer[1];
+    ref[0] =
+        new PresentedFrameCoalescer(
+            handler,
+            () -> {
+              int frames = ref[0].takePendingFramesLocked();
+              if (frames > 0) {
+                pushed.add(frames);
+              }
+            });
+
+    ref[0].onFrameRendered(); // immediate push: 1
+    ref[0].onFrameRendered(); // buffered
+    ref[0].onFrameRendered(); // buffered
+
+    assertEquals(2, ref[0].markReleasedAndDrainLocked());
+    ref[0].cancelPendingFlush();
+
+    // Post-release callbacks and timer ticks must neither push nor double-drain.
+    ref[0].onFrameRendered();
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(1000, TimeUnit.MILLISECONDS);
+    assertEquals(Collections.singletonList(1), pushed);
+    assertEquals(0, ref[0].takePendingFramesLocked());
   }
 }

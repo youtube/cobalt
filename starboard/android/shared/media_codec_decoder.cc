@@ -143,9 +143,10 @@ MediaCodecDecoder::CreateForVideo(
     bool require_software_codec,
     bool is_high_bit_depth,
     const FrameRenderedCB& frame_rendered_cb,
+    const FramesPresentedCB& frames_presented_cb,
     const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
     std::optional<int> tunnel_mode_audio_session_id,
-    bool enable_frame_renderer_listener,
+    FrameRenderedCallbackMode frame_rendered_callback_mode,
     int max_video_input_size,
     int64_t flush_delay_usec,
     bool use_dual_threads,
@@ -155,8 +156,8 @@ MediaCodecDecoder::CreateForVideo(
       PassKey<MediaCodecDecoder>(), media_codec_factory, job_queue, host,
       video_codec, frame_size_hint, max_frame_size, fps, j_output_surface,
       drm_system, color_metadata, require_software_codec, is_high_bit_depth,
-      frame_rendered_cb, first_tunnel_frame_ready_cb,
-      tunnel_mode_audio_session_id, enable_frame_renderer_listener,
+      frame_rendered_cb, frames_presented_cb, first_tunnel_frame_ready_cb,
+      tunnel_mode_audio_session_id, frame_rendered_callback_mode,
       max_video_input_size, flush_delay_usec, use_dual_threads,
       experimental_options, &error_message);
   if (!decoder->media_codec_bridge_) {
@@ -223,9 +224,10 @@ MediaCodecDecoder::MediaCodecDecoder(
     bool require_software_codec,
     bool is_high_bit_depth,
     const FrameRenderedCB& frame_rendered_cb,
+    const FramesPresentedCB& frames_presented_cb,
     const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
     std::optional<int> tunnel_mode_audio_session_id,
-    bool enable_frame_renderer_listener,
+    FrameRenderedCallbackMode frame_rendered_callback_mode,
     int max_video_input_size,
     int64_t flush_delay_usec,
     bool use_dual_threads,
@@ -236,6 +238,7 @@ MediaCodecDecoder::MediaCodecDecoder(
       host_(host),
       drm_system_(static_cast<DrmSystem*>(drm_system)),
       frame_rendered_cb_(frame_rendered_cb),
+      frames_presented_cb_(frames_presented_cb),
       first_tunnel_frame_ready_cb_(first_tunnel_frame_ready_cb),
       tunnel_mode_enabled_(tunnel_mode_audio_session_id.has_value()),
       flush_delay_usec_(flush_delay_usec),
@@ -249,6 +252,9 @@ MediaCodecDecoder::MediaCodecDecoder(
           use_dual_threads &&
           experimental_options.enable_codec_thread_improvements) {
   SB_DCHECK(frame_rendered_cb_);
+  SB_DCHECK(frame_rendered_callback_mode !=
+                FrameRenderedCallbackMode::kCounterOnly ||
+            frames_presented_cb_);
   SB_DCHECK(first_tunnel_frame_ready_cb_);
 
   ScopedJavaLocalRef<jobject> j_media_crypto;
@@ -261,13 +267,21 @@ MediaCodecDecoder::MediaCodecDecoder(
       drm_system_ && drm_system_->require_secured_decoder();
   SB_DCHECK(!drm_system_ || j_media_crypto);
 
+  MediaCodec::VideoPlatformOptions platform_options;
+  platform_options.max_input_size = max_video_input_size;
+  platform_options.skip_video_frames_over_60_fps =
+      experimental_options.skip_video_frames_over_60_fps;
+  platform_options.frame_rendered_callback_mode = frame_rendered_callback_mode;
+  platform_options.require_secured_decoder = require_secured_decoder;
+  platform_options.require_software_codec = require_software_codec;
+  platform_options.tunnel_mode_audio_session_id = tunnel_mode_audio_session_id;
+  platform_options.enable_ndk_video = experimental_options.enable_ndk_video;
+  platform_options.is_high_bit_depth = is_high_bit_depth;
+
   auto media_codec_bridge = media_codec_factory.CreateVideoMediaCodec(
       video_codec, frame_size_hint, fps, max_frame_size,
       /*handler=*/this, j_output_surface, j_media_crypto, color_metadata,
-      {max_video_input_size, experimental_options.skip_video_frames_over_60_fps,
-       enable_frame_renderer_listener, require_secured_decoder,
-       require_software_codec, tunnel_mode_audio_session_id,
-       experimental_options.enable_ndk_video, is_high_bit_depth});
+      platform_options);
 
   if (media_codec_bridge) {
     media_codec_bridge_ = std::move(media_codec_bridge.value());
@@ -320,6 +334,10 @@ MediaCodecDecoder::~MediaCodecDecoder() {
     if (status != MEDIA_CODEC_OK) {
       SB_LOG(ERROR) << "Failed to flush media codec.";
     }
+    // Explicitly release |media_codec_bridge_| while |frames_presented_cb_|
+    // and host state remain alive so its synchronous release() drain can
+    // deliver any final presented frames safely.
+    media_codec_bridge_.reset();
   }
 }
 
@@ -1275,6 +1293,12 @@ void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
 
 void MediaCodecDecoder::OnMediaCodecFrameRendered(int64_t frame_timestamp) {
   frame_rendered_cb_(frame_timestamp);
+}
+
+void MediaCodecDecoder::OnMediaCodecFramesPresented(uint32_t delta) {
+  if (frames_presented_cb_) {
+    frames_presented_cb_(delta);
+  }
 }
 
 void MediaCodecDecoder::OnMediaCodecFirstTunnelFrameReady() {

@@ -569,10 +569,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     int64_t reset_delay_usec = features::kResetDelayUsec.Get();
     bool enable_player_metrics =
         FeatureList::IsEnabled(features::kEnablePlayerMetricsFrameCounters);
+    bool enable_batched_frame_rendered_counter =
+        enable_player_metrics &&
+        FeatureList::IsEnabled(features::kEnableBatchedFrameRenderedCounter);
 #else
     int64_t flush_delay_usec = 0;
     int64_t reset_delay_usec = 0;
     bool enable_player_metrics = false;
+    bool enable_batched_frame_rendered_counter = false;
 #endif
 
     SB_LOG_IF(INFO, enable_flush_during_seek)
@@ -617,6 +621,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     pipeline_config.enable_flush_during_seek = enable_flush_during_seek;
     pipeline_config.use_dual_threads = use_dual_threads;
     pipeline_config.experimental_features = experimental_features;
+    pipeline_config.enable_batched_frame_rendered_counter =
+        enable_batched_frame_rendered_counter;
 
     MediaCodecVideoDecoder::PlatformOptions platform_options;
     platform_options.reset_delay_usec = reset_delay_usec;

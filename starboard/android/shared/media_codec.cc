@@ -126,7 +126,7 @@ DefaultMediaCodecFactory::CreateVideoMediaCodec(
     auto ndk_bridge = NdkMediaCodec::Create(
         video_codec, decoder_name, frame_size_hint, fps, max_frame_size,
         handler, j_surface, j_media_crypto, color_metadata,
-        platform_options.enable_frame_renderer_listener,
+        platform_options.frame_rendered_callback_mode,
         platform_options.require_secured_decoder,
         platform_options.require_software_codec,
         platform_options.max_input_size);
@@ -186,13 +186,25 @@ std::ostream& operator<<(std::ostream& os, const FrameSize& size) {
             << ", has_crop_values=" << ToString(size.has_crop_values) << "}";
 }
 
+std::ostream& operator<<(std::ostream& os, FrameRenderedCallbackMode mode) {
+  switch (mode) {
+    case FrameRenderedCallbackMode::kDisabled:
+      return os << "disabled";
+    case FrameRenderedCallbackMode::kFull:
+      return os << "full";
+    case FrameRenderedCallbackMode::kCounterOnly:
+      return os << "counter_only";
+  }
+  return os << "unknown";
+}
+
 std::ostream& operator<<(std::ostream& os,
                          const MediaCodec::VideoPlatformOptions& options) {
   return os << "{max_input_size=" << options.max_input_size
             << ", skip_video_frames_over_60_fps="
             << ToString(options.skip_video_frames_over_60_fps)
-            << ", enable_frame_renderer_listener="
-            << ToString(options.enable_frame_renderer_listener)
+            << ", frame_rendered_callback_mode="
+            << options.frame_rendered_callback_mode
             << ", require_secured_decoder="
             << ToString(options.require_secured_decoder)
             << ", require_software_codec="
