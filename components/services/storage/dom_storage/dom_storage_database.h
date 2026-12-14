@@ -160,6 +160,12 @@ class DomStorageDatabase : private base::trace_event::MemoryDumpProvider {
   }
 
   const leveldb_env::Options& options_for_testing() const { return options_; }
+
+  // Makes the next |count| calls to |Commit()| return |status|.
+  void FailNextCommitsForTesting(int count, Status status) {
+    commits_to_fail_for_testing_ = count;
+    commit_failure_for_testing_ = status;
+  }
 #endif
 
   // Use the static factory functions above to construct this class. These
@@ -211,6 +217,8 @@ class DomStorageDatabase : private base::trace_event::MemoryDumpProvider {
   // persistent SessionStorage databases ("Session Storage") or in-memory DBs.
   const bool is_local_storage_ = false;
   mutable int total_commit_count_for_testing_ = 0;
+  mutable int commits_to_fail_for_testing_ = 0;
+  Status commit_failure_for_testing_;
 #endif  // BUILDFLAG(IS_COBALT)
 
   // Causes all calls to |Commit()| to fail with an IOError for simulated

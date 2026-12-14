@@ -36,11 +36,24 @@ public class StarboardBridge extends BaseStarboardBridge {
       String[] args,
       String startDeepLink) {
     super(appContext, activityHolder, serviceHolder, args, startDeepLink);
+    StarboardMediaSession.initialize(appContext, activityHolder);
   }
 
   @Override
-  void raisePlatformError(int errorType, long data, String url, boolean disableDismiss) {
-    mPlatformError = new PlatformError(mActivityHolder, errorType, data, disableDismiss);
+  protected void beforeStartOrResume() {
+    super.beforeStartOrResume();
+    StarboardMediaSession.resume();
+  }
+
+  @Override
+  protected void beforeSuspend() {
+    StarboardMediaSession.suspend();
+    super.beforeSuspend();
+  }
+
+  @Override
+  void raisePlatformError(int errorType, long data, String url) {
+    mPlatformError = new PlatformError(mActivityHolder, errorType, data);
     mPlatformError.raise();
   }
 

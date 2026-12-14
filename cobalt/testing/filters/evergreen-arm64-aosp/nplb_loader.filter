@@ -1,8 +1,6 @@
 # AOSP nplb exclusions.
--*SbPlayerWriteSampleTest.SecondaryPlayerTest/*_dmp_output_*widevine*
--*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*
--*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*
 -MultiplePlayerTest.SunnyDay
--PosixAuxvGetauxvalRequiredTests/PosixAuxvGetauxvalRequiredTest.RequiredValuesAreValid/1
+# Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.
+-PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*
+# The CI device, an NVIDIA Shield, has no AV1 decoder.
 -SbMediaCanPlayMimeAndKeySystem.MinimumSupport
--SbTimeZoneGetNameTest.IsIANAFormat

@@ -1,5 +1,10 @@
 # AOSP nplb exclusions.
--*SbPlayerWriteSampleTest.SecondaryPlayerTest/*_dmp_output_*widevine*
--*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*
--*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*
+# Sometimes never reaches end of stream on some CI devices.
+-*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*
+# Sometimes never reaches end of stream on some CI devices.
+-*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*
+# The AV1 decoder can stop all output around its first output format change, almost always when the end of stream is queued within ~20 ms of it.
+-*VerticalVideoTest.*/*_24_fps_*_av1*
 -MultiplePlayerTest.SunnyDay
+# Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.
+-PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*

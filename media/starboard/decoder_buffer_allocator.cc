@@ -25,6 +25,7 @@
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "media/starboard/bidirectional_fit_decoder_buffer_allocator_strategy.h"
 #include "starboard/common/allocator.h"
@@ -36,6 +37,8 @@ namespace media {
 namespace {
 
 constexpr base::TimeDelta kDefaultPeriodicDecommitInterval = base::Seconds(5);
+constexpr int kBytesPerMiB = 1024 * 1024;
+constexpr int kMaxBufferAllocationUnitMiB = 32;
 
 // The current default AllocatorStrategy is EmbeddedMetadataReuseAllocatorBase.
 // To see more context as to why this is the case, see b/487332929.
@@ -45,6 +48,10 @@ using DefaultReuseAllocatorStrategy =
 
 const char* ToString(bool value) {
   return value ? "enabled" : "disabled";
+}
+
+int BytesToHistogramMiB(int bytes) {
+  return bytes > 0 ? std::max(1, bytes / kBytesPerMiB) : 0;
 }
 
 }  // namespace
@@ -71,8 +78,13 @@ DecoderBufferAllocator::DecoderBufferAllocator(
   DCHECK_GE(initial_capacity_, 0);
   DCHECK_GE(allocation_unit_, 0);
 
-  base::UmaHistogramBoolean("Cobalt.Media.IsBufferPoolAllocateOnDemand",
+  base::UmaHistogramBoolean(kIsBufferPoolAllocateOnDemandHistogram,
                             is_memory_pool_allocated_on_demand_);
+  base::UmaHistogramExactLinear(kBufferAllocationUnitHistogram,
+                                BytesToHistogramMiB(allocation_unit_),
+                                kMaxBufferAllocationUnitMiB + 1);
+  base::UmaHistogramSparse(kInitialBufferCapacityHistogram,
+                           BytesToHistogramMiB(initial_capacity_));
 
   if (base::FeatureList::IsEnabled(
           media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {

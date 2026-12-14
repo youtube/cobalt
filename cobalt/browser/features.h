@@ -34,13 +34,6 @@ extern const base::Feature kTestFinchFeature;
 // Test finch feature param for Finch end to end testing.
 extern const base::FeatureParam<std::string> kTestFinchFeatureParam;
 
-// Enables emitting the Finch token in the User-Agent string for experiment
-// verification.
-extern const base::Feature kEnableUserAgentFinchToken;
-
-// Token value to emit in the User-Agent string.
-extern const base::FeatureParam<std::string> kUserAgentFinchTokenParam;
-
 // Enables native hang reporting via Crashpad.
 extern const base::Feature kHangReporting;
 
@@ -110,6 +103,10 @@ extern const base::Feature kDisableSplashScreen;
 // Forces the display of a video as the splash screen.
 extern const base::Feature kForceVideoSplashScreen;
 
+// Hides the main page from when it has loaded until the video splash screen
+// switches to it. Enabled by default.
+BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
+
 // Enables reading the splash screen assets that the WebApp cached with the
 // Cache API of the splash domain (splash.webm, splash.png). When disabled, the
 // splash screen uses its built-in assets without reading the cache. Disabled by
@@ -147,8 +144,6 @@ extern const base::Feature kEnablePictureInPicture;
 
 // Enables native memory ablation study to verify Finch and memory metrics.
 extern const base::Feature kCobaltNativeMemoryAblation;
-// Disables the dismiss button on network error dialogs
-BASE_DECLARE_FEATURE(kDisableNetworkDialogDismissButton);
 
 // Memory ablation size to allocate in Megabytes (default: 0).
 extern const base::FeatureParam<int> kMemoryAblationSizeMBParam;
@@ -226,12 +221,6 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 // across sessions.
 BASE_DECLARE_FEATURE(kCobaltStabilityMetricsDeduplication);
 
-// Preconnects to the initial launch URL origin during PreMainMessageLoopRun()
-// while WebContents creation is deferred to ShellManager.launchShell(), so DNS
-// resolution and TCP/TLS handshakes overlap with browser/UI startup before the
-// first navigation starts.
-BASE_DECLARE_FEATURE(kCobaltStartupPreconnect);
-
 // Also writes HttpServerProperties to disk when the app is paused, instead of
 // leaving it to its 60 s write-coalescing timer, which a background kill does
 // not honor.
@@ -239,10 +228,11 @@ BASE_DECLARE_FEATURE(kCobaltFlushHttpServerPropertiesOnPause);
 
 // Gates independent Finch/Mendel experimentation on Cobalt's on-disk HTTP cache
 // capacity (DIR_CACHE/Cache), decoupled from V8 code-cache optimizations. When
-// enabled, `cobalt_http_cache_size_bytes` (default: 12582912 bytes / 12 MiB,
-// clamped to [1048576, 1073741824]) overrides Android's 25 MiB default while
-// still honoring explicit developer `--max-http-cache-size` CLI overrides, and
-// caps Starboard's HTTP cache within `ComputeDefaultHttpCacheSize()`.
+// enabled, `cobalt_http_cache_size_bytes` (default: 12 MiB on Android, 9 MiB
+// on non-Android, clamped to [1048576, 1073741824]) overrides Android's 25 MiB
+// default and sets the non-Android configured HTTP quota for additive
+// validation against `kSbMaxSystemPathCacheDirectorySize` in
+// `ResolveCacheQuotas()`.
 BASE_DECLARE_FEATURE(kCobaltHttpCacheQuota);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltMaxHttpCacheSizeBytes);
 
@@ -251,8 +241,9 @@ BASE_DECLARE_FEATURE_PARAM(int, kCobaltMaxHttpCacheSizeBytes);
 //    `CobaltCodeCacheOptimization_size_bytes` (default: 10485760 bytes /
 //    10 MiB, clamped to [1048576, 1073741824], while `Code Cache/wasm` stays
 //    capped at 1 MiB) so cold-start bytecode writes do not cross SimpleCache's
-//    90% eviction watermark, and updates Starboard's dynamic non-HTTP cache
-//    reserve in `ComputeDefaultHttpCacheSize()` accordingly.
+//    90% eviction watermark. On non-Android platforms, this value is validated
+//    additively against `kSbMaxSystemPathCacheDirectorySize` in
+//    `ResolveCacheQuotas()`.
 // 2. When `CobaltCodeCacheOptimization_bypass_heat_check` is true (default),
 //    sets `WebPreferences::v8_cache_options` to `kCodeWithoutHeatCheck` instead
 //    of `kDefault` so Launch #1 after install, cache clear, or weekly JS
@@ -262,6 +253,64 @@ BASE_DECLARE_FEATURE_PARAM(int, kCobaltMaxHttpCacheSizeBytes);
 BASE_DECLARE_FEATURE(kCobaltCodeCacheOptimization);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltGeneratedCodeCacheSizeBytes);
 BASE_DECLARE_FEATURE_PARAM(bool, kCobaltV8CodeCacheBypassHeatCheck);
+
+// Modeled on upstream `ChromeContentBrowserClient::PostAfterStartupTask()`
+// (`chrome/browser/after_startup_task_utils.cc`) and
+// `AwContentBrowserClient::PostAfterStartupTask()`
+// (`android_webview/browser/aw_content_browser_client.cc`). Base
+// `ContentBrowserClient` (inherited by `ShellContentBrowserClient`) posts
+// immediately at t=0ms and returns `IsBrowserStartupComplete() == true`.
+//
+// How this also gates `BEST_EFFORT` background tasks across all platforms:
+// 1. During `BrowserMainLoop::CreateThreads()`
+//    (`content/browser/browser_main_loop.cc`), Chromium posts its
+//    startup-completion callback *through*
+//    `ContentBrowserClient::PostAfterStartupTask()`. Until that callback runs,
+//    `BrowserTaskExecutor::OnStartupComplete()`
+//    (`content/browser/scheduler/browser_task_queues.cc`) has not executed,
+//    keeping `QueueType::kBestEffort` disabled on `BrowserThread::UI` and
+//    `BrowserThread::IO` (which also holds `BrowserThread::PostBestEffortTask`
+//    callers such as `ChromeBlobStorageContext` old-directory cleanup).
+// 2. For `base::ThreadPool` `TaskPriority::BEST_EFFORT` worker tasks (such as
+//    `ClearOtherStabilityMetricsPmaFiles()`,
+//    `BtmStorage::DeleteDatabaseFiles()` when `"DIPS"` is disabled,
+//    `RecordPriorSessionExitReasons()`, and `MigrationManager` legacy file
+//    cleanup): `!BUILDFLAG(IS_ANDROID)` platforms hold
+//    `BrowserMainLoop::scoped_best_effort_execution_fence_`, and on
+//    `BUILDFLAG(IS_ANDROID)` `CobaltBrowserMainParts::PreCreateThreads()` holds
+//    an explicit `ScopedBestEffortExecutionFence` via
+//    `HoldThreadPoolBestEffortFenceIfDeferred()` until `PostAfterStartupTask`
+//    flushes.
+//
+// Queued callbacks and `BEST_EFFORT` gates are released when the primary web
+// app calls `h5vcc.system.notifyMainReady()` or when
+// `CobaltDeferAfterStartupTasks_failsafe_delay` fires (default: 8500ms to cover
+// ~3-7s TV cold-start `notifyMainReady()` with 1.5s headroom; clamped to
+// [0ms, 9500ms] so +10s `BEST_EFFORT` startup storage metrics always run before
+// Android's +15s Initial UMA Log).
+BASE_DECLARE_FEATURE(kCobaltDeferAfterStartupTasks);
+BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                           kCobaltDeferAfterStartupTasksFailsafeDelay);
+
+// Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
+// allocator with a local-memory 128 KiB PMA on !BUILDFLAG(IS_IOS) (tvOS lacks
+// pause/resume lifecycle wiring). Persists atomic snapshots via
+// ImportantFileWriter::WriteFileAtomically() at the midpoint of each UMA
+// upload interval (clamped to [30 s, 30 m]) while foregrounded and on
+// pause/shutdown, and deletes stale on-disk snapshots once each UMA log closes
+// (b/594763927, rel. b/288205896).
+//
+// Optional Finch experiment parameters (both default to 0):
+// - `CobaltStabilityPmaPeriodicFlush_initial_flush_delay_sec`: when > 0
+//   (clamped to [5 s, 300 s]), schedules one foreground startup snapshot at
+//   that delay to protect early crashes prior to the first midpoint flush.
+// - `CobaltStabilityPmaPeriodicFlush_flush_interval_sec`: when > 0 (clamped to
+//   [10 s, 1800 s]), overrides the one-shot midpoint delay with a repeating
+//   periodic flush interval between UMA log closes (still deleting stale
+//   snapshots on log close and pausing when backgrounded or recording is off).
+BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
 }  // namespace features
 }  // namespace cobalt

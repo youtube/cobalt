@@ -415,6 +415,23 @@ TEST_F(SbUrlPlayerPrepareTest, SeekBeforeInitializedIsIgnored) {
                                              kSecondSeekTicket, kSeekTimeout));
 }
 
+TEST_F(SbUrlPlayerPrepareTest, BackToBackSeeksReportPresentingOnce) {
+  ASSERT_NO_FATAL_FAILURE(CreatePlayer(kFixturePath));
+  ASSERT_NO_FATAL_FAILURE(WaitForPlayerState(
+      kSbPlayerStateInitialized, SB_PLAYER_INITIAL_TICKET, kPrepareTimeout));
+  SbPlayerSeek(player_, 0, kSeekTicket);
+  ASSERT_NO_FATAL_FAILURE(
+      WaitForPlayerState(kSbPlayerStatePresenting, kSeekTicket, kSeekTimeout));
+
+  constexpr int kLastSeekTicket = 3;
+  SbPlayerSeek(player_, 2'500'000, kSecondSeekTicket);
+  SbPlayerSeek(player_, 1'250'000, kLastSeekTicket);
+  ASSERT_NO_FATAL_FAILURE(WaitForPlayerState(kSbPlayerStatePresenting,
+                                             kLastSeekTicket, kSeekTimeout));
+  DrainCallbacksFor(kSettleTime);
+  EXPECT_EQ(CountPlayerState(kSbPlayerStatePresenting, kLastSeekTicket), 1);
+}
+
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
 }  // namespace

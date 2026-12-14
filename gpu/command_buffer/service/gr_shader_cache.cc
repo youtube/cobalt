@@ -96,6 +96,11 @@ sk_sp<SkData> GrShaderCache::load(const SkData& key) {
     // creation.
     need_store_pipeline_cache_ = true;
   }
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  if (defer_disk_writes_ && !it->second.pending_disk_write) {
+    it->second.pending_disk_touch = true;
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   WriteToDisk(it->first, &it->second);
   return it->second.data;
 }
@@ -281,6 +286,11 @@ void GrShaderCache::FlushPendingDiskWritesLocked() {
 
   TRACE_EVENT0("gpu", "GrShaderCache::FlushPendingDiskWrites");
   for (auto& [key, data] : store_) {
+    if (data.pending_disk_touch) {
+      data.pending_disk_touch = false;
+      client_->TouchShaderOnDisk(
+          base::Base64Encode(MakeString(key.data.get())));
+    }
     if (!data.pending_disk_write) {
       continue;
     }

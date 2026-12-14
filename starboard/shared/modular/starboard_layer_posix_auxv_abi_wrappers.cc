@@ -125,10 +125,19 @@ unsigned long __abi_wrap_getauxval(unsigned long type) {
     case MUSL_AT_RANDOM:
       return getauxval(AT_RANDOM);
 #endif
-    case MUSL_AT_HWCAP2:
+    case MUSL_AT_HWCAP2: {
       // AES, PMULL, and SHA1/2 are used for arm devices in
       // //third_party/boringssl.
-      return getauxval(AT_HWCAP2);
+      //
+      // Kernels that don't provide AT_HWCAP2 (e.g. arm64 before Linux 5.2) put
+      // no entry in the auxiliary vector, so getauxval() fails with ENOENT.
+      int saved_errno = errno;
+      unsigned long hwcap2 = getauxval(AT_HWCAP2);
+      if (errno == ENOENT) {
+        errno = saved_errno;
+      }
+      return hwcap2;
+    }
     case MUSL_AT_EXECFN:
       // Return 0 as the returned value to
       // //third_party/boringssl/src/crypto/fipsmodule/rand/urandom.c is only

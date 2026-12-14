@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import("//build/config/clang/clang.gni")
+import("//build/config/sanitizers/sanitizers.gni")
 
 config("platform_configuration") {
   configs = [ "//starboard/build/config/modular" ]
@@ -53,14 +54,14 @@ config("platform_configuration") {
     "IN_MEMORY_UPDATES",
   ]
 
-  if (use_asan) {
+  if (is_asan) {
     ldflags += [
       "-fsanitize=address",
 
       # Force linking of the helpers in sanitizer_options.cc
       "-Wl,-u_sanitizer_options_link_helper",
     ]
-  } else if (use_tsan) {
+  } else if (is_tsan) {
     ldflags += [ "-fsanitize=thread" ]
   }
 }

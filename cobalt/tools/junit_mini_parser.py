@@ -21,12 +21,12 @@ import collections
 import json
 import os
 import sys
-from typing import Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 import xml.etree.ElementTree
 
 
 def find_failing_tests(
-    junit_xml_files: list[str]) -> dict[str, list[dict[str, str]]]:
+    junit_xml_files: List[str]) -> Dict[str, List[Dict[str, str]]]:
   """Parses a list of JUnit XML files to find failing test cases.
 
   Args:

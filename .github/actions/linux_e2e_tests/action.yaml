@@ -75,14 +75,8 @@ runs:
         fi
         cd "${SRC_DIR}"
 
-        out_dir="${SRC_DIR}/out/${PLATFORM}_${CONFIG}"
-        if [ -n "${LD_LIBRARY_PATH:-}" ]; then
-          export LD_LIBRARY_PATH="${out_dir}/starboard:${out_dir}:${LD_LIBRARY_PATH}"
-        else
-          export LD_LIBRARY_PATH="${out_dir}/starboard:${out_dir}"
-        fi
-
         # Ensure binaries have executable permissions
+        out_dir="${SRC_DIR}/out/${PLATFORM}_${CONFIG}"
         chmod +x "${out_dir}/cobalt_loader" 2>/dev/null || true
         chmod +x "${out_dir}/loader_app" 2>/dev/null || true
         chmod +x "${out_dir}/elf_loader_sandbox" 2>/dev/null || true
@@ -99,7 +93,7 @@ runs:
 
 
     - name: Archive E2E Test Results
-      if: always()
+      if: ${{ !cancelled() }}
       uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
       with:
         name: ${{ inputs.test_results_key }}_${{ github.run_attempt }}

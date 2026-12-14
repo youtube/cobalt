@@ -1,0 +1,6 @@
+# AOSP nplb exclusions.
+-MultiplePlayerTest.SunnyDay
+# Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.
+-PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*
+# The CI device, an NVIDIA Shield, has no AV1 decoder.
+-SbMediaCanPlayMimeAndKeySystem.MinimumSupport
