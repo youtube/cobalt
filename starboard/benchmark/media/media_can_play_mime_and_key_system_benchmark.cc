@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "starboard/media.h"
@@ -73,7 +74,7 @@ void WarmUpCapabilityCache(const MediaCanPlayBenchmarkConfig& config) {
 
 // Appends a unique `bench_id` attribute to miss MimeSupportabilityCache
 // (KeySystemSupportabilityCache stays warm on platforms that enable it).
-std::vector<std::string> BuildCacheBustingMimes(const char* base_mime,
+std::vector<std::string> BuildCacheBustingMimes(std::string_view base_mime,
                                                 size_t count) {
   static std::atomic<uint64_t> next_bench_id{0};
   std::vector<std::string> unique_mimes;
@@ -108,10 +109,10 @@ void BM_MediaCanPlayMimeAndKeySystem_Uncached(
 
   size_t index = 0;
   for (auto _ : state) {
-    const char* mime = unique_mimes[index++].c_str();
+    const std::string& mime = unique_mimes[index++];
     auto start_time = std::chrono::steady_clock::now();
     SbMediaSupportType support =
-        SbMediaCanPlayMimeAndKeySystem(mime, config.key_system);
+        SbMediaCanPlayMimeAndKeySystem(mime.c_str(), config.key_system);
     auto end_time = std::chrono::steady_clock::now();
     ::benchmark::DoNotOptimize(support);
 
