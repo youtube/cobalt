@@ -109,7 +109,7 @@ TEST_F(CobaltContentBrowserClientTest, ParseAndApplyH5vccSettingsForTesting) {
 
   ParseAndApplyH5vccSettingsForTesting("Foo=1234;Bar=Baz", instance);
 
-  const auto& settings = instance->GetSettings();
+  const auto settings = instance->GetSettings();
   auto it1 = settings.find("Foo");
   ASSERT_NE(it1, settings.end());
   EXPECT_EQ(std::get<int64_t>(it1->second), 1234);
