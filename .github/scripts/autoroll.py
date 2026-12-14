@@ -71,6 +71,22 @@ def main():
 
   limit_reached = False
   for sha, title, pr_num in commits_to_target:
+    # In label mode, resolve PR number from mergeCommit SHA so PRs whose
+    # squash commit subject omitted or altered the trailing (#PR) suffix are
+    # recognized, and reject subject-parsed (#PR) fallbacks when the candidate
+    # PR's recorded mergeCommit SHA contradicts this commit.
+    if args.mode == 'label':
+      sha_pr = lib.get_pr_num_by_sha(sha)
+      if sha_pr is not None:
+        if pr_num is not None and pr_num != sha_pr:
+          title = f'{title} (#{pr_num})'
+        pr_num = sha_pr
+      elif pr_num is not None:
+        expected_sha = lib.get_sha_by_pr_num(pr_num)
+        if expected_sha is not None and expected_sha != sha.lower():
+          title = f'{title} (#{pr_num})'
+          pr_num = None
+
     identifier = f'- #{pr_num}' if pr_num else f'- {sha}'
 
     conflict_branch = (f'autoroll-{args.source_branch}-to-'
