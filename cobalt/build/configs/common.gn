@@ -114,3 +114,7 @@ use_mold = false
 # Disable Media Remoting (Casting / Remoter Mojo endpoints) for Cobalt.
 enable_media_remoting = false
 enable_media_remoting_rpc = false
+
+# Disable on-device model service and Android MLKit AICore integration.
+use_on_device_model_service = false
+use_mlkit_for_aicore = false
