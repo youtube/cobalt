@@ -57,6 +57,20 @@
 #include "third_party/abseil-cpp/absl/types/optional.h"
 #include "url/origin.h"
 
+#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+#include "base/functional/callback_helpers.h"
+#include "cobalt/browser/proxy_server_support.h"
+#include "content/public/browser/render_process_host.h"
+#include "gin/public/isolate_holder.h"
+#include "gin/test/v8_test.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_anonymization_key.h"
+#include "net/proxy_resolution/proxy_config.h"
+#include "net/proxy_resolution/proxy_info.h"
+#include "services/proxy_resolver/public/mojom/proxy_resolver.mojom.h"
+#include "url/gurl.h"
+#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+
 namespace cobalt {
 namespace {
 
@@ -757,5 +771,1222 @@ TEST_F(CobaltContentBrowserClientHeaderTest,
   task_environment_.RunUntilIdle();
 }
 
+<<<<<<< ours
+=======
+// A helper observer implementation for PlatformServiceObserver that captures
+// received data and signals a closure when data is received.
+//
+// Lifetime: Owned by the test method, typically matching the duration of the
+// test.
+// Threading: Affine to the thread where it is constructed (the UI thread in
+// these tests).
+class TestPlatformServiceObserver
+    : public h5vcc_platform_service::mojom::PlatformServiceObserver {
+ public:
+  explicit TestPlatformServiceObserver(base::OnceClosure on_received)
+      : on_received_(std::move(on_received)) {}
+
+  void OnDataReceived(base::span<const uint8_t> data) override {
+    received_data_.assign(data.begin(), data.end());
+    if (on_received_) {
+      std::move(on_received_).Run();
+    }
+  }
+
+  const std::vector<uint8_t>& received_data() const { return received_data_; }
+
+ private:
+  std::vector<uint8_t> received_data_;
+  base::OnceClosure on_received_;
+};
+
+// Test fixture for testing H5vccPlatformService binding and execution,
+// verifying both UI-thread and off-UI-thread configurations.
+//
+// Lifetime: Created and destroyed by the gtest framework for each test case.
+// Threading: Affine to the main test thread (UI thread).
+class CobaltPlatformServiceBinderTest : public content::ShellTestBase {
+ protected:
+  struct FakeServiceState {
+    void* context = nullptr;
+    ReceiveMessageCallback receive_callback = nullptr;
+    bool has_on_ui_thread = false;
+    bool has_on_service_thread = false;
+    bool open_on_ui_thread = false;
+    bool open_on_service_thread = false;
+    bool send_on_ui_thread = false;
+    bool send_on_service_thread = false;
+    bool close_on_ui_thread = false;
+    bool close_on_service_thread = false;
+    bool wait_for_ui_thread_in_send = false;
+    bool ui_thread_task_ran_during_send = false;
+    bool fail_open = false;
+    bool fail_send_invalid_state = false;
+    std::vector<uint8_t> sync_message_on_open;
+    base::OnceClosure on_close;
+  };
+
+  static FakeServiceState*& CurrentState() {
+    static FakeServiceState* s_state = nullptr;
+    return s_state;
+  }
+
+  static bool FakeHas(const char* name) {
+    auto* state = CurrentState();
+    state->has_on_ui_thread =
+        content::BrowserThread::CurrentlyOn(content::BrowserThread::UI);
+    state->has_on_service_thread =
+        h5vcc_platform_service::GetPlatformServiceTaskRunner()
+            ->BelongsToCurrentThread();
+    return std::strcmp(name, "test.Service") == 0;
+  }
+
+  static CobaltExtensionPlatformService FakeOpen(
+      void* context,
+      const char* /*name*/,
+      ReceiveMessageCallback receive_callback) {
+    auto* state = CurrentState();
+    state->context = context;
+    state->receive_callback = receive_callback;
+    state->open_on_ui_thread =
+        content::BrowserThread::CurrentlyOn(content::BrowserThread::UI);
+    state->open_on_service_thread =
+        h5vcc_platform_service::GetPlatformServiceTaskRunner()
+            ->BelongsToCurrentThread();
+    if (state->fail_open) {
+      return kCobaltExtensionPlatformServiceInvalid;
+    }
+    if (!state->sync_message_on_open.empty() && receive_callback) {
+      receive_callback(context, state->sync_message_on_open.data(),
+                       state->sync_message_on_open.size());
+    }
+    return reinterpret_cast<CobaltExtensionPlatformService>(state);
+  }
+
+  static void FakeClose(CobaltExtensionPlatformService /*service*/) {
+    auto* state = CurrentState();
+    state->close_on_ui_thread =
+        content::BrowserThread::CurrentlyOn(content::BrowserThread::UI);
+    state->close_on_service_thread =
+        h5vcc_platform_service::GetPlatformServiceTaskRunner()
+            ->BelongsToCurrentThread();
+    if (state->on_close) {
+      std::move(state->on_close).Run();
+    }
+  }
+
+  static void* FakeSend(CobaltExtensionPlatformService /*service*/,
+                        const void* data,
+                        uint64_t length,
+                        uint64_t* output_length,
+                        bool* invalid_state) {
+    auto* state = CurrentState();
+    state->send_on_ui_thread =
+        content::BrowserThread::CurrentlyOn(content::BrowserThread::UI);
+    state->send_on_service_thread =
+        h5vcc_platform_service::GetPlatformServiceTaskRunner()
+            ->BelongsToCurrentThread();
+    if (state->fail_send_invalid_state) {
+      *invalid_state = true;
+      const char kErr[] = "custom invalid state";
+      *output_length = sizeof(kErr) - 1;
+      void* out = malloc(*output_length);
+      std::memcpy(out, kErr, *output_length);
+      return out;
+    }
+    if (state->wait_for_ui_thread_in_send && !state->send_on_ui_thread) {
+      base::WaitableEvent ui_event;
+      content::GetUIThreadTaskRunner({})->PostTask(
+          FROM_HERE, base::BindLambdaForTesting([&] {
+            state->ui_thread_task_ran_during_send = true;
+            ui_event.Signal();
+          }));
+      base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+      ui_event.Wait();
+    }
+    if (state->receive_callback && length > 0) {
+      state->receive_callback(state->context, data, length);
+    }
+    *invalid_state = false;
+    *output_length = length;
+    if (length == 0) {
+      return nullptr;
+    }
+    void* out = malloc(length);
+    std::memcpy(out, data, length);
+    return out;
+  }
+
+  void SetUp() override {
+    content::ShellTestBase::SetUp();
+    CurrentState() = &state_;
+    h5vcc_platform_service::PlatformServiceImpl::
+        SetPlatformServiceApiForTesting(&kFakeApi);
+    content::WebContents::CreateParams create_params(browser_context());
+    web_contents_.reset(content::TestWebContents::Create(create_params));
+  }
+
+  void TearDown() override {
+    web_contents_.reset();
+    base::RunLoop flush_loop;
+    h5vcc_platform_service::GetPlatformServiceTaskRunner()->PostTask(
+        FROM_HERE, flush_loop.QuitClosure());
+    flush_loop.Run();
+    h5vcc_platform_service::PlatformServiceImpl::
+        SetPlatformServiceApiForTesting(nullptr);
+    h5vcc_platform_service::ResetPlatformServiceTaskRunnerForTesting();
+    CurrentState() = nullptr;
+    content::ShellTestBase::TearDown();
+  }
+
+  mojo::Remote<h5vcc_platform_service::mojom::H5vccPlatformServiceManager>
+  BindManager() {
+    content::RenderFrameHost* rfh = web_contents_->GetPrimaryMainFrame();
+    mojo::BinderMapWithContext<content::RenderFrameHost*> binder_map;
+    PopulateCobaltFrameBinders(std::nullopt, rfh, &binder_map);
+
+    mojo::Remote<h5vcc_platform_service::mojom::H5vccPlatformServiceManager>
+        manager;
+    mojo::GenericPendingReceiver generic_receiver(
+        manager.BindNewPipeAndPassReceiver());
+    EXPECT_TRUE(binder_map.TryBind(rfh, &generic_receiver));
+    return manager;
+  }
+
+  void ExercisePlatformService(bool wait_for_ui_thread_in_send) {
+    base::HistogramTester histogram_tester;
+    auto manager = BindManager();
+
+    base::RunLoop has_loop;
+    bool exists = false;
+    manager->Has("test.Service", base::BindLambdaForTesting([&](bool result) {
+                   exists = result;
+                   has_loop.Quit();
+                 }));
+    has_loop.Run();
+    EXPECT_TRUE(exists);
+    histogram_tester.ExpectTotalCount("Cobalt.PlatformService.Has.DurationUs",
+                                      1);
+
+    base::RunLoop receive_loop;
+    TestPlatformServiceObserver observer_impl(receive_loop.QuitClosure());
+    mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+        observer_receiver(&observer_impl);
+    mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+
+    base::RunLoop open_loop;
+    manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                  service.BindNewPipeAndPassReceiver(),
+                  open_loop.QuitClosure());
+    open_loop.Run();
+    histogram_tester.ExpectUniqueSample("Cobalt.PlatformService.Open.Success",
+                                        true, 1);
+    histogram_tester.ExpectTotalCount("Cobalt.PlatformService.Open.DurationUs",
+                                      1);
+
+    state_.wait_for_ui_thread_in_send = wait_for_ui_thread_in_send;
+    const std::vector<uint8_t> payload = {1, 2, 3};
+    base::RunLoop send_loop;
+    service->Send(payload, base::BindLambdaForTesting(
+                               [&](std::optional<mojo_base::BigBuffer> response,
+                                   const std::optional<std::string>& error) {
+                                 EXPECT_TRUE(response.has_value());
+                                 EXPECT_FALSE(error.has_value());
+                                 send_loop.Quit();
+                               }));
+    send_loop.Run();
+    receive_loop.Run();
+    EXPECT_EQ(observer_impl.received_data(), payload);
+    histogram_tester.ExpectUniqueSample(
+        "Cobalt.PlatformService.Send.Status",
+        h5vcc_platform_service::PlatformServiceSendStatus::kSuccess, 1);
+    histogram_tester.ExpectTotalCount("Cobalt.PlatformService.Send.DurationUs",
+                                      1);
+
+    base::RunLoop close_loop;
+    state_.on_close = close_loop.QuitClosure();
+    service.reset();
+    close_loop.Run();
+  }
+
+  static constexpr CobaltExtensionPlatformServiceApi kFakeApi = {
+      kCobaltExtensionPlatformServiceName,
+      1,
+      &FakeHas,
+      &FakeOpen,
+      &FakeClose,
+      &FakeSend,
+  };
+
+  FakeServiceState state_;
+  std::unique_ptr<content::WebContents> web_contents_;
+};
+
+TEST_F(CobaltPlatformServiceBinderTest, RunsOnUiThreadByDefault) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kCobaltPlatformServicesOffUiThread);
+
+  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/false);
+
+  EXPECT_TRUE(state_.has_on_ui_thread);
+  EXPECT_FALSE(state_.has_on_service_thread);
+  EXPECT_TRUE(state_.open_on_ui_thread);
+  EXPECT_FALSE(state_.open_on_service_thread);
+  EXPECT_TRUE(state_.send_on_ui_thread);
+  EXPECT_FALSE(state_.send_on_service_thread);
+  EXPECT_TRUE(state_.close_on_ui_thread);
+  EXPECT_FALSE(state_.close_on_service_thread);
+}
+
+TEST_F(CobaltPlatformServiceBinderTest, RunsOnServiceThreadWhenEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltPlatformServicesOffUiThread);
+
+  ExercisePlatformService(/*wait_for_ui_thread_in_send=*/true);
+
+  EXPECT_FALSE(state_.has_on_ui_thread);
+  EXPECT_TRUE(state_.has_on_service_thread);
+  EXPECT_FALSE(state_.open_on_ui_thread);
+  EXPECT_TRUE(state_.open_on_service_thread);
+  EXPECT_FALSE(state_.send_on_ui_thread);
+  EXPECT_TRUE(state_.send_on_service_thread);
+  EXPECT_TRUE(state_.ui_thread_task_ran_during_send);
+  EXPECT_FALSE(state_.close_on_ui_thread);
+  EXPECT_TRUE(state_.close_on_service_thread);
+}
+
+TEST_F(CobaltPlatformServiceBinderTest,
+       ClosesOpenServiceWhenWebContentsDestroyedOffUiThread) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltPlatformServicesOffUiThread);
+
+  auto manager = BindManager();
+  TestPlatformServiceObserver observer_impl{base::DoNothing()};
+  mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+      observer_receiver(&observer_impl);
+  mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+
+  base::RunLoop open_loop;
+  manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                service.BindNewPipeAndPassReceiver(), open_loop.QuitClosure());
+  open_loop.Run();
+  EXPECT_TRUE(state_.open_on_service_thread);
+
+  base::RunLoop close_loop;
+  state_.on_close = close_loop.QuitClosure();
+  // Destroy the WebContents while |service| and |manager| remotes remain bound.
+  web_contents_.reset();
+  close_loop.Run();
+
+  EXPECT_FALSE(state_.close_on_ui_thread);
+  EXPECT_TRUE(state_.close_on_service_thread);
+}
+
+TEST_F(CobaltPlatformServiceBinderTest,
+       DisconnectsPipeWhenOpenStarboardServiceFails) {
+  for (bool off_ui_thread : {false, true}) {
+    base::test::ScopedFeatureList feature_list;
+    if (off_ui_thread) {
+      feature_list.InitAndEnableFeature(
+          features::kCobaltPlatformServicesOffUiThread);
+    } else {
+      feature_list.InitAndDisableFeature(
+          features::kCobaltPlatformServicesOffUiThread);
+    }
+
+    content::WebContents::CreateParams create_params(browser_context());
+    web_contents_.reset(content::TestWebContents::Create(create_params));
+    state_ = FakeServiceState{};
+    state_.fail_open = true;
+    base::HistogramTester histogram_tester;
+
+    auto manager = BindManager();
+    TestPlatformServiceObserver observer_impl{base::DoNothing()};
+    mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+        observer_receiver(&observer_impl);
+    mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+    auto service_receiver = service.BindNewPipeAndPassReceiver();
+
+    base::RunLoop disconnect_loop;
+    service.set_disconnect_handler(disconnect_loop.QuitClosure());
+
+    base::RunLoop open_loop;
+    manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                  std::move(service_receiver), open_loop.QuitClosure());
+    open_loop.Run();
+    disconnect_loop.Run();
+
+    EXPECT_FALSE(service.is_connected());
+    histogram_tester.ExpectUniqueSample("Cobalt.PlatformService.Open.Success",
+                                        false, 1);
+  }
+}
+
+TEST_F(CobaltPlatformServiceBinderTest, RejectsNullRenderFrameHostBinding) {
+  for (bool off_ui_thread : {false, true}) {
+    base::test::ScopedFeatureList feature_list;
+    if (off_ui_thread) {
+      feature_list.InitAndEnableFeature(
+          features::kCobaltPlatformServicesOffUiThread);
+    } else {
+      feature_list.InitAndDisableFeature(
+          features::kCobaltPlatformServicesOffUiThread);
+    }
+
+    mojo::Remote<h5vcc_platform_service::mojom::H5vccPlatformServiceManager>
+        manager;
+    auto manager_receiver = manager.BindNewPipeAndPassReceiver();
+    base::RunLoop disconnect_loop;
+    manager.set_disconnect_handler(disconnect_loop.QuitClosure());
+
+    h5vcc_platform_service::H5vccPlatformServiceManagerImpl::GetOrCreate(
+        /*render_frame_host=*/nullptr, std::move(manager_receiver));
+    disconnect_loop.Run();
+    EXPECT_FALSE(manager.is_connected());
+  }
+}
+
+TEST_F(CobaltPlatformServiceBinderTest,
+       HandlesSendEdgeCasesAndSynchronousReceiveInOpen) {
+  base::test::ScopedFeatureList feature_list(
+      features::kCobaltPlatformServicesOffUiThread);
+  base::HistogramTester histogram_tester;
+
+  state_.sync_message_on_open = {9, 8, 7};
+  base::RunLoop sync_receive_loop;
+  TestPlatformServiceObserver observer_impl(sync_receive_loop.QuitClosure());
+  mojo::Receiver<h5vcc_platform_service::mojom::PlatformServiceObserver>
+      observer_receiver(&observer_impl);
+  mojo::Remote<h5vcc_platform_service::mojom::PlatformService> service;
+
+  auto manager = BindManager();
+  base::RunLoop open_loop;
+  manager->Open("test.Service", observer_receiver.BindNewPipeAndPassRemote(),
+                service.BindNewPipeAndPassReceiver(), open_loop.QuitClosure());
+  open_loop.Run();
+  sync_receive_loop.Run();
+  EXPECT_EQ(observer_impl.received_data(), state_.sync_message_on_open);
+
+  // 1. Zero-length Send payload / response returns an empty BigBuffer.
+  {
+    base::RunLoop send_loop;
+    service->Send({}, base::BindLambdaForTesting(
+                          [&](std::optional<mojo_base::BigBuffer> response,
+                              const std::optional<std::string>& error) {
+                            ASSERT_TRUE(response.has_value());
+                            EXPECT_EQ(response->size(), 0u);
+                            EXPECT_FALSE(error.has_value());
+                            send_loop.Quit();
+                          }));
+    send_loop.Run();
+  }
+
+  // 2. Payload exceeding kCobaltExtensionPlatformServiceMaxMessageLength is
+  // rejected with "Message too large".
+  {
+    std::vector<uint8_t> oversized(
+        kCobaltExtensionPlatformServiceMaxMessageLength + 1, 0x42);
+    base::RunLoop send_loop;
+    service->Send(
+        oversized,
+        base::BindLambdaForTesting(
+            [&](std::optional<mojo_base::BigBuffer> response,
+                const std::optional<std::string>& error) {
+              EXPECT_FALSE(response.has_value());
+              EXPECT_EQ(error, std::optional<std::string>("Message too large"));
+              send_loop.Quit();
+            }));
+    send_loop.Run();
+  }
+
+  // 3. Starboard invalid_state propagates custom error message.
+  {
+    state_.fail_send_invalid_state = true;
+    base::RunLoop send_loop;
+    service->Send(std::vector<uint8_t>{1},
+                  base::BindLambdaForTesting(
+                      [&](std::optional<mojo_base::BigBuffer> response,
+                          const std::optional<std::string>& error) {
+                        EXPECT_FALSE(response.has_value());
+                        EXPECT_EQ(error, std::optional<std::string>(
+                                             "custom invalid state"));
+                        send_loop.Quit();
+                      }));
+    send_loop.Run();
+  }
+
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.PlatformService.Send.Status",
+      h5vcc_platform_service::PlatformServiceSendStatus::kSuccess, 1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.PlatformService.Send.Status",
+      h5vcc_platform_service::PlatformServiceSendStatus::kMessageTooLarge, 1);
+  histogram_tester.ExpectBucketCount(
+      "Cobalt.PlatformService.Send.Status",
+      h5vcc_platform_service::PlatformServiceSendStatus::kStarboardInvalidState,
+      1);
+
+  base::RunLoop close_loop;
+  state_.on_close = close_loop.QuitClosure();
+  service.reset();
+  close_loop.Run();
+}
+
+#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+TEST_F(CobaltContentBrowserClientTest, ConfigureProxyFromCommandLine) {
+  // Default: no proxy switches leaves NetworkContextParams unchanged.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    EXPECT_FALSE(params->initial_proxy_config.has_value());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+
+  // Invalid --proxy-pac-url is ignored.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyPacUrlSwitch, "not a valid url");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    EXPECT_FALSE(params->initial_proxy_config.has_value());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+
+  // Valid --proxy-pac-url takes precedence over --proxy-server and binds the
+  // in-process proxy resolver factory.
+  {
+    constexpr char kPacUrl[] = "http://localhost:10610/google/pac";
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyPacUrlSwitch, kPacUrl);
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyServerSwitch, "localhost:8080");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    ASSERT_TRUE(params->initial_proxy_config.has_value());
+    EXPECT_TRUE(params->initial_proxy_config->value().has_pac_url());
+    EXPECT_EQ(params->initial_proxy_config->value().pac_url(), GURL(kPacUrl));
+    EXPECT_TRUE(params->proxy_resolver_factory.is_valid());
+    params->proxy_resolver_factory.reset();
+    task_environment_.RunUntilIdle();
+  }
+
+  // Manual --proxy-server without --proxy-pac-url does not bind PAC resolver.
+  {
+    base::test::ScopedCommandLine scoped_command_line;
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyServerSwitch, "localhost:8080");
+    scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        browser::kProxyBypassListSwitch, "localhost");
+    auto params = network::mojom::NetworkContextParams::New();
+    browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+    ASSERT_TRUE(params->initial_proxy_config.has_value());
+    const net::ProxyConfig& config = params->initial_proxy_config->value();
+    EXPECT_FALSE(config.has_pac_url());
+    EXPECT_EQ(config.proxy_rules().type,
+              net::ProxyConfig::ProxyRules::Type::PROXY_LIST);
+    EXPECT_FALSE(config.proxy_rules().bypass_rules.rules().empty());
+    EXPECT_FALSE(params->proxy_resolver_factory.is_valid());
+  }
+}
+
+class CobaltContentBrowserClientProxyPacTest : public gin::V8Test {
+ protected:
+  struct FactoryClient
+      : proxy_resolver::mojom::ProxyResolverFactoryRequestClient {
+    void ReportResult(int32_t error) override { future.SetValue(error); }
+    void Alert(const std::string&) override {}
+    void OnError(int32_t, const std::string&) override {}
+    void ResolveDns(
+        const std::string&,
+        net::ProxyResolveDnsOperation,
+        const net::NetworkAnonymizationKey&,
+        mojo::PendingRemote<proxy_resolver::mojom::HostResolverRequestClient>)
+        override {}
+    base::test::TestFuture<int32_t> future;
+  };
+
+  struct RequestClient : proxy_resolver::mojom::ProxyResolverRequestClient {
+    void ReportResult(int32_t error, const net::ProxyInfo& info) override {
+      future.SetValue(error, info);
+    }
+    void Alert(const std::string&) override {}
+    void OnError(int32_t, const std::string&) override {}
+    void ResolveDns(
+        const std::string&,
+        net::ProxyResolveDnsOperation,
+        const net::NetworkAnonymizationKey&,
+        mojo::PendingRemote<proxy_resolver::mojom::HostResolverRequestClient>)
+        override {}
+    base::test::TestFuture<int32_t, net::ProxyInfo> future;
+  };
+};
+
+TEST_F(CobaltContentBrowserClientProxyPacTest,
+       DefersUntilV8InitializedAndResolvesPacScript) {
+  ASSERT_TRUE(gin::IsolateHolder::Initialized());
+
+  base::test::ScopedCommandLine scoped_command_line;
+  // Set --lang before SetRunRendererInProcess(true) so it does not query
+  // GetContentClient()->browser()->GetApplicationLocale() in this unit test.
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
+                                                                 "en-US");
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      browser::kProxyPacUrlSwitch, "http://localhost:10610/google/pac");
+
+  const bool was_in_process =
+      content::RenderProcessHost::run_renderer_in_process();
+  content::RenderProcessHost::SetRunRendererInProcess(true);
+  base::ScopedClosureRunner reset_in_process(base::BindOnce(
+      &content::RenderProcessHost::SetRunRendererInProcess, was_in_process));
+
+  auto params = network::mojom::NetworkContextParams::New();
+  browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+  ASSERT_TRUE(params->proxy_resolver_factory.is_valid());
+
+  int v8_init_checks = 0;
+  bool v8_ready = false;
+  base::RunLoop deferred_loop;
+  browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+    if (++v8_init_checks == 2) {
+      deferred_loop.Quit();
+    }
+    return v8_ready && gin::IsolateHolder::Initialized();
+  }));
+  base::ScopedClosureRunner reset_v8_override(
+      base::BindOnce(&browser::SetIsV8InitializedForTesting,
+                     base::RepeatingCallback<bool()>()));
+
+  mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> factory(
+      std::move(params->proxy_resolver_factory));
+  mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+
+  constexpr char kPacScript[] = R"js(
+    function FindProxyForURL(url, host) {
+      if (host === 'localhost') return 'DIRECT';
+      return 'PROXY localhost:11849; DIRECT';
+    }
+  )js";
+  FactoryClient factory_client;
+  mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+      factory_client_receiver(&factory_client);
+  factory->CreateResolver(kPacScript, resolver.BindNewPipeAndPassReceiver(),
+                          factory_client_receiver.BindNewPipeAndPassRemote());
+
+  // Verify CreateResolver defers and retries across the 10ms delay while V8 is
+  // not yet initialized in --single-process mode.
+  deferred_loop.Run();
+  EXPECT_GE(v8_init_checks, 2);
+  EXPECT_FALSE(factory_client.future.IsReady());
+
+  // Once V8 is initialized, the next delayed retry proceeds and creates the
+  // resolver without re-initializing V8.
+  v8_ready = true;
+  ASSERT_EQ(factory_client.future.Get(), net::OK);
+
+  {
+    RequestClient client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverRequestClient> receiver(
+        &client);
+    resolver->GetProxyForUrl(GURL("https://www.youtube.com/tv"),
+                             net::NetworkAnonymizationKey(),
+                             receiver.BindNewPipeAndPassRemote());
+    ASSERT_EQ(client.future.Get<0>(), net::OK);
+    EXPECT_EQ(client.future.Get<1>().ToPacString(),
+              "PROXY localhost:11849;DIRECT");
+  }
+
+  {
+    RequestClient client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverRequestClient> receiver(
+        &client);
+    resolver->GetProxyForUrl(GURL("http://localhost:58525/"),
+                             net::NetworkAnonymizationKey(),
+                             receiver.BindNewPipeAndPassRemote());
+    ASSERT_EQ(client.future.Get<0>(), net::OK);
+    EXPECT_TRUE(client.future.Get<1>().is_direct());
+  }
+}
+
+TEST_F(CobaltContentBrowserClientProxyPacTest,
+       DeferralStopsOnTimeoutAndClientDisconnect) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII("lang",
+                                                                 "en-US");
+  scoped_command_line.GetProcessCommandLine()->AppendSwitchASCII(
+      browser::kProxyPacUrlSwitch, "http://localhost:10610/google/pac");
+
+  const bool was_in_process =
+      content::RenderProcessHost::run_renderer_in_process();
+  content::RenderProcessHost::SetRunRendererInProcess(true);
+  base::ScopedClosureRunner reset_in_process(base::BindOnce(
+      &content::RenderProcessHost::SetRunRendererInProcess, was_in_process));
+
+  auto params = network::mojom::NetworkContextParams::New();
+  browser::ConfigureProxyFromCommandLineIfNeeded(params.get());
+  ASSERT_TRUE(params->proxy_resolver_factory.is_valid());
+
+  mojo::Remote<proxy_resolver::mojom::ProxyResolverFactory> factory(
+      std::move(params->proxy_resolver_factory));
+
+  // 1. Times out with ERR_TIMED_OUT when V8 never initializes.
+  {
+    int v8_init_checks = 0;
+    browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+      ++v8_init_checks;
+      return false;
+    }));
+    browser::SetV8InitWaitTimeoutForTesting(base::Milliseconds(25));
+    base::ScopedClosureRunner reset_overrides(base::BindLambdaForTesting([] {
+      browser::SetIsV8InitializedForTesting(base::RepeatingCallback<bool()>());
+      browser::SetV8InitWaitTimeoutForTesting(std::nullopt);
+    }));
+
+    mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+    FactoryClient factory_client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+        factory_client_receiver(&factory_client);
+    factory->CreateResolver("function FindProxyForURL() { return 'DIRECT'; }",
+                            resolver.BindNewPipeAndPassReceiver(),
+                            factory_client_receiver.BindNewPipeAndPassRemote());
+
+    EXPECT_EQ(factory_client.future.Get(), net::ERR_TIMED_OUT);
+    EXPECT_GE(v8_init_checks, 2);
+  }
+
+  // 2. Stops polling when the request client disconnects while waiting.
+  {
+    int v8_init_checks = 0;
+    base::RunLoop first_check_loop;
+    browser::SetIsV8InitializedForTesting(base::BindLambdaForTesting([&] {
+      if (++v8_init_checks == 1) {
+        first_check_loop.Quit();
+      }
+      return false;
+    }));
+    base::ScopedClosureRunner reset_override(
+        base::BindOnce(&browser::SetIsV8InitializedForTesting,
+                       base::RepeatingCallback<bool()>()));
+
+    mojo::Remote<proxy_resolver::mojom::ProxyResolver> resolver;
+    FactoryClient factory_client;
+    mojo::Receiver<proxy_resolver::mojom::ProxyResolverFactoryRequestClient>
+        factory_client_receiver(&factory_client);
+    factory->CreateResolver("function FindProxyForURL() { return 'DIRECT'; }",
+                            resolver.BindNewPipeAndPassReceiver(),
+                            factory_client_receiver.BindNewPipeAndPassRemote());
+    first_check_loop.Run();
+    ASSERT_EQ(v8_init_checks, 1);
+
+    // Drop the client before the 10ms retry fires; subsequent ticks must not
+    // keep polling V8 initialization.
+    factory_client_receiver.reset();
+    base::RunLoop wait_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, wait_loop.QuitClosure(), base::Milliseconds(25));
+    wait_loop.Run();
+    EXPECT_EQ(v8_init_checks, 1);
+  }
+}
+#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
+
+TEST(CobaltAfterStartupTaskTest,
+     DefaultDisabledPostsImmediatelyAndReportsStartupComplete) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+
+  bool ran = false;
+  client.PostAfterStartupTask(
+      FROM_HERE, base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindLambdaForTesting([&]() { ran = true; }));
+  task_environment.RunUntilIdle();
+  EXPECT_TRUE(ran);
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     EnabledQueuesTasksAcrossThreadsUntilOnMainReadyInFifoOrder) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  EXPECT_FALSE(client.IsBrowserStartupComplete());
+
+  std::vector<int> execution_order;
+  auto main_runner = base::SequencedTaskRunner::GetCurrentDefault();
+
+  client.PostAfterStartupTask(
+      FROM_HERE, main_runner,
+      base::BindLambdaForTesting([&]() { execution_order.push_back(1); }));
+
+  // Post a second after-startup task from a background ThreadPool worker to
+  // verify cross-thread queuing safety.
+  base::WaitableEvent worker_queued;
+  base::ThreadPool::PostTask(FROM_HERE, base::BindLambdaForTesting([&]() {
+                               EXPECT_FALSE(client.IsBrowserStartupComplete());
+                               client.PostAfterStartupTask(
+                                   FROM_HERE, main_runner,
+                                   base::BindLambdaForTesting([&]() {
+                                     execution_order.push_back(2);
+                                   }));
+                               worker_queued.Signal();
+                             }));
+  worker_queued.Wait();
+
+  task_environment.RunUntilIdle();
+  EXPECT_TRUE(execution_order.empty());
+  EXPECT_FALSE(client.IsBrowserStartupComplete());
+
+  // Signal WebApp readiness (`h5vcc.system.notifyMainReady()`).
+  client.OnBrowserStartupComplete();
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+  task_environment.RunUntilIdle();
+  EXPECT_EQ(execution_order, (std::vector<int>{1, 2}));
+
+  // Subsequent PostAfterStartupTask calls post immediately without re-queuing.
+  client.PostAfterStartupTask(
+      FROM_HERE, main_runner,
+      base::BindLambdaForTesting([&]() { execution_order.push_back(3); }));
+  task_environment.RunUntilIdle();
+  EXPECT_EQ(execution_order, (std::vector<int>{1, 2, 3}));
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     FailsafeTimerReleasesFenceBeforeTenSecondMetricsAndClampsUpperBound) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  // Configure an oversized 30s parameter to verify clamping to 9500ms (< 10s
+  // CobaltStorageMetricsHelper delay).
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kCobaltDeferAfterStartupTasks,
+      {{features::kCobaltDeferAfterStartupTasksFailsafeDelay.name, "30s"}});
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  client.StartAfterStartupTaskFailsafeTimer();
+
+  bool ran = false;
+  client.PostAfterStartupTask(
+      FROM_HERE, base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindLambdaForTesting([&]() { ran = true; }));
+
+  task_environment.FastForwardBy(base::Milliseconds(9499));
+  EXPECT_FALSE(client.IsBrowserStartupComplete());
+  EXPECT_FALSE(ran);
+
+  task_environment.FastForwardBy(base::Milliseconds(1));
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+  EXPECT_TRUE(ran);
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     SetBrowserStartupIsCompleteForTestingReleases) {
+  base::test::TaskEnvironment task_environment;
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  bool ran = false;
+  client.PostAfterStartupTask(
+      FROM_HERE, base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindLambdaForTesting([&]() { ran = true; }));
+  task_environment.RunUntilIdle();
+  EXPECT_FALSE(ran);
+
+  client.SetBrowserStartupIsCompleteForTesting();
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+  task_environment.RunUntilIdle();
+  EXPECT_TRUE(ran);
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     CancelDeferredAfterStartupTasksDiscardsWithoutRunning) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  client.StartAfterStartupTaskFailsafeTimer();
+
+  bool main_ran = false;
+  bool worker_ran = false;
+  client.PostAfterStartupTask(
+      FROM_HERE, base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindLambdaForTesting([&]() { main_ran = true; }));
+  scoped_refptr<base::SequencedTaskRunner> worker_runner =
+      base::ThreadPool::CreateSequencedTaskRunner({});
+  client.PostAfterStartupTask(
+      FROM_HERE, worker_runner,
+      base::BindLambdaForTesting([&]() { worker_ran = true; }));
+
+  // Simulate early browser shutdown before `notifyMainReady()` or the failsafe
+  // timer fires: queued startup tasks must be discarded without executing.
+  client.CancelDeferredAfterStartupTasks();
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+
+  task_environment.FastForwardBy(base::Seconds(10));
+  EXPECT_FALSE(main_ran);
+  EXPECT_FALSE(worker_ran);
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     HoldThreadPoolBestEffortFenceHaltsWorkerTasksUntilStartupComplete) {
+  base::test::TaskEnvironment task_environment;
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  client.HoldThreadPoolBestEffortFenceIfDeferred();
+
+  std::atomic<bool> best_effort_ran{false};
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::TaskPriority::BEST_EFFORT},
+      base::BindLambdaForTesting(
+          [&]() { best_effort_ran.store(true, std::memory_order_release); }));
+
+  // `USER_VISIBLE` worker tasks must continue running unblocked while
+  // `BEST_EFFORT` tasks remain held behind the startup fence.
+  base::WaitableEvent user_visible_ran;
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+      base::BindLambdaForTesting([&]() { user_visible_ran.Signal(); }));
+  user_visible_ran.Wait();
+  EXPECT_FALSE(best_effort_ran.load(std::memory_order_acquire));
+
+  client.OnBrowserStartupComplete();
+  task_environment.RunUntilIdle();
+  EXPECT_TRUE(best_effort_ran.load(std::memory_order_acquire));
+}
+
+TEST(CobaltAfterStartupTaskTest,
+     HoldThreadPoolBestEffortFenceReleasesOnFailsafeBeforeTenSecondMetrics) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kCobaltDeferAfterStartupTasks);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  client.HoldThreadPoolBestEffortFenceIfDeferred();
+  client.StartAfterStartupTaskFailsafeTimer();
+
+  // Models `ScheduleCobaltStorageMetricsRecording()` (+10s `BEST_EFFORT`
+  // `ThreadPool` delayed task) on a page that never calls `notifyMainReady()`.
+  bool ten_second_metrics_ran = false;
+  base::ThreadPool::PostDelayedTask(
+      FROM_HERE, {base::TaskPriority::BEST_EFFORT},
+      base::BindLambdaForTesting([&]() { ten_second_metrics_ran = true; }),
+      base::Seconds(10));
+
+  task_environment.FastForwardBy(base::Milliseconds(8500));
+  EXPECT_TRUE(client.IsBrowserStartupComplete());
+  EXPECT_FALSE(ten_second_metrics_ran);
+
+  task_environment.FastForwardBy(base::Milliseconds(1500));
+  EXPECT_TRUE(ten_second_metrics_ran);
+}
+
+void WaitForPmaBackgroundRunner(
+    scoped_refptr<base::SequencedTaskRunner> runner) {
+  base::RunLoop run_loop;
+  runner->PostTaskAndReply(FROM_HERE, base::DoNothing(),
+                           run_loop.QuitClosure());
+  run_loop.Run();
+}
+
+TEST(CobaltStabilityPmaClientTest, HiddenPreloadStartsPausedUntilResumed) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("preload.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/false);
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  EXPECT_EQ(client.stability_pma_flush_controller(), controller);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.ResumeStabilityPmaFlushTimer();
+  task_environment.FastForwardBy(base::Seconds(149));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+  task_environment.FastForwardBy(base::Seconds(1));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+TEST(CobaltStabilityPmaClientTest,
+     PauseBeforeAndAfterInitUpdatesControllerState) {
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath pma_file = temp_dir.GetPath().AppendASCII("pause.pma");
+  base::GlobalHistogramAllocator::CreateWithLocalMemory(
+      128 * 1024, 1, "BrowserStabilityMetrics");
+  base::GlobalHistogramAllocator::Get()->SetPersistentLocation(pma_file);
+
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"", /*is_visible=*/true);
+  // Pausing before controller initialization must carry paused state forward.
+  client.FlushCookiesAndLocalStorageOnPause();
+  StabilityPmaFlushController* controller =
+      client.InitStabilityPmaFlushController();
+  ASSERT_NE(controller, nullptr);
+  scoped_refptr<base::SequencedTaskRunner> bg_runner =
+      controller->background_task_runner();
+
+  controller->OnMetricsLogCloseStarted();
+  controller->OnMetricsLogClosed(base::Minutes(5));
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Focusing clears paused state and arms the midpoint timer (150 s).
+  client.DispatchFocus();
+  task_environment.FastForwardBy(base::Seconds(100));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  // Pausing after init stops the pending midpoint timer and queues a flush once
+  // cookie flushing completes (synchronous here with no StoragePartition).
+  client.FlushCookiesAndLocalStorageOnPause();
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_TRUE(base::PathExists(pma_file));
+  ASSERT_TRUE(base::DeleteFile(pma_file));
+
+  // Wait past the old midpoint deadline while paused to verify it was stopped.
+  task_environment.FastForwardBy(base::Minutes(10));
+  WaitForPmaBackgroundRunner(bg_runner);
+  EXPECT_FALSE(base::PathExists(pma_file));
+
+  client.DestroyStabilityPmaFlushController();
+  EXPECT_EQ(client.stability_pma_flush_controller(), nullptr);
+  WaitForPmaBackgroundRunner(bg_runner);
+  base::GlobalHistogramAllocator::ReleaseForTesting();
+}
+
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+class CobaltContentBrowserClientFieldTrialConfigTest
+    : public CobaltContentBrowserClientTest {
+ protected:
+  void SetUp() override {
+    CobaltContentBrowserClientTest::SetUp();
+    ResetGlobalState();
+  }
+
+  void TearDown() override {
+    ResetGlobalState();
+    CobaltContentBrowserClientTest::TearDown();
+  }
+
+  void ResetGlobalState() {
+    auto* global_features = GlobalFeatures::GetInstance();
+    ASSERT_NE(global_features, nullptr);
+    global_features->experiment_config()->ClearPref(kExperimentConfigFeatures);
+    global_features->experiment_config()->ClearPref(
+        kExperimentConfigFeatureParams);
+    global_features->experiment_config()->ClearPref(
+        kExperimentConfigActiveConfigData);
+    global_features->InitializeActiveConfigData(
+        ExperimentConfigType::kEmptyConfig);
+    global_features->experiment_config_manager()->ResetForTesting();
+    base::FieldTrialParamAssociator::GetInstance()->ClearAllParamsForTesting();
+  }
+
+  void PopulateCachedExperimentConfig() {
+    auto* experiment_config =
+        GlobalFeatures::GetInstance()->experiment_config();
+    base::DictValue feature_map;
+    feature_map.Set(features::kTestFinchFeature.name, true);
+    experiment_config->SetDict(kExperimentConfigFeatures,
+                               std::move(feature_map));
+    base::DictValue param_map;
+    param_map.Set(features::kTestFinchFeatureParam.name, "CachedConfigValue");
+    experiment_config->SetDict(kExperimentConfigFeatureParams,
+                               std::move(param_map));
+    experiment_config->SetString(kExperimentConfigActiveConfigData,
+                                 "cached_active_config_data");
+  }
+
+  base::test::ScopedCommandLine scoped_command_line_;
+  CobaltContentBrowserClient client_{/*startup_timestamp=*/std::nullopt,
+                                     /*deep_link=*/""};
+};
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsAppliesFieldTrialTestingConfig) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kEnableFieldTrialTestingConfig);
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_TRUE(global_features->active_config_data().empty());
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "1");
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kEmptyConfig);
+  global_features->experiment_config_manager()->StoreSafeConfig();
+  EXPECT_FALSE(global_features->experiment_config_manager()
+                   ->has_called_store_safe_config_for_testing());
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kFieldTrialTestingConfig), 1);
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsDisableFieldTrialTestingConfigUsesCache) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kDisableFieldTrialTestingConfig);
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kRegularConfig);
+  EXPECT_EQ(global_features->active_config_data(), "cached_active_config_data");
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "CachedConfigValue");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kRegularConfig), 1);
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsDefaultBehaviorWithoutSwitches) {
+  PopulateCachedExperimentConfig();
+
+  base::HistogramTester histogram_tester;
+  auto feature_list = std::make_unique<base::FeatureList>();
+  client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+  auto* global_features = GlobalFeatures::GetInstance();
+  EXPECT_TRUE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+#if defined(OFFICIAL_BUILD)
+  // Official builds only apply the testing config when explicitly enabled, so
+  // the cached experiment config is used.
+  EXPECT_EQ(
+      global_features->experiment_config_manager()->GetExperimentConfigType(),
+      ExperimentConfigType::kRegularConfig);
+  EXPECT_EQ(global_features->active_config_data(), "cached_active_config_data");
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "CachedConfigValue");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kRegularConfig), 1);
+#else
+  // Non-official builds apply the testing config by default.
+  EXPECT_TRUE(global_features->active_config_data().empty());
+  EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "1");
+  histogram_tester.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kFieldTrialTestingConfig), 1);
+#endif  // defined(OFFICIAL_BUILD)
+}
+
+TEST_F(CobaltContentBrowserClientFieldTrialConfigTest,
+       SetUpCobaltFeaturesAndParamsRespectsFeatureOverridePrecedence) {
+  scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+      variations::switches::kEnableFieldTrialTestingConfig);
+
+  // 1. Command-line overrides (1st) should take precedence over extra feature
+  // overrides (2nd) and FieldTrialTestingConfig (3rd).
+  {
+    auto feature_list = std::make_unique<base::FeatureList>();
+    feature_list->InitFromCommandLine(
+        /*enable_features=*/"",
+        /*disable_features=*/features::kTestFinchFeature.name);
+    feature_list->RegisterExtraFeatureOverrides(
+        {{std::cref(features::kTestFinchFeature),
+          base::FeatureList::OVERRIDE_ENABLE_FEATURE}});
+    client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+    EXPECT_FALSE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+    EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "");
+  }
+
+  ResetGlobalState();
+
+  // 2. Extra feature overrides (2nd) should take precedence over
+  // FieldTrialTestingConfig (3rd).
+  {
+    auto feature_list = std::make_unique<base::FeatureList>();
+    feature_list->InitFromCommandLine(/*enable_features=*/"",
+                                      /*disable_features=*/"");
+    feature_list->RegisterExtraFeatureOverrides(
+        {{std::cref(features::kTestFinchFeature),
+          base::FeatureList::OVERRIDE_DISABLE_FEATURE}});
+    client_.SetUpCobaltFeaturesAndParams(feature_list.get());
+
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatureList(std::move(feature_list));
+
+    EXPECT_FALSE(base::FeatureList::IsEnabled(features::kTestFinchFeature));
+    EXPECT_EQ(features::kTestFinchFeatureParam.Get(), "");
+  }
+}
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+>>>>>>> theirs
 }  // namespace
 }  // namespace cobalt
