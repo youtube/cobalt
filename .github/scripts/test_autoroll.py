@@ -74,6 +74,9 @@ Critical User Journeys (CUJs) Covered:
   subsequently labeled and cherry-picked into the base PR, autoroll re-evaluates
   the candidate, applies it cleanly to the base PR, and cleans up the obsolete
   local and remote conflict branches.
+- CUJ 18: Verbose CLI Flags (-v / --verbose)
+  Enables verbose logging (lib.VERBOSE=True), printing all executed git commands
+  via shlex.join to stderr.
 
 Integration Test Guidelines:
 - All integration tests MUST verify the branch state after the SUT finishes:
@@ -202,9 +205,9 @@ class TestAutorollIntegration(unittest.TestCase):
     self.prs_files.append(prs_path)
     return prs_path
 
-  def run_autoroll(self, args_list):
-    """Runs autoroll.main() capturing stdout, stderr, and exit code."""
-    test_args = ['autoroll.py'] + args_list
+  def run_autoroll(self, args_list, main_fn=None, prog='autoroll.py'):
+    """Runs an autoroll CLI entry point capturing stdout, stderr, and code."""
+    test_args = [prog] + args_list
     captured_stdout = io.StringIO()
     exit_code = 0
     with tempfile.TemporaryFile(mode='w+') as temp_err:
@@ -212,7 +215,7 @@ class TestAutorollIntegration(unittest.TestCase):
         with patch('sys.stdout', captured_stdout):
           with patch('sys.stderr', temp_err):
             try:
-              autoroll.main()
+              (main_fn or autoroll.main)()
             except SystemExit as e:
               exit_code = e.code if isinstance(e.code, int) else 1
       temp_err.seek(0)
@@ -1293,6 +1296,83 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(cb, self.git('branch', '--list', cb).stdout)
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
+
+  def test_cuj18_verbose_cli_flags(self):
+    """CUJ 18: Verbose CLI flags (-v / --verbose) log git commands cleanly."""
+    self.addCleanup(setattr, lib, 'VERBOSE', lib.VERBOSE)
+    self.init_target_branch('staging')
+    self.commit_file('a.txt', 'content a\n', 'Add feature A (#101)')
+    self.git('checkout', 'staging')
+    self.git('checkout', '-b', 'autoroll-main-to-staging')
+
+    base_args = [
+        '--source-branch',
+        'main',
+        '--target-branch',
+        'staging',
+        '--autoroll-file',
+        '.github/AUTOROLL',
+        '--max-commits',
+        '1',
+        '--existing-pr-sha',
+        '',
+        '--mode',
+        'full',
+    ]
+    for extra_args, expected_verbose in (
+        (['--verbose'], True),
+        (['-v'], True),
+        ([], False),
+    ):
+      with self.subTest(extra_args=extra_args):
+        self.git('reset', '--hard', 'staging')
+        exit_code, stdout, stderr = self.run_autoroll(base_args + extra_args)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stdout.strip(), '- #101')
+        self.assertNotIn('Running:', stdout)
+        self.assertEqual(lib.VERBOSE, expected_verbose)
+        if expected_verbose:
+          self.assertIn('Running: git', stderr)
+        else:
+          self.assertNotIn('Running: git', stderr)
+
+    self.assert_working_tree_clean()
+
+  def test_chromium_verbose_cli_flags(self):
+    """Verifies autoroll_chromium.py -v/--verbose flag and stdout safety."""
+    self.addCleanup(setattr, lib, 'VERBOSE', lib.VERBOSE)
+    with patch.dict('sys.modules', {'gerrit_util': MagicMock()}):
+      import autoroll_chromium  # pylint: disable=import-outside-toplevel
+
+    self.init_target_branch('staging')
+    self.git('checkout', 'staging')
+    base_args = [
+        '--source-branch',
+        'main',
+        '--autoroll-file',
+        '.github/AUTOROLL',
+        '--max-commits',
+        '1',
+        '--existing-pr-sha',
+        '',
+    ]
+    for extra_args, expected_verbose in (
+        (['--verbose'], True),
+        (['-v'], True),
+        ([], False),
+    ):
+      with self.subTest(extra_args=extra_args):
+        exit_code, stdout, stderr = self.run_autoroll(
+            base_args + extra_args,
+            main_fn=autoroll_chromium.main,
+            prog='autoroll_chromium.py')
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stdout, '')
+        self.assertEqual(lib.VERBOSE, expected_verbose)
+        if expected_verbose:
+          self.assertIn('Running: git rev-list', stderr)
+        else:
+          self.assertNotIn('Running: git', stderr)
 
 
 if __name__ == '__main__':

@@ -5,9 +5,12 @@ import enum
 import fnmatch
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+
+VERBOSE = False
 
 
 @enum.unique
@@ -24,14 +27,17 @@ def log(msg):
 
 def git(*args):
   """Executes a git command and returns its stdout."""
-  return subprocess.run(['git', *args],
-                        check=True,
-                        stdout=subprocess.PIPE,
-                        text=True,
-                        errors='replace').stdout
+  cmd = ['git', *args]
+  if VERBOSE:
+    log(f'Running: {shlex.join(cmd)}')
+  return subprocess.run(
+      cmd, check=True, stdout=subprocess.PIPE, text=True,
+      errors='replace').stdout
 
 
 def run(cmd, cwd=None):
+  if VERBOSE:
+    log(f'Running: {shlex.join(cmd)}')
   subprocess.run(cmd, check=True, stdout=sys.stderr, cwd=cwd)
 
 
