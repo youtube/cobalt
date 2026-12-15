@@ -23,4 +23,5 @@ cwebp_exe_allowed_visibility = [
   "//chrome/android/*",
   "//clank/android_webview/*",
   "//clank/java/*",
+  "//cobalt/android/*",
 ]

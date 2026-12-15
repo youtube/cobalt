@@ -486,6 +486,10 @@ android_apk("cobalt_apk") {
   # Keep dex compressed; min SDK >= 28 would store it uncompressed and grow the
   # APK.
   uncompress_dex = false
+
+  if (!is_java_debug) {
+    png_to_webp = true
+  }
 }
 
 robolectric_binary("cobalt_coat_junit_tests") {
