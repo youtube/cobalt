@@ -1006,10 +1006,12 @@ def _run_warmup_cycles(args, histograms: list):
         with open(warmup_output_path, 'w', encoding='utf-8') as warmup_file:
           _capture_single_snapshot(ws_url, histograms, args, warmup_file)
     # Background the activity before force-stopping so SimpleCache writes
-    # the-real-index (INDEX_WRITE_REASON_ANDROID_STOPPED) and storage flushes.
-    run_adb_command(
-        _adb_cmd('shell', 'input', 'keyevent', 'KEYCODE_HOME', serial=serial))
-    time.sleep(EXIT_FLUSH_SETTLE_S)
+    # the-real-index (INDEX_WRITE_REASON_ANDROID_STOPPED) and storage flushes,
+    # unless --no-warmup-background simulates an unclean kill.
+    if getattr(args, 'warmup_background', True):
+      run_adb_command(
+          _adb_cmd('shell', 'input', 'keyevent', 'KEYCODE_HOME', serial=serial))
+      time.sleep(EXIT_FLUSH_SETTLE_S)
     stop_package(args.package_name, args.quiet)
 
 
@@ -1197,6 +1199,13 @@ def main():
       '--warmup-output-file',
       help='Optional file path to record a CDP histogram snapshot at the end '
       'of each warmup run.')
+  parser.add_argument(
+      '--no-warmup-background',
+      dest='warmup_background',
+      action='store_false',
+      default=True,
+      help='Force-stop directly at the end of each warmup run without sending '
+      'KEYCODE_HOME first (simulates an unclean exit).')
   parser.add_argument(
       '--port',
       type=int,

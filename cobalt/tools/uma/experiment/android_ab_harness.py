@@ -509,6 +509,8 @@ class Harness:
           f'--warmup-duration-s={warmup_dur}',
           f'--warmup-output-file={w1_path}',
       ]
+      if not getattr(a, 'warmup_background', True):
+        cmd.append('--no-warmup-background')
     if mode == 'wpr' or network in ('record', 'replay'):
       http_port = getattr(a, 'wpr_http_port', DEFAULT_WPR_HTTP_PORT)
       https_port = getattr(a, 'wpr_https_port', DEFAULT_WPR_HTTPS_PORT)
@@ -790,6 +792,13 @@ def parse_args(argv=None):
       type=float,
       default=DEFAULT_WARMUP_DURATION_S,
       help='Duration in seconds for each warmup launch (default: 35.0).')
+  parser.add_argument(
+      '--no-warmup-background',
+      dest='warmup_background',
+      action='store_false',
+      default=True,
+      help='Force-stop directly after warmup runs instead of sending '
+      'KEYCODE_HOME first (simulates an unclean process kill).')
   parser.add_argument(
       '--serial',
       default=os.environ.get('ANDROID_SERIAL'),

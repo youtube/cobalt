@@ -324,6 +324,40 @@ class CdpPullerTest(unittest.TestCase):
       self.assertEqual(parsed['Cobalt.Storage.ProcessIo.StartupWriteKB']['sum'],
                        5600)
 
+  def test_run_warmup_cycles_no_warmup_background_skips_home_key(self):
+    args = mock.MagicMock(
+        warmup_runs=1,
+        warmup_duration_s=1.0,
+        warmup_output_file=None,
+        warmup_background=False,
+        device_id='sabrina:5555',
+        package_name='com.google.android.youtube.tv',
+        platform='android',
+        port=9222,
+        no_dpad_nav=True,
+        nav_end_s=0.0,
+        quiet=True,
+    )
+    with mock.patch.dict(
+        os.environ, {}, clear=False), mock.patch.object(
+            cdp_puller, 'is_package_running_android',
+            return_value=False), mock.patch.object(
+                cdp_puller,
+                '_start_and_wait_for_cobalt_android',
+                return_value=True), mock.patch.object(
+                    cdp_puller,
+                    '_wait_with_android_navigation'), mock.patch.object(
+                        cdp_puller,
+                        'stop_package') as stop_pkg, mock.patch.object(
+                            cdp_puller.time, 'sleep'), mock.patch.object(
+                                cdp_puller,
+                                'run_adb_command',
+                                return_value=('', None)) as run_adb:
+      cdp_puller._run_warmup_cycles(args, [])
+    self.assertFalse(
+        any('KEYCODE_HOME' in c.args[0] for c in run_adb.call_args_list))
+    stop_pkg.assert_called_once_with('com.google.android.youtube.tv', True)
+
 
 if __name__ == '__main__':
   unittest.main()

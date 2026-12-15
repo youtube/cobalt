@@ -961,6 +961,32 @@ class HarnessLogicTest(unittest.TestCase):
     self.assertIn('`Cookie.TimeBlockedOnLoad`', summary)
     self.assertIn('★ `Sql.Database.Success.OpenInternalTime.DIPS`', summary)
 
+  def test_simple_cache_and_migration_enum_labels_and_polarity(self):
+    self.assertEqual(
+        ab_report.polarity('SimpleCache.Http.IndexRestoreTime', 'count'), -1)
+    self.assertEqual(
+        ab_report.polarity('SimpleCache.Http.IndexFileStateOnLoad', 'Fresh'), 1)
+    self.assertEqual(
+        ab_report.polarity('SimpleCache.Http.IndexFileStateOnLoad', 'Stale'),
+        -1)
+    self.assertEqual(
+        ab_report.polarity('SimpleCache.Http.IndexInitializeMethod', 'Loaded'),
+        1)
+    self.assertEqual(
+        ab_report.polarity('SimpleCache.Http.IndexInitializeMethod',
+                           'Recovered'), -1)
+    self.assertEqual(
+        ab_report.polarity('Cobalt.StorageMigration.Outcome', 'FastPath'), 1)
+    self.assertEqual(
+        ab_report.polarity('Cobalt.StorageMigration.Outcome', 'Failed'), -1)
+    self.assertEqual(
+        ab_report.bucket_low_for_stat('FastPath',
+                                      'Cobalt.StorageMigration.Outcome'), 0)
+    self.assertEqual(
+        ab_report.bucket_low_for_stat('Fresh',
+                                      'SimpleCache.Http.IndexFileStateOnLoad'),
+        2)
+
 
 if __name__ == '__main__':
   unittest.main()

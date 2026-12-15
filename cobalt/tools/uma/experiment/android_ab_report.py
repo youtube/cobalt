@@ -136,6 +136,8 @@ LOWER_COUNT_IS_BETTER = (
     'ServiceWorker.Database.OpenResult',
     'SimpleCache.Http.Eviction.EntryCount',
     'SimpleCache.Code.Eviction.EntryCount',
+    'SimpleCache.Http.IndexRestoreTime',
+    'SimpleCache.Code.IndexRestoreTime',
     'Sql.Database.Success.OpenInternalTime.',
     'Sql.Statement.ExecutionTime.',
     'Sql.vfs.SyncTime',
@@ -262,6 +264,50 @@ ENUM_BUCKET_NAMES = {
         0: 'ShaderPrefixMismatch',
         1: 'ShaderPrefixMatched',
     },
+    'SimpleCache.Http.IndexFileStateOnLoad': {
+        0: 'Corrupt',
+        1: 'Stale',
+        2: 'Fresh',
+        3: 'FreshConcurrentUpdates',
+    },
+    'SimpleCache.Code.IndexFileStateOnLoad': {
+        0: 'Corrupt',
+        1: 'Stale',
+        2: 'Fresh',
+        3: 'FreshConcurrentUpdates',
+    },
+    'SimpleCache.Http.IndexInitializeMethod': {
+        0: 'Recovered',
+        1: 'Loaded',
+        2: 'NewCache',
+    },
+    'SimpleCache.Code.IndexInitializeMethod': {
+        0: 'Recovered',
+        1: 'Loaded',
+        2: 'NewCache',
+    },
+    'Cobalt.StorageMigration.Outcome': {
+        0: 'FastPath',
+        1: 'Skipped',
+        2: 'Success',
+        3: 'Failed',
+        4: 'Timeout',
+    },
+    'Cobalt.StorageMigration.ReadResult': {
+        0: 'Success',
+        1: 'PartitionKeyNotDefault',
+        2: 'RecordInvalid',
+        3: 'SizeTooSmall',
+        4: 'DeleteFailed',
+        5: 'ReadMismatch',
+        6: 'HeaderMismatch',
+        7: 'ParseError',
+    },
+    'Cobalt.StorageMigration.SentinelWriteResult': {
+        0: 'Success',
+        1: 'EmptyPath',
+        2: 'WriteFailed',
+    },
 }
 ENUM_BUCKET_POLARITY = {
     ('V8.CompileScript.CacheBehaviour', 'ConsumeCodeCache'):
@@ -285,6 +331,36 @@ ENUM_BUCKET_POLARITY = {
     ('Gpu.GrShaderCacheLoadHitInCache', 'ShaderCacheMiss'):
         -1,
     ('GPU.ShaderLoadPrefixOK', 'ShaderPrefixMismatch'):
+        -1,
+    ('SimpleCache.Http.IndexFileStateOnLoad', 'Fresh'):
+        1,
+    ('SimpleCache.Http.IndexFileStateOnLoad', 'Stale'):
+        -1,
+    ('SimpleCache.Http.IndexFileStateOnLoad', 'Corrupt'):
+        -1,
+    ('SimpleCache.Code.IndexFileStateOnLoad', 'Fresh'):
+        1,
+    ('SimpleCache.Code.IndexFileStateOnLoad', 'Stale'):
+        -1,
+    ('SimpleCache.Code.IndexFileStateOnLoad', 'Corrupt'):
+        -1,
+    ('SimpleCache.Http.IndexInitializeMethod', 'Loaded'):
+        1,
+    ('SimpleCache.Http.IndexInitializeMethod', 'Recovered'):
+        -1,
+    ('SimpleCache.Code.IndexInitializeMethod', 'Loaded'):
+        1,
+    ('SimpleCache.Code.IndexInitializeMethod', 'Recovered'):
+        -1,
+    ('Cobalt.StorageMigration.Outcome', 'FastPath'):
+        1,
+    ('Cobalt.StorageMigration.Outcome', 'Failed'):
+        -1,
+    ('Cobalt.StorageMigration.Outcome', 'Timeout'):
+        -1,
+    ('Cobalt.StorageMigration.SentinelWriteResult', 'Success'):
+        1,
+    ('Cobalt.StorageMigration.SentinelWriteResult', 'WriteFailed'):
         -1,
 }
 _BUCKET_STAT_TO_LOW = {

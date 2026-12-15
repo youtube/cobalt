@@ -103,6 +103,24 @@ class HomeAndWprRecipeTest(unittest.TestCase):
     self.assertIn('--warmup-runs=1', cmd_b)
     self.assertIn('--warmup-duration-s=25.0', cmd_b)
     self.assertIn('--warmup-output-file=/tmp/out/b.w1.txt', cmd_b)
+    self.assertNotIn('--no-warmup-background', cmd_b)
+
+  def test_pull_command_no_warmup_background_passthrough(self):
+    args = ab_harness.parse_args([
+        '--results-dir=/tmp/out',
+        '--experiment=ws14_home',
+        '--mode=homefeed',
+        '--warmup-runs=1',
+        '--no-warmup-background',
+    ])
+    harness = ab_harness.Harness(args, MagicMock())
+    cmd = harness._pull_command(  # pylint: disable=protected-access
+        '',
+        '/tmp/out/a.txt',
+        'homefeed',
+        args.poll_interval_s,
+        warmup_runs=1)
+    self.assertIn('--no-warmup-background', cmd)
 
   def test_validate_run_requires_w1_dump_when_warmup_enabled(self):
     with tempfile.TemporaryDirectory() as tmp:
