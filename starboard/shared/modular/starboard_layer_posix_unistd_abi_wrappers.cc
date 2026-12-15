@@ -148,10 +148,12 @@ int musl_unlink_flag_to_platform_flag(int musl_flag) {
 }
 }  // namespace
 
+// On AOSP, -Wl,--wrap=alarm routes this to posix_emu's `__wrap_alarm()`.
 unsigned int __abi_wrap_alarm(unsigned int seconds) {
   return alarm(seconds);
 }
 
+// On AOSP, -Wl,--wrap=close routes this to posix_emu's `__wrap_close()`.
 int __abi_wrap_close(int fildes) {
   return close(fildes);
 }
