@@ -41,9 +41,9 @@ def main():
     sys.exit(1)
 
   if args.existing_pr_sha:
-    lib.run(['git', 'fetch', 'origin', args.existing_pr_sha])
-    commit_title = lib.get_out(
-        ['git', 'log', '-1', args.existing_pr_sha, '--format=%s']).strip()
+    lib.git('fetch', 'origin', args.existing_pr_sha)
+    commit_title = lib.git('log', '-1', args.existing_pr_sha,
+                           '--format=%s').strip()
     if commit_title.startswith('CONFLICTED'):
       lib.log('Autoroll branch has a resolved CONFLICTED commit. '
               'Squash and merge before autoroll will continue.')
@@ -64,10 +64,8 @@ def main():
   target_label = f'cp-{args.target_branch}'
   commits_added = []
   existing_refs = set(
-      lib.get_out([
-          'git', 'for-each-ref', '--format=%(refname:short)', 'refs/heads/',
-          'refs/remotes/origin/'
-      ]).splitlines())
+      lib.git('for-each-ref', '--format=%(refname:short)', 'refs/heads/',
+              'refs/remotes/origin/').splitlines())
 
   limit_reached = False
   for sha, title, pr_num in commits_to_target:
@@ -131,9 +129,9 @@ def main():
     if result == lib.CommitStatus.FAILED:
       if not had_conflict_branch:
         lib.log(f'Isolating conflicted commit ({sha}) on {conflict_branch}.')
-        lib.run(['git', 'checkout', '-b', conflict_branch])
+        lib.git('checkout', '-b', conflict_branch)
         cherry_pick(sha, metadata, True, None)
-        lib.run(['git', 'checkout', '-'])
+        lib.git('checkout', '-')
         existing_refs.add(conflict_branch)
       else:
         lib.log(f'Conflicted commit ({sha}) already isolated on '
