@@ -19,6 +19,7 @@ namespace base::features {
 // When enabled, Cobalt will handle TRIM_MEMORY_RUNNING_LOW and
 // TRIM_MEMORY_RUNNING_MODERATE signals as moderate memory pressure on Android.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltEnableModerateMemoryPressure);
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltUseOcclusionForTilePrioritization);
 
 // When enabled, DiscardableSharedMemoryManager does not keep its own long-lived
 // mapping of each discardable segment. In single-process mode the client

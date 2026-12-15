@@ -671,7 +671,14 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       cc::ImageDecodeCacheUtils::GetPersistentCacheBudgetCount();
   settings.decoded_image_persistent_cache_budget_bytes =
       cc::ImageDecodeCacheUtils::GetPersistentCacheBudgetBytes();
-#endif
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltUseOcclusionForTilePrioritization)) {
+    // Deprioritize and free GPU resources for tiles completely occluded
+    // behind opaque foreground overlays via FreeResourcesForOccludedTiles()
+    // under Cobalt's CUTOFF_ALLOW_REQUIRED_ONLY memory policy.
+    settings.use_occlusion_for_tile_prioritization = true;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (using_low_memory_policy) {
     // RGBA_4444 textures are only enabled:
