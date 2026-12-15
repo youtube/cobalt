@@ -23,6 +23,8 @@
 #include <mutex>
 #include <vector>
 
+#include "build/build_config.h"
+#include "build/buildflag.h"
 #include "cobalt/android/jni_headers/VideoSurfaceView_jni.h"
 #include "starboard/android/shared/starboard_bridge.h"
 #include "starboard/common/log.h"
@@ -30,6 +32,7 @@
 #include "starboard/common/once.h"
 #include "starboard/configuration.h"
 #include "starboard/shared/gles/gl_call.h"
+#include "starboard/shared/starboard/features.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -157,6 +160,15 @@ void ClearNativeWindowOnCallingThread(ANativeWindow* native_window) {
   }
 }
 
+bool ShouldClearVideoSurfaceOnCallingThread() {
+#if !BUILDFLAG(IS_STARBOARD)
+  return features::FeatureList::IsEnabled(
+      features::kClearVideoSurfaceOnCallingThread);
+#else  // !BUILDFLAG(IS_STARBOARD)
+  return false;
+#endif  // !BUILDFLAG(IS_STARBOARD)
+}
+
 }  // namespace
 
 void JNI_VideoSurfaceView_OnVideoSurfaceChanged(
@@ -224,14 +236,11 @@ void VideoSurfaceHolder::CleanUpVideoSurface(
     return;
   }
 
-  if (gpu_provider) {
+  if (!gpu_provider || ShouldClearVideoSurfaceOnCallingThread()) {
+    ClearNativeWindowOnCallingThread(g_native_video_window);
+  } else {
     gpu_provider->gles_context_runner(gpu_provider, &ClearNativeWindow,
                                       g_native_video_window);
-  } else {
-    // TODO(b/593642503): Temporarily just clear the video surface on the
-    // calling thread when |gpu_provider| is null. Verify whether we can always
-    // clear it on the calling thread.
-    ClearNativeWindowOnCallingThread(g_native_video_window);
   }
 }
 

@@ -116,6 +116,12 @@ STARBOARD_FEATURE(kAreaBasedVideoBufferBudget,
                   "AreaBasedVideoBufferBudget",
                   false)
 
+// Clears the punch-out video surface on the calling thread instead of posting
+// to the GPU thread.
+STARBOARD_FEATURE(kClearVideoSurfaceOnCallingThread,
+                  "ClearVideoSurfaceOnCallingThread",
+                  false)
+
 // Set the following variable to true to enable av1 startup optimization.
 STARBOARD_FEATURE(kEnableAv1StartupOptimization,
                   "EnableAv1StartupOptimization",
