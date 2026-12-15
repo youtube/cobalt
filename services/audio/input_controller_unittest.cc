@@ -31,7 +31,6 @@
 #include "media/base/audio_glitch_info.h"
 #include "media/base/audio_processing.h"
 #include "media/base/media_switches.h"
-#include "third_party/tflite/src/tensorflow/lite/model_builder.h"
 #if BUILDFLAG(CHROME_WIDE_ECHO_CANCELLATION)
 #include "media/webrtc/voice_isolation/voice_isolation.h"
 #endif
@@ -44,12 +43,12 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/flatbuffers/src/include/flatbuffers/flatbuffers.h"
-#include "third_party/tflite/src/tensorflow/lite/model_builder.h"
 
 #if BUILDFLAG(CHROME_WIDE_ECHO_CANCELLATION)
 #include "media/webrtc/ml_model_handle.h"  // nogncheck
 #include "media/webrtc/voice_isolation/voice_isolation.h"
 #include "services/audio/ml_model_manager.h"
+#include "third_party/tflite/src/tensorflow/lite/model_builder.h"
 #endif
 
 using ::testing::_;

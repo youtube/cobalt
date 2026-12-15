@@ -176,6 +176,12 @@ webrtc_public_deps = [
   "//third_party/webrtc/system_wrappers",
   "//third_party/webrtc/video:null_video_decoder",
 ]
+if (is_cobalt) {
+  webrtc_public_deps -= [
+    "//third_party/webrtc/api/audio:neural_residual_echo_estimator_creator",
+    "//third_party/webrtc/api/audio:tflite_model_handle",
+  ]
+}
 if (defined(rtc_exclude_system_time) && rtc_exclude_system_time) {
   webrtc_public_deps += [ ":system_time" ]
 }

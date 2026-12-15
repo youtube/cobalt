@@ -391,7 +391,10 @@ source_set("browser") {
   ]
 
   if (is_cobalt) {
-    deps -= [ "//components/language_detection/content/common" ]
+    deps -= [
+      "//components/language_detection/content/common",
+      "//components/optimization_guide/core",
+    ]
   }
 
   public_deps = [
@@ -3745,6 +3748,12 @@ source_set("browser") {
         "service_worker/service_worker_usb_delegate_observer.cc",
         "service_worker/service_worker_usb_delegate_observer.h",
       ]
+      if (!is_fuchsia) {
+        sources -= [
+          "speech/on_device_speech_recognition_engine_impl.cc",
+          "speech/on_device_speech_recognition_engine_impl.h",
+        ]
+      }
     }
   }
   if (!enable_devtools_backend) {

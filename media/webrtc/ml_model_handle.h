@@ -7,13 +7,16 @@
 
 #include "base/component_export.h"
 #include "base/memory/ref_counted.h"
+#include "build/build_config.h"
 
+#if !BUILDFLAG(IS_COBALT)
 // third_party/flatbuffers/ used by third_party/tflite has 64-bit truncation
 // issues on 32-bit platforms.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wshorten-64-to-32"
 #include "third_party/tflite/src/tensorflow/lite/model_builder.h"
 #pragma clang diagnostic pop
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace media {
 
@@ -22,9 +25,11 @@ namespace media {
 class COMPONENT_EXPORT(MEDIA_WEBRTC) MlModelHandle
     : public base::RefCountedThreadSafe<MlModelHandle> {
  public:
+#if !BUILDFLAG(IS_COBALT)
   // Returns a reference to a TFLite model, valid for the lifetime of the
   // ModelHandle.
   virtual const tflite::FlatBufferModel& Get() = 0;
+#endif  // !BUILDFLAG(IS_COBALT)
 
  protected:
   friend class base::RefCountedThreadSafe<MlModelHandle>;

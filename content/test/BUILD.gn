@@ -3770,6 +3770,16 @@ test("content_unittests") {
         "//components/soda:utils",
         "//media/mojo/mojom:speech_recognition",
       ]
+      if (is_cobalt) {
+        sources -= [
+          "../browser/speech/on_device_speech_recognition_engine_unittest.cc",
+        ]
+        deps -= [
+          "//components/optimization_guide/core:ondevice",
+          "//components/optimization_guide/proto:optimization_guide_proto",
+          "//components/optimization_guide/public/mojom",
+        ]
+      }
     }
 
     if (!enable_devtools_backend) {

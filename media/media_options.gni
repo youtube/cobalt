@@ -393,7 +393,7 @@ declare_args() {
   # Currently it is available on Win, Mac and Linux, since it requires the audio
   # service to run in a separate process.
   chrome_wide_echo_cancellation_supported = is_win || is_mac || is_linux
-  if (is_cobalt && use_starboard_media) {
+  if (is_cobalt) {
     chrome_wide_echo_cancellation_supported = false
   }
 }
