@@ -1,7 +1,4 @@
--MediaServiceTest.*
--MediaTypeConvertersTest.ConvertDecoderBuffer_*
--MojoAudioDecoderTest.*
--MojoDecoderBufferConverterTest.*
--MojoDecryptorTest.*
--MojoDemuxerStreamAdapterTest.*
--MojoVideoDecoderIntegrationTest.*
+-MediaServiceTest.Idling
+-MediaServiceTest.InitializeRenderer
+-MediaServiceTest.MoreIdling
+-MojoDecoderBufferConverterTest.WriterSidePipeError
