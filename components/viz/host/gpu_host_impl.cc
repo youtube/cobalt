@@ -31,7 +31,9 @@
 #include "gpu/ipc/host/gpu_disk_cache.h"
 #include "gpu/webgpu/dawn_commit_hash.h"
 #include "mojo/public/cpp/bindings/sync_call_restrictions.h"
-#include "services/webnn/host/weights_file_provider.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/webnn/host/weights_file_provider.h"  // nogncheck
+#endif                                                  // !BUILDFLAG(IS_COBALT)
 #include "skia/buildflags.h"
 #include "skia/ext/skia_commit_hash.h"
 #include "ui/gfx/font_render_params.h"
@@ -42,7 +44,7 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "services/webnn/host/execution_provider_initializer.h"
-#include "services/webnn/public/cpp/context_properties.h"
+#include "services/webnn/public/cpp/context_properties.h"  // nogncheck
 #include "services/webnn/public/cpp/ep_device_info.h"
 #include "ui/gfx/win/rendering_window_manager.h"
 #elif BUILDFLAG(IS_MAC)
@@ -888,9 +890,11 @@ void GpuHostImpl::RequestWebNNCompilerContext(
 }
 #endif  // BUILDFLAG(IS_WIN)
 
+#if !BUILDFLAG(IS_COBALT)
 void GpuHostImpl::CreateWebNNWeightsFile(CreateWebNNWeightsFileCallback cb) {
   webnn::CreateWeightsFile(std::move(cb));
 }
+#endif  // !BUILDFLAG(IS_COBALT)
 
 void GpuHostImpl::RecordLogMessage(int32_t severity,
                                    const std::string& header,

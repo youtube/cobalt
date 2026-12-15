@@ -113,9 +113,9 @@
 #include "sandbox/win/src/sandbox.h"
 #endif
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-#include "services/webnn/public/cpp/webnn_sandbox_init.h"
-#endif
+#if (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && !BUILDFLAG(IS_COBALT)
+#include "services/webnn/public/cpp/webnn_sandbox_init.h"  // nogncheck
+#endif  // (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && !BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_CHROMEOS)
 #include "content/child/sandboxed_process_thread_type_handler.h"
@@ -195,9 +195,9 @@ class ContentSandboxHelper : public gpu::GpuSandboxHelper {
 #if BUILDFLAG(IS_WIN)
     media::PreSandboxMediaFoundationInitialization();
 #endif
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+#if (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && !BUILDFLAG(IS_COBALT)
     webnn::PreSandboxWebNNInitialization();
-#endif
+#endif  // (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && !BUILDFLAG(IS_COBALT)
 
     // On Linux, reading system memory doesn't work through the GPU sandbox.
     // This value is cached, so access it here to populate the cache.

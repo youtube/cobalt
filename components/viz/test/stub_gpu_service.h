@@ -63,6 +63,7 @@ class StubGpuService : public mojom::GpuService {
   void CreateVideoEncodeAcceleratorProvider(
       mojo::PendingReceiver<media::mojom::VideoEncodeAcceleratorProvider>
           receiver) override;
+#if !BUILDFLAG(IS_COBALT)
   void BindWebNNContextProvider(
       mojo::PendingReceiver<webnn::mojom::WebNNContextProvider> receiver,
       int32_t client_id,
@@ -71,6 +72,7 @@ class StubGpuService : public mojom::GpuService {
   void BindWebNNServiceIntrospection(
       mojo::PendingReceiver<webnn::mojom::WebNNServiceIntrospection> receiver)
       override;
+#endif  // !BUILDFLAG(IS_COBALT)
   void GetVideoMemoryUsageStats(
       GetVideoMemoryUsageStatsCallback callback) override;
 #if BUILDFLAG(IS_WIN)

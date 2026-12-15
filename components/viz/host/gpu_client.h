@@ -11,6 +11,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/process/process_handle.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/build_config.h"
 #include "components/viz/host/gpu_client_delegate.h"
 #include "components/viz/host/gpu_host_impl.h"
 #include "components/viz/host/viz_host_export.h"
@@ -18,7 +19,9 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "services/viz/public/mojom/gpu.mojom.h"
-#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace viz {
 
@@ -58,9 +61,11 @@ class VIZ_HOST_EXPORT GpuClient : public mojom::Gpu {
   void RemoveDiskCacheHandles();
 
   base::WeakPtr<GpuClient> GetWeakPtr();
+#if !BUILDFLAG(IS_COBALT)
   void BindWebNNContextProvider(
       mojo::PendingReceiver<webnn::mojom::WebNNContextProvider> receiver,
       bool is_incognito);
+#endif  // !BUILDFLAG(IS_COBALT)
 
   void EstablishGpuChannel(EstablishGpuChannelCallback callback) override;
 

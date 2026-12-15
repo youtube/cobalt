@@ -48,7 +48,7 @@
 #if BUILDFLAG(IS_WIN)
 #include "services/viz/privileged/mojom/gl/info_collection_gpu_service.mojom.h"
 #include "services/webnn/public/mojom/ep_package_info.mojom.h"
-#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"
+#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"  // nogncheck
 #include "ui/gfx/mojom/dxgi_info.mojom.h"
 #endif
 
@@ -323,7 +323,9 @@ class VIZ_HOST_EXPORT GpuHostImpl : public mojom::GpuHost,
       mojo::PendingRemote<webnn::mojom::WebNNModelLoader> model_loader_remote)
       override;
 #endif
+#if !BUILDFLAG(IS_COBALT)
   void CreateWebNNWeightsFile(CreateWebNNWeightsFileCallback cb) override;
+#endif  // !BUILDFLAG(IS_COBALT)
 
   // mojom::GpuLogging:
   void RecordLogMessage(int32_t severity,

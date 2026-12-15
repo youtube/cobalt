@@ -115,7 +115,7 @@
 #include "base/win/windows_handle_util.h"
 #include "base/win/windows_version.h"
 #include "content/utility/sandbox_delegate_data.mojom.h"
-#include "content/utility/webnn/webnn_sandbox_init.h"
+#include "content/utility/webnn/webnn_sandbox_init.h"  // nogncheck
 #include "sandbox/policy/win/sandbox_warmup.h"
 #include "sandbox/win/src/sandbox.h"
 #include "services/webnn/public/mojom/webnn_compiler_service.mojom.h"
