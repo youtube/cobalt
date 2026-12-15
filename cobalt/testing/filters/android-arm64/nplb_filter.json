@@ -16,5 +16,8 @@
     "PosixDirectoryOpenTest.*",
     "PosixFileGetPathInfoTest.*",
     "PixelTest.*"
-  ]
+  ],
+  "_reasons": {
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport": "The CI device, an NVIDIA Shield, has no AV1 decoder."
+  }
 }

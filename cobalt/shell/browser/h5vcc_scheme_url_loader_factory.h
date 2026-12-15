@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 
+#include "base/containers/span.h"
 #include "cobalt/shell/browser/splash_cache_reader.h"
 #include "cobalt/shell/embedded_resources/embedded_resources.h"
 #include "content/public/browser/browser_context.h"
@@ -66,8 +67,12 @@ class H5vccSchemeURLLoaderFactory final
   void Clone(mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver)
       override;
 
+  // Returns the built-in resource `name`, e.g., "splash.webm", or an empty span
+  // if there's none. The data has static storage duration.
+  static base::span<const uint8_t> GetBuiltInResource(const std::string& name);
+
   // Returns a reader of the splash screen resources that the WebApp cached,
-  // like this factory's.
+  // like this factory's, e.g., for the video played natively.
   static std::unique_ptr<SplashCacheReader> CreateSplashCacheReader(
       BrowserContext* browser_context);
 

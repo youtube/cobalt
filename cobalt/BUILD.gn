@@ -58,6 +58,7 @@ group("gn_all") {
       # cobalt/build/testing/targets/*/test_targets.json, so they are not run
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
+      "//starboard/benchmark:drm_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
@@ -341,7 +342,7 @@ source_set("common") {
     deps += [ "//cobalt/updater" ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader" ]
   }
 }
@@ -393,8 +394,10 @@ test("cobalt_unittests") {
     "//cobalt/shell/browser/h5vcc_scheme_url_loader_factory_unittest.cc",
     "//cobalt/shell/browser/picture_in_picture/picture_in_picture_window_manager_unittest.cc",
     "//cobalt/shell/browser/splash_cache_unittest.cc",
+    "//cobalt/shell/browser/splash_video_webm_indexer_unittest.cc",
     "//components/services/storage/dom_storage/dom_storage_database_unittest.cc",
     "//components/services/storage/service_worker/service_worker_storage_unittest.cc",
+    "//content/browser/gpu/gpu_disk_cache_factory_unittest.cc",
   ]
 
   # On tvOS (is_ios), MessagePumpType::DEFAULT uses MessagePumpCFRunLoop.
@@ -421,7 +424,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     sources += [ "//cobalt/browser/hang_watcher_delegate_impl_unittest.cc" ]
   }
 
@@ -453,6 +456,7 @@ test("cobalt_unittests") {
   if (!is_android) {
     sources += [
       "//cobalt/shell/browser/lifecycle_unittest.cc",
+      "//cobalt/shell/browser/native_splash_video_player_unittest.cc",
       "//cobalt/shell/browser/splash_screen_metrics_unittest.cc",
       "//cobalt/shell/browser/splash_screen_unittest.cc",
     ]
@@ -500,12 +504,15 @@ test("cobalt_unittests") {
     "//components/services/storage/public/cpp",
     "//components/variations",
     "//components/variations/service",
+    "//components/variations/service:buildflags",
     "//content/test:test_support",
     "//gin",
     "//gin:gin_test",
+    "//gpu/ipc/host",
     "//media:test_support",
     "//mojo/core/embedder",
     "//mojo/core/test:run_all_unittests",
+    "//net:test_support",
     "//net/traffic_annotation:test_support",
     "//services/network/public/cpp",
     "//sql",
@@ -532,7 +539,7 @@ test("cobalt_unittests") {
     "//ui/events/devices",
   ]
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//cobalt/browser/h5vcc_native_stability" ]
   }
 
@@ -540,14 +547,16 @@ test("cobalt_unittests") {
     deps += [
       "//cobalt/media/audio:unit_tests",
       "//cobalt/media/service:unit_tests",
+      "//content/renderer/media/cobalt:unit_tests",
     ]
   }
 
   if (is_starboard) {
-    deps += [
-      "//cobalt/browser/media_session:unit_tests",
-      "//ui/ozone/platform/starboard",
-    ]
+    deps += [ "//ui/ozone/platform/starboard" ]
+  }
+
+  if (is_starboard || (is_ios && target_platform == "tvos")) {
+    deps += [ "//cobalt/browser/media_session:unit_tests" ]
   }
 
   if (is_android) {
@@ -563,7 +572,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader_test" ]
   }
 
@@ -576,9 +585,13 @@ test("cobalt_unittests") {
   }
 
   if (enable_in_app_dial) {
+    deps += [ "//cobalt/browser/dial" ]
+  }
+
+  if (!cobalt_is_release_build) {
     deps += [
-      "//cobalt/browser/dial",
-      "//net:test_support",
+      "//cobalt/browser:proxy_server_support",
+      "//services/proxy_resolver/public/mojom",
     ]
   }
 }

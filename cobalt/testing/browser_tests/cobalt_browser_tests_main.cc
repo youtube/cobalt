@@ -26,6 +26,7 @@
 #include "base/test/test_suite.h"
 #include "base/test/test_support_starboard.h"
 #include "base/test/test_timeouts.h"
+#include "build/build_config.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
 #include "cobalt/shell/browser/shell_devtools_manager_delegate.h"
 #include "cobalt/shell/common/shell_switches.h"
@@ -38,7 +39,7 @@
 #include "ui/linux/linux_ui_factory.h"
 #include "ui/ozone/platform/starboard/platform_event_source_starboard.h"
 
-#if SB_IS(EVERGREEN)
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #include "ui/gl/gl_switches.h"
 #endif
 
@@ -88,12 +89,12 @@ void SbEventHandle(const SbEvent* event) {
       SbEventStartData* start_data =
           static_cast<SbEventStartData*>(event->data);
 
-#if SB_IS(EVERGREEN)
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
       // Production Cobalt runs CommandLinePreprocessor inside CobaltInit(), but
       // cobalt_browsertests enters through content::LaunchTests and
       // BrowserTestBase::SetUp(), which read base::CommandLine and
-      // base::FeatureList before ContentMain runs. When launched directly via
-      // loader_app on Evergreen, start_data only contains raw test runner
+      // base::FeatureList before ContentMain runs. When launched directly by a
+      // hermetic build's loader, start_data only contains raw test runner
       // arguments without Cobalt's Starboard defaults (Ozone platform, ANGLE
       // GLES-EGL flags, and default feature overrides). Run
       // CommandLinePreprocessor here, strip the trailing positional startup URL
@@ -111,10 +112,10 @@ void SbEventHandle(const SbEvent* event) {
       }
       int argc = static_cast<int>(args.size());
       char** argv = args.data();
-#else
+#else   // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
       int argc = start_data->argument_count;
       char** argv = const_cast<char**>(start_data->argument_values);
-#endif
+#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 
       base::CommandLine::Init(argc, argv);
       testing::InitGoogleTest(&argc, argv);
@@ -129,7 +130,7 @@ void SbEventHandle(const SbEvent* event) {
         disabled_features += ",PartitionAllocDanglingPtr";
       }
 
-#if SB_IS(EVERGREEN)
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
       // Strip ':param/value' field-trial parameter suffixes (such as
       // 'LimitImageDecodeCacheSize:mb/24' from CommandLinePreprocessor) before
       // initializing FeatureList. BrowserTestBase::SetUp() serializes
@@ -160,19 +161,20 @@ void SbEventHandle(const SbEvent* event) {
       command_line->RemoveSwitch(switches::kEnableFeatures);
       command_line->RemoveSwitch(switches::kDisableFeatures);
 
-      // Evergreen devices use native system EGL/GLES2 without software GL
-      // (SwiftShader). Without kUseGpuInTests, BrowserTestBase::SetUp()
-      // appends --override-use-software-gl-for-tests, causing GLContextEGL to
-      // pass ANGLE-specific robustness attributes that fail with
-      // EGL_BAD_ATTRIBUTE on native RDK EGL drivers.
+      // Hermetic builds can load a Starboard whose EGL is the device's native
+      // driver (`gl_type = "system_gles2"`), not ANGLE, with no software GL
+      // (SwiftShader). Without `kUseGpuInTests`, `BrowserTestBase::SetUp()`
+      // appends `--override-use-software-gl-for-tests`, causing `GLContextEGL`
+      // to pass ANGLE-specific robustness attributes that native EGL drivers
+      // reject with `EGL_BAD_ATTRIBUTE`.
       command_line->AppendSwitch(switches::kUseGpuInTests);
-#else
+#else   // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
       auto feature_list = std::make_unique<base::FeatureList>();
       feature_list->InitFromCommandLine(
           command_line->GetSwitchValueASCII(switches::kEnableFeatures),
           disabled_features);
       base::FeatureList::SetInstance(std::move(feature_list));
-#endif
+#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 
       // TODO(b/433354983): Support more platforms.
       ui::LinuxUi::SetInstance(ui::GetDefaultLinuxUi());
@@ -211,7 +213,7 @@ void SbEventHandle(const SbEvent* event) {
   }
 }
 
-#if !SB_IS(EVERGREEN)
+#if !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 int main(int argc, char** argv) {
   return SbRunStarboardMain(argc, argv, SbEventHandle);
 }

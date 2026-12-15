@@ -64,8 +64,9 @@ void SetCachedSplashFileEnabledForTesting(std::optional<bool> enabled);
 
 // Reads a splash screen resource, e.g., "splash.webm", that the WebApp cached
 // with the Cache API of the splash domain: for splash.html, through
-// H5vccSchemeURLLoaderFactory. Owned by whoever reads, and destroying it
-// cancels the read. Must be used on the UI thread, as the BrowserContext is.
+// H5vccSchemeURLLoaderFactory, and for the video played natively. Owned by
+// whoever reads, and destroying it cancels the read. Must be used on the UI
+// thread, as the BrowserContext is.
 class SplashCacheReader {
  public:
   // `content` is empty unless `state` is SplashScreenFetchedState::kOkCache,

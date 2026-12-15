@@ -50,7 +50,6 @@ import dev.cobalt.util.ProcessExitReasonHelper;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -167,7 +166,6 @@ public class BaseStarboardBridge {
   private static final String AMATI_EXPERIENCE_FEATURE =
       "com.google.android.feature.AMATI_EXPERIENCE";
   private final boolean mIsAmatiDevice;
-  private static final TimeZone DEFAULT_TIME_ZONE = TimeZone.getTimeZone("America/Los_Angeles");
   private static final Pattern IANA_AREA_LOCATION =
       Pattern.compile(
           "(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/.+");
@@ -176,7 +174,6 @@ public class BaseStarboardBridge {
   private static final String DEFAULT_DEVICE_NAME = "Android";
   private static final int INVALID_GRAPHICS_MEMORY_KB = -1;
   private static volatile Boolean sWasLowMemoryKilledForTesting;
-  private final Natives mNatives = BaseStarboardBridgeJni.get();
 
   /**
    * Lightweight constructor used by test activities (e.g. CobaltTestActivity).
@@ -203,11 +200,12 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = false;
     mNativeApp = 0;
     sInstance = this;
-    mNatives.initializeFilesForTesting(
-        getAssetsFromContext(),
-        getFilesCanonicalPath(),
-        getCacheCanonicalPath(),
-        getNativeLibraryDir());
+    BaseStarboardBridgeJni.get()
+        .initializeFilesForTesting(
+            getAssetsFromContext(),
+            getFilesCanonicalPath(),
+            getCacheCanonicalPath(),
+            getNativeLibraryDir());
   }
 
   public BaseStarboardBridge(
@@ -222,7 +220,7 @@ public class BaseStarboardBridge {
 
     // Make sure the JNI stack is properly initialized first as there is a
     // race condition as soon as any of the following objects creates a new thread.
-    mNatives.initJNI(this);
+    BaseStarboardBridgeJni.get().initJNI(this);
 
     mAppContext = appContext;
     mActivityHolder = activityHolder;
@@ -238,17 +236,19 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = appContext.getPackageManager().hasSystemFeature(AMATI_EXPERIENCE_FEATURE);
 
     mNativeApp =
-        mNatives.startNativeStarboard(
-            getAssetsFromContext(),
-            getFilesCanonicalPath(),
-            getCacheCanonicalPath(),
-            getNativeLibraryDir());
+        BaseStarboardBridgeJni.get()
+            .startNativeStarboard(
+                getAssetsFromContext(),
+                getFilesCanonicalPath(),
+                getCacheCanonicalPath(),
+                getNativeLibraryDir());
 
-    mNatives.handleDeepLink(startDeepLink, /* applicationStarted= */ false);
-    mNatives.setAndroidBuildFingerprint(getBuildFingerprint());
-    mNatives.setAndroidOSExperience(mIsAmatiDevice);
-    mNatives.setAndroidPlayServicesVersion(getPlayServicesVersion());
-    mNatives.setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
+    BaseStarboardBridgeJni.get().handleDeepLink(startDeepLink, /* applicationStarted= */ false);
+    BaseStarboardBridgeJni.get().setAndroidBuildFingerprint(getBuildFingerprint());
+    BaseStarboardBridgeJni.get().setAndroidOSExperience(mIsAmatiDevice);
+    BaseStarboardBridgeJni.get().setAndroidPlayServicesVersion(getPlayServicesVersion());
+    BaseStarboardBridgeJni.get()
+        .setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
   }
 
   @NativeMethods
@@ -435,7 +435,7 @@ public class BaseStarboardBridge {
     if (mApplicationStopped) {
       // We can't restart the starboard app, so kill the process for a clean start next time.
       Log.i(TAG, "Activity destroyed after shutdown; killing app.");
-      mNatives.closeNativeStarboard(mNativeApp);
+      BaseStarboardBridgeJni.get().closeNativeStarboard(mNativeApp);
       mTtsHelper.shutdown();
       mAdvertisingId.shutdown();
       System.exit(0);
@@ -569,12 +569,12 @@ public class BaseStarboardBridge {
   // Initialize the platform's AudioTrackAudioSink. This must be done after the browser client
   // loads in the feature list and field trials.
   public void initializePlatformAudioSink() {
-    mNatives.initializePlatformAudioSink();
+    BaseStarboardBridgeJni.get().initializePlatformAudioSink();
   }
 
   /** Sends an event to the web app to navigate to the given URL */
   public void handleDeepLink(String url) {
-    mNatives.handleDeepLink(url, mApplicationStarted);
+    BaseStarboardBridgeJni.get().handleDeepLink(url, mApplicationStarted);
   }
 
   public AssetManager getAssetsFromContext() {
@@ -677,7 +677,7 @@ public class BaseStarboardBridge {
 
   private void onCaptionSettingsChanged() {
     if (mApplicationStarted && !mApplicationStopped) {
-      mNatives.sendCaptionSettingsChangedEvent();
+      BaseStarboardBridgeJni.get().sendCaptionSettingsChangedEvent();
     }
   }
 
@@ -694,17 +694,13 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   String getTimeZoneId() {
-    Locale locale = Locale.getDefault();
-    Calendar calendar = Calendar.getInstance(locale);
-    TimeZone timeZone = DEFAULT_TIME_ZONE;
-    if (calendar != null) {
-      timeZone = calendar.getTimeZone();
-    }
-    String id = timeZone.getID();
+    String id = TimeZone.getDefault().getID();
 
     if (Build.VERSION.SDK_INT >= 36) {
       String ianaId = android.icu.util.TimeZone.getIanaID(id);
-      return android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId) ? id : ianaId;
+      return (ianaId == null || android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId))
+          ? id
+          : ianaId;
     }
 
     // Map legacy aliases such as "US/Pacific" to their canonical ID. Only IDs
@@ -856,7 +852,9 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected double getScreenDiagonal() {
-    android.util.Size size = DisplayUtil.getSystemDisplaySize();
+    // Use DisplayMetrics pixel dimensions so the numerator matches the
+    // DisplayMetrics.xdpi/ydpi coordinate space rather than sys.display-size.
+    android.util.Size size = DisplayUtil.getDisplaySize();
     DisplayUtil.DisplayDpi dpi = DisplayUtil.getDisplayDpi();
     if (size == null || dpi == null || dpi.getX() < 0.1f || dpi.getY() < 0.1f) {
       Log.e(TAG, "getScreenDiagonal: Invalid display size or DPI values");
@@ -1153,7 +1151,7 @@ public class BaseStarboardBridge {
     long appStartDuration =
         (javaStopTimestamp - javaStartTimestamp) / mTimeNanosecondsPerMicrosecond;
 
-    long cppTimestamp = mNatives.currentMonotonicTime();
+    long cppTimestamp = BaseStarboardBridgeJni.get().currentMonotonicTime();
     mAppStartTimestamp = cppTimestamp - appStartDuration;
   }
 

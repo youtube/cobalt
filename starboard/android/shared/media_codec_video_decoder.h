@@ -173,7 +173,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void Initialize(const DecoderStatusCB& decoder_status_cb,
                   const ErrorCB& error_cb) override;
   size_t GetPrerollFrameCount() const override;
-  int64_t GetPrerollTimeout() const override;
+  std::optional<int64_t> GetPrerollDeadlineUs() const override;
   // As we hold output buffers received from MediaCodec, the max number of
   // cached frames depends on the max number of output buffers in MediaCodec,
   // which is device dependent. The media decoder may stall if we hold all
@@ -194,17 +194,32 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnSurfaceDestroyed() override;
 
  private:
+  // Outcome of a successful InitializeCodec() call.
+  enum class CodecInitStatus { kCreated, kRetryScheduled };
+
   // Attempt to initialize the codec: estimates the fps if needed, prepares the
-  // output surface and creates the media decoder.
-  Result<void> InitializeCodec(const VideoStreamInfo& video_stream_info);
+  // output surface and creates the media decoder. A failure to create the
+  // MediaCodec itself is retried later while retry budget remains, keeping the
+  // prepared surface, and kRetryScheduled is returned. On failure, the caller
+  // tears the codec down with TeardownCodec().
+  Result<CodecInitStatus> InitializeCodec(
+      const VideoStreamInfo& video_stream_info);
   // Sets up the surface the codec renders to: the Android video surface in
-  // punch-out mode, or a new decode target in decode-to-texture mode.
+  // punch-out mode, or a decode target in decode-to-texture mode. Reuses the
+  // surface prepared by an earlier attempt that hasn't been torn down.
   Result<jni_zero::ScopedJavaLocalRef<jobject>> PrepareOutputSurface();
   // Creates the media decoder for |video_stream_info| rendering to
   // |j_output_surface|.
   Result<void> CreateMediaDecoder(
       const VideoStreamInfo& video_stream_info,
       const jni_zero::JavaRef<jobject>& j_output_surface);
+  void RetryCodecCreation();
+  // Cancels a pending codec creation retry, if any, releasing the buffered
+  // inputs and the output surface kept for it.
+  void CancelPendingCodecCreationRetry();
+  // Signals kNeedMoreInput while |pending_input_buffers_| has capacity during a
+  // pending codec creation retry.
+  void NotifyNeedMoreInputForPendingRetry();
   void TeardownCodec();
 
   void WriteInputBuffersInternal(const InputBuffers& input_buffers);
@@ -278,6 +293,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool skip_video_frames_over_60_fps_;
 
   const bool ignore_stale_rendered_frames_after_seek_;
+  const bool start_preroll_deadline_at_codec_creation_;
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
@@ -356,11 +372,18 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool needs_surface_reset_or_cleanup_ = false;
   // Only used on the decoder thread.
   bool has_hidden_video_surface_on_teardown_ = false;
+  // The acquired global video surface, kept only while a codec creation retry
+  // is pending so that the retry can reuse it. Reset once a codec is created
+  // and in TeardownCodec().
+  jni_zero::ScopedJavaGlobalRef<jobject> j_acquired_video_surface_;
   std::mutex surface_destroy_mutex_;
   std::condition_variable surface_condition_variable_;
   bool surface_destroyed_ = false;  // Guarded by |surface_destroy_mutex_|.
 
   std::vector<scoped_refptr<InputBuffer>> pending_input_buffers_;
+  // Stream info that the codec is created for: that of the constructor, then
+  // of the first input after each codec teardown/reset.
+  VideoStreamInfo stream_info_;
   int video_fps_ = 0;
 
   // The variables below are used to calculate platform max supported MediaCodec
@@ -372,6 +395,25 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   std::optional<VideoOutputFormat> output_format_;
   const size_t initial_number_of_preroll_frames_;
   size_t number_of_preroll_frames_;
+  // Monotonic deadline (in microseconds) anchored before the initial
+  // InitializeCodec() call in the constructor when
+  // |start_preroll_deadline_at_codec_creation_| is enabled. Cleared on
+  // Reset() and TeardownCodec() so subsequent seeks or codec recreations use
+  // a fresh deadline from GetPrerollDeadlineUs().
+  std::optional<int64_t> initial_preroll_deadline_us_;
+
+  // Codec creation retries, from kMediaVideoCodecCreationRetryCount. 0 when
+  // retries are disabled.
+  const int max_codec_creation_retries_;
+  // From kMediaVideoCodecCreationRetryDelayMs. Attempt n waits
+  // n * |codec_creation_retry_base_delay_us_|.
+  const int64_t codec_creation_retry_base_delay_us_;
+  // Retries scheduled in the current codec initialization episode; reset on
+  // successful codec creation, cancellation, and Reset().
+  int codec_creation_retry_attempts_ = 0;
+  // The scheduled codec creation retry job, if any.
+  JobQueue::JobToken codec_creation_retry_job_ =
+      JobQueue::JobToken::kUnscheduled;
 
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,
