@@ -535,9 +535,19 @@ void TileManager::TrimPrepaintTiles() {
     // practice, as of 2023, the memory policy generally doesn't allow tiles are
     // not in the SOON bin to be rasterized anyway, but this is to ensure that
     // we are not wasting CPU and GPU time.
+#if BUILDFLAG(IS_COBALT)
+    const TilePriority::PriorityBin trim_bin_threshold =
+        base::FeatureList::IsEnabled(features::kCobaltLivingRoomTileReclaim)
+            ? TilePriority::NOW
+            : TilePriority::SOON;
+    bool eligible =
+        prioritized_tile.priority().priority_bin > trim_bin_threshold &&
+        TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());
+#else
     bool eligible =
         prioritized_tile.priority().priority_bin > TilePriority::SOON &&
         TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());
+#endif  // BUILDFLAG(IS_COBALT)
     if (!eligible) {
       continue;
     }
