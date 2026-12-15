@@ -16,36 +16,8 @@
 
 #include "base/feature_list.h"
 #include "base/memory/singleton.h"
-#include "base/process/process_metrics.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/system/sys_info.h"
 #include "cobalt/android/oom_intervention/oom_intervention_features.h"
-
-namespace {
-
-bool GetSwapFreeThreshold(uint64_t* threshold) {
-  base::SystemMemoryInfoKB memory_info;
-  if (!base::GetSystemMemoryInfo(&memory_info)) {
-    return false;
-  }
-
-  // If there is no swap (zram) the monitor doesn't work because we use
-  // SwapFree as the tracking metric.
-  if (memory_info.swap_total == 0) {
-    return false;
-  }
-
-  double swap_memory_ratio = 0.45;
-  if (base::FeatureList::IsEnabled(features::kOomIntervention)) {
-    swap_memory_ratio = features::kSwapMemoryThresholdRatio.Get();
-  }
-
-  *threshold =
-      static_cast<uint64_t>(memory_info.swap_total * swap_memory_ratio);
-  return true;
-}
-
-}  // namespace
 
 OomInterventionConfig::OomInterventionConfig()
     : is_intervention_enabled_(true),
@@ -60,11 +32,6 @@ OomInterventionConfig::OomInterventionConfig()
   // Purging the entire V8 would cause the page to freeze too.
   is_purge_v8_memory_enabled_ = false;
   should_detect_in_renderer_ = true;
-  use_components_callback_ = true;
-
-  if (!GetSwapFreeThreshold(&swapfree_threshold_)) {
-    is_swap_monitor_enabled_ = false;
-  }
 
   double physical_memory_ratio = 0.45;
   if (base::FeatureList::IsEnabled(features::kOomIntervention)) {
