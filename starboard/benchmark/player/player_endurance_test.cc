@@ -1252,7 +1252,7 @@ class CsvWriter {
               FormatMilliseconds(result.trigger_to_initialized) + "," +
               FormatMilliseconds(result.trigger_to_presenting) +
               // Trailing columns 52..58 are populated host-side from
-              // `dumpsys media.metrics` by run_android_endurance.py.
+              // `dumpsys media.metrics`.
               ",,,,,,,");
   }
 
