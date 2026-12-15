@@ -1294,12 +1294,12 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         }
       },
       std::move(start_time)));
-  // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
-  // broken-QUIC marks), which is otherwise written on a 60 s timer that a
-  // background kill does not honor. This lives here rather than in
-  // DispatchBlur() so that both the Activity (DispatchBlur) and the Starboard
-  // (AppEventRunner::DoBlur) lifecycle paths reach it; platform targeting is
-  // left to the Finch study.
+  // Also persist HttpServerProperties (Alt-Svc, broken-QUIC marks), which is
+  // otherwise written on a 60 s timer that a background kill does not honor
+  // (b/576795220). This lives here rather than in DispatchBlur() so that both
+  // the Activity (DispatchBlur) and the Starboard (AppEventRunner::DoBlur)
+  // lifecycle paths reach it; kept behind a default-enabled Finch feature so a
+  // holdback study can still disable it.
   if (base::FeatureList::IsEnabled(
           features::kCobaltFlushHttpServerPropertiesOnPause)) {
     FlushHttpServerProperties(base::BindOnce(
