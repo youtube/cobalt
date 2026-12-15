@@ -32,6 +32,7 @@
 #include "base/time/time.h"
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_switches.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/test_data_util.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -269,15 +270,15 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
   {
     DecoderBufferAllocator allocator(
         /*is_memory_pool_allocated_on_demand=*/true, 0, 0);
-    histogram_tester.ExpectBucketCount(
-        "Cobalt.Media.IsBufferPoolAllocateOnDemand", true, 1);
+    histogram_tester.ExpectBucketCount(kIsBufferPoolAllocateOnDemandHistogram,
+                                       true, 1);
   }
 
   {
     DecoderBufferAllocator allocator(
         /*is_memory_pool_allocated_on_demand=*/false, 1024, 1024);
-    histogram_tester.ExpectBucketCount(
-        "Cobalt.Media.IsBufferPoolAllocateOnDemand", false, 1);
+    histogram_tester.ExpectBucketCount(kIsBufferPoolAllocateOnDemandHistogram,
+                                       false, 1);
   }
 }
 
@@ -289,6 +290,167 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   DecoderBufferAllocator allocator;
   EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricRecordsZero) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/0,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricClampsSubMiBToOneMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/512 * 1024);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/1,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricRecordsOneMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/1 * 1024 * 1024);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/1,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricRecordsFourMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/4 * 1024 * 1024);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/4,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricRecordsThirtyTwoMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/32 * 1024 * 1024);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/32,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricRecordsOverflowBucket) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/64 * 1024 * 1024);
+  histogram_tester.ExpectUniqueSample(kBufferAllocationUnitHistogram,
+                                      /*sample=*/33,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     BufferAllocationUnitMetricNotRecordedWhenDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      media::kCobaltDisableDecoderBufferAllocator);
+
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/4 * 1024 * 1024);
+  histogram_tester.ExpectTotalCount(kBufferAllocationUnitHistogram,
+                                    /*expected_count=*/0);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricRecordsZero) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+      /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/0,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricClampsSubMiBToOneMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/512 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/1,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricTruncatesNonIntegerMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/2 * 1024 * 1024 + 512 * 1024,
+      /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/2,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricRecordsFourMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/4 * 1024 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/4,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricRecordsTwentyOneMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/21 * 1024 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/21,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricRecordsExactLargeMiB) {
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/150 * 1024 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectUniqueSample(kInitialBufferCapacityHistogram,
+                                      /*sample=*/150,
+                                      /*expected_bucket_count=*/1);
+}
+
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     InitialBufferCapacityMetricNotRecordedWhenDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      media::kCobaltDisableDecoderBufferAllocator);
+
+  base::HistogramTester histogram_tester;
+  DecoderBufferAllocator allocator(
+      /*is_memory_pool_allocated_on_demand=*/true,
+      /*initial_capacity=*/4 * 1024 * 1024, /*allocation_unit=*/0);
+  histogram_tester.ExpectTotalCount(kInitialBufferCapacityHistogram,
+                                    /*expected_count=*/0);
 }
 
 }  // namespace

@@ -16,6 +16,8 @@
 #define GPU_COMMAND_BUFFER_COMMON_IN_PROCESS_RASTER_PAYLOAD_H_
 
 #include <stdint.h>
+
+#include <memory>
 #include <optional>
 
 #include "base/containers/circular_deque.h"
@@ -67,7 +69,8 @@ struct GPU_EXPORT InProcessRasterPayload {
 
 // Thread-safe registry for in-process raster payloads. Validates ownership
 // before dereferencing on the GPU thread and safely cleans up in-flight
-// payloads during context teardown.
+// payloads during context teardown. Payloads are tagged with the context that
+// registered them, so tearing down one context only frees its own payloads.
 class GPU_EXPORT InProcessRasterPayloadRegistry {
  public:
   static InProcessRasterPayloadRegistry& GetInstance();
@@ -77,18 +80,35 @@ class GPU_EXPORT InProcessRasterPayloadRegistry {
   InProcessRasterPayloadRegistry& operator=(
       const InProcessRasterPayloadRegistry&) = delete;
 
-  void Register(InProcessRasterPayload* payload);
+  // Takes ownership of |payload|. |owner| identifies the registering context
+  // and is never dereferenced.
+  void Register(InProcessRasterPayload* payload, const void* owner);
+
+  // Transfers ownership of |payload| to the caller; false if not registered.
   bool Take(InProcessRasterPayload* payload);
-  void Clear();
+
+  // Deletes |owner|'s payloads that were never taken.
+  void ClearForOwner(const void* owner);
 
  private:
   friend class base::NoDestructor<InProcessRasterPayloadRegistry>;
+
+  struct Entry {
+    Entry(std::unique_ptr<InProcessRasterPayload> payload, uintptr_t owner);
+    Entry(Entry&& other);
+    Entry& operator=(Entry&& other);
+    ~Entry();
+
+    std::unique_ptr<InProcessRasterPayload> payload;
+    // Opaque context key; never dereferenced.
+    uintptr_t owner;
+  };
 
   InProcessRasterPayloadRegistry();
   ~InProcessRasterPayloadRegistry();
 
   base::Lock lock_;
-  base::circular_deque<InProcessRasterPayload*> entries_ GUARDED_BY(lock_);
+  base::circular_deque<Entry> entries_ GUARDED_BY(lock_);
 };
 
 }  // namespace raster

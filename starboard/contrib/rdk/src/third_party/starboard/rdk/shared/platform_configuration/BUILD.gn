@@ -28,6 +28,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/sanitizers/sanitizers.gni")
+
 config("platform_configuration") {
   configs = [
     "//starboard/build/config/sabi",
@@ -36,12 +38,6 @@ config("platform_configuration") {
   ldflags = []
   defines = []
   cflags_cc = []
-
-  if (!build_with_separate_cobalt_toolchain) {
-    ldflags += [
-      "-Wl,--version-script," + rebase_path("exported-symbols.map", root_build_dir),
-    ]
-  }
 
   if (current_toolchain == host_toolchain) {
     cflags += [
@@ -104,7 +100,7 @@ config("platform_configuration") {
       ]
     }
 
-    if (use_asan) {
+    if (is_asan) {
       cflags += [
         "-fsanitize=address",
         "-fno-omit-frame-pointer",
@@ -116,7 +112,7 @@ config("platform_configuration") {
         "-Wl,-u_sanitizer_options_link_helper",
       ]
       defines += [ "ADDRESS_SANITIZER" ]
-    } else if (use_tsan) {
+    } else if (is_tsan) {
       cflags += [
         "-fsanitize=thread",
         "-fno-omit-frame-pointer",
@@ -141,79 +137,6 @@ config("platform_configuration") {
       "-Wno-attributes",
       "-Wno-restrict",
       "-Wno-ignored-attributes",
-    ]
-  }
-}
-
-config("speed") {
-  cflags = [ "-O2" ]
-
-  if (is_qa || is_gold) {
-    cflags += [
-      # Compile symbols in separate sections
-      "-ffunction-sections",
-      "-fdata-sections",
-    ]
-  }
-}
-
-config("size") {
-  cflags = [ "-Os" ]
-
-  if (is_qa || is_gold) {
-    cflags += [
-      # Compile symbols in separate sections
-      "-ffunction-sections",
-      "-fdata-sections",
-    ]
-  }
-}
-
-config("pedantic_warnings") {
-  cflags = [
-    "-Wall",
-    "-Wextra",
-    "-Wunreachable-code",
-  ]
-  if (!is_clang) {
-    cflags += [
-      "-Wno-expansion-to-defined",
-    ]
-  }
-}
-
-config("no_pedantic_warnings") {
-  if (!is_clang) {
-    cflags = [
-      "-Wno-sign-compare",
-      "-Wno-conversion",
-      "-Wno-deprecated-declarations",
-      "-Wno-ignored-qualifiers",
-      "-Wno-multichar",
-      "-Wno-sign-conversion",
-      "-Wno-unused-function",
-      "-Wno-unused-local-typedefs",
-      "-Wno-unused-parameter",
-      "-Wno-unused-variable",
-      "-Wno-unused-but-set-variable",
-      "-Wno-psabi",
-      "-Wno-stringop-truncation",
-      "-Wno-attributes",
-      "-Wno-return-type",
-    ]
-    cflags_cc = [
-      "-Wno-deprecated-copy",
-      "-Wno-invalid-offsetof",
-      "-Wno-literal-suffix",
-      "-Wno-pessimizing-move",
-    ]
-  } else {
-    cflags = [
-      # Do not warn for implicit type conversions that may change a value.
-      "-Wno-conversion",
-      "-Wno-deprecated-declarations",
-      "-Wno-inconsistent-missing-override",
-      "-Wno-unknown-warning-option",
     ]
   }
 }

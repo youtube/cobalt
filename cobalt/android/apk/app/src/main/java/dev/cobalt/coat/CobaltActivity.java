@@ -39,8 +39,10 @@ import dev.cobalt.browser.CobaltContentBrowserClient;
 import dev.cobalt.coat.javabridge.CobaltJavaScriptAndroidObject;
 import dev.cobalt.coat.javabridge.CobaltJavaScriptInterface;
 import dev.cobalt.coat.javabridge.HTMLMediaElementExtension;
+import dev.cobalt.features.CobaltFeatureList;
 import dev.cobalt.media.AudioOutputManager;
 import dev.cobalt.media.MediaCodecCapabilitiesLogger;
+import dev.cobalt.media.PerformancePointsMetrics;
 import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.shell.Shell;
 import dev.cobalt.shell.ShellManager;
@@ -57,6 +59,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.BaseSwitches;
 import org.chromium.base.CommandLine;
 import org.chromium.base.FeatureList;
@@ -92,8 +96,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @SuppressWarnings("unused")
   private CobaltA11yHelper mA11yHelper;
-
-  private boolean mForceCreateNewVideoSurfaceView;
 
   private ShellManager mShellManager;
   private ActivityWindowAndroid mWindowAndroid;
@@ -207,6 +209,11 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
         CommandLine.getInstance().hasSwitch(COBALT_USING_ANDROID_OVERLAY);
 
     DeviceUtils.updateDeviceSpecificUserAgentSwitch(this);
+
+    // Apply feature params cached by the previous launch that must take effect before native code
+    // runs, e.g., the low-end device threshold used by base::SysInfo::IsLowEndDevice(), which is
+    // evaluated during library loading, before the FeatureList is initialized.
+    CobaltFeatureList.applyCachedValuesBeforeNative();
 
     StartupGuard.getInstance().setStartupMilestone(StartupGuard.PRE_LIBRARY_LOADER_INIT);
     // This initializes JNI and ends up calling JNI_OnLoad in native code
@@ -340,6 +347,11 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     // trials are initialized in CobaltContentBrowserClient::CreateFeatureListAndFieldTrials().
     getStarboardBridge().initializePlatformAudioSink();
 
+    // Persist feature params (from Finch or --enable-features) for the next launch, see
+    // CobaltFeatureList.applyCachedValuesBeforeNative(). Like the call above, this must come after
+    // CobaltContentBrowserClient::CreateFeatureListAndFieldTrials().
+    CobaltFeatureList.cacheNativeValues();
+
     // Load an empty page to let shell create WebContents. Override Shell.java's
     // onWebContentsReady()
     // to only continue with initializeJavaBridge() and setting the webContents once it's confirmed
@@ -461,6 +473,23 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @VisibleForTesting
   void setupStartupGuard() {
+    StartupGuard.getInstance()
+        .setObserver(
+            new StartupGuard.Observer() {
+              @Override
+              public void onMilestoneReached(int milestone) {
+                CobaltProcessStateSummary.onStartupMilestoneReached(
+                    milestone,
+                    StartupGuard.getInstance().getStartupStatus(),
+                    StartupGuard.getInstance().isArmed());
+              }
+
+              @Override
+              public void onArmedChanged(boolean armed) {
+                CobaltProcessStateSummary.onStartupGuardArmedChanged(
+                    armed, StartupGuard.getInstance().getStartupStatus());
+              }
+            });
     Map<String, String> switches = getJavaSwitches();
     if (switches.containsKey(JavaSwitches.DISABLE_STARTUP_GUARD)) {
       Log.i(TAG, "StartupGuard is disabled by Java switch.");
@@ -468,7 +497,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     }
 
     long timeout = DEFAULT_HANG_APP_CRASH_TIMEOUT_SECONDS;
-    String intervalStr = switches.get(JavaSwitches.STARTUP_GUARD_INTERVAL_IN_SECONDS);
+    // DISABLE_STARTUP_GUARD above is honored even in crash-streak safe mode, since disabling the
+    // watchdog cannot cause crashes. A custom interval can (e.g. one that is too short kills every
+    // launch), so ignore it in safe mode and use the default timeout.
+    String intervalStr =
+        JavaSwitches.shouldApplyExperimentConfigs()
+            ? switches.get(JavaSwitches.STARTUP_GUARD_INTERVAL_IN_SECONDS)
+            : null;
     if (intervalStr != null) {
       try {
         long parsedTimeout = Long.parseLong(intervalStr);
@@ -514,7 +549,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     } else {
       Log.i(TAG, "Do not create VideoSurfaceView.");
     }
-    StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_START);
+    StartupGuard.getInstance().setStartupMilestone(StartupGuard.POST_ACTIVITY_ON_CREATE);
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       mBackInvokedCallback = OnBackInvokedHelper.register(this);
@@ -574,16 +609,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @Override
   protected void onStart() {
-    StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_RESUME);
+    StartupGuard.getInstance().setStartupMilestone(StartupGuard.PRE_ACTIVITY_ON_START);
     if (isDevelopmentBuild()) {
       getStarboardBridge().getAudioOutputManager().dumpAllOutputDevices();
       MediaCodecCapabilitiesLogger.dumpAllDecoders();
     }
+    PerformancePointsMetrics.maybeRecordAsync();
     if (mIsCobaltUsingAndroidOverlay) {
       Log.i(TAG, "Use AndroidOverlay for Video SurfaceView.");
-    } else if (mForceCreateNewVideoSurfaceView) {
-      Log.w(TAG, "Force to create a new video surface.");
-      createNewSurfaceView();
     }
 
     DisplayUtil.cacheDefaultDisplay(this);
@@ -618,7 +651,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     }
     MemoryPressureMonitor.INSTANCE.enablePolling(false);
 
-    StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_PAUSE);
+    StartupGuard.getInstance().setStartupMilestone(StartupGuard.POST_ACTIVITY_ON_START);
   }
 
   @Override
@@ -667,20 +700,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     // process is killed while the app is in the background.
     CobaltContentBrowserClient.flushCookiesAndLocalStorage();
 
-    if (VideoSurfaceView.getCurrentSurface() != null) {
-      mForceCreateNewVideoSurfaceView = true;
-    }
     MemoryPressureMonitor.INSTANCE.disablePolling();
-
-    // Set the SurfaceView to fullscreen.
-    View rootView = getWindow().getDecorView();
-    setVideoSurfaceBounds(0, 0, rootView.getWidth(), rootView.getHeight());
   }
 
   @Override
   protected void onResume() {
     super.onResume();
-    StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_STOP);
+    StartupGuard.getInstance().setStartupMilestone(StartupGuard.PRE_ACTIVITY_ON_RESUME);
     checkAndRetryOnNetworkOnline();
     View rootView = getWindow().getDecorView().getRootView();
     if (rootView != null && rootView.isAttachedToWindow() && !rootView.hasFocus()) {
@@ -692,7 +718,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     } else {
       CobaltContentBrowserClient.dispatchFocus();
     }
-    StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_DESTROY);
+    StartupGuard.getInstance().setStartupMilestone(StartupGuard.POST_ACTIVITY_ON_RESUME);
   }
 
   @Override
@@ -754,7 +780,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   /**
    * Retries the startup URL load once the device is back online, if that load failed and hasn't
    * been retried yet. Called on connection-type changes and on resume; does nothing unless the
-   * network error dialog has been raised.
+   * network error dialog has been raised and the activity is resumed.
    */
   public void checkAndRetryOnNetworkOnline() {
     if (mHasHiddenSplashScreen) {
@@ -764,6 +790,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     StarboardBridge bridge = getStarboardBridge();
     PlatformError platformError = bridge != null ? bridge.getPlatformError() : null;
     if (platformError == null || !platformError.isRetryPending()) {
+      return;
+    }
+    // Only retry while the activity is resumed. NetworkChangeNotifier re-registers its
+    // connectivity callback as soon as ApplicationStatus sees an activity become visible, so a
+    // change that happened while the app was in the background is reported from inside
+    // super.onStart(), before the WebContents is shown; a load started there leaves the app on a
+    // blank page (b/576591970). onResume() retries instead.
+    if (ApplicationStatus.getStateForActivity(this) != ActivityState.RESUMED) {
       return;
     }
     if (!NetworkChangeNotifier.isOnline()) {
@@ -867,11 +901,19 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     return this.mJavaSwitches;
   }
 
+  /**
+   * Returns whether the Starboard lifecycle is in use.
+   *
+   * <p>Reads only the command-line switch, which C++ sets from the USE_STARBOARD_LIFECYCLE Java
+   * switch. Do not read the Java switch key directly: in crash-streak safe mode the key is still
+   * present but no experiment switches are applied, so native starts with the default lifecycle.
+   * Driving the Starboard lifecycle from Java in that state crashes the browser on every launch.
+   * All callers run after the native library is loaded, when CommandLine is native-backed.
+   */
   @Override
   public boolean useStarboardLifeCycle() {
-    return getJavaSwitches().containsKey(JavaSwitches.USE_STARBOARD_LIFECYCLE)
-        || (CommandLine.isInitialized()
-            && CommandLine.getInstance().hasSwitch(JavaSwitches.USE_STARBOARD_LIFECYCLE_SWITCH));
+    return CommandLine.isInitialized()
+        && CommandLine.getInstance().hasSwitch(JavaSwitches.USE_STARBOARD_LIFECYCLE_SWITCH);
   }
 
   /**
@@ -882,6 +924,16 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   protected boolean isFreezeOnBackgroundFeatureEnabled() {
     return FeatureList.isNativeInitialized()
         && CobaltContentBrowserClient.isFreezeOnBackgroundEnabled();
+  }
+
+  /**
+   * Returns whether the CobaltFlushStorageOnFreeze Finch feature is enabled. Finch state lives in
+   * native, so this is false until the native library and base::FeatureList are initialized.
+   */
+  @VisibleForTesting
+  protected boolean isFlushStorageOnFreezeFeatureEnabled() {
+    return FeatureList.isNativeInitialized()
+        && CobaltContentBrowserClient.isFlushStorageOnFreezeEnabled();
   }
 
   /**
@@ -932,6 +984,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   /** Dispatches the document freeze event to the active WebContents, if there still is one. */
   private void freezeActiveWebContents() {
     WebContents webContents = getActiveWebContents();
+    if (isFlushStorageOnFreezeFeatureEnabled()) {
+      CobaltContentBrowserClient.freezeAndFlushCookiesAndLocalStorage(webContents);
+      return;
+    }
     if (webContents != null) {
       webContents.onFreeze();
     }

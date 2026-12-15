@@ -31,6 +31,7 @@ static_library("test_support") {
     ":starboard_platform",
     "//base",
     "//base/test:test_support",
+    "//starboard/shared/starboard:features_test_util",
   ]
 
   sources = [
@@ -78,6 +79,8 @@ static_library("starboard_platform") {
     "//starboard/shared/starboard/media/media_get_initial_buffer_capacity.cc",
     "//starboard/shared/starboard/media/media_get_video_buffer_budget.cc",
     "//starboard/shared/starboard/media/media_is_buffer_pool_allocate_on_demand.cc",
+    "//starboard/shared/starboard/native_stability.cc",
+    "//starboard/shared/starboard/native_stability.h",
     "//starboard/shared/starboard/queue_application.cc",
     "//starboard/shared/starboard/queue_application.h",
     "//starboard/shared/starboard/system_request_stop.cc",
@@ -254,4 +257,20 @@ static_library("starboard_platform") {
   if (use_starboard_media) {
     defines = [ "USE_STARBOARD_MEDIA" ]
   }
+}
+
+source_set("starboard_platform_tests") {
+  testonly = true
+
+  sources = [ "media_is_video_supported_test.cc" ]
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+
+  deps = [
+    ":starboard_platform",
+    "//starboard/shared/starboard:feature_list",
+    "//starboard/shared/starboard/media:media_util",
+    "//starboard/testing:scoped_feature_list",
+    "//testing/gtest",
+  ]
 }

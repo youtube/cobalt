@@ -1,16 +1,10 @@
 {
   "failing_tests": [
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
-    "SbPlayerTest.Audioless",
     "SearchPosetMaximalElementsTests.*",
-    "MaximumPlayerConfigurationExplorerTests/*",
     "SbMediaSetAudioWriteDurationTests/*aac*",
     "MultiplePlayerTest.*",
-    "MultiplePlayerTests/*",
-    "SbPlayerGetAudioConfigurationTests/*",
-    "SbPlayerGetMediaTimeTests/*",
-    "SbPlayerWriteSampleTests/*",
-    "SbDrmSessionTest.*",
+    "SbPlayerGetMediaTimeTests/SbPlayerGetMediaTimeTest.TimeAfterSeek/audio_beneath_the_canopy_aac_5_1*",
     "SbSocketAddressTypes/*",
     "PosixSocketHints/*",
     "SbDirectoryCanOpenTest.*",

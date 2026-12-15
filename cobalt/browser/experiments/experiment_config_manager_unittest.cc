@@ -261,6 +261,7 @@ TEST_F(ExperimentConfigManagerTest,
 
   EXPECT_EQ(experiment_config_manager_->GetExperimentConfigType(),
             ExperimentConfigType::kSafeConfig);
+  EXPECT_FALSE(experiment_config_manager_->IsCrashSafeMode());
 }
 
 TEST_F(ExperimentConfigManagerTest,
@@ -283,6 +284,8 @@ TEST_F(ExperimentConfigManagerTest,
             ExperimentConfigType::kEmptyConfig);
   histogram_tester_.ExpectUniqueSample("Cobalt.Finch.ConfigState", 1, 1);
   histogram_tester_.ExpectUniqueSample("Cobalt.Finch.ConfigAgeInDays", 31, 1);
+  // Not the crash streak, so the empty config isn't for crash safe mode.
+  EXPECT_FALSE(experiment_config_manager_->IsCrashSafeMode());
 }
 
 TEST_F(ExperimentConfigManagerTest,
@@ -297,6 +300,20 @@ TEST_F(ExperimentConfigManagerTest,
   // The crash streak should take precedence over the expiration check.
   EXPECT_EQ(experiment_config_manager_->GetExperimentConfigType(),
             ExperimentConfigType::kEmptyConfig);
+  EXPECT_TRUE(experiment_config_manager_->IsCrashSafeMode());
+}
+
+TEST_F(ExperimentConfigManagerTest,
+       IsNotCrashSafeModeBeforeGetExperimentConfigType) {
+  metrics_pref_service_->SetInteger(variations::prefs::kVariationsCrashStreak,
+                                    kDefaultCrashStreakEmptyConfigThreshold);
+  EXPECT_FALSE(experiment_config_manager_->IsCrashSafeMode());
+}
+
+TEST_F(ExperimentConfigManagerTest, IsNotCrashSafeModeWithRegularConfig) {
+  EXPECT_EQ(experiment_config_manager_->GetExperimentConfigType(),
+            ExperimentConfigType::kRegularConfig);
+  EXPECT_FALSE(experiment_config_manager_->IsCrashSafeMode());
 }
 
 TEST_F(ExperimentConfigManagerTest, GetExperimentConfigTypeIsCached) {
@@ -753,6 +770,31 @@ TEST_F(ExperimentConfigManagerTest, HistogramsConfigDiscardedDowngrade) {
   histogram_tester_.ExpectUniqueSample(
       "Cobalt.Finch.ConfigOutcome",
       static_cast<int>(FinchConfigOutcome::kEmptyConfigRollback), 1);
+}
+
+TEST_F(ExperimentConfigManagerTest,
+       RecordFieldTrialTestingConfigAppliedRecordsOutcomeAndSkipsSafeConfig) {
+  base::DictValue feature_map;
+  feature_map.Set("feature1", true);
+  pref_service_->SetDict(kExperimentConfigFeatures, std::move(feature_map));
+  metrics_pref_service_->SetInteger(variations::prefs::kVariationsCrashStreak,
+                                    0);
+
+  experiment_config_manager_->RecordFieldTrialTestingConfigApplied();
+
+  EXPECT_EQ(experiment_config_manager_->GetExperimentConfigType(),
+            ExperimentConfigType::kEmptyConfig);
+  EXPECT_FALSE(experiment_config_manager_->IsCrashSafeMode());
+
+  experiment_config_manager_->StoreSafeConfig();
+  task_environment_.RunUntilIdle();
+
+  EXPECT_FALSE(
+      experiment_config_manager_->has_called_store_safe_config_for_testing());
+  EXPECT_TRUE(pref_service_->GetDict(kSafeConfigFeatures).empty());
+  histogram_tester_.ExpectUniqueSample(
+      "Cobalt.Finch.ConfigOutcome",
+      static_cast<int>(FinchConfigOutcome::kFieldTrialTestingConfig), 1);
 }
 
 TEST_F(ExperimentConfigManagerTest, PrefFilePathEquivalenceSanityCheck) {

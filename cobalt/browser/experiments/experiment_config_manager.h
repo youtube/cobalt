@@ -31,14 +31,17 @@ enum class ExperimentConfigType {
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
+// LINT.IfChange(FinchConfigOutcome)
 enum class FinchConfigOutcome {
   kRegularConfig = 0,
   kSafeConfig = 1,
   kEmptyConfigCrashStreak = 2,
   kEmptyConfigExpired = 3,
   kEmptyConfigRollback = 4,
-  kMaxValue = kEmptyConfigRollback
+  kFieldTrialTestingConfig = 5,
+  kMaxValue = kFieldTrialTestingConfig
 };
+// LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:FinchConfigOutcome)
 
 // This class manages the content of the experiment config stored on disk.
 class ExperimentConfigManager {
@@ -56,11 +59,30 @@ class ExperimentConfigManager {
   // whether the config has expired.
   ExperimentConfigType GetExperimentConfigType();
 
+  // Whether Cobalt runs in Finch's crash safe mode, i.e., whether
+  // GetExperimentConfigType() chose the empty config because of the crash
+  // streak, not because the config expired or Cobalt rolled back. False until
+  // GetExperimentConfigType() is called.
+  bool IsCrashSafeMode() const { return is_crash_safe_mode_; }
+
   // If regular config is used in the current run, save the active config as
   // safe config.
   // This should only be called before any modification to
   // variations::prefs::kVariationsCrashStreak.
   void StoreSafeConfig();
+
+  // Records that the compiled-in FieldTrialTestingConfig was applied at
+  // startup instead of loading the persisted experiment config. Caches
+  // kEmptyConfig so subsequent calls to GetExperimentConfigType() or
+  // StoreSafeConfig() do not re-evaluate or promote the unused persisted
+  // config.
+  void RecordFieldTrialTestingConfigApplied();
+
+  void ResetForTesting() {
+    cached_config_type_.reset();
+    called_store_safe_config_ = false;
+    is_crash_safe_mode_ = false;
+  }
 
   // Public getter for testing.
   bool has_called_store_safe_config_for_testing() {
@@ -81,6 +103,7 @@ class ExperimentConfigManager {
   const raw_ptr<PrefService> metrics_local_state_;
 
   std::optional<ExperimentConfigType> cached_config_type_;
+  bool is_crash_safe_mode_ = false;
 
   FRIEND_TEST_ALL_PREFIXES(ExperimentConfigManagerTest,
                            StoreSafeConfigWithRegularConfig);

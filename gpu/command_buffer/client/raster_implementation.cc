@@ -800,8 +800,12 @@ RasterImplementation::~RasterImplementation() {
   WaitForCmd();
 
 #if BUILDFLAG(IS_COBALT)
-  cc::ClientImageTransferCacheEntry::ClearInProcessRegistry();
-  InProcessRasterPayloadRegistry::GetInstance().Clear();
+  // Free only this context's unconsumed payloads; other live contexts may
+  // still have payloads in flight in these process-wide registries.
+  cc::ClientImageTransferCacheEntry::ClearInProcessRegistry(
+      InProcessPayloadOwner());
+  InProcessRasterPayloadRegistry::GetInstance().ClearForOwner(
+      InProcessPayloadOwner());
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
@@ -1447,7 +1451,8 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
     }
     payload->image_to_transfer_cache_id = std::move(image_to_transfer_cache_id);
 
-    InProcessRasterPayloadRegistry::GetInstance().Register(payload);
+    InProcessRasterPayloadRegistry::GetInstance().Register(
+        payload, InProcessPayloadOwner());
     std::memcpy(mem, &payload, sizeof(payload));
     UnmapRasterCHROMIUM(sizeof(InProcessRasterPayload*),
                         sizeof(InProcessRasterPayload*));

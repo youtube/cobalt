@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ostream>
 
 #include "starboard/common/span.h"
 #include "starboard/media.h"
@@ -52,6 +53,13 @@ class AudioTrack {
     kRestartPlayer,     // Capability changed: tear down player & recreate
   };
 
+  struct AudioTimestamp {
+    int64_t frame_position = 0;
+    // Monotonic system time (in microseconds) when |frame_position| was
+    // sampled.
+    int64_t updated_at_us = 0;
+  };
+
   // The maximum number of frames that can be written to android audio track per
   // write request.
   static constexpr int kMaxFramesPerRequest = 65'536;
@@ -79,22 +87,20 @@ class AudioTrack {
 
   // Returns zero or the positive number of samples written, or a negative error
   // code.
-  virtual int WriteSample(Span<const float> samples) = 0;
+  virtual int WriteSample(span<const float> samples) = 0;
   // This method is called when tunnel mode is used.
   // Returns zero or the positive number of samples written, or a negative error
   // code.
-  virtual int WriteSample(Span<const uint16_t> samples, int64_t sync_time) = 0;
+  virtual int WriteSample(span<const uint16_t> samples, int64_t sync_time) = 0;
   // This is used by passthrough, treating buffer as compressed bitstream bytes.
   // Returns zero or the positive number of bytes written, or a negative error
   // code.
-  virtual int WriteSample(Span<const uint8_t> buffer, int64_t sync_time) = 0;
+  virtual int WriteSample(span<const uint8_t> buffer, int64_t sync_time) = 0;
 
   virtual void SetPlaybackRate(double playback_rate) = 0;
   virtual void SetVolume(double volume) = 0;
 
-  // |updated_at| contains the timestamp when the audio timestamp is updated on
-  // return.  It can be nullptr.
-  virtual int64_t GetAudioTimestamp(int64_t* updated_at) = 0;
+  virtual AudioTimestamp GetAudioTimestamp() = 0;
   virtual AudioDeviceChange GetAndResetAudioDeviceChange() = 0;
   virtual int GetUnderrunCount() = 0;
   virtual int GetStartThresholdInFrames() = 0;
@@ -102,6 +108,9 @@ class AudioTrack {
 };
 
 using AudioDeviceChange = AudioTrack::AudioDeviceChange;
+
+std::ostream& operator<<(std::ostream& os,
+                         const AudioTrack::AudioTimestamp& timestamp);
 
 }  // namespace starboard
 

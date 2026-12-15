@@ -32,6 +32,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Size;
 import android.view.Surface;
 import androidx.annotation.GuardedBy;
 import androidx.annotation.IntDef;
@@ -147,7 +148,7 @@ class MediaCodecBridge {
     public static final String VIDEO_AV1 = "video/av01";
   }
 
-  private FrameRateEstimator mFrameRateEstimator = null;
+  private final @Nullable FrameRateEstimator mFrameRateEstimator;
   private final AtomicInteger mActiveOutputBuffers = new AtomicInteger(0);
   private volatile MediaFormatWrapper mActiveFormat = null;
 
@@ -288,12 +289,13 @@ class MediaCodecBridge {
     }
   }
 
-  public MediaCodecBridge(
+  MediaCodecBridge(
       long nativeMediaCodecBridge,
       MediaCodec mediaCodec,
       String codecName,
       int tunnelModeAudioSessionId,
-      boolean enableFrameRendererListener) {
+      boolean enableFrameRendererListener,
+      boolean enableFrameRateEstimator) {
     if (mediaCodec == null) {
       throw new IllegalArgumentException();
     }
@@ -302,6 +304,10 @@ class MediaCodecBridge {
     mCodecName = codecName != null ? codecName : "unknown";
     mIsTunnelingPlayback = tunnelModeAudioSessionId != TunnelModeAudioSessionId.NONE;
     mEnableFrameRendererListener = enableFrameRendererListener;
+    // Operating-rate estimation applies only to video decoders. Changing the operating rate of an
+    // audio decoder mid-stream can alter its decoded output.
+    mFrameRateEstimator =
+        enableFrameRateEstimator ? MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback) : null;
     mCallback =
         new MediaCodec.Callback() {
           @Override
@@ -395,7 +401,6 @@ class MediaCodecBridge {
     if (mIsTunnelingPlayback) {
       setupTunnelingPlayback();
     }
-    mFrameRateEstimator = MediaCodecFrameRateEstimator.create(mIsTunnelingPlayback);
   }
 
   private boolean isDecodeOnlyFlagEnabled() {
@@ -473,6 +478,24 @@ class MediaCodecBridge {
       outCreateMediaCodecBridgeResult.mErrorMessage = "videoCapabilities is null";
       return;
     }
+    // Fail when the stream is larger than the decoder supports, for example 8K on a 4K device.
+    // Starting the decoder anyway fails inside the vendor codec, which could lead to a platform
+    // crash. Only the upper bounds are checked, because isSizeSupported() also rejects sizes that
+    // decoders play fine, such as odd heights.
+    if (widthHint > videoCapabilities.getSupportedWidths().getUpper()
+        || heightHint > videoCapabilities.getSupportedHeights().getUpper()) {
+      String message =
+          String.format(
+              Locale.US,
+              "%s doesn't support the frame size %dx%d",
+              decoderName,
+              widthHint,
+              heightHint);
+      Log.e(TAG, message);
+      mediaCodec.release();
+      outCreateMediaCodecBridgeResult.mErrorMessage = message;
+      return;
+    }
 
     MediaCodecBridge bridge =
         new MediaCodecBridge(
@@ -480,11 +503,12 @@ class MediaCodecBridge {
             mediaCodec,
             decoderName,
             tunnelModeAudioSessionId,
-            enableFrameRendererListener);
+            enableFrameRendererListener,
+            /* enableFrameRateEstimator= */ true);
     bridge.mSkipVideoFramesOver60Fps = skipVideoFramesOver60Fps;
     MediaCodecOutputTracker.get().register(bridge);
-    MediaFormat mediaFormat =
-        createVideoDecoderFormat(mime, widthHint, heightHint, videoCapabilities);
+    Size frameSizeHint = new Size(widthHint, heightHint);
+    MediaFormat mediaFormat = createVideoDecoderFormat(mime, frameSizeHint, videoCapabilities);
 
     boolean shouldConfigureHdr =
         colorInfo != null && MediaCodecUtil.isHdrCapableVideoDecoder(mime, codecCapabilities);
@@ -509,87 +533,10 @@ class MediaCodecBridge {
       mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
     }
 
-    if (maxWidth > 0 && maxHeight > 0) {
-      Log.i(TAG, "Evaluate maxWidth and maxHeight (%d, %d) passed in", maxWidth, maxHeight);
-    } else {
-      maxWidth = videoCapabilities.getSupportedWidths().getUpper();
-      maxHeight = videoCapabilities.getSupportedHeights().getUpper();
-      Log.i(
-          TAG,
-          "maxWidth and maxHeight not passed in, using result of getSupportedWidths()/Heights()"
-              + " (%d, %d)",
-          maxWidth,
-          maxHeight);
-    }
-
-    if (fps > 0) {
-      if (videoCapabilities.areSizeAndRateSupported(maxWidth, maxHeight, fps)) {
-        Log.i(
-            TAG,
-            "Set maxWidth and maxHeight to (%d, %d)@%d per `areSizeAndRateSupported()`",
-            maxWidth,
-            maxHeight,
-            fps);
-      } else {
-        Log.w(
-            TAG,
-            "maxWidth and maxHeight (%d, %d)@%d not supported per `areSizeAndRateSupported()`,"
-                + " continue searching",
-            maxWidth,
-            maxHeight,
-            fps);
-        if (maxHeight >= 4320 && videoCapabilities.areSizeAndRateSupported(7680, 4320, fps)) {
-          maxWidth = 7680;
-          maxHeight = 4320;
-        } else if (maxHeight >= 2160
-            && videoCapabilities.areSizeAndRateSupported(3840, 2160, fps)) {
-          maxWidth = 3840;
-          maxHeight = 2160;
-        } else if (maxHeight >= 1080
-            && videoCapabilities.areSizeAndRateSupported(1920, 1080, fps)) {
-          maxWidth = 1920;
-          maxHeight = 1080;
-        } else {
-          Log.e(TAG, "Failed to find a compatible resolution");
-          maxWidth = 1920;
-          maxHeight = 1080;
-        }
-        Log.i(
-            TAG,
-            "Set maxWidth and maxHeight to (%d, %d)@%d per `areSizeAndRateSupported()`",
-            maxWidth,
-            maxHeight,
-            fps);
-      }
-    } else {
-      if (maxHeight >= 480 && videoCapabilities.isSizeSupported(maxWidth, maxHeight)) {
-        // Technically we can do this check for all resolutions, but only check for resolution with
-        // height more than 480p to minimize production impact.  To use a lower resolution is more
-        // to reduce memory footprint, and optimize for lower resolution isn't as helpful anyway.
-        Log.i(
-            TAG,
-            "Set maxWidth and maxHeight to (%d, %d) per `isSizeSupported()`",
-            maxWidth,
-            maxHeight);
-      } else {
-        if (maxHeight >= 2160 && videoCapabilities.isSizeSupported(3840, 2160)) {
-          maxWidth = 3840;
-          maxHeight = 2160;
-        } else if (maxHeight >= 1080 && videoCapabilities.isSizeSupported(1920, 1080)) {
-          maxWidth = 1920;
-          maxHeight = 1080;
-        } else {
-          Log.e(TAG, "Failed to find a compatible resolution");
-          maxWidth = 1920;
-          maxHeight = 1080;
-        }
-        Log.i(
-            TAG,
-            "Set maxWidth and maxHeight to (%d, %d) per `isSizeSupported()`",
-            maxWidth,
-            maxHeight);
-      }
-    }
+    Size requestedMaxSize = maxWidth > 0 && maxHeight > 0 ? new Size(maxWidth, maxHeight) : null;
+    Size maxVideoSize =
+        VideoCodecSizeResolver.resolveMaxVideoSize(
+            mime, requestedMaxSize, frameSizeHint, fps, videoCapabilities);
 
     if (maxVideoInputSize > 0) {
       mediaFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxVideoInputSize);
@@ -606,7 +553,7 @@ class MediaCodecBridge {
       }
     }
     if (!bridge.configureVideo(
-        mediaFormat, surface, crypto, 0, maxWidth, maxHeight, outCreateMediaCodecBridgeResult)) {
+        mediaFormat, surface, crypto, 0, maxVideoSize, outCreateMediaCodecBridgeResult)) {
       Log.e(TAG, "Failed to configure video codec.");
       bridge.release();
       // outCreateMediaCodecBridgeResult.mErrorMessage is set inside configureVideo() on error.
@@ -937,24 +884,11 @@ class MediaCodecBridge {
       Surface surface,
       MediaCrypto crypto,
       int flags,
-      int maxSupportedWidth,
-      int maxSupportedHeight,
+      Size maxVideoSize,
       CreateMediaCodecBridgeResult outCreateMediaCodecBridgeResult) {
     try {
-      // Since we haven't passed the properties of the stream we're playing down to this level, from
-      // our perspective, we could potentially adapt up to 8k at any point. We thus request 8k
-      // buffers up front, unless the decoder claims to not be able to do 8k, in which case we're
-      // ok, since we would've rejected a 8k stream when canPlayType was called, and then use those
-      // decoder values instead. We only support 8k for API level 29 and above.
-      if (Build.VERSION.SDK_INT > 28) {
-        format.setInteger(MediaFormat.KEY_MAX_WIDTH, Math.min(7680, maxSupportedWidth));
-        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, Math.min(4320, maxSupportedHeight));
-      } else {
-        // Android 5.0/5.1 seems not support 8K. Fallback to 4K until we get a
-        // better way to get maximum supported resolution.
-        format.setInteger(MediaFormat.KEY_MAX_WIDTH, Math.min(3840, maxSupportedWidth));
-        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, Math.min(2160, maxSupportedHeight));
-      }
+      format.setInteger(MediaFormat.KEY_MAX_WIDTH, maxVideoSize.getWidth());
+      format.setInteger(MediaFormat.KEY_MAX_HEIGHT, maxVideoSize.getHeight());
 
       maybeSetMaxVideoInputSize(format);
       mMediaCodec.get().configure(format, surface, crypto, flags);
@@ -980,16 +914,9 @@ class MediaCodecBridge {
   }
 
   private static MediaFormat createVideoDecoderFormat(
-      String mime, int widthHint, int heightHint, VideoCapabilities videoCapabilities) {
-    return MediaFormat.createVideoFormat(
-        mime,
-        alignDimension(widthHint, videoCapabilities.getWidthAlignment()),
-        alignDimension(heightHint, videoCapabilities.getHeightAlignment()));
-  }
-
-  private static int alignDimension(int size, int alignment) {
-    int ceilDivide = (size + alignment - 1) / alignment;
-    return ceilDivide * alignment;
+      String mime, Size frameSizeHint, VideoCapabilities videoCapabilities) {
+    Size alignedSize = VideoCodecSizeResolver.alignVideoSize(frameSizeHint, videoCapabilities);
+    return MediaFormat.createVideoFormat(mime, alignedSize.getWidth(), alignedSize.getHeight());
   }
 
   // Use some heuristics to set KEY_MAX_INPUT_SIZE (the size of the input buffers).

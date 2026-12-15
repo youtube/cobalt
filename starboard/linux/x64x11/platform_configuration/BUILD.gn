@@ -12,15 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-config("platform_configuration") {
-  configs = [
-    "//starboard/build/config/sabi",
-    "//starboard/linux/x64x11/shared/platform_configuration",
-  ]
+import("//starboard/build/config/toolchain_variables.gni")
 
-  # TODO(b/371589344): Fix errors while building with Angle.
-  libs = [
-    "EGL",
-    "GLESv2",
-  ]
+config("platform_configuration") {
+  configs = [ "//starboard/build/config/sabi" ]
+
+  if (is_starboard_toolchain || is_native_toolchain) {
+    configs += [
+      "//starboard/linux/shared/platform_configuration",
+      "//starboard/linux/shared/platform_configuration:compiler_flags",
+      "//starboard/linux/shared/platform_configuration:no_pedantic_warnings",
+    ]
+  }
+
+  if (is_starboard_toolchain) {
+    configs += [
+      "//base/third_party/symbolize:symbolize_config",
+      "//starboard/build/config:starboard",
+      "//starboard/linux/shared/platform_configuration:libraries",
+    ]
+  }
 }

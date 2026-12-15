@@ -2,7 +2,7 @@ name: tvos
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
     branches:
       - main
       - 'stack/**'
@@ -14,14 +14,14 @@ on:
         type: boolean
         default: false
 
-permissions:
-  actions: read
-  contents: read
-  pull-requests: read
-  statuses: read
+permissions: read-all
 
 jobs:
   get-sha:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.set-sha.outputs.sha }}
@@ -39,6 +39,10 @@ jobs:
           fi
 
   get-targets:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.short-targets.outputs.targets }}
@@ -69,7 +73,7 @@ jobs:
   wait-for-kokoro-build:
     needs: get-sha
     runs-on: ubuntu-latest
-    timeout-minutes: 150 # 2.5 hours timeout to ensure we don't block forever but allow 2h polling
+    timeout-minutes: 160 # Up to 30 min for the label, then 2h polling for the build.
     outputs:
       invocation_id: ${{ steps.poll-status.outputs.invocation_id }}
       skipped: ${{ steps.check-skip.outputs.skipped }}
@@ -89,12 +93,23 @@ jobs:
           skip() { echo "$1"; echo "skipped=true" >> "${GITHUB_OUTPUT}"; exit 0; }
           [[ "${IS_DRAFT}" == "true" ]] && skip "Draft PR."
 
-          # Wait up to 20 min for the Auto Label Kokoro run of this commit and
-          # event, which decides whether to add the kokoro:run label.
-          for _ in {1..120}; do
-            run=$(gh api "repos/${REPO}/actions/workflows/auto_label_kokoro.yaml/runs?event=pull_request_target&per_page=100" \
-              --jq "[.workflow_runs[] | select(.display_title | endswith(\"${RUN_NAME_SUFFIX}\"))][0] // {}" || echo '{}')
-            [[ "$(jq -r .status <<< "${run}")" == "completed" ]] && break
+          # Wait up to 30 min for the tvOS Impact run of this commit and event
+          # (20 min timeout), then for the Auto Label Kokoro run that adds the
+          # kokoro:run label from its result. Auto Label Kokoro runs after every
+          # tvOS Impact run, including cancelled and timed out ones.
+          impact='{}'
+          label='{}'
+          for _ in {1..180}; do
+            if [[ "$(jq -r .status <<< "${impact}")" != "completed" ]]; then
+              impact=$(gh api "repos/${REPO}/actions/workflows/tvos_impact.yaml/runs?event=pull_request&head_sha=${COMMIT_SHA}&per_page=100" \
+                --jq "[.workflow_runs[] | select(.display_title | endswith(\"${RUN_NAME_SUFFIX}\"))][0] // {}" || echo '{}')
+            fi
+            if [[ "$(jq -r .status <<< "${impact}")" == "completed" ]]; then
+              label_title="Auto Label Kokoro (tvOS Impact run $(jq -r .id <<< "${impact}"))"
+              label=$(gh api "repos/${REPO}/actions/workflows/auto_label_kokoro.yaml/runs?event=workflow_run&per_page=100" \
+                --jq "[.workflow_runs[] | select(.display_title == \"${label_title}\")][0] // {}" || echo '{}')
+              [[ "$(jq -r .status <<< "${label}")" == "completed" ]] && break
+            fi
             sleep 10
           done
 
@@ -108,10 +123,10 @@ jobs:
 
           # No build requested. Skip if Auto Label Kokoro decided so, or if this
           # commit is outdated. Otherwise it didn't finish: fail rather than skip.
-          conclusion=$(jq -r '.conclusion // "timed out"' <<< "${run}")
+          conclusion=$(jq -r '.conclusion // "timed out"' <<< "${label}")
           [[ "${conclusion}" == "success" ]] && skip "Kokoro build not requested."
           head_sha=$(gh pr view "${PR_NUMBER}" --repo "${REPO}" --json headRefOid --jq .headRefOid || true)
-          [[ "${conclusion}" == "cancelled" && -n "${head_sha}" && "${head_sha}" != "${COMMIT_SHA}" ]] && skip "Outdated commit."
+          [[ -n "${head_sha}" && "${head_sha}" != "${COMMIT_SHA}" ]] && skip "Outdated commit."
           echo "::error::Auto Label Kokoro run: ${conclusion}. Add the kokoro:run label to build."
           exit 1
 
@@ -166,7 +181,7 @@ jobs:
           exit 1
 
   download-artifacts:
-    needs: [get-sha, wait-for-kokoro-build, get-targets]
+    needs: [wait-for-kokoro-build, get-targets]
     if: needs.wait-for-kokoro-build.outputs.skipped != 'true'
     runs-on: [self-hosted, odt-runner]
     container:
@@ -195,7 +210,7 @@ jobs:
   # TODO(b/519669027): Refactor below steps to reuse the logic from main.yaml.
   run-tests:
     name: tvos_${{ matrix.target }}
-    needs: [get-targets, wait-for-kokoro-build, download-artifacts]
+    needs: [wait-for-kokoro-build, get-targets, download-artifacts]
     if: needs.wait-for-kokoro-build.outputs.skipped != 'true'
     runs-on: macos-latest
     strategy:
@@ -293,10 +308,10 @@ jobs:
           path: results/*
 
   validate-test-result:
+    name: tvos_tests_passing
     needs: [wait-for-kokoro-build, run-tests]
     if: always() && !cancelled() && needs.wait-for-kokoro-build.result == 'success'
     runs-on: ubuntu-latest
-    name: tvos_tests_passing
     steps:
       - name: Check test results
         env:

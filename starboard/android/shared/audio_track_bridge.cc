@@ -60,8 +60,6 @@ std::unique_ptr<AudioTrackBridge> AudioTrackBridge::Create(
   } else {
     SB_DCHECK(coding_type == kSbMediaAudioCodingTypeAc3 ||
               coding_type == kSbMediaAudioCodingTypeDolbyDigitalPlus);
-    // TODO: Support passthrough under tunnel mode.
-    SB_DCHECK(!tunnel_mode_audio_session_id);
     // TODO: |sample_type| is not used in passthrough mode, we should make this
     // explicit.
   }
@@ -165,7 +163,7 @@ void AudioTrackBridge::PauseAndFlush() {
   Java_AudioTrackBridge_flush(env, j_audio_track_bridge_);
 }
 
-int AudioTrackBridge::WriteSample(Span<const float> samples) {
+int AudioTrackBridge::WriteSample(span<const float> samples) {
   JNIEnv* env = AttachCurrentThread();
   int num_of_samples = static_cast<int>(samples.size());
   SB_DCHECK_LE(num_of_samples, max_samples_per_write_);
@@ -182,7 +180,7 @@ int AudioTrackBridge::WriteSample(Span<const float> samples) {
                                      num_of_samples);
 }
 
-int AudioTrackBridge::WriteSample(Span<const uint16_t> samples,
+int AudioTrackBridge::WriteSample(span<const uint16_t> samples,
                                   int64_t sync_time) {
   JNIEnv* env = AttachCurrentThread();
   int num_of_samples = static_cast<int>(samples.size());
@@ -209,7 +207,7 @@ int AudioTrackBridge::WriteSample(Span<const uint16_t> samples,
   return bytes_written / sizeof(uint16_t);
 }
 
-int AudioTrackBridge::WriteSample(Span<const uint8_t> buffer,
+int AudioTrackBridge::WriteSample(span<const uint8_t> buffer,
                                   int64_t sync_time) {
   JNIEnv* env = AttachCurrentThread();
   int num_of_bytes = static_cast<int>(buffer.size());
@@ -254,17 +252,18 @@ void AudioTrackBridge::SetVolume(double volume) {
   }
 }
 
-int64_t AudioTrackBridge::GetAudioTimestamp(int64_t* updated_at) {
+AudioTrack::AudioTimestamp AudioTrackBridge::GetAudioTimestamp() {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> j_audio_timestamp =
       Java_AudioTrackBridge_getAudioTimestamp(env, j_audio_track_bridge_);
   SB_DCHECK(!j_audio_timestamp.is_null());
 
-  if (updated_at) {
-    *updated_at =
-        Java_AudioTimestamp_getNanoTime(env, j_audio_timestamp) / 1000;
-  }
-  return Java_AudioTimestamp_getFramePosition(env, j_audio_timestamp);
+  AudioTimestamp timestamp;
+  timestamp.updated_at_us =
+      Java_AudioTimestamp_getNanoTime(env, j_audio_timestamp) / 1000;
+  timestamp.frame_position =
+      Java_AudioTimestamp_getFramePosition(env, j_audio_timestamp);
+  return timestamp;
 }
 
 AudioTrack::AudioDeviceChange AudioTrackBridge::GetAndResetAudioDeviceChange() {

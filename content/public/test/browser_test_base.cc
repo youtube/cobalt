@@ -35,15 +35,12 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/bind.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_run_loop_timeout.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "base/trace_event/typed_macros.h"
 #include "build/build_config.h"
-#include "base/check_is_test.h"
-#include "base/test/allow_check_is_test_for_testing.h"
 #include "build/chromeos_buildflags.h"
 #include "components/startup_metric_utils/browser/startup_metric_utils.h"
 #include "components/tracing/common/tracing_switches.h"
@@ -143,6 +140,20 @@
 #include "base/test/test_reg_util_win.h"
 #endif  // BUILDFLAG(IS_WIN)
 
+#if BUILDFLAG(IS_COBALT)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
+#include <tuple>
+
+#include "base/debug/leak_annotations.h"
+#include "base/test/test_suite.h"
+#include "content/public/browser/browser_main_runner.h"
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
+#include "content/public/app/content_main_runner.h"
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace content {
 
 namespace {
@@ -164,7 +175,13 @@ int g_browser_process_pid;
 base::OnceCallback<void(int)> ShutdownHandler;
 
 void SignalHandler(int signal) {
+#if BUILDFLAG(IS_COBALT)
+  if (ShutdownHandler) {
+    std::move(ShutdownHandler).Run(signal);
+  }
+#else
   std::move(ShutdownHandler).Run(signal);
+#endif
 
   if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kDisableInProcessStackTraces) &&
@@ -310,9 +327,29 @@ BrowserTestBase::BrowserTestBase() {
 
 BrowserTestBase::~BrowserTestBase() {
 #if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+  if (!BrowserMainRunner::ExitedMainMessageLoop()) {
+    // When BrowserMainRunner was leaked, background threads remain alive until
+    // process exit and may still access DiscardableSharedMemoryManager or
+    // FieldTrialList.
+    if (discardable_shared_memory_manager_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(discardable_shared_memory_manager_.get());
+      std::ignore = discardable_shared_memory_manager_.release();
+    }
+    if (field_trial_list_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(field_trial_list_.get());
+      std::ignore = field_trial_list_.release();
+    }
+  } else {
+    // DiscardableSharedMemoryManager destruction can block the current thread.
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+    discardable_shared_memory_manager_.reset();
+  }
+#else
   // DiscardableSharedMemoryManager destruction can block the current thread.
   base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
   discardable_shared_memory_manager_.reset();
+#endif  // BUILDFLAG(IS_COBALT)
 #endif
   CHECK(set_up_called_ || IsSkipped() || HasFatalFailure())
       << "SetUp was not called. This probably means that the "
@@ -322,7 +359,6 @@ BrowserTestBase::~BrowserTestBase() {
 }
 
 void BrowserTestBase::SetUp() {
-  base::test::AllowCheckIsTestForTesting();
   set_up_called_ = true;
 
   if (!UseProductionQuotaSettings()) {
@@ -522,23 +558,6 @@ void BrowserTestBase::SetUp() {
   // FeatureList::SetInstance, which expects no instance to exist.
   base::FeatureList::ClearInstanceForTesting();
 
-  // Temporarily initialize a ScopedFeatureList to ensure it's valid during
-  // early browser process setup, which might access it before the true
-  // FeatureList is established by the test harness. This bridges the gap
-  // between ClearInstanceForTesting() and the actual FeatureList setup.
-  const bool feature_list_present = base::FeatureList::GetInstance();
-  base::test::ScopedFeatureList scoped_feature_list_for_testing;
-  if (!feature_list_present) {
-    // Browser tests clear and reset the global FeatureList (via
-    // ClearInstanceForTesting()); production code always has a
-    // FeatureList, even if it's empty (which it never is, since
-    // at the very least it has the process type, 'browser').
-    CHECK_IS_TEST();
-    // If in testing, initialize a bogus FeatureList for
-    // GpuDataManagerImpl to be access, otherwise it crashes :(
-    scoped_feature_list_for_testing.InitWithEmptyFeatureAndFieldTrialLists();
-  }
-
   auto created_main_parts_closure = base::BindOnce(
       &BrowserTestBase::CreatedBrowserMainPartsImpl, base::Unretained(this));
 
@@ -582,7 +601,28 @@ void BrowserTestBase::SetUp() {
 #if !BUILDFLAG(IS_ANDROID)
   // ContentMain which goes through the normal browser initialization paths
   // and will invoke `content_main_params.ui_task`, which runs the test.
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
+  // ShellMainDelegate::RunProcess() leaks BrowserMainRunner on Starboard and
+  // tvOS, leaving background browser/GPU/renderer threads active until process
+  // exit. RunContentProcess() skips ContentMainRunner::Shutdown() on these
+  // platforms; invoke it directly and leak runner when BrowserMainRunner was
+  // leaked so ~ContentMainRunnerImpl() does not tear down BrowserTaskExecutor,
+  // MojoIpcSupport, DiscardableSharedMemoryManager, or any AtExitManager
+  // underneath live threads.
+  auto runner = ContentMainRunner::Create();
+  EXPECT_EQ(expected_exit_code_,
+            RunContentProcess(std::move(content_main_params), runner.get()));
+  if (!BrowserMainRunner::ExitedMainMessageLoop() &&
+      base::CurrentUIThread::IsSet()) {
+    base::PermanentThreadAllowance::AllowBaseSyncPrimitives();
+    base::PermanentThreadAllowance::AllowBlocking();
+    ANNOTATE_LEAKING_OBJECT_PTR(runner.get());
+    std::ignore = runner.release();
+  }
+#else
   EXPECT_EQ(expected_exit_code_, ContentMain(std::move(content_main_params)));
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) ||
+        // BUILDFLAG(IS_IOS_TVOS))
 #else
   // Android's equivalent of ContentMain is in Java so browser tests must set
   // things up manually. A meager re-implementation of ContentMainRunnerImpl
@@ -610,8 +650,15 @@ void BrowserTestBase::SetUp() {
   {
     ContentClient::SetBrowserClientAlwaysAllowForTesting(
         delegate->CreateContentBrowserClient());
+#if BUILDFLAG(IS_COBALT)
+    if (command_line->HasSwitch(switches::kSingleProcess)) {
+      SetRendererClientForTesting(delegate->CreateContentRendererClient());
+      GetContentClientForTesting()->gpu_ = delegate->CreateContentGpuClient();
+    }
+#else
     if (command_line->HasSwitch(switches::kSingleProcess))
       SetRendererClientForTesting(delegate->CreateContentRendererClient());
+#endif  // BUILDFLAG(IS_COBALT)
 
     content::RegisterPathProvider();
     ui::RegisterPathProvider();
@@ -706,6 +753,33 @@ void BrowserTestBase::SetUp() {
     std::move(content_main_params.ui_task).Run();
   }
 
+#if BUILDFLAG(IS_COBALT)
+  // When BrowserMainRunner was leaked (for example in
+  // ShellMainDelegate::RunProcess()),
+  // BrowserMainLoop::ShutdownThreadsAndCleanUp() never ran and background
+  // threads (Chrome_IOThread, Chrome_InProcGpuThread,
+  // Chrome_InProcRendererThread, ThreadPool) remain active until process exit.
+  // Keep NetworkService, MojoIpcSupport, and BrowserTaskExecutor alive so
+  // background threads do not hit use-after-free during teardown.
+  if (!BrowserMainRunner::ExitedMainMessageLoop()) {
+    ANNOTATE_LEAKING_OBJECT_PTR(ipc_support.get());
+    std::ignore = ipc_support.release();
+    base::PermanentThreadAllowance::AllowBlocking();
+  } else {
+    {
+      base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+      // Shutting these down will block the thread.
+      ShutDownNetworkService();
+      ipc_support.reset();
+    }
+
+    // Like in BrowserMainLoop::ShutdownThreadsAndCleanUp(), allow IO during
+    // main thread tear down.
+    base::PermanentThreadAllowance::AllowBlocking();
+
+    BrowserTaskExecutor::Shutdown();
+  }
+#else
   {
     base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
     // Shutting these down will block the thread.
@@ -718,7 +792,22 @@ void BrowserTestBase::SetUp() {
   base::PermanentThreadAllowance::AllowBlocking();
 
   BrowserTaskExecutor::Shutdown();
+#endif  // BUILDFLAG(IS_COBALT)
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT) && \
+    (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
+  // Prevent fixture ScopedFeatureList destructors,
+  // FeatureListScopedToEachTest::OnTestEnd(), and
+  // ResetCommandLineBetweenTests::OnTestEnd() from tearing down or mutating
+  // global FeatureList, FieldTrialList, and CommandLine state while leaked
+  // browser threads remain alive.
+  if (!BrowserMainRunner::ExitedMainMessageLoop() &&
+      base::CurrentUIThread::IsSet()) {
+    base::TestSuite::SetSkipGlobalTeardownForLeakedThreads(true);
+  }
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
 
   TearDownInProcessBrowserTestFixture();
 }
@@ -953,6 +1042,14 @@ void BrowserTestBase::ProxyRunTestOnMainThreadLoop() {
   // here.
   StartupTracingController::GetInstance().WaitUntilStopped();
 #endif
+
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_POSIX)
+  ShutdownHandler.Reset();
+  signal(SIGSEGV, SIG_DFL);
+  if (handle_sigterm_) {
+    signal(SIGTERM, SIG_DFL);
+  }
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_POSIX)
 }
 
 void BrowserTestBase::SetAllowNetworkAccessToHostResolutions() {

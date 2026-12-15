@@ -2021,6 +2021,12 @@ void GpuImageDecodeCache::UploadImageInTask(const DrawImage& draw_image) {
     DecodeImageAndGenerateDarkModeFilterIfNecessary(draw_image, image_data,
                                                     TaskType::kInRaster);
   UploadImageIfNecessary(draw_image, image_data);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+  if (use_transfer_cache_ &&
+      base::FeatureList::IsEnabled(features::kCobaltEagerRasterFlush)) {
+    context_->RasterInterface()->ShallowFlushCHROMIUM();
+  }
+#endif
 }
 
 void GpuImageDecodeCache::OnImageDecodeTaskCompleted(
@@ -2447,8 +2453,10 @@ void GpuImageDecodeCache::InsertTransferCacheEntry(
 #if BUILDFLAG(IS_COBALT)
     if (use_in_process_transfer) {
       RefImageDecode(image_data);
+      // Owned by this context until the service consumes it.
       succeeded = image_entry.SerializeInProcess(
           UNSAFE_TODO(base::span(static_cast<uint8_t*>(data), size)),
+          /*owner=*/context_->ContextSupport(),
           base::ScopedClosureRunner(base::BindPostTask(
               task_runner_,
               base::BindOnce(

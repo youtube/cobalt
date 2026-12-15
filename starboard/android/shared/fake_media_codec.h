@@ -57,7 +57,7 @@ class FakeMediaCodec : public MediaCodec {
   ~FakeMediaCodec() override;
 
   // MediaCodec implementation
-  Span<uint8_t> GetInputBufferAddress(jint index) override;
+  span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,
                         jint size,
@@ -70,7 +70,7 @@ class FakeMediaCodec : public MediaCodec {
                               jlong presentation_time_microseconds,
                               jboolean is_decode_only) override;
 
-  Span<uint8_t> GetOutputBufferAddress(jint index) override;
+  span<uint8_t> GetOutputBufferAddress(jint index) override;
   void ReleaseOutputBuffer(jint index, jboolean render) override;
   void ReleaseOutputBufferAtTimestamp(jint index,
                                       jlong render_timestamp_ns) override;
@@ -82,12 +82,17 @@ class FakeMediaCodec : public MediaCodec {
   std::optional<AudioOutputFormatResult> GetAudioOutputFormat() override;
 
   // Test control methods
+  // Simulates QueueInputBuffer() failures (e.g. MEDIA_CODEC_NO_KEY) and counts
+  // attempts to test retry handling.
+  void set_queue_input_buffer_status(jint status);
+  size_t queue_input_buffer_attempts() const;
   void SimulateInputBufferAvailable(int index);
   void SimulateOutputAvailable(int index,
                                int flags,
                                int offset,
                                int64_t pts,
                                int size);
+  void SimulateFirstTunnelFrameReady();
   bool WaitForInputQueue(size_t num_packets, int timeout_ms);
   bool WaitForOutputReleased(size_t num_packets, int timeout_ms);
 
@@ -99,6 +104,8 @@ class FakeMediaCodec : public MediaCodec {
   mutable std::mutex mutex_;
   std::condition_variable cv_;
 
+  jint queue_input_buffer_status_ = 0;            // Guarded by |mutex_|.
+  size_t queue_input_buffer_attempts_ = 0;        // Guarded by |mutex_|.
   std::vector<std::vector<uint8_t>> buffers_;     // Guarded by |mutex_|.
   std::vector<QueuedInput> queued_inputs_;        // Guarded by |mutex_|.
   std::vector<ReleasedOutput> released_outputs_;  // Guarded by |mutex_|.
@@ -137,6 +144,17 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
     return last_created_video_codec_;
   }
   int video_codec_create_count() const { return video_codec_create_count_; }
+  // The next |count| CreateVideoMediaCodec() calls fail to simulate transient
+  // MediaCodec creation errors. Failed attempts still count towards
+  // video_codec_create_count().
+  void set_video_codec_creation_failures_remaining(int count) {
+    video_codec_creation_failures_remaining_ = count;
+  }
+  // Sleeps for |delay_us| inside CreateVideoMediaCodec() to simulate slow
+  // platform codec initialization.
+  void set_video_codec_creation_delay_us(int64_t delay_us) {
+    video_codec_creation_delay_us_ = delay_us;
+  }
   std::optional<SbMediaColorMetadata> last_video_color_metadata() const {
     std::lock_guard lock(mutex_);
     return last_video_color_metadata_;
@@ -146,6 +164,8 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   std::atomic<FakeMediaCodec*> last_created_audio_codec_{nullptr};
   std::atomic<FakeMediaCodec*> last_created_video_codec_{nullptr};
   std::atomic<int> video_codec_create_count_{0};
+  std::atomic<int> video_codec_creation_failures_remaining_{0};
+  std::atomic<int64_t> video_codec_creation_delay_us_{0};
   mutable std::mutex mutex_;
   std::optional<SbMediaColorMetadata>
       last_video_color_metadata_;  // Guarded by |mutex_|.

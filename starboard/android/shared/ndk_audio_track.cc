@@ -35,12 +35,12 @@ namespace {
 
 constexpr int64_t kStateChangeTimeoutNs = 100'000'000;  // 100 ms
 
-void ScaleSamples(Span<const float> samples,
+void ScaleSamples(span<const float> samples,
                   float volume,
                   std::vector<float>* scaled_samples) {
   scaled_samples->resize(samples.size());
   for (size_t i = 0; i < samples.size(); ++i) {
-    (*scaled_samples)[i] = samples.data()[i] * volume;
+    (*scaled_samples)[i] = samples[i] * volume;
   }
 }
 
@@ -190,16 +190,15 @@ void NdkAudioTrack::PauseAndFlush() {
   }
 }
 
-int NdkAudioTrack::WriteSample(Span<const float> samples) {
+int NdkAudioTrack::WriteSample(span<const float> samples) {
   SB_CHECK_EQ(sample_type_, kSbMediaAudioSampleTypeFloat32);
   SB_CHECK_EQ(samples.size() % channels_, 0u);
 
-  Span<const float> samples_to_write = samples;
+  span<const float> samples_to_write = samples;
   float volume = volume_.load(std::memory_order_relaxed);
   if (volume != 1.0f) {
     ScaleSamples(samples, volume, &scaled_samples_float_);
-    samples_to_write =
-        MakeSpan(scaled_samples_float_.data(), scaled_samples_float_.size());
+    samples_to_write = scaled_samples_float_;
   }
 
   int num_frames = samples_to_write.size() / channels_;
@@ -217,13 +216,13 @@ int NdkAudioTrack::WriteSample(Span<const float> samples) {
   return result * channels_;
 }
 
-int NdkAudioTrack::WriteSample(Span<const uint16_t> samples,
+int NdkAudioTrack::WriteSample(span<const uint16_t> samples,
                                int64_t sync_time) {
   SB_NOTREACHED();
   return 0;
 }
 
-int NdkAudioTrack::WriteSample(Span<const uint8_t> buffer, int64_t sync_time) {
+int NdkAudioTrack::WriteSample(span<const uint8_t> buffer, int64_t sync_time) {
   SB_NOTREACHED();
   return 0;
 }
@@ -240,29 +239,28 @@ void NdkAudioTrack::SetVolume(double volume) {
   volume_.store(static_cast<float>(volume), std::memory_order_relaxed);
 }
 
-int64_t NdkAudioTrack::GetAudioTimestamp(int64_t* updated_at) {
-  int64_t frame_position = 0;
+AudioTrack::AudioTimestamp NdkAudioTrack::GetAudioTimestamp() {
+  AudioTimestamp timestamp;
   int64_t time_nanoseconds = 0;
-  aaudio_result_t result = AAudio::Stream_GetTimestamp(
-      stream_.get(), CLOCK_MONOTONIC, &frame_position, &time_nanoseconds);
+  aaudio_result_t result =
+      AAudio::Stream_GetTimestamp(stream_.get(), CLOCK_MONOTONIC,
+                                  &timestamp.frame_position, &time_nanoseconds);
   if (result == AAUDIO_OK) {
-    if (updated_at) {
-      *updated_at = time_nanoseconds / 1000;
-    }
-    return frame_position;
+    timestamp.updated_at_us = time_nanoseconds / 1000;
+    return timestamp;
   }
 
-  if (updated_at) {
-    *updated_at = CurrentMonotonicTime();
-  }
+  timestamp.updated_at_us = CurrentMonotonicTime();
   int64_t frames_read = AAudio::Stream_GetFramesRead(stream_.get());
   if (frames_read < 0) {
     SB_LOG(WARNING) << "stream_getFramesRead failed: "
                     << AAudio::ConvertResultToText(
                            static_cast<aaudio_result_t>(frames_read));
-    return 0;
+    timestamp.frame_position = 0;
+    return timestamp;
   }
-  return frames_read;
+  timestamp.frame_position = frames_read;
+  return timestamp;
 }
 
 // TODO: b/523148108 - Implement seamless switch for NDK.
