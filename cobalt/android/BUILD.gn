@@ -1,5 +1,6 @@
 import("//build/config/android/config.gni")
 import("//build/config/android/rules.gni")
+import("//build/config/locales.gni")
 import("//cobalt/android/manifest.gni")
 import("//cobalt/build/configs/cobalt.gni")
 import("//third_party/icu/config.gni")
@@ -176,6 +177,7 @@ android_library("cobalt_browser_java") {
 
 android_library("cobalt_main_java") {
   resources_package = "dev.cobalt.coat"
+  proguard_configs = [ "proguard.flags" ]
   deps = [
     "//base:base_java",
     "//build/android:build_java",
@@ -482,6 +484,14 @@ android_apk("cobalt_apk") {
   shared_libraries = [ ":libchrobalt" ]
   srcjar_deps = [ ":libchrobalt__jni_registration" ]
   include_size_info = is_official_build
+  aapt_locale_allowlist = platform_pak_locales
+
+  if (is_official_build && !is_java_debug) {
+    proguard_enabled = true
+    if (optimize_android_resources) {
+      resources_config_paths = [ "aapt2.config" ]
+    }
+  }
 
   # Keep dex compressed; min SDK >= 28 would store it uncompressed and grow the
   # APK.
