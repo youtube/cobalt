@@ -17,6 +17,11 @@ declare_args() {
   # off will enable proguard.
   is_java_debug = is_debug || incremental_install
 
+  # Cobalt's debug and devel builds set is_debug=false.
+  if (is_cobalt && !is_official_build) {
+    is_java_debug = true
+  }
+
   enable_javaless_renderers = false
 }
 
