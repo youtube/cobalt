@@ -37,7 +37,6 @@
 #include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
 #include "content/public/common/url_constants.h"
-#include "device/bluetooth/bluetooth_adapter_factory.h"
 #include "net/base/filename_util.h"
 #include "net/base/module/net_module.h"
 #include "net/base/url_util.h"
@@ -61,10 +60,6 @@
 
 #if defined(USE_AURA) && (BUILDFLAG(IS_LINUX))
 #include "ui/base/ime/init/input_method_initializer.h"  // nogncheck
-#endif
-
-#if BUILDFLAG(IS_LINUX)
-#include "device/bluetooth/dbus/dbus_bluez_manager_wrapper_linux.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -152,11 +147,7 @@ ShellBrowserMainParts::ShellBrowserMainParts(const std::string& deep_link,
 
 ShellBrowserMainParts::~ShellBrowserMainParts() = default;
 
-void ShellBrowserMainParts::PostCreateMainMessageLoop() {
-#if BUILDFLAG(IS_LINUX)
-  bluez::DBusBluezManagerWrapperLinux::Initialize();
-#endif
-}
+void ShellBrowserMainParts::PostCreateMainMessageLoop() {}
 
 int ShellBrowserMainParts::PreEarlyInitialization() {
 #if defined(USE_AURA) && (BUILDFLAG(IS_LINUX))
@@ -243,12 +234,7 @@ void ShellBrowserMainParts::PostMainMessageLoopRun() {
   performance_manager_lifetime_.reset();
 }
 
-void ShellBrowserMainParts::PostDestroyThreads() {
-#if BUILDFLAG(IS_LINUX)
-  device::BluetoothAdapterFactory::Shutdown();
-  bluez::DBusBluezManagerWrapperLinux::Shutdown();
-#endif
-}
+void ShellBrowserMainParts::PostDestroyThreads() {}
 
 void ShellBrowserMainParts::PostOrRunIfStorageMigrationFinished(
     base::OnceClosure task) {
