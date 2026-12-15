@@ -103,11 +103,31 @@ runs:
           rm -rf "${old}"
         }
 
-        # The workspace checkout is owned by the host runner UID inside the container.
-        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-        git fetch -q origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
+        add_safe_dir() {
+          local dir="$1"
+          local global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+          if [ -f "${global_cfg}" ] && grep -Fxq $'\tdirectory = '"${dir}" "${global_cfg}" 2>/dev/null; then
+            return 0
+          fi
+          local safe_dirs
+          safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+          if ! grep -Fxq "${dir}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${dir}"
+          fi
+        }
 
-        EXPECTED=$(git log -1 --format=%s "${REF}" || true)
+        # The workspace checkout is owned by the host runner UID inside the container.
+        add_safe_dir "${GITHUB_WORKSPACE}"
+        git -c fetch.writeCommitGraph=false -c gc.auto=0 \
+          fetch -q --depth="${MAX_HISTORY_COMMITS}" --no-tags --no-recurse-submodules \
+          origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
+
+        # Read the bounded trust-anchor history into a variable instead of piping
+        # `git log` into `grep -Fxq`. Under `set -o pipefail`, `grep -q` exits on
+        # the first match and closes the pipe, killing `git log` with SIGPIPE (141)
+        # once the ref history grows past a pipe buffer and breaking SSD cache hits.
+        ALLOWED_DIGESTS=$(git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" 2>/dev/null || true)
+        EXPECTED="${ALLOWED_DIGESTS%%$'\n'*}"
 
         # Discard a snapshot on SSD that is from an older CACHE_VERSION, has no
         # .digest, or still holds a git lock: it may have been extracted into a
@@ -123,8 +143,8 @@ runs:
 
         # If cache exists on SSD, check if its digest is authenticated in the ref history
         if [ -f "${LOWER_DIR}/.digest" ]; then
-          LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest")
-          if [ -n "${LOCAL_DIGEST}" ] && git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" | grep -Fxq "${LOCAL_DIGEST}"; then
+          LOCAL_DIGEST=$(tr -d '[:space:]' < "${LOWER_DIR}/.digest")
+          if [ -n "${LOCAL_DIGEST}" ] && [ -n "${ALLOWED_DIGESTS}" ] && grep -Fxq "${LOCAL_DIGEST}" <<< "${ALLOWED_DIGESTS}"; then
             echo "Golden workspace for ${PLATFORM} on SSD is valid (${LOCAL_DIGEST:0:12})."
             # Only replace a valid snapshot if DEPS changed and a newer one exists.
             if cmp -s DEPS "${LOWER_DIR}/src/DEPS" || [ "${LOCAL_DIGEST}" = "${EXPECTED}" ]; then
@@ -161,8 +181,15 @@ runs:
           exit 0
         fi
 
-        # Refresh git stat cache so extracted files match index
-        git -C "${STAGING_DIR}/src" update-index --refresh -q || true
+        # Bake FUSE-safe stat config into the hydrated lowerdir snapshot so warm
+        # OverlayFS mounts do not copy-up src/.git/config on every job, and
+        # refresh git stat cache in parallel on local SSD with index v4.
+        if [ -d "${STAGING_DIR}/src/.git" ]; then
+          git -C "${STAGING_DIR}/src" config core.checkStat minimal || true
+          git -C "${STAGING_DIR}/src" config core.trustctime false || true
+          git -C "${STAGING_DIR}/src" -c core.preloadIndex=true -c index.threads=0 \
+            update-index --index-version 4 --refresh -q || true
+        fi
 
         # Seed vpython cache directory on the runner from snapshot
         mkdir -p /runner-cache/vpython
@@ -220,6 +247,33 @@ runs:
         echo "Mounting OverlayFS (${LOWER_DIR}) to ${MERGED_DIR}..."
         fuse-overlayfs -o lowerdir="${LOWER_DIR}",upperdir="${UPPER_DIR}",workdir="${WORK_DIR}" "${MERGED_DIR}"
 
-        git config --global --add safe.directory "${MERGED_DIR}"
-        git config --global --add safe.directory "${MERGED_DIR}/src"
-        git config --global --add safe.directory "${MERGED_DIR}/depot_tools"
+        global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+        safe_dirs_loaded=false
+        safe_dirs=""
+        for dir in "${MERGED_DIR}" "${MERGED_DIR}/src" "${MERGED_DIR}/depot_tools"; do
+          if [ -f "${global_cfg}" ] && grep -Fxq $'\tdirectory = '"${dir}" "${global_cfg}" 2>/dev/null; then
+            continue
+          fi
+          if [ "${safe_dirs_loaded}" != "true" ]; then
+            safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+            safe_dirs_loaded=true
+          fi
+          if ! grep -Fxq "${dir}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${dir}"
+          fi
+        done
+
+        # fuse-overlayfs assigns synthetic st_dev/st_ino values that differ from
+        # the underlying lowerdir filesystem. Setting core.checkStat=minimal and
+        # core.trustctime=false prevents Git from treating lowerdir files as
+        # stat-dirty without regressing parallel lstat() walks on fresh mounts.
+        # Skip writing when already baked into the hydrated lowerdir snapshot to
+        # avoid redundant FUSE copy-ups of src/.git/config on every warm hit.
+        if [ -f "${MERGED_DIR}/src/.git/config" ]; then
+          if ! grep -Fqi "checkstat = minimal" "${MERGED_DIR}/src/.git/config"; then
+            git -C "${MERGED_DIR}/src" config core.checkStat minimal
+          fi
+          if ! grep -Fqi "trustctime = false" "${MERGED_DIR}/src/.git/config"; then
+            git -C "${MERGED_DIR}/src" config core.trustctime false
+          fi
+        fi
