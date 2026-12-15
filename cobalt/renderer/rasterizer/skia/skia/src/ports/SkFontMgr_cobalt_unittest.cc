@@ -19,10 +19,12 @@
 #include <string_view>
 #include <vector>
 
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/path_service.h"
+#include "base/strings/string_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
@@ -303,18 +305,27 @@ TEST_F(SkFontMgrCobaltTest, LimitedFontPackageLastResortFallbackSimulation) {
   EXPECT_STREQ(resolved_family.c_str(), "sans-serif");
 }
 
-// Creates a font manager from `fonts_xml`, whose fonts are looked up in the
-// system fonts directory. Returns null if Roboto-Regular-Subsetted.woff2, the
-// font that the tests below use, is not installed there.
-sk_sp<SkFontMgr_Cobalt> CreateFontMgrWithSubsettedRoboto(
+// Creates a font manager from `fonts_xml`, with every "$FONT" in it replaced
+// by the name of a WOFF2 font installed in the system fonts directory. Returns
+// null if there is none.
+sk_sp<SkFontMgr_Cobalt> CreateFontMgrWithInstalledFont(
     const base::ScopedTempDir& config_dir,
-    const char* fonts_xml) {
+    std::string fonts_xml) {
   base::FilePath font_files_dir;
-  if (!base::PathService::Get(base::DIR_SYSTEM_FONTS, &font_files_dir) ||
-      !base::PathExists(font_files_dir.Append(
-          FILE_PATH_LITERAL("Roboto-Regular-Subsetted.woff2")))) {
+  if (!base::PathService::Get(base::DIR_SYSTEM_FONTS, &font_files_dir)) {
     return nullptr;
   }
+
+  base::FileEnumerator enumerator(font_files_dir, /*recursive=*/false,
+                                  base::FileEnumerator::FILES,
+                                  FILE_PATH_LITERAL("*.woff2"));
+  base::FilePath font = enumerator.Next();
+  if (font.empty()) {
+    return nullptr;
+  }
+
+  base::ReplaceSubstringsAfterOffset(&fonts_xml, 0, "$FONT",
+                                     font.BaseName().value());
   EXPECT_TRUE(base::WriteFile(
       config_dir.GetPath().Append(FILE_PATH_LITERAL("fonts.xml")), fonts_xml));
 
@@ -334,20 +345,18 @@ TEST_F(SkFontMgrCobaltTest, AliasesDifferingOnlyInCaseKeepFamily) {
       R"xml(<?xml version="1.0" encoding="utf-8"?>
 <familyset version="1">
   <family name="sans-serif">
-    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+    <font weight="400" style="normal">$FONT</font>
   </family>
   <alias name="sans" to="sans-serif" />
   <alias name="Sans" to="sans-serif" />
   <family name="monospace">
-    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+    <font weight="400" style="normal">$FONT</font>
   </family>
 </familyset>
 )xml";
   sk_sp<SkFontMgr_Cobalt> font_mgr =
-      CreateFontMgrWithSubsettedRoboto(temp_config_dir, kFontsXml);
-  if (!font_mgr) {
-    GTEST_SKIP() << "Roboto-Regular-Subsetted.woff2 is not installed.";
-  }
+      CreateFontMgrWithInstalledFont(temp_config_dir, kFontsXml);
+  ASSERT_TRUE(font_mgr) << "No WOFF2 font is installed.";
 
   for (const char* family : {"sans-serif", "sans", "Sans"}) {
     sk_sp<SkTypeface> typeface =
@@ -368,19 +377,17 @@ TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
       R"xml(<?xml version="1.0" encoding="utf-8"?>
 <familyset version="1">
   <family name="sans-serif">
-    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+    <font weight="400" style="normal">$FONT</font>
   </family>
   <family name="serif">
-    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+    <font weight="400" style="normal">$FONT</font>
   </family>
   <alias name="sans-serif" to="serif" />
 </familyset>
 )xml";
   sk_sp<SkFontMgr_Cobalt> font_mgr =
-      CreateFontMgrWithSubsettedRoboto(temp_config_dir, kFontsXml);
-  if (!font_mgr) {
-    GTEST_SKIP() << "Roboto-Regular-Subsetted.woff2 is not installed.";
-  }
+      CreateFontMgrWithInstalledFont(temp_config_dir, kFontsXml);
+  ASSERT_TRUE(font_mgr) << "No WOFF2 font is installed.";
 
   sk_sp<SkTypeface> typeface =
       font_mgr->matchFamilyStyle("sans-serif", SkFontStyle());
