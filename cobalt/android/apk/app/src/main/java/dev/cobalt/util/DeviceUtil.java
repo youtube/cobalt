@@ -51,7 +51,7 @@ public final class DeviceUtil {
 
   // Physical RAM in KB that an NVIDIA SHIELD must exceed to count as high-end (2 GiB). Excludes the
   // 2 GB SHIELD TV 2019 tube (sif, reports ~1.98 GB) while keeping the 3 GB SHIELDs (foster, darcy,
-  // mdarcy, ~2.98 GB) and the 4 GB darcy_nova. A 2 GB device can never report more than 2 GiB,
+  // mdarcy, ~2.98 GB) and the 4 GB 64-bit model. A 2 GB device can never report more than 2 GiB,
   // while 3 GB SHIELDs stay well above it even with memory carveouts. See b/576081785.
   public static final int NVIDIA_SHIELD_MIN_RAM_KB = 2 * 1024 * 1024;
 
@@ -137,7 +137,7 @@ public final class DeviceUtil {
   static boolean isHighEndGpuMemoryDevice(
       String manufacturer, String brand, String model, int physicalRamKb) {
     String deviceModel = toLowerCase(model);
-    // device.IsNvidiaShield. Newer SHIELD firmware (e.g. darcy_nova on Android 16) reports
+    // device.IsNvidiaShield. Some newer NVIDIA Android TV firmware reports
     // "NVIDIA Android TV" instead of "SHIELD Android TV". The 3 GB SHIELDs (foster, darcy, mdarcy)
     // report ~2.98 GB; this branch also keeps them covered if carveouts push them below the
     // Is3GBOrMore threshold. The 2 GB sif (~1.98 GB) is excluded by the RAM check (b/576081785), as

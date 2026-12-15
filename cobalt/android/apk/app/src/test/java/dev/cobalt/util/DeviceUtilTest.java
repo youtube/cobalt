@@ -163,7 +163,7 @@ public class DeviceUtilTest {
             DeviceUtil.isHighEndGpuMemoryDevice(
                 "NVIDIA", "NVIDIA", "SHIELD Android TV", carveoutShieldRamKb))
         .isTrue();
-    // Newer firmware, e.g. darcy_nova (4 GB) on Android 16.
+    // Some newer NVIDIA Android TV firmware (4 GB).
     assertThat(
             DeviceUtil.isHighEndGpuMemoryDevice("NVIDIA", "NVIDIA", "NVIDIA Android TV", 3900000))
         .isTrue();
