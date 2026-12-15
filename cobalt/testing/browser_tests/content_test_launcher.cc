@@ -31,6 +31,10 @@
 #include "ui/base/ui_base_switches.h"
 
 #if BUILDFLAG(IS_IOS_TVOS)
+#include <memory>
+#include <tuple>
+
+#include "base/debug/leak_annotations.h"
 #include "starboard/common/command_line.h"             // nogncheck
 #include "starboard/tvos/shared/application_darwin.h"  // nogncheck
 #endif
@@ -85,7 +89,22 @@ class ContentTestLauncherDelegate : public TestLauncherDelegate {
   ~ContentTestLauncherDelegate() override {}
 
   int RunTestSuite(int argc, char** argv) override {
+#if BUILDFLAG(IS_IOS_TVOS)
+    auto test_suite = std::make_unique<ContentBrowserTestSuite>(argc, argv);
+    int result = test_suite->Run();
+    if (base::TestSuite::ShouldSkipGlobalTeardownForLeakedThreads()) {
+      // ShellMainDelegate::RunProcess leaks BrowserMainRunner on tvOS, so
+      // background browser threads remain active until process exit. Leak
+      // ContentBrowserTestSuite so ~ContentBrowserTestSuite() and ~TestSuite()
+      // do not tear down starboard_application_ (including its audio sink),
+      // base::AtExitManager, or base::CommandLine underneath them.
+      ANNOTATE_LEAKING_OBJECT_PTR(test_suite.get());
+      std::ignore = test_suite.release();
+    }
+    return result;
+#else
     return ContentBrowserTestSuite(argc, argv).Run();
+#endif
   }
 
   std::string GetUserDataDirectoryCommandLineSwitch() override {

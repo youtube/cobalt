@@ -20,9 +20,3 @@ static int InitAndRunAllTests(int argc, char** argv) {
 }
 
 STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
-
-#if !SB_IS(EVERGREEN)
-int main(int argc, char** argv) {
-  return SbRunStarboardMain(argc, argv, SbEventHandle);
-}
-#endif

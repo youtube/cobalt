@@ -178,7 +178,8 @@ Always run the pretty print utility on this file after editing:
   <owner>yijiazhang@google.com</owner>
   <summary>
     Records the outcome of variations experiment configuration loading during
-    startup.
+    startup, including when the compiled-in field trial testing config is
+    applied instead of the persisted Finch experiment config.
   </summary>
 </histogram>
 
@@ -340,11 +341,16 @@ Always run the pretty print utility on this file after editing:
   <owner>charleykim@google.com</owner>
   <summary>
     Records how many Local Storage commits failed in a row when a commit
-    succeeds again. The batches of the failed commits were dropped, so their
-    changes are lost unless the same keys were written again. Not recorded when
-    the run ends in a wipe (Cobalt.LocalStorage.DatabaseCommitError), at
-    shutdown, or when the process is killed; compare with the count of
+    succeeds again. Not recorded when the run ends in a wipe
+    (Cobalt.LocalStorage.DatabaseCommitError), an in-place reopen
+    (Cobalt.LocalStorage.RecoveryEvent), at shutdown, or when the process is
+    killed; compare with the count of
     Cobalt.LocalStorage.DatabaseFileError.Commit, which records every run.
+    Recorded in both arms of CobaltLocalStorageErrorRecovery. With the feature
+    disabled, the batches of the failed commits were dropped, so their changes
+    are lost unless the same keys were written again. With it enabled, failed
+    commits are retried from memory (retries count toward the streak), and the
+    successful commit rewrites them.
   </summary>
 </histogram>
 
@@ -431,6 +437,18 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.LocalStorage.RecoveryEvent"
+    enum="LocalStorageRecoveryEvent" expires_after="never">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records when CobaltLocalStorageErrorRecovery reopens the Local Storage
+    database in place after repeated commit errors instead of wiping it. In that
+    case Cobalt.LocalStorage.DatabaseCommitError is not recorded, so it counts
+    wipe attempts. Recorded only when the feature is enabled.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.Android.DecoderFramework"
     enum="AndroidDecoderFramework" expires_after="never">
   <owner>kjyoun@google.com</owner>
@@ -439,6 +457,61 @@ Always run the pretty print utility on this file after editing:
     Tracks whether the active Android hardware video decoder is running on
     Codec2 (c2.*), OpenMAX (OMX.*), or an unknown framework. Recorded when a
     video decoder is created in MediaCodecBridge.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.Android.PerformancePointsSupport.{Codec}"
+    enum="AndroidPerformancePointsSupport" expires_after="never">
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Whether the hardware {Codec} video decoders on the device declare
+    performance points via
+    MediaCodecInfo.VideoCapabilities.getSupportedPerformancePoints(). If several
+    hardware decoders support {Codec}, the most informative result is recorded
+    (declared points, then explicitly none, then not declared). Recorded once
+    per process, on a background task scheduled from CobaltActivity.onStart().
+    Because a device records a sample on every process start, use client counts
+    rather than sample counts to estimate the share of devices.
+  </summary>
+  <token key="Codec">
+    <variant name="AV1" summary="AV1 (video/av01)"/>
+    <variant name="H264" summary="H.264 (video/avc)"/>
+    <variant name="H265" summary="H.265 (video/hevc)"/>
+    <variant name="VP9" summary="VP9 (video/x-vnd.on2.vp9)"/>
+  </token>
+</histogram>
+
+<histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the allocation unit of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetBufferAllocationUnit() (exact 1-MiB buckets from 0 to
+    32 MiB; values 33 MiB and above are recorded in the overflow bucket). Values
+    are truncated to MiB, with positive sub-MiB values clamped to 1 MiB so that
+    bucket 0 uniquely represents on-demand allocation without fixed pool
+    increments. Recorded during DecoderBufferAllocator initialization (skipped
+    when CobaltDisableDecoderBufferAllocator is enabled).
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.InitialBufferCapacity" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the initial capacity of the Starboard media buffer pool in MiB as
+    reported by SbMediaGetInitialBufferCapacity() as a sparse histogram of exact
+    MiB values. Values are truncated to MiB, with positive sub-MiB values
+    clamped to 1 MiB so that bucket 0 uniquely represents no initial
+    pre-allocation. Recorded during DecoderBufferAllocator initialization
+    (skipped when CobaltDisableDecoderBufferAllocator is enabled).
   </summary>
 </histogram>
 
@@ -512,6 +585,38 @@ Always run the pretty print utility on this file after editing:
     the first call was slow in only some runs, and other Starboard code (such as
     SbPlayer's own audio sinks) may already have warmed up the platform audio
     stack, so the first call recorded here isn't reliably cold.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmGetMetrics"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM metrics query latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmGetMetrics() Starboard call that Cobalt
+    makes when handling a MediaKeys.getMetrics() request. Runs synchronously on
+    the CDM service sequence and crosses JNI/Binder IPC (Android) or OCDM IPC
+    (RDK) into the platform DRM stack. Recorded for every SbDrmGetMetrics() call
+    when the underlying SbDrmSystem is valid, including calls that return null
+    or empty. It is usually called after DRM sessions have populated the
+    metrics, so the payload can be larger than for a newly created DRM system.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbMediaCanPlayMimeAndKeySystem"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard MIME and key system capability query latency. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by SbMediaCanPlayMimeAndKeySystem() via
+    DefaultSbMediaInterface (covering MediaSource.isTypeSupported(),
+    HTMLMediaElement.canPlayType(), EME key system selection, MediaCapabilities,
+    MimeUtil, and splash video support checks). Recorded for a 10% subsample of
+    calls.
   </summary>
 </histogram>
 

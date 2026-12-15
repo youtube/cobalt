@@ -163,15 +163,7 @@ int __abi_wrap_utimensat(int fildes,
     return -1;
   }
 
-  // If path is |NULL| or |nullptr|, set the path to the empty string and enable
-  // the |AT_EMPTY_PATH| flag to ensure that utimensat does not try to use the
-  // path. This can allow other functions who call utimensat without a file path
-  // (futimes, futimesat) to still work as intended (some platforms do not allow
-  // utimensat() to accept NULL as the value for |path|).
-  if (!path) {
-    path = "";
-    flag |= AT_EMPTY_PATH;
-  } else if ((strcmp(path, "") == 0) && ((flag & AT_EMPTY_PATH) == 0)) {
+  if (path && (strcmp(path, "") == 0) && ((flag & AT_EMPTY_PATH) == 0)) {
     // If utimensat is called with |path| set as the empty string but without
     // the |AT_EMPTY_PATH| flag enabled, we set errno to ENOENT and return -1.
     // |path| should not be set as the empty string without the |AT_EMPTY_PATH|
@@ -189,6 +181,13 @@ int __abi_wrap_utimensat(int fildes,
     }
     platform_times = times;
   }
+
+  // Use `futimens()` for a `nullptr` path: glibc rejects a `nullptr` path,
+  // and `utimensat()` only accepts `AT_EMPTY_PATH` since Linux 5.8.
+  if (!path) {
+    return futimens(fildes, platform_times);
+  }
+
   return utimensat(fildes, path, platform_times, flag);
 }
 

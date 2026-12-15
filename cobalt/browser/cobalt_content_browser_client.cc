@@ -75,7 +75,9 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
 #include "components/variations/pref_names.h"
+#include "components/variations/service/buildflags.h"
 #include "components/variations/service/variations_service.h"
+#include "components/variations/variations_switches.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/overlay_window.h"
@@ -105,8 +107,18 @@
 #include "third_party/blink/public/mojom/v8_cache_options.mojom-shared.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
 
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+#include "base/functional/callback_helpers.h"
+#include "components/variations/client_filterable_state.h"
+#include "components/variations/field_trial_config/field_trial_util.h"
+#include "components/variations/proto/study.pb.h"
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+
 #if BUILDFLAG(IS_STARBOARD)
 #include "cobalt/browser/h5vcc_system/h5vcc_system_impl_base.h"
+#endif
+
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #include "cobalt/browser/media_session/media_session_extension_bridge.h"
 #endif
 
@@ -1183,13 +1195,13 @@ void CobaltContentBrowserClient::OnWebContentsCreated(
   // and register its frames (including the main frame) for lifecycle events
   // from the very start.
   CobaltLifecycleManager::GetInstance()->InitializeTracker(web_contents);
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
   // Reset first so the previous bridge unregisters from the platform before
   // the new one registers.
   media_session_bridge_.reset();
   media_session_bridge_ =
       MediaSessionExtensionBridge::MaybeCreate(web_contents);
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #if BUILDFLAG(USE_EVERGREEN)
   // Create the updater module singleton if not already created.
   auto* storage_partition =
@@ -1440,17 +1452,71 @@ void CobaltContentBrowserClient::FlushHttpServerProperties(
   network_context->FlushHttpServerProperties(std::move(callback));
 }
 
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+namespace {
+bool ShouldUseFieldTrialTestingConfig(const base::CommandLine& command_line) {
+  // Explicit opt-in always wins, regardless of build type.
+  const bool explicitly_enabled =
+      command_line.HasSwitch(
+          variations::switches::kEnableFieldTrialTestingConfig) ||
+      command_line.GetSwitchValueASCII(
+          variations::switches::kEnableBenchmarking) ==
+          variations::switches::kEnableFieldTrialTestingConfig;
+  if (explicitly_enabled) {
+    return true;
+  }
+
+#if defined(OFFICIAL_BUILD)
+  // Official builds that compile the testing config in (qa) default to off,
+  // so on-device tests exercise the persisted Finch experiment config. Gold
+  // builds never reach this function: the testing config is compiled out.
+  return false;
+#else
+  // Non-official (debug/devel) builds default to on, unless explicitly
+  // disabled or pointed at a custom variations server.
+  const bool explicitly_disabled =
+      command_line.HasSwitch(
+          variations::switches::kDisableFieldTrialTestingConfig) ||
+      command_line.HasSwitch(variations::switches::kVariationsServerURL);
+  return !explicitly_disabled;
+#endif  // defined(OFFICIAL_BUILD)
+}
+}  // namespace
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+
 void CobaltContentBrowserClient::SetUpCobaltFeaturesAndParams(
     base::FeatureList* feature_list) {
+  auto* global_features = GlobalFeatures::GetInstance();
+  auto* experiment_config_manager =
+      global_features->experiment_config_manager();
+  const base::CommandLine& command_line =
+      *base::CommandLine::ForCurrentProcess();
+#if BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+  if (ShouldUseFieldTrialTestingConfig(command_line)) {
+    LOG(INFO) << "Applying FieldTrialTestingConfig.";
+    experiment_config_manager->RecordFieldTrialTestingConfigApplied();
+    variations::AssociateDefaultFieldTrialConfig(
+        base::DoNothing(),
+        variations::ClientFilterableState::GetCurrentPlatform(),
+        variations::Study::TV, feature_list);
+    return;
+  }
+#else
+  // The testing config is compiled out of this build (gold), so the switch
+  // cannot be honored. Warn and fall through to the persisted Finch config.
+  if (command_line.HasSwitch(
+          variations::switches::kEnableFieldTrialTestingConfig)) {
+    LOG(WARNING) << "--" << variations::switches::kEnableFieldTrialTestingConfig
+                 << " was passed, but the field trial testing config was "
+                    "excluded from the build.";
+  }
+#endif  // BUILDFLAG(FIELDTRIAL_TESTING_ENABLED)
+
   // All Cobalt features are associated with the same field trial. This is for
   // easier feature param lookup.
   base::FieldTrial* cobalt_field_trial = base::FieldTrialList::CreateFieldTrial(
       kCobaltExperimentName, kCobaltGroupName);
   CHECK(cobalt_field_trial) << "Unexpected name conflict.";
-
-  auto* global_features = GlobalFeatures::GetInstance();
-  auto* experiment_config_manager =
-      global_features->experiment_config_manager();
 
   // It is critical that GetExperimentConfigType() is evaluated after
   // InstantiateFieldTrialList(), because the latter triggers
