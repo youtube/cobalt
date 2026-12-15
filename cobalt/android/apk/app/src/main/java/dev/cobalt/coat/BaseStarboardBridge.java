@@ -850,7 +850,9 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected double getScreenDiagonal() {
-    android.util.Size size = DisplayUtil.getSystemDisplaySize();
+    // Use DisplayMetrics pixel dimensions so the numerator matches the
+    // DisplayMetrics.xdpi/ydpi coordinate space rather than sys.display-size.
+    android.util.Size size = DisplayUtil.getDisplaySize();
     DisplayUtil.DisplayDpi dpi = DisplayUtil.getDisplayDpi();
     if (size == null || dpi == null || dpi.getX() < 0.1f || dpi.getY() < 0.1f) {
       Log.e(TAG, "getScreenDiagonal: Invalid display size or DPI values");
