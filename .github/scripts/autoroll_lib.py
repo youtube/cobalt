@@ -277,7 +277,7 @@ def apply_and_commit(action,
       - FAILED: The commit failed due to conflicts or other errors.
     unmerged_files: List of files with conflicts.
   """
-  date, author, msg = metadata
+  date, _, msg = metadata
   result = CommitStatus.SUCCESS
   unmerged_files = None
 
@@ -317,8 +317,5 @@ def apply_and_commit(action,
       run(['git', 'add', '--sparse', '--', autoroll_file])
 
   # Commit
-  run([
-      'git', 'commit', '--no-verify', f'--date={date}', f'--author={author}',
-      '-m', msg
-  ])
+  run(['git', 'commit', '--no-verify', f'--date={date}', '-m', msg])
   return result, unmerged_files

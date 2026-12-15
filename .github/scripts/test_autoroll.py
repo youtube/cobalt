@@ -241,20 +241,27 @@ class TestAutorollIntegration(unittest.TestCase):
     self.git('checkout', 'staging')
     self.git('checkout', '-b', 'autoroll-main-to-staging')
 
-    exit_code, stdout, _ = self.run_autoroll([
-        '--source-branch',
-        'main',
-        '--target-branch',
-        'staging',
-        '--autoroll-file',
-        '.github/AUTOROLL',
-        '--max-commits',
-        '10',
-        '--existing-pr-sha',
-        '',
-        '--mode',
-        'full',
-    ])
+    with patch.dict(
+        os.environ,
+        {
+            'GIT_AUTHOR_NAME': 'Bot Author',
+            'GIT_AUTHOR_EMAIL': 'bot@example.com',
+        },
+    ):
+      exit_code, stdout, _ = self.run_autoroll([
+          '--source-branch',
+          'main',
+          '--target-branch',
+          'staging',
+          '--autoroll-file',
+          '.github/AUTOROLL',
+          '--max-commits',
+          '10',
+          '--existing-pr-sha',
+          '',
+          '--mode',
+          'full',
+      ])
 
     self.assertEqual(exit_code, 0)
     self.assertEqual(stdout.strip(), f'- #101\n- {sha2}')
@@ -270,6 +277,9 @@ class TestAutorollIntegration(unittest.TestCase):
                      f'Cherry pick commit {sha2}: Direct commit without PR')
     autoroll_content = self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip()
     self.assertEqual(autoroll_content, sha2)
+    authors = self.git('log', '--reverse', 'staging..HEAD',
+                       '--format=%an <%ae>').stdout.splitlines()
+    self.assertEqual(authors, ['Bot Author <bot@example.com>'] * 2)
 
   def test_cuj2_clean_roll_label_mode(self):
     """CUJ 2: Label mode rolls only labeled PRs without moving cursor."""
