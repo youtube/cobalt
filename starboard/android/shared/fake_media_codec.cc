@@ -14,6 +14,8 @@
 
 #include "starboard/android/shared/fake_media_codec.h"
 
+#include <unistd.h>
+
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 
@@ -152,6 +154,10 @@ void FakeMediaCodec::SimulateOutputAvailable(int index,
   handler_->OnMediaCodecOutputBufferAvailable(index, flags, offset, pts, size);
 }
 
+void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
+  handler_->OnMediaCodecFirstTunnelFrameReady();
+}
+
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
   std::unique_lock<std::mutex> lock(mutex_);
   return cv_.wait_for(
@@ -207,6 +213,15 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
   }
   video_codec_create_count_++;
+  const int64_t delay_us = video_codec_creation_delay_us_.load();
+  if (delay_us > 0) {
+    usleep(delay_us);
+  }
+  if (video_codec_creation_failures_remaining_ > 0) {
+    --video_codec_creation_failures_remaining_;
+    SB_LOG(INFO) << "[FakeMediaCodec] Simulating video codec creation failure";
+    return Failure("Simulated MediaCodec creation failure");
+  }
   auto fake =
       std::make_unique<FakeMediaCodec>(handler, &last_created_video_codec_);
   last_created_video_codec_ = fake.get();

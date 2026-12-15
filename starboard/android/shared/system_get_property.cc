@@ -18,6 +18,8 @@
 
 #include <jni.h>
 
+#include <string>
+
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "starboard/android/shared/starboard_bridge.h"
@@ -139,9 +141,19 @@ bool SbSystemGetProperty(SbSystemPropertyId property_id,
       return GetAndroidSystemProperty("ro.product.manufacturer", out_value,
                                       value_length, kUnknownValue);
 
-    case kSbSystemPropertyFriendlyName:
+    case kSbSystemPropertyFriendlyName: {
+      // Prefer Settings.Global.DEVICE_NAME, which the user can change.
+      StarboardBridge* bridge = StarboardBridge::GetInstance();
+      if (bridge) {
+        std::string name = bridge->GetFriendlyName(AttachCurrentThread());
+        if (!name.empty()) {
+          return CopyStringAndTestIfSuccess(out_value, value_length,
+                                            name.c_str());
+        }
+      }
       return GetAndroidSystemProperty("ro.product.model", out_value,
                                       value_length, kUnknownValue);
+    }
 
     case kSbSystemPropertyPlatformName:
       return CopyAndroidPlatformName(out_value, value_length);

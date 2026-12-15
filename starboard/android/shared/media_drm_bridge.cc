@@ -40,7 +40,7 @@ using jni_zero::AttachCurrentThread;
 using jni_zero::JavaParamRef;
 using jni_zero::ScopedJavaLocalRef;
 
-using DrmOperationResult = MediaDrmBridge::OperationResult;
+using DrmOperationResult = MediaDrm::OperationResult;
 
 // Using all capital names to be consistent with other Android media statuses.
 // They are defined in the same order as in their Java counterparts.  Their

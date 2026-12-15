@@ -82,6 +82,12 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8MaxOldSpaceSizeMb);
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8InitialOldSpaceSize);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8InitialOldSpaceSizeMb);
 
+// When enabled, gates V8's --heap-growing-percent flag via Finch feature and
+// parameter, specifying the heap growing factor as (1 + percent / 100).
+// Defaults to 0 (unset, preserving V8's default dynamic/conservative factor).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8HeapGrowingPercent);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8HeapGrowingPercentValue);
+
 // When enabled, V8 runs with --optimize-for-size, favoring memory reduction over
 // execution speed. Enabled by default on Android to preserve existing status
 // quo, and disabled by default on 3P (non-Android) platforms to unlock locked
@@ -109,7 +115,10 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
 // When enabled, gates the compositor's prepaint memory budget via Finch feature
 // and parameter. Applies to all Cobalt platforms (Android TV and 3P/Starboard).
 // The parameter is the percentage of the tile memory budget that may be spent
-// on prepaint (non-visible) tiles; 0 disables prepaint raster entirely.
+// on prepaint (non-visible) tiles. 0 (the default) disables prepaint raster
+// entirely and keeps the GPU memory priority cutoff at
+// CUTOFF_ALLOW_REQUIRED_ONLY; a non-zero value also switches the cutoff to
+// CUTOFF_ALLOW_NICE_TO_HAVE so that prepaint tiles are rastered.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMaxMemoryForPrepaint);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
                                        kCobaltMaxMemoryForPrepaintPercentage);
@@ -147,6 +156,14 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipCookieUpdateAccess);
 // experimentation (--enable-features=CobaltLocalStorageReuseLogsAndSkipEmptyCommits).
 BASE_EXPORT BASE_DECLARE_FEATURE(
     kCobaltLocalStorageReuseLogsAndSkipEmptyCommits);
+
+// When enabled, LocalStorage recovers from commit errors without wiping its
+// LevelDB: failed commits are retried from the in-memory maps (this forces
+// KEYS_AND_VALUES caching), and after repeated errors the DB is reopened in
+// place and the cached areas are rewritten instead of DestroyDB(). Open and
+// VERSION read errors still wipe, as upstream. Disabled by default for Finch
+// A/B (--enable-features=CobaltLocalStorageErrorRecovery).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltLocalStorageErrorRecovery);
 
 // When enabled, configures Chromium's compositor skewport (0.3s target time,
 // clamped to max_viewport_fraction of screen height) and promotes unoccluded
