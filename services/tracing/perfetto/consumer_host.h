@@ -17,17 +17,20 @@
 #include "base/sequence_checker.h"
 #include "base/threading/sequence_bound.h"
 #include "base/timer/timer.h"
+#include "base/tracing_buildflags.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/tracing/public/mojom/perfetto_service.mojom.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/consumer.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/tracing_service.h"
 
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 namespace perfetto {
 namespace trace_processor {
 class TraceProcessorStorage;
 }  // namespace trace_processor
 }  // namespace perfetto
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
 namespace tracing {
 
@@ -99,8 +102,10 @@ class ConsumerHost : public perfetto::Consumer, public mojom::ConsumerHost {
         DisableTracingAndEmitJsonCallback callback) override;
 
    private:
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
     void ExportJson();
     void OnJSONTraceData(std::string json, bool has_more);
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
     void OnEnableTracingTimeout();
     void MaybeSendEnableTracingAck();
     bool IsExpectedPid(base::ProcessId pid) const;
@@ -114,9 +119,11 @@ class ConsumerHost : public perfetto::Consumer, public mojom::ConsumerHost {
     base::SequenceBound<StreamWriter> read_buffers_stream_writer_;
     RequestBufferUsageCallback request_buffer_usage_callback_;
     CloneSessionCallback on_session_cloned_callback_;
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
     std::unique_ptr<perfetto::trace_processor::TraceProcessorStorage>
         trace_processor_;
     std::string json_agent_label_filter_;
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
     base::OnceCallback<void(bool)> flush_callback_;
     base::OnceClosure on_disabled_callback_;
     std::set<base::ProcessId> filtered_pids_;

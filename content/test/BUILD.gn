@@ -2060,6 +2060,8 @@ test("content_browsertests") {
     "//third_party/blink/public:blink",
     "//third_party/inspector_protocol:crdtp",
     "//third_party/leveldatabase",
+    "//third_party/perfetto/include/perfetto/ext/trace_processor:export_json",
+    "//third_party/perfetto/include/perfetto/trace_processor:storage",
     "//third_party/re2",
     "//third_party/zlib",
     "//third_party/zlib/google:compression_utils",

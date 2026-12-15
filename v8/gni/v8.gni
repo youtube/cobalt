@@ -318,7 +318,13 @@ if (build_with_chromium && !use_fuzzing_engine) {
 
 # Enable JSON export by default when using perfetto but not the SDK.
 if (v8_use_perfetto_json_export == "") {
-  v8_use_perfetto_json_export = v8_use_perfetto && !v8_use_perfetto_sdk
+  if (is_cobalt) {
+    v8_use_perfetto_json_export =
+        v8_use_perfetto && !v8_use_perfetto_sdk &&
+        (!defined(use_perfetto_trace_processor) || use_perfetto_trace_processor)
+  } else {
+    v8_use_perfetto_json_export = v8_use_perfetto && !v8_use_perfetto_sdk
+  }
 }
 assert(
     !(v8_use_perfetto_sdk && v8_use_perfetto_json_export),
