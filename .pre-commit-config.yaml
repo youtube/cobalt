@@ -1,6 +1,7 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
 default_stages: [pre-commit]
+default_install_hook_types: [pre-commit, commit-msg]
 
 default_language_version:
     python: python3
@@ -138,6 +139,17 @@ repos:
                 cobalt/android/apk/app/src/org/chromium/content_shell/ShellManager.java
             )
         types: [java]
+    -   id: public-text-hygiene-msg
+        name: Public text hygiene (commit message)
+        entry: python3 ./cobalt/tools/pr_hygiene/check_public_text.py --commit-msg
+        language: python
+        stages: [commit-msg]
+    -   id: public-text-hygiene-diff
+        name: Public text hygiene (staged diff)
+        entry: python3 ./cobalt/tools/pr_hygiene/check_public_text.py --staged-diff
+        language: python
+        pass_filenames: false
+        stages: [pre-commit]
     -   id: gn-format
         name: gn-format
         entry: gn format
