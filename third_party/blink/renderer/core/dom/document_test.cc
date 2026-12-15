@@ -34,7 +34,6 @@
 #include <memory>
 
 #include "base/strings/stringprintf.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/ukm/test_ukm_recorder.h"
@@ -51,19 +50,16 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_dom_exception.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_focus_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/core/css/media_query_list_listener.h"
 #include "third_party/blink/renderer/core/css/media_query_matcher.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/dom_exception.h"
 #include "third_party/blink/renderer/core/dom/dom_implementation.h"
-#include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
 #include "third_party/blink/renderer/core/dom/node_with_index.h"
 #include "third_party/blink/renderer/core/dom/range.h"
 #include "third_party/blink/renderer/core/dom/scripted_animation_controller.h"
 #include "third_party/blink/renderer/core/dom/text.h"
-#include "third_party/blink/renderer/core/event_type_names.h"
 #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
@@ -81,7 +77,6 @@
 #include "third_party/blink/renderer/core/html/html_link_element.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
 #include "third_party/blink/renderer/core/loader/document_loader.h"
-#include "third_party/blink/renderer/core/page/focus_controller.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/page/page_animator.h"
 #include "third_party/blink/renderer/core/page/validation_message_client.h"
@@ -100,6 +95,14 @@
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "url/url_util.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/test/scoped_feature_list.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_focus_options.h"
+#include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
+#include "third_party/blink/renderer/core/event_type_names.h"
+#include "third_party/blink/renderer/core/page/focus_controller.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
@@ -2199,15 +2202,23 @@ TEST_F(DocumentTest, PaymentLinkHandling_MultiplePaymentLink) {
 #if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 namespace {
 
+// Records whether layout is still pending when a focus event fires, and
+// optionally mutates styles on a target element inside the handler to verify
+// that post-event layout in SendFocusNotification() leaves layout clean.
 class FocusLayoutObserverListener final : public NativeEventListener {
  public:
-  explicit FocusLayoutObserverListener(Document& document)
-      : document_(&document) {}
+  explicit FocusLayoutObserverListener(Document& document,
+                                       Element* mutate_target = nullptr)
+      : document_(&document), mutate_target_(mutate_target) {}
 
   void Invoke(ExecutionContext*, Event*) override {
     invoked_ = true;
     needs_layout_during_focus_event_ =
         document_->NeedsLayoutTreeUpdate() || document_->View()->NeedsLayout();
+    if (mutate_target_) {
+      mutate_target_->setAttribute(html_names::kStyleAttr,
+                                   AtomicString("width: 210px"));
+    }
   }
 
   bool invoked() const { return invoked_; }
@@ -2217,11 +2228,13 @@ class FocusLayoutObserverListener final : public NativeEventListener {
 
   void Trace(Visitor* visitor) const override {
     visitor->Trace(document_);
+    visitor->Trace(mutate_target_);
     NativeEventListener::Trace(visitor);
   }
 
  private:
   Member<Document> document_;
+  Member<Element> mutate_target_;
   bool invoked_ = false;
   bool needs_layout_during_focus_event_ = false;
 };
@@ -2255,7 +2268,7 @@ TEST_F(DocumentTest, SkipUnneededFocusSelectionLayoutForPreventScroll) {
   // Non-editable element with preventScroll: true skips the pre-event
   // synchronous layout, so layout is still pending when the focus event fires.
   auto* card1_listener =
-      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument(), card1);
   card1->addEventListener(event_type_names::kFocus, card1_listener);
   card1->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
   ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
@@ -2266,6 +2279,11 @@ TEST_F(DocumentTest, SkipUnneededFocusSelectionLayoutForPreventScroll) {
   EXPECT_EQ(GetDocument().FocusedElement(), card1);
   EXPECT_TRUE(card1_listener->invoked());
   EXPECT_TRUE(card1_listener->needs_layout_during_focus_event());
+  // User journey: A focus handler mutating styles during
+  // focus({preventScroll: true}) coalesces with :focus invalidation into the
+  // single post-event layout triggered by SendFocusNotification().
+  EXPECT_FALSE(GetDocument().NeedsLayoutTreeUpdate());
+  EXPECT_FALSE(GetDocument().View()->NeedsLayout());
 
   // Focusing a distinct element with preventScroll: false still runs
   // synchronous layout before the focus event fires.
