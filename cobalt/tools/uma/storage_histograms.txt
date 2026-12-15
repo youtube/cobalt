@@ -106,6 +106,14 @@ Cobalt.LocalStorage.DatabaseOpenError
 Cobalt.LocalStorage.DatabaseReadError
 Cobalt.LocalStorage.DatabaseCommitError
 Cobalt.LocalStorage.DatabaseVersionMismatch
+<<<<<<< ours
+=======
+Cobalt.LocalStorage.RecoveryEvent
+Cobalt.LocalStorage.DatabaseFileError.
+Cobalt.LocalStorage.DatabaseWipeResult
+Cobalt.LocalStorage.CommitErrorStreak
+Cobalt.LocalStorage.MissingCurrentFile
+>>>>>>> theirs
 LocalStorage.DatabaseOpen
 Cookie.LoadProblem
 Cookie.CommitProblem

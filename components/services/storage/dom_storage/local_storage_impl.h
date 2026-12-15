@@ -39,6 +39,20 @@ namespace storage {
 class StorageAreaImpl;
 class StorageServiceImpl;
 
+#if BUILDFLAG(IS_COBALT)
+// Recorded instead of Cobalt.LocalStorage.DatabaseCommitError when
+// kCobaltLocalStorageErrorRecovery reopens the database rather than wiping it.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(LocalStorageRecoveryEvent)
+enum class LocalStorageRecoveryEvent {
+  kCommitErrorReopenSucceeded = 0,
+  kCommitErrorReopenFailed = 1,
+  kMaxValue = kCommitErrorReopenFailed,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/cobalt/enums.xml:LocalStorageRecoveryEvent)
+#endif  // BUILDFLAG(IS_COBALT)
+
 // The Local Storage implementation. An instance of this class exists for each
 // profile directory (within the user data directory) that is using Local
 // Storage. It manages storage for all StorageKeys and namespaces within that
@@ -135,7 +149,14 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
                           StatusOr<DomStorageDatabase::Metadata> all_metadata);
 
   void GetStatistics(size_t* total_cache_size, size_t* unused_area_count);
+<<<<<<< ours
   void OnCommitResult(DbStatus status);
+=======
+  void OnCommitResult(leveldb::Status status);
+#if BUILDFLAG(IS_COBALT)
+  void OnDatabaseReopened(leveldb::Status status);
+#endif
+>>>>>>> theirs
 
   // These clear stale storage areas (not read/written to within 400 days) from
   // the database. See crbug.com/40281870 for more info.
@@ -176,6 +197,12 @@ class LocalStorageImpl : public base::trace_event::MemoryDumpProvider,
   // whole database is thrown away.
   int commit_error_count_ = 0;
   bool tried_to_recover_from_commit_errors_ = false;
+#if BUILDFLAG(IS_COBALT)
+  int reopen_count_ = 0;
+  // Set when timed retries stop after the reopen budget is spent, so the next
+  // successful commit rewrites what the failed ones dropped.
+  bool retries_stopped_ = false;
+#endif
 
   // Tracks the state of the current recovery cycle, including what triggered
   // it and the outcome of each Destroy() attempt. Populated in

@@ -599,10 +599,21 @@ void ReportDatabaseMemoryUsage(
   if (!database || !memory_dump_id) {
     return;
   }
+<<<<<<< ours
 
   int memory_usage = database->GetMemoryUsage();
   if (memory_usage == 0) {
     return;
+=======
+  base::ElapsedTimer commit_timer;
+  Status status = db_->Write(CreateSyncWriteOptions(), batch);
+  // Only record commit latency for successful commits to persistent on-disk
+  // LocalStorage LevelDB databases (excluding failed commits, in-memory DBs,
+  // and on-disk SessionStorage DBs).
+  if (status.ok() && !env_ && is_local_storage_) {
+    base::UmaHistogramTimes("Cobalt.Storage.LocalStorage.CommitDuration",
+                            commit_timer.Elapsed());
+>>>>>>> theirs
   }
 
   auto* db_dump = pmd->CreateAllocatorDump(dump_name);
@@ -656,6 +667,7 @@ DbStatus PurgeOrigins(DomStorageDatabase& database,
                                                std::move(maps_to_delete));
 }
 
+<<<<<<< ours
 DbStatus MigrateDatabase(DomStorageDatabase& source,
                          DomStorageDatabase& destination) {
   ASSIGN_OR_RETURN(DomStorageDatabase::Metadata source_metadata,
@@ -704,6 +716,33 @@ DbStatus MigrateDatabase(DomStorageDatabase& source,
     DB_RETURN_IF_ERROR(destination.UpdateMaps(std::move(updates)));
   }
   return DbStatus::OK();
+=======
+#if BUILDFLAG(IS_COBALT)
+DomStorageDatabase::Status DomStorageDatabase::Reopen() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  db_.reset();
+  // The failed write left the log tail indeterminate, so don't append to it.
+  leveldb_env::Options options = options_;
+  options.reuse_logs = false;
+  return leveldb_env::OpenDB(options, name_, &db_);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
+bool DomStorageDatabase::OnMemoryDump(
+    const base::trace_event::MemoryDumpArgs& args,
+    base::trace_event::ProcessMemoryDump* pmd) {
+  auto* dump = leveldb_env::DBTracker::GetOrCreateAllocatorDump(pmd, db_.get());
+  if (!dump)
+    return true;
+  auto* global_dump = pmd->CreateSharedGlobalAllocatorDump(*memory_dump_id_);
+  pmd->AddOwnershipEdge(global_dump->guid(), dump->guid());
+  // Add size to global dump to propagate the size of the database to the
+  // client's dump.
+  global_dump->AddScalar(base::trace_event::MemoryAllocatorDump::kNameSize,
+                         base::trace_event::MemoryAllocatorDump::kUnitsBytes,
+                         dump->GetSizeInternal());
+  return true;
+>>>>>>> theirs
 }
 
 }  // namespace storage

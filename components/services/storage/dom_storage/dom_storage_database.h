@@ -418,6 +418,7 @@ class DomStorageDatabaseFactory {
   // The new database is opened at `dir_to_open`, or in-memory if `dir_to_open`
   // is empty.
   //
+<<<<<<< ours
   // If `dir_to_destroy` is non-empty, the pre-existing on-disk database at that
   // location is destroyed before the new database is opened, all within this
   // flow. The destroy outcome is reported via `OpenResult::destroy_status`.
@@ -427,6 +428,52 @@ class DomStorageDatabaseFactory {
   static void Open(
       StorageType storage_type,
       const base::FilePath& dir_to_open,
+=======
+  // NOTE: If |RewriteDB()| fails, this DomStorageDatabase may no longer be
+  // usable; in such cases, all future operations will return an IOError status.
+  Status RewriteDB();
+
+#if BUILDFLAG(IS_COBALT)
+  // Closes and reopens the persistent database in place, clearing a latched
+  // LevelDB write error without touching data on disk. On failure, all future
+  // operations return an IOError status, like a failed |RewriteDB()|.
+  Status Reopen();
+#endif
+
+  void SetDestructionCallbackForTesting(base::OnceClosure callback) {
+    destruction_callback_ = std::move(callback);
+  }
+
+  void MakeAllCommitsFailForTesting() { fail_commits_for_testing_ = true; }
+
+#if BUILDFLAG(IS_COBALT)
+  int total_commit_count_for_testing() const {
+    return total_commit_count_for_testing_;
+  }
+
+  const leveldb_env::Options& options_for_testing() const { return options_; }
+
+  // Makes the next |count| calls to |Commit()| return |status|.
+  void FailNextCommitsForTesting(int count, Status status) {
+    commits_to_fail_for_testing_ = count;
+    commit_failure_for_testing_ = status;
+  }
+#endif
+
+  // Use the static factory functions above to construct this class. These
+  // constructors are only public for the sake of `base::SequenceBound`.
+  DomStorageDatabase(
+      PassKey,
+      const base::FilePath& directory,
+      const std::string& name,
+      const std::optional<base::trace_event::MemoryAllocatorDumpGuid>&
+          memory_dump_id,
+      scoped_refptr<base::SequencedTaskRunner> callback_task_runner,
+      StatusCallback callback);
+  DomStorageDatabase(
+      PassKey,
+      const std::string& tracking_name,
+>>>>>>> theirs
       const std::optional<base::trace_event::MemoryAllocatorDumpGuid>&
           memory_dump_id,
       const base::FilePath& dir_to_destroy,
