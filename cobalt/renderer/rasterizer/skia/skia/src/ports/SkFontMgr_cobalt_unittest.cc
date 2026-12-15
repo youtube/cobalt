@@ -136,7 +136,9 @@ TEST_F(SkFontMgrCobaltTest, FontStylesWeightAndItalic) {
       font_mgr_->matchFamilyStyle("sans-serif", SkFontStyle::Italic()));
   ASSERT_TRUE(italic != nullptr);
   EXPECT_TRUE(italic->isItalic());
+}
 
+TEST_F(SkFontMgrCobaltTest, CursiveBold) {
   // Test Bold for cursive (Dancing Script)
   sk_sp<SkTypeface> cursive_bold(
       font_mgr_->matchFamilyStyle("cursive", SkFontStyle::Bold()));
