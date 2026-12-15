@@ -473,6 +473,7 @@ android_apk("cobalt_apk") {
     "//components/crash/android:java",
     "//components/crash/core/app:chrome_crashpad_handler_named_as_so",
     "//components/metrics:metrics_java",
+    "//third_party/androidx:androidx_leanback_leanback_java",
   ]
 
   # This is the packaging strategy used by Chrome on Android L through M. In a
@@ -484,9 +485,17 @@ android_apk("cobalt_apk") {
   srcjar_deps = [ ":libchrobalt__jni_registration" ]
   include_size_info = is_official_build
 
+<<<<<<< ours
   # Keep dex compressed; min SDK >= 28 would store it uncompressed and grow the
   # APK.
   uncompress_dex = false
+=======
+  if (!is_java_debug) {
+    proguard_enabled = true
+    proguard_configs = [ "//cobalt/android/proguard.flags" ]
+    png_to_webp = true
+  }
+>>>>>>> theirs
 }
 
 robolectric_binary("cobalt_coat_junit_tests") {
