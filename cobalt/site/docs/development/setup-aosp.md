@@ -76,6 +76,10 @@ Because Evergreen support is required for certification, partners deploy officia
    ```bash
    unzip $LOCAL_CRX_DIR/cobalt_prebuilt.crx -d $LOCAL_CRX_DIR/cobalt_prebuilt
 
+   # Remove the libcobalt built in step 2: zip -u below doesn't delete it, and the
+   # loader could load it instead of the CRX's libcobalt.
+   zip -d out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk 'assets/app/cobalt/lib/*'
+
    # Inject prebuilt Slot 0 Core library and manifest into the APK assets
    cd $LOCAL_CRX_DIR/cobalt_prebuilt
    mkdir -p assets/app/cobalt/lib assets/app/cobalt/content

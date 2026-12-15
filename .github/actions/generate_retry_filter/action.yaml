@@ -1,16 +1,12 @@
 name: Generate Retry Filter
 description: Generates and uploads retry test filter for failed tests.
 inputs:
-  target_name:
-    description: "The test target name."
+  targets:
+    description: "Newline-separated '<target> <outcome>' pairs."
     required: true
   test_results_key:
     description: "Artifact key used to upload the retry filter."
     required: true
-  outcome:
-    description: "The outcome of the test results step."
-    required: false
-    default: "success"
   results_dir:
     description: "Directory where test results are located."
     required: false
@@ -21,12 +17,10 @@ runs:
   steps:
     - name: Generate Retry Filter
       env:
-        TEST_TARGET: ${{ inputs.target_name }}
-        OUTCOME: ${{ inputs.outcome }}
+        TARGETS: ${{ inputs.targets }}
         RESULTS_DIR: ${{ inputs.results_dir }}
       run: |
         set -ex
-        TEST_TARGET="${TEST_TARGET#*:}"
         FILTER_DIR="${GITHUB_WORKSPACE}/retry_filters_artifact"
         rm -rf "${FILTER_DIR}"
         mkdir -p "${FILTER_DIR}"
@@ -83,30 +77,33 @@ runs:
         }
 
         shopt -s globstar nullglob
-        xml_files=("${RESULTS_DIR}"/**/"${TEST_TARGET}"*.xml)
-        if [ ${#xml_files[@]} -gt 0 ]; then
-          has_shard_xmls="false"
-          for xml_file in "${xml_files[@]}"; do
-            if [[ "${xml_file}" =~ /shard_([0-9]+)/ ]]; then
-              has_shard_xmls="true"
-              shard_id="${BASH_REMATCH[1]}"
-              generate_filter_json "${FILTER_DIR}/${TEST_TARGET}_${shard_id}_filter.json" "success" "${xml_file}"
-            fi
-          done
+        while read -r TEST_TARGET OUTCOME; do
+          [ -n "${TEST_TARGET}" ] || continue
+          xml_files=("${RESULTS_DIR}"/**/"${TEST_TARGET}"*.xml)
+          if [ ${#xml_files[@]} -gt 0 ]; then
+            has_shard_xmls="false"
+            for xml_file in "${xml_files[@]}"; do
+              if [[ "${xml_file}" =~ /shard_([0-9]+)/ ]]; then
+                has_shard_xmls="true"
+                shard_id="${BASH_REMATCH[1]}"
+                generate_filter_json "${FILTER_DIR}/${TEST_TARGET}_${shard_id}_filter.json" "success" "${xml_file}"
+              fi
+            done
 
-          # For sharded targets, only emit the target-level filter when the
-          # whole target succeeded so crashed or missing shards still fall back
-          # to the platform base filter on retry instead of another shard's
-          # tests_to_run list.
-          if [ "${has_shard_xmls}" != "true" ] || [ "${OUTCOME}" = "success" ]; then
-            generate_filter_json "${FILTER_DIR}/${TEST_TARGET}_filter.json" "${OUTCOME}" "${xml_files[@]}"
+            # For sharded targets, only emit the target-level filter when the
+            # whole target succeeded so crashed or missing shards still fall back
+            # to the platform base filter on retry instead of another shard's
+            # tests_to_run list.
+            if [ "${has_shard_xmls}" != "true" ] || [ "${OUTCOME}" = "success" ]; then
+              generate_filter_json "${FILTER_DIR}/${TEST_TARGET}_filter.json" "${OUTCOME}" "${xml_files[@]}"
+            fi
           fi
-        fi
+        done <<< "${TARGETS}"
       shell: bash
     - name: Upload Retry Filter
       uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
       with:
-        name: ${{ inputs.test_results_key }}_retry_filter_${{ inputs.target_name }}_${{ github.run_attempt }}
+        name: ${{ inputs.test_results_key }}_retry_filter_${{ github.run_attempt }}
         path: retry_filters_artifact/
         if-no-files-found: ignore
         overwrite: true
