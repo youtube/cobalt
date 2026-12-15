@@ -24,7 +24,12 @@ skia_support_gpu = use_blink
 # GPU rasterization is enabled.
 skia_use_gl = true
 
-skia_support_pdf = use_blink && (enable_printing || enable_printing_tests)
+# Cobalt: Expose skia_support_pdf as a GN arg so Cobalt configs
+# (cobalt/build/configs/common.gn) can skip Skia PDF and HarfBuzz subsetting
+# without affecting non-Cobalt or web-test builds.
+declare_args() {
+  skia_support_pdf = use_blink && (enable_printing || enable_printing_tests)
+}
 
 # Skottie is not used on Android. To keep apk size small the skottie library is
 # excluded from the binary. At the time this comment was written, it adds ~200KB
