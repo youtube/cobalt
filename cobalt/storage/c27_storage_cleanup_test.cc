@@ -531,7 +531,7 @@ TEST_F(C27StorageCleanupTest, DoesNotFollowLinksInsideTheProfile) {
 
 // Verifies that an unavailable storage directory skips cache marker deletion
 // so an uncleaned profile cannot lose its migration markers.
-TEST_F(C27StorageCleanupTest, F10_EmptyStorageDirPreservesCacheMarkers) {
+TEST_F(C27StorageCleanupTest, EmptyStorageDirPreservesCacheMarkers) {
   const base::FilePath profile = files_dir_.Append(kAppKey);
   const base::FilePath c27_cache = cache_dir_.Append(kAppKey);
   const base::FilePath dev_cache = cache_dir_.DirName();
@@ -558,7 +558,7 @@ TEST_F(C27StorageCleanupTest, F10_EmptyStorageDirPreservesCacheMarkers) {
 
 // Verifies that iterative post-order deletion removes a nested Cobalt 27
 // profile tree and reports the deleted entry count.
-TEST_F(C27StorageCleanupTest, F28_DeletesNestedProfileAndReportsNonZeroBytes) {
+TEST_F(C27StorageCleanupTest, DeletesNestedProfileAndReportsNonZeroBytes) {
   const base::FilePath profile = files_dir_.Append(kAppKey);
   WriteFile(profile.Append("Local Storage").Append("leveldb").Append("1.ldb"),
             std::string(256, 'l'));
@@ -575,7 +575,7 @@ TEST_F(C27StorageCleanupTest, F28_DeletesNestedProfileAndReportsNonZeroBytes) {
 // Verifies that a partial profile deletion failure preserves per-app and
 // shared cache migration markers so re-upgrade does not drop them prematurely.
 TEST_F(C27StorageCleanupTest,
-       F10_PartialProfileDeleteFailurePreservesCacheMarkers) {
+       PartialProfileDeleteFailurePreservesCacheMarkers) {
   const base::FilePath profile = files_dir_.Append(kAppKey);
   const base::FilePath leveldb = profile.Append("Local Storage").Append("db");
   const base::FilePath log_file = leveldb.Append("1.log");
@@ -607,7 +607,7 @@ TEST_F(C27StorageCleanupTest,
 // Verifies that a partial profile deletion failure retains depth-1 profile
 // markers and the manifest entry until all sibling data is removed.
 TEST_F(C27StorageCleanupTest,
-       F10_PartialProfileDeleteFailurePreservesProfileMarkers) {
+       PartialProfileDeleteFailurePreservesProfileMarkers) {
   const base::FilePath profile =
       home_.GetPath().Append("custom_c27").Append(kAppKey);
   const base::FilePath locked_dir = profile.Append("locked");
@@ -637,7 +637,7 @@ TEST_F(C27StorageCleanupTest,
 
 // Verifies that runaway directory nesting past the depth cap fails closed
 // without clearing cache migration markers.
-TEST_F(C27StorageCleanupTest, F28_DepthCapStopsRunawayNesting) {
+TEST_F(C27StorageCleanupTest, DepthCapStopsRunawayNesting) {
   base::FilePath deep = files_dir_.Append(kAppKey);
   for (int i = 0; i < 35; ++i) {
     deep = deep.Append("d");
@@ -655,8 +655,7 @@ TEST_F(C27StorageCleanupTest, F28_DepthCapStopsRunawayNesting) {
 
 // Verifies that root, top-level, and parent-referencing Starboard paths are
 // rejected before stepping up to parent directories.
-TEST_F(C27StorageCleanupTest,
-       PR14024_RejectsParentReferencingAndTopLevelPaths) {
+TEST_F(C27StorageCleanupTest, RejectsParentReferencingAndTopLevelPaths) {
   const base::FilePath profile_cookie =
       files_dir_.Append(kAppKey).Append("Cookies");
   const base::FilePath dev_marker =
@@ -692,7 +691,7 @@ TEST_F(C27StorageCleanupTest,
 
 // Verifies that a malformed --url stripping to an empty app key skips cleanup
 // instead of touching sibling profiles under .cobalt_files.
-TEST_F(C27StorageCleanupTest, PR14024_SkipsCleanupWhenUrlStripsToEmptyAppKey) {
+TEST_F(C27StorageCleanupTest, SkipsCleanupWhenUrlStripsToEmptyAppKey) {
   WriteFile(files_dir_.Append(kAppKey).Append("Cookies"), "mine");
   const std::string empty_key = GetC27AppKey("?only_query=1#frag");
   EXPECT_TRUE(empty_key.empty());
@@ -705,8 +704,7 @@ TEST_F(C27StorageCleanupTest, PR14024_SkipsCleanupWhenUrlStripsToEmptyAppKey) {
 #if !SB_IS(EVERGREEN) && !SB_IS(COMPILER_MSVC)
 // Verifies that cleaning a digestless Cobalt 27 profile against a real storage
 // record writes the 4-byte SAV1 header and removes empty manifest records.
-TEST_F(C27StorageCleanupTest,
-       F14_WritesEmptySav1WhenCleaningPreOptionBProfile) {
+TEST_F(C27StorageCleanupTest, WritesEmptySav1WhenCleaningPreOptionBProfile) {
   // Exercise the production Starboard StorageRecord path against temp HOME.
   ScopedC27StorageRecordCallbacksForTesting use_real_storage(
       (C27StorageRecordCallbacks()));
@@ -731,7 +729,7 @@ TEST_F(C27StorageCleanupTest,
 
 // Verifies that unlinking a symlink counts only the removed link entry and
 // leaves external symlink targets untouched.
-TEST_F(C27StorageCleanupTest, PR14024_DoesNotCountExternalSymlinkTargetBytes) {
+TEST_F(C27StorageCleanupTest, DoesNotCountExternalSymlinkTargetBytes) {
   const base::FilePath target_file = home_.GetPath().Append("precious");
   WriteFile(target_file, std::string(1000, 'p'));
   const base::FilePath profile = files_dir_.Append(kAppKey);
@@ -1110,8 +1108,7 @@ TEST_F(C27StorageCleanupTest,
 
 // Verifies that fallback sibling probing refuses to step up from a storage
 // directory whose basename is not .cobalt_storage when no manifest exists.
-TEST_F(C27StorageCleanupTest,
-       F10_RejectsCustomStorageDirBasenameWithoutManifest) {
+TEST_F(C27StorageCleanupTest, RejectsCustomStorageDirBasenameWithoutManifest) {
   const base::FilePath custom_storage =
       home_.GetPath().Append("custom_storage");
   ASSERT_TRUE(base::CreateDirectory(custom_storage));
@@ -1126,7 +1123,7 @@ TEST_F(C27StorageCleanupTest,
 
 // Verifies that removing a digestless long-URL profile writes the 4-byte SAV1
 // marker under Cobalt 25's full savegame ID rather than the truncated C27 key.
-TEST_F(C27StorageCleanupTest, F14_LongUrlWritesSav1UnderFullSavegameRecordId) {
+TEST_F(C27StorageCleanupTest, LongUrlWritesSav1UnderFullSavegameRecordId) {
   const std::string long_url =
       "https://www.youtube.com/tv/some/much/longer/path";
   const std::string c27_key = GetC27AppKey(long_url);
@@ -1147,7 +1144,7 @@ TEST_F(C27StorageCleanupTest, F14_LongUrlWritesSav1UnderFullSavegameRecordId) {
 
 // Verifies that cleaning a digestless profile preserves an existing non-empty
 // Cobalt 25 savegame record.
-TEST_F(C27StorageCleanupTest, F14_SkipsSav1WhenSavegameRecordIsNonEmpty) {
+TEST_F(C27StorageCleanupTest, SkipsSav1WhenSavegameRecordIsNonEmpty) {
   fake_storage_.Set(kAppKey, "SAV1existing");
   WriteFile(files_dir_.Append(kAppKey).Append("Cookies"), "pre-option-b");
 
@@ -1161,7 +1158,7 @@ TEST_F(C27StorageCleanupTest, F14_SkipsSav1WhenSavegameRecordIsNonEmpty) {
 
 // Verifies that cleaning a profile that carried a legacy digest marker skips
 // writing a synthetic 4-byte SAV1 record.
-TEST_F(C27StorageCleanupTest, F14_SkipsSav1WhenDigestMarkerExisted) {
+TEST_F(C27StorageCleanupTest, SkipsSav1WhenDigestMarkerExisted) {
   const base::FilePath profile = files_dir_.Append(kAppKey);
   WriteFile(profile.Append("Cookies"), "option-b");
   WriteFile(profile.Append(kC27LegacyRecordDigestFileName),
@@ -1178,7 +1175,7 @@ TEST_F(C27StorageCleanupTest, F14_SkipsSav1WhenDigestMarkerExisted) {
 
 // Verifies that a failed 4-byte SAV1 write deletes the zero-byte storage
 // record opened during the write attempt.
-TEST_F(C27StorageCleanupTest, F14_RemovesZeroByteRecordWhenSav1WriteFails) {
+TEST_F(C27StorageCleanupTest, RemovesZeroByteRecordWhenSav1WriteFails) {
   fake_storage_.fail_write = true;
   WriteFile(files_dir_.Append(kAppKey).Append("Cookies"), "pre-option-b");
 
@@ -1199,7 +1196,7 @@ TEST_F(C27StorageCleanupTest, F14_RemovesZeroByteRecordWhenSav1WriteFails) {
 // Verifies that unlinking symlinked fallback profile and cache entries does
 // not probe their external targets or write a synthetic SAV1 record.
 TEST_F(C27StorageCleanupTest,
-       F14_SkipsSav1AndDigestProbeWhenFallbackUnlinksSymlinks) {
+       SkipsSav1AndDigestProbeWhenFallbackUnlinksSymlinks) {
   const base::FilePath profile_target = home_.GetPath().Append("profile_ext");
   const base::FilePath cache_target = home_.GetPath().Append("cache_ext");
   WriteFile(profile_target.Append(kC27LegacyRecordDigestFileName),
@@ -1486,6 +1483,130 @@ TEST_F(C27StorageCleanupTest, CacheCleanupSkipsSymlinkAncestorAboveCacheDir) {
   DeleteOrphanedC27CacheDirectory(linked_cache_dir.Append(kAppKey));
   EXPECT_TRUE(base::PathExists(real_app_cache.Append("keep")));
   EXPECT_EQ(0, unlink(link_cache_parent.value().c_str()));
+}
+
+// Verifies that COBALT_FILES_DIR overrides the sibling .cobalt_files lookup on
+// non-Evergreen platforms and deletes the overridden Cobalt 27 profile.
+TEST_F(C27StorageCleanupTest, StartupCleanupUsesValidCobaltFilesDirOverride) {
+  ScopedEnvVar scoped_home("HOME", home_.GetPath().value());
+  ASSERT_TRUE(scoped_home.ok());
+
+  const base::FilePath explicit_files =
+      home_.GetPath().Append("explicit_c27_files");
+  WriteFile(explicit_files.Append(kAppKey).Append("Cookies"), "override");
+  WriteFile(files_dir_.Append(kAppKey).Append("Cookies"), "fallback");
+
+  {
+    ScopedEnvVar scoped_files_dir("COBALT_FILES_DIR",
+                                  explicit_files.value() + "/");
+    ASSERT_TRUE(scoped_files_dir.ok());
+    DeleteOrphanedC27StorageAtStartup("https://www.youtube.com/tv");
+  }
+
+  EXPECT_FALSE(base::PathExists(explicit_files.Append(kAppKey)));
+  EXPECT_FALSE(base::PathExists(explicit_files));
+  EXPECT_TRUE(base::PathExists(files_dir_.Append(kAppKey).Append("Cookies")));
+
+  const base::FilePath direct_override =
+      home_.GetPath().Append("direct_c27_files");
+  WriteFile(direct_override.Append(kAppKey).Append("Cookies"), "direct");
+  const CleanupResult result =
+      internal::DeleteOrphanedC27StorageAtStartupForTesting(
+          base::FilePath(), cache_dir_, direct_override,
+          "https://www.youtube.com/tv", base::nullopt);
+  EXPECT_EQ(ProfileStatus::kDeleted, result.profile_status);
+  EXPECT_EQ(2, result.entries_deleted);
+  EXPECT_FALSE(base::PathExists(direct_override));
+}
+
+// Verifies that COBALT_FILES_DIR rejects OS-denied paths, relative paths, and
+// paths overlapping Cobalt 25's protected storage or cache roots.
+TEST_F(C27StorageCleanupTest, StartupCleanupRejectsUnsafeCobaltFilesDirInputs) {
+  ScopedEnvVar scoped_home("HOME", home_.GetPath().value());
+  ASSERT_TRUE(scoped_home.ok());
+  ScopedCurrentDir scoped_cwd(home_.GetPath());
+  ASSERT_TRUE(scoped_cwd.ok());
+
+  const base::FilePath relative_files =
+      home_.GetPath().Append("relative_c27_files");
+  const base::FilePath relative_cookie =
+      relative_files.Append(kAppKey).Append("Cookies");
+  const base::FilePath storage_cookie =
+      storage_dir_.Append(kAppKey).Append("Cookies");
+  const base::FilePath cache_cookie =
+      cache_dir_.Append(kAppKey).Append("Cookies");
+  WriteFile(relative_cookie, "keep-relative");
+  WriteFile(storage_cookie, "keep-storage");
+  WriteFile(cache_cookie, "keep-cache");
+
+  // Direct explicit_files_dir validation rejects /etc and relative paths.
+  const CleanupResult etc_result =
+      internal::DeleteOrphanedC27StorageAtStartupForTesting(
+          base::FilePath(), cache_dir_, base::FilePath("/etc"),
+          "https://www.youtube.com/tv", base::nullopt);
+  EXPECT_EQ(ProfileStatus::kSkippedUnknownPath, etc_result.profile_status);
+  EXPECT_EQ(0, etc_result.entries_deleted);
+
+  const CleanupResult relative_result =
+      internal::DeleteOrphanedC27StorageAtStartupForTesting(
+          base::FilePath(), cache_dir_, base::FilePath("relative_c27_files"),
+          "https://www.youtube.com/tv", base::nullopt);
+  EXPECT_EQ(ProfileStatus::kSkippedUnknownPath, relative_result.profile_status);
+  EXPECT_EQ(0, relative_result.entries_deleted);
+  EXPECT_TRUE(base::PathExists(relative_cookie));
+
+  // Direct explicit_files_dir validation rejects protected storage/cache roots
+  // via OverlapsProtectedRoot().
+  const CleanupResult storage_overlap =
+      internal::DeleteOrphanedC27StorageAtStartupForTesting(
+          storage_dir_, cache_dir_, storage_dir_, "https://www.youtube.com/tv",
+          base::nullopt);
+  EXPECT_EQ(ProfileStatus::kSkippedUnknownPath, storage_overlap.profile_status);
+  EXPECT_EQ(0, storage_overlap.entries_deleted);
+  EXPECT_TRUE(base::PathExists(storage_cookie));
+
+  const CleanupResult cache_overlap =
+      internal::DeleteOrphanedC27StorageAtStartupForTesting(
+          storage_dir_, cache_dir_, cache_dir_, "https://www.youtube.com/tv",
+          base::nullopt);
+  EXPECT_EQ(ProfileStatus::kSkippedUnknownPath, cache_overlap.profile_status);
+  EXPECT_EQ(0, cache_overlap.entries_deleted);
+  EXPECT_TRUE(base::PathExists(cache_cookie));
+
+  // End-to-end COBALT_FILES_DIR=storage_dir fails closed without touching
+  // storage_dir, .cobalt_files, or cache_dir.
+  const base::FilePath fallback_cookie =
+      files_dir_.Append(kAppKey).Append("Cookies");
+  WriteFile(fallback_cookie, "fallback");
+  {
+    ScopedEnvVar scoped_files_dir("COBALT_FILES_DIR", storage_dir_.value());
+    ASSERT_TRUE(scoped_files_dir.ok());
+    const base::FilePath deferred =
+        DeleteOrphanedC27StorageAtStartup("https://www.youtube.com/tv");
+    EXPECT_TRUE(deferred.empty());
+  }
+  EXPECT_TRUE(base::PathExists(storage_cookie));
+  EXPECT_TRUE(base::PathExists(fallback_cookie));
+  EXPECT_TRUE(base::PathExists(cache_cookie));
+
+  // End-to-end relative and OS-denied COBALT_FILES_DIR values are ignored by
+  // IsSafeExplicitFilesDir(), leaving relative_c27_files untouched and falling
+  // back to the sibling .cobalt_files directory.
+  {
+    ScopedEnvVar scoped_files_dir("COBALT_FILES_DIR", "relative_c27_files");
+    ASSERT_TRUE(scoped_files_dir.ok());
+    DeleteOrphanedC27StorageAtStartup("https://www.youtube.com/tv");
+  }
+  EXPECT_TRUE(base::PathExists(relative_cookie));
+  EXPECT_FALSE(base::PathExists(files_dir_.Append(kAppKey)));
+
+  WriteFile(fallback_cookie, "fallback-again");
+  {
+    ScopedEnvVar scoped_files_dir("COBALT_FILES_DIR", "/etc");
+    ASSERT_TRUE(scoped_files_dir.ok());
+    DeleteOrphanedC27StorageAtStartup("https://www.youtube.com/tv");
+  }
+  EXPECT_FALSE(base::PathExists(files_dir_.Append(kAppKey)));
 }
 #endif  // !SB_IS(EVERGREEN) && !SB_IS(COMPILER_MSVC)
 #endif  // !defined(COBALT_SKIP_C27_STORAGE_CLEANUP)
