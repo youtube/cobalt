@@ -272,13 +272,12 @@ jobs:
             gh stack init --base "${ROLL_BRANCH}" "${BRANCH}"
             gh stack submit --auto
             PR_NUMBER=$(gh pr view "${BRANCH}" --json number --jq .number)
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
-              -f "reviewers[]=oxve" \
-              -f "reviewers[]=briantting"
+            REVIEWERS=(-f "reviewers[]=oxve" -f "reviewers[]=briantting")
             ORIGINAL_AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$(git rev-parse "${BRANCH}")" --jq 'select(.author.type == "User") | .author.login')
             if [[ -n "${ORIGINAL_AUTHOR}" && "${ORIGINAL_AUTHOR}" != "oxve" && "${ORIGINAL_AUTHOR}" != "briantting" && "${ORIGINAL_AUTHOR}" != "cobalt-github-releaser-bot" ]]; then
-              gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
-                -f "reviewers[]=${ORIGINAL_AUTHOR}"
+              REVIEWERS+=(-f "reviewers[]=${ORIGINAL_AUTHOR}")
             fi
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
+              "${REVIEWERS[@]}"
             git checkout "${ROLL_BRANCH}"
           done
