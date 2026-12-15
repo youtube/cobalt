@@ -303,6 +303,95 @@ TEST_F(SkFontMgrCobaltTest, LimitedFontPackageLastResortFallbackSimulation) {
   EXPECT_STREQ(resolved_family.c_str(), "sans-serif");
 }
 
+// Creates a font manager from `fonts_xml`, whose fonts are looked up in the
+// system fonts directory. Returns null if Roboto-Regular-Subsetted.woff2, the
+// font that the tests below use, is not installed there.
+sk_sp<SkFontMgr_Cobalt> CreateFontMgrWithSubsettedRoboto(
+    const base::ScopedTempDir& config_dir,
+    const char* fonts_xml) {
+  base::FilePath font_files_dir;
+  if (!base::PathService::Get(base::DIR_SYSTEM_FONTS, &font_files_dir) ||
+      !base::PathExists(font_files_dir.Append(
+          FILE_PATH_LITERAL("Roboto-Regular-Subsetted.woff2")))) {
+    return nullptr;
+  }
+  EXPECT_TRUE(base::WriteFile(
+      config_dir.GetPath().Append(FILE_PATH_LITERAL("fonts.xml")), fonts_xml));
+
+  skia_private::TArray<SkString, true> default_families;
+  default_families.push_back(SkString("sans-serif"));
+  return sk_make_sp<SkFontMgr_Cobalt>(config_dir.GetPath().value().c_str(),
+                                      font_files_dir.value().c_str(), "", "",
+                                      default_families);
+}
+
+TEST_F(SkFontMgrCobaltTest, AliasesDifferingOnlyInCaseKeepFamily) {
+  // Family names are case-insensitive, so "Sans" and "sans" are the same alias
+  // of "sans-serif". That must not drop the family, which the names refer to.
+  base::ScopedTempDir temp_config_dir;
+  ASSERT_TRUE(temp_config_dir.CreateUniqueTempDir());
+  static constexpr char kFontsXml[] =
+      R"xml(<?xml version="1.0" encoding="utf-8"?>
+<familyset version="1">
+  <family name="sans-serif">
+    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+  </family>
+  <alias name="sans" to="sans-serif" />
+  <alias name="Sans" to="sans-serif" />
+  <family name="monospace">
+    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+  </family>
+</familyset>
+)xml";
+  sk_sp<SkFontMgr_Cobalt> font_mgr =
+      CreateFontMgrWithSubsettedRoboto(temp_config_dir, kFontsXml);
+  if (!font_mgr) {
+    GTEST_SKIP() << "Roboto-Regular-Subsetted.woff2 is not installed.";
+  }
+
+  for (const char* family : {"sans-serif", "sans", "Sans"}) {
+    sk_sp<SkTypeface> typeface =
+        font_mgr->matchFamilyStyle(family, SkFontStyle());
+    ASSERT_TRUE(typeface != nullptr) << family;
+    SkString family_name;
+    typeface->getFamilyName(&family_name);
+    EXPECT_STREQ(family_name.c_str(), "sans-serif") << family;
+  }
+}
+
+TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
+  // The second family reuses the name "sans-serif" through an alias, so it is
+  // skipped and none of its names resolve.
+  base::ScopedTempDir temp_config_dir;
+  ASSERT_TRUE(temp_config_dir.CreateUniqueTempDir());
+  static constexpr char kFontsXml[] =
+      R"xml(<?xml version="1.0" encoding="utf-8"?>
+<familyset version="1">
+  <family name="sans-serif">
+    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+  </family>
+  <family name="serif">
+    <font weight="400" style="normal">Roboto-Regular-Subsetted.woff2</font>
+  </family>
+  <alias name="sans-serif" to="serif" />
+</familyset>
+)xml";
+  sk_sp<SkFontMgr_Cobalt> font_mgr =
+      CreateFontMgrWithSubsettedRoboto(temp_config_dir, kFontsXml);
+  if (!font_mgr) {
+    GTEST_SKIP() << "Roboto-Regular-Subsetted.woff2 is not installed.";
+  }
+
+  sk_sp<SkTypeface> typeface =
+      font_mgr->matchFamilyStyle("sans-serif", SkFontStyle());
+  ASSERT_TRUE(typeface != nullptr);
+  SkString family_name;
+  typeface->getFamilyName(&family_name);
+  EXPECT_STREQ(family_name.c_str(), "sans-serif");
+
+  EXPECT_EQ(font_mgr->matchFamilyStyle("serif", SkFontStyle()), nullptr);
+}
+
 // Returns the bounds of the glyph for 'A' in |typeface|, with or without
 // synthetic bolding (SkFont::setEmbolden) requested.
 SkRect GetGlyphBounds(const sk_sp<SkTypeface>& typeface, bool embolden) {
