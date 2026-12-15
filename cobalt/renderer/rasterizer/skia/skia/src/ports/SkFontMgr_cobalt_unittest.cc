@@ -370,7 +370,7 @@ TEST_F(SkFontMgrCobaltTest, AliasesDifferingOnlyInCaseKeepFamily) {
 
 TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
   // The second family reuses the name "sans-serif" through an alias, so it is
-  // skipped and none of its names resolve.
+  // skipped and none of its family or font face names resolve.
   base::ScopedTempDir temp_config_dir;
   ASSERT_TRUE(temp_config_dir.CreateUniqueTempDir());
   static constexpr char kFontsXml[] =
@@ -380,7 +380,8 @@ TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
     <font weight="400" style="normal">$FONT</font>
   </family>
   <family name="serif">
-    <font weight="400" style="normal">$FONT</font>
+    <font weight="400" style="normal" font_name="Serif Regular"
+          postscript_name="Serif-Regular">$FONT</font>
   </family>
   <alias name="sans-serif" to="serif" />
 </familyset>
@@ -397,6 +398,8 @@ TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
   EXPECT_STREQ(family_name.c_str(), "sans-serif");
 
   EXPECT_EQ(font_mgr->matchFamilyStyle("serif", SkFontStyle()), nullptr);
+  EXPECT_EQ(font_mgr->MatchFaceName("Serif Regular"), nullptr);
+  EXPECT_EQ(font_mgr->MatchFaceName("Serif-Regular"), nullptr);
 }
 
 // Returns the bounds of the glyph for 'A' in |typeface|, with or without
