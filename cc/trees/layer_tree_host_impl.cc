@@ -4540,10 +4540,21 @@ bool LayerTreeHostImpl::InitializeFrameSink(
     pending_tree_->set_needs_update_draw_properties();
 
   if (!settings_.trees_in_viz_in_viz_process) {
+#if BUILDFLAG(IS_COBALT)
+    const base::TimeDelta expiration_delay =
+        base::FeatureList::IsEnabled(features::kCobaltLivingRoomTileReclaim)
+            ? base::Seconds(1)
+            : ResourcePool::kDefaultExpirationDelay;
+    resource_pool_ = std::make_unique<ResourcePool>(
+        resource_provider_.get(), layer_tree_frame_sink_->context_provider(),
+        GetTaskRunner(), expiration_delay,
+        settings_.disallow_non_exact_resource_reuse);
+#else
     resource_pool_ = std::make_unique<ResourcePool>(
         resource_provider_.get(), layer_tree_frame_sink_->context_provider(),
         GetTaskRunner(), ResourcePool::kDefaultExpirationDelay,
         settings_.disallow_non_exact_resource_reuse);
+#endif  // BUILDFLAG(IS_COBALT)
 
     CreateTileManagerResources();
     RecreateTileResources();

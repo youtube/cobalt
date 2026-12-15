@@ -20,6 +20,15 @@ std::atomic<bool> s_is_eligible_for_throttle_main_frame_to_60hz = false;
 BASE_FEATURE(kCobaltMainFrameBeforeActivation,
              "CobaltMainFrameBeforeActivation",
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltLivingRoomTileReclaim,
+             "CobaltLivingRoomTileReclaim",
+#if BUILDFLAG(IS_ANDROID)
+             // Android is excluded pending Android TV verification.
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltEagerRasterFlush,
              "CobaltEagerRasterFlush",
 #if !BUILDFLAG(IS_ANDROID)
@@ -102,8 +111,14 @@ BASE_FEATURE(kReclaimOldPrepaintTiles,
              "ReclaimOldPrepaintTiles",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// Android is excluded pending Android TV verification.
+const base::FeatureParam<int> kReclaimDelayInSeconds{&kSmallerInterestArea,
+                                                     "reclaim_delay_s", 2};
+#else
 const base::FeatureParam<int> kReclaimDelayInSeconds{&kSmallerInterestArea,
                                                      "reclaim_delay_s", 30};
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 // This feature can be removed once M136 hits stable as long as no issues are
 // reported that require it to be disabled in finch.
