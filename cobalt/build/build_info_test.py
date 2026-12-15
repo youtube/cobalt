@@ -20,6 +20,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from cobalt.build import build_info
 
@@ -31,6 +32,8 @@ _TEST_BUILD_NUMBER = 1234 + build_info.COMMIT_COUNT_BUILD_ID_OFFSET
 class GetBuildIdTest(unittest.TestCase):
 
   def setUp(self):
+    self._orig_env_build_id = os.environ.pop('COBALT_BUILD_VERSION_NUMBER',
+                                             None)
     self.test_dir = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
     self.original_cwd = os.getcwd()
     os.chdir(self.test_dir.name)
@@ -41,6 +44,10 @@ class GetBuildIdTest(unittest.TestCase):
   def tearDown(self):
     os.chdir(self.original_cwd)
     self.test_dir.cleanup()
+    if self._orig_env_build_id is not None:
+      os.environ['COBALT_BUILD_VERSION_NUMBER'] = self._orig_env_build_id
+    else:
+      os.environ.pop('COBALT_BUILD_VERSION_NUMBER', None)
 
   def make_commit(self, message='Temporary commit'):
     with tempfile.NamedTemporaryFile('w', dir=self.test_dir.name) as temp_file:
@@ -105,6 +112,26 @@ class GetBuildIdTest(unittest.TestCase):
     self.assertEqual(
         int(build_number),
         num_commits + build_info.COMMIT_COUNT_BUILD_ID_OFFSET)
+
+  def testGetBuildIdFromEnvOverridesGit(self):
+    self.make_commit_with_build_number()
+    with mock.patch.dict(os.environ,
+                         {'COBALT_BUILD_VERSION_NUMBER': ' 1042000 '}):
+      self.assertEqual(build_info.get_build_id_from_env(), '1042000')
+      self.assertEqual(
+          build_info.get_build_id(cwd=self.test_dir.name), '1042000')
+
+  def testGetBuildIdFromEnvInvalidFallsBack(self):
+    num_commits = 3
+    for _ in range(num_commits):
+      self.make_commit()
+    expected = str(num_commits + build_info.COMMIT_COUNT_BUILD_ID_OFFSET)
+    for bad_val in ['', '   ', 'abc', '123456', '0123456', '1042000x']:
+      with mock.patch.dict(os.environ,
+                           {'COBALT_BUILD_VERSION_NUMBER': bad_val}):
+        self.assertIsNone(build_info.get_build_id_from_env())
+        self.assertEqual(
+            build_info.get_build_id(cwd=self.test_dir.name), expected)
 
 
 if __name__ == '__main__':
