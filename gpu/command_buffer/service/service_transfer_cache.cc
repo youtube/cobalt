@@ -22,8 +22,10 @@
 #include "gpu/config/gpu_finch_features.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <algorithm>
 #include <atomic>
 
+#include "base/features.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
 #endif
@@ -45,6 +47,21 @@ constexpr base::TimeDelta kOldEntryCutoffTimeDelta = base::Seconds(25);
 constexpr base::TimeDelta kOldEntryPruneInterval = base::Seconds(30);
 
 size_t DiscardableCacheSizeLimit() {
+#if BUILDFLAG(IS_COBALT)
+  // Enforce Cobalt's Finch-controlled GPU discardable cache limit (32 MB by
+  // default on 3P/Starboard, disabled by default on Android) when
+  // --force-gpu-mem-discardable-limit-mb is unset.
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltGpuDiscardableCacheLimit)) {
+    const int limit_mb =
+        base::features::kCobaltGpuDiscardableCacheLimitMb.Get();
+    if (limit_mb >= 0) {
+      constexpr int kMaxLimitMb = 256;
+      return static_cast<size_t>(std::min(limit_mb, kMaxLimitMb)) * 1024 * 1024;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
 // Cache size values are designed to roughly correspond to existing image cache
 // sizes for 1-1.5 renderers. These will be updated as more types of data are
 // moved to this cache.

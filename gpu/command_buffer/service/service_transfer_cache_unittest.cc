@@ -15,6 +15,10 @@
 #include "gpu/config/gpu_preferences.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#endif
+
 namespace gpu {
 
 constexpr int kDecoderId = 2;
@@ -321,6 +325,98 @@ TEST(ServiceTransferCacheTest, DecodedImagesMetricsCustomInterval) {
   histogram_tester.ExpectUniqueSample("Memory.GPU.DecodedImages", 4, 1);
   histogram_tester.ExpectUniqueSample("Memory.GPU.DecodedImages.Peak", 4, 1);
 }
+
+#if BUILDFLAG(IS_ANDROID)
+TEST(CobaltTransferCacheSizeLimitTest, DisabledByDefaultOnAndroid) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitWithEmptyFeatureAndFieldTrialLists();
+
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
+      base::features::kCobaltGpuDiscardableCacheLimit));
+}
+#else   // BUILDFLAG(IS_ANDROID)
+TEST(CobaltTransferCacheSizeLimitTest, DefaultsTo32Mb) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitWithEmptyFeatureAndFieldTrialLists();
+
+  constexpr size_t kMiB = 1024 * 1024;
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  EXPECT_TRUE(base::FeatureList::IsEnabled(
+      base::features::kCobaltGpuDiscardableCacheLimit));
+  EXPECT_EQ(cache.cache_size_limit_for_testing(), 32 * kMiB);
+}
+#endif  // BUILDFLAG(IS_ANDROID)
+
+TEST(CobaltTransferCacheSizeLimitTest, UsesFeatureParam) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltGpuDiscardableCacheLimit,
+      {{base::features::kCobaltGpuDiscardableCacheLimitMb.name, "64"}});
+
+  constexpr size_t kMiB = 1024 * 1024;
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  EXPECT_EQ(cache.cache_size_limit_for_testing(), 64 * kMiB);
+}
+
+TEST(CobaltTransferCacheSizeLimitTest, ZeroParamIsHonored) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltGpuDiscardableCacheLimit,
+      {{base::features::kCobaltGpuDiscardableCacheLimitMb.name, "0"}});
+
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  EXPECT_EQ(cache.cache_size_limit_for_testing(), 0u);
+}
+
+TEST(CobaltTransferCacheSizeLimitTest, ParamIsCappedAt256Mb) {
+  constexpr size_t kMiB = 1024 * 1024;
+  for (const char* value : {"256", "257", "4096", "2147483647"}) {
+    base::test::ScopedFeatureList scoped_features;
+    scoped_features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltGpuDiscardableCacheLimit,
+        {{base::features::kCobaltGpuDiscardableCacheLimitMb.name, value}});
+
+    ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+    EXPECT_EQ(cache.cache_size_limit_for_testing(), 256 * kMiB) << value;
+  }
+}
+
+TEST(CobaltTransferCacheSizeLimitTest, PreferenceOverrideTakesPrecedence) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltGpuDiscardableCacheLimit,
+      {{base::features::kCobaltGpuDiscardableCacheLimitMb.name, "32"}});
+
+  constexpr size_t kMiB = 1024 * 1024;
+  GpuPreferences prefs;
+  prefs.force_gpu_mem_discardable_limit_bytes = 16 * kMiB;
+  ServiceTransferCache cache{prefs, base::RepeatingClosure()};
+  EXPECT_EQ(cache.cache_size_limit_for_testing(), 16 * kMiB);
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+TEST(CobaltTransferCacheSizeLimitTest, DisabledFallsBackToUpstreamDefault) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndDisableFeature(
+      base::features::kCobaltGpuDiscardableCacheLimit);
+
+  constexpr size_t kMiB = 1024 * 1024;
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  EXPECT_GE(cache.cache_size_limit_for_testing(), 192 * kMiB);
+}
+
+TEST(CobaltTransferCacheSizeLimitTest,
+     NegativeParamFallsBackToUpstreamDefault) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltGpuDiscardableCacheLimit,
+      {{base::features::kCobaltGpuDiscardableCacheLimitMb.name, "-1"}});
+
+  constexpr size_t kMiB = 1024 * 1024;
+  ServiceTransferCache cache{GpuPreferences(), base::RepeatingClosure()};
+  EXPECT_GE(cache.cache_size_limit_for_testing(), 192 * kMiB);
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace gpu

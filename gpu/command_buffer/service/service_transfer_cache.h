@@ -91,6 +91,7 @@ class GPU_GLES2_EXPORT ServiceTransferCache
     EnforceLimits();
   }
   size_t cache_size_for_testing() const { return total_size_; }
+  size_t cache_size_limit_for_testing() const { return cache_size_limit_; }
   size_t entries_count_for_testing() const { return entries_.size(); }
 #if BUILDFLAG(IS_COBALT)
   static uint64_t GetTotalImageMemoryUsageBytes();
