@@ -80,8 +80,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
     // before the MediaCodecBridge is flushed.
     virtual void OnFlushing() = 0;
 
-    virtual bool IsBufferDecodeOnly(
-        const scoped_refptr<InputBuffer>& input_buffer) = 0;
+    virtual bool IsBufferDecodeOnly(const InputBuffer& input_buffer) = 0;
 
    protected:
     ~Host() {}

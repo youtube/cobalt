@@ -36,15 +36,12 @@ SbMediaAudioSampleType GetSupportedSampleType() {
 
 // Calculate the frames per InputBuffer based on two consecutive audio samples.
 int CalculateFramesPerInputBuffer(int sample_rate,
-                                  const scoped_refptr<InputBuffer>& first,
-                                  const scoped_refptr<InputBuffer>& second) {
-  SB_CHECK(first);
-  SB_CHECK(second);
-
-  int64_t duration = second->timestamp() - first->timestamp();
+                                  const InputBuffer& first,
+                                  const InputBuffer& second) {
+  int64_t duration = second.timestamp() - first.timestamp();
   if (duration <= 0) {
     SB_LOG(ERROR) << "Duration (" << duration << ") for InputBuffer@ "
-                  << first->timestamp() << " is invalid.";
+                  << first.timestamp() << " is invalid.";
     return -1;
   }
 
@@ -161,10 +158,11 @@ void StubAudioDecoder::DecodeOneBuffer(
     const scoped_refptr<InputBuffer>& input_buffer) {
   const int kMaxInputBeforeMultipleDecodedAudios = 4;
 
+  SB_CHECK(input_buffer);
   if (last_input_buffer_) {
     if (!frames_per_input_) {
       auto frames_per_input = CalculateFramesPerInputBuffer(
-          samples_per_second_, last_input_buffer_, input_buffer);
+          samples_per_second_, *last_input_buffer_, *input_buffer);
       if (frames_per_input <= 0) {
         error_cb_(kSbPlayerErrorDecode,
                   "Failed to calculate frames per input.");

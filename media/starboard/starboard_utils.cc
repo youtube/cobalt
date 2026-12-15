@@ -144,13 +144,13 @@ SbMediaType DemuxerStreamTypeToSbMediaType(DemuxerStream::Type type) {
   return kSbMediaTypeVideo;
 }
 
-void FillDrmSampleInfo(const scoped_refptr<DecoderBuffer>& buffer,
+void FillDrmSampleInfo(const DecoderBuffer& buffer,
                        SbDrmSampleInfo* drm_info,
                        SbDrmSubSampleMapping* subsample_mapping) {
   DCHECK(drm_info);
   DCHECK(subsample_mapping);
 
-  const DecryptConfig* config = buffer->decrypt_config();
+  const DecryptConfig* config = buffer.decrypt_config();
 
   if (config->encryption_scheme() == EncryptionScheme::kCenc) {
     drm_info->encryption_scheme = kSbDrmEncryptionSchemeAesCtr;
@@ -196,10 +196,10 @@ void FillDrmSampleInfo(const scoped_refptr<DecoderBuffer>& buffer,
     drm_info->subsample_count = 1;
     drm_info->subsample_mapping = subsample_mapping;
     subsample_mapping->clear_byte_count = 0;
-    subsample_mapping->encrypted_byte_count = buffer->size();
+    subsample_mapping->encrypted_byte_count = buffer.size();
   }
 
-  if (buffer->decrypt_config()->HasPattern()) {
+  if (buffer.decrypt_config()->HasPattern()) {
     drm_info->encryption_pattern.crypt_byte_block =
         config->encryption_pattern()->crypt_byte_block();
     drm_info->encryption_pattern.skip_byte_block =

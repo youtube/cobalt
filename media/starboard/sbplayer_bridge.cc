@@ -1024,7 +1024,7 @@ void SbPlayerBridge::WriteBuffersInternal(
 
     drm_info->subsample_count = 0;
     if (buffer->decrypt_config()) {
-      FillDrmSampleInfo(buffer, drm_info, subsample_mapping);
+      FillDrmSampleInfo(*buffer, drm_info, subsample_mapping);
     }
 
     gathered_sbplayer_sample_infos_side_data.push_back(

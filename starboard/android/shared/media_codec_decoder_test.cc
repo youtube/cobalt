@@ -62,7 +62,7 @@ class MockHost : public MediaCodecDecoder::Host {
   MOCK_METHOD(void, OnFlushing, (), (override));
   MOCK_METHOD(bool,
               IsBufferDecodeOnly,
-              (const scoped_refptr<InputBuffer>& input_buffer),
+              (const InputBuffer& input_buffer),
               (override));
 };
 

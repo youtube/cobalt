@@ -27,7 +27,6 @@
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
 #include "starboard/common/pass_key.h"
-#include "starboard/common/ref_counted.h"
 #include "starboard/media.h"
 #include "starboard/shared/internal_only.h"
 #include "starboard/shared/starboard/media/media_util.h"
@@ -77,8 +76,7 @@ class MediaCodecAudioDecoder : public AudioDecoder,
   void RefreshOutputFormat(MediaCodec* media_codec_bridge) override;
   bool Tick(MediaCodec* media_codec_bridge) override { return false; }
   void OnFlushing() override {}
-  bool IsBufferDecodeOnly(
-      const scoped_refptr<InputBuffer>& input_buffer) override {
+  bool IsBufferDecodeOnly(const InputBuffer& input_buffer) override {
     return false;
   }
 

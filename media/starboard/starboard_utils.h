@@ -39,7 +39,7 @@ SbMediaAudioStreamInfo MediaAudioConfigToSbMediaAudioStreamInfo(
 DemuxerStream::Type SbMediaTypeToDemuxerStreamType(SbMediaType type);
 SbMediaType DemuxerStreamTypeToSbMediaType(DemuxerStream::Type type);
 
-void FillDrmSampleInfo(const scoped_refptr<DecoderBuffer>& buffer,
+void FillDrmSampleInfo(const DecoderBuffer& buffer,
                        SbDrmSampleInfo* drm_info,
                        SbDrmSubSampleMapping* subsample_mapping);
 

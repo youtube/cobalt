@@ -59,7 +59,7 @@ class OpusAudioDecoder : public AudioDecoder, private JobQueue::JobOwner {
 
   void TeardownCodec();
   void DecodePendingBuffers();
-  bool DecodeInternal(const scoped_refptr<InputBuffer>& input_buffer);
+  bool DecodeInternal(const InputBuffer& input_buffer);
   SbMediaAudioSampleType GetSampleType() const;
 
   OutputCB output_cb_;

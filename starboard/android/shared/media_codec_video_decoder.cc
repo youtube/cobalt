@@ -663,7 +663,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
   // A flushed codec keeps its configuration across a seek, so check the first
   // input after the flush in case the codec needs to be rebuilt.
   if (is_flushed_) {
-    if (NeedsCodecTransition(input_buffers.front())) {
+    if (NeedsCodecTransition(*input_buffers.front())) {
       SB_LOG(INFO) << "Codec configuration changed at "
                    << input_buffers.front()->timestamp()
                    << " after a reset; rebuilding the codec.";
@@ -1413,13 +1413,13 @@ void MediaCodecVideoDecoder::OnFlushing() {
 }
 
 bool MediaCodecVideoDecoder::IsBufferDecodeOnly(
-    const scoped_refptr<InputBuffer>& input_buffer) {
+    const InputBuffer& input_buffer) {
   if (!is_video_frame_tracker_enabled_) {
     return false;
   }
 
   SB_CHECK(video_frame_tracker_);
-  return input_buffer->timestamp() < video_frame_tracker_->seek_to_time();
+  return input_buffer.timestamp() < video_frame_tracker_->seek_to_time();
 }
 
 void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
@@ -1633,13 +1633,13 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
 // decode, e.g. after a SourceBuffer.changeType() call.
 // TODO (b/564788162): Support cross-codec transitions.
 bool MediaCodecVideoDecoder::NeedsCodecTransition(
-    const scoped_refptr<InputBuffer>& input_buffer) const {
-  SB_DCHECK_EQ(input_buffer->video_stream_info().codec, video_codec_);
+    const InputBuffer& input_buffer) const {
+  SB_DCHECK_EQ(input_buffer.video_stream_info().codec, video_codec_);
   if (!media_decoder_) {
     return false;
   }
   const SbMediaColorMetadata& stream_color =
-      input_buffer->video_stream_info().color_metadata;
+      input_buffer.video_stream_info().color_metadata;
   const bool stream_is_hdr = !IsIdentity(stream_color);
   const bool codec_is_hdr = color_metadata_.has_value();
   if (stream_is_hdr != codec_is_hdr) {

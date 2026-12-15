@@ -1076,11 +1076,11 @@ bool MediaCodecDecoder::ProcessOneInputBuffer(
     if (drm_system_ && input_buffer->drm_info()) {
       status = media_codec_bridge_->QueueSecureInputBuffer(
           input_buffer_index, kNoOffset, *input_buffer->drm_info(), pts_us,
-          host_->IsBufferDecodeOnly(input_buffer));
+          host_->IsBufferDecodeOnly(*input_buffer));
     } else {
       status = media_codec_bridge_->QueueInputBuffer(
           input_buffer_index, kNoOffset, size, pts_us, kNoBufferFlags,
-          host_->IsBufferDecodeOnly(input_buffer));
+          host_->IsBufferDecodeOnly(*input_buffer));
     }
   } else {
     status = media_codec_bridge_->QueueInputBuffer(

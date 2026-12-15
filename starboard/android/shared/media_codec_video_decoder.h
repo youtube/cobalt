@@ -230,8 +230,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void RefreshOutputFormat(MediaCodec* media_codec_bridge) override;
   bool Tick(MediaCodec* media_codec_bridge) override;
   void OnFlushing() override;
-  bool IsBufferDecodeOnly(
-      const scoped_refptr<InputBuffer>& input_buffer) override;
+  bool IsBufferDecodeOnly(const InputBuffer& input_buffer) override;
 
   void TryToSignalPrerollForTunnelMode();
   void OnFrameRendered(int64_t frame_timestamp);
@@ -246,8 +245,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void ReportError(SbPlayerError error, const std::string& error_message);
 
   void ResetInternal(bool skip_flush);
-  bool NeedsCodecTransition(
-      const scoped_refptr<InputBuffer>& input_buffer) const;
+  bool NeedsCodecTransition(const InputBuffer& input_buffer) const;
 
   // These variables will be initialized inside ctor or Initialize() and will
   // not be changed during the life time of this class.
