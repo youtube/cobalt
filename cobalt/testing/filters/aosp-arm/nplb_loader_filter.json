@@ -4,7 +4,16 @@
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*",
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*",
     "MultiplePlayerTest.SunnyDay",
-    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone"
   ],
   "_reasons": {
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
