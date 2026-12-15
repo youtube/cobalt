@@ -79,15 +79,6 @@ public final class MediaCodecFrameRateEstimator {
       mTotalDurationUs += presentationTimeUs - mLastFrameTimestampUs;
       mLastFrameTimestampUs = presentationTimeUs;
       mNumberOfFrames++;
-        if (presentationTimeUs <= mLastFrameTimestampUs) {
-          Log.v(TAG, "Invalid output presentation timestamp.");
-          return;
-        }
-        mTotalDurationUs += presentationTimeUs - mLastFrameTimestampUs;
-      }
-
-      mNumberOfFrames++;
-      mLastFrameTimestampUs = presentationTimeUs;
     }
   }
 
