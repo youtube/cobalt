@@ -15,6 +15,10 @@ inputs:
     default: 'false'
   sccache_gcs_key:
     description: GCS SA key to read/write to bucket
+outputs:
+  affected:
+    description: Whether the build targets are affected by the change.
+    value: ${{ steps.set-affected.outputs.affected }}
 runs:
   using: "composite"
   steps:
@@ -57,21 +61,21 @@ runs:
           gn args --list --short --overrides-only out/"${PLATFORM}_${CONFIG}"
         shell: bash
       - name: Get list of changed files
+        if: matrix.config == 'devel' && github.event_name == 'pull_request'
+        id: changed-files
         working-directory: cobalt/src
         env:
-          EVENT: ${{ github.event_name }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          > changed_files.txt
-          if [[ "${EVENT}" == "pull_request" ]]; then
-            if git rev-parse -q --verify HEAD^1 >/dev/null 2>&1; then
-              git diff --name-only --no-renames HEAD^1 HEAD > changed_files.txt
-            else
-              echo "HEAD^1 not found; forcing full build."
-            fi
+          set -euo pipefail
+          git diff --name-only --no-renames HEAD^1 HEAD > changed_files.txt
+          tt="cobalt/build/testing/targets/${PLATFORM}/test_targets.json"
+          if [[ -f "${tt}" ]]; then
+            echo "test_targets_json=${tt}" >> "${GITHUB_OUTPUT}"
           fi
         shell: bash
       - name: Analyze changed files
-        if: matrix.config == 'devel'
+        if: matrix.config == 'devel' && github.event_name == 'pull_request'
         id: calculate-test-targets
         uses: ./.github/actions/gn_analyze
         with:
@@ -79,30 +83,74 @@ runs:
           out_dir: out/${{ matrix.platform }}_${{ matrix.config }}
           changed_files: changed_files.txt
           targets: ${{ inputs.targets }}
+          test_targets_json: ${{ steps.changed-files.outputs.test_targets_json }}
+      - name: Set build affected status
+        id: set-affected
+        env:
+          CONFIG: ${{ matrix.config }}
+          EVENT: ${{ github.event_name }}
+          ANALYZE_AFFECTED: ${{ steps.calculate-test-targets.outputs.affected }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIG}" != "devel" || "${EVENT}" != "pull_request" ]]; then
+            echo "affected=true" >> "${GITHUB_OUTPUT}"
+          elif [[ "${ANALYZE_AFFECTED}" == "true" || "${ANALYZE_AFFECTED}" == "false" ]]; then
+            echo "affected=${ANALYZE_AFFECTED}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::Unexpected gn_analyze output: '${ANALYZE_AFFECTED}'" >&2
+            exit 1
+          fi
       - name: Copy test targets JSON
-        if: matrix.config == 'devel'
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
         working-directory: cobalt/src
         shell: bash
         env:
           PLATFORM_DIR: cobalt/build/testing/targets/${{ matrix.platform }}
           OUT_JSON: ${{ inputs.test_targets_json_file }}
         run: |
+          set -euo pipefail
           target_file="${PLATFORM_DIR}/test_targets.json"
           if [[ -f "${target_file}" ]]; then
             mkdir -p "$(dirname "${OUT_JSON}")"
             cp -av "${target_file}" "${OUT_JSON}"
           fi
       - name: Archive test target JSON
-        if: matrix.config == 'devel'
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: ${{ matrix.platform }}_test_targets_json
           path: cobalt/src/${{ inputs.test_targets_json_file }}
           if-no-files-found: ignore
+      - name: Ninja build test targets
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
+        id: build-test-targets
+        working-directory: cobalt/src
+        env:
+          TEST_TARGETS_JSON: ${{ inputs.test_targets_json_file }}
+          PLATFORM: ${{ matrix.platform }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          set -euo pipefail
+          if [[ -f "${TEST_TARGETS_JSON}" ]]; then
+            raw_targets=$(jq -r '.[] | select(.target != null) | .target' \
+              "${TEST_TARGETS_JSON}")
+            if [[ -n "${raw_targets}" ]]; then
+              readarray -t test_targets <<< "${raw_targets}"
+              time autoninja -C out/"${PLATFORM}_${CONFIG}" "${test_targets[@]}"
+            fi
+          fi
+        shell: bash
       - name: Ninja build
         if: >-
           matrix.config != 'devel' ||
-          steps.calculate-test-targets.outputs.affected == 'true'
+          steps.set-affected.outputs.affected == 'true'
         working-directory: cobalt/src
         env:
           TARGETS_JSON: ${{ inputs.targets }}
