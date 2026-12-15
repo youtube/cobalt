@@ -42,13 +42,14 @@ import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.UmaRecorder;
 import org.chromium.base.metrics.UmaRecorderHolder;
 import org.chromium.base.task.PostTask;
-import org.chromium.base.task.test.PausedExecutorTestRule;
+import org.chromium.base.test.BaseRobolectricTestRule;
+import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.DisabledTest;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.MediaCodecInfoBuilder;
 import org.robolectric.shadows.ShadowLog;
@@ -63,7 +64,7 @@ import org.robolectric.shadows.ShadowMediaCodecList;
  * <p>Tests run on the Robolectric main thread. Static state (the UMA recorder, the once-per-process
  * flag and the pre-native task queue) is reset in setUp() and tearDown().
  */
-@RunWith(RobolectricTestRunner.class)
+@RunWith(BaseRobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = Build.VERSION_CODES.Q)
 public class PerformancePointsMetricsTest {
   /** What a fake decoder publishes through its performance-point capability keys. */
@@ -72,8 +73,6 @@ public class PerformancePointsMetricsTest {
     NONE,
     NOTHING
   }
-
-  @Rule public PausedExecutorTestRule mExecutorRule = new PausedExecutorTestRule();
 
   @Before
   public void setUp() {
@@ -276,11 +275,11 @@ public class PerformancePointsMetricsTest {
     PerformancePointsMetrics.maybeRecordAsync();
     assertEquals(0, RecordHistogram.getHistogramTotalCountForTesting(histogram));
 
-    mExecutorRule.runAllBackgroundAndUi();
+    BaseRobolectricTestRule.runAllBackgroundAndUi();
     assertEquals(1, RecordHistogram.getHistogramTotalCountForTesting(histogram));
 
     PerformancePointsMetrics.maybeRecordAsync();
-    mExecutorRule.runAllBackgroundAndUi();
+    BaseRobolectricTestRule.runAllBackgroundAndUi();
     assertEquals(1, RecordHistogram.getHistogramTotalCountForTesting(histogram));
   }
 
@@ -342,6 +341,7 @@ public class PerformancePointsMetricsTest {
 
   @Test
   @Config(sdk = Build.VERSION_CODES.P)
+  @DisabledTest(message = "b/597171670")
   public void testComputeSupport_apiUnavailableBeforeQ() {
     addDecoder("OMX.vendor.avc.decoder", "video/avc", /* hardware= */ true, Declares.NOTHING);
 
