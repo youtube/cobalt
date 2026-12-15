@@ -16,6 +16,7 @@
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "cc/paint/skottie_wrapper.h"
+#include "skia/buildflags.h"
 #include "skia/ext/image_operations.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -131,6 +132,7 @@ void RotateCursorBitmapAndHotpoint(display::Display::Rotation rotation,
   }
 }
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 // Create a bitmap from a lottie `animation` at the normalized time instance `t`
 // with given `rotation_transform`, `scale` and `scaled_size`.
 SkBitmap CreateBitmapFromLottieAnimation(
@@ -152,6 +154,7 @@ SkBitmap CreateBitmapFromLottieAnimation(
 
   return bitmap;
 }
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 struct CursorResourceData {
   CursorType type;
@@ -266,6 +269,7 @@ constexpr auto kCursorResourceData = std::to_array<
 static_assert(std::size(kCursorResourceData) ==
               static_cast<int>(CursorType::kMaxValue) + 1);
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 // The name of cursor fill shape in lottie.
 constexpr char kCursorFillColorName[] = "cursor.fill.color";
 // The name of cursor outline shape in lottie.
@@ -273,6 +277,7 @@ constexpr char kCursorOutlineColorName[] = "cursor.outline.color";
 
 // Target frame rate for animated cursor.
 constexpr int kAnimatedCursorFramePerSecond = 60;
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 }  // namespace
 
@@ -284,7 +289,9 @@ std::optional<ui::CursorData> GetCursorData(
     SkColor color,
     std::optional<SkColor> outline_color) {
   DCHECK_NE(type, CursorType::kCustom);
-
+#if !BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
+  return std::nullopt;
+#else
   int resource_id;
   gfx::Point hotspot;
   bool is_animated;
@@ -350,6 +357,7 @@ std::optional<ui::CursorData> GetCursorData(
   }
 
   return ui::CursorData(std::move(bitmaps), std::move(hotspot), scale);
+#endif  // !BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 }
 
 void ScaleAndRotateCursorBitmapAndHotpoint(float scale,

@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "base/memory/scoped_refptr.h"
+#include "skia/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -37,6 +38,7 @@ TEST(CursorLoaderTest, InvisibleCursor) {
       ui::CursorFactory::GetInstance()->GetDefaultCursor(CursorType::kNone));
 }
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 TEST(CursorLoaderTest, GetCursorDataForDefaultCursors) {
   // Make sure we always use the fallback cursors, so the test works the same
   // in all platforms.
@@ -97,6 +99,7 @@ TEST(CursorLoaderTest, GetCursorDataForDefaultCursors) {
     }
   }
 }
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 TEST(CursorLoaderTest, GetCursorDataForCustomCursors) {
   CursorLoader cursor_loader(/*use_platform_cursors=*/false);
@@ -166,6 +169,7 @@ TEST(CursorLoaderTest, GetCursorDataForCustomCursors) {
   }
 }
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 // Test the cursor image cache when fallbacks for system cursors are used.
 TEST(CursorLoaderTest, ImageCursorCache) {
   display::Display display = display::Display::GetDefaultDisplay();
@@ -194,5 +198,6 @@ TEST(CursorLoaderTest, ImageCursorCache) {
   cursor_loader.SetDisplay(display);
   EXPECT_TRUE(platform_cursor->HasOneRef());
 }
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 }  // namespace wm

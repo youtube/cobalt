@@ -33,7 +33,6 @@
     "RasterSourceTest.*",
     "RecordingSourceTest.DiscardableImagesBaseNonDiscardable",
     "ScopedRasterFlagsTest.KeepsDecodesAlive",
-    "SkottieWrapperTest.*",
     "SlimLayerTreeCompositorFrameTest.*",
     "UIResource*"
   ]
