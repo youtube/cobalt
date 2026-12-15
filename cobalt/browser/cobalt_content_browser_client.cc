@@ -478,6 +478,15 @@ JNI_CobaltContentBrowserClient_IsPlatformServicesOffUiThreadEnabled(JNIEnv*) {
   return base::FeatureList::IsEnabled(
       features::kCobaltPlatformServicesOffUiThread);
 }
+
+static jint JNI_CobaltContentBrowserClient_GetMediaSessionDeactivationDelayMs(
+    JNIEnv*) {
+  if (!base::FeatureList::IsEnabled(
+          features::kCobaltDelayMediaSessionDeactivation)) {
+    return 0;
+  }
+  return std::max(0, features::kCobaltMediaSessionDeactivationDelayMs.Get());
+}
 #endif  // BUILDFLAG(IS_ANDROID)
 
 std::string GetCobaltUserAgent() {

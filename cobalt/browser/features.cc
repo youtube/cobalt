@@ -226,6 +226,18 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltProcessStateSummary,
                    "min_flush_interval",
                    base::Seconds(15));
+
+BASE_FEATURE(kCobaltDelayMediaSessionDeactivation,
+             "CobaltDelayMediaSessionDeactivation",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Finch flattens params across features into one namespace, so the param name
+// is prefixed with the feature name (go/cobalt-finch-setup#naming-style-guide).
+BASE_FEATURE_PARAM(int,
+                   kCobaltMediaSessionDeactivationDelayMs,
+                   &kCobaltDelayMediaSessionDeactivation,
+                   "CobaltDelayMediaSessionDeactivation_delay_ms",
+                   3000);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
