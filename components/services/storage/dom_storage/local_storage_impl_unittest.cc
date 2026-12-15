@@ -1716,6 +1716,204 @@ TEST_F(LocalStorageImplTest, CobaltCommitErrorWipeResultIsRecorded) {
   histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseWipeResult",
                                 leveldb_env::LEVELDB_STATUS_OK, 1);
 }
+
+TEST_F(LocalStorageImplTest, CobaltCommitIOErrorsReopenInPlaceAndPersist) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto old_key = StdStringToUint8Vector("old_key");
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  DoTestPut(old_key, value);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return GetDatabaseContents().size() == 4u; }));
+
+  base::HistogramTester histograms;
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        // Upstream's threshold is "more than 8" consecutive errors.
+        db->FailNextCommitsForTesting(
+            9, leveldb_env::MakeIOError("000003.log", "EIO",
+                                        leveldb_env::kWritableFileAppend,
+                                        base::File::FILE_ERROR_IO));
+      }));
+  for (int i = 0; i < 9; ++i) {
+    value[0]++;
+    base::test::TestFuture<bool> put_future;
+    area->Put(key, value, std::nullopt, "source", put_future.GetCallback());
+    EXPECT_TRUE(put_future.Take());
+    context()->FlushStorageKeyForTesting(storage_key);
+    RunUntilIdle();
+  }
+
+  // The DB was reopened instead of destroyed, the area stayed bound, and the
+  // value written during the outage was rewritten to disk.
+  histograms.ExpectUniqueSample(
+      "Cobalt.LocalStorage.RecoveryEvent",
+      LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded, 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                -base::File::FILE_ERROR_IO, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseCommitError", 0);
+  // The reopen ends the streak, so it is not a recovered streak.
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
+  area.FlushForTesting();
+  EXPECT_TRUE(area.is_connected());
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(old_key, &result));
+  EXPECT_TRUE(DoTestGet(key, &result));
+  EXPECT_EQ(value, result);
+}
+
+TEST_F(LocalStorageImplTest, CobaltSingleFailedCommitIsRetried) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto old_key = StdStringToUint8Vector("old_key");
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  DoTestPut(old_key, value);
+
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(
+            1, leveldb_env::MakeIOError("000004.log", "EACCES",
+                                        leveldb_env::kNewWritableFile,
+                                        base::File::FILE_ERROR_ACCESS_DENIED));
+      }));
+  // One failed commit, far below the reopen threshold, and no later write to
+  // the same key: the value must still reach disk.
+  base::HistogramTester histograms;
+  base::test::TestFuture<bool> put_future;
+  area->Put(key, value, std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.CommitErrorStreak", 0);
+
+  // The next commit carries the retry and succeeds.
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                -base::File::FILE_ERROR_ACCESS_DENIED, 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.CommitErrorStreak", 1, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(old_key, &result));
+  EXPECT_TRUE(DoTestGet(key, &result));
+  EXPECT_EQ(value, result);
+}
+
+TEST_F(LocalStorageImplTest, CobaltCommitCorruptionStillWipesWithRecovery) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto key = StdStringToUint8Vector("key");
+  auto value = StdStringToUint8Vector("value");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  base::HistogramTester histograms;
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(100,
+                                      leveldb::Status::Corruption("corrupt"));
+      }));
+  // DeleteAndRecreateDatabase() closes the area's pipe.
+  while (area.is_connected()) {
+    value[0]++;
+    area->Put(key, value, std::nullopt, "source", base::DoNothing());
+    area.FlushForTesting();
+    context()->FlushStorageKeyForTesting(storage_key);
+  }
+  histograms.ExpectUniqueSample(
+      "Cobalt.LocalStorage.DatabaseCommitError",
+      leveldb_env::LevelDBStatusValue::LEVELDB_STATUS_CORRUPTION, 1);
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseFileError.Commit",
+                                base::File::FILE_OK, 1);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.RecoveryEvent", 0);
+  // DestroyDB() runs asynchronously.
+  RunUntilIdle();
+  histograms.ExpectUniqueSample("Cobalt.LocalStorage.DatabaseWipeResult",
+                                leveldb_env::LEVELDB_STATUS_OK, 1);
+}
+
+TEST_F(LocalStorageImplTest, CobaltReopenBudgetExhaustedRewritesOnNextSuccess) {
+  base::test::ScopedFeatureList features(
+      base::features::kCobaltLocalStorageErrorRecovery);
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto dropped_key = StdStringToUint8Vector("dropped_key");
+  auto later_key = StdStringToUint8Vector("later_key");
+  auto value = StdStringToUint8Vector("value");
+
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+  // 3 reopens (9 failures each, where each reopen's immediate rewrite counts
+  // as failure #1 of the next run) + 9 failures after budget is spent = 36.
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(
+            36, leveldb_env::MakeIOError("000005.log", "ENOSPC",
+                                         leveldb_env::kWritableFileAppend,
+                                         base::File::FILE_ERROR_NO_SPACE));
+      }));
+
+  base::HistogramTester histograms;
+  {
+    base::test::TestFuture<bool> put_future;
+    area->Put(dropped_key, value, std::nullopt, "source",
+              put_future.GetCallback());
+    EXPECT_TRUE(put_future.Take());
+    context()->FlushStorageKeyForTesting(storage_key);
+    RunUntilIdle();
+  }
+  // Drive the remaining 32 manual flushes (3 immediate rewrites consume the
+  // other 3 failures) to exhaust the 3-reopen budget and hit retries_stopped_.
+  for (int i = 0; i < 32; ++i) {
+    context()->FlushStorageKeyForTesting(storage_key);
+    RunUntilIdle();
+  }
+  histograms.ExpectUniqueSample(
+      "Cobalt.LocalStorage.RecoveryEvent",
+      LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded, 3);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseCommitError", 0);
+  histograms.ExpectTotalCount("Cobalt.LocalStorage.DatabaseWipeResult", 0);
+
+  // Once the outage heals, a later write succeeds and schedules a full rewrite
+  // of the keys dropped while timed retries were stopped.
+  {
+    base::test::TestFuture<bool> put_future;
+    area->Put(later_key, value, std::nullopt, "source",
+              put_future.GetCallback());
+    EXPECT_TRUE(put_future.Take());
+    context()->FlushStorageKeyForTesting(storage_key);
+    RunUntilIdle();
+  }
+  context()->FlushStorageKeyForTesting(storage_key);
+  RunUntilIdle();
+
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(dropped_key, &result));
+  EXPECT_EQ(value, result);
+  EXPECT_TRUE(DoTestGet(later_key, &result));
+  EXPECT_EQ(value, result);
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace storage

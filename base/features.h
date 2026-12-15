@@ -157,6 +157,14 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipCookieUpdateAccess);
 BASE_EXPORT BASE_DECLARE_FEATURE(
     kCobaltLocalStorageReuseLogsAndSkipEmptyCommits);
 
+// When enabled, LocalStorage recovers from commit errors without wiping its
+// LevelDB: failed commits are retried from the in-memory maps (this forces
+// KEYS_AND_VALUES caching), and after repeated errors the DB is reopened in
+// place and the cached areas are rewritten instead of DestroyDB(). Open and
+// VERSION read errors still wipe, as upstream. Disabled by default for Finch
+// A/B (--enable-features=CobaltLocalStorageErrorRecovery).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltLocalStorageErrorRecovery);
+
 // When enabled, configures Chromium's compositor skewport (0.3s target time,
 // clamped to max_viewport_fraction of screen height) and promotes unoccluded
 // skewport tiles during active 2D translation animations to TilePriority::NOW
