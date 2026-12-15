@@ -446,6 +446,19 @@ BASE_FEATURE(kClientHintsXRFormFactor,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+// Skips redundant synchronous full-document layout in
+// Document::SetFocusedElement when UpdateSelectionOnFocus will perform neither
+// text selection nor scrolling (e.g. non-editable, non-text-control element
+// with preventScroll: true).
+BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
+             "CobaltSkipUnneededFocusSelectionLayout",
+#if BUILDFLAG(IS_ANDROID)
+             // Android is excluded pending Android TV verification.
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
 BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
