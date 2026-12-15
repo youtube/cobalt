@@ -138,6 +138,10 @@ static_assert(std::is_same<decltype(tm::tm_zone), const char*>::value,
 
 static constexpr time_t kSecondsInDay = 24 * 60 * 60;
 
+// The last time whose year in America/New_York still fits in tm_year:
+// Wed Dec 31 23:59:59 2147485547 EST (INT_MAX).
+static constexpr time_t kNewYorkLastTimeForStructTm = 67768036191694799;
+
 // Compare two 'struct tm' using EXPECT_EQ().
 void ExpectTmEqual(const struct tm& actual,
                    const struct tm& expected,

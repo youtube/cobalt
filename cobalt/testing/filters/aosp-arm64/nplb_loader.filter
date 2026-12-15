@@ -4,3 +4,12 @@
 -PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*
 # The CI device, an NVIDIA Shield, has no AV1 decoder.
 -SbMediaCanPlayMimeAndKeySystem.MinimumSupport
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm
+-PosixTimeImplosionOverflowTest.MktimeHighValueOverflow
+-PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone

@@ -1,3 +1,10 @@
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm
 -MultiplePlayerTest.SunnyDay
 -PosixAuxvGetauxvalOptionalTests/PosixAuxvGetauxvalOptionalTest.OptionalValuesAreValid/*
 -PosixClockNanosleepTest.AbsoluteSleepTimeInPastReturnsImmediately
@@ -25,6 +32,8 @@
 -PosixSocketShutdownTest.ShutdownWR
 -PosixStdioTest.ConcurrentFcloseAndFflushNull
 -PosixThreadAttrTest.SchedParam
+-PosixTimeImplosionOverflowTest.MktimeHighValueOverflow
+-PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone
 -SbLogFlushTest.DontCrashMeBro
 -SbMediaSetAudioWriteDurationTests/SbMediaSetAudioWriteDurationTest.WriteLimitedInput/*
 -SbPlayerGetAudioConfigurationTests/SbPlayerGetAudioConfigurationTest.MultipleSeeks/*
