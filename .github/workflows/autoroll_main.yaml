@@ -273,13 +273,12 @@ jobs:
             gh stack submit --auto
             PR_NUMBER=$(gh pr view "${BRANCH}" --json number --jq .number)
             gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
-              -f "reviewers[]=linxinan-yt" \
               -f "reviewers[]=oxve" \
               -f "reviewers[]=briantting"
-            python3 "${RUNNER_TEMP}/autoroll_lib.py" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --pr-number "${PR_NUMBER}" \
-              --branch "${BRANCH}" \
-              --exclude linxinan-yt oxve briantting
+            ORIGINAL_AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$(git rev-parse "${BRANCH}")" --jq 'select(.author.type == "User") | .author.login')
+            if [[ -n "${ORIGINAL_AUTHOR}" && "${ORIGINAL_AUTHOR}" != "oxve" && "${ORIGINAL_AUTHOR}" != "briantting" && "${ORIGINAL_AUTHOR}" != "cobalt-github-releaser-bot" ]]; then
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
+                -f "reviewers[]=${ORIGINAL_AUTHOR}"
+            fi
             git checkout "${ROLL_BRANCH}"
           done
