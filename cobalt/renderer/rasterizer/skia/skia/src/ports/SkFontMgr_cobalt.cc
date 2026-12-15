@@ -505,8 +505,10 @@ void SkFontMgr_Cobalt::BuildNameToFamilyMap(
         if (name_to_family_map_.find(family_info.names[j].c_str()) !=
             name_to_family_map_.end()) {
           is_duplicate_font = true;
-          LOG(WARNING) << "Duplicate Font name: \""
-                       << family_info.names[j].c_str() << "\"";
+          LOG(WARNING) << "Skipping font family \""
+                       << family_info.names[0].c_str() << "\": name \""
+                       << family_info.names[j].c_str() << "\" is already used";
+          break;
         }
       }
       if (is_duplicate_font) {
