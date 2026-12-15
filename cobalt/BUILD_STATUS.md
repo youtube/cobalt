@@ -40,25 +40,25 @@
 | **linux**     | [![Status][linux-27-lts-badge]][linux-27-lts-link]     | [![Status][linux-27-lts-nightly-badge]][linux-27-lts-nightly-link]     |
 | **tvos**      | [![Status][tvos-27-lts-badge]][tvos-27-lts-link]       | [![Status][tvos-27-lts-nightly-badge]][tvos-27-lts-nightly-link]       |
 
-[android-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/android_27.lts.yaml/badge.svg?event=push&branch=27.lts
-[android-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/android_27.lts.yaml?query=event%3Apush+branch%3A27.lts
-[android-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/android_27.lts.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
-[android-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/android_27.lts.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
+[android-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/android.yaml/badge.svg?event=push&branch=27.lts
+[android-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/android.yaml?query=event%3Apush+branch%3A27.lts
+[android-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/android.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
+[android-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/android.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
 
-[eg-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/evergreen_27.lts.yaml/badge.svg?event=push&branch=27.lts
-[eg-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/evergreen_27.lts.yaml?query=event%3Apush+branch%3A27.lts
-[eg-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/evergreen_27.lts.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
-[eg-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/evergreen_27.lts.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
+[eg-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/evergreen.yaml/badge.svg?event=push&branch=27.lts
+[eg-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/evergreen.yaml?query=event%3Apush+branch%3A27.lts
+[eg-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/evergreen.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
+[eg-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/evergreen.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
 
-[linux-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/linux_27.lts.yaml/badge.svg?event=push&branch=27.lts
-[linux-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/linux_27.lts.yaml?query=event%3Apush+branch%3A27.lts
-[linux-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/linux_27.lts.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
-[linux-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/linux_27.lts.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
+[linux-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/linux.yaml/badge.svg?event=push&branch=27.lts
+[linux-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/linux.yaml?query=event%3Apush+branch%3A27.lts
+[linux-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/linux.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
+[linux-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/linux.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
 
-[tvos-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/tvos_27.lts.yaml/badge.svg?event=push&branch=27.lts
-[tvos-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/tvos_27.lts.yaml?query=event%3Apush+branch%3A27.lts
-[tvos-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/tvos_27.lts.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
-[tvos-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/tvos_27.lts.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
+[tvos-27-lts-badge]: https://github.com/youtube/cobalt/actions/workflows/tvos.yaml/badge.svg?event=push&branch=27.lts
+[tvos-27-lts-link]: https://github.com/youtube/cobalt/actions/workflows/tvos.yaml?query=event%3Apush+branch%3A27.lts
+[tvos-27-lts-nightly-badge]: https://github.com/youtube/cobalt/actions/workflows/tvos.yaml/badge.svg?event=workflow_dispatch&branch=27.lts
+[tvos-27-lts-nightly-link]: https://github.com/youtube/cobalt/actions/workflows/tvos.yaml?query=event%3Aworkflow_dispatch+branch%3A27.lts
 
 
 ### 26.eap
