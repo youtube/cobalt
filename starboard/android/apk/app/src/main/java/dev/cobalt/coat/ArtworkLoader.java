@@ -14,6 +14,8 @@
 
 package dev.cobalt.coat;
 
+import android.annotation.SuppressLint;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,6 +27,16 @@ import java.util.Locale;
 
 /** Loads MediaImage artwork, and caches one image. */
 public class ArtworkLoader {
+
+  /**
+   * Fallback for the framework's config_mediaMetadataBitmapMaxSize, in dp.
+   * MediaSession.setMetadata() scales larger artwork down to that size, so no consumer sees more.
+   * Scaling here instead keeps the in-process copies small: on API 21+,
+   * MediaSessionCompat.setMetadata() round-trips the metadata through a Parcel, which copies the
+   * bitmap into a new ashmem region, and on a fragmented 32-bit address space that mapping fails
+   * with "Could not copy bitmap to parcel blob".
+   */
+  private static final int DEFAULT_MAX_ARTWORK_SIZE_DP = 320;
 
   /** Callback to receive the image loaded in the background by getOrLoadArtwork() */
   public interface Callback {
@@ -110,24 +122,63 @@ public class ArtworkLoader {
     return bitmap;
   }
 
-  public synchronized void onDownloadFinished(Pair<String, Bitmap> urlBitmapPair) {
+  public void onDownloadFinished(Pair<String, Bitmap> urlBitmapPair) {
     String url = urlBitmapPair.first;
-    Bitmap bitmap = urlBitmapPair.second;
-    if (url.equals(requestedArtworkUrl)) {
-      requestedArtworkUrl = "";
-      if (bitmap != null) {
-        currentArtworkUrl = url;
-        currentArtwork = bitmap;
+    if (!url.equals(requestedArtworkUrl)) {
+      return;
+    }
+    // Scale outside the lock, so getOrLoadArtwork() on the main thread doesn't wait for it.
+    final Bitmap bitmap =
+        urlBitmapPair.second == null
+            ? null
+            : scaleDownToMaxSize(urlBitmapPair.second, getMaxArtworkSizePx());
+    synchronized (this) {
+      if (url.equals(requestedArtworkUrl)) {
+        requestedArtworkUrl = "";
+        if (bitmap != null) {
+          currentArtworkUrl = url;
+          currentArtwork = bitmap;
 
-        handler.post(
-            new Runnable() {
-              @Override
-              public void run() {
-                callback.onArtworkLoaded(bitmap);
-              }
-            });
+          handler.post(
+              new Runnable() {
+                @Override
+                public void run() {
+                  callback.onArtworkLoaded(bitmap);
+                }
+              });
+        }
       }
     }
+  }
+
+  /** Returns the framework's MediaSession bitmap size limit, honoring OEM overlays. */
+  @SuppressLint("DiscouragedApi") // A framework resource; there's no public constant for it.
+  private static int getMaxArtworkSizePx() {
+    Resources res = Resources.getSystem();
+    int id = res.getIdentifier("config_mediaMetadataBitmapMaxSize", "dimen", "android");
+    if (id != 0) {
+      try {
+        return res.getDimensionPixelSize(id);
+      } catch (Resources.NotFoundException e) {
+        // Fall through to the default.
+      }
+    }
+    return Math.round(DEFAULT_MAX_ARTWORK_SIZE_DP * res.getDisplayMetrics().density);
+  }
+
+  /** Scales the bitmap down, keeping its aspect ratio, so neither side exceeds maxSizePx. */
+  static Bitmap scaleDownToMaxSize(Bitmap bitmap, int maxSizePx) {
+    if (bitmap == null) {
+      return null;
+    }
+    int largestSide = Math.max(bitmap.getWidth(), bitmap.getHeight());
+    if (maxSizePx <= 0 || largestSide <= maxSizePx) {
+      return bitmap;
+    }
+    float scale = (float) maxSizePx / largestSide;
+    int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
+    int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
+    return Bitmap.createScaledBitmap(bitmap, width, height, /* filter= */ true);
   }
 
   private class DownloadArtworkThread extends Thread {
