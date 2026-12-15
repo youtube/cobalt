@@ -557,13 +557,15 @@ void MigrationManager::RunMigration(content::StoragePartition* partition,
     if (!legacy_cache_sentinel.empty() &&
         base::PathExists(legacy_cache_sentinel)) {
       sentinel_exists = true;
-      base::ThreadPool::PostTask(
-          FROM_HERE,
-          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
-           base::ThreadPolicy::PREFER_BACKGROUND,
-           base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-          base::BindOnce(&BackfillUserDataSentinelAsync, legacy_cache_sentinel,
-                         target_sentinel_path));
+      if (!target_sentinel_path.empty()) {
+        base::ThreadPool::PostTask(
+            FROM_HERE,
+            {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+             base::ThreadPolicy::PREFER_BACKGROUND,
+             base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+            base::BindOnce(&BackfillUserDataSentinelAsync,
+                           legacy_cache_sentinel, target_sentinel_path));
+      }
     }
   }
   if (sentinel_exists) {

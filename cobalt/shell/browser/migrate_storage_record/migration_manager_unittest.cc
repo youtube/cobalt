@@ -19,6 +19,7 @@
 #include <string>
 
 #include "base/base_paths.h"
+#include "base/check.h"
 #include "base/command_line.h"
 #include "base/environment.h"
 #include "base/files/file_enumerator.h"
@@ -193,6 +194,44 @@ class MockStoragePartition : public content::TestStoragePartition {
   MockLocalStorageControl local_storage_control_;
 };
 
+class ScopedStorageTestDirs {
+ public:
+  ScopedStorageTestDirs() {
+    CHECK(temp_dir_.CreateUniqueTempDir());
+    user_data_dir_ = temp_dir_.GetPath().AppendASCII("user_data");
+    home_dir_ = temp_dir_.GetPath().AppendASCII("home");
+    CHECK(base::CreateDirectory(user_data_dir_));
+    CHECK(base::CreateDirectory(home_dir_));
+
+    env_ = base::Environment::Create();
+    previous_home_ = env_->GetVar("HOME");
+    CHECK(env_->SetVar("HOME", home_dir_.value()));
+  }
+
+  ~ScopedStorageTestDirs() {
+    if (env_) {
+      if (previous_home_.has_value()) {
+        env_->SetVar("HOME", *previous_home_);
+      } else {
+        env_->UnSetVar("HOME");
+      }
+    }
+  }
+
+  ScopedStorageTestDirs(const ScopedStorageTestDirs&) = delete;
+  ScopedStorageTestDirs& operator=(const ScopedStorageTestDirs&) = delete;
+
+  const base::FilePath& user_data_dir() const { return user_data_dir_; }
+  const base::FilePath& home_dir() const { return home_dir_; }
+
+ private:
+  base::ScopedTempDir temp_dir_;
+  base::FilePath user_data_dir_;
+  base::FilePath home_dir_;
+  std::unique_ptr<base::Environment> env_;
+  std::optional<std::string> previous_home_;
+};
+
 }  // namespace
 
 namespace cobalt {
@@ -202,15 +241,6 @@ class MigrationManagerTest : public testing::Test {
  protected:
   void SetUp() override {
     MigrationManager::ResetMigrationStatusForTesting();
-    ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
-    user_data_dir_ = temp_dir_.GetPath().AppendASCII("user_data");
-    home_dir_ = temp_dir_.GetPath().AppendASCII("home");
-    ASSERT_TRUE(base::CreateDirectory(user_data_dir_));
-    ASSERT_TRUE(base::CreateDirectory(home_dir_));
-
-    env_ = base::Environment::Create();
-    previous_home_ = env_->GetVar("HOME");
-    env_->SetVar("HOME", home_dir_.value());
 
     base::FilePath cache_dir;
     base::PathService::Get(base::DIR_CACHE, &cache_dir);
@@ -219,18 +249,13 @@ class MigrationManagerTest : public testing::Test {
 
   void TearDown() override {
     SbStorageDeleteRecord(nullptr);
-    if (env_) {
-      if (previous_home_.has_value()) {
-        env_->SetVar("HOME", *previous_home_);
-      } else {
-        env_->UnSetVar("HOME");
-      }
-    }
     MigrationManager::ResetMigrationStatusForTesting();
   }
 
-  const base::FilePath& user_data_dir() const { return user_data_dir_; }
-  const base::FilePath& home_dir() const { return home_dir_; }
+  const base::FilePath& user_data_dir() const {
+    return storage_dirs_.user_data_dir();
+  }
+  const base::FilePath& home_dir() const { return storage_dirs_.home_dir(); }
 
   Task GroupTasks(std::vector<Task> tasks) {
     return MigrationManager::GroupTasks(std::move(tasks));
@@ -265,15 +290,13 @@ class MigrationManagerTest : public testing::Test {
   base::test::TaskEnvironment& task_environment() { return task_environment_; }
 
  private:
+  // Declared before `task_environment_` so `HOME` is only mutated before
+  // ThreadPool worker threads start and restored after they shut down.
+  ScopedStorageTestDirs storage_dirs_;
+  base::ScopedPathOverride cache_dir_override_{base::DIR_CACHE};
   base::test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::MainThreadType::IO,
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
-  base::ScopedPathOverride cache_dir_override_{base::DIR_CACHE};
-  base::ScopedTempDir temp_dir_;
-  base::FilePath user_data_dir_;
-  base::FilePath home_dir_;
-  std::unique_ptr<base::Environment> env_;
-  std::optional<std::string> previous_home_;
 };
 
 // --- General State and Utility Tests ---
@@ -745,6 +768,55 @@ TEST_F(MigrationManagerTest,
     EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
     EXPECT_TRUE(base::PathExists(user_data_sentinel));
   }
+}
+
+TEST_F(MigrationManagerTest,
+       OptimizationSkipsBackfillWhenPartitionPathIsEmpty) {
+  const base::FilePath legacy_sentinel =
+      base::PathService::CheckedGet(base::DIR_CACHE)
+          .AppendASCII("migration_completed.txt");
+  ASSERT_TRUE(base::WriteFile(legacy_sentinel, "0-0-0"));
+
+  MockStoragePartition partition;
+  base::HistogramTester histograms;
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  run_loop.Run();
+  task_environment().RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kFastPath, 1);
+  histograms.ExpectTotalCount("Cobalt.StorageMigration.SentinelWriteResult", 0);
+}
+
+// Journey: Fresh Android TV launch with a non-default --url skips migration
+// and prunes the 0-byte partitioned record without falling back to the
+// unpartitioned default record.
+TEST_F(MigrationManagerTest,
+       OptimizationSkipsMissingRecordForNonDefaultUrlWithoutFallback) {
+  // Seed a malformed default record to confirm the non-default URL does not
+  // fall back to it (which would otherwise emit kSizeTooSmall / kFailed).
+  starboard::StorageRecord default_record;
+  ASSERT_TRUE(default_record.Write("SA", 2));
+  default_record.Close();
+
+  base::test::ScopedCommandLine cmd_line;
+  cmd_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kInitialURL, "https://www.youtube.com/tv/custom");
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  base::HistogramTester histograms;
+
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  run_loop.Run();
+  task_environment().RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kRecordInvalid, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kSkipped, 1);
+  EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
 }
 #endif  // BUILDFLAG(IS_ANDROIDTV)
 
