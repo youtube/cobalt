@@ -47,7 +47,10 @@ public class ShellManager {
   /** Constructor for inflating via XML. */
   public ShellManager(final Context context) {
     mContext = context;
-    ShellManagerJni.get().init(this);
+    if (sNatives == null) {
+      sNatives = ShellManagerJni.get();
+    }
+    sNatives.init(this);
   }
 
   public void onActivityVisible(boolean visible) {
@@ -113,7 +116,7 @@ public class ShellManager {
     ThreadUtils.assertOnUiThread();
     mNextWebContentsReadyListener = listener;
     Shell previousShell = mActiveShell;
-    ShellManagerJni.get().launchShell(this, url, deepLinkUrl);
+    sNatives.launchShell(this, url, deepLinkUrl);
     if (previousShell != null) previousShell.close();
   }
 
@@ -189,14 +192,16 @@ public class ShellManager {
     if (activeShell != null) {
       activeShell.close();
     }
-    ShellManagerJni.get().destroy(this);
+    sNatives.destroy(this);
     mNextWebContentsReadyListener = null;
     mWindow = null;
     mContext = null;
   }
 
+  private static Natives sNatives;
+
   public static void setNativesForTesting(Natives natives) {
-    ShellManagerJni.setInstanceForTesting(natives);
+    sNatives = natives;
   }
 
   /** Interface for the native implementation of ShellManager. */
