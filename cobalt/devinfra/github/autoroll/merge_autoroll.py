@@ -261,7 +261,10 @@ def main():
       key_file_obj.write(private_key)
 
   token = get_installation_access_token(APP_ID, key_file)
-  env = {'GITHUB_TOKEN': token}
+  env = os.environ.copy()
+  env.pop('GH_TOKEN', None)
+  env['GITHUB_TOKEN'] = token
+  env['GIT_CONFIG_GLOBAL'] = os.devnull
 
   pr = find_open_autoroll_pr(source, target, env)
   rebase_and_push(target, pr, env)

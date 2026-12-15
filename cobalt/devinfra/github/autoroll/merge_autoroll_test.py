@@ -340,6 +340,39 @@ class TestMergeAutoroll(unittest.TestCase):
     finally:
       shutil.rmtree(test_tmpdir, ignore_errors=True)
 
+  # Verifies that merge_autoroll preserves the caller's environment (such as
+  # PATH and HOME needed by git wrappers in ephemeral worktrees) while
+  # dropping ambient GH_TOKEN and disabling global Git config so personal
+  # tokens or pushInsteadOf rules cannot override the app installation token.
+  @patch.dict(
+      os.environ, {
+          'PATH': '/custom/bin:/usr/bin',
+          'HOME': '/tmp/test-home',
+          'GH_TOKEN': 'personal_token',
+      },
+      clear=False)
+  @patch('subprocess.run')
+  @patch('builtins.input', return_value='yes')
+  def test_main_preserves_env_and_isolates_auth_and_git_config(
+      self, mock_input, mock_run):
+    self._setup_mock_run(mock_run)
+
+    with patch('sys.stdout'), patch('sys.stderr'):
+      merge_autoroll.main()
+
+    env_calls = [
+        call.kwargs['env']
+        for call in mock_run.call_args_list
+        if 'env' in call.kwargs
+    ]
+    self.assertEqual(len(env_calls), 3)
+    for call_env in env_calls:
+      self.assertEqual(call_env['PATH'], '/custom/bin:/usr/bin')
+      self.assertEqual(call_env['HOME'], '/tmp/test-home')
+      self.assertNotIn('GH_TOKEN', call_env)
+      self.assertEqual(call_env['GITHUB_TOKEN'], 'fake_token')
+      self.assertEqual(call_env['GIT_CONFIG_GLOBAL'], os.devnull)
+
   # pylint: enable=unused-argument
 
 
