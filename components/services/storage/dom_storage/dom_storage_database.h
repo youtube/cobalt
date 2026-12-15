@@ -148,6 +148,13 @@ class DomStorageDatabase : private base::trace_event::MemoryDumpProvider {
   // usable; in such cases, all future operations will return an IOError status.
   Status RewriteDB();
 
+#if BUILDFLAG(IS_COBALT)
+  // Closes and reopens the persistent database in place, clearing a latched
+  // LevelDB write error without touching data on disk. On failure, all future
+  // operations return an IOError status, like a failed |RewriteDB()|.
+  Status Reopen();
+#endif
+
   void SetDestructionCallbackForTesting(base::OnceClosure callback) {
     destruction_callback_ = std::move(callback);
   }

@@ -58,6 +58,7 @@ group("gn_all") {
       # cobalt/build/testing/targets/*/test_targets.json, so they are not run
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
+      "//starboard/benchmark:drm_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
@@ -585,5 +586,12 @@ test("cobalt_unittests") {
 
   if (enable_in_app_dial) {
     deps += [ "//cobalt/browser/dial" ]
+  }
+
+  if (!cobalt_is_release_build) {
+    deps += [
+      "//cobalt/browser:proxy_server_support",
+      "//services/proxy_resolver/public/mojom",
+    ]
   }
 }

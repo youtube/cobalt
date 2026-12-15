@@ -4,12 +4,7 @@
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*",
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*",
     "MultiplePlayerTest.SunnyDay",
-    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
-    "FileTempTest.Mkostemp*",
-    "PosixClockNanosleepTest.ErrorEintr*",
-    "PosixNanosleepTests.ErrorEintr",
-    "PosixSignalTest.PauseIsInterruptedBySignal",
-    "SbMediaConfigurationTest.ValidatePerformance"
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
   ],
   "_reasons": {
     "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
