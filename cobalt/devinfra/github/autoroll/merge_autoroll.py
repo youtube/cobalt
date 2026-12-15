@@ -186,7 +186,6 @@ def rebase_and_push(target, pr, env):
 
   tmpdir = tempfile.mkdtemp()
   worktree_added = False
-  orig_cwd = os.getcwd()
   try:
     log('Fetching branches...')
     git('fetch',
@@ -200,33 +199,36 @@ def rebase_and_push(target, pr, env):
     git('worktree', 'add', '--no-checkout', tmpdir, f'origin/{head}')
     worktree_added = True
 
-    os.chdir(tmpdir)
-
-    git('sparse-checkout', 'init', '--cone')
-    git('sparse-checkout', 'set', '.github')
-    git('checkout')
+    git('sparse-checkout', 'init', '--cone', cwd=tmpdir)
+    git('sparse-checkout', 'set', '.github', cwd=tmpdir)
+    git('checkout', cwd=tmpdir)
 
     autoroll_files = ['.github/AUTOROLL', '.github/AUTOROLL_CHROMIUM']
     for f in autoroll_files:
-      if has_conflicts(f):
+      if has_conflicts(os.path.join(tmpdir, f)):
         log(f'Error: Autoroll file {f} contains conflict markers or is '
             'marked CONFLICTED.')
         sys.exit(1)
 
     log('Rebasing...')
-    git('rebase', f'origin/{target}')
+    git('rebase', f'origin/{target}', cwd=tmpdir)
 
-    log(f'PR URL: {pr["url"]}')
+    pr_url = pr['url']
+    log(f'PR URL: {pr_url}')
     response = input('Do you want to merge this PR? Type "yes" to confirm: ')
     if response.strip().lower() != 'yes':
       log('Aborting push.')
       return
 
     log(f'Pushing {target}...')
-    git('push', REPO_URL, f'HEAD:{target}', authenticated=True, env=env)
+    git('push',
+        REPO_URL,
+        f'HEAD:{target}',
+        authenticated=True,
+        cwd=tmpdir,
+        env=env)
   finally:
     log('Cleaning up temporary worktree...')
-    os.chdir(orig_cwd)
     if worktree_added:
       git('worktree', 'remove', '--force', tmpdir, check=False)
     if os.path.exists(tmpdir):

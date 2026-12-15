@@ -166,11 +166,17 @@ class TestMergeAutoroll(unittest.TestCase):
     ],
                              check=True)
     mock_run.assert_any_call(['git', 'sparse-checkout', 'init', '--cone'],
-                             check=True)
+                             check=True,
+                             cwd=unittest.mock.ANY)
     mock_run.assert_any_call(['git', 'sparse-checkout', 'set', '.github'],
-                             check=True)
-    mock_run.assert_any_call(['git', 'checkout'], check=True)
-    mock_run.assert_any_call(['git', 'rebase', 'origin/target'], check=True)
+                             check=True,
+                             cwd=unittest.mock.ANY)
+    mock_run.assert_any_call(['git', 'checkout'],
+                             check=True,
+                             cwd=unittest.mock.ANY)
+    mock_run.assert_any_call(['git', 'rebase', 'origin/target'],
+                             check=True,
+                             cwd=unittest.mock.ANY)
 
     # Assert git push was NOT called
     for call in mock_run.call_args_list:
@@ -199,6 +205,7 @@ class TestMergeAutoroll(unittest.TestCase):
         merge_autoroll.REPO_URL, 'HEAD:target'
     ],
                              check=True,
+                             cwd=unittest.mock.ANY,
                              env=unittest.mock.ANY)
 
   @patch('subprocess.run')
@@ -288,6 +295,50 @@ class TestMergeAutoroll(unittest.TestCase):
                                      text=True,
                                      check=True,
                                      env=unittest.mock.ANY)
+
+  # Verifies that running merge_autoroll from a worktree whose os.getcwd()
+  # path is not host-resolvable (such as a mounted ephemeral worktree)
+  # succeeds without calling os.getcwd() or os.chdir(), passing cwd=tmpdir
+  # only to commands executed inside the temporary worktree.
+  @patch('subprocess.run')
+  @patch('builtins.input', return_value='yes')
+  def test_main_avoids_getcwd_and_chdir(self, mock_input, mock_run):
+    test_tmpdir = tempfile.mkdtemp()
+    try:
+      with patch(
+          'merge_autoroll.os.getcwd',
+          side_effect=FileNotFoundError('missing')) as mock_getcwd, patch(
+              'merge_autoroll.os.chdir',
+              side_effect=AssertionError('unexpected')) as mock_chdir, patch(
+                  'merge_autoroll.tempfile.mkdtemp', return_value=test_tmpdir):
+        self._setup_mock_run(mock_run)
+        with patch('sys.stdout'), patch('sys.stderr'):
+          merge_autoroll.main()
+
+      mock_getcwd.assert_not_called()
+      mock_chdir.assert_not_called()
+      mock_run.assert_any_call(['git', 'sparse-checkout', 'init', '--cone'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'sparse-checkout', 'set', '.github'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'checkout'], check=True, cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'rebase', 'origin/target'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call([
+          'git', '-c', 'credential.helper=', '-c',
+          'credential.helper=!gh auth git-credential', 'push',
+          merge_autoroll.REPO_URL, 'HEAD:target'
+      ],
+                               check=True,
+                               cwd=test_tmpdir,
+                               env=unittest.mock.ANY)
+      mock_run.assert_any_call(
+          ['git', 'worktree', 'remove', '--force', test_tmpdir], check=False)
+    finally:
+      shutil.rmtree(test_tmpdir, ignore_errors=True)
 
   # pylint: enable=unused-argument
 
