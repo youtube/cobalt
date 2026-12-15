@@ -54,7 +54,7 @@ void BM_DrmDestroySystem(::benchmark::State& state, const char* key_system) {
 [[maybe_unused]] const bool kRegistered =
     RegisterDrmBenchmarks("BM_DrmDestroySystem",
                           BM_DrmDestroySystem,
-                          [](::benchmark::internal::Benchmark* benchmark) {
+                          [](::benchmark::Benchmark* benchmark) {
                             benchmark->UseManualTime()
                                 ->Unit(::benchmark::kMicrosecond)
                                 ->Iterations(20);

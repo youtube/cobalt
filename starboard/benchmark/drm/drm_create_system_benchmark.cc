@@ -88,7 +88,7 @@ void BM_DrmCreateSystem(::benchmark::State& state, const char* key_system) {
 [[maybe_unused]] const bool kColdRegistered =
     RegisterDrmBenchmarks("BM_DrmCreateSystemCold",
                           BM_DrmCreateSystemCold,
-                          [](::benchmark::internal::Benchmark* benchmark) {
+                          [](::benchmark::Benchmark* benchmark) {
                             benchmark->UseManualTime()
                                 ->Unit(::benchmark::kMicrosecond)
                                 ->Iterations(1);
@@ -100,7 +100,7 @@ void BM_DrmCreateSystem(::benchmark::State& state, const char* key_system) {
 [[maybe_unused]] const bool kRegistered =
     RegisterDrmBenchmarks("BM_DrmCreateSystem",
                           BM_DrmCreateSystem,
-                          [](::benchmark::internal::Benchmark* benchmark) {
+                          [](::benchmark::Benchmark* benchmark) {
                             benchmark->UseManualTime()
                                 ->Unit(::benchmark::kMicrosecond)
                                 ->Iterations(20);

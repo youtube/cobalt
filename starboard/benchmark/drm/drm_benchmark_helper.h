@@ -54,10 +54,9 @@ using DrmBenchmarkFunction = void (*)(::benchmark::State& state,
 // benchmark to set its timing mode, unit and iteration count. Always returns
 // true, so that it can initialize a namespace-scope constant and register at
 // static initialization, like BENCHMARK_CAPTURE().
-bool RegisterDrmBenchmarks(
-    const char* name,
-    DrmBenchmarkFunction function,
-    void (*configure)(::benchmark::internal::Benchmark*));
+bool RegisterDrmBenchmarks(const char* name,
+                           DrmBenchmarkFunction function,
+                           void (*configure)(::benchmark::Benchmark*));
 
 // Creates a DRM system for |key_system| whose callbacks do nothing. If that
 // succeeds, also records that this process has created a DRM system (see
