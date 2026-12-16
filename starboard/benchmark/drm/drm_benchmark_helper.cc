@@ -38,13 +38,12 @@ bool HasCreatedDrmSystem() {
   return g_has_created_drm_system;
 }
 
-bool RegisterDrmBenchmarks(
-    const char* name,
-    DrmBenchmarkFunction function,
-    void (*configure)(::benchmark::internal::Benchmark*)) {
+bool RegisterDrmBenchmarks(std::string_view name,
+                           DrmBenchmarkFunction function,
+                           ConfigureBenchmarkFunction configure) {
   for (const DrmBenchmarkKeySystem& key_system : kDrmBenchmarkKeySystems) {
     configure(::benchmark::RegisterBenchmark(
-        std::string(name) + "/" + key_system.name, function,
+        std::string(name).append("/").append(key_system.name), function,
         key_system.key_system));
   }
   return true;

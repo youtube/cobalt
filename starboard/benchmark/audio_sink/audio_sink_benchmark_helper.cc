@@ -22,14 +22,14 @@
 
 namespace starboard {
 
-bool RegisterAudioSinkBenchmarks(
-    const char* name,
-    AudioSinkBenchmarkFunction function,
-    void (*configure)(::benchmark::internal::Benchmark*)) {
+bool RegisterAudioSinkBenchmarks(std::string_view name,
+                                 AudioSinkBenchmarkFunction function,
+                                 ConfigureBenchmarkFunction configure) {
   for (const NamedAudioSinkBenchmarkConfig& config :
        kAudioSinkBenchmarkConfigs) {
     configure(::benchmark::RegisterBenchmark(
-        std::string(name) + "/" + config.name, function, config.config));
+        std::string(name).append("/").append(config.name), function,
+        config.config));
   }
   return true;
 }

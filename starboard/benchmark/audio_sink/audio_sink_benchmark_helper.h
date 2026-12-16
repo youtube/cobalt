@@ -19,6 +19,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 #include "starboard/audio_sink.h"
@@ -39,7 +40,7 @@ struct AudioSinkBenchmarkConfig {
 // the suffix of the benchmark names, e.g.
 // "BM_AudioSinkCreate/Mono_Int16_44100".
 struct NamedAudioSinkBenchmarkConfig {
-  const char* name;
+  std::string_view name;
   AudioSinkBenchmarkConfig config;
 };
 
@@ -70,15 +71,17 @@ inline constexpr NamedAudioSinkBenchmarkConfig kAudioSinkBenchmarkConfigs[] = {
 using AudioSinkBenchmarkFunction = void (*)(::benchmark::State& state,
                                             AudioSinkBenchmarkConfig config);
 
+// Configures a registered benchmark: its timing mode, unit and iteration count.
+using ConfigureBenchmarkFunction = void (*)(::benchmark::internal::Benchmark*);
+
 // Registers |function| as "<name>/<config name>" for each configuration in
 // kAudioSinkBenchmarkConfigs, in order, and calls |configure| on each
 // registered benchmark to set its timing mode, unit and iteration count. Always
 // returns true, so that it can initialize a namespace-scope constant and
 // register at static initialization, like BENCHMARK_CAPTURE().
-bool RegisterAudioSinkBenchmarks(
-    const char* name,
-    AudioSinkBenchmarkFunction function,
-    void (*configure)(::benchmark::internal::Benchmark*));
+bool RegisterAudioSinkBenchmarks(std::string_view name,
+                                 AudioSinkBenchmarkFunction function,
+                                 ConfigureBenchmarkFunction configure);
 
 // Whether the platform supports an AudioSinkBenchmarkConfig, and if not, the
 // first reason found why it does not.
