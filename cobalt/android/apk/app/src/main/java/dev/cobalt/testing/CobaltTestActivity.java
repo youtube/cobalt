@@ -114,7 +114,10 @@ public class CobaltTestActivity extends Activity {
   }
 
   /** Records that the tracked surface became live, bumping generation if previously lost. */
-  private static void onActiveSurfaceCreated() {
+  private static void onSurfaceCreated(SurfaceHolder holder) {
+    if (holder != sActiveSurfaceHolder) {
+      return;
+    }
     synchronized (sSurfaceStateLock) {
       sSurfaceLive = true;
       if (sSurfaceEverLost) {
@@ -124,7 +127,10 @@ public class CobaltTestActivity extends Activity {
   }
 
   /** Records that the tracked surface was destroyed. */
-  private static void onActiveSurfaceDestroyed() {
+  private static void onSurfaceDestroyed(SurfaceHolder holder) {
+    if (holder != sActiveSurfaceHolder) {
+      return;
+    }
     synchronized (sSurfaceStateLock) {
       sSurfaceLive = false;
       sSurfaceEverLost = true;
@@ -179,32 +185,26 @@ public class CobaltTestActivity extends Activity {
       markSurfaceLostIfLive();
     }
     sActiveSurfaceHolder = mSurfaceHolder;
-    mSurfaceHolder.addCallback(createSurfaceCallback());
+    videoSurfaceView
+        .getHolder()
+        .addCallback(
+            new SurfaceHolder.Callback() {
+              @Override
+              public void surfaceCreated(SurfaceHolder holder) {
+                onSurfaceCreated(holder);
+                mVideoSurfaceCreated = true;
+                maybePostTests();
+              }
+
+              @Override
+              public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+
+              @Override
+              public void surfaceDestroyed(SurfaceHolder holder) {
+                onSurfaceDestroyed(holder);
+              }
+            });
     setContentView(videoSurfaceView);
-  }
-
-  private SurfaceHolder.Callback createSurfaceCallback() {
-    return new SurfaceHolder.Callback() {
-      @Override
-      public void surfaceCreated(SurfaceHolder holder) {
-        if (holder == sActiveSurfaceHolder) {
-          onActiveSurfaceCreated();
-        }
-        mVideoSurfaceCreated = true;
-        maybePostTests();
-      }
-
-      @Override
-      public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
-
-      @Override
-      public void surfaceDestroyed(SurfaceHolder holder) {
-        if (holder != sActiveSurfaceHolder) {
-          return;
-        }
-        onActiveSurfaceDestroyed();
-      }
-    };
   }
 
   @Override
