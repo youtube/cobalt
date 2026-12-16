@@ -41,17 +41,12 @@ void BM_AudioSinkGetMinBufferSizeInFrames(::benchmark::State& state,
 // The call has no untimed setup, so Google Benchmark picks the iteration count.
 // Use wall-clock time, since callers block for the whole call while most of it
 // can be spent waiting rather than on the CPU (e.g. a JNI call on Android).
-#define AUDIO_SINK_GET_MIN_BUFFER_SIZE_BENCHMARK(name, channels, sample_type, \
-                                                 frequency)                   \
-  BENCHMARK_CAPTURE(                                                          \
-      BM_AudioSinkGetMinBufferSizeInFrames, name,                             \
-      (AudioSinkBenchmarkConfig{channels, sample_type, frequency}))           \
-      ->UseRealTime()                                                         \
-      ->Unit(::benchmark::kMicrosecond);
-
-AUDIO_SINK_BENCHMARK_CONFIGS(AUDIO_SINK_GET_MIN_BUFFER_SIZE_BENCHMARK)
-
-#undef AUDIO_SINK_GET_MIN_BUFFER_SIZE_BENCHMARK
+[[maybe_unused]] const bool kRegistered = RegisterAudioSinkBenchmarks(
+    "BM_AudioSinkGetMinBufferSizeInFrames",
+    BM_AudioSinkGetMinBufferSizeInFrames,
+    [](::benchmark::internal::Benchmark* benchmark) {
+      benchmark->UseRealTime()->Unit(::benchmark::kMicrosecond);
+    });
 
 }  // namespace
 }  // namespace starboard

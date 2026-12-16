@@ -62,17 +62,14 @@ void BM_AudioSinkCreate(::benchmark::State& state,
 // Explicit iteration counts bound total runtime and provide a uniform 20-sample
 // run across platforms, since every iteration also runs the untimed
 // SbAudioSinkDestroy().
-#define AUDIO_SINK_CREATE_BENCHMARK(name, channels, sample_type, frequency) \
-  BENCHMARK_CAPTURE(                                                        \
-      BM_AudioSinkCreate, name,                                             \
-      (AudioSinkBenchmarkConfig{channels, sample_type, frequency}))         \
-      ->UseManualTime()                                                     \
-      ->Unit(::benchmark::kMicrosecond)                                     \
-      ->Iterations(20);
-
-AUDIO_SINK_BENCHMARK_CONFIGS(AUDIO_SINK_CREATE_BENCHMARK)
-
-#undef AUDIO_SINK_CREATE_BENCHMARK
+[[maybe_unused]] const bool kRegistered = RegisterAudioSinkBenchmarks(
+    "BM_AudioSinkCreate",
+    BM_AudioSinkCreate,
+    [](::benchmark::internal::Benchmark* benchmark) {
+      benchmark->UseManualTime()
+          ->Unit(::benchmark::kMicrosecond)
+          ->Iterations(20);
+    });
 
 }  // namespace
 }  // namespace starboard
