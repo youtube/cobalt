@@ -20,9 +20,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/test/gtest_util.h"
 #include "base/threading/platform_thread.h"
+#include "base/threading/simple_thread.h"
 #include "base/threading/thread.h"
 #include "cc/paint/image_transfer_cache_entry.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -258,6 +261,49 @@ TEST(CobaltInProcessImageRegistryTest,
   EXPECT_EQ(gpu_thread_id,
             tracker->release_thread_id.load(std::memory_order_acquire));
   gpu_thread.Stop();
+}
+
+// Verifies that registering an image from a thread without a default
+// SingleThreadTaskRunner cannot insert an entry with a null GPU task runner
+// (which would allow deferred release on the Viz thread).
+TEST(CobaltInProcessImageRegistryTest,
+     RegisterRejectsThreadWithoutDefaultTaskRunner) {
+  // CCTestSuite installs a suite-wide TaskEnvironment on the main thread, so
+  // exercise registration on a bare SimpleThread with no default task runner.
+#if DCHECK_IS_ON() && defined(GTEST_HAS_DEATH_TEST)
+  EXPECT_DCHECK_DEATH({
+    class BareThread final : public base::SimpleThread {
+     public:
+      BareThread() : base::SimpleThread("NoTaskRunnerThread") {}
+      void Run() override {
+        CHECK(!base::SingleThreadTaskRunner::HasCurrentDefault());
+        CobaltInProcessImageRegistry::GetInstance().Register(
+            5007u, MakeSolidRasterImage(SK_ColorMAGENTA));
+      }
+    };
+    BareThread thread;
+    thread.Start();
+    thread.Join();
+  });
+#elif !DCHECK_IS_ON()
+  class BareThread final : public base::SimpleThread {
+   public:
+    BareThread() : base::SimpleThread("NoTaskRunnerThread") {}
+    void Run() override {
+      CHECK(!base::SingleThreadTaskRunner::HasCurrentDefault());
+      registered = CobaltInProcessImageRegistry::GetInstance().Register(
+          5007u, MakeSolidRasterImage(SK_ColorMAGENTA));
+    }
+    bool registered = true;
+  };
+  BareThread thread;
+  thread.Start();
+  thread.Join();
+  EXPECT_FALSE(thread.registered);
+  EXPECT_FALSE(CobaltInProcessImageRegistry::GetInstance().Contains(5007u));
+#else
+  GTEST_SKIP() << "Death tests for DCHECK are unsupported on this platform.";
+#endif
 }
 
 }  // namespace

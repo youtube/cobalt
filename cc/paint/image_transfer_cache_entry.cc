@@ -763,8 +763,10 @@ ServiceImageTransferCacheEntry& ServiceImageTransferCacheEntry::operator=(
 
 #if BUILDFLAG(IS_COBALT)
 void ServiceImageTransferCacheEntry::RegisterInProcessImageIfApplicable(
-    uint32_t entry_id) {
-  in_process_registration_.Register(entry_id, image_);
+    uint32_t entry_id,
+    base::RepeatingCallback<bool()> make_current_cb) {
+  in_process_registration_.Register(entry_id, image_,
+                                    std::move(make_current_cb));
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

@@ -238,6 +238,10 @@ struct UnionTraits<viz::mojom::DrawQuadStateDataView, viz::DrawQuad> {
 #if BUILDFLAG(IS_COBALT)
 template <>
 struct StructTraits<viz::mojom::PictureQuadStateDataView, viz::DrawQuad> {
+  // Mojo invokes this primitive non-nullable uint64 getter exactly once per
+  // serialized message. Any unconsumed entries (from dropped messages or extra
+  // debug/test serializations) are bounded and evicted by
+  // cobalt_direct_picture_payload.cc.
   static uint64_t in_process_payload_id(const viz::DrawQuad& input) {
     const viz::PictureDrawQuad* quad =
         viz::PictureDrawQuad::MaterialCast(&input);

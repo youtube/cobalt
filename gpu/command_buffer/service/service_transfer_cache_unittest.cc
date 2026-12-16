@@ -410,6 +410,7 @@ TEST(ServiceTransferCacheTest,
 // cache teardown.
 TEST(ServiceTransferCacheTest,
      InProcessImageRegistryRegistersAndUnregistersViaRaii) {
+  base::test::SingleThreadTaskEnvironment task_environment;
   base::test::ScopedCommandLine scoped_command_line;
   scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
   base::test::ScopedFeatureList scoped_feature_list;

@@ -67,7 +67,8 @@ void RecordImageMemoryAllocation(size_t entry_size,
 }
 
 bool ShouldRegisterInProcessImages() {
-  return base::CommandLine::InitializedForCurrentProcess() &&
+  return !features::IsDrDcEnabled() &&
+         base::CommandLine::InitializedForCurrentProcess() &&
          base::CommandLine::ForCurrentProcess()->HasSwitch("single-process") &&
          base::FeatureList::IsEnabled(base::features::kCobaltDirectTiling);
 }
@@ -194,12 +195,12 @@ ServiceTransferCache::ServiceTransferCache(
       cache_size_limit_(preferences.force_gpu_mem_discardable_limit_bytes
                             ? preferences.force_gpu_mem_discardable_limit_bytes
                             : DiscardableCacheSizeLimit()),
-      max_cache_entries_(kMaxCacheEntries)
 #if BUILDFLAG(IS_COBALT)
-      ,
-      register_in_process_images_(ShouldRegisterInProcessImages())
+      max_cache_entries_(kMaxCacheEntries),
+      register_in_process_images_(ShouldRegisterInProcessImages()) {
+#else
+      max_cache_entries_(kMaxCacheEntries) {
 #endif
-{
   // In certain cases, SingleThreadTaskRunner::CurrentDefaultHandle isn't set
   // (Android Webview).  Don't register a dump provider in these cases.
   if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
@@ -211,6 +212,13 @@ ServiceTransferCache::ServiceTransferCache(
   ScheduleRecordDecodedImagesMetrics();
 #endif
 }
+
+#if BUILDFLAG(IS_COBALT)
+void ServiceTransferCache::SetInProcessImageMakeCurrentCallback(
+    base::RepeatingCallback<bool()> callback) {
+  in_process_image_make_current_cb_ = std::move(callback);
+}
+#endif
 
 ServiceTransferCache::~ServiceTransferCache() {
   base::trace_event::MemoryDumpManager::GetInstance()->UnregisterDumpProvider(
@@ -250,7 +258,8 @@ bool ServiceTransferCache::CreateLockedEntry(
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
     if (register_in_process_images_) {
-      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+      entry->RegisterInProcessImageIfApplicable(
+          key.entry_id, in_process_image_make_current_cb_);
     }
 #endif
   }
@@ -277,7 +286,8 @@ void ServiceTransferCache::CreateLocalEntry(
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
     if (register_in_process_images_) {
-      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+      entry->RegisterInProcessImageIfApplicable(
+          key.entry_id, in_process_image_make_current_cb_);
     }
 #endif
   }
@@ -466,7 +476,8 @@ bool ServiceTransferCache::CreateLockedHardwareDecodedImageEntry(
     RecordImageMemoryAllocation(entry->CachedSize(), total_image_size_,
                                 peak_image_memory_usage_bytes_);
     if (register_in_process_images_) {
-      entry->RegisterInProcessImageIfApplicable(key.entry_id);
+      entry->RegisterInProcessImageIfApplicable(
+          key.entry_id, in_process_image_make_current_cb_);
     }
 #endif
   }

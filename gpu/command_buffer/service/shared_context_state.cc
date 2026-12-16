@@ -91,6 +91,21 @@ namespace {
 
 static constexpr size_t kInitialScratchDeserializationBufferSize = 1024;
 
+#if BUILDFLAG(IS_COBALT)
+bool MakeSharedContextCurrentForImageRelease(
+    base::WeakPtr<SharedContextState> context_state) {
+  if (!context_state) {
+    return false;
+  }
+  // MarkContextLost() abandons owned_gr_context_, so releasing an SkImage
+  // while lost does not issue GL calls.
+  if (context_state->IsCurrent(nullptr) || context_state->context_lost()) {
+    return true;
+  }
+  return context_state->MakeCurrent(nullptr);
+}
+#endif
+
 size_t MaxNumSkSurface() {
   static constexpr size_t kNormalMaxNumSkSurface = 16;
 #if BUILDFLAG(IS_ANDROID)
@@ -612,6 +627,11 @@ bool SharedContextState::InitializeGanesh(
       gpu_preferences,
       base::BindRepeating(&SharedContextState::ScheduleSkiaCleanup,
                           base::Unretained(this)));
+#if BUILDFLAG(IS_COBALT)
+  transfer_cache_->SetInProcessImageMakeCurrentCallback(
+      base::BindRepeating(&MakeSharedContextCurrentForImageRelease,
+                          weak_ptr_factory_.GetWeakPtr()));
+#endif
   gr_cache_controller_ = std::make_unique<raster::GrCacheController>(this);
   return true;
 }
@@ -712,6 +732,11 @@ bool SharedContextState::InitializeGraphite(
       gpu_preferences,
       base::BindRepeating(&SharedContextState::ScheduleSkiaCleanup,
                           base::Unretained(this)));
+#if BUILDFLAG(IS_COBALT)
+  transfer_cache_->SetInProcessImageMakeCurrentCallback(
+      base::BindRepeating(&MakeSharedContextCurrentForImageRelease,
+                          weak_ptr_factory_.GetWeakPtr()));
+#endif
   return true;
 }
 
