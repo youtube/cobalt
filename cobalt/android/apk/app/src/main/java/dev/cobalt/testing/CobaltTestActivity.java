@@ -20,6 +20,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
 import dev.cobalt.coat.BaseStarboardBridge;
@@ -61,6 +62,15 @@ public class CobaltTestActivity extends Activity {
     public TestStarboardBridge(Context context, Holder<Activity> activityHolder) {
       super(context, activityHolder, new Holder<Service>());
     }
+
+    @Override
+    public void onVideoSurfaceDestroyed(Surface surface) {
+      // Ignore a stale surfaceDestroyed from a superseded activity instance.
+      if (getVideoSurface() != surface) {
+        return;
+      }
+      super.onVideoSurfaceDestroyed(surface);
+    }
   }
 
   // Process-wide state. Android can destroy and recreate this activity within one test process
@@ -70,7 +80,6 @@ public class CobaltTestActivity extends Activity {
   private static final Holder<Activity> sActivityHolder = new Holder<>();
   private static boolean sProcessInitialized;
   private static boolean sTestsPosted;
-  private static TestStarboardBridge sTestStarboardBridge;
 
   private final Handler mHandler = new Handler(Looper.getMainLooper());
   private boolean mVideoSurfaceCreated;
@@ -101,8 +110,9 @@ public class CobaltTestActivity extends Activity {
       UmaRecorderHolder.onLibraryLoaded();
 
       // Instantiate TestStarboardBridge after the native library is loaded so native JNI methods
-      // are bound. It is created once and reaches the current activity through sActivityHolder.
-      sTestStarboardBridge = new TestStarboardBridge(getApplicationContext(), sActivityHolder);
+      // are bound. The constructor registers BaseStarboardBridge.sInstance once and reaches the
+      // current activity through sActivityHolder.
+      new TestStarboardBridge(getApplicationContext(), sActivityHolder);
       sProcessInitialized = true;
     }
     // Keep the screen on so a screen timeout or screensaver can't stop this activity and
