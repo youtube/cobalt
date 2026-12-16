@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/unsafe_shared_memory_region.h"
@@ -17,6 +18,10 @@
 #include "base/test/task_environment.h"
 #include "base/threading/simple_thread.h"
 #include "base/time/time.h"
+#include "build/buildflag.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace discardable_memory {
@@ -404,6 +409,104 @@ TEST_F(DiscardableSharedMemoryManagerTest,
   EXPECT_EQ(0u, manager_->GetBytesAllocated());
   EXPECT_FALSE(memory2.IsMemoryResident());
 }
+
+#if BUILDFLAG(IS_COBALT)
+std::vector<base::DiscardableSharedMemory> AllocateAndUnlockSegments(
+    DiscardableSharedMemoryManager* manager,
+    base::test::TaskEnvironment* task_environment,
+    size_t count) {
+  constexpr int kDataSize = 1024;
+  std::vector<base::DiscardableSharedMemory> segments(count);
+  for (size_t i = 0; i < count; ++i) {
+    base::UnsafeSharedMemoryRegion region;
+    manager->AllocateLockedDiscardableSharedMemoryForClient(
+        kInvalidUniqueID, kDataSize, static_cast<int32_t>(i + 1), &region);
+    EXPECT_TRUE(region.IsValid());
+    segments[i] = base::DiscardableSharedMemory(std::move(region));
+    EXPECT_TRUE(segments[i].Map(kDataSize));
+  }
+
+  const size_t seg_size = segments[0].mapped_size();
+  manager->SetMaxBytes(seg_size * count);
+  for (auto& segment : segments) {
+    task_environment->FastForwardBy(base::Seconds(1));
+    segment.Unlock(0, 0);
+  }
+  task_environment->FastForwardBy(base::Seconds(1));
+  return segments;
+}
+
+void RunModeratePressureRelease(base::TestMemoryConsumerRegistry* registry,
+                                DiscardableSharedMemoryManager* manager,
+                                base::test::TaskEnvironment* task_environment) {
+  registry->NotifyUpdateMemoryLimit(50);
+  registry->NotifyReleaseMemory();
+  manager->FlushMemoryPressureTaskRunnerForTesting(
+      task_environment->QuitClosure());
+  task_environment->RunUntilQuit();
+}
+
+TEST_F(DiscardableSharedMemoryManagerTest,
+       CobaltDiscardableModeratePressureLimitDisabledKeepsHalfLimit) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndDisableFeature(
+      base::features::kCobaltDiscardableModeratePressureLimit);
+
+  auto segments =
+      AllocateAndUnlockSegments(manager_.get(), &task_environment_, 4);
+  const size_t seg_size = segments[0].mapped_size();
+
+  RunModeratePressureRelease(&test_memory_consumer_registry_, manager_.get(),
+                             &task_environment_);
+
+  EXPECT_EQ(seg_size * 2, manager_->GetBytesAllocated());
+  EXPECT_FALSE(segments[0].IsMemoryResident());
+  EXPECT_FALSE(segments[1].IsMemoryResident());
+  EXPECT_TRUE(segments[2].IsMemoryResident());
+  EXPECT_TRUE(segments[3].IsMemoryResident());
+}
+
+TEST_F(DiscardableSharedMemoryManagerTest,
+       CobaltDiscardableModeratePressureLimitUsesFractionParam) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltDiscardableModeratePressureLimit,
+      {{base::features::kCobaltDiscardableModeratePressureLimitFraction.name,
+        "0.25"}});
+
+  auto segments =
+      AllocateAndUnlockSegments(manager_.get(), &task_environment_, 4);
+  const size_t seg_size = segments[0].mapped_size();
+
+  RunModeratePressureRelease(&test_memory_consumer_registry_, manager_.get(),
+                             &task_environment_);
+
+  EXPECT_EQ(seg_size, manager_->GetBytesAllocated());
+  EXPECT_FALSE(segments[0].IsMemoryResident());
+  EXPECT_FALSE(segments[1].IsMemoryResident());
+  EXPECT_FALSE(segments[2].IsMemoryResident());
+  EXPECT_TRUE(segments[3].IsMemoryResident());
+}
+
+TEST_F(DiscardableSharedMemoryManagerTest,
+       CobaltDiscardableModeratePressureLimitZeroFractionPurgesAll) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltDiscardableModeratePressureLimit,
+      {{base::features::kCobaltDiscardableModeratePressureLimitFraction.name,
+        "0"}});
+
+  auto segments =
+      AllocateAndUnlockSegments(manager_.get(), &task_environment_, 2);
+
+  RunModeratePressureRelease(&test_memory_consumer_registry_, manager_.get(),
+                             &task_environment_);
+
+  EXPECT_EQ(0u, manager_->GetBytesAllocated());
+  EXPECT_FALSE(segments[0].IsMemoryResident());
+  EXPECT_FALSE(segments[1].IsMemoryResident());
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace discardable_memory

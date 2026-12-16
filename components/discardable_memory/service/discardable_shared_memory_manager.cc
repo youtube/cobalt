@@ -47,6 +47,7 @@
 #endif
 
 #if BUILDFLAG(IS_COBALT)
+#include "base/feature_list.h"
 #include "base/features.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -815,21 +816,24 @@ void DiscardableSharedMemoryManager::HandleReleaseMemoryOnSequence(int limit) {
 
   base::AutoLock lock(lock_);
   effective_max_bytes_ = base::ScaleByMemoryLimit(max_bytes_, limit);
-  // TODO: b/570507375 - The kCobaltDiscardableModeratePressureLimit purge
-  // needs to be adapted to base::MemoryConsumer (https://crrev.com/c/8127975),
-  // which removed the HandleMemoryPressureOnSequence() switch it was part of.
-  // #if BUILDFLAG(IS_COBALT)
-  //       if (base::FeatureList::IsEnabled(
-  //               base::features::kCobaltDiscardableModeratePressureLimit)) {
-  //         const double clamped_fraction = std::clamp(
-  //             base::features::kCobaltDiscardableModeratePressureLimitFraction
-  //                 .Get(),
-  //             0.0, 1.0);
-  //         ReduceMemoryUsageUntilWithinBytes(
-  //             static_cast<size_t>(max_bytes_ * clamped_fraction));
-  //         break;
-  //       }
-  // #endif  // BUILDFLAG(IS_COBALT)
+#if BUILDFLAG(IS_COBALT)
+  if (limit > 0 && limit < base::kNoMemoryPressureThreshold &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltDiscardableModeratePressureLimit)) {
+    const double clamped_fraction = std::clamp(
+        base::features::kCobaltDiscardableModeratePressureLimitFraction.Get(),
+        0.0, 1.0);
+    const size_t target_bytes =
+        static_cast<size_t>(max_bytes_ * clamped_fraction);
+    if (bytes_allocated_ > target_bytes) {
+      ReduceMemoryUsageUntilWithinBytes(target_bytes);
+      if (bytes_allocated_ > effective_max_bytes_) {
+        ScheduleEnforceMemoryPolicy();
+      }
+    }
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   ReduceMemoryUsageUntilWithinMaxBytes();
 }
 
