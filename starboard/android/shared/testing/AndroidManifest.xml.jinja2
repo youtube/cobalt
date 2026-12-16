@@ -18,7 +18,8 @@
 {% block activity %}
 <activity android:name="dev.cobalt.testing.CobaltTestActivity"
         android:label="NativeTest"
-        android:configChanges="orientation|keyboardHidden"
+        android:launchMode="singleTask"
+        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
         android:process=":test_process"
         android:exported="true">
     <intent-filter>
