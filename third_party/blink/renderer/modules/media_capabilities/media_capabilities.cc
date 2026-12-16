@@ -1064,7 +1064,9 @@ ScriptPromise<MediaCapabilitiesInfo> MediaCapabilities::encodingInfo(
     return EmptyPromise();
   }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
   const base::TimeTicks request_time = base::TimeTicks::Now();
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
   const bool is_webrtc = config->type() == V8MediaEncodingType::Enum::kWebrtc;
   String message;
