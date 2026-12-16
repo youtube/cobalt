@@ -306,21 +306,6 @@
             ]
         }
     ],
-    "ContentLengthAwareMojoPipeSizingStudy": [
-        {
-            "platforms": [
-                "android"
-            ],
-            "experiments": [
-                {
-                    "name": "Treatment",
-                    "enable_features": [
-                        "CobaltContentLengthAwareMojoPipeSizing"
-                    ]
-                }
-            ]
-        }
-    ],
     "EnableCobaltMemoryPressureEvaluatorStudy": [
         {
             "platforms": [
