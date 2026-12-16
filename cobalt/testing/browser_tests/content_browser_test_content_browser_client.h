@@ -46,6 +46,11 @@ class ContentBrowserTestContentBrowserClient
       bool is_integration_test) override;
 
   void OnWebContentsCreated(content::WebContents* web_contents) override;
+  void CreateThrottlesForNavigation(
+      NavigationThrottleRegistry& registry) override;
+  void RegisterAssociatedInterfaceBindersForRenderFrameHost(
+      RenderFrameHost& render_frame_host,
+      blink::AssociatedInterfaceRegistry& associated_registry) override;
 
  private:
   std::unique_ptr<cobalt::CobaltWebContentsObserver> web_contents_observer_;

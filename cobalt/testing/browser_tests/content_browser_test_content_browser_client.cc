@@ -21,6 +21,7 @@
 #include "cobalt/browser/cobalt_browser_interface_binders.h"
 #include "cobalt/browser/cobalt_browser_main_parts.h"
 #include "cobalt/browser/cobalt_web_contents_observer.h"
+#include "cobalt/browser/page_load_metrics/cobalt_page_load_metrics_initialize.h"
 #include "cobalt/shell/common/url_constants.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -108,6 +109,26 @@ void ContentBrowserTestContentBrowserClient::OnWebContentsCreated(
   }
   web_contents_observer_ =
       std::make_unique<cobalt::CobaltWebContentsObserver>(web_contents);
+  cobalt::MaybeInitializePageLoadMetricsForWebContents(web_contents);
+}
+
+void ContentBrowserTestContentBrowserClient::CreateThrottlesForNavigation(
+    NavigationThrottleRegistry& registry) {
+  // Same order as CobaltContentBrowserClient: before any throttle that can
+  // defer or cancel a navigation.
+  cobalt::MaybeAddPageLoadMetricsNavigationThrottle(registry);
+  ShellContentBrowserTestClient::CreateThrottlesForNavigation(registry);
+}
+
+void ContentBrowserTestContentBrowserClient::
+    RegisterAssociatedInterfaceBindersForRenderFrameHost(
+        RenderFrameHost& render_frame_host,
+        blink::AssociatedInterfaceRegistry& associated_registry) {
+  ShellContentBrowserTestClient::
+      RegisterAssociatedInterfaceBindersForRenderFrameHost(render_frame_host,
+                                                           associated_registry);
+  cobalt::MaybeRegisterPageLoadMetricsBinder(render_frame_host,
+                                             associated_registry);
 }
 
 }  // namespace content

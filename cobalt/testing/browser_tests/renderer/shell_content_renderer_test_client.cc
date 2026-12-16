@@ -19,6 +19,7 @@
 #include "base/functional/bind.h"
 #include "base/notreached.h"
 #include "base/task/single_thread_task_runner.h"
+#include "cobalt/renderer/page_load_metrics/cobalt_page_load_metrics_render_frame.h"
 #include "cobalt/shell/common/url_constants.h"
 #include "cobalt/testing/browser_tests/common/main_frame_counter_test_impl.h"
 #include "cobalt/testing/browser_tests/common/power_monitor_test_impl.h"
@@ -174,6 +175,7 @@ void ShellContentRendererTestClient::RenderFrameCreated(
   // browser tests. If we only create that for browser tests then the override
   // of this method in WebTestContentRendererClient would not be needed.
   new ShellRenderFrameObserver(render_frame);
+  cobalt::MaybeCreatePageLoadMetricsRenderFrameObserver(render_frame);
 }
 
 void ShellContentRendererTestClient::RenderThreadStarted() {

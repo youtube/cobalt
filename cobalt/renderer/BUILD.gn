@@ -30,6 +30,7 @@ source_set("renderer") {
     "//cobalt/browser/mojom",
     "//cobalt/media/audio:webaudio",
     "//cobalt/media/service/mojom",
+    "//cobalt/renderer/page_load_metrics",
     "//cobalt/shell:cobalt_shell_lib",
     "//components/cdm/renderer",
     "//components/js_injection/renderer:renderer",
