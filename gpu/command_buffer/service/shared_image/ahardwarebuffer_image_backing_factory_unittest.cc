@@ -10,8 +10,11 @@
 #include "base/compiler_specific.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
-#include "components/viz/common/gpu/vulkan_context_provider.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
+#include "gpu/vulkan/buildflags.h"
+#if BUILDFLAG(ENABLE_VULKAN)
+#include "components/viz/common/gpu/vulkan_context_provider.h"
+#endif
 #include "gpu/command_buffer/common/mailbox.h"
 #include "gpu/command_buffer/common/shared_image_info.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
@@ -68,8 +71,12 @@ class AHardwareBufferImageBackingFactoryTest
     ASSERT_NO_FATAL_FAILURE(InitializeContext(GrContextType()));
 
     backing_factory_ = std::make_unique<AHardwareBufferImageBackingFactory>(
-        context_state_->feature_info(), gpu_preferences_,
-        context_state_->vk_context_provider());
+        context_state_->feature_info(), gpu_preferences_
+#if BUILDFLAG(ENABLE_VULKAN)
+        ,
+        context_state_->vk_context_provider()
+#endif
+    );
   }
 };
 

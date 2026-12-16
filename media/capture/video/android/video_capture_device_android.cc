@@ -31,7 +31,10 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "gpu/ipc/client/gpu_channel_host.h"
+#include "gpu/vulkan/buildflags.h"
+#if BUILDFLAG(ENABLE_VULKAN)
 #include "gpu/vulkan/init/vulkan_factory.h"
+#endif
 #include "media/base/media_switches.h"
 #include "media/capture/mojom/image_capture_types.h"
 #include "media/capture/video/android/photo_capabilities.h"
@@ -138,6 +141,7 @@ gfx::ColorSpace ColorSpaceFromADataSpace(int32_t dataspace) {
   }
 }
 
+#if BUILDFLAG(ENABLE_VULKAN)
 std::optional<gpu::VulkanYCbCrInfo> GetVulkanYCbCrInfo(
     base::android::ScopedHardwareBufferHandle ahb_handle) {
   auto vulkan_implementation = gpu::CreateVulkanImplementation(false, false);
@@ -174,6 +178,7 @@ std::optional<gpu::VulkanYCbCrInfo> GetVulkanYCbCrInfo(
   vulkan_device_queue->Destroy();
   return result;
 }
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
 BASE_FEATURE(kUseNV12FormatForAndroidZeroCopyVideoCapture,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -480,6 +485,7 @@ void VideoCaptureDeviceAndroid::OnHardwareBufferAvailableOnMainThread(
         (skia_backend == gpu::SkiaBackendType::kGraphiteDawnVulkan);
   }
 
+#if BUILDFLAG(ENABLE_VULKAN)
   if (*need_ycbcr_info_ && !ycbcr_info_) {
     ycbcr_info_ = GetVulkanYCbCrInfo(ahb_handle.Clone());
     if (!ycbcr_info_) {
@@ -489,6 +495,14 @@ void VideoCaptureDeviceAndroid::OnHardwareBufferAvailableOnMainThread(
       return;
     }
   }
+#else
+  if (*need_ycbcr_info_) {
+    LOG(ERROR) << "Failed to get Vulkan YCbCr info for zero-copy capture.";
+    SetErrorState(media::VideoCaptureError::kAndroidFailedToStartCapture,
+                  FROM_HERE, "Failed to get Vulkan YCbCr info.");
+    return;
+  }
+#endif
 
   gfx::GpuMemoryBufferHandle gmb_handle;
   gmb_handle.type = gfx::ANDROID_HARDWARE_BUFFER;

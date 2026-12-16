@@ -27,7 +27,6 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
-#include "components/viz/common/gpu/vulkan_context_provider.h"
 #include "gpu/command_buffer/common/gles2_cmd_utils.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "gpu/command_buffer/service/ahardwarebuffer_utils.h"
@@ -45,16 +44,20 @@
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
 #include "gpu/command_buffer/service/shared_image/skia_gl_image_representation.h"
 #include "gpu/command_buffer/service/shared_image/skia_graphite_dawn_image_representation.h"
-#include "gpu/command_buffer/service/shared_image/skia_vk_android_image_representation.h"
 #include "gpu/command_buffer/service/skia_utils.h"
 #include "gpu/command_buffer/service/texture_manager.h"
 #include "gpu/config/gpu_finch_features.h"
-#include "gpu/vulkan/vulkan_function_pointers.h"
-#include "gpu/vulkan/vulkan_image.h"
+#include "gpu/vulkan/buildflags.h"
 #include "gpu/vulkan/vulkan_ycbcr_info.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "third_party/libyuv/include/libyuv/planar_functions.h"
+#if BUILDFLAG(ENABLE_VULKAN)
+#include "components/viz/common/gpu/vulkan_context_provider.h"
+#include "gpu/command_buffer/service/shared_image/skia_vk_android_image_representation.h"
+#include "gpu/vulkan/vulkan_function_pointers.h"
+#include "gpu/vulkan/vulkan_image.h"
 #include "third_party/skia/include/gpu/ganesh/vk/GrVkBackendSurface.h"
+#endif
 #include "third_party/skia/include/private/chromium/GrPromiseImageTexture.h"
 #include "ui/gfx/android/android_surface_control_compat.h"
 #include "ui/gfx/color_space.h"
@@ -144,6 +147,7 @@ GLuint CreateAndBindTexture(EGLImage image, GLenum target) {
   return service_id;
 }
 
+#if BUILDFLAG(ENABLE_VULKAN)
 std::optional<uint64_t> GetRecommendedAHBUsage(VkPhysicalDevice device,
                                                viz::SharedImageFormat format) {
   // TODO(crbug.com/40836080): Share this logic with VulkanImage
@@ -191,6 +195,7 @@ std::optional<uint64_t> GetRecommendedAHBUsage(VkPhysicalDevice device,
   }
   return ahb_usage.androidHardwareBufferUsage;
 }
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
 constexpr viz::SharedImageFormat kSupportedFormats[7]{
     viz::SinglePlaneFormat::kRGBA_8888,    viz::SinglePlaneFormat::kBGR_565,
@@ -427,6 +432,7 @@ class AHardwareBufferImageBacking : public AndroidImageBacking {
   const GLFormatCaps gl_format_caps_;
 };
 
+#if BUILDFLAG(ENABLE_VULKAN)
 // Vk backed Skia representation of AHardwareBufferImageBacking.
 class SkiaVkAHBImageRepresentation : public SkiaVkAndroidImageRepresentation {
  public:
@@ -450,6 +456,7 @@ class SkiaVkAHBImageRepresentation : public SkiaVkAndroidImageRepresentation {
     DCHECK(promise_texture_);
   }
 };
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
 class OverlayAHBImageRepresentation : public OverlayImageRepresentation {
  public:
@@ -687,6 +694,7 @@ AHardwareBufferImageBacking::ProduceSkiaGanesh(
   DCHECK(context_state);
 
   // Check whether we are in Vulkan mode OR GL mode and accordingly create
+#if BUILDFLAG(ENABLE_VULKAN)
   // Skia representation.
   if (context_state->GrContextIsVulkan()) {
     uint32_t queue_family = VK_QUEUE_FAMILY_EXTERNAL;
@@ -715,6 +723,7 @@ AHardwareBufferImageBacking::ProduceSkiaGanesh(
         manager, this, std::move(context_state), std::move(vulkan_image),
         tracker);
   }
+#endif  // BUILDFLAG(ENABLE_VULKAN)
   DCHECK(context_state->GrContextIsGL());
   DCHECK(hardware_buffer_handle_.is_valid());
 
@@ -850,10 +859,16 @@ void AHardwareBufferImageBacking::EndOverlayAccess() {
 
 AHardwareBufferImageBackingFactory::AHardwareBufferImageBackingFactory(
     const gles2::FeatureInfo* feature_info,
-    const GpuPreferences& gpu_preferences,
-    const scoped_refptr<viz::VulkanContextProvider>& vulkan_context_provider)
+    const GpuPreferences& gpu_preferences
+#if BUILDFLAG(ENABLE_VULKAN)
+    ,
+    const scoped_refptr<viz::VulkanContextProvider>& vulkan_context_provider
+#endif
+    )
     : SharedImageBackingFactory(kSupportedUsage),
+#if BUILDFLAG(ENABLE_VULKAN)
       vulkan_context_provider_(vulkan_context_provider),
+#endif
       use_passthrough_(gpu_preferences.use_passthrough_cmd_decoder),
       gl_format_caps_(GLFormatCaps(feature_info)) {
 
@@ -947,6 +962,7 @@ AHardwareBufferImageBackingFactory::MakeBacking(
     hwb_desc.usage |= AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
   }
 
+#if BUILDFLAG(ENABLE_VULKAN)
   if (vulkan_context_provider_) {
     std::optional<uint64_t> ahb_usage = GetRecommendedAHBUsage(
         vulkan_context_provider_->GetDeviceQueue()->GetVulkanPhysicalDevice(),
@@ -955,7 +971,9 @@ AHardwareBufferImageBackingFactory::MakeBacking(
       return nullptr;
     }
     hwb_desc.usage |= ahb_usage.value();
-  } else {
+  } else
+#endif
+  {
     // For GL we use flags from SurfaceControl::RequiredUsage.
     // TODO(crbug.com/40836080): Add support for Dawn
     if (usage.Has(SHARED_IMAGE_USAGE_SCANOUT)) {
