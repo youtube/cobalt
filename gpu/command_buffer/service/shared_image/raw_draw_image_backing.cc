@@ -42,6 +42,12 @@ constexpr int kMaxBackdropIsolationRecursionDepth = 64;
 const base::FeatureParam<bool> kRawDrawCacheSaveLayer{&features::kRawDraw,
                                                       "CacheSaveLayer", false};
 
+// Controls whether tiles for which cc requested multisampled raster are
+// rastered to a GPU texture with that sample count, as they are without
+// RawDraw, instead of being replayed onto the single sampled display surface.
+const base::FeatureParam<bool> kRawDrawCacheMsaaTiles{&features::kRawDraw,
+                                                      "CacheMsaaTiles", true};
+
 bool NeedsBackdropIsolationImpl(const cc::PaintOpBuffer& buffer, int depth) {
   if (depth > kMaxBackdropIsolationRecursionDepth) {
     return true;
@@ -432,6 +438,9 @@ cc::PaintOpBuffer* RawDrawImageBacking::BeginRasterWriteAccess(
   surface_props_ = surface_props;
   clear_color_ = clear_color;
   visible_ = visible;
+#if BUILDFLAG(IS_COBALT)
+  cache_as_texture_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   return base::OptionalToPtr(paint_op_buffer_);
 }
@@ -456,11 +465,21 @@ void RawDrawImageBacking::EndRasterWriteAccess(base::OnceClosure callback) {
   // fallback to using |backing_texture_|.
   // TODO(crbug.com/40212988): only cache raster results for the SaveLayerOp
   // covered area.
-  if (visible_ && paint_op_buffer_->has_save_layer_ops()
 #if BUILDFLAG(IS_COBALT)
-      && kRawDrawCacheSaveLayer.Get()
+  // cc asks for multisampled raster when a tile's display list is dominated by
+  // concave paths. The display surface is single sampled, so replaying such a
+  // tile onto it antialiases those paths, and the rounded rects and clips
+  // drawn along with them, differently from GPU raster without RawDraw.
+  const bool wants_msaa =
+      final_msaa_count_ > 1 ||
+      (surface_props_.flags() & SkSurfaceProps::kDynamicMSAA_Flag);
+  cache_as_texture_ = (kRawDrawCacheSaveLayer.Get() &&
+                       paint_op_buffer_->has_save_layer_ops()) ||
+                      (kRawDrawCacheMsaaTiles.Get() && wants_msaa);
+  if (visible_ && cache_as_texture_) {
+#else
+  if (visible_ && paint_op_buffer_->has_save_layer_ops()) {
 #endif  // BUILDFLAG(IS_COBALT)
-  ) {
     // If the raster task priority is high, we will execute paint ops
     // immediately.
     CreateBackendTextureAndFlushPaintOps(/*flush=*/true);
@@ -502,12 +521,14 @@ cc::PaintOpBuffer* RawDrawImageBacking::BeginRasterReadAccess(
   // fallback to using |backing_texture_|.
   // TODO(crbug.com/40212988): only cache raster results for the SaveLayerOp
   // covered area.
-  if (paint_op_buffer_ && paint_op_buffer_->has_save_layer_ops()
 #if BUILDFLAG(IS_COBALT)
-      && kRawDrawCacheSaveLayer.Get()
-#endif  // BUILDFLAG(IS_COBALT)
-  )
+  if (cache_as_texture_) {
     return nullptr;
+  }
+#else
+  if (paint_op_buffer_ && paint_op_buffer_->has_save_layer_ops())
+    return nullptr;
+#endif  // BUILDFLAG(IS_COBALT)
 
   read_count_++;
 

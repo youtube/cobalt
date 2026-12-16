@@ -97,6 +97,9 @@ class GPU_GLES2_EXPORT RawDrawImageBacking
   int read_count_ GUARDED_BY(lock_) = 0;
 #if BUILDFLAG(IS_COBALT)
   bool needs_backdrop_isolation_ GUARDED_BY(lock_) = false;
+  // True when the tile has to be rastered to |backend_texture_| instead of
+  // being replayed onto the display surface.
+  bool cache_as_texture_ GUARDED_BY(lock_) = false;
 #endif  // BUILDFLAG(IS_COBALT)
 
   THREAD_CHECKER(thread_checker_);

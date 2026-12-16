@@ -5,6 +5,7 @@
 #include "components/viz/service/display/skia_renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <limits>
 #include <optional>
@@ -2566,6 +2567,43 @@ void SkiaRenderer::DrawSingleImage(const SkImage* image,
       constraint);
 }
 
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// cc rasters a tile in device pixel space whenever it can, using the raster
+// scale and raster translation to line the tile up with the pixel grid, and
+// the texture backed path then copies texels to pixels. Concatenating the quad
+// transform, the quad to texture mapping and the tile's own raster transform
+// again for RawDraw only gives that integer translation up to float rounding,
+// e.g. 150.4 + (-0.4). Replaying text through the almost integer matrix moves
+// glyphs that sit exactly on a subpixel positioning boundary into the
+// neighboring bucket. Rewrites |matrix| to the integer translation when it is
+// one to within a small fraction of a pixel across a tile of |size|.
+void SnapToIntegerTranslation(const gfx::Size& size, SkMatrix* matrix) {
+  constexpr float kTolerance = 1e-3f;
+  if (matrix->hasPerspective()) {
+    return;
+  }
+  const float width = size.width();
+  const float height = size.height();
+  if (std::abs(matrix->getScaleX() - 1.f) * width > kTolerance ||
+      std::abs(matrix->getScaleY() - 1.f) * height > kTolerance ||
+      std::abs(matrix->getSkewX()) * height > kTolerance ||
+      std::abs(matrix->getSkewY()) * width > kTolerance) {
+    return;
+  }
+  const float x = std::round(matrix->getTranslateX());
+  const float y = std::round(matrix->getTranslateY());
+  if (std::abs(matrix->getTranslateX() - x) > kTolerance ||
+      std::abs(matrix->getTranslateY() - y) > kTolerance) {
+    return;
+  }
+  matrix->setTranslate(x, y);
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_COBALT)
+
 void SkiaRenderer::DrawPaintOpBuffer(
     const cc::PaintOpBuffer* buffer,
     const std::optional<SkColor4f>& clear_color,
@@ -2631,8 +2669,16 @@ void SkiaRenderer::DrawPaintOpBuffer(
   float offset_y =
       params->visible_rect.y() - params->vis_tex_coords.y() * scale_y;
 
+#if BUILDFLAG(IS_COBALT)
+  SkMatrix tile_to_device = current_canvas_->getTotalMatrix();
+  tile_to_device.preTranslate(offset_x, offset_y);
+  tile_to_device.preScale(scale_x, scale_y);
+  SnapToIntegerTranslation(quad->texture_size, &tile_to_device);
+  current_canvas_->setMatrix(tile_to_device);
+#else
   current_canvas_->translate(offset_x, offset_y);
   current_canvas_->scale(scale_x, scale_y);
+#endif  // BUILDFLAG(IS_COBALT)
 
   cc::PlaybackParams playback_params(nullptr, SkM44());
   buffer->Playback(current_canvas_, playback_params);
