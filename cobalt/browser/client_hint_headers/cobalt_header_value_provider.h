@@ -18,6 +18,7 @@
 #include <map>
 #include <string>
 
+#include "base/gtest_prod_util.h"
 #include "base/no_destructor.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
@@ -59,16 +60,18 @@ class CobaltHeaderValueProvider {
   // Clears all stored header values for test isolation.
   void ClearHeaderValuesForTesting();
 
-  // Re-initializes system property client hint headers for testing.
-  void LoadSystemProperties();
-
  private:
   friend class base::NoDestructor<CobaltHeaderValueProvider>;
+  FRIEND_TEST_ALL_PREFIXES(CobaltHeaderValueProviderTest,
+                           CertScopeHeaderMatchesPlatformProperty);
 
   // Private constructor and destructor to enforce singleton usage via
   // GetInstance() and base::NoDestructor.
   CobaltHeaderValueProvider();
   ~CobaltHeaderValueProvider() = default;
+
+  // Loads platform system property client hint headers.
+  void LoadSystemProperties();
 
   // Guard for concurrent access to header_values_.
   mutable base::Lock lock_;
