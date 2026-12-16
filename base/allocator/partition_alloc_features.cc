@@ -410,4 +410,14 @@ BASE_FEATURE_PARAM(bool,
                    "strict-free-size-check",
                    true);
 
+#if BUILDFLAG(IS_COBALT)
+BASE_FEATURE(kCobaltPartitionAllocThreadCacheMultiplier,
+             FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(double,
+                   kCobaltPartitionAllocThreadCacheMultiplierValue,
+                   &kCobaltPartitionAllocThreadCacheMultiplier,
+                   "multiplier",
+                   1.0);
+#endif  // BUILDFLAG(IS_COBALT)
+
 }  // namespace base::features

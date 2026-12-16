@@ -6,6 +6,7 @@
 #define BASE_ALLOCATOR_PARTITION_ALLOC_SUPPORT_H_
 
 #include <map>
+#include <optional>
 #include <string>
 
 #include "base/allocator/scheduler_loop_quarantine_config.h"
@@ -15,6 +16,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "partition_alloc/buildflags.h"
 #include "partition_alloc/partition_alloc_config.h"
 
@@ -132,6 +134,14 @@ class BASE_EXPORT PartitionAllocSupport {
   // given process type. May be called multiple times per process.
   static bool ShouldEnablePartitionAllocWithAdvancedChecks(
       std::string_view process_type);
+
+#if BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) && \
+    PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+  // Returns the Finch-configured ThreadCache multiplier override when enabled
+  // and within (0, ThreadCache::kDefaultMultiplier], or std::nullopt.
+  static std::optional<float> GetCobaltThreadCacheMultiplierOverride();
+#endif  // BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) &&
+        // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 
  private:
   PartitionAllocSupport();

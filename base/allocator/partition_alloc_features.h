@@ -217,6 +217,15 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kPartitionAllocFreeWithSize);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
                                        kPartitionAllocStrictFreeSizeCheck);
 
+#if BUILDFLAG(IS_COBALT)
+// Tunes PartitionAlloc's ThreadCache limit multiplier on Cobalt platforms
+// (including non-Android/non-ChromeOS targets such as Starboard/RDK).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltPartitionAllocThreadCacheMultiplier);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    double,
+    kCobaltPartitionAllocThreadCacheMultiplierValue);
+#endif  // BUILDFLAG(IS_COBALT)
+
 }  // namespace base::features
 
 #endif  // BASE_ALLOCATOR_PARTITION_ALLOC_FEATURES_H_

@@ -360,4 +360,43 @@ TEST_F(MemoryReclaimerSupportTest, ForegroundToBackgroundAndBack) {
   EXPECT_EQ(1u, task_environment_.GetPendingMainThreadTaskCount());
 }
 
+#if BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) && \
+    PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+TEST(PartitionAllocSupportTest, CobaltThreadCacheMultiplierOverride) {
+  {
+    test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(
+        features::kCobaltPartitionAllocThreadCacheMultiplier);
+    EXPECT_EQ(PartitionAllocSupport::GetCobaltThreadCacheMultiplierOverride(),
+              std::nullopt);
+  }
+
+  {
+    test::ScopedFeatureList feature_list{
+        features::kCobaltPartitionAllocThreadCacheMultiplier};
+    EXPECT_EQ(PartitionAllocSupport::GetCobaltThreadCacheMultiplierOverride(),
+              1.0f);
+  }
+
+  {
+    test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltPartitionAllocThreadCacheMultiplier,
+        {{"multiplier", "0.5"}});
+    EXPECT_EQ(PartitionAllocSupport::GetCobaltThreadCacheMultiplierOverride(),
+              0.5f);
+  }
+
+  for (const char* invalid : {"0", "-0.5", "2.5", "nan"}) {
+    test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltPartitionAllocThreadCacheMultiplier,
+        {{"multiplier", invalid}});
+    EXPECT_EQ(PartitionAllocSupport::GetCobaltThreadCacheMultiplierOverride(),
+              std::nullopt);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) &&
+        // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+
 }  // namespace base::allocator

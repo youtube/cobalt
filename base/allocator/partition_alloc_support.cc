@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cinttypes>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -1452,6 +1453,13 @@ void PartitionAllocSupport::ReconfigureAfterTaskRunnerInit(
   }
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_COBALT)
+  if (std::optional<float> multiplier =
+          GetCobaltThreadCacheMultiplierOverride()) {
+    ::partition_alloc::ThreadCache::SetThreadCacheMultiplier(*multiplier);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Renderer processes are more performance-sensitive, increase thread cache
   // limits.
   if (process_type == switches::kRendererProcess &&
@@ -1578,6 +1586,26 @@ std::string PartitionAllocSupport::ExtractDanglingPtrSignatureForTests(
   return ExtractDanglingPtrSignature(stacktrace);
 }
 #endif
+
+#if BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) && \
+    PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+// static
+std::optional<float>
+PartitionAllocSupport::GetCobaltThreadCacheMultiplierOverride() {
+  if (!base::FeatureList::IsEnabled(
+          base::features::kCobaltPartitionAllocThreadCacheMultiplier)) {
+    return std::nullopt;
+  }
+  const double multiplier =
+      base::features::kCobaltPartitionAllocThreadCacheMultiplierValue.Get();
+  if (!std::isfinite(multiplier) || multiplier <= 0.0 ||
+      multiplier > ::partition_alloc::ThreadCache::kDefaultMultiplier) {
+    return std::nullopt;
+  }
+  return static_cast<float>(multiplier);
+}
+#endif  // BUILDFLAG(IS_COBALT) && PA_CONFIG(THREAD_CACHE_SUPPORTED) &&
+        // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 
 void CheckHeapIntegrity(const void* ptr) {
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
