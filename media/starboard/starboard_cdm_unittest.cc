@@ -29,6 +29,9 @@
 namespace media {
 namespace {
 
+// StarboardCdm creates its DRM system when it is constructed and destroys it
+// when its last reference is released. FakeStarboardDrmApi does both
+// synchronously and never invokes the DRM callbacks.
 class StarboardCdmTest : public ::testing::Test {
  protected:
   void TearDown() override { EXPECT_EQ(fake_api_.live_system_count(), 0); }
@@ -43,6 +46,26 @@ class StarboardCdmTest : public ::testing::Test {
   FakeStarboardDrmApi fake_api_;
   base::HistogramTester histogram_tester_;
 };
+
+TEST_F(StarboardCdmTest, DestroysDrmSystemWhenReleased) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+  EXPECT_EQ(fake_api_.create_count(), 1);
+  EXPECT_EQ(fake_api_.live_system_count(), 1);
+
+  cdm.reset();
+  EXPECT_EQ(fake_api_.destroy_count(), 1);
+  EXPECT_EQ(fake_api_.live_system_count(), 0);
+}
+
+TEST_F(StarboardCdmTest, DoesNotDestroyInvalidDrmSystem) {
+  fake_api_.set_create_succeeds(false);
+  auto cdm = CreateCdm();
+  ASSERT_FALSE(cdm->HasValidSbDrm());
+
+  cdm.reset();
+  EXPECT_EQ(fake_api_.destroy_count(), 0);
+}
 
 TEST_F(StarboardCdmTest, GetDrmMetricsReturnsPayloadAndRecordsLatency) {
   fake_api_.set_metrics("YWJjMTIz");

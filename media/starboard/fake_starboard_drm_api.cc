@@ -16,10 +16,15 @@
 
 #include <cstdint>
 
+#include "base/check.h"
+#include "base/check_op.h"
+
 namespace media {
 
 FakeStarboardDrmApi::FakeStarboardDrmApi() = default;
-FakeStarboardDrmApi::~FakeStarboardDrmApi() = default;
+FakeStarboardDrmApi::~FakeStarboardDrmApi() {
+  CHECK(live_systems_.empty());
+}
 
 SbDrmSystem FakeStarboardDrmApi::CreateSystem(
     const char* key_system,
@@ -33,8 +38,10 @@ SbDrmSystem FakeStarboardDrmApi::CreateSystem(
     return kSbDrmSystemInvalid;
   }
   ++create_count_;
-  return reinterpret_cast<SbDrmSystem>(
-      static_cast<uintptr_t>(next_handle_id_++));
+  SbDrmSystem drm_system =
+      reinterpret_cast<SbDrmSystem>(static_cast<uintptr_t>(next_handle_id_++));
+  live_systems_.insert(drm_system);
+  return drm_system;
 }
 
 void FakeStarboardDrmApi::GenerateSessionUpdateRequest(
@@ -42,29 +49,39 @@ void FakeStarboardDrmApi::GenerateSessionUpdateRequest(
     int ticket,
     const char* type,
     const void* initialization_data,
-    int initialization_data_size) {}
+    int initialization_data_size) {
+  CheckLive(drm_system);
+}
 
 void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
                                         int ticket,
                                         const void* key,
                                         int key_size,
                                         const void* session_id,
-                                        int session_id_size) {}
+                                        int session_id_size) {
+  CheckLive(drm_system);
+}
 
 void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,
                                        const void* session_id,
-                                       int session_id_size) {}
+                                       int session_id_size) {
+  CheckLive(drm_system);
+}
 
 bool FakeStarboardDrmApi::IsServerCertificateUpdatable(SbDrmSystem drm_system) {
+  CheckLive(drm_system);
   return false;
 }
 
 void FakeStarboardDrmApi::UpdateServerCertificate(SbDrmSystem drm_system,
                                                   int ticket,
                                                   const void* certificate,
-                                                  int certificate_size) {}
+                                                  int certificate_size) {
+  CheckLive(drm_system);
+}
 
 const void* FakeStarboardDrmApi::GetMetrics(SbDrmSystem drm_system, int* size) {
+  CheckLive(drm_system);
   ++get_metrics_count_;
   if (!metrics_.has_value()) {
     *size = reported_size_override_.value_or(0);
@@ -75,7 +92,13 @@ const void* FakeStarboardDrmApi::GetMetrics(SbDrmSystem drm_system, int* size) {
 }
 
 void FakeStarboardDrmApi::DestroySystem(SbDrmSystem drm_system) {
+  // Fails for a DRM system this object did not create, or already destroyed.
+  CHECK_EQ(live_systems_.erase(drm_system), 1u);
   ++destroy_count_;
+}
+
+void FakeStarboardDrmApi::CheckLive(SbDrmSystem drm_system) const {
+  CHECK(live_systems_.contains(drm_system));
 }
 
 }  // namespace media
