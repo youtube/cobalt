@@ -135,8 +135,9 @@ runs:
 
           # If cache exists on SSD, check if its digest is authenticated in the ref history
           if [ -f "${LOWER_DIR}/.digest" ]; then
-            LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest")
-            if [ -n "${LOCAL_DIGEST}" ] && git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" | grep -Fxq "${LOCAL_DIGEST}"; then
+            LOCAL_DIGEST=$(tr -d '[:space:]' < "${LOWER_DIR}/.digest")
+            # Avoid a pipe: under pipefail, git log's SIGPIPE after grep -q matches fails the check.
+            if [ -n "${LOCAL_DIGEST}" ] && grep -Fxq -- "${LOCAL_DIGEST}" <(git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" 2>/dev/null); then
               echo "Golden workspace for ${key} on SSD is valid (${LOCAL_DIGEST:0:12})."
               # Only replace a valid snapshot if DEPS changed and a newer one exists.
               if cmp -s DEPS "${LOWER_DIR}/src/DEPS" || [ "${LOCAL_DIGEST}" = "${EXPECTED}" ]; then

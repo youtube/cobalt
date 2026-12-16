@@ -2,6 +2,11 @@
   "docker_service": "linux",
   "publish_golden": true,
   "target_os": "android",
+  "target_cpu": [
+    "x64",
+    "arm",
+    "arm64"
+  ],
   "platforms": [
     "android-arm64"
   ],

@@ -100,7 +100,7 @@ jobs:
             exit 1
           fi
 
-          gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "golden-digest-*" -D digests
+          gh run download "${WORKFLOW_ID}" --repo "${REPO}" -p "golden-digest-*" -D digests 2>/dev/null || exit 0
 
           REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           cd repo && git init -q

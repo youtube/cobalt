@@ -3,7 +3,8 @@
   "target_os": "android",
   "target_cpu": [
     "x64",
-    "arm"
+    "arm",
+    "arm64"
   ],
   "platforms": [
     "evergreen-arm-softfp-aosp"

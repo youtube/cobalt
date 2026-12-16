@@ -224,16 +224,11 @@ runs:
         )
 
         if [ "${PUBLISH_SRC}" = "true" ]; then
-          if [ -n "${SRC_DIR:-}" ] && [ -d "${SRC_DIR}/src/.git" ]; then
-            SRC_DIGEST=$(tar "${TAR_ARGS[@]}" -C "${SRC_DIR}" -cf - src \
-              | zstd -T0 -3 -q | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
-          else
-            SRC_DIGEST=$({
-              find src/.git -print0
-              git -C src -c core.quotepath=false ls-files -z | sed -z 's|^|src/|'
-            } | LC_ALL=C sort -z | tar "${TAR_ARGS[@]}" --no-recursion --null -T - -cf - \
-              | zstd -T0 -3 -q | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
-          fi
+          SRC_DIGEST=$({
+            find src/.git -print0
+            git -C src -c core.quotepath=false ls-files -z | sed -z 's|^|src/|'
+          } | LC_ALL=C sort -z | tar "${TAR_ARGS[@]}" --no-recursion --null -T - -cf - \
+            | zstd -T0 -3 -q | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
           upload_part "src" "${SRC_DIGEST}"
         fi
 
