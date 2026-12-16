@@ -204,6 +204,14 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaAndroidVideoDecoderImprovements(
         "Media.AndroidVideoDecoderImprovements");
 
+// When set, the Android AudioTrack of a non-tunneled PCM audio sink is released
+// on a background thread shared by all players, instead of on the player
+// worker thread while the player is destroyed (or reset by a seek). At most one
+// AudioTrack waits for its release at a time: the next one is released on the
+// player worker thread as before.
+inline constexpr ExperimentalFeatureKey<bool> kMediaAsyncAudioTrackRelease(
+    "Media.AsyncAudioTrackRelease");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 

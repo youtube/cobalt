@@ -29,6 +29,7 @@
 #include "starboard/android/shared/audio_sink_android.h"
 #include "starboard/android/shared/audio_sink_min_required_frames_tester.h"
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/audio_track_releaser.h"
 #include "starboard/audio_sink.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/thread.h"
@@ -56,6 +57,8 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
     bool allow_audio_writing_on_pause = false;
     bool pause_using_audio_track_state = false;
     bool restart_on_audio_threshold_growth = false;
+    // See |kMediaAsyncAudioTrackRelease|. Ignored in tunnel mode.
+    bool async_audio_track_release = false;
   };
 
   SbAudioSink Create(
@@ -82,6 +85,10 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
 
   void TestMinRequiredFrames();
 
+  // Destroys |audio_track| without making the caller wait for the release of
+  // the platform audio track, when possible. See AudioTrackReleaser.
+  void ReleaseAudioTrack(std::unique_ptr<AudioTrack> audio_track);
+
  private:
   int GetMinBufferSizeInFramesInternal(int channels,
                                        SbMediaAudioSampleType sample_type,
@@ -92,6 +99,8 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
   std::map<int, int> min_required_frames_map_;
   AudioSinkMinRequiredFramesTester min_required_frames_tester_;
   bool has_remote_audio_output_ = false;
+  // Only starts a thread when |Options::async_audio_track_release| is used.
+  AudioTrackReleaser audio_track_releaser_;
 };
 
 std::ostream& operator<<(std::ostream& os,
@@ -194,9 +203,11 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
   const bool allow_audio_writing_on_pause_;
   const bool pause_using_audio_track_state_;
   const bool restart_on_audio_threshold_growth_;
+  const bool async_audio_track_release_;
 
-  // Guaranteed to be non-null.
-  const std::unique_ptr<AudioTrack> audio_track_;
+  // Guaranteed to be non-null until the destructor, which may hand it over to
+  // AudioTrackAudioSinkType::ReleaseAudioTrack().
+  std::unique_ptr<AudioTrack> audio_track_;
   // The start threshold of |audio_track_| when it was last queried. Only
   // accessed on the audio out thread after construction.
   int last_start_threshold_;
