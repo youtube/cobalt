@@ -28,7 +28,6 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/thread_annotations.h"
 #include "base/timer/timer.h"
-#include "cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client.h"
 #include "cobalt/common/cobalt_thread_checker.h"
 #include "cobalt/media/service/mojom/platform_window_provider.mojom.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
@@ -190,6 +189,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // params for Cobalt experiments.
   void SetUpCobaltFeaturesAndParams(base::FeatureList* feature_list);
 
+<<<<<<< ours
   void WillCreateURLLoaderFactory(
       content::BrowserContext* browser_context,
       content::RenderFrameHost* frame,
@@ -208,6 +208,16 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner)
       override;
 
+=======
+  // Returns the StoragePartition of the primary main frame, or nullptr if there
+  // is no WebContents yet.
+  content::StoragePartition* GetPrimaryStoragePartition();
+
+  // Flushes dirty cookies and localStorage when backgrounding/exiting.
+  // Note: the completion callback is invoked when the cookie store flush
+  // completes; localStorage flush runs asynchronously on the background DB
+  // thread.
+>>>>>>> theirs
   void FlushCookiesAndLocalStorage(base::OnceClosure = base::DoNothing());
   void DispatchBlur();
   void DispatchFocus();
@@ -263,8 +273,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       network::mojom::NetworkContextParams* network_context_params);
 
   // Populates `network_context_params->cobalt_extra_request_headers` from
-  // `CobaltHeaderValueProvider` when `kCobaltSkipTrustedHeaderClient` is
-  // enabled.
+  // `CobaltHeaderValueProvider`.
   static void PopulateCobaltExtraRequestHeaders(
       network::mojom::NetworkContextParams* network_context_params);
 
