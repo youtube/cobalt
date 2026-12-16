@@ -30,7 +30,7 @@ runs:
         FETCH_DEPTH: ${{ inputs.fetch_depth }}
       shell: bash
       run: |
-        set -ex
+        set -euo pipefail
 
         if [ ! -d "${DEST_PATH}/.git" ]; then
           retry() {
@@ -47,54 +47,205 @@ runs:
             depth_arg+=(--depth "${FETCH_DEPTH}")
           fi
 
+          # Use --no-checkout so cold workspaces do not download and materialize
+          # the default branch before Checkout Ref switches to the target commit
+          # or PR merge ref.
           retry git clone \
+            --no-tags \
+            --no-checkout \
             --filter=blob:none \
-            "${depth_arg[@]}" \
+            ${depth_arg[@]+"${depth_arg[@]}"} \
             "${REPO_URL}" \
             "${DEST_PATH}"
         else
           echo "Repository already exists at ${DEST_PATH}. Skipping clone."
         fi
 
-        git config --global --add safe.directory "$(cd "${DEST_PATH}" && pwd)"
+        abs_dest="$(cd "${DEST_PATH}" && pwd)"
+        global_cfg="${GIT_CONFIG_GLOBAL:-${HOME}/.gitconfig}"
+        if [ ! -f "${global_cfg}" ] || ! grep -Fxq $'\tdirectory = '"${abs_dest}" "${global_cfg}" 2>/dev/null; then
+          safe_dirs="$(git config --global --get-all safe.directory 2>/dev/null || true)"
+          if ! grep -Fxq "${abs_dest}" <<< "${safe_dirs}"; then
+            git config --global --add safe.directory "${abs_dest}"
+          fi
+        fi
 
     - name: Checkout Ref
       env:
         REF: ${{ inputs.ref }}
         DEST_PATH: ${{ inputs.path }}
+        FETCH_DEPTH: ${{ inputs.fetch_depth }}
         GITHUB_BASE_REF: ${{ github.base_ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         SQUASH_MERGE: ${{ inputs.squash_merge }}
       shell: bash
       run: |
-        set -ex
+        set -euo pipefail
+
+        retry() {
+          for delay in 0 5 15 30; do
+            sleep "${delay}"
+            "$@" && return
+          done
+          return 1
+        }
+
+        head_sha="$(git -C "${DEST_PATH}" rev-parse --verify HEAD^{commit} 2>/dev/null || true)"
+
+        ensure_fuse_safe_config() {
+          local cfg="${DEST_PATH}/.git/config"
+          if [ ! -f "${cfg}" ] || ! grep -Fqi "checkstat = minimal" "${cfg}"; then
+            git -C "${DEST_PATH}" config core.checkStat minimal || true
+          fi
+          if [ ! -f "${cfg}" ] || ! grep -Fqi "trustctime = false" "${cfg}"; then
+            git -C "${DEST_PATH}" config core.trustctime false || true
+          fi
+        }
+
+        # Switch an existing workspace incrementally via `git read-tree -m -u`
+        # to avoid full ~600k-file working-tree stat scans over fuse-overlayfs,
+        # falling back to `checkout -f -q` if the working tree is dirty. On cold
+        # clones (no .git/index yet), write index v4 directly with parallel
+        # checkout workers.
+        switch_tree() {
+          local target_sha="$1"
+
+          if [ -n "${head_sha}" ] && [ -f "${DEST_PATH}/.git/index" ]; then
+            ensure_fuse_safe_config
+            if [ "${head_sha}" = "${target_sha}" ]; then
+              return 0
+            fi
+
+            if git -C "${DEST_PATH}" \
+              -c core.preloadIndex=false \
+              -c core.checkStat=minimal \
+              -c core.trustctime=false \
+              read-tree -m -u HEAD "${target_sha}"; then
+              git -C "${DEST_PATH}" update-ref --no-deref HEAD "${target_sha}"
+              head_sha="${target_sha}"
+              return 0
+            fi
+
+            echo "Notice: read-tree refused dirty state; recovering with forced checkout for ${target_sha}..."
+            git -C "${DEST_PATH}" \
+              -c checkout.workers=0 \
+              -c core.checkStat=minimal \
+              -c core.trustctime=false \
+              checkout -f -q "${target_sha}"
+            head_sha="${target_sha}"
+            return 0
+          fi
+
+          if [ ! -f "${DEST_PATH}/.git/index" ]; then
+            git -C "${DEST_PATH}" config index.version 4 || true
+          fi
+
+          git -C "${DEST_PATH}" \
+            -c checkout.workers=0 \
+            -c core.checkStat=minimal \
+            -c core.trustctime=false \
+            checkout -q "${target_sha}"
+          head_sha="${target_sha}"
+        }
+
+        neg_args=()
+        if [ -n "${head_sha}" ]; then
+          neg_args+=(--negotiation-tip=HEAD)
+        fi
 
         if [ "${SQUASH_MERGE}" = "true" ] && [ -n "${GITHUB_BASE_REF}" ]; then
-          retry() {
-            for delay in 0 5 15 30; do
-              sleep "${delay}"
-              "$@" && return
-            done
-            return 1
-          }
+          # Fast path: use GitHub's server-computed PR merge ref (refs/pull/<N>/merge)
+          # whenever available and verified to contain the exact PR head commit as parent 2.
+          used_server_merge=false
+          if [ -n "${PR_NUMBER}" ]; then
+            expected_pr_head="${PR_HEAD_SHA:-${REF}}"
+            merge_depth_arg=()
+            if [ -f "${DEST_PATH}/.git/shallow" ] && [ "${FETCH_DEPTH}" -ne 0 ]; then
+              merge_depth="${FETCH_DEPTH}"
+              if [ "${merge_depth}" -lt 2 ]; then
+                merge_depth=2
+              fi
+              merge_depth_arg+=(--depth "${merge_depth}")
+            fi
+            if retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules ${neg_args[@]+"${neg_args[@]}"} ${merge_depth_arg[@]+"${merge_depth_arg[@]}"} \
+              origin "refs/pull/${PR_NUMBER}/merge"; then
+              merge_revs="$(git -C "${DEST_PATH}" rev-parse FETCH_HEAD^{commit} FETCH_HEAD^2 2>/dev/null || true)"
+              merge_sha="${merge_revs%%$'\n'*}"
+              merge_parent2="${merge_revs#*$'\n'}"
+              if [ "${merge_parent2}" = "${merge_revs}" ]; then
+                merge_parent2=""
+              fi
+              if [ -n "${merge_sha}" ] && [ "${merge_parent2}" = "${expected_pr_head}" ]; then
+                switch_tree "${merge_sha}"
+                used_server_merge=true
+              else
+                echo "Notice: refs/pull/${PR_NUMBER}/merge parent 2 (${merge_parent2}) != expected PR head (${expected_pr_head}); falling back to local squash merge."
+              fi
+            fi
+          fi
 
-          retry git -C "${DEST_PATH}" fetch --depth=500 origin "${GITHUB_BASE_REF}" "${REF}"
-          commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" "${REF}")
-          author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" "${REF}")
-          author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" "${REF}")
-          author_name="${author_name:-${COMMIT_AUTHOR_NAME:-github-actions[bot]}}"
-          author_email="${author_email:-${COMMIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}}"
+          if [ "${used_server_merge}" != "true" ]; then
+            retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules --depth=500 \
+              origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}" "${REF}"
+            commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" "${REF}")
+            author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" "${REF}")
+            author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" "${REF}")
+            author_name="${author_name:-${COMMIT_AUTHOR_NAME:-github-actions[bot]}}"
+            author_email="${author_email:-${COMMIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}}"
 
-          git -C "${DEST_PATH}" checkout "origin/${GITHUB_BASE_REF}"
-          git -C "${DEST_PATH}" \
-            -c "user.name=${author_name}" \
-            -c "user.email=${author_email}" \
-            merge --squash "${REF}"
-          git -C "${DEST_PATH}" \
-            -c "user.name=${author_name}" \
-            -c "user.email=${author_email}" \
-            commit --quiet --allow-empty \
-            --date="${commit_date}" \
-            --message "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+            # Prefer in-memory 3-way merge (`git merge-tree --write-tree`, Git 2.38+)
+            # to avoid full working-tree scans over fuse-overlayfs during fallback.
+            base_sha=$(git -C "${DEST_PATH}" rev-parse --verify "origin/${GITHUB_BASE_REF}^{commit}")
+            if merged_tree_out=$(git -C "${DEST_PATH}" merge-tree --write-tree "${base_sha}" "${REF}" 2>/dev/null) && merged_tree="${merged_tree_out%%$'\n'*}" && [[ "${merged_tree}" =~ ^[0-9a-f]{40}$ ]]; then
+              squash_sha=$(
+                GIT_AUTHOR_NAME="${author_name}" \
+                GIT_AUTHOR_EMAIL="${author_email}" \
+                GIT_AUTHOR_DATE="${commit_date}" \
+                GIT_COMMITTER_NAME="${author_name}" \
+                GIT_COMMITTER_EMAIL="${author_email}" \
+                GIT_COMMITTER_DATE="${commit_date}" \
+                git -C "${DEST_PATH}" commit-tree "${merged_tree}" -p "${base_sha}" \
+                  -m "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+              )
+              switch_tree "${squash_sha}"
+            else
+              switch_tree "${base_sha}"
+              git -C "${DEST_PATH}" \
+                -c core.checkStat=minimal \
+                -c core.trustctime=false \
+                -c "user.name=${author_name}" \
+                -c "user.email=${author_email}" \
+                merge --squash "${REF}"
+              git -C "${DEST_PATH}" \
+                -c core.checkStat=minimal \
+                -c core.trustctime=false \
+                -c "user.name=${author_name}" \
+                -c "user.email=${author_email}" \
+                commit --quiet --allow-empty \
+                --date="${commit_date}" \
+                --message "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
+            fi
+          fi
         else
-          git -C "${DEST_PATH}" checkout "${REF}"
+          target_sha="$(git -C "${DEST_PATH}" rev-parse --verify "${REF}^{commit}" 2>/dev/null || true)"
+          if [ -z "${target_sha}" ]; then
+            depth_arg=()
+            if [ "${FETCH_DEPTH}" -ne 0 ] && { [ "${#neg_args[@]}" -eq 0 ] || [ -f "${DEST_PATH}/.git/shallow" ]; }; then
+              depth_arg+=(--depth "${FETCH_DEPTH}")
+            fi
+            retry git -C "${DEST_PATH}" \
+              -c fetch.writeCommitGraph=false \
+              -c gc.auto=0 \
+              fetch --no-tags --no-recurse-submodules ${neg_args[@]+"${neg_args[@]}"} ${depth_arg[@]+"${depth_arg[@]}"} \
+              origin "${REF}"
+            target_sha="$(git -C "${DEST_PATH}" rev-parse --verify FETCH_HEAD^{commit})"
+          fi
+          switch_tree "${target_sha}"
         fi
