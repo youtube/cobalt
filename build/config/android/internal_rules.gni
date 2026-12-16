@@ -315,7 +315,9 @@ template("write_build_config") {
         _dep_config = "$_dep_gen_dir/$_dep_name.params.json"
         _public_deps_configs += [ _dep_config ]
       }
-      _inputs += _public_deps_configs
+      if (target_os == "android") {
+        _inputs += _public_deps_configs
+      }
     }
     if (defined(invoker.annotation_processor_deps) &&
         invoker.annotation_processor_deps != []) {
@@ -326,7 +328,9 @@ template("write_build_config") {
         _dep_config = "$_dep_gen_dir/$_dep_name.params.json"
         _processor_configs += [ _dep_config ]
       }
-      _inputs += _processor_configs
+      if (target_os == "android") {
+        _inputs += _processor_configs
+      }
     }
     if (defined(invoker.apk_under_test)) {
       _dep_label = invoker.apk_under_test
