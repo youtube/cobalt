@@ -95,6 +95,11 @@ runs:
         # v2: snapshots hydrated into a reused staging dir may be corrupt.
         CACHE_VERSION: "2"
       run: |
+        # fuse-overlayfs reports synthetic st_dev/st_ino and can shift ctime;
+        # set globally to cover src, depot_tools, and nested DEPS repos with zero copy-ups.
+        git config --global core.checkStat minimal
+        git config --global core.trustctime false
+
         if [ ! -w "/runner-cache" ]; then
           exit 0
         fi
@@ -111,14 +116,16 @@ runs:
         }
 
         # The workspace checkout is owned by the host runner UID inside the container.
-        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+        git config --global --replace-all safe.directory "${GITHUB_WORKSPACE}" "^${GITHUB_WORKSPACE}$"
         BUCKET="$(gcloud config get-value project)-test-artifacts/golden-workspace"
 
         for key in "src" "gclient/${TARGET_OS}"; do
           LOWER_DIR="/runner-cache/golden-workspace/${key}"
           REF="refs/remotes/origin/golden-workspace/${key}"
 
-          git fetch -q origin "+refs/golden-workspace/${key}:${REF}" || true
+          git -c fetch.writeCommitGraph=false -c gc.auto=0 \
+            fetch -q --depth="${MAX_HISTORY_COMMITS}" --no-tags --no-recurse-submodules \
+            origin "+refs/golden-workspace/${key}:${REF}" || true
           EXPECTED=$(git log -1 --format=%s "${REF}" || true)
 
           # Discard a snapshot on SSD that is from an older CACHE_VERSION, has no
@@ -175,7 +182,7 @@ runs:
           fi
 
           if [ -d "${STAGING_DIR}/src/.git" ]; then
-            git -C "${STAGING_DIR}/src" update-index --refresh -q || true
+            git -C "${STAGING_DIR}/src" update-index --index-version 4 --refresh -q || true
           fi
 
           echo "${EXPECTED}" > "${STAGING_DIR}/.digest"
@@ -240,9 +247,9 @@ runs:
         echo "Mounting OverlayFS (${LOWER_DIR}) to ${MERGED_DIR}..."
         fuse-overlayfs -o lowerdir="${LOWER_DIR}",upperdir="${UPPER_DIR}",workdir="${WORK_DIR}" "${MERGED_DIR}"
 
-        git config --global --add safe.directory "${MERGED_DIR}"
-        git config --global --add safe.directory "${MERGED_DIR}/src"
-        git config --global --add safe.directory "${MERGED_DIR}/depot_tools"
+        for dir in "${MERGED_DIR}" "${MERGED_DIR}/src" "${MERGED_DIR}/depot_tools"; do
+          git config --global --replace-all safe.directory "${dir}" "^${dir}$"
+        done
 
         echo "UPPER_DIR=${UPPER_DIR}" >> "${GITHUB_ENV}"
         if [ -d "/runner-cache/golden-workspace/src/src/.git" ]; then
