@@ -656,11 +656,17 @@ class SkiaRenderer::ScopedSkImageBuilder {
   const SkImage* sk_image() const { return sk_image_.get(); }
   const cc::PaintOpBuffer* paint_op_buffer() const { return paint_op_buffer_; }
   const std::optional<SkColor4f>& clear_color() const { return clear_color_; }
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation() const { return needs_backdrop_isolation_; }
+#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   sk_sp<SkImage> sk_image_;
   raw_ptr<const cc::PaintOpBuffer> paint_op_buffer_ = nullptr;
   std::optional<SkColor4f> clear_color_;
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 SkiaRenderer::ScopedSkImageBuilder::ScopedSkImageBuilder(
@@ -693,6 +699,9 @@ SkiaRenderer::ScopedSkImageBuilder::ScopedSkImageBuilder(
       image_context, resource_provider->GetColorSpace(resource_id), force_rgbx);
   paint_op_buffer_ = image_context->paint_op_buffer();
   clear_color_ = image_context->clear_color();
+#if BUILDFLAG(IS_COBALT)
+  needs_backdrop_isolation_ = image_context->needs_backdrop_isolation();
+#endif  // BUILDFLAG(IS_COBALT)
   sk_image_ = image_context->image();
   LOG_IF(ERROR, !image_context->has_image() && !paint_op_buffer_)
       << "Failed to create the promise sk image or get paint ops.";
@@ -2561,7 +2570,12 @@ void SkiaRenderer::DrawPaintOpBuffer(
     const cc::PaintOpBuffer* buffer,
     const std::optional<SkColor4f>& clear_color,
     const TileDrawQuad* quad,
-    const DrawQuadParams* params) {
+    const DrawQuadParams* params
+#if BUILDFLAG(IS_COBALT)
+    ,
+    bool needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+) {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("viz.quads"),
                "SkiaRenderer::DrawPaintOpBuffer");
   if (!batched_quads_.empty())
@@ -2579,6 +2593,25 @@ void SkiaRenderer::DrawPaintOpBuffer(
     current_canvas_->clipPath(params->draw_region_in_path(), aa);
   }
 
+#if BUILDFLAG(IS_COBALT)
+  const bool has_gradient_mask =
+      params->mask_filter_info && params->mask_filter_info->HasGradientMask();
+  const bool needs_save_layer =
+      quad->ShouldDrawWithBlending() &&
+      (params->opacity < 1.f || params->blend_mode != SkBlendMode::kSrcOver ||
+       needs_backdrop_isolation || has_gradient_mask);
+  if (needs_save_layer) {
+    auto paint = params->paint(nullptr);
+    current_canvas_->saveLayer(&visible_rect, &paint);
+  }
+
+  if (clear_color && !quad->ShouldDrawWithBlending()) {
+    current_canvas_->drawColor(*clear_color);
+  } else if (clear_color && needs_save_layer &&
+             *clear_color != SkColors::kTransparent) {
+    current_canvas_->drawColor(*clear_color);
+  }
+#else
   if (quad->ShouldDrawWithBlending()) {
     auto paint = params->paint(nullptr);
     // TODO(penghuang): saveLayer() is expensive, try to avoid it as much as
@@ -2588,6 +2621,7 @@ void SkiaRenderer::DrawPaintOpBuffer(
 
   if (clear_color)
     current_canvas_->drawColor(*clear_color);
+#endif  // BUILDFLAG(IS_COBALT)
 
   float scale_x = params->rect.width() / quad->tex_coord_rect.width();
   float scale_y = params->rect.height() / quad->tex_coord_rect.height();
@@ -2862,8 +2896,12 @@ void SkiaRenderer::DrawTileDrawQuad(const TileDrawQuad* quad,
   // to an offscreen texture first, and then blend it with content behind the
   // tile. Since a tile could be used cross frames, so it would better to not
   // use raw draw.
+#if BUILDFLAG(IS_COBALT)
+  bool raw_draw_if_possible = is_using_raw_draw_ && !rpdq_params;
+#else
   bool raw_draw_if_possible =
       is_using_raw_draw_ && !quad->ShouldDrawWithBlending();
+#endif  // BUILDFLAG(IS_COBALT)
   ScopedSkImageBuilder builder(
       this, quad->resource_id, /*maybe_concurrent_reads=*/false,
       kPremul_SkAlphaType,
@@ -2881,7 +2919,12 @@ void SkiaRenderer::DrawTileDrawQuad(const TileDrawQuad* quad,
   if (using_raw_draw) {
     DCHECK(!rpdq_params);
     DrawPaintOpBuffer(builder.paint_op_buffer(), builder.clear_color(), quad,
-                      params);
+                      params
+#if BUILDFLAG(IS_COBALT)
+                      ,
+                      builder.needs_backdrop_isolation()
+#endif  // BUILDFLAG(IS_COBALT)
+    );
     return;
   }
 

@@ -1081,17 +1081,28 @@ class GPU_GLES2_EXPORT RasterImageRepresentation
     ScopedReadAccess(base::PassKey<RasterImageRepresentation> pass_key,
                      RasterImageRepresentation* representation,
                      const cc::PaintOpBuffer* paint_op_buffer,
-                     const std::optional<SkColor4f>& clear_color);
+                     const std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+                     ,
+                     bool needs_backdrop_isolation = false
+#endif  // BUILDFLAG(IS_COBALT)
+    );
     ~ScopedReadAccess();
 
     const cc::PaintOpBuffer* paint_op_buffer() const {
       return paint_op_buffer_;
     }
     const std::optional<SkColor4f>& clear_color() const { return clear_color_; }
+#if BUILDFLAG(IS_COBALT)
+    bool needs_backdrop_isolation() const { return needs_backdrop_isolation_; }
+#endif  // BUILDFLAG(IS_COBALT)
 
    private:
     const raw_ptr<const cc::PaintOpBuffer> paint_op_buffer_;
     std::optional<SkColor4f> clear_color_;
+#if BUILDFLAG(IS_COBALT)
+    bool needs_backdrop_isolation_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
   };
 
   class GPU_GLES2_EXPORT ScopedWriteAccess
@@ -1132,7 +1143,12 @@ class GPU_GLES2_EXPORT RasterImageRepresentation
 
  protected:
   virtual cc::PaintOpBuffer* BeginReadAccess(
-      std::optional<SkColor4f>& clear_color) = 0;
+      std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+      ,
+      bool* needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+      ) = 0;
   virtual void EndReadAccess() = 0;
   virtual cc::PaintOpBuffer* BeginWriteAccess(
       scoped_refptr<SharedContextState> context_state,

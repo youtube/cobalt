@@ -12,6 +12,7 @@
 
 #include "base/check.h"
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "components/viz/common/resources/shared_image_format.h"
 #include "components/viz/common/resources/transferable_resource.h"
 #include "components/viz/service/viz_service_export.h"
@@ -108,6 +109,12 @@ class VIZ_SERVICE_EXPORT ExternalUseClient {
     void set_clear_color(const std::optional<SkColor4f>& color) {
       clear_color_ = color;
     }
+#if BUILDFLAG(IS_COBALT)
+    bool needs_backdrop_isolation() const { return needs_backdrop_isolation_; }
+    void set_needs_backdrop_isolation(bool needs_isolation) {
+      needs_backdrop_isolation_ = needs_isolation;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
 
    private:
     gpu::Mailbox mailbox_;
@@ -133,6 +140,9 @@ class VIZ_SERVICE_EXPORT ExternalUseClient {
     std::vector<skgpu::graphite::TextureInfo> texture_infos_;
     raw_ptr<const cc::PaintOpBuffer> paint_op_buffer_ = nullptr;
     std::optional<SkColor4f> clear_color_;
+#if BUILDFLAG(IS_COBALT)
+    bool needs_backdrop_isolation_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
   };
 
   // If |maybe_concurrent_reads| is true then there can be concurrent reads to

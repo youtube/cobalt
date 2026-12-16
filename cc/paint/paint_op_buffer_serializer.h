@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/memory/stack_allocated.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_op.h"
 #include "cc/paint/paint_op_buffer.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -55,6 +56,12 @@ class CC_PAINT_EXPORT PaintOpBufferSerializer {
     bool requires_clear = true;
     // If clearing is needed, the color to clear to.
     SkColor4f background_color = SkColors::kTransparent;
+#if BUILDFLAG(IS_COBALT)
+    // When serializing a non-opaque RawDraw tile that will be replayed directly
+    // onto the display canvas without a saveLayer, omit the transparent kSrc
+    // clear preamble so it does not erase layers behind the tile.
+    bool skip_transparent_clear = false;
+#endif  // BUILDFLAG(IS_COBALT)
   };
   // Serialize the buffer with a preamble. This function wraps the buffer in a
   // save/restore and includes any translations, scales, and clearing as

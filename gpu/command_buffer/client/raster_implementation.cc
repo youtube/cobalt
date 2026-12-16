@@ -1603,6 +1603,12 @@ void RasterImplementation::WritePixelsYUV(const gpu::Mailbox& dest_mailbox,
       plane_offsets[1], plane_offsets[2], plane_offsets[3], dest_mailbox.name);
 }
 
+#if BUILDFLAG(IS_COBALT)
+void RasterImplementation::SetNextRasterIsRawDraw(bool is_raw_draw) {
+  next_raster_is_raw_draw_ = is_raw_draw;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 void RasterImplementation::BeginRasterCHROMIUM(
     SkColor4f sk_color_4f,
     GLboolean needs_clear,
@@ -1622,6 +1628,10 @@ void RasterImplementation::BeginRasterCHROMIUM(
 
   raster_properties_.emplace(sk_color_4f, can_use_lcd_text,
                              color_space.ToSkColorSpace());
+#if BUILDFLAG(IS_COBALT)
+  raster_properties_->is_raw_draw = std::exchange(next_raster_is_raw_draw_,
+                                                  false);
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void RasterImplementation::RasterCHROMIUM(
@@ -1651,7 +1661,12 @@ void RasterImplementation::RasterCHROMIUM(
   // that if there is nothing to draw, but a clear is required, then those
   // commands would be serialized in the preamble and it's important to play
   // those back.
-  if (temp_raster_offsets_.empty() && !requires_clear) {
+  if (temp_raster_offsets_.empty() &&
+      (!requires_clear
+#if BUILDFLAG(IS_COBALT)
+       || raster_properties_->is_raw_draw
+#endif  // BUILDFLAG(IS_COBALT)
+       )) {
     return;
   }
 
@@ -1679,6 +1694,9 @@ void RasterImplementation::RasterCHROMIUM(
   preamble.post_scale = post_scale;
   preamble.requires_clear = requires_clear;
   preamble.background_color = raster_properties_->background_color;
+#if BUILDFLAG(IS_COBALT)
+  preamble.skip_transparent_clear = raster_properties_->is_raw_draw;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Wrap the provided provider in a stashing provider so that we can delay
   // unrefing images until we have serialized dependent commands.

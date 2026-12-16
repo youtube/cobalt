@@ -11,6 +11,7 @@
 #include "base/containers/flat_map.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
+#include "build/build_config.h"
 #include "gpu/command_buffer/client/interface_base.h"
 #include "gpu/command_buffer/common/raster_cmd_enums.h"
 #include "gpu/command_buffer/common/sync_token.h"
@@ -83,6 +84,11 @@ class RasterInterface : public InterfaceBase {
                               const SkYUVAPixmaps& src_yuv_pixmap) = 0;
 
   // OOP-Raster
+#if BUILDFLAG(IS_COBALT)
+  // Hints whether the immediately following BeginRasterCHROMIUM targets a
+  // RawDraw backing. Consumed (and reset to false) by BeginRasterCHROMIUM.
+  virtual void SetNextRasterIsRawDraw(bool is_raw_draw) {}
+#endif  // BUILDFLAG(IS_COBALT)
 
   // msaa_sample_count has no effect unless msaa_mode is set to kMSAA
   virtual void BeginRasterCHROMIUM(SkColor4f sk_color_4f,

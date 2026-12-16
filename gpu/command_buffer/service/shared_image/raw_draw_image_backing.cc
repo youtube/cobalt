@@ -21,7 +21,12 @@
 #include "third_party/skia/include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "third_party/skia/include/private/chromium/GrPromiseImageTexture.h"
 #if BUILDFLAG(IS_COBALT)
+#include <vector>
+
 #include "base/metrics/field_trial_params.h"
+#include "cc/paint/display_item_list.h"
+#include "cc/paint/paint_op.h"
+#include "cc/paint/paint_op_buffer_iterator.h"
 #include "ui/base/ui_base_features.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -30,10 +35,110 @@ namespace gpu {
 #if BUILDFLAG(IS_COBALT)
 namespace {
 
+constexpr int kMaxBackdropIsolationRecursionDepth = 64;
+
 // Controls whether tiles containing SaveLayerOps fall back to a persistent
 // GPU texture on Cobalt instead of replaying inline onto the display canvas.
 const base::FeatureParam<bool> kRawDrawCacheSaveLayer{&features::kRawDraw,
                                                       "CacheSaveLayer", false};
+
+bool NeedsBackdropIsolationImpl(const cc::PaintOpBuffer& buffer, int depth) {
+  if (depth > kMaxBackdropIsolationRecursionDepth) {
+    return true;
+  }
+  auto has_non_src_over = [](const cc::CorePaintFlags& flags) {
+    return flags.getBlendMode() != SkBlendMode::kSrcOver;
+  };
+  std::vector<bool> save_is_layer;
+  save_is_layer.reserve(16);
+  size_t save_layer_depth = 0;
+  for (const cc::PaintOp& op : buffer) {
+    switch (op.GetType()) {
+      case cc::PaintOpType::kSave:
+        save_is_layer.push_back(false);
+        break;
+      case cc::PaintOpType::kSaveLayer:
+        if (save_layer_depth == 0 &&
+            has_non_src_over(static_cast<const cc::SaveLayerOp&>(op).flags)) {
+          return true;
+        }
+        save_is_layer.push_back(true);
+        ++save_layer_depth;
+        break;
+      case cc::PaintOpType::kSaveLayerAlpha:
+        save_is_layer.push_back(true);
+        ++save_layer_depth;
+        break;
+      case cc::PaintOpType::kSaveLayerFilters:
+        if (save_layer_depth == 0) {
+          return true;
+        }
+        save_is_layer.push_back(true);
+        ++save_layer_depth;
+        break;
+      case cc::PaintOpType::kRestore:
+        if (!save_is_layer.empty()) {
+          if (save_is_layer.back()) {
+            --save_layer_depth;
+          }
+          save_is_layer.pop_back();
+        }
+        break;
+      case cc::PaintOpType::kDrawColor:
+        if (save_layer_depth == 0 &&
+            static_cast<const cc::DrawColorOp&>(op).mode !=
+                SkBlendMode::kSrcOver) {
+          return true;
+        }
+        break;
+      case cc::PaintOpType::kDrawArcLite:
+        if (save_layer_depth == 0 &&
+            has_non_src_over(
+                static_cast<const cc::DrawArcLiteOp&>(op).core_paint_flags)) {
+          return true;
+        }
+        break;
+      case cc::PaintOpType::kDrawLineLite:
+        if (save_layer_depth == 0 &&
+            has_non_src_over(
+                static_cast<const cc::DrawLineLiteOp&>(op).core_paint_flags)) {
+          return true;
+        }
+        break;
+      case cc::PaintOpType::kDrawRecord:
+        if (save_layer_depth == 0 &&
+            NeedsBackdropIsolationImpl(
+                static_cast<const cc::DrawRecordOp&>(op).record.buffer(),
+                depth + 1)) {
+          return true;
+        }
+        break;
+      case cc::PaintOpType::kDrawScrollingContents: {
+        const auto& scroll_op =
+            static_cast<const cc::DrawScrollingContentsOp&>(op);
+        if (save_layer_depth == 0 && scroll_op.display_item_list &&
+            NeedsBackdropIsolationImpl(
+                scroll_op.display_item_list->paint_op_buffer(), depth + 1)) {
+          return true;
+        }
+        break;
+      }
+      case cc::PaintOpType::kDrawSkottie:
+        if (save_layer_depth == 0) {
+          return true;
+        }
+        break;
+      default:
+        if (save_layer_depth == 0 && op.IsPaintOpWithFlags() &&
+            has_non_src_over(
+                static_cast<const cc::PaintOpWithFlags&>(op).flags)) {
+          return true;
+        }
+        break;
+    }
+  }
+  return false;
+}
 
 }  // namespace
 #endif  // BUILDFLAG(IS_COBALT)
@@ -63,8 +168,19 @@ class RawDrawImageBacking::RasterRawDrawImageRepresentation
   }
 
   cc::PaintOpBuffer* BeginReadAccess(
-      std::optional<SkColor4f>& clear_color) override {
-    return raw_draw_backing()->BeginRasterReadAccess(clear_color);
+      std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+      ,
+      bool* needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+      ) override {
+    return raw_draw_backing()->BeginRasterReadAccess(
+        clear_color
+#if BUILDFLAG(IS_COBALT)
+        ,
+        needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+    );
   }
 
   void EndReadAccess() override { raw_draw_backing()->EndReadAccess(); }
@@ -161,6 +277,14 @@ void RawDrawImageBacking::Update(std::unique_ptr<gfx::GpuFence> in_fence) {
   NOTIMPLEMENTED();
 }
 
+#if BUILDFLAG(IS_COBALT)
+// static
+bool RawDrawImageBacking::NeedsBackdropIsolation(
+    const cc::PaintOpBuffer& buffer) {
+  return NeedsBackdropIsolationImpl(buffer, /*depth=*/0);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 std::unique_ptr<RasterImageRepresentation> RawDrawImageBacking::ProduceRaster(
     SharedImageManager* manager,
     MemoryTypeTracker* tracker) {
@@ -192,6 +316,9 @@ void RawDrawImageBacking::ResetPaintOpBuffer() {
   }
 
   clear_color_.reset();
+#if BUILDFLAG(IS_COBALT)
+  needs_backdrop_isolation_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
   paint_op_buffer_->Reset();
 
   if (paint_op_release_callback_)
@@ -317,6 +444,10 @@ void RawDrawImageBacking::EndRasterWriteAccess(base::OnceClosure callback) {
   DCHECK(!paint_op_release_callback_);
 
   is_write_ = false;
+#if BUILDFLAG(IS_COBALT)
+  needs_backdrop_isolation_ =
+      paint_op_buffer_ && NeedsBackdropIsolation(*paint_op_buffer_);
+#endif  // BUILDFLAG(IS_COBALT)
 
   // If |paint_op_buffer_| contains SaveLayerOps, it usually means a SVG image
   // is drawn. For some complex SVG re-rasterizing is expensive, it causes
@@ -343,7 +474,12 @@ void RawDrawImageBacking::EndRasterWriteAccess(base::OnceClosure callback) {
 }
 
 cc::PaintOpBuffer* RawDrawImageBacking::BeginRasterReadAccess(
-    std::optional<SkColor4f>& clear_color) {
+    std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+    ,
+    bool* needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+) {
   // paint ops will be read on compositor thread, so do not check thread with
   // DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   AutoLock auto_lock(this);
@@ -380,6 +516,11 @@ cc::PaintOpBuffer* RawDrawImageBacking::BeginRasterReadAccess(
   }
 
   clear_color = clear_color_;
+#if BUILDFLAG(IS_COBALT)
+  if (needs_backdrop_isolation) {
+    *needs_backdrop_isolation = needs_backdrop_isolation_;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   return base::OptionalToPtr(paint_op_buffer_);
 }
 
