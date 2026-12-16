@@ -15,6 +15,10 @@
 import("//cobalt/build/modular_executable.gni")
 import("//testing/test.gni")
 
+if (is_android) {
+  import("//build/config/android/rules.gni")
+}
+
 if (is_cobalt_hermetic_build) {
   _benchmark_type = "modular_executable"
 } else {
@@ -191,6 +195,62 @@ test("media_benchmarks") {
     deps += [ "//cobalt/android:cobalt_testing_java" ]
     android_manifest_template =
         "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
+if (is_android) {
+  jinja_template("player_endurance_tests_manifest") {
+    testonly = true
+    input = "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+    includes =
+        [ "//testing/android/native_test/java/AndroidManifest.xml.jinja2" ]
+    output = "$target_gen_dir/player_endurance_tests/AndroidManifest.xml"
+    variables = [
+      "is_component_build=${is_component_build}",
+      "native_library_name=player_endurance_tests__library",
+      "use_native_activity=false",
+      "allow_cleartext_traffic=false",
+      "activity_launch_mode=singleTask",
+      "activity_config_changes=keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density",
+    ]
+  }
+}
+
+# Disabled-by-default SbPlayer endurance and stress tests; see
+# player/player_endurance_test.cc and player/README.md for how to run them.
+test("player_endurance_tests") {
+  testonly = true
+
+  sources = [
+    "player/endurance_player_driver.cc",
+    "player/endurance_player_driver.h",
+    "player/endurance_stress_support.h",
+    "player/player_endurance_test.cc",
+  ]
+
+  deps = cobalt_platform_dependencies + [
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
+           "//starboard/common",
+           "//starboard/shared/starboard/media:media_util",
+           "//starboard/shared/starboard/player:player_test_data",
+           "//starboard/shared/starboard/player:video_dmp",
+           "//starboard/testing:fake_graphics_context_provider",
+           "//testing/gtest",
+         ]
+
+  if (is_android) {
+    deps += [
+      "//cobalt/android:cobalt_testing_java",
+      "//starboard/shared/starboard:feature_list",
+      "//starboard/testing:scoped_feature_list",
+      "//third_party/jni_zero",
+    ]
+    android_manifest =
+        "$target_gen_dir/player_endurance_tests/AndroidManifest.xml"
+    android_manifest_dep = ":player_endurance_tests_manifest"
   }
 
   configs += [ "//starboard/build/config:starboard_implementation" ]
