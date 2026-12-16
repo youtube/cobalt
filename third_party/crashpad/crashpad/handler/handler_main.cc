@@ -20,7 +20,6 @@
 #include <stdlib.h>
 #include <sys/types.h>
 
-#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -35,11 +34,9 @@
 #include "base/metrics/persistent_histogram_allocator.h"
 #include "base/scoped_generic.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "client/crash_report_database.h"
-#include "client/crashpad_client.h"
 #include "client/crashpad_info.h"
 #include "client/prune_crash_reports.h"
 #include "client/simple_string_dictionary.h"
@@ -49,7 +46,6 @@
 #include "util/file/file_io.h"
 #include "util/misc/address_types.h"
 #include "util/misc/metrics.h"
-#include "util/misc/paths.h"
 #include "util/numeric/in_range_cast.h"
 #include "util/stdlib/map_insert.h"
 #include "util/stdlib/string_number_conversion.h"
@@ -91,6 +87,14 @@
 #if BUILDFLAG(IS_COBALT)
 #include <functional>
 #endif
+
+#if !BUILDFLAG(IS_STARBOARD)
+#include <algorithm>
+
+#include "base/strings/stringprintf.h"
+#include "client/crashpad_client.h"
+#include "util/misc/paths.h"
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
 namespace crashpad {
 
@@ -378,6 +382,7 @@ void HandleTerminateSignal(int sig, siginfo_t* siginfo, void* context) {
   Signals::RestoreHandlerAndReraiseSignalOnReturn(siginfo, nullptr);
 }
 
+#if !BUILDFLAG(IS_STARBOARD)
 void ReinstallCrashHandler() {
   // This is used to re-enable the metrics-recording crash handler after
   // MonitorSelf() sets up a Crashpad exception handler. On macOS, the
@@ -386,6 +391,7 @@ void ReinstallCrashHandler() {
   // On Linux, the signal handler installed by StartHandler() restores the
   // previously installed signal handler by default.
 }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
 void InstallCrashHandler() {
   Signals::InstallCrashHandlers(HandleCrashSignal, 0, nullptr);
@@ -481,6 +487,7 @@ void InstallCrashHandler() {
 
 #endif  // BUILDFLAG(IS_APPLE)
 
+#if !BUILDFLAG(IS_STARBOARD)
 void MonitorSelf(const Options& options) {
   base::FilePath executable_path;
   if (!Paths::Executable(&executable_path)) {
@@ -541,6 +548,7 @@ void MonitorSelf(const Options& options) {
   // process is terminated.
   ReinstallCrashHandler();
 }
+#endif  // !BUILDFLAG(IS_STARBOARD)
 
 class ScopedStoppable {
  public:
@@ -1034,7 +1042,11 @@ int HandlerMain(int argc,
 #endif  // BUILDFLAG(IS_APPLE)
 
   if (options.monitor_self) {
+#if !BUILDFLAG(IS_STARBOARD)
     MonitorSelf(options);
+#else
+    LOG(WARNING) << "--monitor-self is not supported on Starboard";
+#endif  // !BUILDFLAG(IS_STARBOARD)
   }
 
   if (!options.monitor_self_annotations.empty()) {
