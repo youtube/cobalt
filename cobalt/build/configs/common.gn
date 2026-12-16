@@ -117,3 +117,12 @@ enable_media_remoting_rpc = false
 
 # Disable Skia PDF support on Cobalt (omits Skia PDF and HarfBuzz subsetting).
 skia_support_pdf = false
+
+# Disable unused networking features to save binary size (b/597403151):
+# - Device Bound Session Credentials (desktop-only; already false on Android).
+# - Experimental SQL HTTP disk cache backend (disabled on CastOS/Cast Android
+#   for binary size; see crbug.com/422065015).
+# - Kerberos auth (already false on Linux Cobalt, iOS, and Cast).
+enable_device_bound_sessions = false
+enable_disk_cache_sql_backend = false
+use_kerberos = false
