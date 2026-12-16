@@ -28,7 +28,6 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/thread_annotations.h"
 #include "base/timer/timer.h"
-#include "cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client.h"
 #include "cobalt/common/cobalt_thread_checker.h"
 #include "cobalt/media/service/mojom/platform_window_provider.mojom.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
@@ -191,24 +190,6 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // params for Cobalt experiments.
   void SetUpCobaltFeaturesAndParams(base::FeatureList* feature_list);
 
-  void WillCreateURLLoaderFactory(
-      content::BrowserContext* browser_context,
-      content::RenderFrameHost* frame,
-      int render_process_id,
-      URLLoaderFactoryType type,
-      const url::Origin& request_initiator,
-      const net::IsolationInfo& isolation_info,
-      std::optional<int64_t> navigation_id,
-      ukm::SourceIdObj ukm_source_id,
-      network::URLLoaderFactoryBuilder& factory_builder,
-      mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
-          header_client,
-      bool* bypass_redirect_checks,
-      bool* disable_secure_dns,
-      network::mojom::URLLoaderFactoryOverridePtr* factory_override,
-      scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner)
-      override;
-
   // Returns the StoragePartition of the primary main frame, or nullptr if there
   // is no WebContents yet.
   content::StoragePartition* GetPrimaryStoragePartition();
@@ -318,8 +299,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       network::mojom::NetworkContextParams* network_context_params);
 
   // Populates `network_context_params->cobalt_extra_request_headers` from
-  // `CobaltHeaderValueProvider` when `kCobaltSkipTrustedHeaderClient` is
-  // enabled.
+  // `CobaltHeaderValueProvider`.
   static void PopulateCobaltExtraRequestHeaders(
       network::mojom::NetworkContextParams* network_context_params);
 
