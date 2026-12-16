@@ -105,10 +105,31 @@ public class CobaltTestActivity extends Activity {
 
   /** Records the loss of the tracked surface, if it was live. */
   private static void markSurfaceLostIfLive() {
-    sSurfaceTriggerState.updateAndGet(state ->
-        (state & SURFACE_STATE_LIVE_BIT) != 0L
-            ? (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT
-            : state);
+    sSurfaceTriggerState.updateAndGet(state -> {
+      if ((state & SURFACE_STATE_LIVE_BIT) == 0L) {
+        return state;
+      }
+      return (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT;
+    });
+  }
+
+  /** Records that the tracked surface became live, bumping generation if previously lost. */
+  private static void onActiveSurfaceCreated() {
+    sSurfaceTriggerState.updateAndGet(state -> {
+      if ((state & SURFACE_STATE_EVER_LOST_BIT) == 0L) {
+        return state | SURFACE_STATE_LIVE_BIT;
+      }
+      long nextGen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
+      return (nextGen << SURFACE_STATE_GENERATION_SHIFT)
+          | SURFACE_STATE_EVER_LOST_BIT
+          | SURFACE_STATE_LIVE_BIT;
+    });
+  }
+
+  /** Records that the tracked surface was destroyed. */
+  private static void onActiveSurfaceDestroyed() {
+    sSurfaceTriggerState.updateAndGet(
+        state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
   }
 
   @Override
@@ -159,41 +180,32 @@ public class CobaltTestActivity extends Activity {
       markSurfaceLostIfLive();
     }
     sActiveSurfaceHolder = mSurfaceHolder;
-    videoSurfaceView
-        .getHolder()
-        .addCallback(
-            new SurfaceHolder.Callback() {
-              @Override
-              public void surfaceCreated(SurfaceHolder holder) {
-                if (holder == sActiveSurfaceHolder) {
-                  sSurfaceTriggerState.updateAndGet(state -> {
-                    long next = state | SURFACE_STATE_LIVE_BIT;
-                    if ((state & SURFACE_STATE_EVER_LOST_BIT) != 0L) {
-                      long gen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
-                      next =
-                          (gen << SURFACE_STATE_GENERATION_SHIFT)
-                              | SURFACE_STATE_EVER_LOST_BIT
-                              | SURFACE_STATE_LIVE_BIT;
-                    }
-                    return next;
-                  });
-                }
-                mVideoSurfaceCreated = true;
-                maybePostTests();
-              }
-
-              @Override
-              public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
-
-              @Override
-              public void surfaceDestroyed(SurfaceHolder holder) {
-                if (holder == sActiveSurfaceHolder) {
-                  sSurfaceTriggerState.updateAndGet(
-                      state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
-                }
-              }
-            });
+    mSurfaceHolder.addCallback(createSurfaceCallback());
     setContentView(videoSurfaceView);
+  }
+
+  private SurfaceHolder.Callback createSurfaceCallback() {
+    return new SurfaceHolder.Callback() {
+      @Override
+      public void surfaceCreated(SurfaceHolder holder) {
+        if (holder == sActiveSurfaceHolder) {
+          onActiveSurfaceCreated();
+        }
+        mVideoSurfaceCreated = true;
+        maybePostTests();
+      }
+
+      @Override
+      public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+
+      @Override
+      public void surfaceDestroyed(SurfaceHolder holder) {
+        if (holder != sActiveSurfaceHolder) {
+          return;
+        }
+        onActiveSurfaceDestroyed();
+      }
+    };
   }
 
   @Override
@@ -202,25 +214,27 @@ public class CobaltTestActivity extends Activity {
     mStarted = true;
     mHandler.postDelayed(
         () -> {
-          if (!mVideoSurfaceCreated && !sTestsPosted) {
-            Log.w(TAG, "Video surface not created, running tests without it.");
-            mVideoSurfaceCreated = true;
-            maybePostTests();
+          if (mVideoSurfaceCreated || sTestsPosted) {
+            return;
           }
+          Log.w(TAG, "Video surface not created, running tests without it.");
+          mVideoSurfaceCreated = true;
+          maybePostTests();
         },
         VIDEO_SURFACE_TIMEOUT_MS);
     maybePostTests();
   }
 
   private void maybePostTests() {
-    if (!isFinishing()
-        && !isDestroyed()
-        && mStarted
-        && mVideoSurfaceCreated
-        && mDrmProvisioningComplete
-        && !sTestsPosted) {
-      postTests();
+    if (isFinishing()
+        || isDestroyed()
+        || !mStarted
+        || !mVideoSurfaceCreated
+        || !mDrmProvisioningComplete
+        || sTestsPosted) {
+      return;
     }
+    postTests();
   }
 
   private void postTests() {
