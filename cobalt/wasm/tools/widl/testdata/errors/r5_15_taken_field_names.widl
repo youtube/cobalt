@@ -1,0 +1,16 @@
+// expect: 9: error: [R5.15]
+// expect: 10: error: [R5.15]
+// expect: 11: error: [R5.15]
+// expect: 12: error: [R5.15]
+// expect: 13: error: [R5.15]
+// expect: 14: error: [R5.15]
+// expect: 15: error: [R5.15]
+interface r5_15_taken_field_names {
+struct S1 { uint32_t size_t; };
+struct S2 { uint32_t errno; };
+struct S3 { uint32_t stdin; };
+struct S4 { uint32_t stdout; };
+struct S5 { uint32_t stderr; };
+struct S6 { uint32_t linux; };
+struct S7 { uint32_t unix; };
+}

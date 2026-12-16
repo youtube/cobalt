@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.1]
+interface r7_1_import_missing_parens {
+MODULE_IMPORT void tick;
+}
