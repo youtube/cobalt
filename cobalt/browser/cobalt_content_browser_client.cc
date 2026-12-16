@@ -1134,10 +1134,10 @@ void CobaltContentBrowserClient::ConfigureSSLConfig(
 void CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(
     network::mojom::NetworkContextParams* network_context_params) {
   // Hand the client hint headers to the network service once, so it can add
-  // them to every request itself. The values are captured here, when the
-  // NetworkContext is created. This works because all of them are set before
-  // the browser starts. If a value ever needs to change at runtime, add a
-  // NetworkContext setter for it, like SetAcceptLanguage().
+  // them to potentially trustworthy URLLoader requests itself. The values are
+  // captured here, when the NetworkContext is created. This works because all
+  // of them are set before the browser starts. If a value ever needs to change
+  // at runtime, add a NetworkContext setter for it, like SetAcceptLanguage().
   for (const auto& [name, value] :
        browser::CobaltHeaderValueProvider::GetInstance()->GetHeaderValues()) {
     network_context_params->cobalt_extra_request_headers.emplace(name, value);
