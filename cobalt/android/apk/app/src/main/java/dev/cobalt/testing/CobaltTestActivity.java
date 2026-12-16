@@ -32,6 +32,7 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.JNIUtils;
 import org.chromium.base.metrics.UmaRecorderHolder;
 import org.chromium.native_test.NativeUnitTest;
+import org.jni_zero.CalledByNative;
 
 /**
  * CobaltTestActivity is a custom activity used to run native unit tests on Android, in place of
@@ -82,9 +83,68 @@ public class CobaltTestActivity extends Activity {
   private static boolean sTestsPosted;
 
   private final Handler mHandler = new Handler(Looper.getMainLooper());
+  private SurfaceHolder mSurfaceHolder;
   private boolean mVideoSurfaceCreated;
   private boolean mDrmProvisioningComplete;
   private boolean mStarted;
+
+  // Surface-return trigger state for SbPlayerEnduranceTest
+  // (--endurance_start_trigger=surface), updated on the UI thread via a
+  // SurfaceHolder.Callback registered after VideoSurfaceView's own callback.
+  private static final Object sSurfaceStateLock = new Object();
+  private static boolean sSurfaceLive;
+  private static boolean sSurfaceEverLost;
+  private static long sSurfaceReturnGeneration;
+  private static volatile SurfaceHolder sActiveSurfaceHolder;
+
+  /**
+   * Returns {@code {live (0/1), everLost (0/1), returnGeneration}} for native endurance tests.
+   *
+   * <p>Thread-safe; may be called from any attached native thread.
+   */
+  @CalledByNative
+  public static long[] getSurfaceTriggerState() {
+    synchronized (sSurfaceStateLock) {
+      return new long[] {
+        sSurfaceLive ? 1L : 0L, sSurfaceEverLost ? 1L : 0L, sSurfaceReturnGeneration,
+      };
+    }
+  }
+
+  /** Records the loss of the tracked surface, if it was live. */
+  private static void markSurfaceLostIfLive() {
+    synchronized (sSurfaceStateLock) {
+      if (!sSurfaceLive) {
+        return;
+      }
+      sSurfaceLive = false;
+      sSurfaceEverLost = true;
+    }
+  }
+
+  /** Records that the tracked surface became live, bumping generation if previously lost. */
+  private static void onSurfaceCreated(SurfaceHolder holder) {
+    if (holder != sActiveSurfaceHolder) {
+      return;
+    }
+    synchronized (sSurfaceStateLock) {
+      sSurfaceLive = true;
+      if (sSurfaceEverLost) {
+        sSurfaceReturnGeneration++;
+      }
+    }
+  }
+
+  /** Records that the tracked surface was destroyed. */
+  private static void onSurfaceDestroyed(SurfaceHolder holder) {
+    if (holder != sActiveSurfaceHolder) {
+      return;
+    }
+    synchronized (sSurfaceStateLock) {
+      sSurfaceLive = false;
+      sSurfaceEverLost = true;
+    }
+  }
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -128,12 +188,20 @@ public class CobaltTestActivity extends Activity {
 
     // Run the tests once the surface is created.
     VideoSurfaceView videoSurfaceView = new VideoSurfaceView(this);
+    mSurfaceHolder = videoSurfaceView.getHolder();
+    if (sActiveSurfaceHolder != null && sActiveSurfaceHolder != mSurfaceHolder) {
+      // A recreated activity replaces the tracked surface. The old surface's surfaceDestroyed()
+      // is ignored from now on, so record the loss here.
+      markSurfaceLostIfLive();
+    }
+    sActiveSurfaceHolder = mSurfaceHolder;
     videoSurfaceView
         .getHolder()
         .addCallback(
             new SurfaceHolder.Callback() {
               @Override
               public void surfaceCreated(SurfaceHolder holder) {
+                onSurfaceCreated(holder);
                 mVideoSurfaceCreated = true;
                 maybePostTests();
               }
@@ -142,7 +210,9 @@ public class CobaltTestActivity extends Activity {
               public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
               @Override
-              public void surfaceDestroyed(SurfaceHolder holder) {}
+              public void surfaceDestroyed(SurfaceHolder holder) {
+                onSurfaceDestroyed(holder);
+              }
             });
     setContentView(videoSurfaceView);
   }
@@ -150,6 +220,9 @@ public class CobaltTestActivity extends Activity {
   @Override
   public void onStart() {
     super.onStart();
+    if (sActiveSurfaceHolder == null && mSurfaceHolder != null) {
+      sActiveSurfaceHolder = mSurfaceHolder;
+    }
     mStarted = true;
     mHandler.postDelayed(
         () -> {
@@ -186,6 +259,11 @@ public class CobaltTestActivity extends Activity {
     // may still be running and a recreated activity reuses it.
     if (sActivityHolder.get() == this) {
       sActivityHolder.set(null);
+    }
+    if (sActiveSurfaceHolder == mSurfaceHolder) {
+      // surfaceDestroyed() may only be dispatched after this point, when it is ignored.
+      markSurfaceLostIfLive();
+      sActiveSurfaceHolder = null;
     }
     super.onDestroy();
   }
