@@ -78,6 +78,9 @@
 // Skip `bkpt #0` and go directly to `udf #0` (SIGILL). On some 32-bit ARM
 // Linux kernels, `bkpt` can spin endlessly instead of delivering a fatal
 // signal (b/593449641).
+// Although `IS_STARBOARD` is handled by the override above, the condition is
+// kept here for consistency with the other `immediate_crash.h` files and as a
+// safeguard if that override is ever removed (as in base/immediate_crash.h).
 #define TRAP_SEQUENCE1_() asm volatile("udf #0")
 #define TRAP_SEQUENCE2_() asm volatile("")
 #else
