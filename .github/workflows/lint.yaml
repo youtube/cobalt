@@ -118,6 +118,9 @@ jobs:
           export SKIP=chromium-pre-commit
           pre-commit install --hook-type pre-commit --hook-type pre-push
           pre-commit run --show-diff-on-failure --color=always --from-ref HEAD~1 --to-ref HEAD
+      - name: Run GitHub script unit tests
+        run: |
+          python3 -m unittest discover -s .github/scripts -p '*_test.py' -v
 
   check-bug-id:
     name: Bug ID Check

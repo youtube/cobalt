@@ -1,0 +1,9 @@
+{
+  "failing_tests": [
+    "SkFontMgrCobaltTest.CssFontFamilyFallbackSimulation",
+    "SkFontMgrCobaltTest.CursiveBold",
+    "SkFontMgrCobaltTest.GenericFontFamiliesMatchSuccessfully",
+    "SkFontMgrCobaltTest.LimitedFontPackageLastResortFallbackSimulation",
+    "SkFontMgrCobaltTest.SyntheticBoldIgnoredWhenDisabledInFontsXml"
+  ]
+}

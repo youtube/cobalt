@@ -38,11 +38,18 @@ namespace starboard {
 // thread.
 class AudioRendererSinkAndroid final : public AudioRendererSinkImpl {
  public:
+  enum class NdkAudioPullSinkMode {
+    kDisabled,
+    kLowLatency,
+    kPerformanceModeNone,
+  };
+
   struct Options {
     std::optional<int> tunnel_mode_audio_session_id;
     bool enable_video_renderer_vsp_adjustment = false;
     bool allow_flush_during_seek = false;
-    bool enable_ndk_audio_pull_sink = false;
+    NdkAudioPullSinkMode ndk_audio_pull_sink_mode =
+        NdkAudioPullSinkMode::kDisabled;
     AudioTrackAudioSinkType::Options audio_track_options;
   };
 

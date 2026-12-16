@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -251,10 +250,10 @@ void VideoRendererImpl::Seek(int64_t seek_to_time) {
   pending_input_buffers_.clear();
   pending_end_of_stream_ = false;
 
-  auto preroll_timeout = decoder_->GetPrerollTimeout();
-  if (preroll_timeout != std::numeric_limits<int64_t>::max()) {
-    Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this),
-             preroll_timeout);
+  if (auto preroll_deadline_us = decoder_->GetPrerollDeadlineUs()) {
+    const int64_t delay_us =
+        std::max<int64_t>(0, *preroll_deadline_us - CurrentMonotonicTime());
+    Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this), delay_us);
   }
 
   std::scoped_lock lock(decoder_frames_mutex_, sink_frames_mutex_);

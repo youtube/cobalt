@@ -59,6 +59,10 @@ inline constexpr char kSbAudioSinkDestroyHistogram[] =
 inline constexpr char kSbAudioSinkGetMinBufferSizeInFramesHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames";
 
+// Latency of SbDrmGetMetrics().
+inline constexpr char kSbDrmGetMetricsHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmGetMetrics";
+
 // Latency of SbMediaCanPlayMimeAndKeySystem(). Subsampled at 10% to target ~1
 // sample per video load/switch while keeping hot-path overhead negligible.
 inline constexpr char kSbMediaCanPlayMimeAndKeySystemHistogram[] =
