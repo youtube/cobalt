@@ -125,14 +125,15 @@ def get_rolled_source_items(rev_range):
 
 _PR_LABELS_CACHE = {}
 _PR_NUM_BY_SHA_CACHE = {}
-_PR_SHA_BY_NUM_CACHE = {}
+_PRS_WITH_MERGE_SHA = set()
+_CANDIDATE_PR_SEARCH_LIMIT = 1000
 
 
 def clear_pr_caches():
   """Clears cached PR labels and merge-commit SHA mappings."""
   _PR_LABELS_CACHE.clear()
   _PR_NUM_BY_SHA_CACHE.clear()
-  _PR_SHA_BY_NUM_CACHE.clear()
+  _PRS_WITH_MERGE_SHA.clear()
 
 
 def load_pr_labels_from_file(json_path):
@@ -145,22 +146,24 @@ def load_pr_labels_from_file(json_path):
   clear_pr_caches()
   with open(json_path, 'r', encoding='utf-8') as f:
     prs_data = json.load(f)
+  if len(prs_data) >= _CANDIDATE_PR_SEARCH_LIMIT:
+    log(f'::warning::Loaded {len(prs_data)} candidate PRs; the GitHub PR '
+        f'search cap of {_CANDIDATE_PR_SEARCH_LIMIT} may have truncated older '
+        'labeled PRs.')
   for pr in prs_data:
     pr_num = pr.get('number')
     if pr_num is not None:
       labels = {
           label['name']
-          for label in pr.get('labels', [])
+          for label in pr.get('labels') or []
           if isinstance(label, dict) and 'name' in label
       }
       pr_num_int = int(pr_num)
       _PR_LABELS_CACHE[pr_num_int] = labels
-      merge_commit = pr.get('mergeCommit')
-      oid = merge_commit.get('oid') if isinstance(merge_commit, dict) else None
+      oid = (pr.get('mergeCommit') or {}).get('oid')
       if isinstance(oid, str) and oid:
-        oid_lower = oid.lower()
-        _PR_NUM_BY_SHA_CACHE[oid_lower] = str(pr_num_int)
-        _PR_SHA_BY_NUM_CACHE[pr_num_int] = oid_lower
+        _PR_NUM_BY_SHA_CACHE[oid.lower()] = str(pr_num_int)
+        _PRS_WITH_MERGE_SHA.add(pr_num_int)
 
 
 def get_pr_labels(pr_num):
@@ -168,14 +171,16 @@ def get_pr_labels(pr_num):
   return _PR_LABELS_CACHE.get(int(pr_num), set())
 
 
-def get_pr_num_by_sha(sha):
-  """Returns the PR number string for a merge commit SHA, or None."""
-  return _PR_NUM_BY_SHA_CACHE.get(sha.lower())
-
-
-def get_sha_by_pr_num(pr_num):
-  """Returns the lowercase merge commit SHA for a PR number, or None."""
-  return _PR_SHA_BY_NUM_CACHE.get(int(pr_num))
+def resolve_pr_num(sha, fallback_pr_num):
+  """Resolves a PR number by merge SHA, rejecting mismatched fallbacks."""
+  if sha:
+    sha_pr = _PR_NUM_BY_SHA_CACHE.get(sha.lower())
+    if sha_pr is not None:
+      return sha_pr
+  if (fallback_pr_num is not None and
+      int(fallback_pr_num) in _PRS_WITH_MERGE_SHA):
+    return None
+  return fallback_pr_num
 
 
 def get_cherry_pick_metadata(sha, title, pr_num):

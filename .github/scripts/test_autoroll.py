@@ -74,6 +74,20 @@ Critical User Journeys (CUJs) Covered:
   subsequently labeled and cherry-picked into the base PR, autoroll re-evaluates
   the candidate, applies it cleanly to the base PR, and cleans up the obsolete
   local and remote conflict branches.
+- CUJ 17: Skip Paths (Full Mode)
+  Skips source commits that only touch paths or globs passed to `--skip-paths`
+  and cleans up any obsolete conflict branch for them.
+- CUJ 18: Missing `(#PR)` Suffix Resolved by Merge Commit SHA (Label Mode)
+  Resolves labeled PRs without a trailing `(#PR)` subject suffix via
+  `mergeCommit.oid` before deduplication, skips unlabeled commits, handles null
+  `mergeCommit` entries, and stays idempotent across reruns.
+- CUJ 19: Conflicted PR Without `(#PR)` Suffix Uses PR-Numbered Conflict Branch
+  Isolates a conflicted labeled PR missing `(#PR)` onto `-conflict-<PR>` with
+  canonical PR metadata, conflict markers, and preserved cursor.
+- CUJ 20: Mismatched `(#PR)` Subject Attribution and Rejection (Label Mode)
+  Attributes commits with a mismatched trailing `(#PR)` (such as labeled revert
+  PRs) to the SHA-matched PR while preserving the original subject, and rejects
+  unlabeled reverts or cross-branch PRs whose recorded merge SHA differs.
 
 Integration Test Guidelines:
 - All integration tests MUST verify the branch state after the SUT finishes:
@@ -1282,11 +1296,27 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
 
-  # User journey: A contributor merges a cp-27.lts PR via auto-squash with a
-  # custom commit headline omitting (#PR). Label-mode autoroll resolves the PR
-  # by mergeCommit SHA, cherry-picks it with canonical PR metadata, skips
-  # unlabeled direct commits and already-cherry-picked SHAs, handles null
-  # mergeCommit entries safely, and stays idempotent on subsequent hourly runs.
+  def _label_roll_args(self, prs_json):
+    """Returns standard CLI args for a 27.lts label-mode autoroll."""
+    return [
+        '--source-branch',
+        'main',
+        '--target-branch',
+        '27.lts',
+        '--autoroll-file',
+        '.github/AUTOROLL',
+        '--max-commits',
+        '10',
+        '--existing-pr-sha',
+        '',
+        '--mode',
+        'label',
+        '--prs-json',
+        prs_json,
+    ]
+
+  # User journey: A contributor auto-squashes a cp-27.lts PR without (#PR);
+  # autoroll still rolls it once with PR metadata and skips unlabeled commits.
   def test_cuj18_label_mode_missing_pr_suffix_resolved_by_sha(self):
     """CUJ 18: Resolves cp-27.lts PR missing (#PR) suffix via mergeCommit."""
     self.init_target_branch('27.lts')
@@ -1317,22 +1347,7 @@ class TestAutorollIntegration(unittest.TestCase):
         },
     )
 
-    args = [
-        '--source-branch',
-        'main',
-        '--target-branch',
-        '27.lts',
-        '--autoroll-file',
-        '.github/AUTOROLL',
-        '--max-commits',
-        '10',
-        '--existing-pr-sha',
-        '',
-        '--mode',
-        'label',
-        '--prs-json',
-        prs_json,
-    ]
+    args = self._label_roll_args(prs_json)
     exit_code, stdout, _ = self.run_autoroll(args)
     self.assertEqual(exit_code, 0)
     self.assertEqual(stdout.strip(), '- #101')
@@ -1356,10 +1371,8 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertEqual(len(self.get_branch_commit_titles('27.lts')), 1)
     self.assert_working_tree_clean()
 
-  # User journey: A cp-27.lts PR merged without a trailing (#PR) suffix hits a
-  # merge conflict on 27.lts. The autoroller isolates it onto a PR-numbered
-  # conflict branch (-conflict-<PR>) with canonical PR metadata rather than a
-  # short-SHA branch name.
+  # User journey: A cp-27.lts PR without (#PR) conflicts on 27.lts and is
+  # isolated on a PR-numbered conflict branch rather than a short-SHA branch.
   def test_cuj19_label_mode_missing_pr_suffix_conflict_uses_pr_number(self):
     """CUJ 19: Conflicted PR missing (#PR) suffix uses -conflict-<PR> name."""
     self.commit_file('conflict.txt', 'line 1\nline 2\n', 'Add base file')
@@ -1382,22 +1395,8 @@ class TestAutorollIntegration(unittest.TestCase):
         {101: ['cp-27.lts']},
         pr_sha_map={101: sha101},
     )
-    exit_code, stdout, _ = self.run_autoroll([
-        '--source-branch',
-        'main',
-        '--target-branch',
-        '27.lts',
-        '--autoroll-file',
-        '.github/AUTOROLL',
-        '--max-commits',
-        '10',
-        '--existing-pr-sha',
-        '',
-        '--mode',
-        'label',
-        '--prs-json',
-        prs_json,
-    ])
+    args = self._label_roll_args(prs_json)
+    exit_code, stdout, _ = self.run_autoroll(args)
     self.assertEqual(exit_code, 0)
     self.assertEqual(stdout.strip(), '')
     self.assert_working_tree_clean()
@@ -1405,82 +1404,138 @@ class TestAutorollIntegration(unittest.TestCase):
 
     cb = 'autoroll-main-to-27.lts-conflict-101'
     self.assertIn(cb, self.git('branch', '--list', cb).stdout)
+    self.assert_conflict_branch('27.lts', cb, 101, base_sha)
     cb_subject = self.git('log', '-1', cb, '--format=%s').stdout.strip()
     self.assertEqual(
         cb_subject,
         'CONFLICTED Cherry pick PR #101: Conflicting fix without suffix')
     cb_body = self.git('log', '-1', cb, '--format=%B').stdout
     self.assertIn('Refer to original PR: #101', cb_body)
+    self.assert_idempotent(cb, args)
 
-  # User journey: A revert PR (#200) labeled cp-27.lts is squashed with a
-  # custom headline ending in an already-rolled PR's number, e.g.
-  # Revert "Old change" (#150). Meanwhile, an unlabeled revert (#201) also ends
-  # with (#150), and an unrelated main commit ends with (#9755) matching a
-  # cross-branch cp-27.lts PR. The autoroller rolls #200 (preserving (#150) in
-  # the title) and skips both #201 and the cross-branch false match because
-  # their SHAs contradict the candidate PRs' recorded mergeCommit SHAs.
+  # User journey: A revert or cross-branch commit ends in another PR's (#PR);
+  # autoroll rolls labeled revert #200 and rejects unlabeled/mismatched ones.
   def test_cuj20_label_mode_mismatched_subject_pr_number(self):
     """CUJ 20: Handles mismatched (#PR) subjects and rejects SHA mismatches."""
     self.init_target_branch('27.lts')
     sha150 = self.commit_file('old.txt', 'old\n', 'Old change (#150)')
+    sha151 = self.commit_file('pending.txt', 'pending\n',
+                              'Pending change (#151)')
+    # Unlabeled revert of unrolled #151: fails (gets rolled) without SHA check.
+    self.commit_file('unlabeled_revert_pending.txt', 'unlabeled\n',
+                     'Revert "Pending change" (#151)')
+    sha152 = self.commit_file('rolled.txt', 'rolled\n', 'Rolled change (#152)')
+    # Unlabeled revert of roll-branch #152: duplicates - #152 without SHA check.
+    self.commit_file('unlabeled_revert_rolled.txt', 'unlabeled\n',
+                     'Revert "Rolled change" (#152)')
     sha200 = self.commit_file('revert.txt', 'reverted\n',
                               'Revert "Old change" (#150)')
-    self.commit_file('unlabeled_revert.txt', 'unlabeled\n',
-                     'Revert "Old change" (#150)')
     self.commit_file('cross_branch.txt', 'unrelated\n',
                      'Unrelated main change (#9755)')
 
-    # Simulate #150 already merged onto 27.lts so #200 must not be skipped
-    # via 150 in target_prs.
+    # Put #150 on 27.lts (so #200 must not be skipped via target_prs) and #152
+    # on the open roll branch (already_rolled_prs).
     self.git('checkout', '27.lts')
     self.commit_file(
         'old.txt', 'old\n',
         f'Cherry pick PR #150: Old change\n\nRefer to original PR: #150\n\n'
         f'(cherry picked from commit {sha150})')
     self.git('checkout', '-b', 'autoroll-main-to-27.lts')
+    self.commit_file(
+        'rolled.txt', 'rolled\n',
+        f'Cherry pick PR #152: Rolled change\n\nRefer to original PR: #152\n\n'
+        f'(cherry picked from commit {sha152})')
 
     prs_json = self.create_prs_json(
         {
             150: ['cp-27.lts'],
+            151: ['cp-27.lts'],
+            152: ['cp-27.lts'],
             200: ['cp-27.lts'],
             9755: ['cp-27.lts'],  # Cross-branch PR merged elsewhere.
         },
         pr_sha_map={
             150: sha150,
+            151: sha151,
+            152: sha152,
             200: sha200,
             9755: '0' * 40,
         },
     )
-    exit_code, stdout, _ = self.run_autoroll([
-        '--source-branch',
-        'main',
-        '--target-branch',
-        '27.lts',
-        '--autoroll-file',
-        '.github/AUTOROLL',
-        '--max-commits',
-        '10',
-        '--existing-pr-sha',
-        '',
-        '--mode',
-        'label',
-        '--prs-json',
-        prs_json,
-    ])
+    exit_code, stdout, _ = self.run_autoroll(self._label_roll_args(prs_json))
     self.assertEqual(exit_code, 0)
-    self.assertEqual(stdout.strip(), '- #200')
+    self.assertEqual(stdout.strip(), '- #151\n- #152\n- #200')
     self.assert_working_tree_clean()
+    self.assertTrue(os.path.exists('pending.txt'))
     self.assertTrue(os.path.exists('revert.txt'))
-    self.assertFalse(os.path.exists('unlabeled_revert.txt'))
+    self.assertFalse(os.path.exists('unlabeled_revert_pending.txt'))
+    self.assertFalse(os.path.exists('unlabeled_revert_rolled.txt'))
     self.assertFalse(os.path.exists('cross_branch.txt'))
-    commit_titles = self.get_branch_commit_titles('27.lts')
-    self.assertEqual(commit_titles,
-                     ['Cherry pick PR #200: Revert "Old change" (#150)'])
+    self.assertEqual(
+        self.get_branch_commit_titles('27.lts'), [
+            'Cherry pick PR #152: Rolled change',
+            'Cherry pick PR #151: Pending change',
+            'Cherry pick PR #200: Revert "Old change" (#150)',
+        ])
     commit_body = self.git('log', '-1', '--format=%B').stdout
     self.assertIn('Refer to original PR: #200', commit_body)
     self.assertEqual(
         self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip(),
         self.start_sha)
+
+  # User journey: Reloading candidate PR JSON drops stale cache state, tolerates
+  # null fields, and warns operators when hitting GitHub's 1000-PR search cap.
+  def test_pr_cache_reload_null_fields_and_limit_warning(self):
+    """Verifies cache eviction on reload, null safety, and cap warning."""
+    sha101 = 'a' * 40
+    initial_json = self.create_prs_json({101: ['cp-27.lts']}, {101: sha101})
+    lib.load_pr_labels_from_file(initial_json)
+    self.assertEqual(lib.resolve_pr_num(sha101, None), '101')
+    self.assertIsNone(lib.resolve_pr_num('b' * 40, '101'))
+
+    def write_raw(entries):
+      with tempfile.NamedTemporaryFile(
+          mode='w', encoding='utf-8', suffix='.json', delete=False) as f:
+        json.dump(entries, f)
+        self.prs_files.append(f.name)
+        return f.name
+
+    under_limit = [
+        {
+            'number': 200,
+            'labels': None,
+            'mergeCommit': None
+        },
+        {
+            'number': 201,
+            'labels': [{
+                'name': 'cp-27.lts'
+            }],
+            'mergeCommit': {
+                'oid': 'C' * 40
+            }
+        },
+    ] + [{
+        'number': 1000 + i,
+        'labels': []
+    } for i in range(997)]
+    stderr_under = io.StringIO()
+    with patch('sys.stderr', stderr_under):
+      lib.load_pr_labels_from_file(write_raw(under_limit))
+    self.assertNotIn('::warning::', stderr_under.getvalue())
+    self.assertEqual(lib.get_pr_labels(101), set())
+    self.assertIsNone(lib.resolve_pr_num(sha101, None))
+    self.assertEqual(lib.resolve_pr_num('b' * 40, '101'), '101')
+    self.assertEqual(lib.get_pr_labels(200), set())
+    self.assertEqual(lib.resolve_pr_num(None, '200'), '200')
+    self.assertIsNone(lib.resolve_pr_num(None, '201'))
+
+    at_limit = under_limit + [{'number': 2999, 'labels': []}]
+    stderr_at = io.StringIO()
+    with patch('sys.stderr', stderr_at):
+      lib.load_pr_labels_from_file(write_raw(at_limit))
+    self.assertIn('::warning::', stderr_at.getvalue())
+    self.assertIn('1000', stderr_at.getvalue())
 
 
 if __name__ == '__main__':
