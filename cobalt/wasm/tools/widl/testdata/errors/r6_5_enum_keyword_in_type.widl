@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.5]
+interface r6_5_enum_keyword_in_type {
+enum State { OK = 0 };
+MODULE_IMPORT void f(enum State s);
+}

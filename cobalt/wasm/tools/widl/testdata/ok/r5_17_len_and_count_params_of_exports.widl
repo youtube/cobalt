@@ -1,0 +1,8 @@
+#include "runtime.widl"
+interface r5_17_len_and_count_params_of_exports {
+typedef void Cb(string url, uint32_t url_len, ARRAY(uint32_t) items,
+                uint32_t items_count);
+MODULE_IMPORT void watch(Cb on_change);
+MODULE_EXPORT void on_url(string url, uint32_t url_len);
+MODULE_EXPORT void on_items(uint32_t items_count, ARRAY(uint32_t) items);
+}

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.48]
+interface r6_48_fixed_array_too_large {
+typedef ARRAY(uint8_t, 1 << 32) TooBig;
+}

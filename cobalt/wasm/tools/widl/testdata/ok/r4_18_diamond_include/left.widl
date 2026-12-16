@@ -1,0 +1,4 @@
+#include "base.widl"
+interface left {
+typedef base::Token LeftToken;
+}
