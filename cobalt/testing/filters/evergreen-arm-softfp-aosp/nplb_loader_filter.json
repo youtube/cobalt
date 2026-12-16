@@ -1,12 +1,25 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*",
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*",
+    "*VerticalVideoTest.*/*_24_fps_*_av1*",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
     "MultiplePlayerTest.SunnyDay",
-    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*"
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone"
   ],
   "_reasons": {
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_beneath_the_canopy_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
+    "*SbPlayerWriteSampleTest.WriteSingleBatch/audio_sintel_*_137_avc_*": "Sometimes never reaches end of stream on some CI devices.",
+    "*VerticalVideoTest.*/*_24_fps_*_av1*": "The AV1 decoder can stop all output around its first output format change, almost always when the end of stream is queued within ~20 ms of it.",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
   }
 }

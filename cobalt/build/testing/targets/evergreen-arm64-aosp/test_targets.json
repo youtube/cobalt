@@ -48,6 +48,12 @@
     "test_type": "gtest"
   },
   {
+    "target": "storage:storage_unittests_loader",
+    "executable": "out/evergreen-arm64-aosp_devel/storage_unittests_loader_apk/storage_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
+  },
+  {
     "target": "ui/gl:gl_unittests_loader",
     "executable": "out/evergreen-arm64-aosp_devel/gl_unittests_loader_apk/gl_unittests_loader-debug.apk",
     "runs_on": "device",
@@ -56,6 +62,24 @@
   {
     "target": "ui/ozone:ozone_unittests_loader",
     "executable": "out/evergreen-arm64-aosp_devel/ozone_unittests_loader_apk/ozone_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
+  },
+  {
+    "target": "components/update_client:update_client_unittests_loader",
+    "executable": "out/evergreen-arm64-aosp_devel/update_client_unittests_loader_apk/update_client_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
+  },
+  {
+    "target": "media/mojo:media_mojo_unittests_loader",
+    "executable": "out/evergreen-arm64-aosp_devel/media_mojo_unittests_loader_apk/media_mojo_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
+  },
+  {
+    "target": "skia:skia_unittests_loader",
+    "executable": "out/evergreen-arm64-aosp_devel/skia_unittests_loader_apk/skia_unittests_loader-debug.apk",
     "runs_on": "device",
     "test_type": "gtest"
   },

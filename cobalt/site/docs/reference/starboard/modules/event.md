@@ -198,6 +198,10 @@ value it points to.
 
     The platform's text-to-speech settings have changed. The data field of this
     SbEvent type is a boolean indicating if text-to-speech is enabled.
+*   `kSbEventTypeAccessibilityCaptionSettingsChanged`
+
+    One or more of the fields returned by the Accessibility extension's
+    GetCaptionSettings() has changed.
 
 ## Typedefs
 

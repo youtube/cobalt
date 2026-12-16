@@ -16,10 +16,13 @@
 
 #include <unistd.h>
 
+#include <string>
+
 #include "build/build_config.h"
 #include "starboard/audio_sink.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
+#include "starboard/media.h"
 #include "starboard/shared/starboard/media/media_support_internal.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/shared/starboard/media/resolutions.h"
@@ -91,6 +94,7 @@ std::vector<const char*> GetSupportedAudioTestFiles(
     int num_channels;
     int64_t bitrate;
     bool is_heaac;
+    std::string mime_type;
   };
 
   const char* kFilenames[] = {"beneath_the_canopy_aac_stereo.dmp",
@@ -117,7 +121,8 @@ std::vector<const char*> GetSupportedAudioTestFiles(
       audio_file_info_cache.push_back(
           {filename, dmp_reader.audio_codec(),
            dmp_reader.audio_stream_info().number_of_channels,
-           dmp_reader.audio_bitrate(), strstr(filename, "heaac") != nullptr});
+           dmp_reader.audio_bitrate(), strstr(filename, "heaac") != nullptr,
+           dmp_reader.audio_mime_type()});
     }
   }
 
@@ -149,6 +154,16 @@ std::vector<const char*> GetSupportedAudioTestFiles(
     if (!audio_mime_type ||
         !MediaIsAudioSupported(audio_file_info.audio_codec, &*audio_mime_type,
                                audio_file_info.bitrate)) {
+      continue;
+    }
+
+    // AAC 5.1 is no longer part of the platform requirements, so only test it
+    // on platforms that claim to support it.
+    if (audio_file_info.audio_codec == kSbMediaAudioCodecAac &&
+        audio_file_info.num_channels > 2 &&
+        SbMediaCanPlayMimeAndKeySystem(audio_file_info.mime_type.c_str(),
+                                       /*key_system=*/"") ==
+            kSbMediaSupportTypeNotSupported) {
       continue;
     }
 

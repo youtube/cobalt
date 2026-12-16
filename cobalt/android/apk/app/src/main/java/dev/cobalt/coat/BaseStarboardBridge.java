@@ -50,7 +50,6 @@ import dev.cobalt.util.ProcessExitReasonHelper;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -167,7 +166,6 @@ public class BaseStarboardBridge {
   private static final String AMATI_EXPERIENCE_FEATURE =
       "com.google.android.feature.AMATI_EXPERIENCE";
   private final boolean mIsAmatiDevice;
-  private static final TimeZone DEFAULT_TIME_ZONE = TimeZone.getTimeZone("America/Los_Angeles");
   private static final Pattern IANA_AREA_LOCATION =
       Pattern.compile(
           "(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/.+");
@@ -222,8 +220,7 @@ public class BaseStarboardBridge {
 
     // Make sure the JNI stack is properly initialized first as there is a
     // race condition as soon as any of the following objects creates a new thread.
-    Natives natives = BaseStarboardBridgeJni.get();
-    natives.initJNI(this);
+    BaseStarboardBridgeJni.get().initJNI(this);
 
     mAppContext = appContext;
     mActivityHolder = activityHolder;
@@ -239,17 +236,19 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = appContext.getPackageManager().hasSystemFeature(AMATI_EXPERIENCE_FEATURE);
 
     mNativeApp =
-        natives.startNativeStarboard(
-            getAssetsFromContext(),
-            getFilesCanonicalPath(),
-            getCacheCanonicalPath(),
-            getNativeLibraryDir());
+        BaseStarboardBridgeJni.get()
+            .startNativeStarboard(
+                getAssetsFromContext(),
+                getFilesCanonicalPath(),
+                getCacheCanonicalPath(),
+                getNativeLibraryDir());
 
-    natives.handleDeepLink(startDeepLink, /* applicationStarted= */ false);
-    natives.setAndroidBuildFingerprint(getBuildFingerprint());
-    natives.setAndroidOSExperience(mIsAmatiDevice);
-    natives.setAndroidPlayServicesVersion(getPlayServicesVersion());
-    natives.setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
+    BaseStarboardBridgeJni.get().handleDeepLink(startDeepLink, /* applicationStarted= */ false);
+    BaseStarboardBridgeJni.get().setAndroidBuildFingerprint(getBuildFingerprint());
+    BaseStarboardBridgeJni.get().setAndroidOSExperience(mIsAmatiDevice);
+    BaseStarboardBridgeJni.get().setAndroidPlayServicesVersion(getPlayServicesVersion());
+    BaseStarboardBridgeJni.get()
+        .setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
   }
 
   @NativeMethods
@@ -486,14 +485,13 @@ public class BaseStarboardBridge {
     // time the launcher is visible, our "Now Playing" card is already gone. Then Cobalt and the
     // web app can take their time suspending after that.
     for (CobaltService service : mCobaltServices.values()) {
-      runOnServiceThread(
-          () -> {
-            try {
-              service.beforeSuspend();
-            } catch (Throwable e) {
-              Log.i(TAG, "Caught exception in beforeSuspend: " + e.getMessage());
-            }
-          });
+      runOnServiceThread(() -> {
+        try {
+          service.beforeSuspend();
+        } catch (Throwable e) {
+          Log.i(TAG, "Caught exception in beforeSuspend: " + e.getMessage());
+        }
+      });
     }
   }
 
@@ -695,17 +693,13 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   String getTimeZoneId() {
-    Locale locale = Locale.getDefault();
-    Calendar calendar = Calendar.getInstance(locale);
-    TimeZone timeZone = DEFAULT_TIME_ZONE;
-    if (calendar != null) {
-      timeZone = calendar.getTimeZone();
-    }
-    String id = timeZone.getID();
+    String id = TimeZone.getDefault().getID();
 
     if (Build.VERSION.SDK_INT >= 36) {
       String ianaId = android.icu.util.TimeZone.getIanaID(id);
-      return android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId) ? id : ianaId;
+      return (ianaId == null || android.icu.util.TimeZone.UNKNOWN_ZONE_ID.equals(ianaId))
+          ? id
+          : ianaId;
     }
 
     // Map legacy aliases such as "US/Pacific" to their canonical ID. Only IDs
@@ -857,7 +851,9 @@ public class BaseStarboardBridge {
 
   @CalledByNative
   protected double getScreenDiagonal() {
-    android.util.Size size = DisplayUtil.getSystemDisplaySize();
+    // Use DisplayMetrics pixel dimensions so the numerator matches the
+    // DisplayMetrics.xdpi/ydpi coordinate space rather than sys.display-size.
+    android.util.Size size = DisplayUtil.getDisplaySize();
     DisplayUtil.DisplayDpi dpi = DisplayUtil.getDisplayDpi();
     if (size == null || dpi == null || dpi.getX() < 0.1f || dpi.getY() < 0.1f) {
       Log.e(TAG, "getScreenDiagonal: Invalid display size or DPI values");
