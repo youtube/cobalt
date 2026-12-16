@@ -1,0 +1,9 @@
+// R4.13: the typedef that a constant names is declared before it.
+// expect: 6: error: [R4.13]
+// expect: 8: error: [R5.10]
+#include "runtime.widl"
+interface r4_13_const_type_not_declared {
+const Handle A = 1;
+typedef uint32_t Handle;
+const other::Handle B = 1;
+}

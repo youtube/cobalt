@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.13]
+interface r6_13_const_bool_type {
+const bool FLAG = 1;
+}

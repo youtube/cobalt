@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.29]
+#include "runtime.widl"
+interface r6_29_struct_keyword_in_type {
+MODULE_IMPORT void f(struct Size s);
+}

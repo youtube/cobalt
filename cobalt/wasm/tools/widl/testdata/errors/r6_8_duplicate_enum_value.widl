@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.8]
+interface r6_8_duplicate_enum_value {
+enum State { A = 2, B = 1 + 1 };
+}
