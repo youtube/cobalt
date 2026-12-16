@@ -6,6 +6,7 @@
 
 #include "base/logging.h"
 #include "base/types/optional_util.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_op_buffer.h"
 #include "components/viz/common/resources/resource_sizes.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
@@ -19,8 +20,23 @@
 #include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
 #include "third_party/skia/include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "third_party/skia/include/private/chromium/GrPromiseImageTexture.h"
+#if BUILDFLAG(IS_COBALT)
+#include "base/metrics/field_trial_params.h"
+#include "ui/base/ui_base_features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace gpu {
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// Controls whether tiles containing SaveLayerOps fall back to a persistent
+// GPU texture on Cobalt instead of replaying inline onto the display canvas.
+const base::FeatureParam<bool> kRawDrawCacheSaveLayer{&features::kRawDraw,
+                                                      "CacheSaveLayer", false};
+
+}  // namespace
+#endif  // BUILDFLAG(IS_COBALT)
 
 class RawDrawImageBacking::RasterRawDrawImageRepresentation
     : public RasterImageRepresentation {
@@ -215,8 +231,12 @@ bool RawDrawImageBacking::CreateBackendTextureAndFlushPaintOps(bool flush) {
     return false;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  surface->getCanvas()->clear(clear_color_.value_or(SkColors::kTransparent));
+#else
   if (clear_color_)
     surface->getCanvas()->clear(*clear_color_);
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (paint_op_buffer_) {
     cc::PlaybackParams playback_params(nullptr, SkM44());
@@ -246,6 +266,7 @@ void RawDrawImageBacking::DestroyBackendTexture() {
     DeleteGrBackendTexture(context_state_.get(), &backend_texture_);
     backend_texture_ = {};
     promise_texture_.reset();
+    UpdateEstimatedSize(0);
   }
 }
 
@@ -304,7 +325,11 @@ void RawDrawImageBacking::EndRasterWriteAccess(base::OnceClosure callback) {
   // fallback to using |backing_texture_|.
   // TODO(crbug.com/40212988): only cache raster results for the SaveLayerOp
   // covered area.
-  if (visible_ && paint_op_buffer_->has_save_layer_ops()) {
+  if (visible_ && paint_op_buffer_->has_save_layer_ops()
+#if BUILDFLAG(IS_COBALT)
+      && kRawDrawCacheSaveLayer.Get()
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     // If the raster task priority is high, we will execute paint ops
     // immediately.
     CreateBackendTextureAndFlushPaintOps(/*flush=*/true);
@@ -341,7 +366,11 @@ cc::PaintOpBuffer* RawDrawImageBacking::BeginRasterReadAccess(
   // fallback to using |backing_texture_|.
   // TODO(crbug.com/40212988): only cache raster results for the SaveLayerOp
   // covered area.
-  if (paint_op_buffer_ && paint_op_buffer_->has_save_layer_ops())
+  if (paint_op_buffer_ && paint_op_buffer_->has_save_layer_ops()
+#if BUILDFLAG(IS_COBALT)
+      && kRawDrawCacheSaveLayer.Get()
+#endif  // BUILDFLAG(IS_COBALT)
+  )
     return nullptr;
 
   read_count_++;
@@ -369,7 +398,7 @@ sk_sp<GrPromiseImageTexture> RawDrawImageBacking::BeginSkiaReadAccess() {
 void RawDrawImageBacking::EndReadAccess() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   AutoLock auto_lock(this);
-  DCHECK_GE(read_count_, 0);
+  DCHECK_GT(read_count_, 0);
   DCHECK(!is_write_);
   read_count_--;
 

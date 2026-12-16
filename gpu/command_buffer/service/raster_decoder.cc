@@ -3176,15 +3176,8 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 
   TRACE_EVENT0("gpu", "RasterDecoderImpl::DoRasterCHROMIUM::Deserializing");
 
-  if (scoped_shared_image_raster_write_) {
-    DCHECK(!deferred_raster_paint_buffer_offset_.has_value());
-    auto* paint_op_buffer =
-        scoped_shared_image_raster_write_->paint_op_buffer();
-    paint_op_buffer->Deserialize(paint_buffer_memory, raster_shm_size, options);
-    return error::kNoError;
-  }
-
   if (deferred_raster_paint_buffer_offset_.has_value()) {
+    DCHECK(!scoped_shared_image_raster_write_);
     paint_buffer_size -= *deferred_raster_paint_buffer_offset_;
     paint_buffer_memory += *deferred_raster_paint_buffer_offset_;
     deferred_raster_paint_buffer_offset_.reset();
@@ -3209,6 +3202,17 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
       locked_handles_.insert(locked_handles_.end(), new_locked_handles.begin(),
                              new_locked_handles.end());
     }
+  }
+
+  if (scoped_shared_image_raster_write_) {
+    auto* paint_op_buffer =
+        scoped_shared_image_raster_write_->paint_op_buffer();
+    if (!paint_op_buffer->Deserialize(paint_buffer_memory, raster_shm_size,
+                                      options)) {
+      LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glRasterCHROMIUM",
+                         "RasterCHROMIUM: serialization failure");
+    }
+    return error::kNoError;
   }
 
   size_t processed_commands = 0;
