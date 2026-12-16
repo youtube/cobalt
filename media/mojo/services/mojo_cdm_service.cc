@@ -24,13 +24,7 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
-#include "base/logging.h"
-#include "base/metrics/histogram_functions.h"
-#include "base/time/time.h"
-#include "base/timer/elapsed_timer.h"
-#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/starboard/starboard_cdm.h"
-constexpr int kMaxMetricsSize = 1024 * 1024;
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace media {
@@ -251,33 +245,7 @@ void MojoCdmService::OnDecryptorConnectionError() {
 void MojoCdmService::GetMetrics(GetMetricsCallback callback) {
 
   auto* starboard_cdm = static_cast<media::StarboardCdm*>(cdm_.get());
-  SbDrmSystem drm_system = starboard_cdm->GetSbDrmSystem();
-  if (!drm_system) {
-    DLOG(ERROR) << "Failed to get SbDrmSystem from StarboardCDM.";
-    std::move(callback).Run(std::nullopt);
-    return;
-  }
-
-  // blob, encoded using url safe base64 without padding and line wrapping
-  // see starboard/drm.h
-  int metrics_size = 0;
-  const base::ElapsedTimer timer;
-  const uint8_t* metrics_data = static_cast<const uint8_t*>(
-      SbDrmGetMetrics(drm_system, &metrics_size));
-  const base::TimeDelta elapsed = timer.Elapsed();
-  base::UmaHistogramCustomMicrosecondsTimes(
-      kSbDrmGetMetricsHistogram, elapsed, /*min=*/base::Microseconds(10),
-      /*max=*/base::Seconds(1), /*buckets=*/50);
-  LOG(INFO) << "SbDrmGetMetrics() took " << elapsed.InMicroseconds() << "us";
-
-  if (!metrics_data || metrics_size <= 0 || metrics_size >= kMaxMetricsSize) {
-    DLOG(ERROR) << "Failed to get metrics from SbDrmSystem.";
-    std::move(callback).Run(std::nullopt);
-    return;
-  }
-
-  std::string metrics_string(metrics_data, metrics_data + metrics_size);
-  std::move(callback).Run(std::move(metrics_string));
+  std::move(callback).Run(starboard_cdm->GetDrmMetrics());
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
