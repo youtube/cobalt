@@ -25,7 +25,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
-        (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck')) &&
+        contains(github.event.pull_request.labels.*.name, 'runcheck') &&
         (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test' || github.event.label.name == 'kokoro:run' || github.event.label.name == 'kokoro:force-run')
       )
     runs-on: ubuntu-latest

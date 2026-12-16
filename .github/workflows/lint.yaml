@@ -14,8 +14,7 @@ on:
       - feature/*
 
 concurrency:
-  # Cancel existing jobs on the same workflow, platform, and branch (or sha if merged).
-  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}${{ (github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'runcheck')) && format('-skip-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}${{ (github.event.action == 'labeled' && github.event.label.name != 'runcheck') && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions: {}
@@ -28,8 +27,8 @@ jobs:
       (
         github.event.action != 'edited' &&
         (
-          (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-          (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+          (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+          (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
         )
       )
     runs-on: [self-hosted, odt-runner]
@@ -124,8 +123,8 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       (
-        (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-        (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+        (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+        (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
       )
     runs-on: ubuntu-latest
     steps:

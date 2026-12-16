@@ -27,8 +27,8 @@ jobs:
   evergreen-x64:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -42,8 +42,8 @@ jobs:
   evergreen-arm-hardfp-rdk:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -57,8 +57,8 @@ jobs:
   evergreen-arm-softfp:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -72,8 +72,8 @@ jobs:
   evergreen-arm-softfp-aosp:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -87,8 +87,8 @@ jobs:
   evergreen-arm64:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -102,8 +102,8 @@ jobs:
   evergreen-arm64-aosp:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write

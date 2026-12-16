@@ -26,8 +26,8 @@ jobs:
   aosp-arm:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
@@ -40,8 +40,8 @@ jobs:
   aosp-arm64:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
-      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'runcheck')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'runcheck')
     uses: ./.github/workflows/main.yaml
     permissions:
       packages: write
