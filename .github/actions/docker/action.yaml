@@ -10,6 +10,10 @@ inputs:
   docker_content_sha:
     description: "The git hash for the latest docker related changes."
     required: true
+  force_rebuild:
+    description: "Force rebuilding on non-PR runs even if the content SHA tag exists in GHCR."
+    required: false
+    default: 'false'
   github_token:
     description: "The github token."
     required: true
@@ -20,11 +24,39 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Login to GitHub Docker Registry
+      uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.github_token }}
+
+    - name: Check Existing GHCR Image
+      id: check-ghcr
+      if: inputs.is_pr == 'true' || inputs.force_rebuild != 'true'
+      env:
+        GITHUB_DOCKER_REGISTRY_URL: ghcr.io
+        DOCKER_SERVICE: ${{ inputs.docker_service }}
+        DOCKER_CONTENT_SHA: ${{ inputs.docker_content_sha }}
+      run: |
+        set -euo pipefail
+        REPO_LOWER="${GITHUB_REPOSITORY,,}"
+        GHCR_IMAGE="${GITHUB_DOCKER_REGISTRY_URL}/${REPO_LOWER}/${DOCKER_SERVICE}"
+        if docker manifest inspect "${GHCR_IMAGE}:${DOCKER_CONTENT_SHA}" >/dev/null 2>&1; then
+          echo "Using existing ${GHCR_IMAGE}:${DOCKER_CONTENT_SHA}"
+          echo "ghcr_hit=true" >> "${GITHUB_OUTPUT}"
+          echo "docker_tag=${GHCR_IMAGE}:${DOCKER_CONTENT_SHA}" >> "${GITHUB_OUTPUT}"
+        else
+          echo "ghcr_hit=false" >> "${GITHUB_OUTPUT}"
+        fi
+      shell: bash
+
     - name: Set up Cloud SDK
       uses: isarkis/setup-gcloud@40dce7857b354839efac498d3632050f568090b6 # v1.1.1
-      if: inputs.is_pr == 'true'
+      if: inputs.is_pr == 'true' && steps.check-ghcr.outputs.ghcr_hit != 'true'
 
     - name: Set Docker Build Vars
+      if: steps.check-ghcr.outputs.ghcr_hit != 'true'
       env:
         DOCKER_SERVICE: ${{ inputs.docker_service }}
         IS_PR: ${{ inputs.is_pr }}
@@ -48,6 +80,7 @@ runs:
       shell: bash
 
     - name: Login to GAR
+      if: steps.check-ghcr.outputs.ghcr_hit != 'true'
       env:
         IS_PR: ${{ inputs.is_pr }}
       run: |
@@ -64,13 +97,6 @@ runs:
         printf "%s" "${ACCESS_TOKEN}" | docker login -u oauth2accesstoken --password-stdin https://marketplace.gcr.io
       shell: bash
 
-    - name: Login to GitHub Docker Registry
-      uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ inputs.github_token }}
-
     - name: Pull Existing Docker Image
       id: pull-cached-image
       env:
@@ -79,26 +105,35 @@ runs:
         DOCKER_SERVICE: ${{ inputs.docker_service }}
         DOCKER_CONTENT_SHA: ${{ inputs.docker_content_sha }}
         IS_PR: ${{ inputs.is_pr }}
+        GHCR_HIT: ${{ steps.check-ghcr.outputs.ghcr_hit }}
+        GHCR_TAG: ${{ steps.check-ghcr.outputs.docker_tag }}
       run: |
         # Pull Existing Docker Image
+        set -euo pipefail
         set -x
-        DOCKER_COMPOSE_IMAGE="${GITHUB_DOCKER_REGISTRY_URL}/${GITHUB_REPOSITORY}/${DOCKER_SERVICE}"
+        REPO_LOWER="${GITHUB_REPOSITORY,,}"
+        DOCKER_COMPOSE_IMAGE="${GITHUB_DOCKER_REGISTRY_URL}/${REPO_LOWER}/${DOCKER_SERVICE}"
+
+        if [[ "${GHCR_HIT}" == "true" ]]; then
+          echo "Using cached GHCR image ${GHCR_TAG}"
+          echo "docker_tag=${GHCR_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "build_image=false" >> "${GITHUB_OUTPUT}"
+          echo "DOCKER_COMPOSE_IMAGE=${DOCKER_COMPOSE_IMAGE}" >> "${GITHUB_ENV}"
+          exit 0
+        fi
 
         if [[ "${IS_PR}" == "true" ]]; then
-          if docker manifest inspect "${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}"; then
-            # A postsubmit image exists, use it.
-            echo "Using existing ${DOCKER_COMPOSE_IMAGE}"
+          # No fitting post-submit image was found. Check PR registry to see if there's an image there.
+          PROJECT_NAME=$(gcloud config get-value project)
+          DOCKER_COMPOSE_IMAGE="${PR_DOCKER_REGISTRY_URL}/${PROJECT_NAME}/github/${DOCKER_SERVICE}"
 
-          else
-            # No fitting post-submit image was found. Check PR registry to see if there's an image there.
-            PROJECT_NAME=$(gcloud config get-value project)
-            DOCKER_COMPOSE_IMAGE="${PR_DOCKER_REGISTRY_URL}/${PROJECT_NAME}/github/${DOCKER_SERVICE}"
-
-            if ! docker manifest inspect "${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}"; then
-              echo "::warning::No pre-built docker image found for tag ${DOCKER_CONTENT_SHA}."
-              echo "build_image=true" >> "${GITHUB_OUTPUT}"
-            fi
+          if ! docker manifest inspect "${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}"; then
+            echo "::warning::No pre-built docker image found for tag ${DOCKER_CONTENT_SHA}."
+            echo "build_image=true" >> "${GITHUB_OUTPUT}"
           fi
+        else
+          echo "No pre-built GHCR image found (or rebuild forced) for ${DOCKER_COMPOSE_IMAGE}:${DOCKER_CONTENT_SHA}; building."
+          echo "build_image=true" >> "${GITHUB_OUTPUT}"
         fi
 
         # Tell builders which image tag to use.
@@ -109,7 +144,7 @@ runs:
       shell: bash
 
     - name: Build and Push Docker Image
-      if: inputs.is_pr != 'true' || steps.pull-cached-image.outputs.build_image == 'true'
+      if: steps.pull-cached-image.outputs.build_image == 'true'
       env:
         DOCKER_CONTENT_SHA: ${{ inputs.docker_content_sha }}
         DOCKER_SERVICE: ${{ inputs.docker_service }}

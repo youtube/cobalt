@@ -82,6 +82,7 @@ jobs:
         with:
           docker_service: pre-commit
           is_pr: false
+          force_rebuild: true
           docker_content_sha: ${{ needs.initialize.outputs.docker_content_sha }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Clean up build context

@@ -50,6 +50,7 @@ jobs:
   initialize:
     runs-on: [self-hosted, odt-runner]
     permissions:
+      packages: read
       pull-requests: read
     env:
       # Tell gclient not to automatically update depot tools every time it runs.
@@ -286,6 +287,82 @@ jobs:
           read -r -a docker_files <<< "${DOCKER_FILES}"
           docker_content_sha=$(find "${docker_files[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
           echo "docker_content_sha=${docker_content_sha}" >> "${GITHUB_OUTPUT}"
+      - name: Resolve cached Docker images
+        id: resolve-docker-images
+        env:
+          DOCKER_CONTENT_SHA: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
+          DOCKER_SERVICE: ${{ steps.set-docker-service.outputs.docker_service }}
+          TEST_ON_HOST: ${{ steps.set-test-on-host.outputs.test_on_host }}
+          TEST_CHROMEDRIVER: ${{ steps.set-test-chromedriver.outputs.test_chromedriver }}
+          TEST_LINUX_E2E: ${{ steps.set-internal-tests.outputs.test_linux_e2e }}
+          WEB_TESTS: ${{ steps.set-web-tests.outputs.web_tests }}
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          repo_lower="${GITHUB_REPOSITORY,,}"
+          accept_header="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+
+          ghcr_manifest_exists() {
+            local service="$1"
+            local sha="$2"
+            local token_url="https://ghcr.io/token?service=ghcr.io&scope=repository:${repo_lower}/${service}:pull"
+            local token=""
+            if [[ -n "${GHCR_TOKEN:-}" && -n "${GHCR_ACTOR:-}" ]]; then
+              token=$(printf 'user = "%s:%s"\n' "${GHCR_ACTOR}" "${GHCR_TOKEN}" \
+                | curl -fsSL --connect-timeout 5 --max-time 15 -K - "${token_url}" 2>/dev/null \
+                | jq -er '.token' 2>/dev/null) || token=""
+            fi
+            if [[ -z "${token}" ]]; then
+              token=$(curl -fsSL --connect-timeout 5 --max-time 15 "${token_url}" 2>/dev/null \
+                | jq -er '.token' 2>/dev/null) || return 1
+            fi
+            local code
+            code=$(curl -sS --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' -I \
+              -H "Authorization: Bearer ${token}" \
+              -H "Accept: ${accept_header}" \
+              "https://ghcr.io/v2/${repo_lower}/${service}/manifests/${sha}" 2>/dev/null) || return 1
+            [[ "${code}" == "200" ]]
+          }
+
+          docker_build_tag=""
+          docker_unittest_tag=""
+          docker_webtest_tag=""
+
+          if [[ -n "${DOCKER_SERVICE}" ]]; then
+            if ghcr_manifest_exists "${DOCKER_SERVICE}" "${DOCKER_CONTENT_SHA}"; then
+              docker_build_tag="ghcr.io/${repo_lower}/${DOCKER_SERVICE}:${DOCKER_CONTENT_SHA}"
+              echo "GHCR cache hit for build image: ${docker_build_tag}"
+            else
+              echo "GHCR cache miss for build image: ${DOCKER_SERVICE}:${DOCKER_CONTENT_SHA}"
+            fi
+          fi
+
+          if [[ "${TEST_ON_HOST}" == "true" || "${TEST_CHROMEDRIVER}" == "true" || "${TEST_LINUX_E2E}" == "true" ]]; then
+            if ghcr_manifest_exists "unittest" "${DOCKER_CONTENT_SHA}"; then
+              docker_unittest_tag="ghcr.io/${repo_lower}/unittest:${DOCKER_CONTENT_SHA}"
+              echo "GHCR cache hit for unittest image: ${docker_unittest_tag}"
+            else
+              echo "GHCR cache miss for unittest image: unittest:${DOCKER_CONTENT_SHA}"
+            fi
+          fi
+
+          if [[ "${WEB_TESTS}" == "true" ]]; then
+            if ghcr_manifest_exists "webtest" "${DOCKER_CONTENT_SHA}"; then
+              docker_webtest_tag="ghcr.io/${repo_lower}/webtest:${DOCKER_CONTENT_SHA}"
+              echo "GHCR cache hit for webtest image: ${docker_webtest_tag}"
+            else
+              echo "GHCR cache miss for webtest image: webtest:${DOCKER_CONTENT_SHA}"
+            fi
+          fi
+
+          {
+            echo "docker_build_tag=${docker_build_tag}"
+            echo "docker_unittest_tag=${docker_unittest_tag}"
+            echo "docker_webtest_tag=${docker_webtest_tag}"
+          } >> "${GITHUB_OUTPUT}"
       - name: Generate Expected Test Targets Json
         id: generate-expected-test-targets-json
         env:
@@ -435,12 +512,16 @@ jobs:
       num_gtest_shards: ${{ steps.set-gtest-shards.outputs.num_gtest_shards }}
       enable_sccache: ${{ steps.set-enable-sccache.outputs.enable_sccache }}
       docker_service: ${{ steps.set-docker-service.outputs.docker_service }}
+      docker_build_tag: ${{ steps.resolve-docker-images.outputs.docker_build_tag }}
+      docker_unittest_tag: ${{ steps.resolve-docker-images.outputs.docker_unittest_tag }}
+      docker_webtest_tag: ${{ steps.resolve-docker-images.outputs.docker_webtest_tag }}
       expected_tests_json: ${{ steps.generate-expected-test-targets-json.outputs.expected_tests_json }}
       internal_test_matrix: ${{ steps.generate-expected-test-targets-json.outputs.internal_test_matrix }}
       run_on_device_test: ${{ steps.generate-expected-test-targets-json.outputs.run_on_device_test }}
 
   # Builds, tags, and pushes Cobalt docker build images to ghr.
   docker-build-image:
+    if: needs.initialize.outputs.docker_service != '' && needs.initialize.outputs.docker_build_tag == ''
     needs: [initialize]
     runs-on: [self-hosted, chrobalt-linux-runner]
     steps:
@@ -464,7 +545,7 @@ jobs:
 
   # Builds, tags, and pushes Cobalt unit test image to ghr.
   docker-unittest-image:
-    if: needs.initialize.outputs.test_on_host == 'true' || needs.initialize.outputs.test_chromedriver == 'true' || needs.initialize.outputs.test_linux_e2e == 'true'
+    if: (needs.initialize.outputs.test_on_host == 'true' || needs.initialize.outputs.test_chromedriver == 'true' || needs.initialize.outputs.test_linux_e2e == 'true') && needs.initialize.outputs.docker_unittest_tag == ''
     needs: [initialize]
     runs-on: [self-hosted, chrobalt-linux-runner]
     steps:
@@ -487,7 +568,7 @@ jobs:
 
   # Builds, tags, and pushes Cobalt web test image to ghr.
   docker-webtest-image:
-    if: needs.initialize.outputs.web_tests == 'true'
+    if: needs.initialize.outputs.web_tests == 'true' && needs.initialize.outputs.docker_webtest_tag == ''
     needs: [initialize]
     runs-on: [self-hosted, chrobalt-linux-runner]
     steps:
@@ -510,6 +591,7 @@ jobs:
 
   build:
     needs: [initialize, docker-build-image]
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && (needs.docker-build-image.result == 'success' || needs.docker-build-image.result == 'skipped') }}
     permissions: {}
     runs-on: ${{ fromJSON(needs.initialize.outputs.build_runners) }}
     name: ${{ matrix.name }}_${{ matrix.config }}
@@ -520,7 +602,7 @@ jobs:
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
         config: ${{ fromJson(needs.initialize.outputs.build_configs) }}
     container:
-      image: ${{ needs.docker-build-image.outputs.docker_tag }}
+      image: ${{ needs.docker-build-image.outputs.docker_tag || needs.initialize.outputs.docker_build_tag }}
       options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
       volumes:
         - /runner-cache:/runner-cache
@@ -749,11 +831,11 @@ jobs:
 
   browser-test-on-host:
     needs: [initialize, build, docker-unittest-image]
-    if: needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true'
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && needs.build.result == 'success' && (needs.docker-unittest-image.result == 'success' || needs.docker-unittest-image.result == 'skipped') && needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true' }}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_browser_tests_on_host
     container:
-      image: ${{ needs.docker-unittest-image.outputs.docker_tag }}
+      image: ${{ needs.docker-unittest-image.outputs.docker_tag || needs.initialize.outputs.docker_unittest_tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -780,11 +862,11 @@ jobs:
 
   linux-e2e-test:
     needs: [initialize, build, docker-unittest-image]
-    if: needs.initialize.outputs.test_linux_e2e == 'true'
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && needs.build.result == 'success' && (needs.docker-unittest-image.result == 'success' || needs.docker-unittest-image.result == 'skipped') && needs.initialize.outputs.test_linux_e2e == 'true' }}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_${{ matrix.config }}_linux_e2e_tests
     container:
-      image: ${{ needs.docker-unittest-image.outputs.docker_tag }}
+      image: ${{ needs.docker-unittest-image.outputs.docker_tag || needs.initialize.outputs.docker_unittest_tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -809,7 +891,7 @@ jobs:
 
   on-host-test:
     needs: [initialize, docker-unittest-image, build]
-    if: needs.initialize.outputs.test_on_host == 'true'
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && needs.build.result == 'success' && (needs.docker-unittest-image.result == 'success' || needs.docker-unittest-image.result == 'skipped') && needs.initialize.outputs.test_on_host == 'true' }}
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_on_host_tests_${{ matrix.shard }}
@@ -820,7 +902,7 @@ jobs:
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
         config: [devel]
         shard: ${{ fromJson(needs.initialize.outputs.gtest_shards) }}
-    container: ${{ needs.docker-unittest-image.outputs.docker_tag }}
+    container: ${{ needs.docker-unittest-image.outputs.docker_tag || needs.initialize.outputs.docker_unittest_tag }}
     env:
       TMPDIR: /__w/_temp
       TEST_ARTIFACTS_KEY: ${{ github.workflow }}/${{ github.run_number }}/${{ matrix.platform }}
@@ -869,7 +951,7 @@ jobs:
 
   web-tests:
     needs: [initialize, docker-webtest-image, build]
-    if: needs.initialize.outputs.web_tests == 'true'
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && needs.build.result == 'success' && (needs.docker-webtest-image.result == 'success' || needs.docker-webtest-image.result == 'skipped') && needs.initialize.outputs.web_tests == 'true' }}
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_web_tests
@@ -880,7 +962,7 @@ jobs:
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
         config: [devel]
     container:
-      image: ${{ needs.docker-webtest-image.outputs.docker_tag }}
+      image: ${{ needs.docker-webtest-image.outputs.docker_tag || needs.initialize.outputs.docker_webtest_tag }}
       options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
       volumes:
         - /runner-cache:/runner-cache
@@ -938,12 +1020,12 @@ jobs:
 
   chromedriver-smoketest:
     needs: [initialize, docker-unittest-image, build]
-    if: needs.initialize.outputs.test_chromedriver == 'true'
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && needs.build.result == 'success' && (needs.docker-unittest-image.result == 'success' || needs.docker-unittest-image.result == 'skipped') && needs.initialize.outputs.test_chromedriver == 'true' }}
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: x64_chromedriver_smoke_tests
     container:
-      image: ${{ needs.docker-unittest-image.outputs.docker_tag }}
+      image: ${{ needs.docker-unittest-image.outputs.docker_tag || needs.initialize.outputs.docker_unittest_tag }}
     env:
       TMPDIR: /__w/_temp
       TEST_ARTIFACTS_KEY: ${{ github.workflow }}/${{ github.run_number }}/linux-x64x11
