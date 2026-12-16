@@ -10,5 +10,11 @@
     "executable": "out/aosp-arm64_devel/cobalt_browsertests_loader_apk/cobalt_browsertests_loader-debug.apk",
     "runs_on": "device",
     "test_type": "gtest"
+  },
+  {
+    "target": "skia:skia_unittests_loader",
+    "executable": "out/aosp-arm64_devel/skia_unittests_loader_apk/skia_unittests_loader-debug.apk",
+    "runs_on": "device",
+    "test_type": "gtest"
   }
 ]

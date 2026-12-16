@@ -498,28 +498,37 @@ void SkFontMgr_Cobalt::BuildNameToFamilyMap(
       continue;
     }
 
-    bool is_duplicate_font = false;
     if (is_named_family) {
+      // Skip a family that reuses a previous family's name. The maps hold
+      // raw pointers, so a family not kept in `families_` must not be in any.
+      bool is_duplicate_font = false;
       for (int j = 0; j < family_info.names.size(); j++) {
-        // Verify that the name was not previously added.
-        if (name_to_family_map_.find(family_info.names[j].c_str()) ==
+        if (name_to_family_map_.find(family_info.names[j].c_str()) !=
             name_to_family_map_.end()) {
-          family_names_.push_back(family_info.names[j]);
-          name_to_family_map_.insert(
-              std::make_pair(family_info.names[j].c_str(), new_family.get()));
-        } else {
           is_duplicate_font = true;
-          LOG(WARNING) << "Duplicate Font name: \""
-                       << family_info.names[j].c_str() << "\"";
+          LOG(WARNING) << "Skipping font family \""
+                       << family_info.names[0].c_str() << "\": name \""
+                       << family_info.names[j].c_str() << "\" is already used";
+          break;
+        }
+      }
+      if (is_duplicate_font) {
+        continue;
+      }
+
+      for (int j = 0; j < family_info.names.size(); j++) {
+        // The parser lowercases names, so aliases that differ only in case,
+        // like "Sans" and "sans", repeat a name of this same family.
+        if (name_to_family_map_
+                .insert(std::make_pair(family_info.names[j].c_str(),
+                                       new_family.get()))
+                .second) {
+          family_names_.push_back(family_info.names[j]);
         }
       }
     }
 
-    // If there was a duplicate font we would not add the family
-    // again but re-use the original family.
-    if (!is_duplicate_font) {
-      families_.push_back().reset(SkRef(new_family.get()));
-    }
+    families_.push_back().reset(SkRef(new_family.get()));
 
     bool is_duplicate_font_face = false;
     for (sk_sp<SkFontStyleSet_Cobalt::SkFontStyleSetEntry_Cobalt>*
@@ -561,10 +570,9 @@ void SkFontMgr_Cobalt::BuildNameToFamilyMap(
     // priority-ordered fallback families list once the family map is fully
     // built.
     //
-    // Also if there was a duplicate font or font face we would not add the
-    // family again but re-use the original family.
-    if (family_info.is_fallback_family && !is_duplicate_font &&
-        !is_duplicate_font_face) {
+    // Also if there was a duplicate font face we would not add the family
+    // again but re-use the original family.
+    if (family_info.is_fallback_family && !is_duplicate_font_face) {
       (*priority_fallback_families)[family_info.fallback_priority].push_back(
           new_family.get());
     }
