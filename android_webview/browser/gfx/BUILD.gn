@@ -4,6 +4,7 @@
 
 import("//build/config/android/config.gni")
 import("//build/config/android/rules.gni")
+import("//gpu/vulkan/features.gni")
 
 source_set("gfx") {
   sources = [
@@ -75,8 +76,6 @@ source_set("gfx") {
     "//gpu/command_buffer/client:gles2_implementation",
     "//gpu/command_buffer/service",
     "//gpu/ipc/common",
-    "//gpu/vulkan",
-    "//gpu/vulkan/init",
     "//services/viz/privileged/mojom",
     "//services/viz/public/mojom",
     "//skia",
@@ -84,6 +83,12 @@ source_set("gfx") {
     "//ui/gl",
     "//ui/gl/init",
   ]
+  if (enable_vulkan) {
+    deps += [
+      "//gpu/vulkan",
+      "//gpu/vulkan/init",
+    ]
+  }
 
   libs = [ "jnigraphics" ]
 }

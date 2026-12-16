@@ -8,6 +8,7 @@ import("//android_webview/variables.gni")
 import("//build/config/android/rules.gni")
 import("//build/config/python.gni")
 import("//device/vr/buildflags/buildflags.gni")
+import("//gpu/vulkan/features.gni")
 import("//printing/buildflags/buildflags.gni")
 import("//testing/test.gni")
 import("//third_party/jni_zero/jni_zero.gni")
@@ -257,10 +258,14 @@ shared_library_with_jni("libstandalonelibwebviewchromium") {
     "//components/content_capture/android/test_support",
     "//components/heap_profiling/multi_process:test_support",
     "//content/public/test/android:content_native_test_support",
-    "//gpu/vulkan",
-    "//gpu/vulkan/init",
     "//ui/gl",
   ]
+  if (enable_vulkan) {
+    deps += [
+      "//gpu/vulkan",
+      "//gpu/vulkan/init",
+    ]
+  }
   libs = [ "android" ]
   configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
   configs += [ "//build/config/android:hide_all_but_jni" ]

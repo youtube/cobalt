@@ -5029,7 +5029,7 @@ if (is_chromeos_device && cros_boards != "") {
   }
 }
 
-if (is_android) {
+if (is_android && !is_cobalt) {
   # Difference between this and performance_test_suite is that this runs a devil
   # script before the build, to remove the system webview. See
   # //testing/buildbot/gn_isolate_map.pyl
