@@ -74,6 +74,26 @@ Critical User Journeys (CUJs) Covered:
   subsequently labeled and cherry-picked into the base PR, autoroll re-evaluates
   the candidate, applies it cleanly to the base PR, and cleans up the obsolete
   local and remote conflict branches.
+- CUJ 17: Skip Paths in Full Mode
+  Commits touching only paths matching `--skip-paths` prefixes or globs are
+  skipped and any stale conflict branch for them is cleaned up.
+- CUJ 18: Orphaned Bot Conflict Branch Recreation
+  When a base roll branch deletion or failed submission leaves an untouched bot
+  conflict branch orphaned on origin, autoroll deletes it with
+  `--force-with-lease`, prunes the local remote-tracking ref (even under a
+  single-branch fetch refspec), and recreates it on the current roll branch.
+- CUJ 19: Orphaned Human Conflict Branch Preservation
+  When an orphaned conflict branch contains manual commits (either from a closed
+  PR or a PR merged into an earlier roll branch), autoroll preserves it intact
+  with a warning and records it in the conflicts summary.
+- CUJ 20: Open, Manually-Closed, Unknown, and Unset-Email Conflict Branches
+  Active open PRs, intentionally manually-closed PRs, unknown API states, and
+  orphaned branches with an unset or whitespace-only bot committer email are
+  all kept intact and recorded in the conflicts summary.
+- CUJ 21: Concurrent Push Aborts Orphan Deletion
+  When a human pushes to an orphaned conflict branch between fetch and cleanup,
+  `--force-with-lease` rejects deletion cleanly without clobbering the remote
+  commit or aborting the autoroll run.
 
 Integration Test Guidelines:
 - All integration tests MUST verify the branch state after the SUT finishes:
@@ -1313,15 +1333,15 @@ class TestAutorollIntegration(unittest.TestCase):
   # conflicts summary file.
   def test_cuj18_orphaned_bot_conflict_branch_recreated(self):
     """CUJ 18: Untouched orphaned bot conflict branch is safely recreated."""
-    bare_dir_obj = (
-        tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
-    )
-    try:
-      bare_dir = bare_dir_obj.name
+    with tempfile.TemporaryDirectory() as bare_dir:
       subprocess.run(['git', 'init', '--bare', bare_dir],
                      check=True,
                      capture_output=True)
       self.git('remote', 'set-url', 'origin', bare_dir)
+      # Mirror actions/checkout's single-branch fetch refspec so git push
+      # --delete does not automatically prune refs/remotes/origin/<cb>.
+      self.git('config', 'remote.origin.fetch',
+               '+refs/heads/27.lts:refs/remotes/origin/27.lts')
 
       prs_json = self._setup_conflict_repo()
       cb = 'autoroll-main-to-27.lts-conflict-101'
@@ -1343,7 +1363,7 @@ class TestAutorollIntegration(unittest.TestCase):
       with patch.object(
           lib,
           'get_conflict_branch_pr_state',
-          return_value=('orphaned_base_deleted', 900)):
+          return_value=('orphaned_base_deleted', 900)) as mock_state:
         exit_code, stdout, stderr = self.run_autoroll([
             '--source-branch',
             'main',
@@ -1367,13 +1387,20 @@ class TestAutorollIntegration(unittest.TestCase):
             summary_path,
         ])
 
+      mock_state.assert_called_once_with(
+          'youtube/cobalt',
+          cb,
+          expected_head_sha=stale_sha,
+          target_branch='27.lts')
       self.assertEqual(exit_code, 0)
       self.assertEqual(stdout.strip(), '- #102')
       self.assertIn('Orphaned bot conflict branch', stderr)
       self.assert_working_tree_clean()
-      # Stale remote conflict branch was deleted on bare origin.
+      # Stale remote branch and local remote-tracking ref were both deleted.
       remote_heads = self.git('ls-remote', '--heads', 'origin', cb).stdout
       self.assertEqual(remote_heads.strip(), '')
+      self.assertEqual(
+          self.git('branch', '-r', '--list', f'origin/{cb}').stdout.strip(), '')
       # Local conflict branch was recreated at a new SHA on top of roll branch.
       self.assertIn(cb, self.git('branch', '--list', cb).stdout)
       new_sha = self.git('rev-parse', cb).stdout.strip()
@@ -1386,8 +1413,6 @@ class TestAutorollIntegration(unittest.TestCase):
       with open(summary_path, 'r', encoding='utf-8') as f:
         summary = f.read()
       self.assertEqual(summary, f'- #101 (recreated conflict branch `{cb}`)\n')
-    finally:
-      bare_dir_obj.cleanup()
 
   # User journey: A human engineer pushed conflict-resolution commits to a
   # conflict branch before its stacked PR was auto-closed by base deletion.
@@ -1420,71 +1445,16 @@ class TestAutorollIntegration(unittest.TestCase):
     self.git('branch', '-D', cb)
 
     summary_path = self._create_temp_path()
-    with patch.object(
-        lib,
-        'get_conflict_branch_pr_state',
-        return_value=('orphaned_base_deleted', 901)):
-      exit_code, stdout, stderr = self.run_autoroll([
-          '--source-branch',
-          'main',
-          '--target-branch',
-          '27.lts',
-          '--autoroll-file',
-          '.github/AUTOROLL',
-          '--max-commits',
-          '10',
-          '--existing-pr-sha',
-          '',
-          '--mode',
-          'label',
-          '--prs-json',
-          prs_json,
-          '--repo',
-          'youtube/cobalt',
-          '--bot-committer-email',
-          'committer@example.com',
-          '--conflicts-summary-file',
-          summary_path,
-      ])
-
-    self.assertEqual(exit_code, 0)
-    self.assertEqual(stdout.strip(), '- #102')
-    self.assertIn('::warning::Orphaned conflict branch', stderr)
-    self.assertIn('has manual commits (last PR #901 closed)', stderr)
-    self.assert_working_tree_clean()
-    # Remote human branch stays untouched at human_sha; no local branch made.
-    self.assertEqual(
-        self.git('rev-parse', f'origin/{cb}').stdout.strip(), human_sha)
-    self.assertEqual(self.git('branch', '--list', cb).stdout.strip(), '')
-    with open(summary_path, 'r', encoding='utf-8') as f:
-      summary = f.read()
-    self.assertIn('has manual commits (last PR #901 closed)', summary)
-
-  # User journey: A conflict branch either has an active open stacked PR or was
-  # intentionally closed manually by a reviewer. Autoroll preserves the remote
-  # branch untouched in both cases and records its status in the summary file.
-  def test_cuj20_open_and_manually_closed_conflict_branches_preserved(self):
-    """CUJ 20: Open and manually-closed conflict branches are kept intact."""
-    prs_json = self._setup_conflict_repo()
-    cb = 'autoroll-main-to-27.lts-conflict-101'
-
-    self.git('checkout', '-b', cb)
-    self.git('commit', '--allow-empty', '-m',
-             'CONFLICTED Cherry pick PR #101: Main edit')
-    tip_sha = self.get_head_sha()
-    self.git('push', 'origin', cb)
-    self.git('fetch', 'origin', f'refs/heads/{cb}:refs/remotes/origin/{cb}')
-    self.git('checkout', 'autoroll-main-to-27.lts')
-    self.git('branch', '-D', cb)
-
-    summary_path = self._create_temp_path()
-    for state, expected_fragment in [
-        (('open', 902), 'stacked PR #902'),
-        (('manually_closed', 903), 'PR #903 manually closed'),
+    for state, expected_ref, expected_action in [
+        (('orphaned_base_deleted', 901), '(last PR #901 closed)',
+         'rebase or reopen manually'),
+        (('orphaned_merged_earlier',
+          904), '(PR #904 merged into an earlier roll)',
+         'rebase or open a new PR manually'),
     ]:
       with patch.object(
           lib, 'get_conflict_branch_pr_state', return_value=state):
-        exit_code, _, _ = self.run_autoroll([
+        exit_code, stdout, stderr = self.run_autoroll([
             '--source-branch',
             'main',
             '--target-branch',
@@ -1506,6 +1476,71 @@ class TestAutorollIntegration(unittest.TestCase):
             '--conflicts-summary-file',
             summary_path,
         ])
+
+      self.assertEqual(exit_code, 0)
+      self.assertEqual(stdout.strip(), '- #102')
+      self.assertIn('::warning::Orphaned conflict branch', stderr)
+      self.assertIn(f'has manual commits {expected_ref}', stderr)
+      self.assertIn(expected_action, stderr)
+      self.assert_working_tree_clean()
+      # Remote human branch stays untouched at human_sha; no local branch made.
+      self.assertEqual(
+          self.git('rev-parse', f'origin/{cb}').stdout.strip(), human_sha)
+      self.assertEqual(self.git('branch', '--list', cb).stdout.strip(), '')
+      with open(summary_path, 'r', encoding='utf-8') as f:
+        summary = f.read()
+      self.assertIn(f'has manual commits {expected_ref}', summary)
+      self.assertIn(expected_action, summary)
+
+  # User journey: A conflict branch either has an active open stacked PR or was
+  # intentionally closed manually by a reviewer. Autoroll preserves the remote
+  # branch untouched in both cases and records its status in the summary file.
+  def test_cuj20_open_and_manually_closed_conflict_branches_preserved(self):
+    """CUJ 20: Open and manually-closed conflict branches are kept intact."""
+    prs_json = self._setup_conflict_repo()
+    cb = 'autoroll-main-to-27.lts-conflict-101'
+
+    self.git('checkout', '-b', cb)
+    self.git('commit', '--allow-empty', '-m',
+             'CONFLICTED Cherry pick PR #101: Main edit')
+    tip_sha = self.get_head_sha()
+    self.git('push', 'origin', cb)
+    self.git('fetch', 'origin', f'refs/heads/{cb}:refs/remotes/origin/{cb}')
+    self.git('checkout', 'autoroll-main-to-27.lts')
+    self.git('branch', '-D', cb)
+
+    summary_path = self._create_temp_path()
+    for state, bot_email, expected_fragment in [
+        (('open', 902), 'committer@example.com', 'stacked PR #902'),
+        (('manually_closed', 903), 'committer@example.com',
+         'PR #903 manually closed'),
+        (('unknown', None), 'committer@example.com', f'(branch `{cb}`)'),
+        (('orphaned_no_pr', None), '   ', 'bot email unset, keeping intact'),
+    ]:
+      with patch.object(
+          lib, 'get_conflict_branch_pr_state', return_value=state):
+        exit_code, _, _ = self.run_autoroll([
+            '--source-branch',
+            'main',
+            '--target-branch',
+            '27.lts',
+            '--autoroll-file',
+            '.github/AUTOROLL',
+            '--max-commits',
+            '10',
+            '--existing-pr-sha',
+            '',
+            '--mode',
+            'label',
+            '--prs-json',
+            prs_json,
+            '--repo',
+            'youtube/cobalt',
+            '--bot-committer-email',
+            bot_email,
+            '--conflicts-summary-file',
+            summary_path,
+        ])
       self.assertEqual(exit_code, 0)
       self.assertEqual(
           self.git('rev-parse', f'origin/{cb}').stdout.strip(), tip_sha)
@@ -1520,11 +1555,7 @@ class TestAutorollIntegration(unittest.TestCase):
   def test_cuj21_concurrent_push_aborts_orphan_deletion(self):
     """CUJ 21: --force-with-lease protects against concurrent pushes."""
     # Create a separate bare remote so push rejection is exercised end-to-end.
-    bare_dir_obj = (
-        tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
-    )
-    try:
-      bare_dir = bare_dir_obj.name
+    with tempfile.TemporaryDirectory() as bare_dir:
       subprocess.run(['git', 'init', '--bare', bare_dir],
                      check=True,
                      capture_output=True)
@@ -1553,7 +1584,7 @@ class TestAutorollIntegration(unittest.TestCase):
       with patch.object(
           lib,
           'get_conflict_branch_pr_state',
-          return_value=('orphaned_no_pr', None)):
+          return_value=('orphaned_no_pr', None)) as mock_state:
         exit_code, stdout, stderr = self.run_autoroll([
             '--source-branch',
             'main',
@@ -1577,9 +1608,14 @@ class TestAutorollIntegration(unittest.TestCase):
             summary_path,
         ])
 
+      mock_state.assert_called_once_with(
+          'youtube/cobalt',
+          cb,
+          expected_head_sha=stale_sha,
+          target_branch='27.lts')
       self.assertEqual(exit_code, 0)
       self.assertEqual(stdout.strip(), '- #102')
-      self.assertIn('updated concurrently', stderr)
+      self.assertIn('Could not reset orphaned conflict branch', stderr)
       self.assert_working_tree_clean()
       # Concurrent commit on bare remote must still be intact.
       remote_tip = self.git('ls-remote', '--heads', 'origin',
@@ -1587,9 +1623,7 @@ class TestAutorollIntegration(unittest.TestCase):
       self.assertEqual(remote_tip, concurrent_sha)
       self.assertEqual(self.git('branch', '--list', cb).stdout.strip(), '')
       with open(summary_path, 'r', encoding='utf-8') as f:
-        self.assertIn('updated concurrently', f.read())
-    finally:
-      bare_dir_obj.cleanup()
+        self.assertIn('could not reset remote branch', f.read())
 
   # User journey: Autoroll classifies every conflict-branch PR lifecycle state
   # from GitHub's pulls and timeline APIs, including reopened-then-manually-
@@ -1614,7 +1648,10 @@ class TestAutorollIntegration(unittest.TestCase):
             json.dumps([{
                 'number': 12,
                 'state': 'closed',
-                'merged_at': '2026-12-01T00:00:00Z'
+                'merged_at': '2026-12-01T00:00:00Z',
+                'base': {
+                    'ref': 'autoroll-main-to-27.lts'
+                },
             }])
         ], ('orphaned_merged_earlier', 12)),
         # Auto-closed by base_ref_deleted across paginated timeline pages.
@@ -1625,11 +1662,105 @@ class TestAutorollIntegration(unittest.TestCase):
                 'merged_at': None
             }]),
             json.dumps([[{
-                'event': 'base_ref_deleted'
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:20Z',
             }], [{
-                'event': 'closed'
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:21Z',
             }]])
         ], ('orphaned_base_deleted', 13)),
+        # Out-of-order asynchronous events (closed recorded 1s before
+        # base_ref_deleted) within the correlation window.
+        ([
+            json.dumps([{
+                'number': 16,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:20Z',
+            }, {
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:21Z',
+            }]])
+        ], ('orphaned_base_deleted', 16)),
+        # Auto-retargeted after base deletion, then closed manually.
+        ([
+            json.dumps([{
+                'number': 17,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:20Z',
+            }, {
+                'event': 'automatic_base_change_succeeded',
+                'created_at': '2026-12-09T21:03:21Z',
+            }, {
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:25Z',
+            }]])
+        ], ('manually_closed', 17)),
+        # Manually retargeted after base deletion, then closed manually.
+        ([
+            json.dumps([{
+                'number': 18,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:20Z',
+            }, {
+                'event': 'base_ref_changed',
+                'created_at': '2026-12-09T21:03:22Z',
+            }, {
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:25Z',
+            }]])
+        ], ('manually_closed', 18)),
+        # Base deletion outside correlation window before close -> manual.
+        ([
+            json.dumps([{
+                'number': 19,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:20Z',
+            }, {
+                'event': 'closed',
+                'created_at': '2026-12-09T21:05:30Z',
+            }]])
+        ], ('manually_closed', 19)),
+        # Plain manual close with no prior base_ref_deleted event.
+        ([
+            json.dumps([{
+                'number': 20,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:20Z',
+            }]])
+        ], ('manually_closed', 20)),
+        # Missing created_at timestamps fail closed as manually_closed.
+        ([
+            json.dumps([{
+                'number': 21,
+                'state': 'closed',
+                'merged_at': None
+            }]),
+            json.dumps([[{
+                'event': 'base_ref_deleted'
+            }, {
+                'event': 'closed'
+            }]])
+        ], ('manually_closed', 21)),
         # Auto-closed, reopened, then closed manually without base_ref_deleted.
         ([
             json.dumps([{
@@ -1638,43 +1769,113 @@ class TestAutorollIntegration(unittest.TestCase):
                 'merged_at': None
             }]),
             json.dumps([[{
-                'event': 'base_ref_deleted'
+                'event': 'base_ref_deleted',
+                'created_at': '2026-12-09T21:03:20Z',
             }, {
-                'event': 'closed'
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:21Z',
             }, {
-                'event': 'reopened'
+                'event': 'reopened',
+                'created_at': '2026-12-09T21:03:22Z',
             }, {
-                'event': 'closed'
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:25Z',
             }]])
         ], ('manually_closed', 14)),
     ]
     for outputs, expected in cases:
       with patch.object(lib, 'get_out', side_effect=outputs):
         self.assertEqual(
-            lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'), expected)
+            lib.get_conflict_branch_pr_state(
+                'youtube/cobalt', 'cb', target_branch='27.lts'), expected)
 
-    # API errors and unexpected JSON payloads fail closed as 'unknown'.
-    with patch.object(
-        lib,
-        'get_out',
-        side_effect=subprocess.CalledProcessError(1, ['gh', 'api'])):
-      self.assertEqual(
-          lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'),
-          ('unknown', None))
+    # Prior manually-closed PR with stale head.sha does not mask a freshly
+    # pushed PR-less branch; matching head.sha (case-insensitive) still honors
+    # the manual close.
     with patch.object(
         lib,
         'get_out',
         side_effect=[
             json.dumps([{
-                'number': 15,
+                'number': 30,
                 'state': 'closed',
-                'merged_at': None
+                'merged_at': None,
+                'head': {
+                    'sha': 'a' * 40
+                },
+            }])
+        ]) as mock_get_out:
+      self.assertEqual(
+          lib.get_conflict_branch_pr_state(
+              'youtube/cobalt', 'cb', expected_head_sha='b' * 40),
+          ('orphaned_no_pr', None))
+      self.assertEqual(mock_get_out.call_count, 1)
+    with patch.object(
+        lib,
+        'get_out',
+        side_effect=[
+            json.dumps([{
+                'number': 30,
+                'state': 'closed',
+                'merged_at': None,
+                'head': {
+                    'sha': 'a' * 40
+                },
             }]),
-            subprocess.CalledProcessError(1, ['gh', 'api']),
+            json.dumps([[{
+                'event': 'closed',
+                'created_at': '2026-12-09T21:03:20Z',
+            }]]),
         ]):
       self.assertEqual(
-          lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'),
-          ('unknown', 15))
+          lib.get_conflict_branch_pr_state(
+              'youtube/cobalt', 'cb', expected_head_sha='A' * 40),
+          ('manually_closed', 30))
+
+    # PR merged directly into target_branch fails closed as 'unknown'.
+    with patch.object(
+        lib,
+        'get_out',
+        return_value=json.dumps([{
+            'number': 31,
+            'state': 'closed',
+            'merged_at': '2026-12-01T00:00:00Z',
+            'base': {
+                'ref': '27.lts'
+            },
+        }])):
+      self.assertEqual(
+          lib.get_conflict_branch_pr_state(
+              'youtube/cobalt', 'cb', target_branch='27.lts'), ('unknown', 31))
+
+    # Malformed repo fails closed without invoking gh.
+    for bad_repo in ('', 'cobalt', '/', 'youtube/', '/cobalt'):
+      with patch.object(lib, 'get_out') as mock_get_out:
+        self.assertEqual(
+            lib.get_conflict_branch_pr_state(bad_repo, 'cb'), ('unknown', None))
+        mock_get_out.assert_not_called()
+
+    # API errors, missing gh binary (OSError), and unexpected JSON fail closed.
+    for exc in (subprocess.CalledProcessError(1, ['gh', 'api']),
+                FileNotFoundError('gh')):
+      with patch.object(lib, 'get_out', side_effect=exc):
+        self.assertEqual(
+            lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'),
+            ('unknown', None))
+      with patch.object(
+          lib,
+          'get_out',
+          side_effect=[
+              json.dumps([{
+                  'number': 15,
+                  'state': 'closed',
+                  'merged_at': None
+              }]),
+              exc,
+          ]):
+        self.assertEqual(
+            lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'),
+            ('unknown', 15))
     with patch.object(lib, 'get_out', return_value=json.dumps({'err': True})):
       self.assertEqual(
           lib.get_conflict_branch_pr_state('youtube/cobalt', 'cb'),
@@ -1709,9 +1910,15 @@ class TestAutorollIntegration(unittest.TestCase):
         'cb-bot', 'committer@example.com')
     self.assertTrue(untouched)
 
-    # Empty bot_committer_email must fail closed -> False.
-    untouched, _ = lib.is_untouched_bot_conflict_branch('cb-bot', '')
-    self.assertFalse(untouched)
+    # Empty or whitespace-only bot_committer_email must fail closed -> False.
+    for empty_email in ('', '   '):
+      untouched, _ = lib.is_untouched_bot_conflict_branch('cb-bot', empty_email)
+      self.assertFalse(untouched)
+
+    # Leading/trailing whitespace and mixed case on bot email still match.
+    untouched, _ = lib.is_untouched_bot_conflict_branch(
+        'cb-bot', ' Committer@Example.COM ')
+    self.assertTrue(untouched)
 
     # Bot committer without CONFLICTED prefix -> False.
     self.git('checkout', '-b', 'cb-resolved-subject')

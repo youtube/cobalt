@@ -48,6 +48,7 @@ def main():
       help='Optional path to write a Markdown bullet list of isolated or '
       'orphaned conflicts for the roll PR body.')
   args = p.parse_args()
+  bot_committer_email = args.bot_committer_email.strip()
 
   target_start = lib.get_start_sha(args.target_branch, args.autoroll_file)
   autoroll_start = lib.get_start_sha('HEAD', args.autoroll_file)
@@ -154,16 +155,19 @@ def main():
                          f'`{conflict_branch}`)')
       elif (args.repo and f'origin/{conflict_branch}' in existing_refs and
             conflict_branch not in existing_refs):
+        untouched, remote_sha = lib.is_untouched_bot_conflict_branch(
+            f'origin/{conflict_branch}', bot_committer_email)
         pr_state, pr_number = lib.get_conflict_branch_pr_state(
-            args.repo, conflict_branch)
+            args.repo,
+            conflict_branch,
+            expected_head_sha=remote_sha,
+            target_branch=args.target_branch)
         if pr_state == 'open':
           lib.log(f'Conflicted commit ({sha}) already isolated on '
                   f'{conflict_branch} (PR #{pr_number}); keeping intact.')
           conflict_note = f'{identifier} (stacked PR #{pr_number})'
         elif pr_state in ('orphaned_no_pr', 'orphaned_base_deleted',
                           'orphaned_merged_earlier'):
-          untouched, remote_sha = lib.is_untouched_bot_conflict_branch(
-              f'origin/{conflict_branch}', args.bot_committer_email)
           if untouched:
             lib.log(f'Orphaned bot conflict branch {conflict_branch} '
                     f'({pr_state}); recreating on current roll branch.')
@@ -176,11 +180,11 @@ def main():
                                f'`{conflict_branch}`)')
             except subprocess.CalledProcessError as e:
               lib.log(f'::warning::Could not reset orphaned conflict branch '
-                      f'{conflict_branch} (updated concurrently?): {e}')
+                      f'{conflict_branch}: {e}')
               conflict_note = (f'{identifier} (orphaned branch '
-                               f'`{conflict_branch}` updated concurrently; '
-                               'keeping intact)')
-          elif not args.bot_committer_email:
+                               f'`{conflict_branch}` could not reset remote '
+                               'branch; keeping intact)')
+          elif not bot_committer_email:
             lib.log(f'::warning::Orphaned conflict branch {conflict_branch} '
                     'cannot be verified without --bot-committer-email; '
                     'keeping intact.')

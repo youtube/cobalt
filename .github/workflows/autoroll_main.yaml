@@ -283,30 +283,71 @@ jobs:
           TARGET_BRANCH: ${{ matrix.branch.target }}
         run: |
           set -x
-          gh extension list | grep -q 'gh-stack' || \
-            gh extension install github/gh-stack
           ROLL_BRANCH="autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}"
           PREFIX="refs/heads/autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}"
-          mapfile -t CONFLICT_BRANCHES < <(git for-each-ref \
+          REFS=$(git for-each-ref \
             --format='%(refname:short)' "${PREFIX}-conflict-*")
-          if (( ${#CONFLICT_BRANCHES[@]} > 0 )); then
-            git push origin "${ROLL_BRANCH}"
+          if [[ -z "${REFS}" ]]; then
+            exit 0
           fi
+          EXTENSIONS=$(gh extension list)
+          grep -q 'gh-stack' <<< "${EXTENSIONS}" || \
+            gh extension install github/gh-stack
+          mapfile -t CONFLICT_BRANCHES <<< "${REFS}"
+          git push origin "${ROLL_BRANCH}"
           FAILED=0
           for BRANCH in "${CONFLICT_BRANCHES[@]}"; do
-            git checkout "${ROLL_BRANCH}"
-            gh stack init --base "${ROLL_BRANCH}" "${BRANCH}" || { FAILED=1; continue; }
-            gh stack submit --auto || { FAILED=1; continue; }
-            PR_NUMBER=$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty' || true)
+            if ! git checkout --force "${ROLL_BRANCH}"; then
+              echo "::error::Failed to checkout ${ROLL_BRANCH} before ${BRANCH}."
+              FAILED=1
+              continue
+            fi
+            # Claim the remote branch with an empty lease before invoking
+            # `gh stack submit` (which fetches and force-leases against the
+            # fetched tip) so a concurrent push after orphan deletion is never
+            # overwritten.
+            if ! PUSH_OUT=$(git push --force-with-lease="refs/heads/${BRANCH}:" \
+                origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}" 2>&1); then
+              echo "${PUSH_OUT}" >&2
+              if [[ "${PUSH_OUT}" == *"stale info"* || "${PUSH_OUT}" == *"already exists"* ]]; then
+                echo "::warning::Skipping ${BRANCH}: remote branch was created concurrently."
+              else
+                echo "::error::Failed to push ${BRANCH}."
+              fi
+              FAILED=1
+              continue
+            fi
+            git update-ref "refs/remotes/origin/${BRANCH}" "$(git rev-parse "${BRANCH}")"
+            if ! gh stack init --base "${ROLL_BRANCH}" "${BRANCH}"; then
+              echo "::error::Failed to initialize stack for ${BRANCH}."
+              FAILED=1
+              continue
+            fi
+            if ! gh stack submit --auto; then
+              echo "::error::Failed to submit stacked PR for ${BRANCH}."
+              FAILED=1
+              continue
+            fi
+            if ! PR_NUMBER=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -X GET \
+                -f state=open \
+                -f "head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" \
+                -f "base=${ROLL_BRANCH}" \
+                --jq '.[0].number // empty'); then
+              echo "::error::Failed to query open PR for ${BRANCH}."
+              FAILED=1
+              continue
+            fi
             if [[ -z "${PR_NUMBER}" ]]; then
               echo "::warning::No open PR created for ${BRANCH} after gh stack submit; will retry on next run."
               FAILED=1
               continue
             fi
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
-              -f "reviewers[]=linxinan-yt" \
-              -f "reviewers[]=oxve" \
-              -f "reviewers[]=briantting" || FAILED=1
+            if ! gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
+                -f "reviewers[]=linxinan-yt" \
+                -f "reviewers[]=oxve" \
+                -f "reviewers[]=briantting"; then
+              echo "::error::Failed to request reviewers on PR #${PR_NUMBER} (${BRANCH})."
+              FAILED=1
+            fi
           done
-          git checkout "${ROLL_BRANCH}"
           exit "${FAILED}"

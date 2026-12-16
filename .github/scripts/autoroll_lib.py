@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Library for autoroller scripts."""
 from collections import defaultdict
+from datetime import datetime
 import enum
 import fnmatch
 import json
@@ -71,6 +72,10 @@ def cleanup_conflict_branch(branch, expected_remote_sha=None):
           f'--force-with-lease=refs/heads/{branch}:{expected_remote_sha}')
     cmd.extend(['origin', '--delete', branch])
     run(cmd)
+    # Remove the local remote-tracking ref explicitly: under single-branch
+    # fetch refspecs (such as actions/checkout), `git push --delete` leaves
+    # refs/remotes/origin/<branch> behind. No-op when already pruned.
+    run(['git', 'update-ref', '-d', f'refs/remotes/origin/{branch}'])
 
   local_refs = set(
       get_out(
@@ -88,15 +93,42 @@ def is_untouched_bot_conflict_branch(ref, bot_committer_email):
   """
   out = get_out(['git', 'log', '-1', '--format=%H%x00%ce%x00%s', ref])
   sha, committer_email, subject = out.rstrip('\n').split('\x00', 2)
+  expected_email = (bot_committer_email or '').strip().lower()
   untouched = (
-      bool(bot_committer_email) and
-      committer_email.lower() == bot_committer_email.lower() and
+      bool(expected_email) and
+      committer_email.strip().lower() == expected_email and
       subject.startswith('CONFLICTED '))
   return untouched, sha
 
 
-def get_conflict_branch_pr_state(repo, branch):
+# Maximum interval between GitHub's asynchronous `base_ref_deleted` and
+# `closed` timeline events (in either order) to treat a close as automatic.
+_BASE_REF_DELETED_WINDOW_SECONDS = 60
+
+
+def _parse_github_timestamp(value):
+  """Parses a timezone-aware ISO-8601 GitHub timestamp, or returns None."""
+  if not isinstance(value, str) or not value:
+    return None
+  try:
+    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+  except ValueError:
+    return None
+  return parsed if parsed.tzinfo is not None else None
+
+
+def get_conflict_branch_pr_state(repo,
+                                 branch,
+                                 expected_head_sha=None,
+                                 target_branch=None):
   """Returns (state, pr_number) for PRs whose head ref is `branch`.
+
+  When `expected_head_sha` is supplied, a closed PR whose frozen `head.sha`
+  differs from `expected_head_sha` is treated as belonging to an earlier branch
+  incarnation ('orphaned_no_pr') rather than the current tip. When
+  `target_branch` is supplied, a merged PR whose `base.ref` already equals
+  `target_branch` fails closed as 'unknown' so deduplication misses never
+  recreate an already-landed cherry-pick.
 
   States:
     - 'open': an open PR exists (targeting roll branch or target branch).
@@ -105,9 +137,18 @@ def get_conflict_branch_pr_state(repo, branch):
     - 'orphaned_merged_earlier': latest PR merged into an earlier roll branch
       that never reached the target branch.
     - 'manually_closed': latest PR was closed without base_ref_deleted.
-    - 'unknown': GitHub API query failed; caller should preserve the branch.
+    - 'unknown': GitHub API query failed or state is ambiguous; caller should
+      preserve the branch.
   """
-  owner = repo.split('/', 1)[0]
+  if not isinstance(repo, str) or '/' not in repo:
+    log(f'::warning::Invalid repo "{repo}" when querying PR state for '
+        f'{branch}; keeping intact.')
+    return 'unknown', None
+  owner, repo_name = repo.split('/', 1)
+  if not owner or not repo_name:
+    log(f'::warning::Invalid repo "{repo}" when querying PR state for '
+        f'{branch}; keeping intact.')
+    return 'unknown', None
   pulls_query = urllib.parse.urlencode({
       'state': 'all',
       'head': f'{owner}:{branch}',
@@ -118,7 +159,7 @@ def get_conflict_branch_pr_state(repo, branch):
   try:
     prs = json.loads(
         get_out(['gh', 'api', f'repos/{repo}/pulls?{pulls_query}']))
-  except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+  except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as e:
     log(f'::warning::Failed to query PR state for {branch}: {e}')
     return 'unknown', None
 
@@ -136,17 +177,27 @@ def get_conflict_branch_pr_state(repo, branch):
   latest = prs[0]
   if not isinstance(latest, dict) or 'number' not in latest:
     return 'unknown', None
-  if latest.get('merged_at'):
-    return 'orphaned_merged_earlier', latest['number']
-
+  head = latest.get('head')
+  head_sha = head.get('sha') if isinstance(head, dict) else None
+  if (expected_head_sha and isinstance(head_sha, str) and head_sha and
+      head_sha.lower() != expected_head_sha.lower()):
+    return 'orphaned_no_pr', None
   pr_num = latest['number']
+  if latest.get('merged_at'):
+    base = latest.get('base')
+    base_ref = base.get('ref') if isinstance(base, dict) else None
+    if target_branch and base_ref == target_branch:
+      log(f'::warning::Conflict branch {branch} PR #{pr_num} was '
+          f'already merged directly into {target_branch}; keeping intact.')
+      return 'unknown', pr_num
+    return 'orphaned_merged_earlier', pr_num
   try:
     pages = json.loads(
         get_out([
             'gh', 'api', '--paginate', '--slurp',
             f'repos/{repo}/issues/{pr_num}/timeline?per_page=100'
         ]))
-  except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+  except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as e:
     log(f'::warning::Failed to query timeline for PR #{pr_num} ({branch}): {e}')
     return 'unknown', pr_num
 
@@ -161,19 +212,30 @@ def get_conflict_branch_pr_state(repo, branch):
     elif isinstance(item, dict):
       events.append(item)
 
-  closed_by_base_deletion = False
-  saw_base_deleted = False
+  # Reset across reopens and retargets so an earlier base deletion (e.g., an
+  # auto-retargeted PR) cannot mark a later manual close as automatic.
+  # Correlate by timestamp proximity in either order because GitHub emits
+  # `base_ref_deleted` and `closed` asynchronously.
+  base_deleted_times = []
+  closed_time = None
   for event in events:
     kind = event.get('event')
-    if kind == 'base_ref_deleted':
-      saw_base_deleted = True
+    if kind in ('reopened', 'automatic_base_change_succeeded',
+                'base_ref_changed'):
+      base_deleted_times.clear()
+      closed_time = None
+    elif kind == 'base_ref_deleted':
+      ts = _parse_github_timestamp(event.get('created_at'))
+      if ts is not None:
+        base_deleted_times.append(ts)
     elif kind == 'closed':
-      closed_by_base_deletion = saw_base_deleted
-      saw_base_deleted = False
-    elif kind == 'reopened':
-      closed_by_base_deletion = False
-      saw_base_deleted = False
+      closed_time = _parse_github_timestamp(event.get('created_at'))
 
+  closed_by_base_deletion = (
+      closed_time is not None and any(
+          abs((ts -
+               closed_time).total_seconds()) <= _BASE_REF_DELETED_WINDOW_SECONDS
+          for ts in base_deleted_times))
   if closed_by_base_deletion:
     return 'orphaned_base_deleted', pr_num
   return 'manually_closed', pr_num
