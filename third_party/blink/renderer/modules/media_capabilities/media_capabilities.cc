@@ -68,17 +68,23 @@
 #include "third_party/blink/renderer/platform/media_capabilities/web_media_capabilities_info.h"
 #include "third_party/blink/renderer/platform/media_capabilities/web_media_configuration.h"
 #include "third_party/blink/renderer/platform/network/parsed_content_type.h"
-#include "third_party/blink/renderer/platform/peerconnection/webrtc_decoding_info_handler.h"
-#include "third_party/blink/renderer/platform/peerconnection/webrtc_encoding_info_handler.h"
-#include "third_party/blink/renderer/platform/peerconnection/webrtc_util.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/blink/renderer/platform/peerconnection/webrtc_decoding_info_handler.h"  // nogncheck
+#include "third_party/blink/renderer/platform/peerconnection/webrtc_encoding_info_handler.h"  // nogncheck
+#include "third_party/blink/renderer/platform/peerconnection/webrtc_util.h"  // nogncheck
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
-#include "third_party/blink/renderer/platform/webrtc/webrtc_video_utils.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/blink/renderer/platform/webrtc/webrtc_video_utils.h"  // nogncheck
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_to_number.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
-#include "third_party/webrtc/api/audio_codecs/audio_format.h"
-#include "third_party/webrtc/api/video_codecs/sdp_video_format.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/webrtc/api/audio_codecs/audio_format.h"  // nogncheck
+#include "third_party/webrtc/api/video_codecs/sdp_video_format.h"  // nogncheck
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 
@@ -478,6 +484,7 @@ WebMediaConfiguration ToWebMediaConfiguration(
 }
 #endif  // !BUILDFLAG(IS_COBALT)
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 webrtc::SdpAudioFormat ToSdpAudioFormat(
     const AudioConfiguration* configuration) {
   DCHECK(configuration->hasContentType());
@@ -509,6 +516,7 @@ webrtc::SdpVideoFormat ToSdpVideoFormat(
       ConvertToSdpVideoFormatParameters(parsed_content_type.GetParameters());
   return {codec_name.Utf8(), parameters};
 }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 bool CheckMseSupport(const String& mime_type, const String& codec) {
   // For MSE queries, we assume the queried audio and video streams will be
@@ -842,6 +850,7 @@ ScriptPromise<MediaCapabilitiesDecodingInfo> MediaCapabilities::decodingInfo(
     // undefined. See comment above Promise() in script_promise_resolver.h
     auto promise = resolver->Promise();
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
     if (auto* handler = webrtc_decoding_info_handler_for_test_
                             ? webrtc_decoding_info_handler_for_test_.get()
                             : WebrtcDecodingInfoHandler::Instance()) {
@@ -897,6 +906,7 @@ ScriptPromise<MediaCapabilitiesDecodingInfo> MediaCapabilities::decodingInfo(
     // happens.
     DCHECK(false);
     DVLOG(2) << __func__ << " Could not get DecodingInfoHandler.";
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
     MediaCapabilitiesDecodingInfo* info = CreateDecodingInfoWith(false);
     resolver->Resolve(info);
     return promise;
@@ -1078,6 +1088,7 @@ ScriptPromise<MediaCapabilitiesInfo> MediaCapabilities::encodingInfo(
     UseCounter::Count(ExecutionContext::From(script_state),
                       WebFeature::kMediaCapabilitiesEncodingInfoWebrtc);
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
     if (auto* handler = webrtc_encoding_info_handler_for_test_
                             ? webrtc_encoding_info_handler_for_test_.get()
                             : WebrtcEncodingInfoHandler::Instance()) {
@@ -1133,6 +1144,7 @@ ScriptPromise<MediaCapabilitiesInfo> MediaCapabilities::encodingInfo(
     // happens.
     DCHECK(false);
     DVLOG(2) << __func__ << " Could not get EncodingInfoHandler.";
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
     MediaCapabilitiesInfo* info = CreateEncodingInfoWith(false);
     resolver->Resolve(info);
     return promise;
