@@ -63,6 +63,37 @@ class TestArchiveTestArtifacts(unittest.TestCase):
     mock_file1.write.assert_called_with('file1\nfile2')
     mock_file2.write.assert_called_with('file3')
 
+  # Directories in the file lists are listed before tar runs, so fuse-overlayfs
+  # settles their metadata first. Regular files and missing paths are skipped.
+  @mock.patch('os.path.getsize', return_value=1024)
+  @mock.patch('subprocess.check_call')
+  def test_make_tar_lists_directories_first(self, mock_call,
+                                            unused_mock_getsize):
+    os.makedirs(os.path.join(self.source_dir, 'net', 'data', 'ssl'))
+    with open(
+        os.path.join(self.source_dir, 'file.txt'), 'w', encoding='utf-8') as f:
+      f.write('data')
+    archive_path = os.path.join(self.dest_dir, 'test.tar.gz')
+
+    listed = []
+    real_listdir = os.listdir
+
+    def record_listdir(path):
+      listed.append(path)
+      return real_listdir(path)
+
+    def check_order(unused_cmd):
+      # The directory must already be listed when tar starts.
+      self.assertEqual(listed, [os.path.join(self.source_dir, 'net/data/ssl/')])
+
+    mock_call.side_effect = check_order
+    with mock.patch('os.listdir', side_effect=record_listdir):
+      # pylint: disable=protected-access
+      archive_test_artifacts._make_tar(
+          archive_path, 'gz', 1,
+          [(['net/data/ssl/', 'file.txt', 'missing/'], self.source_dir)])
+    self.assertTrue(mock_call.called)
+
   @mock.patch('archive_test_artifacts._make_tar')
   def test_create_archive_linux_style(self, mock_make_tar):
     # Setup mock runtime_deps
