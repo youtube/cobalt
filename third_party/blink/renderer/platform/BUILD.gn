@@ -1397,110 +1397,6 @@ component("platform") {
     "mojo/security_origin_mojom_traits.h",
     "mojo/string16_mojom_traits.cc",
     "mojo/string16_mojom_traits.h",
-    "p2p/empty_network_manager.cc",
-    "p2p/empty_network_manager.h",
-    "p2p/filtering_network_manager.cc",
-    "p2p/filtering_network_manager.h",
-    "p2p/host_address_request.cc",
-    "p2p/host_address_request.h",
-    "p2p/ipc_network_manager.cc",
-    "p2p/ipc_network_manager.h",
-    "p2p/ipc_socket_factory.cc",
-    "p2p/ipc_socket_factory.h",
-    "p2p/mdns_responder_adapter.cc",
-    "p2p/mdns_responder_adapter.h",
-    "p2p/network_list_manager.h",
-    "p2p/network_list_observer.h",
-    "p2p/network_manager_uma.h",
-    "p2p/port_allocator.cc",
-    "p2p/port_allocator.h",
-    "p2p/socket_client.h",
-    "p2p/socket_client_delegate.h",
-    "p2p/socket_client_impl.cc",
-    "p2p/socket_client_impl.h",
-    "p2p/socket_dispatcher.cc",
-    "p2p/socket_dispatcher.h",
-    "peerconnection/audio_codec_factory.cc",
-    "peerconnection/audio_codec_factory.h",
-    "peerconnection/gpu_codec_support_waiter.cc",
-    "peerconnection/gpu_codec_support_waiter.h",
-    "peerconnection/instrumented_simulcast_adapter.cc",
-    "peerconnection/instrumented_simulcast_adapter.h",
-    "peerconnection/instrumented_video_encoder_wrapper.cc",
-    "peerconnection/instrumented_video_encoder_wrapper.h",
-    "peerconnection/linear_histogram.cc",
-    "peerconnection/linear_histogram.h",
-    "peerconnection/resolution_monitor.cc",
-    "peerconnection/resolution_monitor.h",
-    "peerconnection/rtc_answer_options_platform.h",
-    "peerconnection/rtc_api_name.h",
-    "peerconnection/rtc_dtmf_sender_handler.cc",
-    "peerconnection/rtc_dtmf_sender_handler.h",
-    "peerconnection/rtc_encoded_audio_stream_transformer.cc",
-    "peerconnection/rtc_encoded_audio_stream_transformer.h",
-    "peerconnection/rtc_encoded_video_stream_transformer.cc",
-    "peerconnection/rtc_encoded_video_stream_transformer.h",
-    "peerconnection/rtc_event_log_output_sink.h",
-    "peerconnection/rtc_event_log_output_sink_proxy.cc",
-    "peerconnection/rtc_event_log_output_sink_proxy.h",
-    "peerconnection/rtc_ice_candidate_platform.cc",
-    "peerconnection/rtc_ice_candidate_platform.h",
-    "peerconnection/rtc_offer_options_platform.h",
-    "peerconnection/rtc_peer_connection_handler_client.cc",
-    "peerconnection/rtc_peer_connection_handler_client.h",
-    "peerconnection/rtc_rtp_receiver_platform.cc",
-    "peerconnection/rtc_rtp_receiver_platform.h",
-    "peerconnection/rtc_rtp_sender_platform.cc",
-    "peerconnection/rtc_rtp_sender_platform.h",
-    "peerconnection/rtc_rtp_source.cc",
-    "peerconnection/rtc_rtp_source.h",
-    "peerconnection/rtc_rtp_transceiver_platform.cc",
-    "peerconnection/rtc_rtp_transceiver_platform.h",
-    "peerconnection/rtc_scoped_refptr_cross_thread_copier.h",
-    "peerconnection/rtc_session_description_platform.cc",
-    "peerconnection/rtc_session_description_platform.h",
-    "peerconnection/rtc_session_description_request.h",
-    "peerconnection/rtc_stats.cc",
-    "peerconnection/rtc_stats.h",
-    "peerconnection/rtc_video_decoder_adapter.cc",
-    "peerconnection/rtc_video_decoder_adapter.h",
-    "peerconnection/rtc_video_decoder_factory.cc",
-    "peerconnection/rtc_video_decoder_factory.h",
-    "peerconnection/rtc_video_decoder_fallback_recorder.cc",
-    "peerconnection/rtc_video_decoder_fallback_recorder.h",
-    "peerconnection/rtc_video_encoder.cc",
-    "peerconnection/rtc_video_encoder.h",
-    "peerconnection/rtc_video_encoder_factory.cc",
-    "peerconnection/rtc_video_encoder_factory.h",
-    "peerconnection/rtc_video_encoder_media_log.cc",
-    "peerconnection/rtc_video_encoder_media_log.h",
-    "peerconnection/rtc_void_request.h",
-    "peerconnection/stats_collecting_decoder.cc",
-    "peerconnection/stats_collecting_decoder.h",
-    "peerconnection/stats_collecting_encoder.cc",
-    "peerconnection/stats_collecting_encoder.h",
-    "peerconnection/stats_collector.cc",
-    "peerconnection/stats_collector.h",
-    "peerconnection/two_keys_adapter_map.h",
-    "peerconnection/video_codec_factory.cc",
-    "peerconnection/video_codec_factory.h",
-    "peerconnection/video_encoder_state_observer.h",
-    "peerconnection/video_encoder_state_observer_impl.cc",
-    "peerconnection/video_encoder_state_observer_impl.h",
-    "peerconnection/vsync_provider.cc",
-    "peerconnection/vsync_provider.h",
-    "peerconnection/vsync_tick_provider.cc",
-    "peerconnection/vsync_tick_provider.h",
-    "peerconnection/webrtc_audio_sink.cc",
-    "peerconnection/webrtc_audio_sink.h",
-    "peerconnection/webrtc_decoding_info_handler.cc",
-    "peerconnection/webrtc_decoding_info_handler.h",
-    "peerconnection/webrtc_encoding_info_handler.cc",
-    "peerconnection/webrtc_encoding_info_handler.h",
-    "peerconnection/webrtc_util.cc",
-    "peerconnection/webrtc_util.h",
-    "peerconnection/webrtc_video_track_source.cc",
-    "peerconnection/webrtc_video_track_source.h",
     "region_capture_crop_id.cc",
     "region_capture_crop_id.h",
     "resolution_units.h",
@@ -1861,7 +1757,6 @@ component("platform") {
     "//components/translate/core/language_detection",
     "//components/viz/client",
     "//components/viz/common",
-    "//components/webrtc:net_address_utils",
     "//crypto",
     "//device/vr/public/mojom:vr_service_blink",
     "//gin",
@@ -2031,11 +1926,120 @@ component("platform") {
     deps += [ "//third_party/pffft" ]
   }
 
-  if (rtc_use_h265) {
+  if (use_webrtc_peer_connection) {
     sources += [
-      "peerconnection/h265_parameter_sets_tracker.cc",
-      "peerconnection/h265_parameter_sets_tracker.h",
+      "p2p/empty_network_manager.cc",
+      "p2p/empty_network_manager.h",
+      "p2p/filtering_network_manager.cc",
+      "p2p/filtering_network_manager.h",
+      "p2p/host_address_request.cc",
+      "p2p/host_address_request.h",
+      "p2p/ipc_network_manager.cc",
+      "p2p/ipc_network_manager.h",
+      "p2p/ipc_socket_factory.cc",
+      "p2p/ipc_socket_factory.h",
+      "p2p/mdns_responder_adapter.cc",
+      "p2p/mdns_responder_adapter.h",
+      "p2p/network_list_manager.h",
+      "p2p/network_list_observer.h",
+      "p2p/network_manager_uma.h",
+      "p2p/port_allocator.cc",
+      "p2p/port_allocator.h",
+      "p2p/socket_client.h",
+      "p2p/socket_client_delegate.h",
+      "p2p/socket_client_impl.cc",
+      "p2p/socket_client_impl.h",
+      "p2p/socket_dispatcher.cc",
+      "p2p/socket_dispatcher.h",
+      "peerconnection/audio_codec_factory.cc",
+      "peerconnection/audio_codec_factory.h",
+      "peerconnection/gpu_codec_support_waiter.cc",
+      "peerconnection/gpu_codec_support_waiter.h",
+      "peerconnection/instrumented_simulcast_adapter.cc",
+      "peerconnection/instrumented_simulcast_adapter.h",
+      "peerconnection/instrumented_video_encoder_wrapper.cc",
+      "peerconnection/instrumented_video_encoder_wrapper.h",
+      "peerconnection/linear_histogram.cc",
+      "peerconnection/linear_histogram.h",
+      "peerconnection/resolution_monitor.cc",
+      "peerconnection/resolution_monitor.h",
+      "peerconnection/rtc_answer_options_platform.h",
+      "peerconnection/rtc_api_name.h",
+      "peerconnection/rtc_dtmf_sender_handler.cc",
+      "peerconnection/rtc_dtmf_sender_handler.h",
+      "peerconnection/rtc_encoded_audio_stream_transformer.cc",
+      "peerconnection/rtc_encoded_audio_stream_transformer.h",
+      "peerconnection/rtc_encoded_video_stream_transformer.cc",
+      "peerconnection/rtc_encoded_video_stream_transformer.h",
+      "peerconnection/rtc_event_log_output_sink.h",
+      "peerconnection/rtc_event_log_output_sink_proxy.cc",
+      "peerconnection/rtc_event_log_output_sink_proxy.h",
+      "peerconnection/rtc_ice_candidate_platform.cc",
+      "peerconnection/rtc_ice_candidate_platform.h",
+      "peerconnection/rtc_offer_options_platform.h",
+      "peerconnection/rtc_peer_connection_handler_client.cc",
+      "peerconnection/rtc_peer_connection_handler_client.h",
+      "peerconnection/rtc_rtp_receiver_platform.cc",
+      "peerconnection/rtc_rtp_receiver_platform.h",
+      "peerconnection/rtc_rtp_sender_platform.cc",
+      "peerconnection/rtc_rtp_sender_platform.h",
+      "peerconnection/rtc_rtp_source.cc",
+      "peerconnection/rtc_rtp_source.h",
+      "peerconnection/rtc_rtp_transceiver_platform.cc",
+      "peerconnection/rtc_rtp_transceiver_platform.h",
+      "peerconnection/rtc_scoped_refptr_cross_thread_copier.h",
+      "peerconnection/rtc_session_description_platform.cc",
+      "peerconnection/rtc_session_description_platform.h",
+      "peerconnection/rtc_session_description_request.h",
+      "peerconnection/rtc_stats.cc",
+      "peerconnection/rtc_stats.h",
+      "peerconnection/rtc_video_decoder_adapter.cc",
+      "peerconnection/rtc_video_decoder_adapter.h",
+      "peerconnection/rtc_video_decoder_factory.cc",
+      "peerconnection/rtc_video_decoder_factory.h",
+      "peerconnection/rtc_video_decoder_fallback_recorder.cc",
+      "peerconnection/rtc_video_decoder_fallback_recorder.h",
+      "peerconnection/rtc_video_encoder.cc",
+      "peerconnection/rtc_video_encoder.h",
+      "peerconnection/rtc_video_encoder_factory.cc",
+      "peerconnection/rtc_video_encoder_factory.h",
+      "peerconnection/rtc_video_encoder_media_log.cc",
+      "peerconnection/rtc_video_encoder_media_log.h",
+      "peerconnection/rtc_void_request.h",
+      "peerconnection/stats_collecting_decoder.cc",
+      "peerconnection/stats_collecting_decoder.h",
+      "peerconnection/stats_collecting_encoder.cc",
+      "peerconnection/stats_collecting_encoder.h",
+      "peerconnection/stats_collector.cc",
+      "peerconnection/stats_collector.h",
+      "peerconnection/two_keys_adapter_map.h",
+      "peerconnection/video_codec_factory.cc",
+      "peerconnection/video_codec_factory.h",
+      "peerconnection/video_encoder_state_observer.h",
+      "peerconnection/video_encoder_state_observer_impl.cc",
+      "peerconnection/video_encoder_state_observer_impl.h",
+      "peerconnection/vsync_provider.cc",
+      "peerconnection/vsync_provider.h",
+      "peerconnection/vsync_tick_provider.cc",
+      "peerconnection/vsync_tick_provider.h",
+      "peerconnection/webrtc_audio_sink.cc",
+      "peerconnection/webrtc_audio_sink.h",
+      "peerconnection/webrtc_decoding_info_handler.cc",
+      "peerconnection/webrtc_decoding_info_handler.h",
+      "peerconnection/webrtc_encoding_info_handler.cc",
+      "peerconnection/webrtc_encoding_info_handler.h",
+      "peerconnection/webrtc_util.cc",
+      "peerconnection/webrtc_util.h",
+      "peerconnection/webrtc_video_track_source.cc",
+      "peerconnection/webrtc_video_track_source.h",
     ]
+    deps += [ "//components/webrtc:net_address_utils" ]
+    if (rtc_use_h265) {
+      sources += [
+        "peerconnection/h265_parameter_sets_tracker.cc",
+        "peerconnection/h265_parameter_sets_tracker.h",
+      ]
+    }
   }
 
   if (!is_debug && !optimize_for_size) {
@@ -2414,38 +2418,6 @@ source_set("blink_platform_unittests_sources") {
     "mojo/heap_mojo_unique_receiver_set_test.cc",
     "mojo/kurl_security_origin_test.cc",
     "mojo/string16_mojom_traits_test.cc",
-    "p2p/filtering_network_manager_test.cc",
-    "p2p/ipc_network_manager_test.cc",
-    "p2p/ipc_socket_factory_test.cc",
-    "p2p/socket_client_impl_test.cc",
-    "peerconnection/coalesced_tasks_test.cc",
-    "peerconnection/instrumented_simulcast_adapter_test.cc",
-    "peerconnection/instrumented_video_encoder_wrapper_test.cc",
-    "peerconnection/linear_histogram_test.cc",
-    "peerconnection/low_precision_timer_test.cc",
-    "peerconnection/metronome_source_test.cc",
-    "peerconnection/resolution_monitor_unittest.cc",
-    "peerconnection/rtc_encoded_audio_stream_transformer_test.cc",
-    "peerconnection/rtc_encoded_video_stream_transformer_test.cc",
-    "peerconnection/rtc_ice_candidate_platform_test.cc",
-    "peerconnection/rtc_rtp_source_test.cc",
-    "peerconnection/rtc_video_decoder_adapter_test.cc",
-    "peerconnection/rtc_video_decoder_factory_test.cc",
-    "peerconnection/rtc_video_encoder_factory_test.cc",
-    "peerconnection/rtc_video_encoder_test.cc",
-    "peerconnection/stats_collecting_decoder_test.cc",
-    "peerconnection/stats_collecting_encoder_test.cc",
-    "peerconnection/stats_collector_test.cc",
-    "peerconnection/task_queue_factory_test.cc",
-    "peerconnection/timer_based_tick_provider_test.cc",
-    "peerconnection/two_keys_adapter_map_unittest.cc",
-    "peerconnection/video_codec_factory_test.cc",
-    "peerconnection/video_encoder_state_observer_impl_test.cc",
-    "peerconnection/vsync_tick_provider_test.cc",
-    "peerconnection/webrtc_audio_sink_test.cc",
-    "peerconnection/webrtc_decoding_info_handler_test.cc",
-    "peerconnection/webrtc_encoding_info_handler_test.cc",
-    "peerconnection/webrtc_video_track_source_test.cc",
     "region_capture_crop_id_test.cc",
     "runtime_enabled_features_test.cc",
     "sparse_vector_test.cc",
@@ -2503,8 +2475,44 @@ source_set("blink_platform_unittests_sources") {
     sources += [ "graphics/gpu/webgpu_swap_buffer_provider_test.cc" ]
   }
 
-  if (rtc_use_h265) {
-    sources += [ "peerconnection/h265_parameter_sets_tracker_unittest.cc" ]
+  if (use_webrtc_peer_connection) {
+    sources += [
+      "p2p/filtering_network_manager_test.cc",
+      "p2p/ipc_network_manager_test.cc",
+      "p2p/ipc_socket_factory_test.cc",
+      "p2p/socket_client_impl_test.cc",
+      "peerconnection/coalesced_tasks_test.cc",
+      "peerconnection/instrumented_simulcast_adapter_test.cc",
+      "peerconnection/instrumented_video_encoder_wrapper_test.cc",
+      "peerconnection/linear_histogram_test.cc",
+      "peerconnection/low_precision_timer_test.cc",
+      "peerconnection/metronome_source_test.cc",
+      "peerconnection/resolution_monitor_unittest.cc",
+      "peerconnection/rtc_encoded_audio_stream_transformer_test.cc",
+      "peerconnection/rtc_encoded_video_stream_transformer_test.cc",
+      "peerconnection/rtc_ice_candidate_platform_test.cc",
+      "peerconnection/rtc_rtp_source_test.cc",
+      "peerconnection/rtc_video_decoder_adapter_test.cc",
+      "peerconnection/rtc_video_decoder_factory_test.cc",
+      "peerconnection/rtc_video_encoder_factory_test.cc",
+      "peerconnection/rtc_video_encoder_test.cc",
+      "peerconnection/stats_collecting_decoder_test.cc",
+      "peerconnection/stats_collecting_encoder_test.cc",
+      "peerconnection/stats_collector_test.cc",
+      "peerconnection/task_queue_factory_test.cc",
+      "peerconnection/timer_based_tick_provider_test.cc",
+      "peerconnection/two_keys_adapter_map_unittest.cc",
+      "peerconnection/video_codec_factory_test.cc",
+      "peerconnection/video_encoder_state_observer_impl_test.cc",
+      "peerconnection/vsync_tick_provider_test.cc",
+      "peerconnection/webrtc_audio_sink_test.cc",
+      "peerconnection/webrtc_decoding_info_handler_test.cc",
+      "peerconnection/webrtc_encoding_info_handler_test.cc",
+      "peerconnection/webrtc_video_track_source_test.cc",
+    ]
+    if (rtc_use_h265) {
+      sources += [ "peerconnection/h265_parameter_sets_tracker_unittest.cc" ]
+    }
   }
 
   if (is_android) {
@@ -2596,10 +2604,10 @@ source_set("blink_platform_unittests_sources") {
     "//url/mojom:test_url_mojom_gurl_blink",
   ]
 
-  deps += [
-    ":bridge_ice_controller_tests",
-    ":rustfft_ffi_unittests",
-  ]
+  deps += [ ":rustfft_ffi_unittests" ]
+  if (use_webrtc_peer_connection) {
+    deps += [ ":bridge_ice_controller_tests" ]
+  }
 
   data_deps = [ ":blink_platform_unittests_data" ]
 
@@ -2617,29 +2625,31 @@ source_set("blink_platform_unittests_sources") {
   }
 }
 
-source_set("bridge_ice_controller_tests") {
-  visibility = []  # Allow re-assignment of list.
-  visibility = [ ":*" ]
-  testonly = true
+if (use_webrtc_peer_connection) {
+  source_set("bridge_ice_controller_tests") {
+    visibility = []  # Allow re-assignment of list.
+    visibility = [ ":*" ]
+    testonly = true
 
-  sources = [
-    "peerconnection/bridge_ice_controller_test.cc",
-    "peerconnection/fake_connection_factory_test.cc",
-    "peerconnection/fake_connection_test_base.h",
-    "peerconnection/ice_proposal_test.cc",
-    "peerconnection/webrtc_connection_matchers.h",
-  ]
+    sources = [
+      "peerconnection/bridge_ice_controller_test.cc",
+      "peerconnection/fake_connection_factory_test.cc",
+      "peerconnection/fake_connection_test_base.h",
+      "peerconnection/ice_proposal_test.cc",
+      "peerconnection/webrtc_connection_matchers.h",
+    ]
 
-  deps = [
-    ":test_support",
-    "//components/webrtc:thread_wrapper",
-    "//third_party/webrtc_overrides:ice_controller_test_utils",
-    "//third_party/webrtc_overrides:webrtc_component",
-  ]
+    deps = [
+      ":test_support",
+      "//components/webrtc:thread_wrapper",
+      "//third_party/webrtc_overrides:ice_controller_test_utils",
+      "//third_party/webrtc_overrides:webrtc_component",
+    ]
 
-  # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
-  # enable the diagnostic by removing this line.
-  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+    # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
+    # enable the diagnostic by removing this line.
+    configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+  }
 }
 
 if (is_ios) {
@@ -2883,7 +2893,7 @@ blink_fuzzer_test("mathml_operator_dictionary_fuzzer") {
   additional_configs = [ "//third_party/blink/renderer:inside_blink" ]
 }
 
-if (rtc_use_h265) {
+if (use_webrtc_peer_connection && rtc_use_h265) {
   # Fuzzer for blink::H265ParameterSetsTracker
   blink_fuzzer_test("h265_parameter_sets_tracker_fuzzer") {
     sources = [ "peerconnection/h265_parameter_sets_tracker_fuzzer.cc" ]
