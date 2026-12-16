@@ -104,12 +104,6 @@ group("telemetry_chrome_test") {
 # overhead. A new one should be added each time a new type of APK is supported
 # and its suffix added to android_browser_types.gni.
 if (is_android) {
-  _webview_bitness_if_needed = ""
-  if (defined(android_app_secondary_abi)) {
-    _webview_bitness_if_needed = "_64_32"
-  } else if (android_64bit_target_cpu) {
-    _webview_bitness_if_needed = "_64"
-  }
   group("telemetry_chrome_test_android_chrome") {
     testonly = true
 
@@ -120,6 +114,13 @@ if (is_android) {
   }
 
   if (!is_cobalt) {
+    _webview_bitness_if_needed = ""
+    if (defined(android_app_secondary_abi)) {
+      _webview_bitness_if_needed = "_64_32"
+    } else if (android_64bit_target_cpu) {
+      _webview_bitness_if_needed = "_64"
+    }
+
     group("telemetry_chrome_test_android_webview") {
       testonly = true
 
