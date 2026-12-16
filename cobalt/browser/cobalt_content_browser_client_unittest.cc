@@ -72,13 +72,9 @@
 #include "gpu/config/gpu_switches.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
-#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
-#include "net/base/isolation_info.h"
 #include "net/ssl/ssl_cipher_suite_names.h"
-#include "services/metrics/public/cpp/ukm_source_id.h"
-#include "services/network/public/cpp/url_loader_factory_builder.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/ssl_config.mojom.h"
 #include "sql/database.h"
@@ -91,7 +87,6 @@
 #include "third_party/abseil-cpp/absl/types/optional.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom.h"
-#include "url/origin.h"
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 #include "base/functional/callback_helpers.h"
@@ -99,6 +94,7 @@
 #include "content/public/browser/render_process_host.h"
 #include "gin/public/isolate_holder.h"
 #include "gin/test/v8_test.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/proxy_resolution/proxy_config.h"
@@ -1103,32 +1099,9 @@ class CobaltContentBrowserClientHeaderTest
     CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(params.get());
     return params;
   }
-
-  // Returns the header client that WillCreateURLLoaderFactory() installs, if
-  // any.
-  mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-  GetInstalledHeaderClient() {
-    network::URLLoaderFactoryBuilder factory_builder;
-    mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-        header_client;
-    client_.WillCreateURLLoaderFactory(
-        /*browser_context=*/nullptr, /*frame=*/nullptr,
-        /*render_process_id=*/0,
-        CobaltContentBrowserClient::URLLoaderFactoryType::kDocumentSubResource,
-        url::Origin(), net::IsolationInfo(), /*navigation_id=*/std::nullopt,
-        ukm::kInvalidSourceIdObj, factory_builder, &header_client,
-        /*bypass_redirect_checks=*/nullptr, /*disable_secure_dns=*/nullptr,
-        /*factory_override=*/nullptr,
-        /*navigation_response_task_runner=*/nullptr);
-    return header_client;
-  }
-
-  CobaltContentBrowserClient client_{/*startup_timestamp=*/std::nullopt,
-                                     /*deep_link=*/""};
 };
 
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       NetworkContextParamsHaveHeadersByDefault) {
+TEST_F(CobaltContentBrowserClientHeaderTest, NetworkContextParamsHaveHeaders) {
   auto* provider = browser::CobaltHeaderValueProvider::GetInstance();
   provider->SetHeaderValue(browser::kAndroidOSExperienceHeaderName, "Amati");
   provider->SetHeaderValue(browser::kBuildFingerprintHeaderName,
@@ -1140,36 +1113,6 @@ TEST_F(CobaltContentBrowserClientHeaderTest,
           testing::Pair(browser::kAndroidOSExperienceHeaderName, "Amati"),
           testing::Pair(browser::kBuildFingerprintHeaderName,
                         "test/fingerprint")));
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       NetworkContextParamsHaveNoHeadersWhenNotSkippingHeaderClient) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kCobaltSkipTrustedHeaderClient);
-  browser::CobaltHeaderValueProvider::GetInstance()->SetHeaderValue(
-      browser::kAndroidOSExperienceHeaderName, "Amati");
-
-  EXPECT_TRUE(
-      ConfigureNetworkContextParams()->cobalt_extra_request_headers.empty());
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       DoesNotInstallHeaderClientByDefault) {
-  EXPECT_FALSE(GetInstalledHeaderClient().is_valid());
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       InstallsHeaderClientWhenNotSkippingHeaderClient) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kCobaltSkipTrustedHeaderClient);
-
-  mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-      header_client = GetInstalledHeaderClient();
-  EXPECT_TRUE(header_client.is_valid());
-
-  // Let the self-owned header client see the disconnect and delete itself.
-  header_client.reset();
-  task_environment_.RunUntilIdle();
 }
 
 // A helper observer implementation for PlatformServiceObserver that captures
