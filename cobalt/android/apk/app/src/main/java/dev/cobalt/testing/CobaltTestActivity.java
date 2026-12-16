@@ -105,25 +105,29 @@ public class CobaltTestActivity extends Activity {
 
   /** Records the loss of the tracked surface, if it was live. */
   private static void markSurfaceLostIfLive() {
-    sSurfaceTriggerState.updateAndGet(state -> {
-      if ((state & SURFACE_STATE_LIVE_BIT) == 0L) {
-        return state;
-      }
-      return (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT;
-    });
+    sSurfaceTriggerState.updateAndGet(CobaltTestActivity::clearLiveBitIfLive);
+  }
+
+  private static long clearLiveBitIfLive(long state) {
+    if ((state & SURFACE_STATE_LIVE_BIT) == 0L) {
+      return state;
+    }
+    return (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT;
   }
 
   /** Records that the tracked surface became live, bumping generation if previously lost. */
   private static void onActiveSurfaceCreated() {
-    sSurfaceTriggerState.updateAndGet(state -> {
-      if ((state & SURFACE_STATE_EVER_LOST_BIT) == 0L) {
-        return state | SURFACE_STATE_LIVE_BIT;
-      }
-      long nextGen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
-      return (nextGen << SURFACE_STATE_GENERATION_SHIFT)
-          | SURFACE_STATE_EVER_LOST_BIT
-          | SURFACE_STATE_LIVE_BIT;
-    });
+    sSurfaceTriggerState.updateAndGet(CobaltTestActivity::markLiveAndBumpGeneration);
+  }
+
+  private static long markLiveAndBumpGeneration(long state) {
+    if ((state & SURFACE_STATE_EVER_LOST_BIT) == 0L) {
+      return state | SURFACE_STATE_LIVE_BIT;
+    }
+    long nextGen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
+    return (nextGen << SURFACE_STATE_GENERATION_SHIFT)
+        | SURFACE_STATE_EVER_LOST_BIT
+        | SURFACE_STATE_LIVE_BIT;
   }
 
   /** Records that the tracked surface was destroyed. */
