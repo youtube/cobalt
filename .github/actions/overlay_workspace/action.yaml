@@ -85,6 +85,11 @@ runs:
         # v2: snapshots hydrated into a reused staging dir may be corrupt.
         CACHE_VERSION: "2"
       run: |
+        # fuse-overlayfs reports synthetic st_dev/st_ino and can shift ctime;
+        # set globally to cover src, depot_tools, and nested DEPS repos with zero copy-ups.
+        git config --global core.checkStat minimal
+        git config --global core.trustctime false
+
         if [ ! -w "/runner-cache" ]; then
           exit 0
         fi
@@ -104,8 +109,10 @@ runs:
         }
 
         # The workspace checkout is owned by the host runner UID inside the container.
-        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-        git fetch -q origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
+        git config --global --replace-all safe.directory "${GITHUB_WORKSPACE}" "^${GITHUB_WORKSPACE}$"
+        git -c fetch.writeCommitGraph=false -c gc.auto=0 \
+          fetch -q --depth="${MAX_HISTORY_COMMITS}" --no-tags --no-recurse-submodules \
+          origin "+refs/golden-workspace/${PLATFORM}:${REF}" || true
 
         EXPECTED=$(git log -1 --format=%s "${REF}" || true)
 
@@ -123,8 +130,9 @@ runs:
 
         # If cache exists on SSD, check if its digest is authenticated in the ref history
         if [ -f "${LOWER_DIR}/.digest" ]; then
-          LOCAL_DIGEST=$(cat "${LOWER_DIR}/.digest")
-          if [ -n "${LOCAL_DIGEST}" ] && git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" | grep -Fxq "${LOCAL_DIGEST}"; then
+          LOCAL_DIGEST=$(tr -d '[:space:]' < "${LOWER_DIR}/.digest")
+          # Avoid a pipe: under pipefail, git log's SIGPIPE after grep -q matches fails the check.
+          if [ -n "${LOCAL_DIGEST}" ] && grep -Fxq -- "${LOCAL_DIGEST}" <(git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" 2>/dev/null); then
             echo "Golden workspace for ${PLATFORM} on SSD is valid (${LOCAL_DIGEST:0:12})."
             # Only replace a valid snapshot if DEPS changed and a newer one exists.
             if cmp -s DEPS "${LOWER_DIR}/src/DEPS" || [ "${LOCAL_DIGEST}" = "${EXPECTED}" ]; then
@@ -162,7 +170,7 @@ runs:
         fi
 
         # Refresh git stat cache so extracted files match index
-        git -C "${STAGING_DIR}/src" update-index --refresh -q || true
+        git -C "${STAGING_DIR}/src" update-index --index-version 4 --refresh -q || true
 
         # Seed vpython cache directory on the runner from snapshot
         mkdir -p /runner-cache/vpython
@@ -220,6 +228,6 @@ runs:
         echo "Mounting OverlayFS (${LOWER_DIR}) to ${MERGED_DIR}..."
         fuse-overlayfs -o lowerdir="${LOWER_DIR}",upperdir="${UPPER_DIR}",workdir="${WORK_DIR}" "${MERGED_DIR}"
 
-        git config --global --add safe.directory "${MERGED_DIR}"
-        git config --global --add safe.directory "${MERGED_DIR}/src"
-        git config --global --add safe.directory "${MERGED_DIR}/depot_tools"
+        for dir in "${MERGED_DIR}" "${MERGED_DIR}/src" "${MERGED_DIR}/depot_tools"; do
+          git config --global --replace-all safe.directory "${dir}" "^${dir}$"
+        done
