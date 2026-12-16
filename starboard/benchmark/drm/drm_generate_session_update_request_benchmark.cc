@@ -117,6 +117,9 @@ class DrmCallbackWaiter {
   }
 
  private:
+  // Guards |session_update_request_| and |server_certificate_status_|, which
+  // the callbacks set and the Wait*() methods read. |condition_| is signaled
+  // whenever either is set.
   std::mutex mutex_;
   std::condition_variable condition_;
   std::optional<SessionUpdateRequest> session_update_request_;
