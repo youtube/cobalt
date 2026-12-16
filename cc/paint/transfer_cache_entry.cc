@@ -58,7 +58,13 @@ bool ServiceTransferCacheEntry::UsesGpuContext(TransferCacheEntryType type) {
 
 #if BUILDFLAG(IS_COBALT)
 void ServiceTransferCacheEntry::RegisterInProcessImageIfApplicable(
-    uint32_t entry_id) {}
+    uint32_t entry_id) {
+  RegisterInProcessImageIfApplicable(entry_id, {});
+}
+
+void ServiceTransferCacheEntry::RegisterInProcessImageIfApplicable(
+    uint32_t entry_id,
+    base::RepeatingCallback<bool()> make_current_cb) {}
 #endif
 
 }  // namespace cc

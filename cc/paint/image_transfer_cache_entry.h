@@ -185,7 +185,10 @@ class CC_PAINT_EXPORT ServiceImageTransferCacheEntry final
   sk_sp<SkImage> UploadImageInProcess(GrDirectContext* gr_context,
                                       sk_sp<SkImage> img,
                                       bool mip_mapped_for_upload);
-  void RegisterInProcessImageIfApplicable(uint32_t entry_id) final;
+  using ServiceTransferCacheEntry::RegisterInProcessImageIfApplicable;
+  void RegisterInProcessImageIfApplicable(
+      uint32_t entry_id,
+      base::RepeatingCallback<bool()> make_current_cb) final;
 #endif  // BUILDFLAG(IS_COBALT)
 
   const sk_sp<SkImage>& image() const { return image_; }

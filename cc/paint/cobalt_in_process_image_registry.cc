@@ -16,6 +16,7 @@
 
 #include <utility>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "cc/paint/image_transfer_cache_entry.h"
@@ -33,16 +34,19 @@ CobaltInProcessImageRegistry::ScopedInProcessImage::ScopedInProcessImage() =
 CobaltInProcessImageRegistry::ScopedInProcessImage::ScopedInProcessImage(
     uint32_t entry_id,
     sk_sp<SkImage> image,
-    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner)
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+    MakeCurrentCallback make_current_cb)
     : entry_id_(entry_id),
       image_(std::move(image)),
-      gpu_task_runner_(std::move(gpu_task_runner)) {}
+      gpu_task_runner_(std::move(gpu_task_runner)),
+      make_current_cb_(std::move(make_current_cb)) {}
 
 CobaltInProcessImageRegistry::ScopedInProcessImage::ScopedInProcessImage(
     ScopedInProcessImage&& other) noexcept
     : entry_id_(std::exchange(other.entry_id_, kInvalidEntryId)),
       image_(std::move(other.image_)),
-      gpu_task_runner_(std::move(other.gpu_task_runner_)) {}
+      gpu_task_runner_(std::move(other.gpu_task_runner_)),
+      make_current_cb_(std::move(other.make_current_cb_)) {}
 
 CobaltInProcessImageRegistry::ScopedInProcessImage&
 CobaltInProcessImageRegistry::ScopedInProcessImage::operator=(
@@ -52,6 +56,7 @@ CobaltInProcessImageRegistry::ScopedInProcessImage::operator=(
     entry_id_ = std::exchange(other.entry_id_, kInvalidEntryId);
     image_ = std::move(other.image_);
     gpu_task_runner_ = std::move(other.gpu_task_runner_);
+    make_current_cb_ = std::move(other.make_current_cb_);
   }
   return *this;
 }
@@ -66,7 +71,8 @@ void CobaltInProcessImageRegistry::ScopedInProcessImage::Reset() {
   }
   const uint32_t id = std::exchange(entry_id_, kInvalidEntryId);
   CobaltInProcessImageRegistry::GetInstance().ReleaseScopedRef(
-      id, std::move(image_), std::move(gpu_task_runner_));
+      id, std::move(image_), std::move(gpu_task_runner_),
+      std::move(make_current_cb_));
 }
 
 CobaltInProcessImageRegistry::ScopedRegistration::ScopedRegistration() =
@@ -75,7 +81,8 @@ CobaltInProcessImageRegistry::ScopedRegistration::ScopedRegistration() =
 CobaltInProcessImageRegistry::ScopedRegistration::ScopedRegistration(
     ScopedRegistration&& other) noexcept
     : entry_id_(std::exchange(other.entry_id_, kInvalidEntryId)),
-      expected_image_key_(std::exchange(other.expected_image_key_, 0)) {}
+      expected_image_key_(std::exchange(other.expected_image_key_, 0)),
+      make_current_cb_(std::move(other.make_current_cb_)) {}
 
 CobaltInProcessImageRegistry::ScopedRegistration&
 CobaltInProcessImageRegistry::ScopedRegistration::operator=(
@@ -84,6 +91,7 @@ CobaltInProcessImageRegistry::ScopedRegistration::operator=(
     Reset();
     entry_id_ = std::exchange(other.entry_id_, kInvalidEntryId);
     expected_image_key_ = std::exchange(other.expected_image_key_, 0);
+    make_current_cb_ = std::move(other.make_current_cb_);
   }
   return *this;
 }
@@ -94,7 +102,8 @@ CobaltInProcessImageRegistry::ScopedRegistration::~ScopedRegistration() {
 
 void CobaltInProcessImageRegistry::ScopedRegistration::Register(
     uint32_t entry_id,
-    const sk_sp<SkImage>& image) {
+    const sk_sp<SkImage>& image,
+    MakeCurrentCallback make_current_cb) {
   if (!image || entry_id == kInvalidEntryId) {
     Reset();
     return;
@@ -102,9 +111,14 @@ void CobaltInProcessImageRegistry::ScopedRegistration::Register(
   if (entry_id_ != kInvalidEntryId && entry_id_ != entry_id) {
     Reset();
   }
+  if (!CobaltInProcessImageRegistry::GetInstance().Register(entry_id, image,
+                                                            make_current_cb)) {
+    Reset();
+    return;
+  }
   entry_id_ = entry_id;
   expected_image_key_ = reinterpret_cast<uintptr_t>(image.get());
-  CobaltInProcessImageRegistry::GetInstance().Register(entry_id_, image);
+  make_current_cb_ = std::move(make_current_cb);
 }
 
 void CobaltInProcessImageRegistry::ScopedRegistration::UpdateImage(
@@ -116,11 +130,16 @@ void CobaltInProcessImageRegistry::ScopedRegistration::UpdateImage(
     Reset();
     return;
   }
+  if (!CobaltInProcessImageRegistry::GetInstance().Register(entry_id_, image,
+                                                            make_current_cb_)) {
+    Reset();
+    return;
+  }
   expected_image_key_ = reinterpret_cast<uintptr_t>(image.get());
-  CobaltInProcessImageRegistry::GetInstance().Register(entry_id_, image);
 }
 
 void CobaltInProcessImageRegistry::ScopedRegistration::Reset() {
+  make_current_cb_.Reset();
   if (entry_id_ == kInvalidEntryId) {
     return;
   }
@@ -133,8 +152,11 @@ CobaltInProcessImageRegistry::Entry::Entry() = default;
 
 CobaltInProcessImageRegistry::Entry::Entry(
     sk_sp<SkImage> image,
-    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner)
-    : image(std::move(image)), gpu_task_runner(std::move(gpu_task_runner)) {}
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+    MakeCurrentCallback make_current_cb)
+    : image(std::move(image)),
+      gpu_task_runner(std::move(gpu_task_runner)),
+      make_current_cb(std::move(make_current_cb)) {}
 
 CobaltInProcessImageRegistry::Entry::Entry(Entry&& other) noexcept = default;
 CobaltInProcessImageRegistry::Entry&
@@ -151,32 +173,45 @@ CobaltInProcessImageRegistry& CobaltInProcessImageRegistry::GetInstance() {
 CobaltInProcessImageRegistry::CobaltInProcessImageRegistry() = default;
 CobaltInProcessImageRegistry::~CobaltInProcessImageRegistry() = default;
 
-void CobaltInProcessImageRegistry::Register(uint32_t entry_id,
-                                            sk_sp<SkImage> image) {
+bool CobaltInProcessImageRegistry::Register(
+    uint32_t entry_id,
+    sk_sp<SkImage> image,
+    MakeCurrentCallback make_current_cb) {
   if (!image || entry_id == kInvalidEntryId) {
-    return;
+    return false;
+  }
+  const bool has_task_runner =
+      base::SingleThreadTaskRunner::HasCurrentDefault();
+  DCHECK(has_task_runner)
+      << "CobaltInProcessImageRegistry::Register requires a default "
+         "SingleThreadTaskRunner so evicted images release on the GPU thread.";
+  if (!has_task_runner) {
+    return false;
   }
   scoped_refptr<base::SingleThreadTaskRunner> task_runner =
-      base::SingleThreadTaskRunner::HasCurrentDefault()
-          ? base::SingleThreadTaskRunner::GetCurrentDefault()
-          : nullptr;
+      base::SingleThreadTaskRunner::GetCurrentDefault();
   sk_sp<SkImage> replaced_image;
   scoped_refptr<base::SingleThreadTaskRunner> replaced_task_runner;
+  MakeCurrentCallback replaced_make_current_cb;
   {
     base::AutoLock lock(lock_);
     auto it = entries_.find(entry_id);
     if (it != entries_.end()) {
       replaced_image = std::move(it->second.image);
       replaced_task_runner = std::move(it->second.gpu_task_runner);
+      replaced_make_current_cb = std::move(it->second.make_current_cb);
       it->second.image = std::move(image);
       it->second.gpu_task_runner = std::move(task_runner);
+      it->second.make_current_cb = std::move(make_current_cb);
     } else {
-      entries_.emplace(entry_id,
-                       Entry(std::move(image), std::move(task_runner)));
+      entries_.emplace(entry_id, Entry(std::move(image), std::move(task_runner),
+                                       std::move(make_current_cb)));
     }
   }
   ReleaseImageOnGpuThread(std::move(replaced_image),
-                          std::move(replaced_task_runner));
+                          std::move(replaced_task_runner),
+                          std::move(replaced_make_current_cb));
+  return true;
 }
 
 void CobaltInProcessImageRegistry::Unregister(uint32_t entry_id,
@@ -195,6 +230,7 @@ void CobaltInProcessImageRegistry::UnregisterByKey(
   }
   sk_sp<SkImage> removed_image;
   scoped_refptr<base::SingleThreadTaskRunner> removed_task_runner;
+  MakeCurrentCallback removed_make_current_cb;
   {
     base::AutoLock lock(lock_);
     auto it = entries_.find(entry_id);
@@ -203,11 +239,13 @@ void CobaltInProcessImageRegistry::UnregisterByKey(
             expected_image_key) {
       removed_image = std::move(it->second.image);
       removed_task_runner = std::move(it->second.gpu_task_runner);
+      removed_make_current_cb = std::move(it->second.make_current_cb);
       entries_.erase(it);
     }
   }
   ReleaseImageOnGpuThread(std::move(removed_image),
-                          std::move(removed_task_runner));
+                          std::move(removed_task_runner),
+                          std::move(removed_make_current_cb));
 }
 
 bool CobaltInProcessImageRegistry::Contains(uint32_t entry_id) const {
@@ -223,13 +261,15 @@ CobaltInProcessImageRegistry::Acquire(uint32_t entry_id) {
     return ScopedInProcessImage();
   }
   return ScopedInProcessImage(entry_id, it->second.image,
-                              it->second.gpu_task_runner);
+                              it->second.gpu_task_runner,
+                              it->second.make_current_cb);
 }
 
 void CobaltInProcessImageRegistry::ReleaseScopedRef(
     uint32_t entry_id,
     sk_sp<SkImage> image,
-    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner) {
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+    MakeCurrentCallback make_current_cb) {
   if (!image) {
     return;
   }
@@ -244,7 +284,8 @@ void CobaltInProcessImageRegistry::ReleaseScopedRef(
       return;
     }
   }
-  ReleaseImageOnGpuThread(std::move(image), std::move(gpu_task_runner));
+  ReleaseImageOnGpuThread(std::move(image), std::move(gpu_task_runner),
+                          std::move(make_current_cb));
 }
 
 size_t CobaltInProcessImageRegistry::size_for_testing() const {
@@ -255,10 +296,22 @@ size_t CobaltInProcessImageRegistry::size_for_testing() const {
 // static
 void CobaltInProcessImageRegistry::ReleaseImageOnGpuThread(
     sk_sp<SkImage> image,
-    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner) {
+    scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+    MakeCurrentCallback make_current_cb) {
   if (!image) {
     return;
   }
+  auto release_now = [](SkImage* raw, MakeCurrentCallback make_current) {
+    // Ensure the owning SharedContextState is current before dropping a
+    // texture-backed Ganesh SkImage so unbudgeted glDeleteTextures calls run in
+    // the right GL context/share group. If the context is gone or cannot be
+    // made current, intentionally leak the texture-backed SkImage instead of
+    // deleting on an unrelated or null context.
+    if (raw->isTextureBacked() && make_current && !make_current.Run()) {
+      return;
+    }
+    sk_sp<SkImage> adopted(raw);
+  };
   if (gpu_task_runner && !gpu_task_runner->BelongsToCurrentThread()) {
     // Transfer raw ownership into the closure so that if PostTask() fails
     // during GPU-thread shutdown (or the task is dropped unexecuted), a
@@ -266,14 +319,15 @@ void CobaltInProcessImageRegistry::ReleaseImageOnGpuThread(
     // destroyed on a non-GPU thread.
     SkImage* raw_image = image.release();
     if (!gpu_task_runner->PostTask(
-            FROM_HERE,
-            base::BindOnce([](SkImage* raw) { sk_sp<SkImage> adopted(raw); },
-                           base::Unretained(raw_image)))) {
+            FROM_HERE, base::BindOnce(release_now, base::Unretained(raw_image),
+                                      std::move(make_current_cb)))) {
       if (!raw_image->isTextureBacked()) {
         sk_sp<SkImage> adopted(raw_image);
       }
     }
+    return;
   }
+  release_now(image.release(), std::move(make_current_cb));
 }
 
 }  // namespace cc

@@ -18,8 +18,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/stack_allocated.h"
+#include "base/metrics/histogram_functions.h"
 #include "cc/paint/cobalt_in_process_image_registry.h"
 #include "cc/paint/decoded_draw_image.h"
 #include "cc/paint/display_item_list.h"
@@ -32,6 +34,7 @@
 #include "third_party/skia/include/core/SkCanvas.h"
 #include "third_party/skia/include/core/SkImage.h"
 #include "third_party/skia/include/core/SkSize.h"
+#include "third_party/skia/include/gpu/ganesh/GrRecordingContext.h"
 
 namespace viz {
 namespace {
@@ -40,9 +43,9 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
   STACK_ALLOCATED();
 
  public:
-  explicit DirectPictureImageProvider(
-      const CobaltDirectPictureImagePayload* payload)
-      : payload_(payload) {}
+  DirectPictureImageProvider(const CobaltDirectPictureImagePayload* payload,
+                             GrRecordingContext* recording_context)
+      : payload_(payload), recording_context_(recording_context) {}
   ~DirectPictureImageProvider() override = default;
 
   ScopedResult GetRasterContent(const cc::DrawImage& draw_image) override {
@@ -59,7 +62,20 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
         auto scoped_image =
             cc::CobaltInProcessImageRegistry::GetInstance().Acquire(
                 it->second.transfer_cache_id);
+        base::UmaHistogramBoolean("Cobalt.DirectPicture.ImageAcquireHit",
+                                  static_cast<bool>(scoped_image));
         if (scoped_image) {
+          // Sharing texture-backed SkImages registered by ServiceTransferCache
+          // into the Viz DDL recorder is safe because Cobalt disables
+          // AImageReader (and therefore DrDC) in
+          // base/android/android_image_reader_compat.cc, and registration is
+          // gated on !features::IsDrDcEnabled(), so both share a single
+          // SharedContextState / GrDirectContext on the GPU main thread.
+          if (recording_context_ && scoped_image.image()->isTextureBacked() &&
+              !scoped_image.image()->isValid(recording_context_)) {
+            DCHECK(recording_context_->abandoned());
+            return ScopedResult();
+          }
           cc::PaintFlags::FilterQuality quality = it->second.filter_quality;
           if (quality == cc::PaintFlags::FilterQuality::kMedium &&
               !scoped_image.image()->hasMipmaps()) {
@@ -82,6 +98,9 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
     if (paint_image.IsLazyGenerated() || paint_image.IsTextureBacked()) {
       return ScopedResult();
     }
+    // Multi-frame animated images are lazy-generated in Chromium (and bound by
+    // frame ID when GPU-backed), so non-lazy software images use their default
+    // SkImage and are uploaded into Viz's Ganesh resource cache on replay.
     sk_sp<SkImage> sk_image = paint_image.GetSwSkImage();
     if (!sk_image) {
       return ScopedResult();
@@ -99,6 +118,7 @@ class DirectPictureImageProvider final : public cc::ImageProvider {
 
  private:
   const CobaltDirectPictureImagePayload* const payload_;
+  GrRecordingContext* const recording_context_;
   std::vector<cc::CobaltInProcessImageRegistry::ScopedInProcessImage>
       retained_images_;
 };
@@ -151,7 +171,9 @@ void DrawCobaltDirectPictureQuad(
   if (!quad || !quad->display_item_list) {
     return;
   }
-  DirectPictureImageProvider image_provider(quad->direct_picture_images.get());
+  DirectPictureImageProvider image_provider(
+      quad->direct_picture_images.get(),
+      raster_canvas ? raster_canvas->recordingContext() : nullptr);
   quad->display_item_list->Raster(raster_canvas, &image_provider,
                                   &quad->raster_inducing_scroll_offsets);
   if (out_retained_images) {

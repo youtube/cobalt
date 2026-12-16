@@ -11,6 +11,10 @@
 #include "build/build_config.h"
 #include "cc/paint/paint_export.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/functional/callback.h"
+#endif
+
 class GrDirectContext;
 
 namespace skgpu::graphite {
@@ -96,7 +100,10 @@ class CC_PAINT_EXPORT ServiceTransferCacheEntry {
                            skgpu::graphite::Recorder* graphite_recorder,
                            base::span<const uint8_t> data) = 0;
 #if BUILDFLAG(IS_COBALT)
-  virtual void RegisterInProcessImageIfApplicable(uint32_t entry_id);
+  void RegisterInProcessImageIfApplicable(uint32_t entry_id);
+  virtual void RegisterInProcessImageIfApplicable(
+      uint32_t entry_id,
+      base::RepeatingCallback<bool()> make_current_cb);
 #endif
 };
 

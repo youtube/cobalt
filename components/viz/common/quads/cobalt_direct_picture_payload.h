@@ -15,6 +15,7 @@
 #ifndef COMPONENTS_VIZ_COMMON_QUADS_COBALT_DIRECT_PICTURE_PAYLOAD_H_
 #define COMPONENTS_VIZ_COMMON_QUADS_COBALT_DIRECT_PICTURE_PAYLOAD_H_
 
+#include <cstddef>
 #include <cstdint>
 
 #include "base/containers/flat_map.h"
@@ -30,6 +31,24 @@ namespace viz {
 
 class PictureDrawQuad;
 
+// Maximum number of unconsumed in-process PictureDrawQuad payloads retained at
+// once before evicting the oldest entry. Covers bursty multi-quad frames in
+// flight while bounding idle DisplayItemList retention when serialized frames
+// are dropped.
+inline constexpr size_t kCobaltMaxPendingPictureQuadPayloads = 256;
+
+// Outcome of ConsumeCobaltInProcessPictureQuadPayload().
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+enum class CobaltPictureQuadConsumeResult {
+  kConsumed = 0,
+  kInvalidNonce = 1,
+  kMissingPayload = 2,
+  kMaxValue = kMissingPayload,
+};
+
+// Binding mapping a PaintImage to its GPU-uploaded ServiceTransferCache entry
+// and sampling parameters during direct PictureDrawQuad replay.
 struct CobaltDirectPictureImageBinding {
   uint32_t transfer_cache_id = cc::kInvalidImageTransferCacheEntryId;
   SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
@@ -37,6 +56,9 @@ struct CobaltDirectPictureImageBinding {
       cc::PaintFlags::FilterQuality::kLow;
 };
 
+// Immutable per-quad attachment carried from cc to Viz for Cobalt direct
+// PictureDrawQuad replay, listing resolved GPU image bindings and images that
+// must be skipped (for example while awaiting async decode).
 struct VIZ_COMMON_EXPORT CobaltDirectPictureImagePayload
     : public base::RefCountedThreadSafe<CobaltDirectPictureImagePayload> {
   CobaltDirectPictureImagePayload();
@@ -60,11 +82,13 @@ VIZ_COMMON_EXPORT uint64_t
 RegisterCobaltInProcessPictureQuadPayload(const PictureDrawQuad& quad);
 
 // Consumes |payload_id| into |out_quad| if |process_nonce| matches the local
-// process nonce and the payload is still present.
-VIZ_COMMON_EXPORT bool ConsumeCobaltInProcessPictureQuadPayload(
-    uint64_t payload_id,
-    uint64_t process_nonce,
-    PictureDrawQuad* out_quad);
+// process nonce and the payload is still present. Distinguishes nonce mismatch
+// (cross-process violation) from a missing/evicted payload so callers can fail
+// the message on mismatch and degrade per-quad on eviction.
+VIZ_COMMON_EXPORT CobaltPictureQuadConsumeResult
+ConsumeCobaltInProcessPictureQuadPayload(uint64_t payload_id,
+                                         uint64_t process_nonce,
+                                         PictureDrawQuad* out_quad);
 
 }  // namespace viz
 

@@ -252,7 +252,6 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
                                std::vector<gpu::SyncToken> tokens);
 #if BUILDFLAG(IS_COBALT)
   GpuTask WrapCobaltDirectPicturePaintTask(GpuTask task);
-  void ReleaseCobaltDirectPictureImagesOnGpuThread(bool enqueue_for_flush);
 #endif
 
   enum class SyncMode {
@@ -290,9 +289,9 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
   std::vector<raw_ptr<ImageContextImpl, VectorExperimental>>
       images_in_current_paint_;
 #if BUILDFLAG(IS_COBALT)
-  // Declared before |root_ddl_recorder_| and |current_paint_| so any recorded
-  // GrDeferredDisplayList is destroyed while these handles keep SkImage refs
-  // alive.
+  // Declared before |root_ddl_recorder_|, |current_paint_|, and
+  // |overdraw_surface_ddl_recorder_| so any recorded GrDeferredDisplayList is
+  // destroyed while these handles keep SkImage refs alive.
   CobaltDirectPictureRetainedImages
       cobalt_direct_picture_images_in_current_paint_;
 #endif

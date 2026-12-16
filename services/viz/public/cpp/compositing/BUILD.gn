@@ -29,10 +29,11 @@ if (is_cobalt) {
   source_set("picture_draw_quad_mojom_traits_unittests") {
     testonly = true
 
-    sources = [ "picture_draw_quad_mojom_traits_unittest.cc" ]
+    sources = [ "cobalt_picture_draw_quad_mojom_traits_unittest.cc" ]
 
     deps = [
       "//base",
+      "//base/test:test_support",
       "//cc/paint",
       "//components/viz/common",
       "//mojo/public/cpp/test_support:test_utils",

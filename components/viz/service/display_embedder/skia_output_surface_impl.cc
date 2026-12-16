@@ -392,7 +392,20 @@ SkiaOutputSurfaceImpl::~SkiaOutputSurfaceImpl() {
   current_paint_.reset();
   root_ddl_recorder_.reset();
 #if BUILDFLAG(IS_COBALT)
-  ReleaseCobaltDirectPictureImagesOnGpuThread(/*enqueue_for_flush=*/true);
+  if (!cobalt_direct_picture_images_in_current_paint_.empty()) {
+    // Enqueue before FlushGpuTasksWithImpl(kWaitForTasksFinished) below rather
+    // than calling Clear() directly: if an image was evicted from the transfer
+    // cache, Clear() would post asynchronously outside the flush barrier and
+    // could leave a Ganesh SkImage holding fContext past ~SharedContextState().
+    // Pass make_current=true so unbudgeted glDeleteTextures runs in the owning
+    // GL context.
+    DCHECK(impl_on_gpu_);
+    EnqueueGpuTask(
+        base::BindOnce(
+            [](CobaltDirectPictureRetainedImages) {},
+            std::move(cobalt_direct_picture_images_in_current_paint_)),
+        {}, /*make_current=*/true, /*need_framebuffer=*/false);
+  }
 #endif
 
   if (graphite_recorder_) {
@@ -466,7 +479,7 @@ void SkiaOutputSurfaceImpl::RecreateRootDDLRecorder() {
   std::ignore = root_ddl_recorder_->getCanvas();
   reset_ddl_recorder_on_swap_ = false;
 #if BUILDFLAG(IS_COBALT)
-  ReleaseCobaltDirectPictureImagesOnGpuThread(/*enqueue_for_flush=*/false);
+  cobalt_direct_picture_images_in_current_paint_.Clear();
 #endif
 }
 
@@ -1010,22 +1023,6 @@ SkiaOutputSurfaceImpl::WrapCobaltDirectPicturePaintTask(GpuTask task) {
         std::move(guarded->task).Run();
       },
       std::move(guarded));
-}
-
-void SkiaOutputSurfaceImpl::ReleaseCobaltDirectPictureImagesOnGpuThread(
-    bool enqueue_for_flush) {
-  if (cobalt_direct_picture_images_in_current_paint_.empty()) {
-    return;
-  }
-  auto release_task =
-      base::BindOnce([](CobaltDirectPictureRetainedImages) {},
-                     std::move(cobalt_direct_picture_images_in_current_paint_));
-  if (enqueue_for_flush) {
-    EnqueueGpuTask(std::move(release_task), {}, /*make_current=*/false,
-                   /*need_framebuffer=*/false);
-  } else if (gpu_task_scheduler_) {
-    gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(release_task), {});
-  }
 }
 #endif
 

@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "base/containers/flat_map.h"
+#include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/synchronization/lock.h"
@@ -37,6 +38,11 @@ namespace cc {
 class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
  public:
   static constexpr uint32_t kInvalidEntryId = static_cast<uint32_t>(-1);
+  // Invoked on the registering GPU task runner before dropping a
+  // texture-backed SkImage. Must return true if the owning graphics context is
+  // current (or already lost/abandoned and safe to release without GL calls),
+  // and false if the context is unavailable or cannot be made current.
+  using MakeCurrentCallback = base::RepeatingCallback<bool()>;
 
   // Scoped strong reference to a registered SkImage acquired by a display
   // thread. On destruction, drops its refcount on the caller thread only when
@@ -48,7 +54,8 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
     ScopedInProcessImage(
         uint32_t entry_id,
         sk_sp<SkImage> image,
-        scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+        scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+        MakeCurrentCallback make_current_cb = {});
     ScopedInProcessImage(ScopedInProcessImage&& other) noexcept;
     ScopedInProcessImage& operator=(ScopedInProcessImage&& other) noexcept;
     ScopedInProcessImage(const ScopedInProcessImage&) = delete;
@@ -63,6 +70,7 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
     uint32_t entry_id_ = kInvalidEntryId;
     sk_sp<SkImage> image_;
     scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;
+    MakeCurrentCallback make_current_cb_;
   };
 
   // RAII handle owned by ServiceImageTransferCacheEntry to unregister on
@@ -77,7 +85,9 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
     ScopedRegistration& operator=(const ScopedRegistration&) = delete;
     ~ScopedRegistration();
 
-    void Register(uint32_t entry_id, const sk_sp<SkImage>& image);
+    void Register(uint32_t entry_id,
+                  const sk_sp<SkImage>& image,
+                  MakeCurrentCallback make_current_cb = {});
     void UpdateImage(const sk_sp<SkImage>& image);
     void Reset();
 
@@ -86,6 +96,7 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
    private:
     uint32_t entry_id_ = kInvalidEntryId;
     uintptr_t expected_image_key_ = 0;
+    MakeCurrentCallback make_current_cb_;
   };
 
   static CobaltInProcessImageRegistry& GetInstance();
@@ -94,7 +105,13 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
   CobaltInProcessImageRegistry& operator=(const CobaltInProcessImageRegistry&) =
       delete;
 
-  void Register(uint32_t entry_id, sk_sp<SkImage> image);
+  // Registers |image| under |entry_id| using the current thread's default
+  // SingleThreadTaskRunner for deferred final release. Returns false (and
+  // skips registration) if |image| is null, |entry_id| is invalid, or the
+  // calling thread has no default SingleThreadTaskRunner.
+  bool Register(uint32_t entry_id,
+                sk_sp<SkImage> image,
+                MakeCurrentCallback make_current_cb = {});
   // Removes |entry_id| only if the currently stored SkImage pointer matches
   // |expected_image|, preventing cross-decoder or stale-entry clobbering.
   void Unregister(uint32_t entry_id, const SkImage* expected_image);
@@ -104,7 +121,8 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
   void ReleaseScopedRef(
       uint32_t entry_id,
       sk_sp<SkImage> image,
-      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+      MakeCurrentCallback make_current_cb = {});
 
   size_t size_for_testing() const;
 
@@ -114,13 +132,15 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
   struct Entry {
     Entry();
     Entry(sk_sp<SkImage> image,
-          scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+          scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+          MakeCurrentCallback make_current_cb);
     Entry(Entry&& other) noexcept;
     Entry& operator=(Entry&& other) noexcept;
     ~Entry();
 
     sk_sp<SkImage> image;
     scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner;
+    MakeCurrentCallback make_current_cb;
   };
 
   CobaltInProcessImageRegistry();
@@ -129,7 +149,8 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
   void UnregisterByKey(uint32_t entry_id, uintptr_t expected_image_key);
   static void ReleaseImageOnGpuThread(
       sk_sp<SkImage> image,
-      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+      MakeCurrentCallback make_current_cb);
 
   mutable base::Lock lock_;
   base::flat_map<uint32_t, Entry> entries_ GUARDED_BY(lock_);

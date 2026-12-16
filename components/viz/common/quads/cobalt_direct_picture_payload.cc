@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "base/logging.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
 #include "base/synchronization/lock.h"
@@ -65,12 +66,13 @@ class InProcessPictureQuadRegistry {
 
     InProcessPictureQuadPayload evicted;
     bool did_evict = false;
+    bool log_eviction = false;
     uint64_t evicted_id = 0;
     uint64_t id = 0;
     {
       base::AutoLock lock(lock_);
       id = next_id_++;
-      if (order_.size() >= kMaxPendingPayloads) {
+      if (order_.size() >= kCobaltMaxPendingPictureQuadPayloads) {
         evicted_id = order_.front();
         order_.pop_front();
         auto it = payloads_.find(evicted_id);
@@ -78,6 +80,10 @@ class InProcessPictureQuadRegistry {
           evicted = std::move(it->second.payload);
           payloads_.erase(it);
           did_evict = true;
+          if (!logged_eviction_) {
+            logged_eviction_ = true;
+            log_eviction = true;
+          }
         }
       }
       order_.push_back(id);
@@ -85,8 +91,13 @@ class InProcessPictureQuadRegistry {
           id, PendingEntry{std::move(payload), std::prev(order_.end())});
     }
     if (did_evict) {
-      LOG(WARNING) << "Evicting unconsumed in-process PictureDrawQuad payload "
-                   << evicted_id << " (limit " << kMaxPendingPayloads << ")";
+      base::UmaHistogramBoolean("Cobalt.DirectPicture.PayloadEvicted", true);
+      if (log_eviction) {
+        LOG(WARNING)
+            << "Evicting unconsumed in-process PictureDrawQuad payload "
+            << evicted_id << " (limit " << kCobaltMaxPendingPictureQuadPayloads
+            << ")";
+      }
     }
     return id;
   }
@@ -125,15 +136,12 @@ class InProcessPictureQuadRegistry {
 
   friend class base::NoDestructor<InProcessPictureQuadRegistry>;
 
-  // Defensive ring capacity covering bursty multi-quad frames while bounding
-  // orphaned DisplayItemList retention if serialized frames are dropped.
-  static constexpr size_t kMaxPendingPayloads = 1024;
-
   InProcessPictureQuadRegistry() = default;
   ~InProcessPictureQuadRegistry() = default;
 
   base::Lock lock_;
   uint64_t next_id_ GUARDED_BY(lock_) = 1;
+  bool logged_eviction_ GUARDED_BY(lock_) = false;
   std::list<uint64_t> order_ GUARDED_BY(lock_);
   std::unordered_map<uint64_t, PendingEntry> payloads_ GUARDED_BY(lock_);
 };
@@ -156,15 +164,22 @@ uint64_t RegisterCobaltInProcessPictureQuadPayload(
   return InProcessPictureQuadRegistry::GetInstance().Register(quad);
 }
 
-bool ConsumeCobaltInProcessPictureQuadPayload(uint64_t payload_id,
-                                              uint64_t process_nonce,
-                                              PictureDrawQuad* out_quad) {
+CobaltPictureQuadConsumeResult ConsumeCobaltInProcessPictureQuadPayload(
+    uint64_t payload_id,
+    uint64_t process_nonce,
+    PictureDrawQuad* out_quad) {
+  CobaltPictureQuadConsumeResult result =
+      CobaltPictureQuadConsumeResult::kConsumed;
   if (process_nonce == 0 ||
       process_nonce != GetCobaltInProcessPictureQuadProcessNonce()) {
-    return false;
+    result = CobaltPictureQuadConsumeResult::kInvalidNonce;
+  } else if (!InProcessPictureQuadRegistry::GetInstance().Consume(payload_id,
+                                                                  out_quad)) {
+    result = CobaltPictureQuadConsumeResult::kMissingPayload;
   }
-  return InProcessPictureQuadRegistry::GetInstance().Consume(payload_id,
-                                                             out_quad);
+  base::UmaHistogramEnumeration("Cobalt.DirectPicture.PayloadConsumeResult",
+                                result);
+  return result;
 }
 
 }  // namespace viz

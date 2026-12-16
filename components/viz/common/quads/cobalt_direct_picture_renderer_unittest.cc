@@ -22,6 +22,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/threading/platform_thread.h"
 #include "base/threading/thread.h"
 #include "cc/paint/cobalt_in_process_image_registry.h"
@@ -399,6 +400,72 @@ TEST(CobaltDirectPictureRendererTest,
   EXPECT_EQ(gpu_thread_id,
             tracker->release_thread_id.load(std::memory_order_acquire));
   gpu_thread.Stop();
+}
+
+// Verifies that when a bound lazy image is resolved during direct replay,
+// Cobalt.DirectPicture.ImageAcquireHit records true on hit and false when the
+// binding is absent from CobaltInProcessImageRegistry (and skips drawing).
+TEST(CobaltDirectPictureRendererTest, RecordsAcquireHitAndMissHistogram) {
+  constexpr uint32_t kHitEntryId = 7003u;
+  constexpr uint32_t kMissEntryId = 7004u;
+
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(4, 4);
+  bitmap.eraseColor(SK_ColorRED);
+  sk_sp<SkImage> registered_image = SkImages::RasterFromBitmap(bitmap);
+  ASSERT_TRUE(cc::CobaltInProcessImageRegistry::GetInstance().Register(
+      kHitEntryId, registered_image));
+
+  auto draw_bound_lazy = [](uint32_t entry_id, SkBitmap* out_bitmap) {
+    cc::PaintImage lazy_image =
+        cc::PaintImageBuilder::WithDefault()
+            .set_id(cc::PaintImage::GetNextId())
+            .set_paint_image_generator(sk_make_sp<StubLazyPaintImageGenerator>(
+                SkImageInfo::MakeN32Premul(4, 4)))
+            .TakePaintImage();
+    auto display_list = base::MakeRefCounted<cc::DisplayItemList>();
+    display_list->StartPaint();
+    display_list->push<cc::DrawImageOp>(lazy_image, 0.f, 0.f);
+    display_list->EndPaintOfUnpaired(gfx::Rect(0, 0, 4, 4));
+    display_list->Finalize();
+
+    auto payload = base::MakeRefCounted<CobaltDirectPictureImagePayload>();
+    CobaltDirectPictureImageBinding binding;
+    binding.transfer_cache_id = entry_id;
+    payload->image_bindings.emplace(lazy_image.stable_id(), binding);
+
+    SharedQuadState sqs;
+    PictureDrawQuad quad;
+    quad.SetNew(&sqs, gfx::Rect(0, 0, 4, 4), gfx::Rect(0, 0, 4, 4),
+                /*needs_blending=*/false, gfx::RectF(0.f, 0.f, 4.f, 4.f),
+                gfx::Size(4, 4), /*nearest_neighbor=*/false,
+                gfx::Rect(0, 0, 4, 4), /*scale=*/1.f,
+                PictureDrawQuad::ImageAnimationMap(), display_list,
+                cc::ScrollOffsetMap());
+    quad.direct_picture_images = payload;
+
+    out_bitmap->allocN32Pixels(4, 4);
+    out_bitmap->eraseColor(SK_ColorBLUE);
+    SkCanvas canvas(*out_bitmap);
+    DrawCobaltDirectPictureQuad(&quad, &canvas);
+  };
+
+  base::HistogramTester histogram_tester;
+  SkBitmap hit_output;
+  draw_bound_lazy(kHitEntryId, &hit_output);
+  EXPECT_EQ(SK_ColorRED, hit_output.getColor(2, 2));
+
+  SkBitmap miss_output;
+  draw_bound_lazy(kMissEntryId, &miss_output);
+  EXPECT_EQ(SK_ColorBLUE, miss_output.getColor(2, 2));
+
+  histogram_tester.ExpectBucketCount("Cobalt.DirectPicture.ImageAcquireHit",
+                                     true, 1);
+  histogram_tester.ExpectBucketCount("Cobalt.DirectPicture.ImageAcquireHit",
+                                     false, 1);
+
+  cc::CobaltInProcessImageRegistry::GetInstance().Unregister(
+      kHitEntryId, registered_image.get());
 }
 
 }  // namespace
