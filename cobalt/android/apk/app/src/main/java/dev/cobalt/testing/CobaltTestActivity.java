@@ -27,7 +27,6 @@ import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
-import java.util.concurrent.atomic.AtomicLong;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.JNIUtils;
 import org.chromium.base.metrics.UmaRecorderHolder;
@@ -80,60 +79,56 @@ public class CobaltTestActivity extends Activity {
   private boolean mDrmProvisioningComplete;
   private boolean mStarted;
 
-  // Packed surface-return trigger state for SbPlayerEnduranceTest
+  // Surface-return trigger state for SbPlayerEnduranceTest
   // (--endurance_start_trigger=surface), updated on the UI thread via a
-  // SurfaceHolder.Callback registered after VideoSurfaceView's own callback:
-  //   bit 0: 1 while the active SurfaceHolder has a live surface.
-  //   bit 1: 1 once surfaceDestroyed has been observed at least once.
-  //   bits 2..62: monotonic count of surfaceCreated events after a loss
-  //               (surface return generation).
-  private static final long SURFACE_STATE_LIVE_BIT = 1L;
-  private static final long SURFACE_STATE_EVER_LOST_BIT = 1L << 1;
-  private static final int SURFACE_STATE_GENERATION_SHIFT = 2;
-  private static final AtomicLong sSurfaceTriggerState = new AtomicLong(0L);
+  // SurfaceHolder.Callback registered after VideoSurfaceView's own callback.
+  private static final Object sSurfaceStateLock = new Object();
+  private static boolean sSurfaceLive;
+  private static boolean sSurfaceEverLost;
+  private static long sSurfaceReturnGeneration;
   private static volatile SurfaceHolder sActiveSurfaceHolder;
 
   /**
-   * Returns the packed surface-return trigger state for native endurance tests.
+   * Returns {@code {live (0/1), everLost (0/1), returnGeneration}} for native endurance tests.
    *
    * <p>Thread-safe; may be called from any attached native thread.
    */
   @CalledByNative
-  public static long getSurfaceTriggerState() {
-    return sSurfaceTriggerState.get();
+  public static long[] getSurfaceTriggerState() {
+    synchronized (sSurfaceStateLock) {
+      return new long[] {
+        sSurfaceLive ? 1L : 0L, sSurfaceEverLost ? 1L : 0L, sSurfaceReturnGeneration,
+      };
+    }
   }
 
   /** Records the loss of the tracked surface, if it was live. */
   private static void markSurfaceLostIfLive() {
-    sSurfaceTriggerState.updateAndGet(CobaltTestActivity::clearLiveBitIfLive);
-  }
-
-  private static long clearLiveBitIfLive(long state) {
-    if ((state & SURFACE_STATE_LIVE_BIT) == 0L) {
-      return state;
+    synchronized (sSurfaceStateLock) {
+      if (!sSurfaceLive) {
+        return;
+      }
+      sSurfaceLive = false;
+      sSurfaceEverLost = true;
     }
-    return (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT;
   }
 
   /** Records that the tracked surface became live, bumping generation if previously lost. */
   private static void onActiveSurfaceCreated() {
-    sSurfaceTriggerState.updateAndGet(CobaltTestActivity::markLiveAndBumpGeneration);
-  }
-
-  private static long markLiveAndBumpGeneration(long state) {
-    if ((state & SURFACE_STATE_EVER_LOST_BIT) == 0L) {
-      return state | SURFACE_STATE_LIVE_BIT;
+    synchronized (sSurfaceStateLock) {
+      sSurfaceLive = true;
+      if (sSurfaceEverLost) {
+        sSurfaceReturnGeneration++;
+      }
     }
-    long nextGen = (state >>> SURFACE_STATE_GENERATION_SHIFT) + 1L;
-    return (nextGen << SURFACE_STATE_GENERATION_SHIFT)
-        | SURFACE_STATE_EVER_LOST_BIT
-        | SURFACE_STATE_LIVE_BIT;
   }
 
   /** Records that the tracked surface was destroyed. */
   private static void onActiveSurfaceDestroyed() {
-    sSurfaceTriggerState.updateAndGet(
-        state -> (state & ~SURFACE_STATE_LIVE_BIT) | SURFACE_STATE_EVER_LOST_BIT);
+    synchronized (sSurfaceStateLock) {
+      sSurfaceLive = false;
+      sSurfaceEverLost = true;
+    }
   }
 
   @Override
@@ -218,27 +213,25 @@ public class CobaltTestActivity extends Activity {
     mStarted = true;
     mHandler.postDelayed(
         () -> {
-          if (mVideoSurfaceCreated || sTestsPosted) {
-            return;
+          if (!mVideoSurfaceCreated && !sTestsPosted) {
+            Log.w(TAG, "Video surface not created, running tests without it.");
+            mVideoSurfaceCreated = true;
+            maybePostTests();
           }
-          Log.w(TAG, "Video surface not created, running tests without it.");
-          mVideoSurfaceCreated = true;
-          maybePostTests();
         },
         VIDEO_SURFACE_TIMEOUT_MS);
     maybePostTests();
   }
 
   private void maybePostTests() {
-    if (isFinishing()
-        || isDestroyed()
-        || !mStarted
-        || !mVideoSurfaceCreated
-        || !mDrmProvisioningComplete
-        || sTestsPosted) {
-      return;
+    if (!isFinishing()
+        && !isDestroyed()
+        && mStarted
+        && mVideoSurfaceCreated
+        && mDrmProvisioningComplete
+        && !sTestsPosted) {
+      postTests();
     }
-    postTests();
   }
 
   private void postTests() {
