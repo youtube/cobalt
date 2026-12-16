@@ -59,7 +59,14 @@ config("zstd_fastest_compressor_only") {
 
 # Set to true to only include the fastest compression level (ZSTD_fast) to save
 # binary size. Enabled on non-high-end Android by default.
-zstd_fastest_compressor_only = is_android && !is_high_end_android
+if (is_cobalt && current_toolchain != host_toolchain) {
+  # Cobalt: Only include ZSTD_fast on target toolchains to match non-high-end
+  # Android and save binary size on Evergreen/Linux while preserving full
+  # compression levels for host tools (e.g., starboard/tools/zstd_compress).
+  zstd_fastest_compressor_only = true
+} else {
+  zstd_fastest_compressor_only = is_android && !is_high_end_android
+}
 
 source_set("headers") {
   sources = [
