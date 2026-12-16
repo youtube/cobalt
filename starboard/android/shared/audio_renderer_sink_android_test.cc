@@ -39,8 +39,11 @@ constexpr SbMediaAudioSampleType kSampleType =
 class FakeAudioSinkAndroid : public AudioSinkAndroid {
  public:
   FakeAudioSinkAndroid(bool flush_succeeds,
+                       bool supports_in_process_flush,
                        std::function<void(FakeAudioSinkAndroid*)> on_destroy)
-      : flush_succeeds_(flush_succeeds), on_destroy_(std::move(on_destroy)) {}
+      : flush_succeeds_(flush_succeeds),
+        supports_in_process_flush_(supports_in_process_flush),
+        on_destroy_(std::move(on_destroy)) {}
 
   ~FakeAudioSinkAndroid() override {
     if (on_destroy_) {
@@ -64,6 +67,9 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
     return flush_succeeds_;
   }
 
+  bool SupportsInProcessFlush() const override {
+    return supports_in_process_flush_;
+  }
   bool flush_called() const { return flush_called_; }
   bool start_time_set() const { return start_time_set_; }
   int64_t last_start_time_us() const { return last_start_time_us_; }
@@ -72,6 +78,7 @@ class FakeAudioSinkAndroid : public AudioSinkAndroid {
 
  private:
   bool flush_succeeds_ = true;
+  bool supports_in_process_flush_ = false;
   std::function<void(FakeAudioSinkAndroid*)> on_destroy_;
   bool flush_called_ = false;
   bool start_time_set_ = false;
@@ -102,13 +109,14 @@ class FakeAudioSinkType : public SbAudioSinkPrivate::Type {
       SbAudioSinkPrivate::ConsumeFramesFunc consume_frames_func,
       SbAudioSinkPrivate::ErrorFunc error_func,
       void* context) override {
-    auto sink = new FakeAudioSinkAndroid(
-        flush_succeeds_, [this](FakeAudioSinkAndroid* destroyed_sink) {
-          if (destroyed_sink == last_created_sink_) {
-            last_sink_destroyed_ = true;
-          }
-          ++destroy_count_;
-        });
+    auto sink =
+        new FakeAudioSinkAndroid(flush_succeeds_, supports_in_process_flush_,
+                                 [this](FakeAudioSinkAndroid* destroyed_sink) {
+                                   if (destroyed_sink == last_created_sink_) {
+                                     last_sink_destroyed_ = true;
+                                   }
+                                   ++destroy_count_;
+                                 });
     last_created_sink_ = sink;
     last_sink_destroyed_ = false;
     ++create_count_;
@@ -118,6 +126,7 @@ class FakeAudioSinkType : public SbAudioSinkPrivate::Type {
   SbAudioSinkPrivate::Type* old_primary_type_ = nullptr;
   FakeAudioSinkAndroid* last_created_sink_ = nullptr;
   bool flush_succeeds_ = true;
+  bool supports_in_process_flush_ = false;
   bool last_sink_destroyed_ = false;
   int create_count_ = 0;
   int destroy_count_ = 0;
@@ -151,9 +160,13 @@ class AudioRendererSinkAndroidTest : public ::testing::Test {
 
   void TearDown() override { fake_sink_type_.reset(); }
 
-  std::unique_ptr<AudioRendererSink> CreateSink(bool allow_flush_during_seek) {
+  std::unique_ptr<AudioRendererSink> CreateSink(
+      bool allow_flush_during_seek,
+      bool allow_in_process_flush_during_seek = false) {
     AudioRendererSinkAndroid::Options options;
     options.allow_flush_during_seek = allow_flush_during_seek;
+    options.allow_in_process_flush_during_seek =
+        allow_in_process_flush_during_seek;
 
     return std::make_unique<AudioRendererSinkAndroid>(
         CreateAudioStreamInfo(), options,
@@ -287,6 +300,103 @@ TEST_F(AudioRendererSinkAndroidTest,
                        kSamplingFrequencyHz, kSampleType, new_frame_buffers,
                        kFramesPerChannel, &dummy_callback_);
   // Destroys old flushed sink and re-creates sink with new configuration
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 1);
+  EXPECT_EQ(fake_sink_type_->create_count_, 2);
+  EXPECT_FALSE(fake_sink_type_->last_sink_destroyed_);
+  EXPECT_TRUE(renderer_sink->HasStarted());
+}
+
+// With only |allow_in_process_flush_during_seek|, a sink that supports in
+// process flush (the AAudio sink) is flushed and reused on seek.
+TEST_F(AudioRendererSinkAndroidTest,
+       InProcessFlushAllowedFlushesAndReusesSupportingSink) {
+  fake_sink_type_->supports_in_process_flush_ = true;
+  auto renderer_sink = CreateSink(/*allow_flush_during_seek=*/false,
+                                  /*allow_in_process_flush_during_seek=*/true);
+
+  renderer_sink->Start(kInitialMediaStartTimeUs, kChannels,
+                       kSamplingFrequencyHz, kSampleType, frame_buffers_,
+                       kFramesPerChannel, &dummy_callback_);
+  EXPECT_TRUE(renderer_sink->HasStarted());
+  FakeAudioSinkAndroid* sink1 = fake_sink_type_->last_created_sink_;
+  ASSERT_NE(sink1, nullptr);
+
+  renderer_sink->Reset();
+  EXPECT_TRUE(sink1->flush_called());
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 0);
+  EXPECT_FALSE(renderer_sink->HasStarted());
+
+  renderer_sink->SetPlaybackRate(0.0);
+  renderer_sink->SetVolume(0.5);
+
+  renderer_sink->Start(kSeekMediaStartTimeUs, kChannels, kSamplingFrequencyHz,
+                       kSampleType, frame_buffers_, kFramesPerChannel,
+                       &dummy_callback_);
+  EXPECT_TRUE(renderer_sink->HasStarted());
+  EXPECT_EQ(fake_sink_type_->create_count_, 1);
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 0);
+  EXPECT_EQ(sink1->last_start_time_us(), kSeekMediaStartTimeUs);
+  EXPECT_DOUBLE_EQ(sink1->playback_rate(), 0.0);
+  EXPECT_DOUBLE_EQ(sink1->volume(), 0.5);
+
+  // A second seek flushes the same sink again.
+  renderer_sink->Reset();
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 0);
+  EXPECT_FALSE(renderer_sink->HasStarted());
+  renderer_sink->Start(kSeekMediaStartTimeUs, kChannels, kSamplingFrequencyHz,
+                       kSampleType, frame_buffers_, kFramesPerChannel,
+                       &dummy_callback_);
+  EXPECT_EQ(fake_sink_type_->create_count_, 1);
+
+  renderer_sink->Stop();
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 1);
+}
+
+// With only |allow_in_process_flush_during_seek|, a sink that doesn't support
+// in process flush (the AudioTrack sink, e.g. used as fallback when the AAudio
+// sink cannot be created) is never flushed: it is destroyed on seek.
+TEST_F(AudioRendererSinkAndroidTest,
+       InProcessFlushAllowedDestroysNonSupportingSink) {
+  fake_sink_type_->supports_in_process_flush_ = false;
+  auto renderer_sink = CreateSink(/*allow_flush_during_seek=*/false,
+                                  /*allow_in_process_flush_during_seek=*/true);
+
+  renderer_sink->Start(kInitialMediaStartTimeUs, kChannels,
+                       kSamplingFrequencyHz, kSampleType, frame_buffers_,
+                       kFramesPerChannel, &dummy_callback_);
+  EXPECT_EQ(fake_sink_type_->create_count_, 1);
+
+  // The sink is destroyed inside Reset(), as on the non-flush path.
+  renderer_sink->Reset();
+  EXPECT_TRUE(fake_sink_type_->last_sink_destroyed_);
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 1);
+  EXPECT_FALSE(renderer_sink->HasStarted());
+
+  renderer_sink->Start(kSeekMediaStartTimeUs, kChannels, kSamplingFrequencyHz,
+                       kSampleType, frame_buffers_, kFramesPerChannel,
+                       &dummy_callback_);
+  EXPECT_TRUE(renderer_sink->HasStarted());
+  EXPECT_EQ(fake_sink_type_->create_count_, 2);
+}
+
+// A format change after an in process flush tears down the flushed sink and
+// opens a new one.
+TEST_F(AudioRendererSinkAndroidTest,
+       FormatChangeAfterInProcessFlushRecreatesSink) {
+  fake_sink_type_->supports_in_process_flush_ = true;
+  auto renderer_sink = CreateSink(/*allow_flush_during_seek=*/false,
+                                  /*allow_in_process_flush_during_seek=*/true);
+
+  renderer_sink->Start(kInitialMediaStartTimeUs, kChannels,
+                       kSamplingFrequencyHz, kSampleType, frame_buffers_,
+                       kFramesPerChannel, &dummy_callback_);
+  renderer_sink->Reset();
+  EXPECT_EQ(fake_sink_type_->destroy_count_, 0);
+
+  constexpr int kNewSamplingFrequencyHz = 44'100;
+  renderer_sink->Start(kSeekMediaStartTimeUs, kChannels,
+                       kNewSamplingFrequencyHz, kSampleType, frame_buffers_,
+                       kFramesPerChannel, &dummy_callback_);
   EXPECT_EQ(fake_sink_type_->destroy_count_, 1);
   EXPECT_EQ(fake_sink_type_->create_count_, 2);
   EXPECT_FALSE(fake_sink_type_->last_sink_destroyed_);

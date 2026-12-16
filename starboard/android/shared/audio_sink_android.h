@@ -49,6 +49,11 @@ class AudioSinkAndroid : public SbAudioSinkImpl {
 
   virtual void SetStartTime(int64_t start_time_us) = 0;
   virtual bool Flush() = 0;
+  // Returns true if Flush() only changes state inside this process (the
+  // platform audio stream stays open and started and is not flushed), which
+  // makes keeping the sink across a seek safe regardless of how well the
+  // platform implements flushing. See |kMediaFlushAaudioSinkDuringSeek|.
+  virtual bool SupportsInProcessFlush() const { return false; }
 };
 
 }  // namespace starboard

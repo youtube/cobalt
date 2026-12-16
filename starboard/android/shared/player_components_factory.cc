@@ -497,6 +497,10 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           enable_video_renderer_vsp_adjustment;
       sink_options.allow_flush_during_seek =
           allow_flush_audio_track_during_seek;
+      sink_options.allow_in_process_flush_during_seek =
+          experimental_features.GetBool(kMediaFlushAaudioSinkDuringSeek);
+      SB_LOG_IF(INFO, sink_options.allow_in_process_flush_during_seek)
+          << "flush_aaudio_sink_during_seek is set to true.";
       sink_options.ndk_audio_pull_sink_mode =
           ToNdkAudioPullSinkMode(GetNdkAudioMode(experimental_features));
       sink_options.audio_track_options.allow_audio_writing_on_pause =
