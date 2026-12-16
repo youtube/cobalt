@@ -1,0 +1,8 @@
+// expect: 6: error: [R5.14]
+interface r5_14_const_then_enum_enumerator_line {
+const uint32_t STATE_NONE = 0;
+enum State {
+  OK = 1,
+  NONE = 0,
+};
+}

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.15]
+interface r6_15_negative_shift {
+const uint32_t X = 1 << -1;
+}

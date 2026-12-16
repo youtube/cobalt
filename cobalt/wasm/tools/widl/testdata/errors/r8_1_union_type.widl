@@ -1,0 +1,4 @@
+// expect: 3: error: [R8.1]
+interface r8_1_union_type {
+MODULE_IMPORT void f(union u x);
+}

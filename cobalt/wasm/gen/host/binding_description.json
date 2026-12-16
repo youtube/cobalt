@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "interfaces": [
+    {
+      "name": "runtime",
+      "namespace": "cobalt_runtime",
+      "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
+      "imports": [
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+      ],
+      "exports": [
+        {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
+        {"name": "cobalt_runtime_run_vi", "raw_function": "cobalt_runtime_run_vi", "params": ["i32", "i32"], "results": [], "raw_params": ["id", "a0"]},
+        {"name": "cobalt_runtime_run_vii", "raw_function": "cobalt_runtime_run_vii", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["id", "a0", "a1"]},
+        {"name": "cobalt_runtime_run_viii", "raw_function": "cobalt_runtime_run_viii", "params": ["i32", "i32", "i32", "i32"], "results": [], "raw_params": ["id", "a0", "a1", "a2"]}
+      ]
+    },
+    {
+      "name": "buffer_store",
+      "namespace": "cobalt_buffer_store",
+      "raw_header": "cobalt/wasm/gen/host/buffer_store_raw.h",
+      "imports": [
+        {"name": "create", "raw_function": "cobalt_buffer_store_create", "params": ["i32"], "results": ["i32"], "raw_params": ["max_size"]},
+        {"name": "destroy", "raw_function": "cobalt_buffer_store_destroy", "params": ["i32"], "results": [], "raw_params": ["buffer_store"]},
+        {"name": "add_buffers", "raw_function": "cobalt_buffer_store_add_buffers", "params": ["i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["buffer_store", "buffers", "buffers_count", "ids", "ids_count"]},
+        {"name": "remove_buffers", "raw_function": "cobalt_buffer_store_remove_buffers", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["buffer_store", "buffers", "buffers_count"]},
+        {"name": "get_bytes_in_use", "raw_function": "cobalt_buffer_store_get_bytes_in_use", "params": ["i32"], "results": ["i32"], "raw_params": ["buffer_store"]}
+      ],
+      "exports": []
+    },
+    {
+      "name": "drm",
+      "namespace": "cobalt_drm",
+      "raw_header": "cobalt/wasm/gen/host/drm_raw.h",
+      "imports": [
+        {"name": "create_system", "raw_function": "cobalt_drm_create_system", "params": ["i32", "i32", "i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["key_system", "key_system_len", "update_request_callback", "session_updated_callback", "key_statuses_changed_callback", "server_certificate_updated_callback", "session_closed_callback"]},
+        {"name": "generate_session_update_request", "raw_function": "cobalt_drm_generate_session_update_request", "params": ["i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "init_data_type", "init_data_type_len", "initialization_data", "initialization_data_count"]},
+        {"name": "update_session", "raw_function": "cobalt_drm_update_session", "params": ["i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "key", "key_count", "session_id", "session_id_count"]},
+        {"name": "close_session", "raw_function": "cobalt_drm_close_session", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["drm_system", "session_id", "session_id_count"]},
+        {"name": "is_server_certificate_updatable", "raw_function": "cobalt_drm_is_server_certificate_updatable", "params": ["i32"], "results": ["i32"], "raw_params": ["drm_system"]},
+        {"name": "update_server_certificate", "raw_function": "cobalt_drm_update_server_certificate", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "certificate", "certificate_count"]},
+        {"name": "get_metrics", "raw_function": "cobalt_drm_get_metrics", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "metrics", "metrics_count"]},
+        {"name": "destroy_system", "raw_function": "cobalt_drm_destroy_system", "params": ["i32"], "results": [], "raw_params": ["drm_system"]}
+      ],
+      "exports": []
+    },
+    {
+      "name": "media",
+      "namespace": "cobalt_media",
+      "raw_header": "cobalt/wasm/gen/host/media_raw.h",
+      "imports": [
+        {"name": "can_play_mime_and_key_system", "raw_function": "cobalt_media_can_play_mime_and_key_system", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["mime", "mime_len", "key_system", "key_system_len"]},
+        {"name": "can_change_type", "raw_function": "cobalt_media_can_change_type", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["current_mime", "current_mime_len", "new_mime", "new_mime_len"]},
+        {"name": "get_audio_output_count", "raw_function": "cobalt_media_get_audio_output_count", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "get_audio_configuration", "raw_function": "cobalt_media_get_audio_configuration", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["output_index", "configuration"]},
+        {"name": "get_buffer_allocation_unit", "raw_function": "cobalt_media_get_buffer_allocation_unit", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "get_audio_buffer_budget", "raw_function": "cobalt_media_get_audio_buffer_budget", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "get_buffer_garbage_collection_duration_threshold", "raw_function": "cobalt_media_get_buffer_garbage_collection_duration_threshold", "params": [], "results": ["i64"], "raw_params": []},
+        {"name": "get_initial_buffer_capacity", "raw_function": "cobalt_media_get_initial_buffer_capacity", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "is_buffer_pool_allocate_on_demand", "raw_function": "cobalt_media_is_buffer_pool_allocate_on_demand", "params": [], "results": ["i32"], "raw_params": []},
+        {"name": "get_video_buffer_budget", "raw_function": "cobalt_media_get_video_buffer_budget", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["codec", "resolution_width", "resolution_height", "bits_per_pixel"]}
+      ],
+      "exports": []
+    },
+    {
+      "name": "player",
+      "namespace": "cobalt_player",
+      "raw_header": "cobalt/wasm/gen/host/player_raw.h",
+      "imports": [
+        {"name": "create", "raw_function": "cobalt_player_create", "params": ["i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["buffer_store", "drm_system", "video_surface_id", "audio_stream_info", "video_stream_info", "output_mode", "experimental_features", "experimental_features_count", "decoder_status_callback", "status_callback", "error_callback"]},
+        {"name": "get_preferred_output_mode", "raw_function": "cobalt_player_get_preferred_output_mode", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "audio_stream_info", "video_stream_info", "output_mode"]},
+        {"name": "destroy", "raw_function": "cobalt_player_destroy", "params": ["i32"], "results": [], "raw_params": ["player"]},
+        {"name": "seek", "raw_function": "cobalt_player_seek", "params": ["i32", "i64"], "results": [], "raw_params": ["player", "seek_to_timestamp"]},
+        {"name": "update_audio_stream_info", "raw_function": "cobalt_player_update_audio_stream_info", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "stream_info"]},
+        {"name": "update_video_stream_info", "raw_function": "cobalt_player_update_video_stream_info", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "stream_info"]},
+        {"name": "write_audio_samples", "raw_function": "cobalt_player_write_audio_samples", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["player", "samples", "samples_count"]},
+        {"name": "write_video_samples", "raw_function": "cobalt_player_write_video_samples", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["player", "samples", "samples_count"]},
+        {"name": "write_end_of_stream", "raw_function": "cobalt_player_write_end_of_stream", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "media_type"]},
+        {"name": "set_bounds", "raw_function": "cobalt_player_set_bounds", "params": ["i32", "i32", "i32", "i32", "i32", "i32"], "results": [], "raw_params": ["player", "z_index", "x", "y", "width", "height"]},
+        {"name": "set_playback_rate", "raw_function": "cobalt_player_set_playback_rate", "params": ["i32", "f64"], "results": ["i32"], "raw_params": ["player", "playback_rate"]},
+        {"name": "set_volume", "raw_function": "cobalt_player_set_volume", "params": ["i32", "f64"], "results": [], "raw_params": ["player", "volume"]},
+        {"name": "get_info", "raw_function": "cobalt_player_get_info", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "info"]}
+      ],
+      "exports": []
+    },
+    {
+      "name": "system",
+      "namespace": "cobalt_system",
+      "raw_header": "cobalt/wasm/gen/host/system_raw.h",
+      "imports": [
+        {"name": "monotonic_time", "raw_function": "cobalt_system_monotonic_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
+        {"name": "wall_time", "raw_function": "cobalt_system_wall_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
+        {"name": "set_timer", "raw_function": "cobalt_system_set_timer", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["delay_ms", "repeat", "callback"]},
+        {"name": "cancel_timer", "raw_function": "cobalt_system_cancel_timer", "params": ["i32"], "results": [], "raw_params": ["timer"]}
+      ],
+      "exports": []
+    }
+  ]
+}
