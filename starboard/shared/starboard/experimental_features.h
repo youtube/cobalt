@@ -301,6 +301,14 @@ inline constexpr ExperimentalFeatureKey<int>
 
 inline constexpr ExperimentalFeatureKey<int> kMediaVideoRendererMinInputBuffers(
     "Media.VideoRendererMinInputBuffers");
+
+// When set, the thread that writes audio to the Android AudioTrack is woken up
+// when the audio sink is destroyed or flushed, instead of finishing a fixed
+// 10 ms (or 40 ms) sleep first. A sink that is being destroyed also no longer
+// starts its AudioTrack, and skips the final pause and flush of an AudioTrack
+// that has nothing queued.
+inline constexpr ExperimentalFeatureKey<bool> kMediaWakeAudioTrackThreadOnStop(
+    "Media.WakeAudioTrackThreadOnStop");
 // keep-sorted end
 
 }  // namespace starboard
