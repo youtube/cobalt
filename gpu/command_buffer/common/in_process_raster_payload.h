@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "base/containers/circular_deque.h"
 #include "base/containers/flat_map.h"
@@ -65,6 +66,10 @@ struct GPU_EXPORT InProcessRasterPayload {
 
   // Maps each PaintImage to its pre-uploaded GPU transfer cache entry ID.
   base::flat_map<cc::PaintImage::Id, uint32_t> image_to_transfer_cache_id;
+
+  // Subset of DisplayItemList op offsets overlapping the tile (populated when
+  // targeting a RawDraw backing to avoid repeating the R-tree query on GPU).
+  std::vector<size_t> raster_offsets;
 };
 
 // Thread-safe registry for in-process raster payloads. Validates ownership
