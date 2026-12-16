@@ -423,6 +423,7 @@ source_set("ice_controller_test_utils") {
   ]
   deps = [
     ":webrtc_component",
+    ":webrtc_peerconnection_deps",
     "//base",
   ]
 }

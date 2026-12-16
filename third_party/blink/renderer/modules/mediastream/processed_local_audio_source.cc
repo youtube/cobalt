@@ -41,7 +41,9 @@
 #include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_copier_base.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/webrtc/media/base/media_channel.h"
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 using base::StringPrintf;
 
