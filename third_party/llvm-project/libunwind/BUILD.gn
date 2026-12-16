@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/compiler/compiler.gni")
+
 common_sources = [
   "src/AddressSpace.hpp",
   "src/CompactUnwinder.hpp",
@@ -58,6 +60,16 @@ config("common_unwind_config") {
   # Hide the unwinder, so that the library that links it calls this unwinder
   # rather than one the platform has already loaded.
   defines = [ "_LIBUNWIND_HIDE_SYMBOLS" ]
+
+  if (use_thin_lto && is_clang) {
+    # Keep libunwind non-LTO across all architectures so ThinLTO cannot
+    # dead-strip backend-synthesized unwind personality routines (e.g.
+    # __aeabi_unwind_cpp_pr{0,1,2} referenced by ARM EHABI .ARM.exidx).
+    cflags = [
+      "-fno-lto",
+      "-fno-whole-program-vtables",
+    ]
+  }
 }
 
 config("unwind_config") {
