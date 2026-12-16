@@ -37,6 +37,8 @@ class CC_PAINT_EXPORT PaintImageBuilder {
   PaintImageBuilder& operator=(PaintImageBuilder&& other);
   ~PaintImageBuilder();
 
+  static PaintImage WrapTextureImage(sk_sp<SkImage> sk_image);
+
   PaintImageBuilder&& set_id(PaintImage::Id id) {
     paint_image_.id_ = id;
 #if DCHECK_IS_ON()

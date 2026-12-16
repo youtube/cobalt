@@ -50,6 +50,7 @@
 #include "cc/paint/paint_op_buffer.h"
 #include "cc/paint/paint_op_buffer_iterator.h"
 #include "cc/paint/paint_shader.h"
+#include "third_party/skia/include/private/chromium/Slug.h"
 #include "cc/paint/transfer_cache_deserialize_helper.h"
 #include "cc/paint/transfer_cache_entry.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
@@ -220,11 +221,7 @@ cc::PaintImage ResolveRawDrawPaintImage(
         image_entry->EnsureMips();
       }
       if (image_entry->image()) {
-        return cc::PaintImageBuilder::WithDefault()
-            .set_id(cc::PaintImage::GetNextId())
-            .set_texture_image(image_entry->image(),
-                               cc::PaintImage::kNonLazyStableId)
-            .TakePaintImage();
+        return cc::PaintImageBuilder::WrapTextureImage(image_entry->image());
       }
     }
   }
@@ -3577,8 +3574,9 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
       }
     }
     if (!payload->full_raster_rect.OffsetFromOrigin().IsZero()) {
-      paint_op_buffer->push<cc::TranslateOp>(-payload->full_raster_rect.x(),
-                                             -payload->full_raster_rect.y());
+      paint_op_buffer->push<cc::TranslateOp>(
+          static_cast<SkScalar>(-payload->full_raster_rect.x()),
+          static_cast<SkScalar>(-payload->full_raster_rect.y()));
     }
     paint_op_buffer->push<cc::ClipRectOp>(SkRect::Make(raster_bounds),
                                           SkClipOp::kIntersect, false);
