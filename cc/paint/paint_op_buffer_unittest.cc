@@ -2398,6 +2398,37 @@ TEST(PaintOpSerializationTest, Preamble) {
           PaintOpEq<RestoreOp>())));
 }
 
+TEST(PaintOpSerializationTest, PreambleSkipTransparentClear) {
+  PaintOpBuffer buffer;
+  buffer.push<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver);
+
+  // Full raster omits the pre-clip transparent kSrc clear.
+  PaintOpBufferSerializer::Preamble full;
+  full.content_size = gfx::Size(100, 100);
+  full.full_raster_rect = gfx::Rect(100, 100);
+  full.playback_rect = full.full_raster_rect;
+  full.requires_clear = true;
+  full.skip_transparent_clear = true;
+  EXPECT_THAT(
+      SerializeAndDeserialize(buffer, &full),
+      Pointee(ElementsAre(
+          PaintOpEq<SaveOp>(), PaintOpIs<ClipRectOp>(),
+          PaintOpEq<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver),
+          PaintOpEq<RestoreOp>())));
+
+  // Partial raster also omits the post-clip transparent kSrc clear.
+  PaintOpBufferSerializer::Preamble partial = full;
+  partial.playback_rect = gfx::Rect(10, 10, 20, 20);
+  EXPECT_THAT(
+      SerializeAndDeserialize(buffer, &partial),
+      Pointee(ElementsAre(
+          PaintOpEq<SaveOp>(),
+          PaintOpEq<ClipRectOp>(RectToSkRect(partial.playback_rect),
+                                SkClipOp::kIntersect, /*antialias=*/false),
+          PaintOpEq<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver),
+          PaintOpEq<RestoreOp>())));
+}
+
 TEST(PaintOpSerializationTest,
      ConvertToDrawSlugWhenSerializationAndRasterization) {
   PaintOpBuffer buffer;
