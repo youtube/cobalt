@@ -59,6 +59,7 @@ group("gn_all") {
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
       "//starboard/benchmark:drm_benchmarks",
+      "//starboard/benchmark:media_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
