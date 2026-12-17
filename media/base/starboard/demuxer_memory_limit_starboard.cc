@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <optional>
+#include <string_view>
 
 #include "base/feature_list.h"
 #include "base/logging.h"
@@ -37,6 +38,49 @@
 
 namespace media {
 namespace {
+
+enum class VideoBufferBudgetTier {
+  k1080p,
+  k4kSdr,
+  k4kHdr,
+  kAbove4k,
+};
+
+// Resolution tiers mirror the non-area-based tiers in
+// starboard/android/shared/media_get_video_buffer_budget.cc.
+VideoBufferBudgetTier GetVideoBufferBudgetTier(const gfx::Size& resolution,
+                                               int bits_per_pixel) {
+  constexpr int k1080pWidth = 1920;
+  constexpr int k1080pHeight = 1080;
+  constexpr int k4kWidth = 3840;
+  constexpr int k4kHeight = 2160;
+  constexpr int kMaxSdrBitsPerPixel = 8;
+
+  if ((resolution.width() <= k1080pWidth &&
+       resolution.height() <= k1080pHeight) ||
+      resolution.width() <= 0 || resolution.height() <= 0) {
+    return VideoBufferBudgetTier::k1080p;
+  }
+  if (resolution.width() <= k4kWidth && resolution.height() <= k4kHeight) {
+    return bits_per_pixel <= kMaxSdrBitsPerPixel
+               ? VideoBufferBudgetTier::k4kSdr
+               : VideoBufferBudgetTier::k4kHdr;
+  }
+  return VideoBufferBudgetTier::kAbove4k;
+}
+
+std::string_view GetVideoBufferBudgetHistogramName(VideoBufferBudgetTier tier) {
+  switch (tier) {
+    case VideoBufferBudgetTier::k1080p:
+      return kVideoBufferBudget1080pHistogram;
+    case VideoBufferBudgetTier::k4kSdr:
+      return kVideoBufferBudget4kSdrHistogram;
+    case VideoBufferBudgetTier::k4kHdr:
+      return kVideoBufferBudget4kHdrHistogram;
+    case VideoBufferBudgetTier::kAbove4k:
+      return kVideoBufferBudgetAbove4kHistogram;
+  }
+}
 
 // |g_video_buffer_size_reduction_percent| is process-wide, and is currently set
 // by h5vcc flags.
@@ -81,28 +125,26 @@ std::optional<size_t> GetTierBudgetBytes(
   return static_cast<size_t>(mb) * 1024 * 1024;
 }
 
-// Resolution tiers mirror the non-area-based tiers in
-// starboard/android/shared/media_get_video_buffer_budget.cc.
 std::optional<size_t> GetVideoBufferBudgetOverride(
     const VideoDecoderConfig* video_config,
     int bits_per_pixel) {
   const gfx::Size resolution = video_config
                                    ? video_config->visible_rect().size()
                                    : gfx::Size(1920, 1080);
-  if ((resolution.width() <= 1920 && resolution.height() <= 1080) ||
-      resolution.width() == 0 || resolution.height() == 0) {
-    return GetTierBudgetBytes(kCobaltVideoBufferBudget1080p,
-                              kCobaltVideoBufferBudget1080pMB);
+  switch (GetVideoBufferBudgetTier(resolution, bits_per_pixel)) {
+    case VideoBufferBudgetTier::k1080p:
+      return GetTierBudgetBytes(kCobaltVideoBufferBudget1080p,
+                                kCobaltVideoBufferBudget1080pMB);
+    case VideoBufferBudgetTier::k4kSdr:
+      return GetTierBudgetBytes(kCobaltVideoBufferBudget4kSdr,
+                                kCobaltVideoBufferBudget4kSdrMB);
+    case VideoBufferBudgetTier::k4kHdr:
+      return GetTierBudgetBytes(kCobaltVideoBufferBudget4kHdr,
+                                kCobaltVideoBufferBudget4kHdrMB);
+    case VideoBufferBudgetTier::kAbove4k:
+      return GetTierBudgetBytes(kCobaltVideoBufferBudgetAbove4k,
+                                kCobaltVideoBufferBudgetAbove4kMB);
   }
-  if (resolution.width() <= 3840 && resolution.height() <= 2160) {
-    return bits_per_pixel <= 8
-               ? GetTierBudgetBytes(kCobaltVideoBufferBudget4kSdr,
-                                    kCobaltVideoBufferBudget4kSdrMB)
-               : GetTierBudgetBytes(kCobaltVideoBufferBudget4kHdr,
-                                    kCobaltVideoBufferBudget4kHdrMB);
-  }
-  return GetTierBudgetBytes(kCobaltVideoBufferBudgetAbove4k,
-                            kCobaltVideoBufferBudgetAbove4kMB);
 }
 
 }  // namespace
@@ -133,9 +175,14 @@ size_t GetDemuxerStreamVideoMemoryLimit(
         VideoCodec::kH264, /*resolution=*/{1920, 1080}, bits_per_pixel);
   } else {
     bits_per_pixel = GetBitsPerPixel(*video_config);
-    limit = GetVideoDecoderBufferLimitBytes(video_config->codec(),
-                                            video_config->visible_rect().size(),
-                                            bits_per_pixel);
+    const gfx::Size resolution = video_config->visible_rect().size();
+    const int budget_bytes = GetVideoDecoderBufferLimitBytes(
+        video_config->codec(), resolution, bits_per_pixel);
+    base::UmaHistogramMemoryMB(
+        GetVideoBufferBudgetHistogramName(
+            GetVideoBufferBudgetTier(resolution, bits_per_pixel)),
+        BytesToHistogramMiB(budget_bytes));
+    limit = budget_bytes;
   }
 
   if (const std::optional<size_t> override_bytes =
