@@ -105,5 +105,20 @@ TEST(FileInternalTest, ListAndroidAssetDirDoesNotCacheFiles) {
   EXPECT_EQ(calls + 2, GetAndroidAssetDirListCallsForTesting());
 }
 
+TEST(FileInternalTest, OpenAndroidAssetReturnsNullForAssetRoot) {
+  EXPECT_EQ(nullptr, OpenAndroidAsset(g_app_assets_dir));
+}
+
+TEST(FileInternalTest, OpenAndroidAssetOpensFiles) {
+  const std::optional<std::string> dir = FindAssetDir();
+  ASSERT_TRUE(dir.has_value());
+  const std::optional<std::string> file = FindAssetFile(*dir);
+  ASSERT_TRUE(file.has_value());
+
+  AAsset* asset = OpenAndroidAsset(file->c_str());
+  ASSERT_NE(nullptr, asset);
+  AAsset_close(asset);
+}
+
 }  // namespace
 }  // namespace starboard
