@@ -35,6 +35,7 @@
 #include "base/android/jni_string.h"
 #include "starboard/android/shared/fake_media_codec.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
+#include "starboard/android/shared/video_resolution_cap.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/ref_counted.h"
 #include "starboard/common/time.h"
@@ -284,6 +285,9 @@ class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
 
 class MediaCodecVideoDecoderTest : public ::testing::Test {
  protected:
+  void SetUp() override { DeactivateVideoResolutionCapForTesting(); }
+  void TearDown() override { DeactivateVideoResolutionCapForTesting(); }
+
   // Creates the decoder without asserting success, so tests can exercise
   // creation failures. The decoder renders to an AndroidOverlay surface if
   // |use_android_overlay| is set, and to |fake_video_surface_| otherwise,
@@ -441,6 +445,12 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
          static_cast<int64_t>(retry_count)},
         {std::string(kMediaVideoCodecCreationRetryDelayMs.key()),
          static_cast<int64_t>(delay_ms)}});
+  }
+
+  static ExperimentalFeatures VideoResolutionCapFeatures(int duration_sec) {
+    return ExperimentalFeatures(ExperimentalFeatures::Map{
+        {std::string(kMediaVideoResolutionCapOnInsufficientResourcesSec.key()),
+         static_cast<int64_t>(duration_sec)}});
   }
 
   // Creates a decoder with a retry budget of |codec_creation_retry_count| and
@@ -2059,6 +2069,175 @@ TEST_F(MediaCodecVideoDecoderTest,
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
 
   EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+}
+
+constexpr char kInsufficientResourcesErrorMessage[] =
+    "android.media.MediaCodec.error_neg_2147479552";
+constexpr char kOtherCodecErrorMessage[] =
+    "android.media.MediaCodec.error_neg_2147479533";
+// Differs from the 60 seconds of the feature in the tests, so that a cap
+// extended by an error has a different expiry time.
+constexpr int64_t kActiveVideoResolutionCapUs = 10'000'000;
+
+TEST_F(MediaCodecVideoDecoderTest,
+       InsufficientResourcesErrorActivatesVideoResolutionCap) {
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  ASSERT_EQ(GetVideoResolutionCap(), std::nullopt);
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), kVideoResolutionCapSize);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       InsufficientResourcesErrorIgnoredWhenVideoResolutionCapFeatureDisabled) {
+  CreateDecoder();
+  InitializeDecoder();
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       OtherCodecErrorDoesNotActivateVideoResolutionCap) {
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kOtherCodecErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       InsufficientResourcesErrorAfterOutputDoesNotActivateVideoResolutionCap) {
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  ASSERT_TRUE(DecodeFrame(/*index=*/0, /*timestamp=*/10000).has_value());
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), std::nullopt);
+}
+
+TEST_F(
+    MediaCodecVideoDecoderTest,
+    InsufficientResourcesErrorAfterTunnelFrameDoesNotActivateVideoResolutionCap) {
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/1);
+  InitializeDecoder();
+
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  // Tunnel mode frames are rendered by the codec, without output buffers.
+  fake_codec->SimulateFirstTunnelFrameReady();
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       InsufficientResourcesErrorWithinCapDoesNotActivateVideoResolutionCap) {
+  CreateDecoder("width=1920; height=1080", /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  EXPECT_EQ(fake_factory_->last_video_max_frame_size(),
+            kVideoResolutionCapSize);
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  EXPECT_EQ(GetVideoResolutionCap(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ActiveVideoResolutionCapLimitsMaxFrameSizeAndIsNotExtended) {
+  ActivateVideoResolutionCap(kActiveVideoResolutionCapUs);
+  const int64_t expiry_time_us = GetVideoResolutionCapExpiryTimeUsForTesting();
+  CreateDecoder(/*max_video_capabilities=*/"",
+                /*initial_stream_info=*/nullptr,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  EXPECT_EQ(fake_factory_->last_video_max_frame_size(),
+            kVideoResolutionCapSize);
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  // The error didn't extend the cap.
+  EXPECT_EQ(GetVideoResolutionCapExpiryTimeUsForTesting(), expiry_time_us);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       OversizedStreamWithActiveCapUsesStreamSizeAndIsNotExtended) {
+  ActivateVideoResolutionCap(kActiveVideoResolutionCapUs);
+  const int64_t expiry_time_us = GetVideoResolutionCapExpiryTimeUsForTesting();
+  VideoStreamInfo uhd_info = kDefaultVideoStreamInfo;
+  uhd_info.frame_size = {3840, 2160};
+
+  CreateDecoder(/*max_video_capabilities=*/"", &uhd_info,
+                VideoResolutionCapFeatures(/*duration_sec=*/60));
+  InitializeDecoder();
+
+  EXPECT_EQ(fake_factory_->last_video_max_frame_size(), Size(3840, 2160));
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+
+  fake_codec->SimulateError(/*is_recoverable=*/false, /*is_transient=*/false,
+                            kInsufficientResourcesErrorMessage);
+
+  EXPECT_TRUE(error_called_);
+  EXPECT_EQ(last_error_.load(), kSbPlayerErrorDecode);
+  // The error didn't extend the cap.
+  EXPECT_EQ(GetVideoResolutionCapExpiryTimeUsForTesting(), expiry_time_us);
 }
 
 }  // namespace

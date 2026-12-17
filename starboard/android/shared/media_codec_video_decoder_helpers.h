@@ -37,6 +37,11 @@ std::optional<Size> ParseMaxResolution(
     std::string_view param_name,
     const Size& frame_size);
 
+// Returns true if |error_message|, as reported by MediaCodecDecoder for a
+// MediaCodec error, contains the diagnostic info of an insufficient resources
+// error (OMX_ErrorInsufficientResources).
+bool IsInsufficientResourcesError(std::string_view error_message);
+
 bool Equal(const SbMediaMasteringMetadata& lhs,
            const SbMediaMasteringMetadata& rhs);
 

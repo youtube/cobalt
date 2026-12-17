@@ -21,6 +21,7 @@
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/mime_param.h"
+#include "starboard/android/shared/video_resolution_cap.h"
 #include "starboard/common/size.h"
 #include "starboard/configuration.h"
 #include "starboard/media.h"
@@ -68,6 +69,11 @@ bool MediaIsVideoSupported(const MimeType* mime_type,
 
   const char* mime = SupportedVideoCodecToMimeType(codec_info.codec);
   if (!mime) {
+    return false;
+  }
+
+  if (auto cap = GetVideoResolutionCap();
+      cap && !params.frame_size.FitsWithin(*cap)) {
     return false;
   }
 

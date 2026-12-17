@@ -30,6 +30,7 @@
 #include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/video_render_algorithm_android.h"
+#include "starboard/android/shared/video_resolution_cap.h"
 #include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
@@ -385,12 +386,14 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       decode_target_graphics_context_provider_(
           stream_config.decode_target_graphics_context_provider),
       max_video_size_(GetLowestResolution(
-          ParseMaxResolution(stream_config.max_video_capabilities,
-                             "max_video_capabilities",
-                             stream_config.video_stream_info.frame_size),
-          ParseMaxResolution(stream_config.max_video_resolution,
-                             "max_video_resolution",
-                             stream_config.video_stream_info.frame_size))),
+          GetLowestResolution(
+              ParseMaxResolution(stream_config.max_video_capabilities,
+                                 "max_video_capabilities",
+                                 stream_config.video_stream_info.frame_size),
+              ParseMaxResolution(stream_config.max_video_resolution,
+                                 "max_video_resolution",
+                                 stream_config.video_stream_info.frame_size)),
+          GetVideoResolutionCap())),
       require_software_codec_(
           IsSoftwareDecoderRequired(pipeline_config.experimental_features,
                                     stream_config.max_video_capabilities)),
@@ -463,6 +466,12 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                        .Get(kMediaVideoCodecCreationRetryDelayMs)
                        .value_or(0)) *
           1'000LL),
+      video_resolution_cap_duration_us_(
+          std::max(0,
+                   pipeline_config.experimental_features
+                       .Get(kMediaVideoResolutionCapOnInsufficientResourcesSec)
+                       .value_or(0)) *
+          1'000'000LL),
       surface_texture_bridge_(
           output_mode_ == kSbPlayerOutputModeDecodeToTexture
               ? std::make_unique<VideoSurfaceTextureBridge>(this)
@@ -600,7 +609,7 @@ void MediaCodecVideoDecoder::Initialize(
     return;
   }
   media_decoder_->Initialize(
-      std::bind(&MediaCodecVideoDecoder::ReportError, this, _1, _2));
+      std::bind(&MediaCodecVideoDecoder::OnMediaDecoderError, this, _1, _2));
 }
 
 size_t MediaCodecVideoDecoder::GetPrerollFrameCount() const {
@@ -1112,6 +1121,10 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
                     << ". Updating max_video_size to requested stream size.";
     max_video_size_ = video_stream_info.frame_size;
   }
+  is_codec_within_video_resolution_cap_ =
+      max_video_size_.has_value() &&
+      max_video_size_->FitsWithin(kVideoResolutionCapSize);
+  has_codec_produced_output_.store(false);
 
   // TODO(b/281431214): Evaluate if we should also parse the fps from
   //                    `max_video_capabilities_` and pass to MediaCodecDecoder
@@ -1135,8 +1148,8 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
   if (result) {
     media_decoder_ = std::move(result.value());
     if (error_cb_) {
-      media_decoder_->Initialize(
-          std::bind(&MediaCodecVideoDecoder::ReportError, this, _1, _2));
+      media_decoder_->Initialize(std::bind(
+          &MediaCodecVideoDecoder::OnMediaDecoderError, this, _1, _2));
     }
     media_decoder_->SetPlaybackRate(playback_rate_);
 
@@ -1313,6 +1326,7 @@ void MediaCodecVideoDecoder::ProcessOutputBuffer(
   bool is_end_of_stream =
       dequeue_output_result.flags & MediaCodec::kBufferFlagEndOfStream;
   if (!is_end_of_stream) {
+    has_codec_produced_output_.store(true);
     ++decoded_output_frames_;
     if (output_format_) {
       ++buffered_output_frames_;
@@ -1454,6 +1468,8 @@ void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {
     video_surface_->SetVisible(true);
   }
 
+  // ProcessOutputBuffer() isn't called in tunnel mode.
+  has_codec_produced_output_.store(true);
   tunnel_mode_first_frame_rendered_.store(true);
   TryToSignalPrerollForTunnelMode();
 }
@@ -1573,6 +1589,25 @@ void MediaCodecVideoDecoder::ReportError(SbPlayerError error,
   }
 
   error_cb_(error, error_message);
+}
+
+void MediaCodecVideoDecoder::OnMediaDecoderError(
+    SbPlayerError error,
+    const std::string& error_message) {
+  // On some devices a hardware decoder fails with insufficient resources on
+  // its first frame when another hardware decoder is alive, unless both are
+  // configured within the video resolution cap. Activate the cap, so that the
+  // decoder created when the web app retries the playback is configured within
+  // it. The cap cannot help a codec that was already configured within it, and
+  // an active cap isn't extended by errors that it didn't prevent, so that it
+  // expires and higher resolutions are tried again.
+  if (video_resolution_cap_duration_us_ > 0 && error == kSbPlayerErrorDecode &&
+      !is_codec_within_video_resolution_cap_ &&
+      !has_codec_produced_output_.load() &&
+      IsInsufficientResourcesError(error_message) && !GetVideoResolutionCap()) {
+    ActivateVideoResolutionCap(video_resolution_cap_duration_us_);
+  }
+  ReportError(error, error_message);
 }
 
 void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
