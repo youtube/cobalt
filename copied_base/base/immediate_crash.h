@@ -74,6 +74,16 @@
 
 #elif defined(ARCH_CPU_ARMEL)
 
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+// Skip `bkpt #0` and go directly to `udf #0` (SIGILL). On some 32-bit ARM
+// Linux kernels, `bkpt` can spin endlessly instead of delivering a fatal
+// signal (b/593449641).
+// Although `IS_STARBOARD` is handled by the override above, the condition is
+// kept here for consistency with the other `immediate_crash.h` files and as a
+// safeguard if that override is ever removed (as in base/immediate_crash.h).
+#define TRAP_SEQUENCE1_() asm volatile("udf #0")
+#define TRAP_SEQUENCE2_() asm volatile("")
+#else
 // bkpt will generate a SIGBUS when running on armv7 and a SIGTRAP when running
 // as a 32 bit userspace app on arm64. There doesn't seem to be any way to
 // cause a SIGTRAP from userspace without using a syscall (which would be a
@@ -81,6 +91,7 @@
 // TODO(https://crbug.com/958675): Remove bkpt from this sequence.
 #define TRAP_SEQUENCE1_() asm volatile("bkpt #0")
 #define TRAP_SEQUENCE2_() asm volatile("udf #0")
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_NATIVE_TOOLCHAIN)
 
 #elif defined(ARCH_CPU_ARM64)
 
