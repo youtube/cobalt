@@ -55,7 +55,7 @@ def _emit_files(desc,
       'v8_binding_table.h':
           emit.binding_table(exports, gen_dir),
       'v8_import_binding.cc':
-          emit.import_binding(imports, gen_dir, engine_dir),
+          emit.import_binding(imports, gen_dir, engine_dir, core_dir),
       'v8_export_binding.cc':
           emit.export_binding(exports, gen_dir, engine_dir, core_dir),
   }
@@ -233,7 +233,7 @@ class EmitTest(unittest.TestCase):
 
     # Check fast functions: ForImport, parameter types, return 0 vs void.
     for fn_name, fn_text in fast_funcs:
-      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::ForImport();', fn_text)
+      self.assertIn('WasmEnv* env_ = WasmEnv::ForImport();', fn_text)
       self.assertNotIn('ArgFromV8', fn_text)
       self.assertNotIn('SetResult', fn_text)
 
@@ -271,7 +271,7 @@ class EmitTest(unittest.TestCase):
           f'void {fn_name}(const v8::FunctionCallbackInfo<v8::Value>& info_)',
           fn_text,
       )
-      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::ForImport();', fn_text)
+      self.assertIn('WasmEnv* env_ = WasmEnv::ForImport();', fn_text)
 
     mix_slow = slow_by_name['cobalt_zeta_raw_mix_i64']
     self.assertIn(
@@ -293,7 +293,7 @@ class EmitTest(unittest.TestCase):
     self.assertIn('&receiver)) {\nreturn;  // The conversion has thrown.\n}\n',
                   mix_slow)
     self.assertIn(
-        'V8WasmEnv* env_ = V8WasmEnv::ForImport();\n'
+        'WasmEnv* env_ = WasmEnv::ForImport();\n'
         'if (!env_) {\n'
         'SetResult(info_, uint64_t{0});\n'
         'return;\n'
@@ -304,7 +304,7 @@ class EmitTest(unittest.TestCase):
         slow_by_name['cobalt_zeta_noop'].rstrip().endswith(
             'cobalt_zeta_noop(const v8::FunctionCallbackInfo<v8::Value>& '
             'info_) {\n'
-            'V8WasmEnv* env_ = V8WasmEnv::ForImport();\n'
+            'WasmEnv* env_ = WasmEnv::ForImport();\n'
             'if (!env_) {\n'
             'return;\n'
             '}\n'
@@ -514,7 +514,7 @@ class EmitTest(unittest.TestCase):
         [
             'alpha/imports_only_raw.h',
             'cobalt/wasm/gen/v8/v8_binding_table.h',
-            'cobalt/wasm/v8/v8_wasm_env.h',
+            'cobalt/wasm/host/core/wasm_env.h',
             'cobalt/wasm/v8/v8_wasm_values.h',
             'v8/include/v8-context.h',
             'v8/include/v8-fast-api-calls.h',

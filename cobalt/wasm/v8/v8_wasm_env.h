@@ -57,7 +57,8 @@ class V8WasmEnv final : public WasmEnv {
   // 1. Creates the env of the instance that is about to be made in
   // `context`, on the current thread, which becomes the thread of the
   // instance. `task_runner` runs tasks on that thread. Returns null if the
-  // thread has an env already: a thread has one at a time.
+  // thread has an env already, also one whose instance is dead: a thread has
+  // one at a time.
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
       scoped_refptr<base::SingleThreadTaskRunner> task_runner);
@@ -82,19 +83,6 @@ class V8WasmEnv final : public WasmEnv {
   [[nodiscard]] bool Attach(v8::Local<v8::Object> instance, std::string* error);
 
   ~V8WasmEnv() override;
-
-  // For the import binding, in the fast function of an import and in the
-  // slow one: the env of the instance whose import is called, or null if
-  // the import must not run (R15.5). It is the env of the thread, or null if
-  // the thread has none, or if its instance is dead. If the memory of the
-  // instance can grow, this also tells the env where the memory is now.
-  //
-  // An import's function has no data of its own: it finds the env through
-  // the thread, and gets nothing from V8 that names it. So a function that
-  // is left of an instantiation that failed finds the env of a later
-  // instance of the thread: script is not given such a function, and is
-  // trusted not to call one.
-  static V8WasmEnv* ForImport();
 
   // For the export binding: one call of one export. A raw export function
   // makes one, converts its arguments, and calls one of the Run functions.
@@ -157,9 +145,9 @@ class V8WasmEnv final : public WasmEnv {
   // exports object of the instance.
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 
-  // Asks V8 where the guest's memory is now, and how large, and tells the
-  // WasmEnv (SetGuestMemory). Does nothing before the exports are attached.
-  void UpdateGuestMemory();
+  // WasmEnv: asks V8 where the guest's memory is. Empty before the exports
+  // are attached.
+  GuestMemory GetGuestMemory() override;
 
   // V8 has collected the instance.
   static void OnInstanceCollected(const v8::WeakCallbackInfo<V8WasmEnv>& info);
@@ -176,8 +164,8 @@ class V8WasmEnv final : public WasmEnv {
   // not keep its instance alive.
   v8::Global<v8::WasmMemoryObject> memory_object_;
   // For a memory that can't grow: what keeps its bytes alive. Such a memory
-  // never moves, so the WasmEnv is told once where it is. It is empty for a
-  // memory that can grow: ForImport() then asks V8 for each import.
+  // never moves, and GetGuestMemory() says that it is fixed. It is empty for
+  // a memory that can grow: GetGuestMemory() then asks V8 each time.
   std::shared_ptr<v8::BackingStore> memory_store_;
 
   // The function of each export, by index. The handles are weak: a function

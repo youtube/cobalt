@@ -35,10 +35,10 @@ namespace cobalt::wasm {
 
 namespace {
 
-// The env of this thread, while it exists. The env sets the pointer when it
-// is created, and clears it when it is destroyed. An import's function finds
-// its env here (ForImport).
-constinit thread_local V8WasmEnv* current_env = nullptr;
+// Whether this thread has an env: one that exists, also if its instance is
+// dead. A thread has one at a time (Create). WasmEnv::Current() does not
+// tell: it is null for an env whose instance is dead.
+constinit thread_local bool thread_has_env = false;
 
 v8::Local<v8::String> ToV8String(v8::Isolate* isolate, const char* text) {
   return v8::String::NewFromUtf8(isolate, text).ToLocalChecked();
@@ -62,7 +62,7 @@ std::string ExceptionText(v8::Isolate* isolate, const v8::TryCatch& try_catch) {
 std::unique_ptr<V8WasmEnv> V8WasmEnv::Create(
     v8::Local<v8::Context> context,
     scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
-  if (current_env) {
+  if (thread_has_env) {
     return nullptr;  // A thread has one env at a time.
   }
   return std::unique_ptr<V8WasmEnv>(
@@ -92,7 +92,7 @@ bool V8WasmEnv::AddImports(v8::Local<v8::Object> import_object) {
     }
     // The function has no signature and accepts any receiver: only then
     // does V8 call `fast` straight from the guest's code. It has no data: it
-    // finds its env through the thread.
+    // finds its env through the thread (WasmEnv::ForImport).
     v8::Local<v8::FunctionTemplate> function_template =
         v8::FunctionTemplate::New(
             isolate_, import.slow, v8::Local<v8::Value>(),
@@ -152,14 +152,13 @@ V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
     : WasmEnv(std::move(task_runner)),
       isolate_(v8::Isolate::GetCurrent()),
       context_(isolate_, context) {
-  DCHECK(!current_env);
-  current_env = this;
+  DCHECK(!thread_has_env);
+  thread_has_env = true;
 }
 
 V8WasmEnv::~V8WasmEnv() {
-  // From now on, an import's function of this instance finds no env.
-  DCHECK(current_env == this);
-  current_env = nullptr;
+  DCHECK(thread_has_env);
+  thread_has_env = false;
 }
 
 bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
@@ -180,13 +179,6 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
     // The memory can't grow, so it never moves: its place is good for the
     // life of the env. `memory_store_` keeps the bytes alive.
     memory_store_ = memory_object->Buffer()->GetBackingStore();
-    // SAFETY: the backing store holds ByteLength() bytes at Data().
-    SetGuestMemory(UNSAFE_BUFFERS(
-        base::span<uint8_t>(static_cast<uint8_t*>(memory_store_->Data()),
-                            memory_store_->ByteLength())));
-  } else {
-    // The memory can grow: ForImport() looks it up again for each import.
-    UpdateGuestMemory();
   }
   for (size_t i = 0; i < kV8ExportNames.size(); ++i) {
     v8::Local<v8::Value> function;
@@ -203,32 +195,28 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
   return true;
 }
 
-void V8WasmEnv::UpdateGuestMemory() {
+WasmEnv::GuestMemory V8WasmEnv::GetGuestMemory() {
   if (memory_object_.IsEmpty()) {
-    return;  // Not attached: the env has no memory yet.
+    return {};  // Not attached: the env has no memory yet.
   }
-  // V8 tells where the memory is now. This creates handles. It allocates
-  // nothing in V8's heap and runs no script, so a fast function may do it.
+  if (memory_store_) {
+    // A memory that can't grow: it is where it was when it was attached.
+    // SAFETY: the backing store holds ByteLength() bytes at Data().
+    return {.bytes = UNSAFE_BUFFERS(base::span<uint8_t>(
+                static_cast<uint8_t*>(memory_store_->Data()),
+                memory_store_->ByteLength())),
+            .is_fixed = true};
+  }
+  // The memory can grow, and move, whenever guest code runs: V8 tells where
+  // it is now. This creates handles. It allocates nothing in V8's heap and
+  // runs no script, so a fast function may do it.
   v8::HandleScope handle_scope(isolate_);
   v8::Local<v8::ArrayBuffer> buffer = memory_object_.Get(isolate_)->Buffer();
   // SAFETY: the buffer holds ByteLength() bytes at Data(). They stay there
   // until guest code runs again.
-  SetGuestMemory(UNSAFE_BUFFERS(base::span<uint8_t>(
-      static_cast<uint8_t*>(buffer->Data()), buffer->ByteLength())));
-}
-
-// static
-V8WasmEnv* V8WasmEnv::ForImport() {
-  V8WasmEnv* env = current_env;
-  if (!env || !env->GetWeakPtr()) {
-    return nullptr;  // The thread has no env, or its instance is dead.
-  }
-  if (!env->memory_store_) {
-    // The memory can grow, and move, whenever guest code runs: the import
-    // gets where it is now. A memory that can't grow was set once.
-    env->UpdateGuestMemory();
-  }
-  return env;
+  return {.bytes = UNSAFE_BUFFERS(base::span<uint8_t>(
+              static_cast<uint8_t*>(buffer->Data()), buffer->ByteLength())),
+          .is_fixed = false};
 }
 
 V8WasmEnv::ExportCall::ExportCall(WasmEnv& env, V8Export index)

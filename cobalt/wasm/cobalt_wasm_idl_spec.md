@@ -1278,7 +1278,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 
 | File | What it is for |
 |---|---|
-| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestBytes()`, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), the arena for the temporary arrays of an import, and the payload of a call to the guest. |
+| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestBytes()`, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), the arena for the temporary arrays of an import, and the payload of a call to the guest. For the engine binding, it has `ForImport()`, which gives the env of the current thread when an import starts (E5.2 of the engine binding document). |
 | `arena.h`, `arena.cc` | `Arena`: the memory for the temporary arrays of an import (R16.35), and for the arrays that the glue builds in a payload |
 | `payload.h`, `payload.cc` | `Payload`: the builder of a payload (R13.11) |
 | `wire.h` | `wire::Pair`: a string or a variable-length array, as it is stored in memory (11.3) |

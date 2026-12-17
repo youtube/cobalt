@@ -476,16 +476,16 @@ Part III of the engine binding document shows the three files of the engine bind
 | File | Includes |
 |---|---|
 | `v8_binding_table.h` | `<stddef.h>`, `<array>`, `base/containers/span.h`, `v8/include/v8-fast-api-calls.h`, `v8/include/v8-function-callback.h` |
-| `v8_import_binding.cc` | `<stdint.h>`; then, in one block: the raw header of every interface that has an import, the binding table, `v8_wasm_env.h`, `v8_wasm_values.h`, `v8/include/v8-context.h`, `v8/include/v8-fast-api-calls.h`, `v8/include/v8-function-callback.h`, `v8/include/v8-isolate.h`, `v8/include/v8-local-handle.h`, `v8/include/v8-value.h` |
+| `v8_import_binding.cc` | `<stdint.h>`; then, in one block: the raw header of every interface that has an import, the binding table, `wasm_env.h`, `v8_wasm_values.h`, `v8/include/v8-context.h`, `v8/include/v8-fast-api-calls.h`, `v8/include/v8-function-callback.h`, `v8/include/v8-isolate.h`, `v8/include/v8-local-handle.h`, `v8/include/v8-value.h` |
 | `v8_export_binding.cc` | `<stdint.h>`; then, in one block: the raw header of every interface that has an export, the binding table, `wasm_env.h`, `v8_wasm_env.h`, `v8_wasm_values.h`, `v8/include/v8-local-handle.h`, `v8/include/v8-value.h` |
 
 A raw header is included as the binding description names it. The binding table is in the directory of `--gen-include-dir`, `v8_wasm_env.h` and `v8_wasm_values.h` are in that of `--engine-include-dir`, and `wasm_env.h` is in that of `--core-include-dir` (G10.1).
 
-- **G12.5** *Names of the engine layer.* The generated code uses these names of the hand-written engine layer, and no other. A change to one of them is a change to the generator.
+- **G12.5** *Names of the hand-written code.* The generated code uses these names of the support code and of the hand-written engine layer, and no other. A change to one of them is a change to the generator.
 
 | Name | Used for |
 |---|---|
-| `V8WasmEnv::ForImport()` | steps 1 and 2 of E5.2, in the fast function of an import and in the slow one: the env, or null |
+| `WasmEnv::ForImport()`, of the support code | steps 1 and 2 of E5.2, in the fast function of an import and in the slow one: the env, or null |
 | `ArgFromV8(context_, info_[i], &p)`, `SetResult(info_, value)` | the arguments and the result of an import, in its slow function |
 | `V8WasmEnv::ExportCall call_(env, V8Export::<name>)`, `call_.isolate()`, `call_.Run`, `RunI32`, `RunI64`, `RunF32`, `RunF64` | a raw export function |
 | `ArgToV8(call_.isolate(), p)` | the arguments of an export |
@@ -508,7 +508,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;

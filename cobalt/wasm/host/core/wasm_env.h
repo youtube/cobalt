@@ -60,7 +60,42 @@ inline constexpr size_t kGuestAlignOf = GuestAlign<std::remove_cv_t<T>>::value;
 // support code use are shown.
 class WasmEnv {
  public:
+  // What the engine layer tells about the guest's memory (GetGuestMemory).
+  struct GuestMemory {
+    // The bytes of the memory, where they are now. Empty: the instance has
+    // no memory yet.
+    base::span<uint8_t> bytes;
+    // Whether the memory can't grow. It then never moves: `bytes` is good
+    // for the life of the env.
+    bool is_fixed = false;
+  };
+
   virtual ~WasmEnv();
+
+  // The env of the current thread whose instance is alive, or null: the
+  // thread has no env, or the instance of its env is dead (chapter 15). A
+  // thread has one such env at a time. An env is the env of its thread from
+  // when it is created until MarkDead(), or until it is destroyed.
+  static WasmEnv* Current() { return current_; }
+
+  // For the engine's import binding, when an import starts: the env of the
+  // instance whose import is called, or null if the import must not run
+  // (R15.5). It is Current(). If the guest's memory can grow, this also asks
+  // the engine layer where the memory is now: it can have grown, and moved,
+  // since the last import.
+  //
+  // An import's function finds its env through the thread, and gets nothing
+  // from the engine that names it. So a function that is left of an
+  // instantiation that failed finds the env of a later instance of the
+  // thread: script is not given such a function, and is trusted not to call
+  // one.
+  static WasmEnv* ForImport() {
+    WasmEnv* env = current_;
+    if (env && !env->guest_memory_.is_fixed) {
+      env->guest_memory_ = env->GetGuestMemory();
+    }
+    return env;
+  }
 
   // The four functions below give a view of data in the guest's memory, in
   // place, for the glue of an import. A view is valid until the import
@@ -74,13 +109,14 @@ class WasmEnv {
   // alignment of the address is not checked here: that depends on the type
   // of the data, and GuestValue() and GuestArray() check it.
   base::span<uint8_t> GuestBytes(uint32_t address, uint64_t size) {
+    const base::span<uint8_t> memory = guest_memory_.bytes;
     // Written so that no sum wraps around.
-    if (size > guest_memory_.size() || address > guest_memory_.size() - size) {
+    if (size > memory.size() || address > memory.size() - size) {
       Fault();
       return {};
     }
-    // SAFETY: the bytes are inside `guest_memory_`.
-    return UNSAFE_BUFFERS(base::span<uint8_t>(guest_memory_.data() + address,
+    // SAFETY: the bytes are inside `memory`.
+    return UNSAFE_BUFFERS(base::span<uint8_t>(memory.data() + address,
                                               static_cast<size_t>(size)));
   }
 
@@ -217,10 +253,12 @@ class WasmEnv {
   // `task_runner` runs tasks on the instance's thread.
   explicit WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner);
 
-  // For the engine layer: where the guest's memory is now, and how large.
-  // The engine layer sets it before an import reads the memory, and again
-  // whenever the memory can have grown or moved.
-  void SetGuestMemory(base::span<uint8_t> memory) { guest_memory_ = memory; }
+  // The engine layer defines it: where the guest's memory is now, and
+  // whether it can grow. ForImport() calls it when an import starts, until
+  // it has said once that the memory is fixed. It can be called from the
+  // engine's fastest path of an import, so it runs no code of a guest or of
+  // a script.
+  virtual GuestMemory GetGuestMemory() = 0;
 
   // The first step of the end of an instance (R15.7), on the instance's
   // thread: the instance is dead from now on. Every WasmEnvPtr to it is
@@ -252,10 +290,15 @@ class WasmEnv {
   // the destructor.
   void Shutdown();
 
+  // Current(). Not a member of an object: it is the same for every env of
+  // the thread.
+  static constinit thread_local WasmEnv* current_;
+
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
-  // The guest's memory (SetGuestMemory). Empty until the engine layer has
-  // set it: every address is then a fault.
-  base::span<uint8_t> guest_memory_;
+  // The guest's memory, as GetGuestMemory() last gave it. Empty until the
+  // first import, and while the instance has no memory: every address is
+  // then a fault. Once it is fixed, GetGuestMemory() is not asked again.
+  GuestMemory guest_memory_;
   // What BeginImport() and BeginExport() keep. They change only in a build
   // that has DCHECKs enabled.
   bool is_import_running_ = false;

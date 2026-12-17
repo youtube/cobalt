@@ -32,7 +32,7 @@
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/gen/host/system_raw.h"
 #include "cobalt/wasm/gen/v8/v8_binding_table.h"
-#include "cobalt/wasm/v8/v8_wasm_env.h"
+#include "cobalt/wasm/host/core/wasm_env.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-context.h"
 #include "v8/include/v8-fast-api-calls.h"
@@ -51,7 +51,7 @@ namespace fast {
 uint32_t cobalt_runtime_take(v8::Local<v8::Object> receiver_,
                              uint32_t dst,
                              uint32_t size) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -61,7 +61,7 @@ uint32_t cobalt_runtime_take(v8::Local<v8::Object> receiver_,
 // cobalt_buffer_store.create: [i32] -> [i32]
 uint32_t cobalt_buffer_store_create(v8::Local<v8::Object> receiver_,
                                     uint32_t max_size) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -71,7 +71,7 @@ uint32_t cobalt_buffer_store_create(v8::Local<v8::Object> receiver_,
 // cobalt_buffer_store.destroy: [i32] -> []
 void cobalt_buffer_store_destroy(v8::Local<v8::Object> receiver_,
                                  uint32_t buffer_store) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -85,7 +85,7 @@ uint32_t cobalt_buffer_store_add_buffers(v8::Local<v8::Object> receiver_,
                                          uint32_t buffers_count,
                                          uint32_t ids,
                                          uint32_t ids_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -98,7 +98,7 @@ void cobalt_buffer_store_remove_buffers(v8::Local<v8::Object> receiver_,
                                         uint32_t buffer_store,
                                         uint32_t buffers,
                                         uint32_t buffers_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -109,7 +109,7 @@ void cobalt_buffer_store_remove_buffers(v8::Local<v8::Object> receiver_,
 // cobalt_buffer_store.get_bytes_in_use: [i32] -> [i32]
 uint32_t cobalt_buffer_store_get_bytes_in_use(v8::Local<v8::Object> receiver_,
                                               uint32_t buffer_store) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -125,7 +125,7 @@ uint32_t cobalt_drm_create_system(v8::Local<v8::Object> receiver_,
                                   uint32_t key_statuses_changed_callback,
                                   uint32_t server_certificate_updated_callback,
                                   uint32_t session_closed_callback) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -143,7 +143,7 @@ uint32_t cobalt_drm_generate_session_update_request(
     uint32_t init_data_type_len,
     uint32_t initialization_data,
     uint32_t initialization_data_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -159,7 +159,7 @@ uint32_t cobalt_drm_update_session(v8::Local<v8::Object> receiver_,
                                    uint32_t key_count,
                                    uint32_t session_id,
                                    uint32_t session_id_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -172,7 +172,7 @@ void cobalt_drm_close_session(v8::Local<v8::Object> receiver_,
                               uint32_t drm_system,
                               uint32_t session_id,
                               uint32_t session_id_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -184,7 +184,7 @@ void cobalt_drm_close_session(v8::Local<v8::Object> receiver_,
 uint32_t cobalt_drm_is_server_certificate_updatable(
     v8::Local<v8::Object> receiver_,
     uint32_t drm_system) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -196,7 +196,7 @@ uint32_t cobalt_drm_update_server_certificate(v8::Local<v8::Object> receiver_,
                                               uint32_t drm_system,
                                               uint32_t certificate,
                                               uint32_t certificate_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -209,7 +209,7 @@ uint32_t cobalt_drm_get_metrics(v8::Local<v8::Object> receiver_,
                                 uint32_t drm_system,
                                 uint32_t metrics,
                                 uint32_t metrics_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -219,7 +219,7 @@ uint32_t cobalt_drm_get_metrics(v8::Local<v8::Object> receiver_,
 // cobalt_drm.destroy_system: [i32] -> []
 void cobalt_drm_destroy_system(v8::Local<v8::Object> receiver_,
                                uint32_t drm_system) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -233,7 +233,7 @@ uint32_t cobalt_media_can_play_mime_and_key_system(
     uint32_t mime_len,
     uint32_t key_system,
     uint32_t key_system_len) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -247,7 +247,7 @@ uint32_t cobalt_media_can_change_type(v8::Local<v8::Object> receiver_,
                                       uint32_t current_mime_len,
                                       uint32_t new_mime,
                                       uint32_t new_mime_len) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -257,7 +257,7 @@ uint32_t cobalt_media_can_change_type(v8::Local<v8::Object> receiver_,
 
 // cobalt_media.get_audio_output_count: [] -> [i32]
 uint32_t cobalt_media_get_audio_output_count(v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -268,7 +268,7 @@ uint32_t cobalt_media_get_audio_output_count(v8::Local<v8::Object> receiver_) {
 uint32_t cobalt_media_get_audio_configuration(v8::Local<v8::Object> receiver_,
                                               uint32_t output_index,
                                               uint32_t configuration) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -279,7 +279,7 @@ uint32_t cobalt_media_get_audio_configuration(v8::Local<v8::Object> receiver_,
 // cobalt_media.get_buffer_allocation_unit: [] -> [i32]
 uint32_t cobalt_media_get_buffer_allocation_unit(
     v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -288,7 +288,7 @@ uint32_t cobalt_media_get_buffer_allocation_unit(
 
 // cobalt_media.get_audio_buffer_budget: [] -> [i32]
 uint32_t cobalt_media_get_audio_buffer_budget(v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -298,7 +298,7 @@ uint32_t cobalt_media_get_audio_buffer_budget(v8::Local<v8::Object> receiver_) {
 // cobalt_media.get_buffer_garbage_collection_duration_threshold: [] -> [i64]
 uint64_t cobalt_media_get_buffer_garbage_collection_duration_threshold(
     v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -309,7 +309,7 @@ uint64_t cobalt_media_get_buffer_garbage_collection_duration_threshold(
 // cobalt_media.get_initial_buffer_capacity: [] -> [i32]
 uint32_t cobalt_media_get_initial_buffer_capacity(
     v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -319,7 +319,7 @@ uint32_t cobalt_media_get_initial_buffer_capacity(
 // cobalt_media.is_buffer_pool_allocate_on_demand: [] -> [i32]
 uint32_t cobalt_media_is_buffer_pool_allocate_on_demand(
     v8::Local<v8::Object> receiver_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -332,7 +332,7 @@ uint32_t cobalt_media_get_video_buffer_budget(v8::Local<v8::Object> receiver_,
                                               uint32_t resolution_width,
                                               uint32_t resolution_height,
                                               uint32_t bits_per_pixel) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -353,7 +353,7 @@ uint32_t cobalt_player_create(v8::Local<v8::Object> receiver_,
                               uint32_t decoder_status_callback,
                               uint32_t status_callback,
                               uint32_t error_callback) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -371,7 +371,7 @@ uint32_t cobalt_player_get_preferred_output_mode(
     uint32_t audio_stream_info,
     uint32_t video_stream_info,
     uint32_t output_mode) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -381,7 +381,7 @@ uint32_t cobalt_player_get_preferred_output_mode(
 
 // cobalt_player.destroy: [i32] -> []
 void cobalt_player_destroy(v8::Local<v8::Object> receiver_, uint32_t player) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -392,7 +392,7 @@ void cobalt_player_destroy(v8::Local<v8::Object> receiver_, uint32_t player) {
 void cobalt_player_seek(v8::Local<v8::Object> receiver_,
                         uint32_t player,
                         uint64_t seek_to_timestamp) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -403,7 +403,7 @@ void cobalt_player_seek(v8::Local<v8::Object> receiver_,
 void cobalt_player_update_audio_stream_info(v8::Local<v8::Object> receiver_,
                                             uint32_t player,
                                             uint32_t stream_info) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -414,7 +414,7 @@ void cobalt_player_update_audio_stream_info(v8::Local<v8::Object> receiver_,
 void cobalt_player_update_video_stream_info(v8::Local<v8::Object> receiver_,
                                             uint32_t player,
                                             uint32_t stream_info) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -426,7 +426,7 @@ void cobalt_player_write_audio_samples(v8::Local<v8::Object> receiver_,
                                        uint32_t player,
                                        uint32_t samples,
                                        uint32_t samples_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -438,7 +438,7 @@ void cobalt_player_write_video_samples(v8::Local<v8::Object> receiver_,
                                        uint32_t player,
                                        uint32_t samples,
                                        uint32_t samples_count) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -449,7 +449,7 @@ void cobalt_player_write_video_samples(v8::Local<v8::Object> receiver_,
 void cobalt_player_write_end_of_stream(v8::Local<v8::Object> receiver_,
                                        uint32_t player,
                                        uint32_t media_type) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -464,7 +464,7 @@ void cobalt_player_set_bounds(v8::Local<v8::Object> receiver_,
                               uint32_t y,
                               uint32_t width,
                               uint32_t height) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -475,7 +475,7 @@ void cobalt_player_set_bounds(v8::Local<v8::Object> receiver_,
 uint32_t cobalt_player_set_playback_rate(v8::Local<v8::Object> receiver_,
                                          uint32_t player,
                                          double playback_rate) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -486,7 +486,7 @@ uint32_t cobalt_player_set_playback_rate(v8::Local<v8::Object> receiver_,
 void cobalt_player_set_volume(v8::Local<v8::Object> receiver_,
                               uint32_t player,
                               double volume) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -497,7 +497,7 @@ void cobalt_player_set_volume(v8::Local<v8::Object> receiver_,
 void cobalt_player_get_info(v8::Local<v8::Object> receiver_,
                             uint32_t player,
                             uint32_t info) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -507,7 +507,7 @@ void cobalt_player_get_info(v8::Local<v8::Object> receiver_,
 // cobalt_system.monotonic_time: [i32] -> []
 void cobalt_system_monotonic_time(v8::Local<v8::Object> receiver_,
                                   uint32_t time) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -516,7 +516,7 @@ void cobalt_system_monotonic_time(v8::Local<v8::Object> receiver_,
 
 // cobalt_system.wall_time: [i32] -> []
 void cobalt_system_wall_time(v8::Local<v8::Object> receiver_, uint32_t time) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -528,7 +528,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
                                  uint32_t callback) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -538,7 +538,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
 // cobalt_system.cancel_timer: [i32] -> []
 void cobalt_system_cancel_timer(v8::Local<v8::Object> receiver_,
                                 uint32_t timer) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -560,7 +560,7 @@ void cobalt_runtime_take(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -578,7 +578,7 @@ void cobalt_buffer_store_create(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -596,7 +596,7 @@ void cobalt_buffer_store_destroy(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -621,7 +621,7 @@ void cobalt_buffer_store_add_buffers(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -645,7 +645,7 @@ void cobalt_buffer_store_remove_buffers(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -663,7 +663,7 @@ void cobalt_buffer_store_get_bytes_in_use(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -694,7 +694,7 @@ void cobalt_drm_create_system(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -724,7 +724,7 @@ void cobalt_drm_generate_session_update_request(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -752,7 +752,7 @@ void cobalt_drm_update_session(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -776,7 +776,7 @@ void cobalt_drm_close_session(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -794,7 +794,7 @@ void cobalt_drm_is_server_certificate_updatable(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -817,7 +817,7 @@ void cobalt_drm_update_server_certificate(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -839,7 +839,7 @@ void cobalt_drm_get_metrics(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -858,7 +858,7 @@ void cobalt_drm_destroy_system(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -881,7 +881,7 @@ void cobalt_media_can_play_mime_and_key_system(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -906,7 +906,7 @@ void cobalt_media_can_change_type(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -919,7 +919,7 @@ void cobalt_media_can_change_type(
 // cobalt_media.get_audio_output_count: [] -> [i32]
 void cobalt_media_get_audio_output_count(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -939,7 +939,7 @@ void cobalt_media_get_audio_configuration(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -951,7 +951,7 @@ void cobalt_media_get_audio_configuration(
 // cobalt_media.get_buffer_allocation_unit: [] -> [i32]
 void cobalt_media_get_buffer_allocation_unit(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -962,7 +962,7 @@ void cobalt_media_get_buffer_allocation_unit(
 // cobalt_media.get_audio_buffer_budget: [] -> [i32]
 void cobalt_media_get_audio_buffer_budget(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -973,7 +973,7 @@ void cobalt_media_get_audio_buffer_budget(
 // cobalt_media.get_buffer_garbage_collection_duration_threshold: [] -> [i64]
 void cobalt_media_get_buffer_garbage_collection_duration_threshold(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint64_t{0});
     return;
@@ -986,7 +986,7 @@ void cobalt_media_get_buffer_garbage_collection_duration_threshold(
 // cobalt_media.get_initial_buffer_capacity: [] -> [i32]
 void cobalt_media_get_initial_buffer_capacity(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -997,7 +997,7 @@ void cobalt_media_get_initial_buffer_capacity(
 // cobalt_media.is_buffer_pool_allocate_on_demand: [] -> [i32]
 void cobalt_media_is_buffer_pool_allocate_on_demand(
     const v8::FunctionCallbackInfo<v8::Value>& info_) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1021,7 +1021,7 @@ void cobalt_media_get_video_buffer_budget(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1060,7 +1060,7 @@ void cobalt_player_create(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1089,7 +1089,7 @@ void cobalt_player_get_preferred_output_mode(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1108,7 +1108,7 @@ void cobalt_player_destroy(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1126,7 +1126,7 @@ void cobalt_player_seek(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1145,7 +1145,7 @@ void cobalt_player_update_audio_stream_info(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1164,7 +1164,7 @@ void cobalt_player_update_video_stream_info(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1185,7 +1185,7 @@ void cobalt_player_write_audio_samples(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1206,7 +1206,7 @@ void cobalt_player_write_video_samples(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1225,7 +1225,7 @@ void cobalt_player_write_end_of_stream(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1252,7 +1252,7 @@ void cobalt_player_set_bounds(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1271,7 +1271,7 @@ void cobalt_player_set_playback_rate(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1292,7 +1292,7 @@ void cobalt_player_set_volume(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1310,7 +1310,7 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1327,7 +1327,7 @@ void cobalt_system_monotonic_time(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1343,7 +1343,7 @@ void cobalt_system_wall_time(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -1363,7 +1363,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -1382,7 +1382,7 @@ void cobalt_system_cancel_timer(
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }

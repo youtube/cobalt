@@ -24,13 +24,25 @@
 
 namespace cobalt::wasm {
 
+// static
+constinit thread_local WasmEnv* WasmEnv::current_ = nullptr;
+
 WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
     : task_runner_(std::move(task_runner)) {
   weak_this_ = weak_factory_.GetWeakPtr();
+  // A thread has one env whose instance is alive at a time: the engine layer
+  // creates no second one.
+  DCHECK(!current_);
+  current_ = this;
 }
 
 WasmEnv::~WasmEnv() {
   DCHECK(IsOnInstanceThread());
+  // Unless MarkDead() has done it already: from now on, an import's
+  // function of this instance finds no env.
+  if (current_ == this) {
+    current_ = nullptr;
+  }
   weak_factory_.InvalidateWeakPtrs();
   // This does nothing if the task of MarkDead() has run. A task of
   // MarkDead() that has not run yet never will. The class that is derived
@@ -48,6 +60,10 @@ void WasmEnv::MarkDead() {
   if (!weak_this_) {
     return;  // Dead already: an engine can collect an instance after a fault.
   }
+  // No import of the instance runs any more (R15.5): its functions find no
+  // env.
+  DCHECK(current_ == this);
+  current_ = nullptr;
   // Every WasmEnvPtr is null from now on (R16.6), and `weak_this_` too.
   weak_factory_.InvalidateWeakPtrs();
   // If a call from host to guest is in progress, its payload is not taken

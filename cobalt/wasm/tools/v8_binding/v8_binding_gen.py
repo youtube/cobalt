@@ -151,7 +151,7 @@ def main(argv):
           emit.binding_table(exports, args.gen_include_dir),
       'v8_import_binding.cc':
           emit.import_binding(imports, args.gen_include_dir,
-                              args.engine_include_dir),
+                              args.engine_include_dir, args.core_include_dir),
       'v8_export_binding.cc':
           emit.export_binding(exports, args.gen_include_dir,
                               args.engine_include_dir, args.core_include_dir),

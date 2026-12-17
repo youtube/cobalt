@@ -110,9 +110,9 @@ This document uses the terms of the specification (2.2 of the specification), am
 ### 4.1 The env
 
 - **E4.1** The engine layer defines one class that is derived from `WasmEnv` (16.2 of the specification): the *env class*. There is one object of it, the *env*, for each instance. The `WasmEnv&` of a raw function is that object: the engine layer and the engine binding MAY cast it.
-- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`), also its checks of data in the guest's memory, `GuestBytes()` and the others (R12.9). The env class tells the env where the guest's memory is, and how large, with `SetGuestMemory()`: the checks look there.
+- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestBytes()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
-- **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the engine layer MUST call `SetGuestMemory()` before an import reads the memory: once for a memory that can't grow, and otherwise each time an import starts. Nothing reads the guest's memory outside an import.
+- **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave. Nothing reads the guest's memory outside an import.
 - **E4.5** An instance becomes dead (chapter 15 of the specification) in one of two ways, each a call on the instance's thread:
   - a fault: the engine layer or the engine binding calls `Fault()` of `WasmEnv`;
   - the engine has collected the instance, which is no fault: the engine layer calls `MarkDead()` of `WasmEnv`.
@@ -145,8 +145,8 @@ This document uses the terms of the specification (2.2 of the specification), am
 ## 5. The import binding
 - **E5.1** For each import of the binding description, the import binding has the *binding function* that the engine calls when the guest calls the import. An engine can need more than one function for an import (as V8 does: chapter 10). The import binding also has a table that lists the binding functions by Wasm namespace and name. The engine layer gives them to the engine when it instantiates a guest module (E4.7).
 - **E5.2** A binding function does these steps:
-  1. It finds the env of the instance whose guest code made the call.
-  2. If there is none, or if the instance is dead, it does not call the raw function, and returns the zero value (R15.4, R15.5). There is none once the env is destroyed.
+  1. It finds the env of the instance whose guest code made the call: `WasmEnv::ForImport()` of the support code gives it. That is the env of the current thread whose instance is alive, `WasmEnv::Current()`: a thread has one at a time. If the memory of the instance is not fixed, `ForImport()` also asks where it is now (E4.4).
+  2. If there is none, it does not call the raw function, and returns the zero value (R15.4, R15.5). There is none if the thread has no env, and once the instance is dead or the env is destroyed.
   3. Otherwise it calls the import's raw function (R16.29) with the env and the Wasm arguments, and returns its result.
 - **E5.3** A binding function passes each Wasm value as it is, in the C++ type that R16.27 gives. It checks no value. All checks of an import are in its raw function (R12.9).
 - **E5.4** While a binding function runs, the engine is in the middle of a call that the guest made. A binding function, and what it calls, MUST NOT run guest code (R7.15). An engine can limit further what may run then (as V8 does: chapter 10).
@@ -158,7 +158,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
                                  uint32_t callback) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();  // steps 1 and 2
+  WasmEnv* env_ = WasmEnv::ForImport();  // steps 1 and 2
   if (!env_) {
     return 0;  // the zero value
   }
@@ -166,7 +166,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
 }
 ```
 
-`ForImport`, of the engine layer, finds the env, and gives null for an instance that is dead or gone. Chapter 10 shows the second function that V8 needs for this import.
+`ForImport`, of the support code, finds the env, and gives null for an instance that is dead or gone. Chapter 10 shows the second function that V8 needs for this import.
 
 ## 6. The export binding
 - **E6.1** For each export of the binding description, the export binding defines the export's raw function (R16.27, R16.30). The export binding also has a table of the export names, which the engine layer uses to look the exports up (E4.7).
@@ -216,7 +216,7 @@ The engine layer for V8 is written by hand, in these files:
 
 | File | Content |
 |---|---|
-| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), with `ForImport` for the import binding, and with `trap_message()`; `V8WasmEnv::ExportCall`, for the export binding |
+| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), with `GetGuestMemory()` for the support code, and with `trap_message()`; `V8WasmEnv::ExportCall`, for the export binding |
 | `cobalt/wasm/v8/v8_wasm_values.h` | how each Wasm type crosses: four overloaded functions for each direction |
 | `v8/include/v8-wasm.h`, `v8/src/api/api.cc` | a patch for V8: `WasmMemoryObject::IsAtMaximum()`, which tells whether a memory can grow |
 
@@ -246,11 +246,11 @@ The exports are in the order of the binding description. The engine layer looks 
 
 ## 9. V8 WasmEnv
 
-`V8WasmEnv` is the env class for V8. It defines no member of `WasmEnv`, and tells it where the guest's memory is (E4.2). It has the steps of an instantiation (E4.7) as three functions, for an embedder that has V8 instantiate the module itself, as Blink does (chapter 13): `Create` makes the env, `AddImports` adds the import binding to the import object, and `Attach` takes the memory and the function of each export from the instance, and marks the instance ready. `Attach` looks each export up by its name, once, and keeps its function at the index of the export.
+`V8WasmEnv` is the env class for V8. It defines `GetGuestMemory()`, and no other member of `WasmEnv` (E4.2). It has the steps of an instantiation (E4.7) as three functions, for an embedder that has V8 instantiate the module itself, as Blink does (chapter 13): `Create` makes the env, `AddImports` adds the import binding to the import object, and `Attach` takes the memory and the function of each export from the instance, and marks the instance ready. `Attach` looks each export up by its name, once, and keeps its function at the index of the export.
 
 - **The instance.** The env does not keep the instance alive: its handles to the instance and to the functions of the exports are weak. Whoever holds the instance, its exports object or one of its exported functions keeps the guest alive; the memory alone does not. When V8 has collected the instance, the env calls `MarkDead()`, and the instance is dead (E4.5). During a call from host to guest, the raw export function holds the function of the export, so V8 does not collect the instance in the middle of a call.
-- **One instance for each thread.** A thread has one instance at a time: `Create` gives no env while the thread has one, also one whose instance is dead or whose instantiation is in progress. A thread-local pointer names the env of the thread, from when it is created until it is destroyed, and `ForImport` takes it. The function of an import has no data of its own, so it does not know which env it was made for: a function that is left of an instantiation that failed finds the env of a later instance of the thread. Script is not given such a function (chapter 13), and is trusted not to call one.
-- **The memory.** A memory that is at its maximum size can't grow, and never moves. For such a memory `Attach` tells the `WasmEnv` once where it is, and how large, and a check of an address calls nothing of V8. For any other memory, `ForImport` asks V8 where the memory is each time an import starts (E4.4), also for an import that reads no memory. So a guest that is linked with a maximum memory size equal to the initial one is faster. The env asks V8 with `WasmMemoryObject::IsAtMaximum()`, which a patch adds to V8 (`v8/include/v8-wasm.h`).
+- **One instance for each thread.** A thread has one instance at a time: `Create` gives no env while the thread has one, also one whose instance is dead or whose instantiation is in progress. The support code has a thread-local pointer to the env of the thread whose instance is alive, `WasmEnv::Current()`: the env sets it when it is created, and clears it when its instance dies, or when it is destroyed. `WasmEnv::ForImport()` takes it. The function of an import has no data of its own, so it does not know which env it was made for: a function that is left of an instantiation that failed finds the env of a later instance of the thread. Script is not given such a function (chapter 13), and is trusted not to call one.
+- **The memory.** A memory that is at its maximum size can't grow, and never moves. For such a memory `GetGuestMemory()` says that it is fixed: the support code calls it once, and a check of an address calls nothing of V8. For any other memory, `GetGuestMemory()` asks V8 where the memory is, each time an import starts (E4.4), also for an import that reads no memory. So a guest that is linked with a maximum memory size equal to the initial one is faster. The env asks V8 with `WasmMemoryObject::IsAtMaximum()`, which a patch adds to V8 (`v8/include/v8-wasm.h`).
 - **The end.** The env keeps its handles until it is destroyed (E4.6). On a dead instance nothing uses them: no import of the instance runs any more (E5.2), and the glue calls no raw export function of a dead instance.
 
 ## 10. The import binding
@@ -291,7 +291,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
                                  uint32_t callback) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -315,7 +315,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -325,7 +325,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 }
 ```
 
-`V8WasmEnv::ForImport` is hand-written (`v8_wasm_env.cc`): the fast function and the slow one both call it. It does steps 1 and 2 of E5.2: it takes the env of the thread, and returns null if there is none, or if the instance is dead (chapter 9). For a memory that can grow, it also tells the env where the memory is now (E4.4).
+`WasmEnv::ForImport` is in the support code (`wasm_env.h`): the fast function and the slow one both call it. It does steps 1 and 2 of E5.2: it gives the env of the thread whose instance is alive, or null (chapter 9). For a memory that is not fixed, it also asks the engine layer where the memory is now (E4.4).
 
 *The table of the imports* has the two functions of each import, with the fast one declared to V8. The engine layer reads it to make the JavaScript functions of the imports, as the section above describes. `v8_binding_table.h` declares `GetV8Imports()`, and `v8_import_binding.cc` defines it, because the binding functions are there. It is a function, and not a constant: V8 makes a `v8::CFunction` when the program runs (`v8::CFunction::Make` is not `constexpr`). From `cobalt/wasm/gen/v8/v8_import_binding.cc`, with the first two and the last four of its 41 rows:
 
@@ -369,7 +369,7 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -386,7 +386,7 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 void cobalt_player_seek(v8::Local<v8::Object> receiver_,
                         uint32_t player,
                         uint64_t seek_to_timestamp) {
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -412,7 +412,7 @@ void cobalt_zeta_raw_mix_i64(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::ForImport();
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint64_t{0});
     return;
@@ -569,7 +569,7 @@ A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly`, 
 
 The thread of a worker ends with the worker. A page that needs a new instance after a fault ends the worker and starts another. After an instantiation that failed, the worker can call `instantiate()` again.
 
-So an import finds its env through the thread: `V8WasmEnv::ForImport` takes the env of the thread, which a thread-local pointer names. A function of an import that has outlived its env finds none, and its import does nothing, unless the thread has a later instance (chapter 9).
+So an import finds its env through the thread: `WasmEnv::ForImport` takes the env of the thread, which a thread-local pointer of the support code names. A function of an import that has outlived its env finds none, and its import does nothing, unless the thread has a later instance (chapter 9).
 
 ## 15. How long an instance lives
 
