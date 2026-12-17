@@ -31,8 +31,10 @@ class FilterPlatformTest(unittest.TestCase):
   def test_empty_files_never_skipped(self):
     self.assertFalse(filter_platform.should_skip('out/dummy', [], ['cobalt']))
 
+  @mock.patch('subprocess.check_output')
   @mock.patch('subprocess.check_call')
-  def test_should_skip_gn_analyze_no_dependency(self, mock_call):
+  def test_should_skip_gn_analyze_no_dependency(self, mock_call, mock_output):
+    mock_output.return_value = '//cobalt:cobalt\n'
     with tempfile.TemporaryDirectory() as tmp_dir:
       out_dir = Path(tmp_dir)
 
@@ -47,8 +49,10 @@ class FilterPlatformTest(unittest.TestCase):
           filter_platform.should_skip(
               str(out_dir), ['starboard/android/audio.cc'], ['cobalt']))
 
+  @mock.patch('subprocess.check_output')
   @mock.patch('subprocess.check_call')
-  def test_should_skip_gn_analyze_found_dependency(self, mock_call):
+  def test_should_skip_gn_analyze_found_dependency(self, mock_call,
+                                                   mock_output):
     with tempfile.TemporaryDirectory() as tmp_dir:
       out_dir = Path(tmp_dir)
 
@@ -61,9 +65,19 @@ class FilterPlatformTest(unittest.TestCase):
       self.assertFalse(
           filter_platform.should_skip(
               str(out_dir), ['cobalt/browser/main.cc'], ['//cobalt:cobalt']))
+      mock_output.assert_not_called()
 
+  @mock.patch('subprocess.check_output')
   @mock.patch('subprocess.check_call')
-  def test_target_formatting(self, mock_call):
+  def test_target_formatting(self, mock_call, mock_output):
+    mock_output.return_value = (
+        'WARNING something non-label\n'
+        '//third_party/breakpad:dump_syms\n'
+        '//cobalt:cobalt_loaded_content\n'
+        '//cobalt/updater:crash_sandbox_loaded_content\n'
+        '//chrome/test/chromedriver:chromedriver\n'
+        '//build/fuchsia/cipd:chromedriver\n'
+        '//cobalt:other\n')
     with tempfile.TemporaryDirectory() as tmp_dir:
       out_dir = Path(tmp_dir)
 
@@ -74,13 +88,35 @@ class FilterPlatformTest(unittest.TestCase):
 
       mock_call.side_effect = fake_analyze
       filter_platform.should_skip(
-          str(out_dir), ['some/file.cc'],
-          ['cobalt:gn_all', '//starboard:nplb', '', 'null'])
+          str(out_dir), ['some/file.cc'], [
+              'cobalt:gn_all', '//starboard:nplb', 'dump_syms',
+              'cobalt_loaded_content', 'chromedriver', 'dump_syms', 'all', '',
+              'null'
+          ])
+      mock_output.assert_called_once_with(
+          ['gn', 'ls', str(out_dir), '--default-toolchain'], text=True)
       in_json = json.loads(
           (out_dir / 'analyze_in.json').read_text(encoding='utf-8'))
-      self.assertEqual(in_json['additional_compile_targets'],
-                       ['//cobalt:gn_all', '//starboard:nplb'])
+      self.assertEqual(in_json['additional_compile_targets'], [
+          '//cobalt:gn_all',
+          '//starboard:nplb',
+          '//third_party/breakpad:dump_syms',
+          '//cobalt:cobalt_loaded_content',
+          '//chrome/test/chromedriver:chromedriver',
+          '//build/fuchsia/cipd:chromedriver',
+          'all',
+      ])
       self.assertEqual(in_json['files'], ['//some/file.cc'])
+
+  @mock.patch('subprocess.check_output')
+  @mock.patch('subprocess.check_call')
+  def test_unresolved_bare_target_raises(self, mock_call, mock_output):
+    mock_output.return_value = '//cobalt:gn_all\n'
+    with tempfile.TemporaryDirectory() as tmp_dir:
+      with self.assertRaisesRegex(RuntimeError, 'missing_target'):
+        filter_platform.should_skip(tmp_dir, ['some/file.cc'],
+                                    ['missing_target'])
+      mock_call.assert_not_called()
 
   @mock.patch('subprocess.check_call')
   def test_gn_analyze_error_raises(self, mock_call):

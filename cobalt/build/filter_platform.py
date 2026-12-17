@@ -24,14 +24,40 @@ _INFRA_PREFIXES = (
 )
 
 
+def _resolve_targets(out_dir: str, targets: list[str]) -> list[str]:
+  clean = [target for target in targets if target and target != 'null']
+  bare = {
+      target for target in clean
+      if target != 'all' and not target.startswith('//') and ':' not in target
+  }
+  by_name: dict[str, list[str]] = {}
+  if bare:
+    ls_out = subprocess.check_output(
+        ['gn', 'ls', out_dir, '--default-toolchain'], text=True)
+    for raw in ls_out.splitlines():
+      label = raw.strip()
+      if not label.startswith('//') or ':' not in label:
+        continue
+      name = label.rsplit(':', 1)[1]
+      if name in bare:
+        by_name.setdefault(name, []).append(label)
+  resolved: list[str] = []
+  for target in clean:
+    if target == 'all' or target.startswith('//'):
+      resolved.append(target)
+    elif ':' in target:
+      resolved.append(f'//{target}')
+    elif target in by_name:
+      resolved.extend(by_name[target])
+    else:
+      raise RuntimeError(f'Target not found in default toolchain: {target}')
+  return list(dict.fromkeys(resolved))
+
+
 def should_skip(out_dir: str, files: list[str], targets: list[str]) -> bool:
   if not files or any(f.startswith(_INFRA_PREFIXES) for f in files):
     return False
-  clean_targets = [
-      t if t.startswith('//') else f'//{t}'
-      for t in targets
-      if t and t != 'null'
-  ]
+  clean_targets = _resolve_targets(out_dir, targets)
   in_file = Path(out_dir) / 'analyze_in.json'
   out_file = Path(out_dir) / 'analyze_out.json'
   in_file.write_text(
