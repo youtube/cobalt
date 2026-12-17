@@ -269,6 +269,8 @@ static_library("starboard_platform") {
     "video_surface_texture_bridge.h",
     "video_surface_view.cc",
     "video_surface_view.h",
+    "video_surface_wait_metrics.cc",
+    "video_surface_wait_metrics.h",
     "video_window.cc",
     "video_window.h",
 

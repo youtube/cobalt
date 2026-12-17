@@ -268,6 +268,44 @@ class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
     visibility_changes_.push_back(visible);
   }
   void ShowWithNextFrame() override { show_with_next_frame_count_++; }
+  void AddAvailabilityObserver(
+      VideoSurfaceHolder::AvailabilityObserver* observer) override {
+    std::lock_guard lock(mutex_);
+    observers_.push_back(observer);
+  }
+  void RemoveAvailabilityObserver(
+      VideoSurfaceHolder::AvailabilityObserver* observer) override {
+    std::lock_guard lock(mutex_);
+    std::erase(observers_, observer);
+  }
+  void RecordWaitOutcome(VideoSurfaceWaitOutcome outcome,
+                         int64_t wait_us) override {
+    std::lock_guard lock(mutex_);
+    wait_outcomes_.push_back(outcome);
+  }
+
+  size_t observer_count() const {
+    std::lock_guard lock(mutex_);
+    return observers_.size();
+  }
+  std::vector<VideoSurfaceWaitOutcome> wait_outcomes() const {
+    std::lock_guard lock(mutex_);
+    return wait_outcomes_;
+  }
+  // Notifies the observers that the surface may be available, as
+  // VideoSurfaceHolder does when the surface is set or released.
+  void NotifyObservers() {
+    // Like VideoSurfaceHolder, notify with the observer list locked.
+    std::lock_guard lock(mutex_);
+    for (auto* observer : observers_) {
+      observer->OnVideoSurfaceMaybeAvailable();
+    }
+  }
+  // Simulates another decoder releasing the surface.
+  void MakeAvailable() {
+    set_held_by_another_holder(false);
+    NotifyObservers();
+  }
 
  private:
   const jni_zero::ScopedJavaGlobalRef<jstring> surface_{
@@ -280,6 +318,9 @@ class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
   std::atomic<int> show_with_next_frame_count_{0};
   mutable std::mutex mutex_;
   std::vector<bool> visibility_changes_;  // Guarded by |mutex_|.
+  // Guarded by |mutex_|.
+  std::vector<VideoSurfaceHolder::AvailabilityObserver*> observers_;
+  std::vector<VideoSurfaceWaitOutcome> wait_outcomes_;  // Guarded by |mutex_|.
 };
 
 class MediaCodecVideoDecoderTest : public ::testing::Test {
@@ -441,6 +482,34 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
          static_cast<int64_t>(retry_count)},
         {std::string(kMediaVideoCodecCreationRetryDelayMs.key()),
          static_cast<int64_t>(delay_ms)}});
+  }
+
+  // Experimental features waiting up to |timeout_ms| for an unavailable video
+  // surface, and retrying a failed codec creation |codec_creation_retry_count|
+  // times.
+  static ExperimentalFeatures VideoSurfaceWaitFeatures(
+      int timeout_ms,
+      int codec_creation_retry_count = 0) {
+    return ExperimentalFeatures(ExperimentalFeatures::Map{
+        {std::string(kMediaVideoSurfaceWaitTimeoutMs.key()),
+         static_cast<int64_t>(timeout_ms)},
+        {std::string(kMediaVideoCodecCreationRetryCount.key()),
+         static_cast<int64_t>(codec_creation_retry_count)}});
+  }
+
+  // Creates a decoder rendering to the video surface of VideoSurfaceView, which
+  // waits up to |timeout_ms| for it. Unless |use_fake_video_surface_| is unset,
+  // another holder holds |fake_video_surface_|, so the decoder starts waiting.
+  void CreateDecoderWaitingForVideoSurface(int timeout_ms) {
+    if (use_fake_video_surface_) {
+      fake_video_surface_.set_held_by_another_holder(true);
+    }
+    CreateDecoder(/*max_video_capabilities=*/"",
+                  /*initial_stream_info=*/nullptr,
+                  VideoSurfaceWaitFeatures(timeout_ms),
+                  /*enable_flush_during_seek=*/false,
+                  /*tunnel_mode_audio_session_id=*/std::nullopt,
+                  /*use_android_overlay=*/false);
   }
 
   // Creates a decoder with a retry budget of |codec_creation_retry_count| and
@@ -900,6 +969,8 @@ TEST_F(MediaCodecVideoDecoderTest, EndOfStreamWithoutInput) {
 // linear backoff (mostly a 10ms base delay), so the tests pump the queue with a
 // generous timeout.
 constexpr int kRetryWaitTimeoutMs = 2000;
+// A video surface wait that doesn't time out during a test.
+constexpr int kLongVideoSurfaceWaitTimeoutMs = 5'000;
 
 TEST_F(MediaCodecVideoDecoderTest,
        CodecCreationFailureWithRetriesDisabledFailsCreate) {
@@ -1365,6 +1436,312 @@ TEST_F(
   EXPECT_NE(GetFakeVideoCodec(), nullptr);
   EXPECT_FALSE(error_called_);
   decoder_.reset();
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       UnavailableVideoSurfaceFailsCreationWithoutSurfaceWait) {
+  fake_video_surface_.set_held_by_another_holder(true);
+  auto result = TryCreateDecoder(
+      /*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+      /*experimental_features=*/{}, /*enable_flush_during_seek=*/false,
+      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      /*use_android_overlay=*/false);
+  EXPECT_FALSE(result);
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_TRUE(fake_video_surface_.wait_outcomes().empty());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       WaitsForUnavailableVideoSurfaceAndBuffersInputs) {
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  EXPECT_EQ(fake_video_surface_.observer_count(), 1U);
+
+  // Inputs are buffered and more are requested while waiting.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(1, 1024)});
+  EXPECT_GE(need_more_input_count(), 2);
+  PumpJobQueueFor(50);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  // The codec is created as soon as the surface is reported available.
+  fake_video_surface_.MakeAvailable();
+  job_queue_.RunUntilIdle();
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_TRUE(fake_video_surface_.held());
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_EQ(fake_video_surface_.wait_outcomes(),
+            std::vector{VideoSurfaceWaitOutcome::kAvailableAfterWait});
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 2);
+  ASSERT_EQ(queued_inputs.size(), 2U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_EQ(queued_inputs[1].pts, 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, VideoSurfaceWaitDoesNotPoll) {
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  // Run the check done right after the wait starts.
+  job_queue_.RunUntilIdle();
+
+  // The surface becoming free isn't noticed without a notification.
+  fake_video_surface_.set_held_by_another_holder(false);
+  PumpJobQueueFor(100);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+
+  fake_video_surface_.NotifyObservers();
+  job_queue_.RunUntilIdle();
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       SpuriousVideoSurfaceNotificationKeepsWaitDeadline) {
+  CreateDecoderWaitingForVideoSurface(/*timeout_ms=*/200);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  // A notification while the surface is still held keeps waiting.
+  PumpJobQueueFor(100);
+  fake_video_surface_.NotifyObservers();
+  job_queue_.RunUntilIdle();
+  EXPECT_FALSE(error_called_);
+  EXPECT_EQ(fake_video_surface_.observer_count(), 1U);
+
+  // The wait still times out at the original deadline, i.e. within about 100ms
+  // rather than another 200ms.
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                /*timeout_ms=*/180));
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, VideoSurfaceWaitTimesOutWithDecodeError) {
+  CreateDecoderWaitingForVideoSurface(/*timeout_ms=*/50);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  ASSERT_TRUE(PumpJobQueueUntil([this] { return error_called_.load(); },
+                                kRetryWaitTimeoutMs));
+  EXPECT_EQ(error_count_, 1);
+  EXPECT_EQ(last_error_, kSbPlayerErrorDecode);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_EQ(fake_video_surface_.wait_outcomes(),
+            std::vector{VideoSurfaceWaitOutcome::kWaitTimedOut});
+
+  // No further attempts after the error.
+  fake_video_surface_.MakeAvailable();
+  PumpJobQueueFor(100);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+  EXPECT_EQ(error_count_, 1);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, ResetDuringVideoSurfaceWaitCancelsWait) {
+  CreateDecoderWaitingForVideoSurface(/*timeout_ms=*/100);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  // Post a notification job, then cancel the wait before it runs.
+  fake_video_surface_.NotifyObservers();
+  decoder_->Reset();
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_EQ(fake_video_surface_.wait_outcomes(),
+            std::vector{VideoSurfaceWaitOutcome::kWaitCancelled});
+
+  // The cancelled wait neither times out nor creates a codec.
+  fake_video_surface_.set_held_by_another_holder(false);
+  PumpJobQueueFor(300);
+  EXPECT_FALSE(error_called_);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+
+  // The next input starts a new initialization, which finds the surface.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       EndOfStreamDuringVideoSurfaceWaitIsForwardedOnce) {
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->WriteEndOfStream();
+
+  fake_video_surface_.MakeAvailable();
+  job_queue_.RunUntilIdle();
+  FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  ExpectSingleInputAndSingleEndOfStream(fake_codec);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CapabilityChangedErrorCancelsVideoSurfaceWait) {
+  VideoStreamInfo initial_info = kDefaultVideoStreamInfo;
+  initial_info.frame_size = {1280, 720};
+  fake_video_surface_.set_held_by_another_holder(true);
+  CreateDecoder("width=1280; height=720", &initial_info,
+                VideoSurfaceWaitFeatures(kLongVideoSurfaceWaitTimeoutMs),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  InitializeDecoder();
+
+  VideoStreamInfo oversized_info = kDefaultVideoStreamInfo;
+  oversized_info.frame_size = {1920, 1080};
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &oversized_info, /*is_key_frame=*/true)});
+  ASSERT_TRUE(error_called_.load());
+  EXPECT_EQ(last_error_, kSbPlayerErrorCapabilityChanged);
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_EQ(fake_video_surface_.wait_outcomes(),
+            std::vector{VideoSurfaceWaitOutcome::kWaitCancelled});
+
+  fake_video_surface_.MakeAvailable();
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, DestroyingDecoderDuringVideoSurfaceWait) {
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  // Leave a posted notification job behind.
+  fake_video_surface_.NotifyObservers();
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 0);
+
+  decoder_.reset();
+  // |fake_factory_| was owned by the decoder.
+  fake_factory_ = nullptr;
+  EXPECT_EQ(fake_video_surface_.observer_count(), 0U);
+  EXPECT_EQ(fake_video_surface_.wait_outcomes(),
+            std::vector{VideoSurfaceWaitOutcome::kWaitCancelled});
+  // The posted notification job doesn't run, or the surface would be taken.
+  fake_video_surface_.set_held_by_another_holder(false);
+  PumpJobQueueFor(50);
+  EXPECT_FALSE(fake_video_surface_.held());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       CodecCreationFailureAfterVideoSurfaceWaitIsRetried) {
+  fake_video_surface_.set_held_by_another_holder(true);
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                VideoSurfaceWaitFeatures(kLongVideoSurfaceWaitTimeoutMs,
+                                         /*codec_creation_retry_count=*/1),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false, /*codec_creation_failures=*/1);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  // Once the surface is available, the first MediaCodec creation fails and is
+  // retried with the surface kept, using the full retry budget.
+  fake_video_surface_.MakeAvailable();
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return GetFakeVideoCodec() != nullptr; }, kRetryWaitTimeoutMs));
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_TRUE(fake_video_surface_.held());
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 1);
+  ASSERT_EQ(queued_inputs.size(), 1U);
+  EXPECT_EQ(queued_inputs[0].pts, 0);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, FpsGatedCodecWaitsForVideoSurface) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  fake_video_surface_.set_held_by_another_holder(true);
+  CreateDecoder(/*max_video_capabilities=*/"", &kAv1VideoStreamInfo,
+                VideoSurfaceWaitFeatures(kLongVideoSurfaceWaitTimeoutMs),
+                /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  InitializeDecoder();
+
+  // Enough inputs for the fps estimate trigger codec initialization, which
+  // waits for the surface.
+  for (int i = 0; i < 3; ++i) {
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(i, 1024, &kAv1VideoStreamInfo)});
+  }
+  EXPECT_EQ(fake_video_surface_.observer_count(), 1U);
+  PumpJobQueueFor(50);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+
+  fake_video_surface_.MakeAvailable();
+  job_queue_.RunUntilIdle();
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+  auto queued_inputs = DrainQueuedInputs(GetFakeVideoCodec(), 3);
+  EXPECT_EQ(queued_inputs.size(), 3U);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       GlobalVideoSurfaceReplacementWakesWaitingDecoder) {
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  // Render to the global video surface via VideoSurfaceHolder.
+  use_fake_video_surface_ = false;
+
+  // The first decoder holds the global surface, so the second one waits.
+  auto holder = TryCreateDecoder(
+      /*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+      /*experimental_features=*/{}, /*enable_flush_during_seek=*/false,
+      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      /*use_android_overlay=*/false);
+  ASSERT_TRUE(holder);
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+
+  // A new surface, e.g. after the app is brought back to the foreground,
+  // takes the surface from the first decoder and wakes the waiting one.
+  scoped_surface.ReplaceSurface();
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return GetFakeVideoCodec() != nullptr; }, kRetryWaitTimeoutMs));
+  EXPECT_FALSE(error_called_);
+  decoder_.reset();
+  holder.value().reset();
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       GlobalVideoSurfaceReleaseWakesWaitingDecoder) {
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  // Render to the global video surface via VideoSurfaceHolder.
+  use_fake_video_surface_ = false;
+
+  // The first decoder holds the global surface.
+  auto holder = TryCreateDecoder(
+      /*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+      /*experimental_features=*/{}, /*enable_flush_during_seek=*/false,
+      /*tunnel_mode_audio_session_id=*/std::nullopt,
+      /*use_android_overlay=*/false);
+  ASSERT_TRUE(holder);
+  ASSERT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+
+  // The second decoder waits for it.
+  CreateDecoderWaitingForVideoSurface(kLongVideoSurfaceWaitTimeoutMs);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+
+  // Releasing the surface notifies the waiting decoder, which acquires it.
+  holder.value().reset();
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return GetFakeVideoCodec() != nullptr; }, kRetryWaitTimeoutMs));
+  EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  EXPECT_FALSE(error_called_);
+  decoder_.reset();
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
 }
 
 TEST_F(MediaCodecVideoDecoderTest,

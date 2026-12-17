@@ -301,6 +301,17 @@ inline constexpr ExperimentalFeatureKey<int>
 
 inline constexpr ExperimentalFeatureKey<int> kMediaVideoRendererMinInputBuffers(
     "Media.VideoRendererMinInputBuffers");
+
+// Maximum time in milliseconds that a punch-out video decoder waits for the
+// video surface to become available, e.g. while the app is brought back to the
+// foreground and the surface is being recreated, or while a previous player is
+// still releasing it. While waiting, inputs are buffered as for a codec
+// creation retry, and the wait ends as soon as the surface is available. A
+// decode error is reported only if the surface is still unavailable when the
+// wait times out. Disabled when unset, 0 or negative, in which case a missing
+// surface is reported immediately.
+inline constexpr ExperimentalFeatureKey<int> kMediaVideoSurfaceWaitTimeoutMs(
+    "Media.VideoSurfaceWaitTimeoutMs");
 // keep-sorted end
 
 }  // namespace starboard
