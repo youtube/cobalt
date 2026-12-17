@@ -694,7 +694,7 @@ class NameResolutionAndRulesTest(unittest.TestCase):
         'interface demo {\n'
         'struct BadWire { ARRAY(string) wire; };\n'
         'typedef void BadCb(ARRAY(string) id);\n'
-        'MODULE_IMPORT void imp_scope(string import_scope);\n'
+        'MODULE_IMPORT bool imp_result(string result);\n'
         'MODULE_IMPORT void imp_wire(ARRAY(string) p, uint32_t* p_wire);\n'
         'MODULE_EXPORT void exp_payload(ARRAY(string) payload);\n'
         'MODULE_IMPORT void imp_idx(ARRAY(string) i0);\n'
@@ -702,6 +702,35 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     mod, rep = testing_util.analyze_idl(bad_idl)
     self.assertIsNone(mod)
     self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 6)
+
+  def test_r5_18_result_local_only_in_a_function_with_a_result(self):
+    # A function with a result keeps it in `result_`: a parameter that gets
+    # a variable of that name clashes with it.
+    rt = testing_util.runtime_text(
+        'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n')
+    bad_idl = ('#include "runtime.widl"\n'
+               'interface demo {\n'
+               'typedef bool BadCb(ARRAY(string) result);\n'
+               'MODULE_IMPORT bool imp(uint32_t* result);\n'
+               'MODULE_EXPORT uint32_t exp(ARRAY(string) result);\n'
+               '}\n')
+    mod, rep = testing_util.analyze_idl(bad_idl, runtime_idl=rt)
+    self.assertIsNone(mod)
+    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 3)
+    # With no result there is no `result_`, and a parameter that gets no
+    # variable never clashes. The names of the scopes that the glue had
+    # once are free too.
+    good_idl = ('#include "runtime.widl"\n'
+                'interface demo {\n'
+                'typedef void GoodCb(ARRAY(string) result);\n'
+                'MODULE_IMPORT void imp(string result, string import_scope);\n'
+                'MODULE_IMPORT bool imp2(uint32_t result);\n'
+                'MODULE_EXPORT void exp(ARRAY(string) result,\n'
+                '                       ARRAY(string) export_scope);\n'
+                'MODULE_EXPORT bool exp2(string result);\n'
+                '}\n')
+    mod, rep = testing_util.analyze_idl(good_idl, runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
 
   def test_give_up_and_no_cascade_on_dependent_declarations_g5_4(self):
     other = ('#include "runtime.widl"\n'

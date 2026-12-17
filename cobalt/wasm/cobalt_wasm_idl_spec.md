@@ -146,7 +146,7 @@ Only the first and the last layer are written by hand for an interface. Only the
 While an import is running, the host calls no export and runs no callback. It does so later, from a task on the instance's thread (R7.15). Three things follow:
 - At most one call from host to guest is in progress, so `take` has one payload to serve (R13.15).
 - The guest's memory does not change while an import runs, so host code can use the guest's data in place for the whole call (R16.16, R16.17).
-- A function of host code that breaks the rule is a fatal error of the host (R16.23, R16.25).
+- In a build that has DCHECKs enabled, a function of host code that breaks the rule is a fatal error of the host (R16.23, R16.25). Another build does not check it.
 
 ### 3.4 Argument lifetimes
 Arguments are borrowed. The receiver of a string, an array or a struct uses it until the call returns, and copies what it needs to keep (R7.13).
@@ -381,15 +381,15 @@ Part III defines this.
 
   | Generated function | Variables that it always has | Variables for a parameter or a field `p` |
   |---|---|---|
-  | the raw function of an import | `import_scope_` | `p_`, unless `p` is a callback or a scalar without `*` other than an enum. For an array whose elements are not plain also `p_wire_` and `p_data_`, and at depth *n* `p_wire<n>_`, `p_data<n>_` and `p<n>_` (R16.35). |
-  | the function of an export | `instance_`, `export_scope_`, `payload_`, `header_` | for an array whose elements are not plain: `p_`, and at depth *n* `p<n>_` (R16.38) |
+  | the raw function of an import | `result_`, if the import has a result | `p_`, unless `p` is a callback or a scalar without `*` other than an enum. For an array whose elements are not plain also `p_wire_` and `p_data_`, and at depth *n* `p_wire<n>_`, `p_data<n>_` and `p<n>_` (R16.35). |
+  | the function of an export | `instance_`, `payload_`, `header_`, and `result_` if the export has a result | for an array whose elements are not plain: `p_`, and at depth *n* `p<n>_` (R16.38) |
   | the function that a callback runs | those of an export, and `env_`, `id_` | as for an export |
   | `GuestValue` of an indirect struct | `in_` | for a field that is an array whose elements are not plain: as for an import |
   | `ToWire` of an indirect struct | `wire_` | for a field that is an array whose elements are not plain: as for an export |
 
   A function that has an array whose elements are not plain also has the loop indexes `i0_`, `i1_` and so on, one for each depth. A function that `DCHECK`s an argument or a field that is an array holding an enum (R16.43) also has the loop variables `e0_`, `e1_` and so on, one for each depth of arrays. The raw function of an import and `GuestValue` of an indirect struct have them, and they count as loop indexes.
 
-  *Examples of what this forbids.* `MODULE_IMPORT void f(ARRAY(string) tags, ARRAY(uint8_t) tags_wire);` has two variables `tags_wire_`. `MODULE_IMPORT void f(string import_scope);` has two variables `import_scope_`. `MODULE_EXPORT void g(ARRAY(string) payload);` has two variables `payload_`. `MODULE_IMPORT void f(ARRAY(string) i0);` has a variable and a loop index `i0_`. `MODULE_IMPORT void f(ARRAY(string) a, Mode a_wire);`, where `Mode` is an enum, has two variables `a_wire_`. `MODULE_IMPORT void f(ARRAY(Box) boxes, string e0);`, where `Box` is a plain struct that holds an enum, has a variable and a loop variable `e0_`. An export `g(string header, uint32_t instance)` is allowed: neither parameter gets a variable.
+  *Examples of what this forbids.* `MODULE_IMPORT void f(ARRAY(string) tags, ARRAY(uint8_t) tags_wire);` has two variables `tags_wire_`. `MODULE_IMPORT bool f(string result);` has two variables `result_`. `MODULE_EXPORT void g(ARRAY(string) payload);` has two variables `payload_`. `MODULE_IMPORT void f(ARRAY(string) i0);` has a variable and a loop index `i0_`. `MODULE_IMPORT void f(ARRAY(string) a, Mode a_wire);`, where `Mode` is an enum, has two variables `a_wire_`. `MODULE_IMPORT void f(ARRAY(Box) boxes, string e0);`, where `Box` is a plain struct that holds an enum, has a variable and a loop variable `e0_`. An export `g(string header, uint32_t instance)` is allowed: neither parameter gets a variable.
 - **R5.19** An interface `x` has the Rust modules `x`, `x_raw` and `x_glue` in the binding crate (R17.2). The name of an interface MUST NOT be a Rust keyword. Each of its three modules MUST NOT have the name `lib`, `alloc`, `core` or `std`, or the name of a module of the support code (17.2). Two interfaces MUST NOT have a module of the same name: `foo` and `foo_raw` can't both be interfaces.
 - **R5.20** A declared name MUST NOT be a built-in name (4.6). This holds for the name of an interface, a constant, an enum, an enumerator, a struct, a typedef, a callback type, an import and an export; R5.15 says it for fields and parameters.
 
@@ -1278,7 +1278,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 
 | File | What it is for |
 |---|---|
-| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what one call needs: the marks that an import or a call to the guest is running, the arena of the import that is running, and the payload of the call to the guest that is in progress. |
+| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), the arena for the temporary arrays of an import, and the payload of a call to the guest. |
 | `arena.h`, `arena.cc` | `Arena`: the memory for the temporary arrays of an import (R16.35), and for the arrays that the glue builds in a payload |
 | `payload.h`, `payload.cc` | `Payload`: the builder of a payload (R13.11) |
 | `guest_memory.h`, `guest_memory.cc` | for the glue: checked views of data in the guest's memory (R12.9) |
@@ -1452,7 +1452,7 @@ int32_t cobalt_drm_get_metrics(const WasmEnvPtr& env,
 
   *Informative.* The last case holds as long as the guest has not given the id of the dropped callback to a later callback. The Rust binding does that only after tens of thousands of other callbacks (R17.39).
 - **R16.22** A callback can be copied, and kept for as long as host code wants, also after its instance is gone. It gives no access to the callback's id. The glue never passes a null callback. A callback that host code default-constructs is null, like any `base::RepeatingCallback`, and MUST NOT be run.
-- **R16.23** `Run` MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). The support code treats a `Run` that breaks this as a fatal error of the host. A callback MAY be copied, moved and destroyed on any thread. Host code on another thread posts a task to the instance's thread, with the task runner of 16.2, which runs the callback.
+- **R16.23** `Run` MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). In a build that has DCHECKs enabled, the support code treats a `Run` that breaks this as a fatal error of the host. Another build does not check it. A callback MAY be copied, moved and destroyed on any thread. Host code on another thread posts a task to the instance's thread, with the task runner of 16.2, which runs the callback.
 
 *Informative: a warning.* A task that runs a callback later has to own the data of its arguments. `base::BindOnce` stores each argument with the type it is given. A `std::string` or a `std::vector` is copied into the task. A `std::string_view` or a span is stored as a view, and can point at freed memory when the task runs. Nothing detects this. It matters most for the views that an import receives, which are valid only during the call (R16.16). The example below binds a `std::string`.
 
@@ -1492,7 +1492,7 @@ void PlayerErrors::OnPipelineError(const std::string& message) {
 | a struct `S`, plain or indirect | `const S&` |
 
   A typedef is written as its generated alias, where it has one (R16.9): a parameter of the type `Handle` is a `CobaltRuntimeHandle`. The result is `void`, or the C++ type of the IDL result.
-- **R16.25** The function calls the guest's export and returns its result. It builds the payload (R13.11). Every string that host code passes MUST be valid UTF-8 (R6.27): the function sends its bytes as they are. In a build that has DCHECKs enabled, the support code treats a string that is not valid UTF-8 as a fatal error of the host. The data that the arguments refer to MUST stay valid and unchanged until the function returns: the binding does not copy it until the guest takes the payload. The function MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). The support code treats a call that breaks this as a fatal error of the host.
+- **R16.25** The function calls the guest's export and returns its result. It builds the payload (R13.11). Every string that host code passes MUST be valid UTF-8 (R6.27): the function sends its bytes as they are. In a build that has DCHECKs enabled, the support code treats a string that is not valid UTF-8 as a fatal error of the host. The data that the arguments refer to MUST stay valid and unchanged until the function returns: the binding does not copy it until the guest takes the payload. The function MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). In a build that has DCHECKs enabled, the support code treats a call that breaks this as a fatal error of the host. Another build does not check it.
 - **R16.26** The function does nothing, and returns the zero value, if `env` is null: the instance is dead (R15.6) or gone. Host code needs no check of its own before the call. The function also returns the zero value if the instance dies during the call (R15.3).
 
 *Informative.* The support code gives every string and every array that is not empty its own place in the data part of the payload (`Payload`, in `payload.h`), so no two pieces of data overlap, which is more than R13.11 asks.
@@ -1613,10 +1613,11 @@ The glue is the generated code between the raw functions (16.8) and the function
 **Imports**
 
 - **R16.34** The raw function of an import is called by the engine's import binding, for an instance that is not dead (R16.29). It does these steps, in this order:
-  1. It marks an import as running: `auto import_scope_ = env.BeginImport();`
+  1. `DCHECK(env.BeginImport());`. In a build that has DCHECKs enabled, this is a fatal error of the host unless the caller is on the instance's thread and no import of the instance is running already (R7.14, R7.15). In another build it does nothing: a `DCHECK` does not evaluate its argument there.
   2. For each parameter `p`, in order, the code of the table below, and the `DCHECK`s of R16.43. A helper that returns false has found an address that is not valid, and has reported the fault (R12.9). The function then returns the zero value: `return 0;`, or a plain `return;` if there is no result.
-  3. It calls the host's function, written `cobalt::wasm::<name>`, with `env.GetWeakPtr()` and the arguments of the table.
-  4. It returns the result: `r ? 1 : 0` for `bool`, `static_cast<uint32_t>(r)` for an enum, and `r` itself for a number.
+  3. It calls the host's function, written `cobalt::wasm::<name>`, with `env.GetWeakPtr()` and the arguments of the table. If the import has a result, it keeps it: `const T result_ = …;`, where `T` is the result type of the host's function (R16.13).
+  4. `DCHECK(env.EndImport());`, the counterpart of step 1. A return of step 2 does not come here: the instance is dead after a fault, and no import of it runs again (R15.5).
+  5. It returns the result: `result_ ? 1 : 0` for `bool`, `static_cast<uint32_t>(result_)` for an enum, and `result_` itself for a number.
 
   | IDL parameter `p` | Code | Argument |
   |---|---|---|
@@ -1661,15 +1662,16 @@ The glue is the generated code between the raw functions (16.8) and the function
 
 - **R16.37** The function of an export does these steps, in this order:
   1. It gets the instance: `WasmEnv* instance_ = env.get();`. If that is null, the instance is dead or gone, and it returns the zero value (R16.26): `if (!instance_) { return <zero value>; }`
-  2. It marks the call as in progress: `auto export_scope_ = instance_->BeginExport();`. That is a fatal error of the host unless the caller is on the instance's thread, and neither an import of the instance nor another call from host to guest is running (R7.15, R16.23, R16.25).
+  2. `DCHECK(instance_->BeginExport());`. In a build that has DCHECKs enabled, this is a fatal error of the host unless the caller is on the instance's thread, and neither an import of the instance nor another call from host to guest is running (R7.15, R16.23, R16.25). In another build it does nothing.
   3. If the parameters are passed in the payload (R13.9), it builds the payload:
      - It declares the header as a local struct, `struct Header_ { … };`, with one member for each parameter, in order. A member has the parameter's name and the type of the table below, with `alignas(8)` where R16.11 has it for a member of a plain struct.
      - `static_assert(sizeof(Header_) == <size> && alignof(Header_) == <alignment>);`, with the numbers that the IDL generator works out from R13.11.
      - `Payload& payload_ = instance_->export_payload();`
      - `auto* header_ = static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));`. This starts the payload. `header_` points at its header, which is zeroed, padding included, and does not move while data is appended.
      - For each parameter `p`, in order: `header_->p = <value>;`, with the value that R16.38 gives.
-  4. It calls the export's raw function, which the engine's export binding defines (R16.30), with `*instance_` and then `payload_.size()`. If there is no payload, the arguments after `*instance_` are the parameters: `p ? 1 : 0` for `bool`, `static_cast<uint32_t>(p)` for an enum, and `p` itself for a number.
-  5. It returns the result: `r != 0` for `bool`, `static_cast<E>(r)` for an enum `E`, and `r` itself for a number.
+  4. It calls the export's raw function, which the engine's export binding defines (R16.30), with `*instance_` and then `payload_.size()`. If there is no payload, the arguments after `*instance_` are the parameters: `p ? 1 : 0` for `bool`, `static_cast<uint32_t>(p)` for an enum, and `p` itself for a number. If the export has a result, it keeps it: `const W result_ = …;`, where `W` is the C++ type of the Wasm result (R16.27).
+  5. `DCHECK(!env || instance_->EndExport());`, the counterpart of step 2. The instance can be dead or gone when the guest has run: `env` is null then, and `instance_` is not used.
+  6. It returns the result: `result_ != 0` for `bool`, `static_cast<E>(result_)` for an enum `E`, and `result_` itself for a number.
 
   | Parameter | Member of `Header_` |
   |---|---|
@@ -1713,6 +1715,7 @@ The glue is the generated code between the raw functions (16.8) and the function
 
 *Example.* `cobalt/wasm/gen/host/system_glue.cc`, the whole glue file of `system` (10.1), without its licence comment and its first comment. It has two imports with a `*` value (`monotonic_time` and `wall_time`), an import with a `bool` and a callback (`set_timer`), an import whose one parameter is a handle (`cancel_timer`), and the function that a `TimerCallback` runs, which has no payload:
 ```cpp
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/gen/host/system_host.h"
@@ -1730,8 +1733,9 @@ void RunCobaltSystemTimerCallback(const WasmEnvPtr& env_, uint32_t id_) {
   if (!instance_) {
     return;
   }
-  auto export_scope_ = instance_->BeginExport();
+  DCHECK(instance_->BeginExport());
   raw::cobalt_runtime_run_v(*instance_, id_);
+  DCHECK(!env_ || instance_->EndExport());
 }
 
 }  // namespace
@@ -1740,22 +1744,24 @@ namespace raw {
 
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
 void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
   if (!GuestValue(env, time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT void wall_time(Timestamp* time);
 void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
   if (!GuestValue(env, time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
@@ -1764,17 +1770,20 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
                                  uint32_t callback) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_system_set_timer(
+  DCHECK(env.BeginImport());
+  const CobaltRuntimeHandle result_ = cobalt::wasm::cobalt_system_set_timer(
       env.GetWeakPtr(), delay_ms, repeat != 0,
       base::BindRepeating(&RunCobaltSystemTimerCallback, env.GetWeakPtr(),
                           callback));
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT void cancel_timer(Handle timer);
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   cobalt::wasm::cobalt_system_cancel_timer(env.GetWeakPtr(), timer);
+  DCHECK(env.EndImport());
 }
 
 }  // namespace raw
@@ -1842,7 +1851,7 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
   if (!instance_) {
     return;
   }
-  auto export_scope_ = instance_->BeginExport();
+  DCHECK(instance_->BeginExport());
   struct Header_ {
     CobaltRuntimeHandle drm_system;
     wire::Pair session_id;
@@ -1861,6 +1870,7 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
     UNSAFE_BUFFERS(keys_[i0_]) = ToWire(payload_, keys[i0_]);
   }
   raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  DCHECK(!env_ || instance_->EndExport());
 }
 ```
 The function that a callback with a result runs, and the functions of two exports (R16.37), from `app_glue.cc`, the generated glue of `app` (10.2). A `ReadyCallback` runs through `run_i`, which the `runtime` of 10.2 declares and the `runtime` of the source tree does not. `on_suspend` has no payload, and `on_deep_link` has one:
@@ -1871,8 +1881,10 @@ bool RunCobaltAppReadyCallback(const WasmEnvPtr& env_, uint32_t id_) {
   if (!instance_) {
     return false;
   }
-  auto export_scope_ = instance_->BeginExport();
-  return raw::cobalt_runtime_run_i(*instance_, id_) != 0;
+  DCHECK(instance_->BeginExport());
+  const uint32_t result_ = raw::cobalt_runtime_run_i(*instance_, id_);
+  DCHECK(!env_ || instance_->EndExport());
+  return result_ != 0;
 }
 
 // ...
@@ -1883,8 +1895,9 @@ void cobalt_app_on_suspend(const WasmEnvPtr& env, bool will_resume) {
   if (!instance_) {
     return;
   }
-  auto export_scope_ = instance_->BeginExport();
+  DCHECK(instance_->BeginExport());
   raw::cobalt_app_on_suspend(*instance_, will_resume ? 1 : 0);
+  DCHECK(!env || instance_->EndExport());
 }
 
 // MODULE_EXPORT bool on_deep_link(string url);
@@ -1893,7 +1906,7 @@ bool cobalt_app_on_deep_link(const WasmEnvPtr& env, std::string_view url) {
   if (!instance_) {
     return false;
   }
-  auto export_scope_ = instance_->BeginExport();
+  DCHECK(instance_->BeginExport());
   struct Header_ {
     wire::Pair url;
   };
@@ -1902,7 +1915,10 @@ bool cobalt_app_on_deep_link(const WasmEnvPtr& env, std::string_view url) {
   auto* header_ =
       static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
   header_->url = payload_.AppendString(url);
-  return raw::cobalt_app_on_deep_link(*instance_, payload_.size()) != 0;
+  const uint32_t result_ =
+      raw::cobalt_app_on_deep_link(*instance_, payload_.size());
+  DCHECK(!env || instance_->EndExport());
+  return result_ != 0;
 }
 ```
 
@@ -1917,12 +1933,14 @@ uint32_t cobalt_media_get_video_buffer_budget(WasmEnv& env,
                                               uint32_t resolution_width,
                                               uint32_t resolution_height,
                                               uint32_t bits_per_pixel) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   const auto codec_ = static_cast<CobaltMediaVideoCodec>(codec);
   DCHECK(IsValid(codec_));
-  return cobalt::wasm::cobalt_media_get_video_buffer_budget(
+  const int32_t result_ = cobalt::wasm::cobalt_media_get_video_buffer_budget(
       env.GetWeakPtr(), codec_, resolution_width, resolution_height,
       bits_per_pixel);
+  DCHECK(env.EndImport());
+  return result_;
 }
 ```
 An enum field and a field that is a plain struct with enums, in the `GuestValue` overload of an indirect struct, from `cobalt/wasm/gen/host/player_glue.cc`. The field `color_metadata` is a `CobaltMediaColorMetadata`, whose `IsValid` checks its four enum fields:

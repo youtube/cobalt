@@ -36,7 +36,7 @@ uint32_t cobalt_media_can_play_mime_and_key_system(WasmEnv& env,
                                                    uint32_t mime_len,
                                                    uint32_t key_system,
                                                    uint32_t key_system_len) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   std::string_view mime_;
   if (!GuestString(env, mime, mime_len, &mime_)) {
     return 0;
@@ -45,10 +45,10 @@ uint32_t cobalt_media_can_play_mime_and_key_system(WasmEnv& env,
   if (!GuestString(env, key_system, key_system_len, &key_system_)) {
     return 0;
   }
-  return cobalt::wasm::cobalt_media_can_play_mime_and_key_system(
-             env.GetWeakPtr(), mime_, key_system_)
-             ? 1
-             : 0;
+  const bool result_ = cobalt::wasm::cobalt_media_can_play_mime_and_key_system(
+      env.GetWeakPtr(), mime_, key_system_);
+  DCHECK(env.EndImport());
+  return result_ ? 1 : 0;
 }
 
 // MODULE_IMPORT bool can_change_type(string current_mime, string new_mime);
@@ -57,7 +57,7 @@ uint32_t cobalt_media_can_change_type(WasmEnv& env,
                                       uint32_t current_mime_len,
                                       uint32_t new_mime,
                                       uint32_t new_mime_len) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   std::string_view current_mime_;
   if (!GuestString(env, current_mime, current_mime_len, &current_mime_)) {
     return 0;
@@ -66,16 +66,19 @@ uint32_t cobalt_media_can_change_type(WasmEnv& env,
   if (!GuestString(env, new_mime, new_mime_len, &new_mime_)) {
     return 0;
   }
-  return cobalt::wasm::cobalt_media_can_change_type(env.GetWeakPtr(),
-                                                    current_mime_, new_mime_)
-             ? 1
-             : 0;
+  const bool result_ = cobalt::wasm::cobalt_media_can_change_type(
+      env.GetWeakPtr(), current_mime_, new_mime_);
+  DCHECK(env.EndImport());
+  return result_ ? 1 : 0;
 }
 
 // MODULE_IMPORT int32_t get_audio_output_count();
 uint32_t cobalt_media_get_audio_output_count(WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_media_get_audio_output_count(env.GetWeakPtr());
+  DCHECK(env.BeginImport());
+  const int32_t result_ =
+      cobalt::wasm::cobalt_media_get_audio_output_count(env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT bool get_audio_configuration(
@@ -83,53 +86,63 @@ uint32_t cobalt_media_get_audio_output_count(WasmEnv& env) {
 uint32_t cobalt_media_get_audio_configuration(WasmEnv& env,
                                               uint32_t output_index,
                                               uint32_t configuration) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   CobaltMediaAudioConfiguration* configuration_;
   if (!GuestValue(env, configuration, &configuration_)) {
     return 0;
   }
-  return cobalt::wasm::cobalt_media_get_audio_configuration(
-             env.GetWeakPtr(), output_index, configuration_)
-             ? 1
-             : 0;
+  const bool result_ = cobalt::wasm::cobalt_media_get_audio_configuration(
+      env.GetWeakPtr(), output_index, configuration_);
+  DCHECK(env.EndImport());
+  return result_ ? 1 : 0;
 }
 
 // MODULE_IMPORT int32_t get_buffer_allocation_unit();
 uint32_t cobalt_media_get_buffer_allocation_unit(WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_media_get_buffer_allocation_unit(
-      env.GetWeakPtr());
+  DCHECK(env.BeginImport());
+  const int32_t result_ =
+      cobalt::wasm::cobalt_media_get_buffer_allocation_unit(env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT int32_t get_audio_buffer_budget();
 uint32_t cobalt_media_get_audio_buffer_budget(WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_media_get_audio_buffer_budget(env.GetWeakPtr());
+  DCHECK(env.BeginImport());
+  const int32_t result_ =
+      cobalt::wasm::cobalt_media_get_audio_buffer_budget(env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT int64_t get_buffer_garbage_collection_duration_threshold();
 uint64_t cobalt_media_get_buffer_garbage_collection_duration_threshold(
     WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::
+  DCHECK(env.BeginImport());
+  const int64_t result_ = cobalt::wasm::
       cobalt_media_get_buffer_garbage_collection_duration_threshold(
           env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT int32_t get_initial_buffer_capacity();
 uint32_t cobalt_media_get_initial_buffer_capacity(WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_media_get_initial_buffer_capacity(
-      env.GetWeakPtr());
+  DCHECK(env.BeginImport());
+  const int32_t result_ =
+      cobalt::wasm::cobalt_media_get_initial_buffer_capacity(env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT bool is_buffer_pool_allocate_on_demand();
 uint32_t cobalt_media_is_buffer_pool_allocate_on_demand(WasmEnv& env) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_media_is_buffer_pool_allocate_on_demand(
-             env.GetWeakPtr())
-             ? 1
-             : 0;
+  DCHECK(env.BeginImport());
+  const bool result_ =
+      cobalt::wasm::cobalt_media_is_buffer_pool_allocate_on_demand(
+          env.GetWeakPtr());
+  DCHECK(env.EndImport());
+  return result_ ? 1 : 0;
 }
 
 // MODULE_IMPORT int32_t get_video_buffer_budget(VideoCodec codec,
@@ -141,12 +154,14 @@ uint32_t cobalt_media_get_video_buffer_budget(WasmEnv& env,
                                               uint32_t resolution_width,
                                               uint32_t resolution_height,
                                               uint32_t bits_per_pixel) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   const auto codec_ = static_cast<CobaltMediaVideoCodec>(codec);
   DCHECK(IsValid(codec_));
-  return cobalt::wasm::cobalt_media_get_video_buffer_budget(
+  const int32_t result_ = cobalt::wasm::cobalt_media_get_video_buffer_budget(
       env.GetWeakPtr(), codec_, resolution_width, resolution_height,
       bits_per_pixel);
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 }  // namespace raw

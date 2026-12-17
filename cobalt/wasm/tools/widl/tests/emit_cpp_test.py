@@ -123,9 +123,13 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
     self.assertEqual(
         _extract_includes(cpp2['demo_raw.h']),
         ['<stdint.h>', '"c/dir/wasm_env.h"'])
+    # The glue of an import has the DCHECKs of BeginImport() and
+    # EndImport(), and so `base/check.h`.
     self.assertEqual(
-        _extract_includes(cpp2['demo_glue.cc']),
-        ['"c/dir/wasm_env.h"', '"g/dir/demo_host.h"', '"g/dir/demo_raw.h"'])
+        _extract_includes(cpp2['demo_glue.cc']), [
+            '"base/check.h"', '"c/dir/wasm_env.h"', '"g/dir/demo_host.h"',
+            '"g/dir/demo_raw.h"'
+        ])
 
   def test_glue_and_header_minimal_includes_and_cross_interface_deps_g7_1(self):
     other = ('#include "runtime.widl"\n'
@@ -168,7 +172,8 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
             '"cobalt/wasm/host/core/wire.h"',
         ])
     # `_glue.cc` includes `<stddef.h>` (offsetof / size_t), `<string.h>`
-    # (memset in ToWire), `bind.h` (BindRepeating), `guest_memory.h`,
+    # (memset in ToWire), `check.h` (the DCHECKs of BeginImport() and the
+    # others), `bind.h` (BindRepeating), `guest_memory.h`,
     # `payload.h` (`Payload` in `ToWire` and export payload), `wasm_env.h`,
     # `wire.h` (`wire::Pair` for `ARRAY(string)`), `other_raw.h` (wire struct
     # converted), and `runtime_raw.h` (runs callback), while omitting
@@ -177,6 +182,7 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         _extract_includes(cpp['demo_glue.cc']), [
             '<stddef.h>',
             '<string.h>',
+            '"base/check.h"',
             '"base/functional/bind.h"',
             '"cobalt/wasm/gen/host/demo_host.h"',
             '"cobalt/wasm/gen/host/demo_raw.h"',
@@ -850,7 +856,8 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'uint32_t cobalt_demo_load(WasmEnv& env, uint32_t url, '
         'uint32_t url_len, uint32_t data, uint32_t data_count, uint32_t out, '
         'uint32_t buffer, uint32_t buffer_count, uint32_t s, uint32_t cb) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
+        # In a build with DCHECKs: the import starts.
+        'DCHECK(env.BeginImport());\n'
         # A string: checked, and passed as a view.
         'std::string_view url_;\n'
         'if (!GuestString(env, url, url_len, &url_)) { return 0; }\n'
@@ -866,26 +873,47 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         # An enum is cast and DCHECKed (R16.43).
         'const auto s_ = static_cast<CobaltDemoState>(s);\n'
         'DCHECK(IsValid(s_));\n'
-        # A callback is bound to its id, and a bool result becomes 1 or 0.
-        'return cobalt::wasm::cobalt_demo_load(env.GetWeakPtr(), url_, data_, '
-        'out_, buffer_, s_, '
+        # A callback is bound to its id. The result is kept, so that the
+        # import can end before it is returned: a bool becomes 1 or 0.
+        'const bool result_ = cobalt::wasm::cobalt_demo_load('
+        'env.GetWeakPtr(), url_, data_, out_, buffer_, s_, '
         'base::BindRepeating(&RunCobaltDemoReadyCallback, env.GetWeakPtr(), '
-        'cb)) ? 1 : 0;\n'
+        'cb));\n'
+        'DCHECK(env.EndImport());\n'
+        'return result_ ? 1 : 0;\n'
         '}\n',
         self.glue)
 
   def test_raw_functions_of_imports_with_an_enum_result_and_with_none(self):
     self.assertIn(
         'uint32_t cobalt_demo_get_state(WasmEnv& env) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
-        'return static_cast<uint32_t>('
-        'cobalt::wasm::cobalt_demo_get_state(env.GetWeakPtr()));\n'
+        'DCHECK(env.BeginImport());\n'
+        'const CobaltDemoState result_ = '
+        'cobalt::wasm::cobalt_demo_get_state(env.GetWeakPtr());\n'
+        'DCHECK(env.EndImport());\n'
+        'return static_cast<uint32_t>(result_);\n'
         '}\n', self.glue)
     self.assertIn(
         'void cobalt_demo_stop(WasmEnv& env) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
+        'DCHECK(env.BeginImport());\n'
         'cobalt::wasm::cobalt_demo_stop(env.GetWeakPtr());\n'
+        'DCHECK(env.EndImport());\n'
         '}\n', self.glue)
+
+  def test_function_that_a_callback_with_a_result_runs(self):
+    self.assertIn(
+        'bool RunCobaltDemoReadyCallback(const WasmEnvPtr& env_, '
+        'uint32_t id_) {\n'
+        'WasmEnv* instance_ = env_.get();\n'
+        'if (!instance_) { return false; }\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const uint32_t result_ = '
+        'raw::cobalt_runtime_run_i(*instance_, id_);\n'
+        # The instance can be dead or gone by now: `env_` is null then.
+        'DCHECK(!env_ || instance_->EndExport());\n'
+        'return result_ != 0;\n'
+        '}\n',
+        self.glue)
 
   def test_export_with_a_payload_and_the_zero_value_of_an_enum(self):
     self.assertIn(
@@ -895,7 +923,7 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'WasmEnv* instance_ = env.get();\n'
         # A dead instance: the zero value (R16.26).
         'if (!instance_) { return static_cast<CobaltDemoState>(0); }\n'
-        'auto export_scope_ = instance_->BeginExport();\n'
+        'DCHECK(instance_->BeginExport());\n'
         'struct Header_ {\n'
         'wire::Pair name;\n'
         'CobaltDemoState s;\n'
@@ -909,8 +937,10 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'header_->s = s;\n'
         'header_->infos = payload_.AppendArray(infos.data(), infos.size(), '
         'sizeof(CobaltDemoInfo));\n'
-        'return static_cast<CobaltDemoState>('
-        'raw::cobalt_demo_on_event(*instance_, payload_.size()));\n'
+        'const uint32_t result_ = '
+        'raw::cobalt_demo_on_event(*instance_, payload_.size());\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return static_cast<CobaltDemoState>(result_);\n'
         '}\n',
         self.glue)
 
@@ -919,8 +949,10 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'bool cobalt_demo_on_tick(const WasmEnvPtr& env, uint32_t n) {\n'
         'WasmEnv* instance_ = env.get();\n'
         'if (!instance_) { return false; }\n'
-        'auto export_scope_ = instance_->BeginExport();\n'
-        'return raw::cobalt_demo_on_tick(*instance_, n) != 0;\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const uint32_t result_ = raw::cobalt_demo_on_tick(*instance_, n);\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return result_ != 0;\n'
         '}\n', self.glue)
 
   def test_float_constant_with_a_whole_value(self):
@@ -1035,9 +1067,11 @@ class CppEnumChecksTest(unittest.TestCase):
 
   def test_no_dcheck_of_the_result_of_an_export(self):
     # A dead instance gives the zero value, which the enum may not declare.
+    # The one DCHECK after the call is that of EndExport().
     self.assertIn(
-        'return static_cast<CobaltDemoMode>(raw::cobalt_demo_get(*instance_));'
-        '\n', self.glue)
+        'const uint32_t result_ = raw::cobalt_demo_get(*instance_);\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return static_cast<CobaltDemoMode>(result_);\n', self.glue)
 
 
 class CppAlignasAndTestdataTest(unittest.TestCase):

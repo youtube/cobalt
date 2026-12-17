@@ -132,46 +132,39 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
   free_resource_slots_.push_back(index);
 }
 
-// A scope finds its env for as long as the env exists, also when the
-// instance is dead: a fault in an import, or in a call to the guest, does
-// not stop the scope from ending what it began.
-WasmEnv::ImportScope::ImportScope(WasmEnv& env)
-    : env_(env.lifetime_weak_factory_.GetWeakPtr()) {
+// The glue calls the four functions below inside a DCHECK, so they run only
+// in a build that has DCHECKs enabled.
+
+bool WasmEnv::BeginImport() {
+  DCHECK(IsOnInstanceThread());
   // Imports of one instance do not nest: the arena holds one import's arrays.
-  CHECK(!env.is_import_running_);
-  env.is_import_running_ = true;
+  DCHECK(!is_import_running_);
+  is_import_running_ = true;
+  return true;
 }
 
-WasmEnv::ImportScope::~ImportScope() {
-  if (WasmEnv* env = env_.get()) {
-    env->is_import_running_ = false;
-    env->import_arena_.Clear();
-  }
+bool WasmEnv::EndImport() {
+  DCHECK(IsOnInstanceThread());
+  DCHECK(is_import_running_);
+  is_import_running_ = false;
+  return true;
 }
 
-WasmEnv::ExportScope::ExportScope(WasmEnv& env)
-    : env_(env.lifetime_weak_factory_.GetWeakPtr()) {
-  CHECK(env.IsOnInstanceThread());
-  CHECK(!env.is_import_running_);
+bool WasmEnv::BeginExport() {
+  DCHECK(IsOnInstanceThread());
+  // The host does not call the guest while an import is running (R7.15).
+  DCHECK(!is_import_running_);
   // One call from host to guest at a time (R7.15): the env has one payload.
-  CHECK(!env.is_export_running_);
-  env.is_export_running_ = true;
+  DCHECK(!is_export_running_);
+  is_export_running_ = true;
+  return true;
 }
 
-WasmEnv::ExportScope::~ExportScope() {
-  // The WasmEnv can be gone by now: the guest's code has run.
-  if (WasmEnv* env = env_.get()) {
-    env->is_export_running_ = false;
-    env->export_payload_.Clear();
-  }
-}
-
-WasmEnv::ImportScope WasmEnv::BeginImport() {
-  return ImportScope(*this);
-}
-
-WasmEnv::ExportScope WasmEnv::BeginExport() {
-  return ExportScope(*this);
+bool WasmEnv::EndExport() {
+  DCHECK(IsOnInstanceThread());
+  DCHECK(is_export_running_);
+  is_export_running_ = false;
+  return true;
 }
 
 }  // namespace cobalt::wasm

@@ -19,6 +19,7 @@
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
 
+#include "base/check.h"
 #include "cobalt/wasm/gen/host/buffer_store_host.h"
 #include "cobalt/wasm/gen/host/buffer_store_raw.h"
 #include "cobalt/wasm/host/core/guest_memory.h"
@@ -45,14 +46,18 @@ namespace raw {
 
 // MODULE_IMPORT Handle create(int32_t max_size);
 uint32_t cobalt_buffer_store_create(WasmEnv& env, uint32_t max_size) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_buffer_store_create(env.GetWeakPtr(), max_size);
+  DCHECK(env.BeginImport());
+  const CobaltRuntimeHandle result_ =
+      cobalt::wasm::cobalt_buffer_store_create(env.GetWeakPtr(), max_size);
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT void destroy(Handle buffer_store);
 void cobalt_buffer_store_destroy(WasmEnv& env, uint32_t buffer_store) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   cobalt::wasm::cobalt_buffer_store_destroy(env.GetWeakPtr(), buffer_store);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT uint32_t add_buffers(Handle buffer_store,
@@ -64,7 +69,7 @@ uint32_t cobalt_buffer_store_add_buffers(WasmEnv& env,
                                          uint32_t buffers_count,
                                          uint32_t ids,
                                          uint32_t ids_count) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   base::span<const wire::CobaltBufferStoreBuffer> buffers_wire_;
   if (!GuestArray(env, buffers, buffers_count, &buffers_wire_)) {
     return 0;
@@ -84,8 +89,10 @@ uint32_t cobalt_buffer_store_add_buffers(WasmEnv& env,
   if (!GuestArray(env, ids, ids_count, &ids_)) {
     return 0;
   }
-  return cobalt::wasm::cobalt_buffer_store_add_buffers(
+  const uint32_t result_ = cobalt::wasm::cobalt_buffer_store_add_buffers(
       env.GetWeakPtr(), buffer_store, buffers_, ids_);
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT void remove_buffers(Handle buffer_store,
@@ -94,21 +101,24 @@ void cobalt_buffer_store_remove_buffers(WasmEnv& env,
                                         uint32_t buffer_store,
                                         uint32_t buffers,
                                         uint32_t buffers_count) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   base::span<const CobaltBufferStoreBufferId> buffers_;
   if (!GuestArray(env, buffers, buffers_count, &buffers_)) {
     return;
   }
   cobalt::wasm::cobalt_buffer_store_remove_buffers(env.GetWeakPtr(),
                                                    buffer_store, buffers_);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT int32_t get_bytes_in_use(Handle buffer_store);
 uint32_t cobalt_buffer_store_get_bytes_in_use(WasmEnv& env,
                                               uint32_t buffer_store) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_buffer_store_get_bytes_in_use(env.GetWeakPtr(),
-                                                            buffer_store);
+  DCHECK(env.BeginImport());
+  const int32_t result_ = cobalt::wasm::cobalt_buffer_store_get_bytes_in_use(
+      env.GetWeakPtr(), buffer_store);
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 }  // namespace raw

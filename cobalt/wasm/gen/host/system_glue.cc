@@ -19,6 +19,7 @@
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/gen/host/system_host.h"
@@ -36,8 +37,9 @@ void RunCobaltSystemTimerCallback(const WasmEnvPtr& env_, uint32_t id_) {
   if (!instance_) {
     return;
   }
-  auto export_scope_ = instance_->BeginExport();
+  DCHECK(instance_->BeginExport());
   raw::cobalt_runtime_run_v(*instance_, id_);
+  DCHECK(!env_ || instance_->EndExport());
 }
 
 }  // namespace
@@ -46,22 +48,24 @@ namespace raw {
 
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
 void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
   if (!GuestValue(env, time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT void wall_time(Timestamp* time);
 void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
   if (!GuestValue(env, time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);
+  DCHECK(env.EndImport());
 }
 
 // MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
@@ -70,17 +74,20 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
                                  uint32_t callback) {
-  auto import_scope_ = env.BeginImport();
-  return cobalt::wasm::cobalt_system_set_timer(
+  DCHECK(env.BeginImport());
+  const CobaltRuntimeHandle result_ = cobalt::wasm::cobalt_system_set_timer(
       env.GetWeakPtr(), delay_ms, repeat != 0,
       base::BindRepeating(&RunCobaltSystemTimerCallback, env.GetWeakPtr(),
                           callback));
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT void cancel_timer(Handle timer);
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer) {
-  auto import_scope_ = env.BeginImport();
+  DCHECK(env.BeginImport());
   cobalt::wasm::cobalt_system_cancel_timer(env.GetWeakPtr(), timer);
+  DCHECK(env.EndImport());
 }
 
 }  // namespace raw

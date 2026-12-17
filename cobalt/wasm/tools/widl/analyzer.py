@@ -1121,10 +1121,13 @@ class Analyzer:
     for interface in self.model.interfaces:
       for decl in interface.decls:
         what = "'%s'" % decl.name
-        if decl.kind == 'import':
-          self._check_locals(['import_scope_'], decl.params, 'import', what)
-        elif decl.kind in ('export', 'callback type'):
-          fixed = ['instance_', 'export_scope_', 'payload_', 'header_']
+        if decl.kind in ('import', 'export', 'callback type'):
+          # A function with a result keeps it in `result_`.
+          fixed = ['result_'] if decl.result is not None else []
+          if decl.kind == 'import':
+            self._check_locals(fixed, decl.params, 'import', what)
+            continue
+          fixed += ['instance_', 'payload_', 'header_']
           if decl.kind == 'callback type':
             fixed += ['env_', 'id_']
           self._check_locals(fixed, decl.params, 'payload', what)
