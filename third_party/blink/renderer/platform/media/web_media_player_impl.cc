@@ -2028,6 +2028,23 @@ void WebMediaPlayerImpl::OnError(media::PipelineStatus status) {
     SetNetworkState(PipelineErrorToNetworkState(status.code()));
   }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Keep SbPlayer and its punch-through video surface alive when a
+  // capability-changed error arrives while paused, matching Cobalt 25 behavior
+  // so the paused video frame does not immediately turn black (b/594794151).
+  // The pipeline is still torn down on reload, conceal, or
+  // ~WebMediaPlayerImpl().
+  const bool keep_pipeline_alive_while_paused =
+      paused_ && status.code() == media::PIPELINE_ERROR_DECODE &&
+      status.message().find(
+          media::StarboardRenderer::kSbPlayerCapabilityChangedErrorMessage) !=
+          std::string_view::npos;
+  if (keep_pipeline_alive_while_paused) {
+    UpdatePlayState();
+    return;
+  }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
   // PipelineController::Stop() is idempotent.
   pipeline_controller_->Stop();
 
