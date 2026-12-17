@@ -191,6 +191,7 @@ source_set("prerequisites") {
     "//services/network/public/mojom",
     "//services/service_manager/public/cpp",
     "//skia",
+    "//third_party/blink/public:buildflags",
     "//third_party/blink/public/mojom:color_scheme_mojo_bindings",
     "//third_party/blink/public/mojom:mojom_core_blink",
     "//third_party/blink/renderer/bindings/core/v8:generated",
@@ -215,7 +216,6 @@ source_set("prerequisites") {
     "//ui/native_theme",
     "//url",
     "//v8",
-    "//third_party/blink/public:buildflags",
   ]
   deps = [ "//third_party/blink/public:scaled_resources" ]
 
@@ -324,31 +324,31 @@ component("core") {
     sources += rebase_path(blink_core_sources_inspector, "", "inspector")
   } else {
     sources += [
+      "inspector/ad_tagging_utils.cc",
       "inspector/cobalt/devtools_agent_stub.cc",
-      "inspector/cobalt/worker_inspector_controller_stub.cc",
-      "inspector/cobalt/inspector_animation_agent_stub.cc",
-      "inspector/cobalt/inspector_network_agent_stub.cc",
-      "inspector/cobalt/inspector_page_agent_stub.cc",
       "inspector/cobalt/devtools_session_stub.cc",
-      "inspector/cobalt/inspector_dom_agent_stub.cc",
-      "inspector/cobalt/inspector_log_agent_stub.cc",
+      "inspector/cobalt/inspector_animation_agent_stub.cc",
       "inspector/cobalt/inspector_audits_agent_stub.cc",
       "inspector/cobalt/inspector_css_agent_stub.cc",
-      "inspector/cobalt/inspector_performance_agent_stub.cc",
+      "inspector/cobalt/inspector_dom_agent_stub.cc",
       "inspector/cobalt/inspector_dom_debugger_agent_stub.cc",
-      "inspector/cobalt/inspector_layer_tree_agent_stub.cc",
-      "inspector/cobalt/inspector_emulation_agent_stub.cc",
       "inspector/cobalt/inspector_dom_snapshot_agent_stub.cc",
+      "inspector/cobalt/inspector_emulation_agent_stub.cc",
       "inspector/cobalt/inspector_event_breakpoints_agent_stub.cc",
+      "inspector/cobalt/inspector_layer_tree_agent_stub.cc",
+      "inspector/cobalt/inspector_log_agent_stub.cc",
       "inspector/cobalt/inspector_media_agent_stub.cc",
-      "inspector/cobalt/inspector_performance_timeline_agent_stub.cc",
-      "inspector/cobalt/inspector_web_mcp_agent_stub.cc",
-      "inspector/cobalt/inspector_preload_agent_stub.cc",
-      "inspector/cobalt/inspector_overlay_agent_stub.cc",
-      "inspector/cobalt/main_thread_debugger_stub.cc",
       "inspector/cobalt/inspector_media_context_impl_stub.cc",
+      "inspector/cobalt/inspector_network_agent_stub.cc",
+      "inspector/cobalt/inspector_overlay_agent_stub.cc",
+      "inspector/cobalt/inspector_page_agent_stub.cc",
+      "inspector/cobalt/inspector_performance_agent_stub.cc",
+      "inspector/cobalt/inspector_performance_timeline_agent_stub.cc",
+      "inspector/cobalt/inspector_preload_agent_stub.cc",
+      "inspector/cobalt/inspector_web_mcp_agent_stub.cc",
+      "inspector/cobalt/main_thread_debugger_stub.cc",
+      "inspector/cobalt/worker_inspector_controller_stub.cc",
       "inspector/cobalt/worker_thread_debugger_stub.cc",
-      "inspector/ad_tagging_utils.cc",
       "inspector/console_message.cc",
       "inspector/console_message_storage.cc",
       "inspector/dev_tools_emulator.cc",
@@ -525,6 +525,10 @@ component("core") {
     deps += [ "//printing:metafile" ]
   }
 
+  if (is_cobalt) {
+    deps -= [ ":xml_ffi" ]
+  }
+
   allow_circular_includes_from = [
     ":core_generated",
     ":core_hot",
@@ -599,6 +603,10 @@ blink_core_sources("core_hot") {
   if (enable_vectorized_html_scanning) {
     deps += [ "//third_party/highway:libhwy" ]
     defines += [ "BLINK_ENABLE_VECTORIZED_HTML_SCANNING=1" ]
+  }
+
+  if (is_cobalt) {
+    deps -= [ ":xml_ffi" ]
   }
 
   allow_circular_includes_from = [
@@ -1641,8 +1649,8 @@ source_set("unit_tests") {
   sources += rebase_path(blink_core_tests_workers, "", "workers")
   sources += rebase_path(blink_core_tests_xml, "", "xml")
   sources += rebase_path(blink_core_tests_xmlhttprequest, "", "xmlhttprequest")
-  
-  if (is_cobalt){ 
+
+  if (is_cobalt) {
     sources += rebase_path(blink_core_tests_cobalt, "", "cobalt")
   }
 
