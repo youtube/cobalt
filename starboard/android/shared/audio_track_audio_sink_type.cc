@@ -497,7 +497,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // audio regardless of whether audio is playing.
     if ((!is_playing && !allow_audio_writing_on_pause_) ||
         frames_in_buffer == 0) {
-      SleepOnAudioThread(10'000);
+      SleepOnAudioThread(std::chrono::milliseconds(10));
       continue;
     }
 
@@ -545,7 +545,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
         WriteData(silence_buffer.data(), silence_frames_per_append, sync_time);
       }
 
-      SleepOnAudioThread(10'000);
+      SleepOnAudioThread(std::chrono::milliseconds(10));
       continue;
     }
     SB_DCHECK_GT(expected_written_frames, 0);
@@ -589,10 +589,10 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     // be big enough to account for the unstable playback head reported at the
     // beginning of the playback and during underrun.
     if (playback_head_position > 0 && unplayed_frames_in_time > 500'000) {
-      SleepOnAudioThread(40'000);
+      SleepOnAudioThread(std::chrono::milliseconds(40));
     } else if (!written_fully) {
       // Only sleep if the buffer is nearly full and the last write is partial.
-      SleepOnAudioThread(10'000);
+      SleepOnAudioThread(std::chrono::milliseconds(10));
     }
   }
 
@@ -608,13 +608,14 @@ void AudioTrackAudioSink::SpawnThread() {
   audio_out_thread_->Start();
 }
 
-void AudioTrackAudioSink::SleepOnAudioThread(int64_t duration_us) {
+void AudioTrackAudioSink::SleepOnAudioThread(
+    std::chrono::microseconds duration) {
   if (!wake_audio_thread_on_stop_) {
-    usleep(duration_us);
+    usleep(duration.count());
     return;
   }
   std::unique_lock lock(wake_mutex_);
-  wake_cv_.wait_for(lock, std::chrono::microseconds(duration_us),
+  wake_cv_.wait_for(lock, duration,
                     [this] { return quit_ || flush_requested_.load(); });
 }
 

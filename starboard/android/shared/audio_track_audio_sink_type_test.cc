@@ -16,6 +16,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -59,7 +60,9 @@ class CountingFakeAudioTrack : public FakeAudioTrack {
  public:
   CountingFakeAudioTrack(std::atomic<int>* pause_and_flush_count,
                          std::atomic<int>* play_count)
-      : FakeAudioTrack(2, 48000, kSbMediaAudioSampleTypeFloat32),
+      : FakeAudioTrack(/*channels=*/2,
+                       /*sampling_frequency_hz=*/48'000,
+                       kSbMediaAudioSampleTypeFloat32),
         pause_and_flush_count_(pause_and_flush_count),
         play_count_(play_count) {}
 
@@ -820,12 +823,15 @@ class AudioTrackAudioSinkWakeOnStopTest
         /*error=*/nullptr,
     };
     return AudioTrackAudioSink::CreateForTesting(
-        2, 48000, kSbMediaAudioSampleTypeFloat32, frame_buffers_, 1024, 512,
-        callbacks, 0, /*tunnel_mode_audio_session_id=*/std::nullopt,
+        /*channels=*/2, /*sampling_frequency_hz=*/48'000,
+        kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+        /*start_media_time=*/0,
+        /*tunnel_mode_audio_session_id=*/std::nullopt,
         GetParam() ? WakeOnStopOptions() : AudioTrackAudioSinkType::Options{},
         std::make_unique<CountingFakeAudioTrack>(&pause_and_flush_count_,
                                                  &play_count_),
-        this);
+        /*context=*/this);
   }
 
   void WaitForUpdateSourceStatusCalls(int count) {
@@ -917,31 +923,48 @@ TEST_P(AudioTrackAudioSinkWakeOnStopTest, FlushThenDestroy) {
 TEST_F(AudioTrackAudioSinkTest, WakeOnStopDestroysIdleSinkPromptly) {
   is_playing_ = false;
   frames_in_buffer_ = 0;
+  std::atomic<int> update_source_status_count = 0;
+  on_update_source_status_ = [&] { ++update_source_status_count; };
   AudioTrackAudioSinkType::Callbacks callbacks{
       UpdateSourceStatusCB,
       ConsumeFramesCB,
       /*error=*/nullptr,
   };
 
-  // The audio out thread of an idle sink sleeps 10 ms per iteration, so
-  // without the wakeup the average over many sinks is about 5 ms.
-  constexpr int kSinks = 20;
-  int64_t total_destroy_time_us = 0;
+  // The audio out thread of an idle sink sleeps 10 ms right after it updates
+  // the source status. Every sink is destroyed just after such an update, so
+  // that without the wakeup each destruction waits for most of the 10 ms. The
+  // median is checked rather than the mean, so that a few destructions delayed
+  // by the scheduler don't fail the test.
+  constexpr int kSinks = 21;
+  std::vector<int64_t> destroy_times_us;
   for (int i = 0; i < kSinks; ++i) {
+    update_source_status_count = 0;
     auto sink = AudioTrackAudioSink::CreateForTesting(
-        2, 48000, kSbMediaAudioSampleTypeFloat32, frame_buffers_, 1024, 512,
-        callbacks, 0, /*tunnel_mode_audio_session_id=*/std::nullopt,
-        WakeOnStopOptions(),
-        std::make_unique<FakeAudioTrack>(2, 48000,
+        /*channels=*/2, /*sampling_frequency_hz=*/48'000,
+        kSbMediaAudioSampleTypeFloat32, frame_buffers_,
+        /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
+        /*start_media_time=*/0,
+        /*tunnel_mode_audio_session_id=*/std::nullopt, WakeOnStopOptions(),
+        std::make_unique<FakeAudioTrack>(/*channels=*/2,
+                                         /*sampling_frequency_hz=*/48'000,
                                          kSbMediaAudioSampleTypeFloat32),
-        this);
+        /*context=*/this);
     ASSERT_NE(sink, nullptr);
-    usleep(3'000 + i * 500);
+    const int64_t deadline_us = CurrentMonotonicTime() + 1'000'000;
+    while (update_source_status_count == 0 &&
+           CurrentMonotonicTime() < deadline_us) {
+      usleep(100);
+    }
+    ASSERT_GT(update_source_status_count, 0);
+
     const int64_t start_us = CurrentMonotonicTime();
     sink.reset();
-    total_destroy_time_us += CurrentMonotonicTime() - start_us;
+    destroy_times_us.push_back(CurrentMonotonicTime() - start_us);
   }
-  EXPECT_LT(total_destroy_time_us / kSinks, 3'500);
+  const auto median = destroy_times_us.begin() + kSinks / 2;
+  std::nth_element(destroy_times_us.begin(), median, destroy_times_us.end());
+  EXPECT_LT(*median, 5'000);
 }
 
 INSTANTIATE_TEST_SUITE_P(All,

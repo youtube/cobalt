@@ -16,6 +16,7 @@
 #define STARBOARD_ANDROID_SHARED_AUDIO_TRACK_AUDIO_SINK_TYPE_H_
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -160,10 +161,10 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   void AudioThreadFunc();
   void SpawnThread();
-  // Makes the audio out thread sleep for |duration_us|. With
+  // Makes the audio out thread sleep for |duration|. With
   // |wake_audio_thread_on_stop_|, the sleep ends early once the sink is being
   // destroyed or Flush() is called.
-  void SleepOnAudioThread(int64_t duration_us);
+  void SleepOnAudioThread(std::chrono::microseconds duration);
 
   int WriteData(const void* buffer, int size, int64_t sync_time);
 

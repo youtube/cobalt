@@ -470,8 +470,6 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
       const bool wake_audio_track_thread_on_stop =
           experimental_features.GetBool(kMediaWakeAudioTrackThreadOnStop);
-      SB_LOG_IF(INFO, wake_audio_track_thread_on_stop)
-          << "wake_audio_track_thread_on_stop is set to true.";
       const bool force_platform_opus_decoder = force_platform_opus_decoder_;
       auto decoder_creator =
           [enable_flush_during_seek, force_platform_opus_decoder, job_queue](
