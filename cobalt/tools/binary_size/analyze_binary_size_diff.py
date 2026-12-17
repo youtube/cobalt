@@ -63,7 +63,7 @@ def analyze_size_diff():
   # Group newly added symbols by their documented functional component
   # ownership
   new_components = added_symbols.GroupedByComponent().Filter(
-      lambda c: c.pss >= _MIN_BLOAT_THRESHOLD_BYTES).Sorted()[-10:]
+      lambda c: c.pss >= _MIN_BLOAT_THRESHOLD_BYTES).Sorted()[:10]
   if new_components:
     for c in new_components:
       comp_name = c.name if c.name else "<Unassigned Component>"
@@ -78,7 +78,7 @@ def analyze_size_diff():
   print("=" * 60)
   tp_growth = delta.symbols.Filter(
       lambda s: "third_party/" in s.source_path).GroupedByPath(depth=2).Filter(
-          lambda s: s.pss >= _MIN_BLOAT_THRESHOLD_BYTES).Sorted()[-10:]
+          lambda s: s.pss >= _MIN_BLOAT_THRESHOLD_BYTES).Sorted()[:10]
   if tp_growth:
     for tp in tp_growth:
       print(f"{tp.pss:+14,.0f} bytes : //{tp.name}")
