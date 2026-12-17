@@ -103,8 +103,8 @@ int32_t cobalt_media_get_video_buffer_budget(const WasmEnvPtr& env,
                                              int32_t resolution_height,
                                              int32_t bits_per_pixel) {
   return GetSbMediaInterface()->GetVideoBufferBudget(
-      ToSbMediaVideoCodec(codec), resolution_width, resolution_height,
-      bits_per_pixel);
+      static_cast<SbMediaVideoCodec>(codec), resolution_width,
+      resolution_height, bits_per_pixel);
 }
 
 }  // namespace cobalt::wasm

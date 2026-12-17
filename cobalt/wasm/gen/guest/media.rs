@@ -29,99 +29,113 @@ pub const COBALT_MEDIA_VIDEO_RESOLUTION_DIMENSION_INVALID: i32 = 0;
 pub const COBALT_MEDIA_BITS_PER_PIXEL_INVALID: i32 = 0;
 
 // Types of media component streams.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaType {
-    Audio = 0,
-    Video = 1,
+pub struct CobaltMediaType(pub u32);
+
+impl CobaltMediaType {
+    pub const AUDIO: Self = Self(0);
+    pub const VIDEO: Self = Self(1);
 }
 
 // Types of video elementary streams that could be supported.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaVideoCodec {
-    None = 0,
-    H264 = 1,
-    H265 = 2,
-    Mpeg2 = 3,
-    Theora = 4,
-    Vc1 = 5,
-    Av1 = 6,
-    Vp8 = 7,
-    Vp9 = 8,
-    Av2 = 9,
+pub struct CobaltMediaVideoCodec(pub u32);
+
+impl CobaltMediaVideoCodec {
+    pub const NONE: Self = Self(0);
+    pub const H264: Self = Self(1);
+    pub const H265: Self = Self(2);
+    pub const MPEG2: Self = Self(3);
+    pub const THEORA: Self = Self(4);
+    pub const VC1: Self = Self(5);
+    pub const AV1: Self = Self(6);
+    pub const VP8: Self = Self(7);
+    pub const VP9: Self = Self(8);
+    pub const AV2: Self = Self(9);
 }
 
 // Types of audio elementary streams that can be supported.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaAudioCodec {
-    None = 0,
-    Aac = 1,
-    Ac3 = 2,
-    Eac3 = 3,
-    Opus = 4,
-    Vorbis = 5,
-    Mp3 = 6,
-    Flac = 7,
-    Pcm = 8,
-    Iamf = 9,
+pub struct CobaltMediaAudioCodec(pub u32);
+
+impl CobaltMediaAudioCodec {
+    pub const NONE: Self = Self(0);
+    pub const AAC: Self = Self(1);
+    pub const AC3: Self = Self(2);
+    pub const EAC3: Self = Self(3);
+    pub const OPUS: Self = Self(4);
+    pub const VORBIS: Self = Self(5);
+    pub const MP3: Self = Self(6);
+    pub const FLAC: Self = Self(7);
+    pub const PCM: Self = Self(8);
+    pub const IAMF: Self = Self(9);
 }
 
 // Possible audio connector types.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaAudioConnector {
-    Unknown = 0,
-    Analog = 1,
-    Bluetooth = 2,
-    BuiltIn = 3,
-    Hdmi = 4,
+pub struct CobaltMediaAudioConnector(pub u32);
+
+impl CobaltMediaAudioConnector {
+    pub const UNKNOWN: Self = Self(0);
+    pub const ANALOG: Self = Self(1);
+    pub const BLUETOOTH: Self = Self(2);
+    pub const BUILT_IN: Self = Self(3);
+    pub const HDMI: Self = Self(4);
     // A wired remote audio output, like a remote speaker via Ethernet.
-    RemoteWired = 5,
+    pub const REMOTE_WIRED: Self = Self(5);
     // A wireless remote audio output, like a remote speaker via Wi-Fi.
-    RemoteWireless = 6,
+    pub const REMOTE_WIRELESS: Self = Self(6);
     // A remote audio output that is none of the other types.
-    RemoteOther = 7,
-    Spdif = 8,
-    Usb = 9,
+    pub const REMOTE_OTHER: Self = Self(7);
+    pub const SPDIF: Self = Self(8);
+    pub const USB: Self = Self(9);
 }
 
 // Possible audio coding types.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaAudioCodingType {
-    None = 0,
-    Aac = 1,
-    Ac3 = 2,
-    Atrac = 3,
-    Bitstream = 4,
-    DolbyDigitalPlus = 5,
-    Dts = 6,
-    Mpeg1 = 7,
-    Mpeg2 = 8,
-    Mpeg3 = 9,
-    Pcm = 10,
+pub struct CobaltMediaAudioCodingType(pub u32);
+
+impl CobaltMediaAudioCodingType {
+    pub const NONE: Self = Self(0);
+    pub const AAC: Self = Self(1);
+    pub const AC3: Self = Self(2);
+    pub const ATRAC: Self = Self(3);
+    pub const BITSTREAM: Self = Self(4);
+    pub const DOLBY_DIGITAL_PLUS: Self = Self(5);
+    pub const DTS: Self = Self(6);
+    pub const MPEG1: Self = Self(7);
+    pub const MPEG2: Self = Self(8);
+    pub const MPEG3: Self = Self(9);
+    pub const PCM: Self = Self(10);
 }
 
 // Possible audio sample types.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaAudioSampleType {
-    Int16Deprecated = 0,
-    Float32 = 1,
+pub struct CobaltMediaAudioSampleType(pub u32);
+
+impl CobaltMediaAudioSampleType {
+    pub const INT16_DEPRECATED: Self = Self(0);
+    pub const FLOAT32: Self = Self(1);
 }
 
 // Possible audio frame storage types.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaAudioFrameStorageType {
+pub struct CobaltMediaAudioFrameStorageType(pub u32);
+
+impl CobaltMediaAudioFrameStorageType {
     // The samples of all channels are in one buffer, those of one timestamp
     // one after another: "L0 R0 L1 R1 L2 R2 ...".
-    Interleaved = 0,
+    pub const INTERLEAVED: Self = Self(0);
     // The samples of each channel are in a buffer of their own:
     // "L0 L1 L2 ..." and "R0 R1 R2 ...".
-    Planar = 1,
+    pub const PLANAR: Self = Self(1);
 }
 
 // SMPTE 2086 mastering data: the color volume of the display that was used
@@ -145,92 +159,100 @@ pub struct CobaltMediaMasteringMetadata {
 
 // The values from 0 to 255 are those of Table E-3, Colour Primaries, of the
 // H.264 specification. The values from 1000 are specific to Chrome.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaPrimaryId {
-    Reserved0 = 0,
-    Bt709 = 1,
-    Unspecified = 2,
-    Reserved = 3,
-    Bt470m = 4,
-    Bt470bg = 5,
-    Smpte170m = 6,
-    Smpte240m = 7,
-    Film = 8,
-    Bt2020 = 9,
-    SmpteSt4281 = 10,
-    SmpteSt4312 = 11,
-    SmpteSt4321 = 12,
-    Unknown = 1000,
-    XyzD50 = 1001,
-    Custom = 1002,
+pub struct CobaltMediaPrimaryId(pub u32);
+
+impl CobaltMediaPrimaryId {
+    pub const RESERVED0: Self = Self(0);
+    pub const BT709: Self = Self(1);
+    pub const UNSPECIFIED: Self = Self(2);
+    pub const RESERVED: Self = Self(3);
+    pub const BT470M: Self = Self(4);
+    pub const BT470BG: Self = Self(5);
+    pub const SMPTE170M: Self = Self(6);
+    pub const SMPTE240M: Self = Self(7);
+    pub const FILM: Self = Self(8);
+    pub const BT2020: Self = Self(9);
+    pub const SMPTE_ST428_1: Self = Self(10);
+    pub const SMPTE_ST431_2: Self = Self(11);
+    pub const SMPTE_ST432_1: Self = Self(12);
+    pub const UNKNOWN: Self = Self(1000);
+    pub const XYZ_D50: Self = Self(1001);
+    pub const CUSTOM: Self = Self(1002);
 }
 
 // The values from 0 to 255 are those of Table E-4, Transfer Characteristics,
 // of the H.264 specification. The values from 1000 are specific to Chrome.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaTransferId {
-    Reserved0 = 0,
-    Bt709 = 1,
-    Unspecified = 2,
-    Reserved = 3,
-    Gamma22 = 4,
-    Gamma28 = 5,
-    Smpte170m = 6,
-    Smpte240m = 7,
-    Linear = 8,
-    Log = 9,
-    LogSqrt = 10,
-    Iec6196624 = 11,
-    Bt1361Ecg = 12,
-    Iec6196621 = 13,
-    Bt202010bit = 14,
-    Bt202012bit = 15,
-    SmpteSt2084 = 16,
-    SmpteSt4281 = 17,
+pub struct CobaltMediaTransferId(pub u32);
+
+impl CobaltMediaTransferId {
+    pub const RESERVED0: Self = Self(0);
+    pub const BT709: Self = Self(1);
+    pub const UNSPECIFIED: Self = Self(2);
+    pub const RESERVED: Self = Self(3);
+    pub const GAMMA22: Self = Self(4);
+    pub const GAMMA28: Self = Self(5);
+    pub const SMPTE170M: Self = Self(6);
+    pub const SMPTE240M: Self = Self(7);
+    pub const LINEAR: Self = Self(8);
+    pub const LOG: Self = Self(9);
+    pub const LOG_SQRT: Self = Self(10);
+    pub const IEC61966_2_4: Self = Self(11);
+    pub const BT1361_ECG: Self = Self(12);
+    pub const IEC61966_2_1: Self = Self(13);
+    pub const BT2020_10BIT: Self = Self(14);
+    pub const BT2020_12BIT: Self = Self(15);
+    pub const SMPTE_ST2084: Self = Self(16);
+    pub const SMPTE_ST428_1: Self = Self(17);
     // Hybrid-log gamma, HLG.
-    AribStdB67 = 18,
-    Unknown = 1000,
-    Gamma24 = 1001,
+    pub const ARIB_STD_B67: Self = Self(18);
+    pub const UNKNOWN: Self = Self(1000);
+    pub const GAMMA24: Self = Self(1001);
     // Decodes SMPTE 2084 content into a range from 0 to 1 that suits a display
     // without HDR, more or less.
-    SmpteSt2084NonHdr = 1002,
-    Custom = 1003,
+    pub const SMPTE_ST2084_NON_HDR: Self = Self(1002);
+    pub const CUSTOM: Self = Self(1003);
 }
 
 // The values from 0 to 255 are those of Table E-5, Matrix Coefficients, of
 // the H.264 specification.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaMatrixId {
-    Rgb = 0,
-    Bt709 = 1,
-    Unspecified = 2,
-    Reserved = 3,
-    Fcc = 4,
-    Bt470bg = 5,
-    Smpte170m = 6,
-    Smpte240m = 7,
-    Ycgco = 8,
-    Bt2020NonconstantLuminance = 9,
-    Bt2020ConstantLuminance = 10,
-    Ydzdx = 11,
-    Invalid = 255,
+pub struct CobaltMediaMatrixId(pub u32);
+
+impl CobaltMediaMatrixId {
+    pub const RGB: Self = Self(0);
+    pub const BT709: Self = Self(1);
+    pub const UNSPECIFIED: Self = Self(2);
+    pub const RESERVED: Self = Self(3);
+    pub const FCC: Self = Self(4);
+    pub const BT470BG: Self = Self(5);
+    pub const SMPTE170M: Self = Self(6);
+    pub const SMPTE240M: Self = Self(7);
+    pub const YCGCO: Self = Self(8);
+    pub const BT2020_NONCONSTANT_LUMINANCE: Self = Self(9);
+    pub const BT2020_CONSTANT_LUMINANCE: Self = Self(10);
+    pub const YDZDX: Self = Self(11);
+    pub const INVALID: Self = Self(255);
 }
 
 // The Range of the WebM color data.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltMediaRangeId {
+pub struct CobaltMediaRangeId(pub u32);
+
+impl CobaltMediaRangeId {
     // Not given, or not known.
-    Unspecified = 0,
+    pub const UNSPECIFIED: Self = Self(0);
     // The limited range of Rec. 709: RGB values from 16 to 235.
-    Limited = 1,
+    pub const LIMITED: Self = Self(1);
     // The full range: RGB values from 0 to 255.
-    Full = 2,
+    pub const FULL: Self = Self(2);
     // Given by the transfer id and the matrix id.
-    Derived = 3,
+    pub const DERIVED: Self = Self(3);
 }
 
 // The HDR metadata that HDR10 and the HDR formats of WebM and VP9 share, and

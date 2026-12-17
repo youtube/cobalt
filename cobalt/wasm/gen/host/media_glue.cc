@@ -19,6 +19,7 @@
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
 
+#include "base/check.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/media_raw.h"
 #include "cobalt/wasm/host/core/guest_memory.h"
@@ -141,9 +142,11 @@ uint32_t cobalt_media_get_video_buffer_budget(WasmEnv& env,
                                               uint32_t resolution_height,
                                               uint32_t bits_per_pixel) {
   auto import_scope_ = env.BeginImport();
+  const auto codec_ = static_cast<CobaltMediaVideoCodec>(codec);
+  DCHECK(IsValid(codec_));
   return cobalt::wasm::cobalt_media_get_video_buffer_budget(
-      env.GetWeakPtr(), static_cast<CobaltMediaVideoCodec>(codec),
-      resolution_width, resolution_height, bits_per_pixel);
+      env.GetWeakPtr(), codec_, resolution_width, resolution_height,
+      bits_per_pixel);
 }
 
 }  // namespace raw

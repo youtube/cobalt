@@ -70,7 +70,7 @@ _CPP_TAKEN = {
 _RESERVED_PARAMS = ('env', 'base', 'std', 'host', 'raw', 'cobalt')
 
 # The modules of the Rust support code (17.2 of the specification).
-DEFAULT_SUPPORT_MODULES = ('callbacks', 'panics', 'payload', 'wire')
+DEFAULT_SUPPORT_MODULES = ('callbacks', 'payload', 'wire')
 
 _RUN_FUNCTION = re.compile(r'run_([vijfd][ijfd]*)\Z')
 
@@ -637,7 +637,6 @@ class Analyzer:
       raise DeclFailure(decl.pos, 'R5.14', "a type can't be named 'Exports'")
     scope = {}
     by_value = {}
-    variants = {}
     enumerators = []
     for item in node.enumerators:
       self._check_name(item.name, item.pos, 'upper', 'an enumerator')
@@ -645,16 +644,6 @@ class Analyzer:
         raise DeclFailure(
             item.pos, 'R5.7', "two enumerators of one enum can't have "
             "the same name: '%s'" % item.name)
-      if item.name == 'SELF':
-        raise DeclFailure(
-            item.pos, 'R5.14', "an enumerator can't be named 'SELF': "
-            "its Rust name would be 'Self'")
-      variant = m.camel(item.name)
-      if variant in variants:
-        raise DeclFailure(
-            item.pos, 'R5.14',
-            "the enumerators '%s' and '%s' would have the same "
-            "Rust name, '%s'" % (variants[variant], item.name, variant))
       self._enum_name = node.name
       try:
         value = self._int_expr(item.expr, interface, scope)
@@ -671,7 +660,6 @@ class Analyzer:
             "value: '%s' is %d too" % (by_value[value], value))
       scope[item.name] = value
       by_value[value] = item.name
-      variants[variant] = item.name
       enumerators.append(m.Enumerator(item, value))
     if not enumerators:
       raise DeclFailure()  # The parser has reported it (R6.6).
@@ -1074,6 +1062,19 @@ class Analyzer:
       depth += 1
     return names, indexes
 
+  @staticmethod
+  def _enum_loop_locals(type_):
+    """For an array that holds an enum: the variables of the loops of its
+        DCHECKs (R16.43), one for each depth of arrays."""
+    names = []
+    depth = 0
+    type_ = m.strip(type_)
+    while isinstance(type_, (m.FixedArray, m.VarArray)):
+      names.append('e%d_' % depth)
+      type_ = m.strip(type_.element)
+      depth += 1
+    return names if names and m.holds_enum(type_) else []
+
   def _check_locals(self, fixed, members, mode, what):
     """R5.18: no two local variables of one function of the C++ glue have
         the same name. `fixed` are the names that the function always has,
@@ -1089,10 +1090,13 @@ class Analyzer:
         names, loops = self._array_locals(member.name, type_, mode != 'payload')
         indexes.update(loops)
       elif mode == 'import' and (
-          member.is_star or not (m.is_callback(type_) or m.is_scalar(type_))):
+          member.is_star or m.is_enum(type_) or
+          not (m.is_callback(type_) or m.is_scalar(type_))):
         names = [member.name + '_']
       else:
         names = []
+      if mode == 'guest_value' or (mode == 'import' and not member.is_star):
+        indexes.update(self._enum_loop_locals(type_))
       for name in names:
         if name in fixed or name in taken:
           self.reporter.error(
@@ -1130,8 +1134,7 @@ class Analyzer:
             self._check_locals(['wire_'], decl.fields, 'payload', what)
 
   def _collect_usage(self):
-    """What the glue of each interface needs, and which enums are
-        checked."""
+    """What the glue of each interface needs."""
 
     def indirect_structs(type_, out):
       """Adds the indirect structs of a type, and those inside them."""
@@ -1145,19 +1148,12 @@ class Analyzer:
           out.add(type_.decl)
           todo += [field.type for field in type_.decl.fields]
 
-    def check_scalars(decl):
-      for param in decl.params:
-        if m.is_enum(param.type):
-          m.strip(param.type).decl.is_checked = True
-
     def in_order(decls):
       return sorted(decls, key=lambda decl: decl.order)
 
     for interface in self.model.interfaces:
       received, taken, passed = set(), set(), set()
       for decl in interface.imports:
-        if decl.result is not None and m.is_enum(decl.result):
-          m.strip(decl.result).decl.is_checked = True
         for param in decl.params:
           if m.is_callback(param.type):
             taken.add(m.strip(param.type).decl)
@@ -1166,8 +1162,6 @@ class Analyzer:
       for decl in interface.exports + in_order(taken):
         for param in decl.params:
           indirect_structs(param.type, passed)
-      for decl in interface.exports + interface.of_kind('callback type'):
-        check_scalars(decl)
       interface.received_structs = in_order(received)
       interface.taken_callbacks = in_order(taken)
       interface.passed_structs = in_order(passed)

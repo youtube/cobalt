@@ -19,6 +19,7 @@
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "cobalt/wasm/gen/host/drm_raw.h"
 #include "cobalt/wasm/gen/host/media_raw.h"
@@ -40,6 +41,7 @@ bool GuestValue(WasmEnv& env, uint32_t address, CobaltDrmSampleInfo* out) {
     return false;
   }
   out->encryption_scheme = in_->encryption_scheme;
+  DCHECK(IsValid(out->encryption_scheme));
   out->encryption_pattern = in_->encryption_pattern;
   if (!GuestArray(env, in_->initialization_vector.address,
                   in_->initialization_vector.count,
@@ -64,6 +66,7 @@ bool GuestValue(WasmEnv& env,
     return false;
   }
   out->codec = in_->codec;
+  DCHECK(IsValid(out->codec));
   if (!GuestString(env, in_->mime.address, in_->mime.count, &out->mime)) {
     return false;
   }
@@ -75,6 +78,7 @@ bool GuestValue(WasmEnv& env,
   out->frame_width = in_->frame_width;
   out->frame_height = in_->frame_height;
   out->color_metadata = in_->color_metadata;
+  DCHECK(IsValid(out->color_metadata));
   return true;
 }
 
@@ -86,6 +90,7 @@ bool GuestValue(WasmEnv& env,
     return false;
   }
   out->codec = in_->codec;
+  DCHECK(IsValid(out->codec));
   if (!GuestString(env, in_->mime.address, in_->mime.count, &out->mime)) {
     return false;
   }
@@ -122,6 +127,7 @@ bool GuestValue(WasmEnv& env,
     return false;
   }
   out->side_data_type = in_->side_data_type;
+  DCHECK(IsValid(out->side_data_type));
   if (!GuestArray(env, in_->data.address, in_->data.count, &out->data)) {
     return false;
   }
@@ -300,6 +306,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
   if (!GuestValue(env, video_stream_info, &video_stream_info_)) {
     return 0;
   }
+  const auto output_mode_ = static_cast<CobaltPlayerOutputMode>(output_mode);
+  DCHECK(IsValid(output_mode_));
   base::span<const wire::CobaltPlayerExperimentalFeature>
       experimental_features_wire_;
   if (!GuestArray(env, experimental_features, experimental_features_count,
@@ -323,8 +331,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
   }
   return cobalt::wasm::cobalt_player_create(
       env.GetWeakPtr(), buffer_store, drm_system, video_surface_id,
-      audio_stream_info_, video_stream_info_,
-      static_cast<CobaltPlayerOutputMode>(output_mode), experimental_features_,
+      audio_stream_info_, video_stream_info_, output_mode_,
+      experimental_features_,
       base::BindRepeating(&RunCobaltPlayerDecoderStatusCallback,
                           env.GetWeakPtr(), decoder_status_callback),
       base::BindRepeating(&RunCobaltPlayerStatusCallback, env.GetWeakPtr(),
@@ -350,10 +358,12 @@ uint32_t cobalt_player_get_preferred_output_mode(WasmEnv& env,
   if (!GuestValue(env, video_stream_info, &video_stream_info_)) {
     return 0;
   }
+  const auto output_mode_ = static_cast<CobaltPlayerOutputMode>(output_mode);
+  DCHECK(IsValid(output_mode_));
   return static_cast<uint32_t>(
       cobalt::wasm::cobalt_player_get_preferred_output_mode(
           env.GetWeakPtr(), drm_system, audio_stream_info_, video_stream_info_,
-          static_cast<CobaltPlayerOutputMode>(output_mode)));
+          output_mode_));
 }
 
 // MODULE_IMPORT void destroy(Handle player);
@@ -456,8 +466,10 @@ void cobalt_player_write_end_of_stream(WasmEnv& env,
                                        uint32_t player,
                                        uint32_t media_type) {
   auto import_scope_ = env.BeginImport();
-  cobalt::wasm::cobalt_player_write_end_of_stream(
-      env.GetWeakPtr(), player, static_cast<CobaltMediaType>(media_type));
+  const auto media_type_ = static_cast<CobaltMediaType>(media_type);
+  DCHECK(IsValid(media_type_));
+  cobalt::wasm::cobalt_player_write_end_of_stream(env.GetWeakPtr(), player,
+                                                  media_type_);
 }
 
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,

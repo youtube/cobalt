@@ -270,9 +270,10 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
         'pub const COBALT_DEMO_C2: u32 = 2;', api)
     self.assertTrue(
         api.index('pub const COBALT_DEMO_C1') < api.index(
-            'pub enum CobaltDemoMode') < api.index('pub fn cobalt_demo_imp_fn(')
-        < api.index('pub trait CobaltDemoExports {') < api.index(
-            'pub use crate::cobalt_demo_exports;'))
+            'pub struct CobaltDemoMode(pub u32);') < api.index(
+                'pub fn cobalt_demo_imp_fn(') < api.index(
+                    'pub trait CobaltDemoExports {') < api.index(
+                        'pub use crate::cobalt_demo_exports;'))
 
     raw = rs['demo_raw.rs']
     self.assertTrue(
@@ -283,12 +284,11 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
 
     glue = rs['demo_glue.rs']
     self.assertTrue(
-        glue.index('fn from_raw(') < glue.index('unsafe fn resolve(') <
-        glue.index('fn new_cobalt_demo_cb(') < glue.index(
-            'pub(crate) fn cobalt_demo_imp_fn(') < glue.index(
-                'unsafe extern "Rust" {') < glue.index(
-                    'pub(crate) fn cobalt_demo_exp_fn(') < glue.index(
-                        'macro_rules! cobalt_demo_exports {'))
+        glue.index('unsafe fn resolve(') < glue.index('fn new_cobalt_demo_cb(')
+        < glue.index('pub(crate) fn cobalt_demo_imp_fn(') < glue.index(
+            'unsafe extern "Rust" {') < glue.index(
+                'pub(crate) fn cobalt_demo_exp_fn(') < glue.index(
+                    'macro_rules! cobalt_demo_exports {'))
 
 
 class RustGlueOfBasicInterfaceTest(unittest.TestCase):
@@ -316,7 +316,7 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         'out as *mut CobaltDemoInfo as u32, '
         'buffer.as_mut_ptr() as u32, buffer.len() as u32, '
         # An enum as its value, and a callback as its id.
-        's as u32, cb.id) };\n'
+        's.0, cb.id) };\n'
         'result_ != 0\n'
         '}\n',
         self.glue)
@@ -325,21 +325,21 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
     self.assertIn(
         'pub(crate) fn cobalt_demo_get_state() -> CobaltDemoState {\n'
         'let result_ = unsafe { demo_raw::cobalt_demo_get_state() };\n'
-        'CobaltDemoState::from_raw(result_)\n'
+        'CobaltDemoState(result_)\n'
         '}\n', self.glue)
     self.assertIn(
         'pub(crate) fn cobalt_demo_stop() {\n'
         'unsafe { demo_raw::cobalt_demo_stop() }\n'
         '}\n', self.glue)
 
-  def test_export_takes_the_payload_and_checks_the_enum(self):
+  def test_export_takes_the_payload_and_passes_the_enum(self):
     self.assertIn(
         'pub(crate) fn cobalt_demo_on_event(payload_size: u32) -> u32 {\n'
         '#[repr(C)]\n'
         "struct Header_<'a> {\n"
         "name: &'a str,\n"
-        # An enum of the header is a `u32` until `from_raw` has looked at it.
-        's: u32,\n'
+        # An enum of the header has the layout of a `u32` (R17.8).
+        's: CobaltDemoState,\n'
         "infos: &'a [CobaltDemoInfo],\n"
         '}\n',
         self.glue)
@@ -351,8 +351,8 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         "payload_.header::<Header_<'_>>()\n"
         '};\n'
         'let result_ = __cobalt_demo_on_event(header_.name, '
-        'CobaltDemoState::from_raw(header_.s), header_.infos);\n'
-        'result_ as u32\n'
+        'header_.s, header_.infos);\n'
+        'result_.0\n'
         '}\n', self.glue)
     self.assertIn(
         'pub(crate) fn cobalt_demo_on_tick(n: u32) -> u32 {\n'
@@ -395,9 +395,9 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
 
 
 class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
-  """R17.39, R17.43, G8.6, G7.5: `f_`, `from_raw` dead_code, `runtime` types."""
+  """R17.38, R17.41, R17.8, G7.5: `f_`, enums, `runtime` types."""
 
-  def test_closure_f_underscore_and_result_conversion_r17_39(self):
+  def test_closure_f_underscore_and_result_conversion_r17_38(self):
     rt = testing_util.runtime_text(
         'MODULE_EXPORT uint32_t run_iii(uint32_t id, uint32_t a0, '
         'uint32_t a1);\n'
@@ -420,63 +420,68 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
         'demo_glue::new_cobalt_demo_mood_cb(f)', rs['demo.rs'])
 
     # `<interface>_glue.rs` uses `mut f_`, avoiding collision with param `f`,
-    # and converts enum result via `let result_ = f_(...); result_ as u32`:
+    # and converts enum result via `let result_ = f_(...); result_.0`:
     glue = rs['demo_glue.rs']
     self.assertIn(
         'pub(crate) fn new_cobalt_demo_mood_cb(mut f_: '
         'impl FnMut(CobaltDemoMood, bool) -> CobaltDemoMood + \'static) '
         '-> CobaltDemoMoodCb {\n'
         'let run_ = move |(previous, f,): (u32, u32,)| -> u32 {\n'
-        'let result_ = f_(CobaltDemoMood::from_raw(previous), f != 0);\n'
-        'result_ as u32\n'
+        'let result_ = f_(CobaltDemoMood(previous), f != 0);\n'
+        'result_.0\n'
         '};', glue)
     # `u32` result needs no `let result_` conversion:
     self.assertIn('let run_ = move |(f,): (u32,)| -> u32 {\n'
                   'f_(f)\n'
                   '};', glue)
 
-  def test_allow_dead_code_on_from_raw_g8_6(self):
+  def test_enums_pass_through_without_checks_r17_8(self):
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
-             'enum UncheckedFieldEnum { A = 0 };\n'
-             'enum CheckedCrossCbEnum { B = 0 };\n'
-             'struct BoxStruct { UncheckedFieldEnum e; };\n'
+             'enum FieldEnum { A = 0 };\n'
+             'enum CrossCbEnum { B = 0 };\n'
+             'struct BoxStruct { FieldEnum e; };\n'
              '}\n')
     demo = ('#include "other.widl"\n'
             'interface demo {\n'
-            'enum UncheckedImpParamEnum { C = 0 };\n'
-            'enum CheckedImpResEnum { D = 0 };\n'
-            'enum CheckedExpParamEnum { E = 0 };\n'
-            'typedef void Cb(other::CheckedCrossCbEnum x);\n'
-            'MODULE_IMPORT CheckedImpResEnum imp('
-            'UncheckedImpParamEnum p, other::BoxStruct b, Cb c);\n'
-            'MODULE_EXPORT void exp(CheckedExpParamEnum e);\n'
+            'enum ImpParamEnum { C = 0 };\n'
+            'enum ImpResEnum { D = 0 };\n'
+            'enum ExpParamEnum { E = 0, SELF = 1 };\n'
+            'typedef void Cb(other::CrossCbEnum x);\n'
+            'MODULE_IMPORT ImpResEnum imp('
+            'ImpParamEnum p, other::BoxStruct b, Cb c);\n'
+            'MODULE_EXPORT void exp(ExpParamEnum e);\n'
             '}\n')
     mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     rs = emit_rust.RustEmitter(mod).files()
 
-    other_glue = rs['other_glue.rs']
+    # An enum is a `u32` with a constant for each enumerator, named as in the
+    # IDL file: `SELF` is a valid name.
+    self.assertIn(
+        '#[repr(transparent)]\n'
+        '#[derive(Clone, Copy, PartialEq, Eq, Debug)]\n'
+        'pub struct CobaltDemoExpParamEnum(pub u32);\n'
+        '\n'
+        'impl CobaltDemoExpParamEnum {\n'
+        'pub const E: Self = Self(0);\n'
+        'pub const SELF: Self = Self(1);\n'
+        '}\n', rs['demo.rs'])
+    self.assertIn('pub e: CobaltOtherFieldEnum,\n', rs['other.rs'])
+    # The glue passes the number through in both directions, and checks
+    # nothing.
     demo_glue = rs['demo_glue.rs']
+    self.assertIn('f_(CobaltOtherCrossCbEnum(x))\n', demo_glue)
     self.assertIn(
-        'impl CobaltOtherUncheckedFieldEnum {\n'
-        '#[allow(dead_code)]\n'
-        'pub(crate) fn from_raw(', other_glue)
-    self.assertIn(
-        'impl CobaltOtherCheckedCrossCbEnum {\n'
-        'pub(crate) fn from_raw(', other_glue)
-    self.assertIn(
-        'impl CobaltDemoUncheckedImpParamEnum {\n'
-        '#[allow(dead_code)]\n'
-        'pub(crate) fn from_raw(', demo_glue)
-    self.assertIn(
-        'impl CobaltDemoCheckedImpResEnum {\n'
-        'pub(crate) fn from_raw(', demo_glue)
-    self.assertIn(
-        'impl CobaltDemoCheckedExpParamEnum {\n'
-        'pub(crate) fn from_raw(', demo_glue)
+        'demo_raw::cobalt_demo_imp(p.0, '
+        'b as *const CobaltOtherBoxStruct as u32, c.id) };\n'
+        'CobaltDemoImpResEnum(result_)\n', demo_glue)
+    self.assertIn('__cobalt_demo_exp(CobaltDemoExpParamEnum(e))\n', demo_glue)
+    for text in rs.values():
+      self.assertNotIn('from_raw', text)
+      self.assertNotIn('panic', text)
 
-  def test_types_and_callbacks_declared_in_runtime_r17_43(self):
+  def test_types_and_callbacks_declared_in_runtime_r17_41(self):
     rt = ('interface runtime {\n'
           'const uint32_t ABI_VERSION_MAJOR = 1;\n'
           'const uint32_t ABI_VERSION_MINOR = 0;\n'
@@ -495,8 +500,7 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
             '}\n')
     mod, rep = testing_util.analyze_idl(demo, runtime_idl=rt)
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
-    rs = emit_rust.RustEmitter(
-        mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+    rs = emit_rust.RustEmitter(mod, ('callbacks', 'payload', 'wire')).files()
 
     rt_rs = rs['runtime.rs']
     rt_glue = rs['runtime_glue.rs']
@@ -504,8 +508,8 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     self.assertIn('runtime_glue::new_cobalt_runtime_msg_cb(f)', rt_rs)
     self.assertNotIn('use crate::runtime_glue;', rt_glue)
     self.assertNotIn('runtime_glue::CALLBACKS_', rt_glue)
-    self.assertIn('impl CobaltRuntimeStatus {\npub(crate) fn from_raw(',
-                  rt_glue)
+    self.assertIn('pub struct CobaltRuntimeStatus(pub u32);', rt_rs)
+    self.assertNotIn('from_raw', rt_glue)
     self.assertIn("impl CobaltRuntimePacket<'_> {", rt_glue)
     self.assertIn('CobaltRuntimeTickCb { id: CALLBACKS_VI.register(run_) }',
                   rt_glue)
@@ -565,14 +569,14 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
       self.assertEqual(rs_f32, decl.value)
 
     zoo_mod, _ = testing_util.analyze_zoo()
-    zoo_rs = emit_rust.RustEmitter(
-        zoo_mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+    zoo_rs = emit_rust.RustEmitter(zoo_mod,
+                                   ('callbacks', 'payload', 'wire')).files()
     self.assertEqual(len(zoo_rs), 10)  # lib.rs + 3 * (runtime, shapes, zoo)
     self.assertIn('resolve_slice_with', zoo_rs['zoo_glue.rs'])
 
     wide_mod, _ = testing_util.analyze_wide()
-    wide_rs = emit_rust.RustEmitter(
-        wide_mod, ('callbacks', 'panics', 'payload', 'wire')).files()
+    wide_rs = emit_rust.RustEmitter(wide_mod,
+                                    ('callbacks', 'payload', 'wire')).files()
     self.assertEqual(len(wide_rs), 7)  # lib.rs + 3 * (runtime, wide)
     self.assertIn("struct Header_<'a> {", wide_rs['wide_glue.rs'])
     self.assertIn('struct Header_ {', wide_rs['wide_glue.rs'])
@@ -630,9 +634,11 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     player_glue = rs['player_glue.rs']
 
     self.assertIn(
-        'pub enum CobaltPlayerVideoCodec {\n'
-        'H264 = 0,\n'
-        'Vp9 = 1,\n'
+        'pub struct CobaltPlayerVideoCodec(pub u32);\n'
+        '\n'
+        'impl CobaltPlayerVideoCodec {\n'
+        'pub const H264: Self = Self(0);\n'
+        'pub const VP9: Self = Self(1);\n'
         '}', player_rs)
     self.assertIn(
         '// typedef void ErrorCallback(uint32_t code);\n'
@@ -643,8 +649,7 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
         'ErrorCallback on_error);', player_rs)
     self.assertIn('pub(crate) fn new_cobalt_player_error_callback(',
                   player_glue)
-    self.assertIn('impl CobaltPlayerVideoCodec {\npub(crate) fn from_raw(',
-                  player_glue)
+    self.assertIn('CobaltPlayerVideoCodec(result_)', player_glue)
 
   def test_long_callback_import_echo_case_3_g6_7(self):
     rt = testing_util.runtime_text('MODULE_EXPORT void run_v(uint32_t id);\n')

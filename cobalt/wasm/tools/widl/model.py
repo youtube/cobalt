@@ -155,6 +155,19 @@ def is_plain(t):
   return is_scalar(t) or isinstance(t, FixedArray) or is_prim(t, 'uint8_t')
 
 
+def holds_enum(t):
+  """An enum, or a fixed-size array or a plain struct that holds an enum at
+      any depth: a plain value that IsValid checks (R16.9)."""
+  t = strip(t)
+  if isinstance(t, EnumType):
+    return True
+  if isinstance(t, FixedArray):
+    return holds_enum(t.element)
+  if isinstance(t, StructType) and t.decl.is_plain:
+    return any(holds_enum(field.type) for field in t.decl.fields)
+  return False
+
+
 def is_indirect(t):
   """`string`, a variable-length array or an indirect struct."""
   t = strip(t)
@@ -251,10 +264,6 @@ class Enumerator:
 class EnumDecl(Decl):
   kind = 'enum'
   enumerators = ()
-  # Whether generated code checks a value of this enum that the host sent
-  # (R17.12): a result of an import, or a scalar parameter of an export or
-  # a callback type.
-  is_checked = False
 
 
 class Field:
@@ -425,7 +434,7 @@ def type_name(decl):
 
 def function_name(decl):
   """The generated name of an import or an export. For a callback type it
-    is the name that its glue function is built from (R17.39): the words of
+    is the name that its glue function is built from (R17.38): the words of
     the type's name in lower case."""
   name = decl.name
   if decl.kind == 'callback type':
@@ -441,11 +450,6 @@ def enumerator_name(decl, enumerator):
   """The name of an enumerator in C++."""
   return 'COBALT_%s_%s_%s' % (decl.interface.name.upper(), '_'.join(
       word.upper() for word in camel_words(decl.name)), enumerator.name)
-
-
-def variant_name(enumerator):
-  """The name of an enumerator in Rust, under its enum's type."""
-  return camel(enumerator.name)
 
 
 def exports_trait_name(interface):

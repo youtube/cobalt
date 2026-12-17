@@ -529,35 +529,28 @@ class LayoutAndSignatureTests(unittest.TestCase):
     self.assertTrue(demo.symbols['exp_plain_struct'].has_payload)
     self.assertTrue(demo.symbols['exp_fixed_array'].has_payload)
 
-  def test_usage_collection_received_passed_taken_and_checked_enums(self):
+  def test_usage_collection_received_passed_and_taken(self):
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
-             'enum UnusedEnum { A = 0 };\n'
-             'enum CheckedByRes { B = 0 };\n'
-             'enum CheckedByCb { C = 0 };\n'
+             'enum ImportResult { B = 0 };\n'
+             'enum CallbackParam { C = 0 };\n'
              'struct StructIn { string tag; };\n'
              'struct StructCb { string msg; };\n'
-             'typedef void RemoteCb(CheckedByCb e, StructCb payload);\n'
+             'typedef void RemoteCb(CallbackParam e, StructCb payload);\n'
              '}\n')
     demo = ('#include "other.widl"\n'
             'interface demo {\n'
-            'enum OnlyImportParam { D = 0 };\n'
-            'enum CheckedByExp { E = 0 };\n'
+            'enum ImportParam { D = 0 };\n'
+            'enum ExportParam { E = 0 };\n'
             'typedef void UnusedCb(uint32_t a);\n'
-            'MODULE_IMPORT other::CheckedByRes call(\n'
-            '    OnlyImportParam p, other::StructIn x, other::RemoteCb cb);\n'
-            'MODULE_EXPORT void notify(CheckedByExp e);\n'
+            'MODULE_IMPORT other::ImportResult call(\n'
+            '    ImportParam p, other::StructIn x, other::RemoteCb cb);\n'
+            'MODULE_EXPORT void notify(ExportParam e);\n'
             '}\n')
     mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     other_if = mod.interface('other')
     demo_if = mod.interface('demo')
-
-    self.assertFalse(other_if.symbols['UnusedEnum'].is_checked)
-    self.assertTrue(other_if.symbols['CheckedByRes'].is_checked)
-    self.assertTrue(other_if.symbols['CheckedByCb'].is_checked)
-    self.assertFalse(demo_if.symbols['OnlyImportParam'].is_checked)
-    self.assertTrue(demo_if.symbols['CheckedByExp'].is_checked)
 
     self.assertEqual([d.name for d in demo_if.received_structs], ['StructIn'])
     self.assertEqual([d.name for d in demo_if.taken_callbacks], ['RemoteCb'])
@@ -652,7 +645,6 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     self.assertEqual(
         m.enumerator_name(enum_decl, enum_decl.enumerators[0]),
         'COBALT_VIDEO_PLAYER_STREAM_STATE_H264_4K')
-    self.assertEqual(m.variant_name(enum_decl.enumerators[0]), 'H2644k')
     h264_enum = iface.symbols['H264Config']
     self.assertEqual(m.type_name(h264_enum), 'CobaltVideoPlayerH264Config')
     self.assertEqual(

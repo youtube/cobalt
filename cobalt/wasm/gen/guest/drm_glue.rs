@@ -19,71 +19,15 @@
 //! cobalt/wasm/tools/regen.py.
 
 use crate::drm::{
-    CobaltDrmEncryptionScheme, CobaltDrmKeyInfo, CobaltDrmKeyStatus, CobaltDrmSampleInfo,
-    CobaltDrmServerCertificateUpdatedCallback, CobaltDrmSessionClosedCallback,
-    CobaltDrmSessionKeyStatusesChangedCallback, CobaltDrmSessionRequestType,
-    CobaltDrmSessionUpdateRequestCallback, CobaltDrmSessionUpdatedCallback, CobaltDrmStatus,
+    CobaltDrmKeyInfo, CobaltDrmSampleInfo, CobaltDrmServerCertificateUpdatedCallback,
+    CobaltDrmSessionClosedCallback, CobaltDrmSessionKeyStatusesChangedCallback,
+    CobaltDrmSessionRequestType, CobaltDrmSessionUpdateRequestCallback,
+    CobaltDrmSessionUpdatedCallback, CobaltDrmStatus,
 };
 use crate::drm_raw;
-use crate::panics::undeclared_enum_value;
 use crate::payload::Payload;
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
-
-// ---- Enums: a value that the host sent (R17.12) ----
-
-impl CobaltDrmSessionRequestType {
-    pub(crate) fn from_raw(value_: u32) -> CobaltDrmSessionRequestType {
-        match value_ {
-            0 => CobaltDrmSessionRequestType::LicenseRequest,
-            1 => CobaltDrmSessionRequestType::LicenseRenewal,
-            2 => CobaltDrmSessionRequestType::LicenseRelease,
-            3 => CobaltDrmSessionRequestType::IndividualizationRequest,
-            _ => undeclared_enum_value("CobaltDrmSessionRequestType", value_),
-        }
-    }
-}
-
-impl CobaltDrmStatus {
-    pub(crate) fn from_raw(value_: u32) -> CobaltDrmStatus {
-        match value_ {
-            0 => CobaltDrmStatus::Success,
-            1 => CobaltDrmStatus::TypeError,
-            2 => CobaltDrmStatus::NotSupportedError,
-            3 => CobaltDrmStatus::InvalidStateError,
-            4 => CobaltDrmStatus::QuotaExceededError,
-            5 => CobaltDrmStatus::UnknownError,
-            _ => undeclared_enum_value("CobaltDrmStatus", value_),
-        }
-    }
-}
-
-impl CobaltDrmKeyStatus {
-    #[allow(dead_code)]
-    pub(crate) fn from_raw(value_: u32) -> CobaltDrmKeyStatus {
-        match value_ {
-            0 => CobaltDrmKeyStatus::Usable,
-            1 => CobaltDrmKeyStatus::Expired,
-            2 => CobaltDrmKeyStatus::Released,
-            3 => CobaltDrmKeyStatus::Restricted,
-            4 => CobaltDrmKeyStatus::Downscaled,
-            5 => CobaltDrmKeyStatus::Pending,
-            6 => CobaltDrmKeyStatus::Error,
-            _ => undeclared_enum_value("CobaltDrmKeyStatus", value_),
-        }
-    }
-}
-
-impl CobaltDrmEncryptionScheme {
-    #[allow(dead_code)]
-    pub(crate) fn from_raw(value_: u32) -> CobaltDrmEncryptionScheme {
-        match value_ {
-            0 => CobaltDrmEncryptionScheme::AesCtr,
-            1 => CobaltDrmEncryptionScheme::AesCbc,
-            _ => undeclared_enum_value("CobaltDrmEncryptionScheme", value_),
-        }
-    }
-}
 
 // ---- Indirect structs: resolved in a payload ----
 
@@ -145,8 +89,8 @@ pub(crate) fn new_cobalt_drm_session_update_request_callback(
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
             ticket: i32,
-            status: u32,
-            request_type: u32,
+            status: CobaltDrmStatus,
+            request_type: CobaltDrmSessionRequestType,
             error_message: &'a str,
             session_id: &'a [u8],
             content: &'a [u8],
@@ -167,8 +111,8 @@ pub(crate) fn new_cobalt_drm_session_update_request_callback(
         f_(
             header_.drm_system,
             header_.ticket,
-            CobaltDrmStatus::from_raw(header_.status),
-            CobaltDrmSessionRequestType::from_raw(header_.request_type),
+            header_.status,
+            header_.request_type,
             header_.error_message,
             header_.session_id,
             header_.content,
@@ -195,7 +139,7 @@ pub(crate) fn new_cobalt_drm_session_updated_callback(
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
             ticket: i32,
-            status: u32,
+            status: CobaltDrmStatus,
             error_message: &'a str,
             session_id: &'a [u8],
         }
@@ -212,7 +156,7 @@ pub(crate) fn new_cobalt_drm_session_updated_callback(
         f_(
             header_.drm_system,
             header_.ticket,
-            CobaltDrmStatus::from_raw(header_.status),
+            header_.status,
             header_.error_message,
             header_.session_id,
         )
@@ -273,7 +217,7 @@ pub(crate) fn new_cobalt_drm_server_certificate_updated_callback(
         struct Header_<'a> {
             drm_system: CobaltRuntimeHandle,
             ticket: i32,
-            status: u32,
+            status: CobaltDrmStatus,
             error_message: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
@@ -285,12 +229,7 @@ pub(crate) fn new_cobalt_drm_server_certificate_updated_callback(
             payload_.resolve_str(&raw mut (*at_).error_message);
             payload_.header::<Header_<'_>>()
         };
-        f_(
-            header_.drm_system,
-            header_.ticket,
-            CobaltDrmStatus::from_raw(header_.status),
-            header_.error_message,
-        )
+        f_(header_.drm_system, header_.ticket, header_.status, header_.error_message)
     };
     CobaltDrmServerCertificateUpdatedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
