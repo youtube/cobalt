@@ -39,14 +39,14 @@ constexpr int kMaxBackdropIsolationRecursionDepth = 64;
 
 // Controls whether tiles containing SaveLayerOps fall back to a persistent
 // GPU texture on Cobalt instead of replaying inline onto the display canvas.
-const base::FeatureParam<bool> kRawDrawCacheSaveLayer{&features::kRawDraw,
-                                                      "CacheSaveLayer", false};
+const base::FeatureParam<bool> kRawDrawCacheSaveLayer{
+    &features::kRawDraw, "RawDraw_CacheSaveLayer", false};
 
 // Controls whether tiles for which cc requested multisampled raster are
 // rastered to a GPU texture with that sample count, as they are without
 // RawDraw, instead of being replayed onto the single sampled display surface.
-const base::FeatureParam<bool> kRawDrawCacheMsaaTiles{&features::kRawDraw,
-                                                      "CacheMsaaTiles", true};
+const base::FeatureParam<bool> kRawDrawCacheMsaaTiles{
+    &features::kRawDraw, "RawDraw_CacheMsaaTiles", true};
 
 bool NeedsBackdropIsolationImpl(const cc::PaintOpBuffer& buffer, int depth) {
   if (depth > kMaxBackdropIsolationRecursionDepth) {
