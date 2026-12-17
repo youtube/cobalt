@@ -16,7 +16,6 @@
 
 #include <stddef.h>
 
-#include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/numerics/safe_conversions.h"
@@ -43,27 +42,6 @@ std::vector<uint8_t> FromSbBytes(const void* data, int size) {
   const base::span<const uint8_t> bytes = UNSAFE_BUFFERS(
       base::span(static_cast<const uint8_t*>(data), static_cast<size_t>(size)));
   return std::vector<uint8_t>(bytes.begin(), bytes.end());
-}
-
-SbMediaVideoCodec ToSbMediaVideoCodec(CobaltMediaVideoCodec codec) {
-  // AV2 is the last codec of the enum.
-  return codec <= COBALT_MEDIA_VIDEO_CODEC_AV2
-             ? static_cast<SbMediaVideoCodec>(codec)
-             : kSbMediaVideoCodecNone;
-}
-
-SbMediaAudioCodec ToSbMediaAudioCodec(CobaltMediaAudioCodec codec) {
-  // IAMF is the last codec of the enum.
-  return codec <= COBALT_MEDIA_AUDIO_CODEC_IAMF
-             ? static_cast<SbMediaAudioCodec>(codec)
-             : kSbMediaAudioCodecNone;
-}
-
-SbPlayerOutputMode ToSbPlayerOutputMode(CobaltPlayerOutputMode output_mode) {
-  // INVALID is the last output mode of the enum.
-  return output_mode <= COBALT_PLAYER_OUTPUT_MODE_INVALID
-             ? static_cast<SbPlayerOutputMode>(output_mode)
-             : kSbPlayerOutputModeInvalid;
 }
 
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
@@ -106,25 +84,10 @@ void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
   to->max_cll = from.max_cll;
   to->max_fall = from.max_fall;
 
-  // Each of the four enums has its standard values from 0 up, and the first
-  // two have three or four values of their own from 1000 up.
-  to->primaries = from.primaries <= COBALT_MEDIA_PRIMARY_ID_SMPTE_ST432_1 ||
-                          (from.primaries >= COBALT_MEDIA_PRIMARY_ID_UNKNOWN &&
-                           from.primaries <= COBALT_MEDIA_PRIMARY_ID_CUSTOM)
-                      ? static_cast<SbMediaPrimaryId>(from.primaries)
-                      : kSbMediaPrimaryIdUnknown;
-  to->transfer = from.transfer <= COBALT_MEDIA_TRANSFER_ID_ARIB_STD_B67 ||
-                         (from.transfer >= COBALT_MEDIA_TRANSFER_ID_UNKNOWN &&
-                          from.transfer <= COBALT_MEDIA_TRANSFER_ID_CUSTOM)
-                     ? static_cast<SbMediaTransferId>(from.transfer)
-                     : kSbMediaTransferIdUnknown;
-  to->matrix = from.matrix <= COBALT_MEDIA_MATRIX_ID_YDZDX ||
-                       from.matrix == COBALT_MEDIA_MATRIX_ID_INVALID
-                   ? static_cast<SbMediaMatrixId>(from.matrix)
-                   : kSbMediaMatrixIdUnspecified;
-  to->range = from.range <= COBALT_MEDIA_RANGE_ID_DERIVED
-                  ? static_cast<SbMediaRangeId>(from.range)
-                  : kSbMediaRangeIdUnspecified;
+  to->primaries = static_cast<SbMediaPrimaryId>(from.primaries);
+  to->transfer = static_cast<SbMediaTransferId>(from.transfer);
+  to->matrix = static_cast<SbMediaMatrixId>(from.matrix);
+  to->range = static_cast<SbMediaRangeId>(from.range);
 
   base::span(to->custom_primary_matrix).copy_from(from.custom_primary_matrix);
 }
@@ -133,10 +96,8 @@ bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
                        size_t sample_size,
                        SbDrmSampleInfo* to,
                        std::vector<SbDrmSubSampleMapping>* subsample_mapping) {
-  // AES_CBC is the last encryption scheme of the enum. The Android code of
-  // Starboard has the two numbers of the pattern as ints.
-  if (from.encryption_scheme > COBALT_DRM_ENCRYPTION_SCHEME_AES_CBC ||
-      !base::IsValueInRangeForNumericType<int32_t>(
+  // The Android code of Starboard has the two numbers of the pattern as ints.
+  if (!base::IsValueInRangeForNumericType<int32_t>(
           from.encryption_pattern.crypt_byte_block) ||
       !base::IsValueInRangeForNumericType<int32_t>(
           from.encryption_pattern.skip_byte_block) ||
@@ -194,66 +155,10 @@ bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
 
 void FromSbMediaAudioConfiguration(const SbMediaAudioConfiguration& from,
                                    CobaltMediaAudioConfiguration* to) {
-  // The guest has these two as enums: Starboard has to give values that the
-  // enums of the IDL have, which are those from 0 to the last one.
-  DCHECK_GE(static_cast<int>(from.connector), 0);
-  DCHECK_LE(static_cast<int>(from.connector),
-            static_cast<int>(COBALT_MEDIA_AUDIO_CONNECTOR_USB));
-  DCHECK_GE(static_cast<int>(from.coding_type), 0);
-  DCHECK_LE(static_cast<int>(from.coding_type),
-            static_cast<int>(COBALT_MEDIA_AUDIO_CODING_TYPE_PCM));
   to->connector = static_cast<CobaltMediaAudioConnector>(from.connector);
   to->latency = from.latency;
   to->coding_type = static_cast<CobaltMediaAudioCodingType>(from.coding_type);
   to->number_of_channels = from.number_of_channels;
-}
-
-// The guest has the results of the functions below as enums, but for that
-// of the last one: Starboard has to give values that the enums of the IDL
-// have, which are those from 0 to the last one.
-
-CobaltDrmStatus FromSbDrmStatus(SbDrmStatus status) {
-  DCHECK_GE(static_cast<int>(status), 0);
-  DCHECK_LE(static_cast<int>(status),
-            static_cast<int>(COBALT_DRM_STATUS_UNKNOWN_ERROR));
-  return static_cast<CobaltDrmStatus>(status);
-}
-
-CobaltDrmSessionRequestType FromSbDrmSessionRequestType(
-    SbDrmSessionRequestType type) {
-  DCHECK_GE(static_cast<int>(type), 0);
-  DCHECK_LE(static_cast<int>(type),
-            static_cast<int>(
-                COBALT_DRM_SESSION_REQUEST_TYPE_INDIVIDUALIZATION_REQUEST));
-  return static_cast<CobaltDrmSessionRequestType>(type);
-}
-
-CobaltDrmKeyStatus FromSbDrmKeyStatus(SbDrmKeyStatus status) {
-  DCHECK_GE(static_cast<int>(status), 0);
-  DCHECK_LE(static_cast<int>(status),
-            static_cast<int>(COBALT_DRM_KEY_STATUS_ERROR));
-  return static_cast<CobaltDrmKeyStatus>(status);
-}
-
-CobaltPlayerState FromSbPlayerState(SbPlayerState state) {
-  DCHECK_GE(static_cast<int>(state), 0);
-  DCHECK_LE(static_cast<int>(state),
-            static_cast<int>(COBALT_PLAYER_STATE_DESTROYED));
-  return static_cast<CobaltPlayerState>(state);
-}
-
-CobaltPlayerError FromSbPlayerError(SbPlayerError error) {
-  DCHECK_GE(static_cast<int>(error), 0);
-  DCHECK_LE(static_cast<int>(error),
-            static_cast<int>(COBALT_PLAYER_ERROR_CAPABILITY_CHANGED));
-  return static_cast<CobaltPlayerError>(error);
-}
-
-CobaltPlayerOutputMode FromSbPlayerOutputMode(SbPlayerOutputMode output_mode) {
-  DCHECK_GE(static_cast<int>(output_mode), 0);
-  DCHECK_LE(static_cast<int>(output_mode),
-            static_cast<int>(COBALT_PLAYER_OUTPUT_MODE_INVALID));
-  return static_cast<CobaltPlayerOutputMode>(output_mode);
 }
 
 void FromSbPlayerInfo(const SbPlayerInfo& from, CobaltPlayerInfo* to) {

@@ -98,7 +98,7 @@ widl_gen.py [options] FILE.widl ...
 | `--sources-gni-out=FILE` | writes the list of the generated C++ files to `FILE`, for a `BUILD.gn` file (G7.6) | not written |
 | `--gen-include-dir=DIR` | the directory of the generated C++ files, as an `#include` line has it: a path from the root of the source tree (G7.1, G7.6) | `cobalt/wasm/gen/host` |
 | `--core-include-dir=DIR` | the directory of the C++ support code, as an `#include` line has it: a path from the root of the source tree | `cobalt/wasm/host/core` |
-| `--rust-support-modules=a,b,...` | the modules of the Rust support code, which `lib.rs` declares (G8.2) | `callbacks,panics,payload,wire` |
+| `--rust-support-modules=a,b,...` | the modules of the Rust support code, which `lib.rs` declares (G8.2) | `callbacks,payload,wire` |
 | `--rust-support-dir=PATH` | the directory of the Rust support files, as a path from the directory of `lib.rs`, such as `../../guest` (G8.2) | the directory of `lib.rs` |
 | `--clang-format=PATH`, `--clang-format-style=STYLE` | the `clang-format` to run on the C++ files, and its `--style` | not laid out; `Chromium` |
 | `--rustfmt=PATH`, `--rustfmt-config=FILE` | the `rustfmt` to run on the Rust files, and its `rustfmt.toml` | not laid out; none |
@@ -306,7 +306,7 @@ Chapter 16 of the specification defines the content of the three C++ files of an
   | a wire struct of another interface | that interface's `_raw.h` |
 
   A glue file also includes the `_host.h` and the `_raw.h` of its own interface, and `runtime_raw.h` if it runs a callback. It does not repeat the includes that these headers have, and it gets `UNSAFE_BUFFERS` through `wasm_env.h`.
-- **G7.2** *The order in `<interface>_host.h`:* the constants, types and callback types, in the order of the IDL file; then the imports; then the exports. Constants that follow one another are written with no blank line between them, and so are type aliases, unless one has a comment of its own.
+- **G7.2** *The order in `<interface>_host.h`:* the constants, types and callback types, in the order of the IDL file; then the imports; then the exports. Each enum is followed by its `IsValid`, and each plain struct that holds an enum, at any depth, by its layout checks and then its `IsValid` (R16.9). Constants that follow one another are written with no blank line between them, and so are type aliases, unless one has a comment of its own.
 - **G7.3** *The order in `<interface>_raw.h`:* the wire structs, in the namespace `wire`; then, in the namespace `raw`, the imports and then the exports.
 - **G7.4** *The order in `<interface>_glue.cc`:* in an unnamed namespace, the `GuestValue` overloads (R16.36), then the `ToWire` functions (R16.41), then the functions that callbacks run (R16.39), each group in the order in which the IDL files declare the types; then, in the namespace `raw`, the raw functions of the imports; then the functions of the exports. A glue file has the functions of the unnamed namespace also for an indirect struct or a callback type that another interface declares.
 - **G7.5** *Constants.* A constant is written as the value that the front end has computed, not as its expression (R6.19):
@@ -390,13 +390,12 @@ Chapter 17 of the specification defines the content of the Rust files. This chap
   #[path = "../../guest/callbacks.rs"]
   mod callbacks;
   #[allow(dead_code)]
-  #[path = "../../guest/panics.rs"]
-  mod panics;
+  #[path = "../../guest/payload.rs"]
+  mod payload;
   ```
 - **G8.3** *The order in `<interface>.rs`:* as in the C++ header (G7.2): the constants and types in the order of the IDL file, the imports, and then the trait of the exports with the `pub use` of the macro.
 - **G8.4** *The order in `<interface>_raw.rs`:* the layout checks of the structs, the checks of the enums, the block of the Wasm imports, and the Wasm exports.
-- **G8.5** *The order in `<interface>_glue.rs`:* `from_raw` of each enum, `resolve` of each indirect struct, the callback types, the imports, and then the exports: the declarations of the app's functions, the glue functions, and the macro. In `runtime_glue.rs`, the registries and the glue functions of the run functions (R17.43) come after `resolve` and before the callback types.
-- **G8.6** *`#[allow(dead_code)]` on `from_raw`* (R17.42). `from_raw` of an enum has the attribute unless generated code calls it: for an enum that is the result of an import, or a scalar parameter of an export or of a callback type, in any interface of the run.
+- **G8.5** *The order in `<interface>_glue.rs`:* `resolve` of each indirect struct, the callback types, the imports, and then the exports: the declarations of the app's functions, the glue functions, and the macro. In `runtime_glue.rs`, the registries and the glue functions of the run functions (R17.41) come after `resolve` and before the callback types.
 
 ## 9. The binding description
 
@@ -552,8 +551,8 @@ The tests of the IDL generator are in these files of `widl/tests/`. `testing_uti
 | `parser_test.py` | `widl/parser.py` alone: the forms of names (R5.1, R5.2), the node of each kind of declaration, the type of a constant with its place, expressions and their precedence, arrays inside arrays, the 64 levels of G5.7, syntax errors, and which comments a declaration gets |
 | `analyzer_test.py` | `widl/analyzer.py`: the order of the files (G4.5), names, constant expressions, constants whose type is a typedef (R6.13), layouts, Wasm types, signatures of callback types, headers of payloads, generated names, and that a broken declaration is given up with one message (G5.4) |
 | `rule_cases_test.py` | every case of `testdata/errors/` and `testdata/ok/`, through the whole front end (13.2): one test for each case, and one that the cases are found |
-| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), the variables of nested arrays (R16.35, R16.38), comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
-| `emit_rust_test.py` | the Rust text: the glue of the same small interface, function by function (17.8 of the specification); `use` lines (G8.1), `lib.rs` (G8.2), the order (G8.3 to G8.5), the closure `f_` and its result (R17.39), `from_raw` (G8.6), types of `runtime` (R17.43); the first comments of every file (G6.5); `lib.rs` with the support files in another directory (G8.2) |
+| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), the variables of nested arrays (R16.35, R16.38), `IsValid` of enums and plain structs, and the `DCHECK`s of R16.43 at every depth, comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
+| `emit_rust_test.py` | the Rust text: the glue of the same small interface, function by function (17.8 of the specification); `use` lines (G8.1), `lib.rs` (G8.2), the order (G8.3 to G8.5), the closure `f_` and its result (R17.38), enum constants (R17.8), types of `runtime` (R17.41); the first comments of every file (G6.5); `lib.rs` with the support files in another directory (G8.2) |
 | `emit_description_test.py` | the binding description: the raw parameters of strings, arrays and payloads, `version`, the order, the interfaces that are left out, `raw_header`, one function on each line (chapter 9); no comment (G6.5) |
 | `widl_gen_test.py` | the command line: the options, the exit status (G3.3), a run that only checks (G3.2), all or nothing (G6.1), `--werror`, the formatter options with a stand-in for a formatter, and that the output is the same for two runs (G6.2); the order of the input files: every order gives the same files where the includes fix the order of the interfaces, as in `zoo` and in `wide`, and between files of which neither includes the other it changes only what follows the order of the IDL files (G4.5), which is the order of the interfaces in the binding description, and the order of the functions of G7.4 in a glue file; `--sources-gni-out` and `--rust-support-dir`; what the include directories can be (G7.6) |
 

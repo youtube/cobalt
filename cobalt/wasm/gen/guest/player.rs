@@ -44,41 +44,47 @@ use crate::runtime::CobaltRuntimeHandle;
 pub const COBALT_PLAYER_NO_DURATION: i64 = -1;
 
 // Whether a decoder can take more samples.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltPlayerDecoderState {
+pub struct CobaltPlayerDecoderState(pub u32);
+
+impl CobaltPlayerDecoderState {
     // The decoder asks for more samples.
-    NeedsData = 0,
+    pub const NEEDS_DATA: Self = Self(0);
 }
 
 // The state of the playback.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltPlayerState {
+pub struct CobaltPlayerState(pub u32);
+
+impl CobaltPlayerState {
     // The player has just been made. It expects a call of seek(), to start
     // prerolling.
-    Initialized = 0,
+    pub const INITIALIZED: Self = Self(0);
     // The player collects enough data to fill its pipeline, before it starts
     // to present. After the first preroll there is always a video frame to
     // show, also when a seek makes the player preroll again.
-    Prerolling = 1,
+    pub const PREROLLING: Self = Self(1);
     // The player presents media: it plays, or it is paused. This state says
     // that the preroll has ended.
-    Presenting = 2,
+    pub const PRESENTING: Self = Self(2);
     // The player presents media, and is paused at the end of the stream.
-    EndOfStream = 3,
+    pub const END_OF_STREAM: Self = Self(3);
     // The player is destroyed. The app is not told: no callback of a player
     // runs after destroy().
-    Destroyed = 4,
+    pub const DESTROYED: Self = Self(4);
 }
 
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltPlayerError {
+pub struct CobaltPlayerError(pub u32);
+
+impl CobaltPlayerError {
     // The player can't decode the media. A player also says it when it can't
     // go on for another reason, which the message of the callback says: its
     // buffer store is destroyed, for example.
-    Decode = 0,
+    pub const DECODE: Self = Self(0);
     // What the player can play has changed, likely because the system has
     // changed: an external GPU that decodes VP9 has been taken away, for
     // example. The app can try the playback again, maybe with another codec.
@@ -86,21 +92,23 @@ pub enum CobaltPlayerError {
     // nothing, and an import does nothing with it, as with a handle that is
     // not one of a player. The app destroys it, and makes a new player when
     // the app is shown again.
-    CapabilityChanged = 1,
+    pub const CAPABILITY_CHANGED: Self = Self(1);
 }
 
 // How the decoded video frames are output.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltPlayerOutputMode {
+pub struct CobaltPlayerOutputMode(pub u32);
+
+impl CobaltPlayerOutputMode {
     // The player makes a texture that the client draws each frame.
-    DecodeToTexture = 0,
+    pub const DECODE_TO_TEXTURE: Self = Self(0);
     // The platform shows the video on a layer far in the background, and puts
     // the graphics plane on top of it. The client punches a hole of alpha out
     // of the graphics plane, for the video to show through.
-    PunchOut = 1,
+    pub const PUNCH_OUT: Self = Self(1);
     // Not an output mode.
-    Invalid = 2,
+    pub const INVALID: Self = Self(2);
 }
 
 // The state of a playback at one moment.
@@ -144,13 +152,15 @@ pub struct CobaltPlayerExperimentalFeature<'a> {
 }
 
 // Where the side data of a sample comes from.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltPlayerSampleSideDataType {
+pub struct CobaltPlayerSampleSideDataType(pub u32);
+
+impl CobaltPlayerSampleSideDataType {
     // The BlockAdditional data of a Matroska or WebM container. Its first 8
     // bytes are the BlockAddID, in big-endian order, and the content of the
     // BlockAdditional follows.
-    MatroskaBlockAdditional = 0,
+    pub const MATROSKA_BLOCK_ADDITIONAL: Self = Self(0);
 }
 
 // Side data of a video sample: binary data that comes with it.

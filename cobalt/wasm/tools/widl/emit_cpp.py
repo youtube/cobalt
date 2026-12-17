@@ -46,6 +46,7 @@ _STD_INCLUDES = (
     (r'\bstd::string_view\b', '<string_view>'),
 )
 _PROJECT_INCLUDES = (
+    (r'\bDCHECK\(', 'base/check.h'),
     (r'\bbase::span\b', 'base/containers/span.h'),
     (r'\bbase::BindRepeating\b', 'base/functional/bind.h'),
     (r'\bbase::RepeatingCallback\b', 'base/functional/callback.h'),
@@ -163,6 +164,32 @@ def _zero(t):
   if m.is_enum(t):
     return ' static_cast<%s>(0)' % _type(t)
   return ' 0'
+
+
+def _valid_checks(expr, t, depth=0):
+  """The statements of IsValid of a plain struct for one of its fields:
+      each returns false if an enum of `expr` is not declared (R16.9)."""
+  t = m.strip(t)
+  if isinstance(t, m.FixedArray):
+    element = 'e%d_' % depth
+    return (['for (const auto& %s : %s) {' % (element, expr)] +
+            _valid_checks(element, t.element, depth + 1) + ['}'])
+  return ['if (!IsValid(%s)) { return false; }' % expr]
+
+
+def _dchecks(expr, t, depth=0):
+  """The DCHECKs of the enums in a value from the guest, which is plain or
+      an array of plain elements (R16.43). None if it holds no enum."""
+  t = m.strip(t)
+  if isinstance(t, (m.FixedArray, m.VarArray)):
+    element = 'e%d_' % depth
+    inner = _dchecks(element, t.element, depth + 1)
+    if not inner:
+      return []
+    return ['for (const auto& %s : %s) {' % (element, expr)] + inner + ['}']
+  if m.holds_enum(t):
+    return ['DCHECK(IsValid(%s));' % expr]
+  return []
 
 
 def _address_of(place):
@@ -350,7 +377,15 @@ class CppEmitter:
         lines.append(
             '%s = %d,%s' %
             (m.enumerator_name(decl, item), item.value, self._trailing(item)))
-      return lines + ['};']
+      lines += [
+          '};', '', '// True for the values that the enum declares.',
+          'inline constexpr bool IsValid(%s value) {' % name, 'switch (value) {'
+      ]
+      lines += [
+          'case %s:' % m.enumerator_name(decl, item)
+          for item in decl.enumerators
+      ]
+      return lines + ['return true;', '}', 'return false;', '}']
     if decl.kind == 'typedef':
       if not decl.has_alias:
         return []
@@ -372,6 +407,21 @@ class CppEmitter:
       lines.append('};')
       if decl.is_plain:
         lines += self._layout_checks(name, decl)
+        if m.holds_enum(m.StructType(decl)):
+          lines += [
+              '', '// True if all of its enums are declared.',
+              'inline constexpr bool IsValid(const %s& value) {' % name
+          ]
+          fields = [field for field in decl.fields if m.holds_enum(field.type)]
+          if any(m.is_fixed_array(field.type) for field in fields):
+            for field in fields:
+              lines += _valid_checks('value.' + field.name, field.type)
+            lines += ['return true;', '}']
+          else:
+            lines += [
+                'return %s;' % ' && '.join(
+                    'IsValid(value.%s)' % field.name for field in fields), '}'
+            ]
       return lines
     if decl.kind == 'callback type':
       self._note(decl)
@@ -523,6 +573,11 @@ class CppEmitter:
             'base::span<%s> %s;' % (_type(m.strip(t).element), local),
             'GuestArray', '%s, %s_count' % (name, name)), local
       return checked('%s* %s;' % (_type(t), local), 'GuestValue', name), local
+    if m.is_enum(t):
+      return [
+          'const auto %s = static_cast<%s>(%s);' % (local, _type(t), name),
+          'DCHECK(IsValid(%s));' % local
+      ], local
     if m.is_scalar(t):
       return [], _from_wasm(name, t)
     if m.is_callback(t):
@@ -534,14 +589,15 @@ class CppEmitter:
     if m.is_var_array(t):
       element = m.strip(t).element
       if m.is_plain(element):
-        return checked('%s %s;' % (_type(t), local), 'GuestArray',
-                       '%s, %s_count' % (name, name)), local
+        code = checked('%s %s;' % (_type(t), local), 'GuestArray',
+                       '%s, %s_count' % (name, name))
+        return code + _dchecks(local, t), local
       return self._read_array(name, name + '_count', element, name, 0,
                               fail), local
     if m.is_indirect_struct(t):
       return checked('%s %s;' % (_type(t), local), 'GuestValue', name), local
-    return checked('const %s* %s;' % (_type(t), local), 'GuestValue',
-                   name), '*' + local
+    code = checked('const %s* %s;' % (_type(t), local), 'GuestValue', name)
+    return code + _dchecks('*' + local, t), '*' + local
 
   def _read_array(self, address, count, element, base, depth, fail):
     """Reads an array whose elements are not plain into a temporary
@@ -581,6 +637,7 @@ class CppEmitter:
       elif m.is_plain(m.strip(element).element):
         lines.append('if (!GuestArray(env, %s.address, %s.count, '
                      '%s)) { %s }' % (at, at, to, fail))
+        lines += _dchecks('%s[%s]' % (out, index), element, depth + 1)
       else:
         lines += self._read_array(at + '.address', at + '.count',
                                   m.strip(element).element, base, depth + 1,
@@ -610,6 +667,7 @@ class CppEmitter:
         if m.is_plain(element):
           lines.append('if (!GuestArray(env, %s.address, %s.count, '
                        '%s)) { %s }' % (at, at, to, fail))
+          lines += _dchecks('out->' + field.name, t)
         else:
           lines += self._read_array(at + '.address', at + '.count', element,
                                     field.name, 0, fail)
@@ -620,6 +678,7 @@ class CppEmitter:
                      (name, field.name, to, fail))
       else:
         lines.append('out->%s = %s;' % (field.name, at))
+        lines += _dchecks('out->' + field.name, t)
     return lines + ['return true;', '}']
 
   # -- Exports and callbacks (R16.37 to R16.41) --

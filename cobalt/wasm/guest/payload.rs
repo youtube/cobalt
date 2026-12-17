@@ -45,7 +45,7 @@ const _: () =
     assert!(size_of::<&str>() == size_of::<Pair>() && align_of::<&str>() == align_of::<Pair>());
 
 /// The payload of the call in progress, in memory of the guest. It lives
-/// until the export or the callback returns (R17.33).
+/// until the export or the callback returns (R17.32).
 ///
 /// The host writes a string or an array into a payload as an offset and a
 /// count (R13.11). The glue *resolves* each of them, once, before it uses the
@@ -65,7 +65,7 @@ pub struct Payload {
 impl Payload {
     /// Takes the payload of the call in progress: one call to `take` (13.4).
     /// `size` is the payload size that the host passed. Panics if `take`
-    /// fails (R17.45), or if a payload in the static buffer is in use already,
+    /// fails (R17.43), or if a payload in the static buffer is in use already,
     /// which the glue never does.
     pub fn take(size: u32) -> Payload {
         let size = size as usize;
@@ -110,7 +110,7 @@ impl Payload {
 
     /// Resolves a string: replaces the offset and the size at `at` by the
     /// `&str` for them, which is the text where it is in the payload. The
-    /// text is not checked for UTF-8 (R17.35).
+    /// text is not checked for UTF-8 (R17.34).
     ///
     /// # Safety
     /// `at` is in this payload, and holds a string as the host wrote it

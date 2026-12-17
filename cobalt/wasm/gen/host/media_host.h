@@ -48,6 +48,16 @@ enum CobaltMediaType : uint32_t {
   COBALT_MEDIA_TYPE_VIDEO = 1,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaType value) {
+  switch (value) {
+    case COBALT_MEDIA_TYPE_AUDIO:
+    case COBALT_MEDIA_TYPE_VIDEO:
+      return true;
+  }
+  return false;
+}
+
 // Types of video elementary streams that could be supported.
 enum CobaltMediaVideoCodec : uint32_t {
   COBALT_MEDIA_VIDEO_CODEC_NONE = 0,
@@ -62,6 +72,24 @@ enum CobaltMediaVideoCodec : uint32_t {
   COBALT_MEDIA_VIDEO_CODEC_AV2 = 9,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaVideoCodec value) {
+  switch (value) {
+    case COBALT_MEDIA_VIDEO_CODEC_NONE:
+    case COBALT_MEDIA_VIDEO_CODEC_H264:
+    case COBALT_MEDIA_VIDEO_CODEC_H265:
+    case COBALT_MEDIA_VIDEO_CODEC_MPEG2:
+    case COBALT_MEDIA_VIDEO_CODEC_THEORA:
+    case COBALT_MEDIA_VIDEO_CODEC_VC1:
+    case COBALT_MEDIA_VIDEO_CODEC_AV1:
+    case COBALT_MEDIA_VIDEO_CODEC_VP8:
+    case COBALT_MEDIA_VIDEO_CODEC_VP9:
+    case COBALT_MEDIA_VIDEO_CODEC_AV2:
+      return true;
+  }
+  return false;
+}
+
 // Types of audio elementary streams that can be supported.
 enum CobaltMediaAudioCodec : uint32_t {
   COBALT_MEDIA_AUDIO_CODEC_NONE = 0,
@@ -75,6 +103,24 @@ enum CobaltMediaAudioCodec : uint32_t {
   COBALT_MEDIA_AUDIO_CODEC_PCM = 8,
   COBALT_MEDIA_AUDIO_CODEC_IAMF = 9,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaAudioCodec value) {
+  switch (value) {
+    case COBALT_MEDIA_AUDIO_CODEC_NONE:
+    case COBALT_MEDIA_AUDIO_CODEC_AAC:
+    case COBALT_MEDIA_AUDIO_CODEC_AC3:
+    case COBALT_MEDIA_AUDIO_CODEC_EAC3:
+    case COBALT_MEDIA_AUDIO_CODEC_OPUS:
+    case COBALT_MEDIA_AUDIO_CODEC_VORBIS:
+    case COBALT_MEDIA_AUDIO_CODEC_MP3:
+    case COBALT_MEDIA_AUDIO_CODEC_FLAC:
+    case COBALT_MEDIA_AUDIO_CODEC_PCM:
+    case COBALT_MEDIA_AUDIO_CODEC_IAMF:
+      return true;
+  }
+  return false;
+}
 
 // Possible audio connector types.
 enum CobaltMediaAudioConnector : uint32_t {
@@ -93,6 +139,24 @@ enum CobaltMediaAudioConnector : uint32_t {
   COBALT_MEDIA_AUDIO_CONNECTOR_USB = 9,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaAudioConnector value) {
+  switch (value) {
+    case COBALT_MEDIA_AUDIO_CONNECTOR_UNKNOWN:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_ANALOG:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_BLUETOOTH:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_BUILT_IN:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_HDMI:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_REMOTE_WIRED:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_REMOTE_WIRELESS:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_REMOTE_OTHER:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_SPDIF:
+    case COBALT_MEDIA_AUDIO_CONNECTOR_USB:
+      return true;
+  }
+  return false;
+}
+
 // Possible audio coding types.
 enum CobaltMediaAudioCodingType : uint32_t {
   COBALT_MEDIA_AUDIO_CODING_TYPE_NONE = 0,
@@ -108,11 +172,40 @@ enum CobaltMediaAudioCodingType : uint32_t {
   COBALT_MEDIA_AUDIO_CODING_TYPE_PCM = 10,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaAudioCodingType value) {
+  switch (value) {
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_NONE:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_AAC:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_AC3:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_ATRAC:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_BITSTREAM:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_DOLBY_DIGITAL_PLUS:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_DTS:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_MPEG1:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_MPEG2:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_MPEG3:
+    case COBALT_MEDIA_AUDIO_CODING_TYPE_PCM:
+      return true;
+  }
+  return false;
+}
+
 // Possible audio sample types.
 enum CobaltMediaAudioSampleType : uint32_t {
   COBALT_MEDIA_AUDIO_SAMPLE_TYPE_INT16_DEPRECATED = 0,
   COBALT_MEDIA_AUDIO_SAMPLE_TYPE_FLOAT32 = 1,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaAudioSampleType value) {
+  switch (value) {
+    case COBALT_MEDIA_AUDIO_SAMPLE_TYPE_INT16_DEPRECATED:
+    case COBALT_MEDIA_AUDIO_SAMPLE_TYPE_FLOAT32:
+      return true;
+  }
+  return false;
+}
 
 // Possible audio frame storage types.
 enum CobaltMediaAudioFrameStorageType : uint32_t {
@@ -123,6 +216,16 @@ enum CobaltMediaAudioFrameStorageType : uint32_t {
   // "L0 L1 L2 ..." and "R0 R1 R2 ...".
   COBALT_MEDIA_AUDIO_FRAME_STORAGE_TYPE_PLANAR = 1,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaAudioFrameStorageType value) {
+  switch (value) {
+    case COBALT_MEDIA_AUDIO_FRAME_STORAGE_TYPE_INTERLEAVED:
+    case COBALT_MEDIA_AUDIO_FRAME_STORAGE_TYPE_PLANAR:
+      return true;
+  }
+  return false;
+}
 
 // SMPTE 2086 mastering data: the color volume of the display that was used
 // to master the video. The chromaticity coordinates are those of CIE 1931,
@@ -182,6 +285,30 @@ enum CobaltMediaPrimaryId : uint32_t {
   COBALT_MEDIA_PRIMARY_ID_CUSTOM = 1002,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaPrimaryId value) {
+  switch (value) {
+    case COBALT_MEDIA_PRIMARY_ID_RESERVED0:
+    case COBALT_MEDIA_PRIMARY_ID_BT709:
+    case COBALT_MEDIA_PRIMARY_ID_UNSPECIFIED:
+    case COBALT_MEDIA_PRIMARY_ID_RESERVED:
+    case COBALT_MEDIA_PRIMARY_ID_BT470M:
+    case COBALT_MEDIA_PRIMARY_ID_BT470BG:
+    case COBALT_MEDIA_PRIMARY_ID_SMPTE170M:
+    case COBALT_MEDIA_PRIMARY_ID_SMPTE240M:
+    case COBALT_MEDIA_PRIMARY_ID_FILM:
+    case COBALT_MEDIA_PRIMARY_ID_BT2020:
+    case COBALT_MEDIA_PRIMARY_ID_SMPTE_ST428_1:
+    case COBALT_MEDIA_PRIMARY_ID_SMPTE_ST431_2:
+    case COBALT_MEDIA_PRIMARY_ID_SMPTE_ST432_1:
+    case COBALT_MEDIA_PRIMARY_ID_UNKNOWN:
+    case COBALT_MEDIA_PRIMARY_ID_XYZ_D50:
+    case COBALT_MEDIA_PRIMARY_ID_CUSTOM:
+      return true;
+  }
+  return false;
+}
+
 // The values from 0 to 255 are those of Table E-4, Transfer Characteristics,
 // of the H.264 specification. The values from 1000 are specific to Chrome.
 enum CobaltMediaTransferId : uint32_t {
@@ -213,6 +340,37 @@ enum CobaltMediaTransferId : uint32_t {
   COBALT_MEDIA_TRANSFER_ID_CUSTOM = 1003,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaTransferId value) {
+  switch (value) {
+    case COBALT_MEDIA_TRANSFER_ID_RESERVED0:
+    case COBALT_MEDIA_TRANSFER_ID_BT709:
+    case COBALT_MEDIA_TRANSFER_ID_UNSPECIFIED:
+    case COBALT_MEDIA_TRANSFER_ID_RESERVED:
+    case COBALT_MEDIA_TRANSFER_ID_GAMMA22:
+    case COBALT_MEDIA_TRANSFER_ID_GAMMA28:
+    case COBALT_MEDIA_TRANSFER_ID_SMPTE170M:
+    case COBALT_MEDIA_TRANSFER_ID_SMPTE240M:
+    case COBALT_MEDIA_TRANSFER_ID_LINEAR:
+    case COBALT_MEDIA_TRANSFER_ID_LOG:
+    case COBALT_MEDIA_TRANSFER_ID_LOG_SQRT:
+    case COBALT_MEDIA_TRANSFER_ID_IEC61966_2_4:
+    case COBALT_MEDIA_TRANSFER_ID_BT1361_ECG:
+    case COBALT_MEDIA_TRANSFER_ID_IEC61966_2_1:
+    case COBALT_MEDIA_TRANSFER_ID_BT2020_10BIT:
+    case COBALT_MEDIA_TRANSFER_ID_BT2020_12BIT:
+    case COBALT_MEDIA_TRANSFER_ID_SMPTE_ST2084:
+    case COBALT_MEDIA_TRANSFER_ID_SMPTE_ST428_1:
+    case COBALT_MEDIA_TRANSFER_ID_ARIB_STD_B67:
+    case COBALT_MEDIA_TRANSFER_ID_UNKNOWN:
+    case COBALT_MEDIA_TRANSFER_ID_GAMMA24:
+    case COBALT_MEDIA_TRANSFER_ID_SMPTE_ST2084_NON_HDR:
+    case COBALT_MEDIA_TRANSFER_ID_CUSTOM:
+      return true;
+  }
+  return false;
+}
+
 // The values from 0 to 255 are those of Table E-5, Matrix Coefficients, of
 // the H.264 specification.
 enum CobaltMediaMatrixId : uint32_t {
@@ -231,6 +389,27 @@ enum CobaltMediaMatrixId : uint32_t {
   COBALT_MEDIA_MATRIX_ID_INVALID = 255,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaMatrixId value) {
+  switch (value) {
+    case COBALT_MEDIA_MATRIX_ID_RGB:
+    case COBALT_MEDIA_MATRIX_ID_BT709:
+    case COBALT_MEDIA_MATRIX_ID_UNSPECIFIED:
+    case COBALT_MEDIA_MATRIX_ID_RESERVED:
+    case COBALT_MEDIA_MATRIX_ID_FCC:
+    case COBALT_MEDIA_MATRIX_ID_BT470BG:
+    case COBALT_MEDIA_MATRIX_ID_SMPTE170M:
+    case COBALT_MEDIA_MATRIX_ID_SMPTE240M:
+    case COBALT_MEDIA_MATRIX_ID_YCGCO:
+    case COBALT_MEDIA_MATRIX_ID_BT2020_NONCONSTANT_LUMINANCE:
+    case COBALT_MEDIA_MATRIX_ID_BT2020_CONSTANT_LUMINANCE:
+    case COBALT_MEDIA_MATRIX_ID_YDZDX:
+    case COBALT_MEDIA_MATRIX_ID_INVALID:
+      return true;
+  }
+  return false;
+}
+
 // The Range of the WebM color data.
 enum CobaltMediaRangeId : uint32_t {
   // Not given, or not known.
@@ -242,6 +421,18 @@ enum CobaltMediaRangeId : uint32_t {
   // Given by the transfer id and the matrix id.
   COBALT_MEDIA_RANGE_ID_DERIVED = 3,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltMediaRangeId value) {
+  switch (value) {
+    case COBALT_MEDIA_RANGE_ID_UNSPECIFIED:
+    case COBALT_MEDIA_RANGE_ID_LIMITED:
+    case COBALT_MEDIA_RANGE_ID_FULL:
+    case COBALT_MEDIA_RANGE_ID_DERIVED:
+      return true;
+  }
+  return false;
+}
 
 // The HDR metadata that HDR10 and the HDR formats of WebM and VP9 share, and
 // the color space.
@@ -297,6 +488,12 @@ static_assert(offsetof(CobaltMediaColorMetadata, matrix) == 84);
 static_assert(offsetof(CobaltMediaColorMetadata, range) == 88);
 static_assert(offsetof(CobaltMediaColorMetadata, custom_primary_matrix) == 92);
 
+// True if all of its enums are declared.
+inline constexpr bool IsValid(const CobaltMediaColorMetadata& value) {
+  return IsValid(value.primaries) && IsValid(value.transfer) &&
+         IsValid(value.matrix) && IsValid(value.range);
+}
+
 // What the decoder or the player needs to know of a video stream.
 struct CobaltMediaVideoStreamInfo {
   CobaltMediaVideoCodec codec;
@@ -334,6 +531,11 @@ static_assert(offsetof(CobaltMediaAudioConfiguration, latency) == 8);
 static_assert(offsetof(CobaltMediaAudioConfiguration, coding_type) == 16);
 static_assert(offsetof(CobaltMediaAudioConfiguration, number_of_channels) ==
               20);
+
+// True if all of its enums are declared.
+inline constexpr bool IsValid(const CobaltMediaAudioConfiguration& value) {
+  return IsValid(value.connector) && IsValid(value.coding_type);
+}
 
 // What the decoder or the player needs to know of an audio stream.
 struct CobaltMediaAudioStreamInfo {

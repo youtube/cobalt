@@ -863,10 +863,12 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         # `ARRAY(T)*`: the guest's buffer, not const.
         'base::span<uint32_t> buffer_;\n'
         'if (!GuestArray(env, buffer, buffer_count, &buffer_)) { return 0; }\n'
-        # An enum is cast, a callback is bound to its id, and a bool result
-        # becomes 1 or 0.
+        # An enum is cast and DCHECKed (R16.43).
+        'const auto s_ = static_cast<CobaltDemoState>(s);\n'
+        'DCHECK(IsValid(s_));\n'
+        # A callback is bound to its id, and a bool result becomes 1 or 0.
         'return cobalt::wasm::cobalt_demo_load(env.GetWeakPtr(), url_, data_, '
-        'out_, buffer_, static_cast<CobaltDemoState>(s), '
+        'out_, buffer_, s_, '
         'base::BindRepeating(&RunCobaltDemoReadyCallback, env.GetWeakPtr(), '
         'cb)) ? 1 : 0;\n'
         '}\n',
@@ -924,6 +926,118 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
   def test_float_constant_with_a_whole_value(self):
     self.assertIn('inline constexpr float COBALT_DEMO_WHOLE = 4.0f;',
                   self.files['demo_host.h'])
+
+
+class CppEnumChecksTest(unittest.TestCase):
+  """R16.9, R16.43: `IsValid`, and the DCHECKs of enums from the guest at
+      every depth."""
+
+  @classmethod
+  def setUpClass(cls):
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'enum Mode { OFF = 0, ON = 1, FAR = 1000 };\n'
+           'typedef ARRAY(Mode, 2) Row;\n'
+           'typedef ARRAY(Mode) Modes;\n'
+           'struct Pair2 { Mode a; uint32_t n; Mode b; };\n'
+           'struct Grid { ARRAY(Row, 3) cells; Pair2 pair; };\n'
+           'struct Holder { Mode mode; string tag; Pair2 pair; '
+           'ARRAY(Pair2) pairs; };\n'
+           'MODULE_IMPORT void put(Mode m, Pair2 p, ARRAY(Mode) modes, '
+           'Holder h,\n'
+           '    ARRAY(Modes) nested, Grid grid, Mode* out);\n'
+           'MODULE_EXPORT Mode get();\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    files = emit_cpp.CppEmitter(mod).files()
+    cls.host = files['demo_host.h']
+    cls.glue = files['demo_glue.cc']
+
+  def test_is_valid_of_an_enum_and_of_plain_structs(self):
+    # A switch with no default, for an enum with gaps too.
+    self.assertIn(
+        '};\n'
+        '\n'
+        '// True for the values that the enum declares.\n'
+        'inline constexpr bool IsValid(CobaltDemoMode value) {\n'
+        'switch (value) {\n'
+        'case COBALT_DEMO_MODE_OFF:\n'
+        'case COBALT_DEMO_MODE_ON:\n'
+        'case COBALT_DEMO_MODE_FAR:\n'
+        'return true;\n'
+        '}\n'
+        'return false;\n'
+        '}\n', self.host)
+    # After the layout checks of a plain struct.
+    self.assertIn(
+        'static_assert(offsetof(CobaltDemoPair2, b) == 8);\n'
+        '\n'
+        '// True if all of its enums are declared.\n'
+        'inline constexpr bool IsValid(const CobaltDemoPair2& value) {\n'
+        'return IsValid(value.a) && IsValid(value.b);\n'
+        '}\n', self.host)
+    # A fixed-size array of enums, and a plain struct inside a plain struct.
+    self.assertIn(
+        'inline constexpr bool IsValid(const CobaltDemoGrid& value) {\n'
+        'for (const auto& e0_ : value.cells) {\n'
+        'for (const auto& e1_ : e0_) {\n'
+        'if (!IsValid(e1_)) { return false; }\n'
+        '}\n'
+        '}\n'
+        'if (!IsValid(value.pair)) { return false; }\n'
+        'return true;\n'
+        '}\n', self.host)
+    # An indirect struct has none.
+    self.assertNotIn('IsValid(const CobaltDemoHolder&', self.host)
+    self.assertNotIn('#include "base/check.h"', self.host)
+
+  def test_dchecks_of_the_fields_of_an_indirect_struct(self):
+    self.assertIn('out->mode = in_->mode;\n'
+                  'DCHECK(IsValid(out->mode));\n', self.glue)
+    self.assertIn('out->pair = in_->pair;\n'
+                  'DCHECK(IsValid(out->pair));\n', self.glue)
+    self.assertIn(
+        'if (!GuestArray(env, in_->pairs.address, in_->pairs.count, '
+        '&out->pairs)) { return false; }\n'
+        'for (const auto& e0_ : out->pairs) {\n'
+        'DCHECK(IsValid(e0_));\n'
+        '}\n', self.glue)
+    self.assertIn('#include "base/check.h"\n', self.glue)
+
+  def test_dchecks_of_the_arguments_of_an_import(self):
+    self.assertIn(
+        'const auto m_ = static_cast<CobaltDemoMode>(m);\n'
+        'DCHECK(IsValid(m_));\n'
+        'const CobaltDemoPair2* p_;\n'
+        'if (!GuestValue(env, p, &p_)) { return; }\n'
+        'DCHECK(IsValid(*p_));\n'
+        'base::span<const CobaltDemoMode> modes_;\n'
+        'if (!GuestArray(env, modes, modes_count, &modes_)) { return; }\n'
+        'for (const auto& e0_ : modes_) {\n'
+        'DCHECK(IsValid(e0_));\n'
+        '}\n', self.glue)
+    # The elements of an array of arrays, at depth 1.
+    self.assertIn(
+        'if (!GuestArray(env, nested_wire_[i0_].address, '
+        'nested_wire_[i0_].count, &nested_[i0_])) { return; }\n'
+        'for (const auto& e1_ : nested_[i0_]) {\n'
+        'DCHECK(IsValid(e1_));\n'
+        '}\n', self.glue)
+    self.assertIn(
+        'if (!GuestValue(env, grid, &grid_)) { return; }\n'
+        'DCHECK(IsValid(*grid_));\n', self.glue)
+    # A `*` value is not checked: the host reads it in place.
+    self.assertIn(
+        'if (!GuestValue(env, out, &out_)) { return; }\n'
+        'cobalt::wasm::cobalt_demo_put(env.GetWeakPtr(), m_, *p_, modes_, h_, '
+        'nested_, *grid_, out_);\n', self.glue)
+
+  def test_no_dcheck_of_the_result_of_an_export(self):
+    # A dead instance gives the zero value, which the enum may not declare.
+    self.assertIn(
+        'return static_cast<CobaltDemoMode>(raw::cobalt_demo_get(*instance_));'
+        '\n', self.glue)
 
 
 class CppAlignasAndTestdataTest(unittest.TestCase):

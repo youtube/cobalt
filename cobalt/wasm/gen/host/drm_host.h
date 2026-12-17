@@ -64,6 +64,18 @@ enum CobaltDrmSessionRequestType : uint32_t {
   COBALT_DRM_SESSION_REQUEST_TYPE_INDIVIDUALIZATION_REQUEST = 3,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltDrmSessionRequestType value) {
+  switch (value) {
+    case COBALT_DRM_SESSION_REQUEST_TYPE_LICENSE_REQUEST:
+    case COBALT_DRM_SESSION_REQUEST_TYPE_LICENSE_RENEWAL:
+    case COBALT_DRM_SESSION_REQUEST_TYPE_LICENSE_RELEASE:
+    case COBALT_DRM_SESSION_REQUEST_TYPE_INDIVIDUALIZATION_REQUEST:
+      return true;
+  }
+  return false;
+}
+
 // How an operation on a session ended. The errors are the error names of
 // Encrypted Media Extensions.
 enum CobaltDrmStatus : uint32_t {
@@ -76,6 +88,20 @@ enum CobaltDrmStatus : uint32_t {
   COBALT_DRM_STATUS_UNKNOWN_ERROR = 5,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltDrmStatus value) {
+  switch (value) {
+    case COBALT_DRM_STATUS_SUCCESS:
+    case COBALT_DRM_STATUS_TYPE_ERROR:
+    case COBALT_DRM_STATUS_NOT_SUPPORTED_ERROR:
+    case COBALT_DRM_STATUS_INVALID_STATE_ERROR:
+    case COBALT_DRM_STATUS_QUOTA_EXCEEDED_ERROR:
+    case COBALT_DRM_STATUS_UNKNOWN_ERROR:
+      return true;
+  }
+  return false;
+}
+
 // The status of a media key. The values are those of MediaKeyStatus of
 // Encrypted Media Extensions.
 enum CobaltDrmKeyStatus : uint32_t {
@@ -87,6 +113,21 @@ enum CobaltDrmKeyStatus : uint32_t {
   COBALT_DRM_KEY_STATUS_PENDING = 5,
   COBALT_DRM_KEY_STATUS_ERROR = 6,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltDrmKeyStatus value) {
+  switch (value) {
+    case COBALT_DRM_KEY_STATUS_USABLE:
+    case COBALT_DRM_KEY_STATUS_EXPIRED:
+    case COBALT_DRM_KEY_STATUS_RELEASED:
+    case COBALT_DRM_KEY_STATUS_RESTRICTED:
+    case COBALT_DRM_KEY_STATUS_DOWNSCALED:
+    case COBALT_DRM_KEY_STATUS_PENDING:
+    case COBALT_DRM_KEY_STATUS_ERROR:
+      return true;
+  }
+  return false;
+}
 
 // The clear and the encrypted bytes of one subsample. In a sample, the clear
 // bytes of a subsample come before its encrypted bytes. All subsamples of a
@@ -113,6 +154,16 @@ enum CobaltDrmEncryptionScheme : uint32_t {
   COBALT_DRM_ENCRYPTION_SCHEME_AES_CTR = 0,
   COBALT_DRM_ENCRYPTION_SCHEME_AES_CBC = 1,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltDrmEncryptionScheme value) {
+  switch (value) {
+    case COBALT_DRM_ENCRYPTION_SCHEME_AES_CTR:
+    case COBALT_DRM_ENCRYPTION_SCHEME_AES_CBC:
+      return true;
+  }
+  return false;
+}
 
 // The encryption pattern of a sample, as ISO/IEC 23001 part 7 defines it.
 struct CobaltDrmEncryptionPattern {
