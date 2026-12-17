@@ -17,7 +17,16 @@
 #include "base/test/task_environment.h"
 #include "base/threading/simple_thread.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace discardable_memory {
 namespace {
@@ -404,6 +413,172 @@ TEST_F(DiscardableSharedMemoryManagerTest,
   EXPECT_EQ(0u, manager_->GetBytesAllocated());
   EXPECT_FALSE(memory2.IsMemoryResident());
 }
+
+#if BUILDFLAG(IS_COBALT)
+void AllocateSegments(
+    DiscardableSharedMemoryManager* manager,
+    base::test::TaskEnvironment* task_environment,
+    size_t count,
+    bool unlock_segments,
+    std::vector<std::unique_ptr<base::DiscardableSharedMemory>>* segments) {
+  ASSERT_GT(count, 0u);
+  constexpr int kDataSize = 1024;
+  segments->clear();
+  segments->reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    base::UnsafeSharedMemoryRegion region;
+    manager->AllocateLockedDiscardableSharedMemoryForClient(
+        kInvalidUniqueID, kDataSize, static_cast<int32_t>(i + 1), &region);
+    ASSERT_TRUE(region.IsValid());
+    auto segment =
+        std::make_unique<base::DiscardableSharedMemory>(std::move(region));
+    ASSERT_TRUE(segment->Map(kDataSize));
+    segments->push_back(std::move(segment));
+  }
+
+  const size_t seg_size = (*segments)[0]->mapped_size();
+  manager->SetMaxBytes(seg_size * count);
+  if (unlock_segments) {
+    for (auto& segment : *segments) {
+      task_environment->FastForwardBy(base::Seconds(1));
+      segment->Unlock(0, 0);
+    }
+    task_environment->FastForwardBy(base::Seconds(1));
+  }
+}
+
+void RunReleaseWithLimit(base::TestMemoryConsumerRegistry* registry,
+                         DiscardableSharedMemoryManager* manager,
+                         base::test::TaskEnvironment* task_environment,
+                         int limit) {
+  registry->NotifyUpdateMemoryLimit(limit);
+  registry->NotifyReleaseMemory();
+  manager->FlushMemoryPressureTaskRunnerForTesting(
+      task_environment->QuitClosure());
+  task_environment->RunUntilQuit();
+}
+
+void RunModeratePressureCase(std::optional<std::string> fraction_param,
+                             size_t segment_count,
+                             bool unlock_segments,
+                             int limit,
+                             size_t expected_remaining_segments,
+                             bool expected_enforce_pending) {
+  base::test::ScopedFeatureList scoped_features;
+  if (fraction_param.has_value()) {
+    scoped_features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDiscardableModeratePressureLimit,
+        {{base::features::kCobaltDiscardableModeratePressureLimitFraction.name,
+          *fraction_param}});
+  } else {
+    scoped_features.InitAndDisableFeature(
+        base::features::kCobaltDiscardableModeratePressureLimit);
+  }
+
+  base::TestMemoryConsumerRegistry registry;
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  TestDiscardableSharedMemoryManager manager;
+
+  std::vector<std::unique_ptr<base::DiscardableSharedMemory>> segments;
+  ASSERT_NO_FATAL_FAILURE(AllocateSegments(
+      &manager, &task_environment, segment_count, unlock_segments, &segments));
+  const size_t seg_size = segments[0]->mapped_size();
+
+  RunReleaseWithLimit(&registry, &manager, &task_environment, limit);
+
+  EXPECT_EQ(seg_size * expected_remaining_segments,
+            manager.GetBytesAllocated());
+  EXPECT_EQ(expected_enforce_pending, manager.enforce_memory_policy_pending());
+  const size_t evicted_count = segment_count - expected_remaining_segments;
+  for (size_t i = 0; i < segment_count; ++i) {
+    EXPECT_EQ(i >= evicted_count, segments[i]->IsMemoryResident());
+  }
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, DisabledKeepsHalfLimit) {
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase(std::nullopt, 4, true, 50, 2, false));
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, UsesFractionParam) {
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase("0.25", 4, true, 50, 1, false));
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, ZeroFractionPurgesAll) {
+  ASSERT_NO_FATAL_FAILURE(RunModeratePressureCase("0", 2, true, 50, 0, false));
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, ClampsOutOfRangeFraction) {
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase("-0.5", 4, true, 50, 0, false));
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase("1.5", 4, true, 50, 2, false));
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, IgnoresZeroAndFullLimit) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndEnableFeatureWithParameters(
+      base::features::kCobaltDiscardableModeratePressureLimit,
+      {{base::features::kCobaltDiscardableModeratePressureLimitFraction.name,
+        "0.25"}});
+
+  base::TestMemoryConsumerRegistry registry;
+  base::test::TaskEnvironment task_environment{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  TestDiscardableSharedMemoryManager manager;
+
+  std::vector<std::unique_ptr<base::DiscardableSharedMemory>> segments;
+  ASSERT_NO_FATAL_FAILURE(
+      AllocateSegments(&manager, &task_environment, 4, true, &segments));
+  const size_t seg_size = segments[0]->mapped_size();
+
+  RunReleaseWithLimit(&registry, &manager, &task_environment, 100);
+  EXPECT_EQ(seg_size * 4, manager.GetBytesAllocated());
+
+  RunReleaseWithLimit(&registry, &manager, &task_environment, 0);
+  EXPECT_EQ(0u, manager.GetBytesAllocated());
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest, RespectsStricterLimit) {
+  {
+    base::test::ScopedFeatureList scoped_features;
+    scoped_features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDiscardableModeratePressureLimit,
+        {{base::features::kCobaltDiscardableModeratePressureLimitFraction.name,
+          "0.75"}});
+
+    base::TestMemoryConsumerRegistry registry;
+    base::test::TaskEnvironment task_environment{
+        base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+    TestDiscardableSharedMemoryManager manager;
+
+    std::vector<std::unique_ptr<base::DiscardableSharedMemory>> segments;
+    ASSERT_NO_FATAL_FAILURE(
+        AllocateSegments(&manager, &task_environment, 4, true, &segments));
+    const size_t seg_size = segments[0]->mapped_size();
+
+    // Drop usage to 3/4 (equals target_bytes at 0.75, still above 50% limit).
+    segments[0]->Unmap();
+    segments[0]->Close();
+    manager.ClientDeletedDiscardableSharedMemory(1, kInvalidUniqueID);
+
+    RunReleaseWithLimit(&registry, &manager, &task_environment, 50);
+
+    EXPECT_EQ(seg_size * 2, manager.GetBytesAllocated());
+    EXPECT_FALSE(manager.enforce_memory_policy_pending());
+  }
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase("0.25", 10, true, 10, 1, false));
+}
+
+TEST(DiscardableSharedMemoryManagerCobaltTest,
+     SchedulesEnforceWhenLockedSegmentsExceedLimit) {
+  ASSERT_NO_FATAL_FAILURE(
+      RunModeratePressureCase("0.25", 4, false, 50, 4, true));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace discardable_memory
