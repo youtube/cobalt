@@ -36,13 +36,9 @@ namespace cobalt::wasm {
 namespace {
 
 // The env of this thread, while it exists. The env sets the pointer when it
-// is created, and clears it when it is destroyed.
+// is created, and clears it when it is destroyed. An import's function finds
+// its env here (ForImport).
 constinit thread_local V8WasmEnv* current_env = nullptr;
-// Whether this thread has had an env. A thread has one instance in its life.
-// So an import's function, which can outlive its env, never meets the env
-// of another instance. If a thread may get a second env one day, the
-// function has to carry the id of its env (FromOptions, FromV8Info).
-constinit thread_local bool thread_had_env = false;
 
 v8::Local<v8::String> ToV8String(v8::Isolate* isolate, const char* text) {
   return v8::String::NewFromUtf8(isolate, text).ToLocalChecked();
@@ -66,8 +62,8 @@ std::string ExceptionText(v8::Isolate* isolate, const v8::TryCatch& try_catch) {
 std::unique_ptr<V8WasmEnv> V8WasmEnv::Create(
     v8::Local<v8::Context> context,
     scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
-  if (thread_had_env) {
-    return nullptr;
+  if (current_env) {
+    return nullptr;  // A thread has one env at a time.
   }
   return std::unique_ptr<V8WasmEnv>(
       new V8WasmEnv(context, std::move(task_runner)));
@@ -118,11 +114,6 @@ bool V8WasmEnv::AddImports(v8::Local<v8::Object> import_object) {
 }
 
 bool V8WasmEnv::Attach(v8::Local<v8::Object> instance, std::string* error) {
-  if (!GetWeakPtr()) {
-    // An import that ran too early has reported a fault (ForImport).
-    *error = "the guest module called an import while it was instantiated";
-    return false;
-  }
   v8::TryCatch try_catch(isolate_);
   v8::Local<v8::Value> exports;
   if (!instance->Get(context_.Get(isolate_), ToV8String(isolate_, "exports"))
@@ -137,8 +128,8 @@ bool V8WasmEnv::Attach(v8::Local<v8::Object> instance, std::string* error) {
   instance_.Reset(isolate_, instance);
   instance_.SetWeak(this, &V8WasmEnv::OnInstanceCollected,
                     v8::WeakCallbackType::kParameter);
-  // From now on the imports run, and the host can call the exports.
-  is_ready_ = true;
+  // The instance is ready: from now on the guest may call its imports
+  // (R14.7), and the host can call the exports.
   return true;
 }
 
@@ -161,8 +152,7 @@ V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
     : WasmEnv(std::move(task_runner)),
       isolate_(v8::Isolate::GetCurrent()),
       context_(isolate_, context) {
-  DCHECK(!thread_had_env);
-  thread_had_env = true;
+  DCHECK(!current_env);
   current_env = this;
 }
 
@@ -234,25 +224,10 @@ base::span<uint8_t> V8WasmEnv::GetMemory(uint32_t address, uint32_t size) {
 }
 
 // static
-V8WasmEnv* V8WasmEnv::FromOptions(const v8::FastApiCallbackOptions&) {
-  return ForImport();
-}
-
-// static
-V8WasmEnv* V8WasmEnv::FromV8Info(const v8::FunctionCallbackInfo<v8::Value>&) {
-  return ForImport();
-}
-
-// static
 V8WasmEnv* V8WasmEnv::ForImport() {
   V8WasmEnv* env = current_env;
   if (!env || !env->GetWeakPtr()) {
-    return nullptr;  // The env is gone, or the instance is dead.
-  }
-  if (!env->is_ready_) {
-    // The start function of the module calls an import.
-    env->Fault();
-    return nullptr;
+    return nullptr;  // The thread has no env, or its instance is dead.
   }
   return env;
 }

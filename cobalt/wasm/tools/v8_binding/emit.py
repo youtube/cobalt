@@ -102,11 +102,9 @@ def sources_gni(gen_dir):
 # lines.
 #
 # How a binding function finds the env of the instance whose guest code made
-# the call (E5.2, steps 1 to 3): one function for the fast function of an
-# import, which gets `options_` from V8, and one for the slow function, which
-# gets `info_`.
-_FIND_ENV_FAST = 'V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);'
-_FIND_ENV_SLOW = 'V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);'
+# the call (E5.2, steps 1 and 2). The fast function of an import and the slow
+# one find it in the same way: it is the env of the thread.
+_FIND_ENV = 'V8WasmEnv* env_ = V8WasmEnv::ForImport();'
 # The class that makes one call of one export (E6.2).
 _EXPORT_CALL = 'V8WasmEnv::ExportCall'
 
@@ -203,9 +201,11 @@ def _fast_function(function):
   """V8 calls it straight from the guest's code, with the Wasm values."""
   result = _result_type(function)
   params = _raw_params(function)
+  # V8 can also pass a v8::FastApiCallbackOptions& as the last parameter.
+  # The function has none: it would get the isolate and the data of the
+  # function there, and it uses neither.
   fast_params = (['v8::Local<v8::Object> receiver_'] +
-                 ['%s %s' % param for param in params] +
-                 ['v8::FastApiCallbackOptions& options_'])
+                 ['%s %s' % param for param in params])
   call = 'raw::%s(%s);' % (function['raw_function'],
                            ', '.join(['*env_'] + [name for _, name in params]))
   return [
@@ -213,7 +213,7 @@ def _fast_function(function):
       (function['namespace'], function['name'], _wasm_type(function)),
       '%s %s(%s) {' %
       (result, function['raw_function'], ', '.join(fast_params)),
-      _FIND_ENV_FAST,
+      _FIND_ENV,
       'if (!env_) {',
       'return%s;' % ('' if result == 'void' else ' 0'),
       '}',
@@ -249,7 +249,7 @@ def _slow_function(function):
         'shut the',
         '// instance down.',
     ]
-  out += [_FIND_ENV_SLOW, 'if (!env_) {']
+  out += [_FIND_ENV, 'if (!env_) {']
   if result != 'void':
     out.append('SetResult(info_, %s{0});' % result)
   out += ['return;', '}']

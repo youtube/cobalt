@@ -486,8 +486,7 @@ A raw header is included as the binding description names it. The binding table 
 
 | Name | Used for |
 |---|---|
-| `V8WasmEnv::FromOptions(options_)` | steps 1 to 3 of E5.2 in the fast function of an import: the env, or null |
-| `V8WasmEnv::FromV8Info(info_)` | the same in the slow function of an import |
+| `V8WasmEnv::ForImport()` | steps 1 and 2 of E5.2, in the fast function of an import and in the slow one: the env, or null |
 | `ArgFromV8(context_, info_[i], &p)`, `SetResult(info_, value)` | the arguments and the result of an import, in its slow function |
 | `V8WasmEnv::ExportCall call_(env, V8Export::<name>)`, `call_.isolate()`, `call_.Run`, `RunI32`, `RunI64`, `RunF32`, `RunF64` | a raw export function |
 | `ArgToV8(call_.isolate(), p)` | the arguments of an export |
@@ -510,7 +509,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  V8WasmEnv* env_ = V8WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -520,7 +519,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 }
 ```
 
-Its fast function, in the same file, gets the env with `V8WasmEnv::FromOptions(options_)` and calls the raw function. The slow function of `cobalt_player.get_info` has the parameter `info` of the binding description next to its own `info_`: a name that the generator adds ends in an underscore, and no name of the description does (G11.3).
+Its fast function, in the same file, gets the env in the same way, and calls the raw function. The slow function of `cobalt_player.get_info` has the parameter `info` of the binding description next to its own `info_`: a name that the generator adds ends in an underscore, and no name of the description does (G11.3).
 
 No export of the source tree has a result: `cobalt/wasm/gen/v8/v8_export_binding.cc` has the run functions only. This raw function is from the `v8_export_binding.cc` that the generator writes when `app` (10.2 of the specification) is among the IDL files:
 

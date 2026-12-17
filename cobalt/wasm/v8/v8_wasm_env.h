@@ -28,8 +28,6 @@
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-context.h"
-#include "v8/include/v8-fast-api-calls.h"
-#include "v8/include/v8-function-callback.h"
 #include "v8/include/v8-function.h"
 #include "v8/include/v8-isolate.h"
 #include "v8/include/v8-local-handle.h"
@@ -44,7 +42,7 @@
 
 namespace cobalt::wasm {
 
-// The env of an instance in V8. A thread has one instance in its life.
+// The env of an instance in V8. A thread has one instance at a time.
 //
 // The env does not keep the instance alive. Whoever holds the
 // WebAssembly.Instance object, or a thing that belongs to it, such as one of
@@ -59,7 +57,7 @@ class V8WasmEnv final : public WasmEnv {
   // 1. Creates the env of the instance that is about to be made in
   // `context`, on the current thread, which becomes the thread of the
   // instance. `task_runner` runs tasks on that thread. Returns null if the
-  // thread has an env, or has had one.
+  // thread has an env already: a thread has one at a time.
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
       scoped_refptr<base::SingleThreadTaskRunner> task_runner);
@@ -71,11 +69,16 @@ class V8WasmEnv final : public WasmEnv {
   [[nodiscard]] bool AddImports(v8::Local<v8::Object> import_object);
 
   // 3. Takes the memory and the function of every export from `instance`,
-  // the WebAssembly.Instance that V8 has made, starts to watch it, and marks
-  // the instance ready. Returns false, with the reason in `*error`, if the
-  // guest module has called an import while it was instantiated, or if it
-  // does not export its memory and every export of the IDL files (R14.6).
-  // The embedder then destroys the env.
+  // the WebAssembly.Instance that V8 has made, and starts to watch it. The
+  // instance is ready then: the guest may call its imports from now on, and
+  // the host can call its exports. Returns false, with the reason in
+  // `*error`, if the instance does not export its memory and every export
+  // of the IDL files (R14.6). The embedder then destroys the env.
+  //
+  // A guest module does not call an import while it is instantiated
+  // (R14.7): the guest and the page ensure that, and nothing here checks
+  // it. Such an import would run on an env that has no memory and no
+  // exports yet.
   [[nodiscard]] bool Attach(v8::Local<v8::Object> instance, std::string* error);
 
   ~V8WasmEnv() override;
@@ -83,19 +86,17 @@ class V8WasmEnv final : public WasmEnv {
   // WasmEnv:
   base::span<uint8_t> GetMemory(uint32_t address, uint32_t size) override;
 
-  // For the import binding: the env of the instance whose import is called,
-  // or null if the import must not run (R15.5): the instance is dead or gone.
-  // An import that the guest calls before the instance is instantiated in
-  // full is a fault, and does not run either. FromOptions() is for the fast
-  // function of an import, and FromV8Info() for the slow one.
+  // For the import binding, in the fast function of an import and in the
+  // slow one: the env of the instance whose import is called, or null if
+  // the import must not run (R15.5). It is the env of the thread, or null if
+  // the thread has none, or if its instance is dead.
   //
-  // Both give the env of the thread. In this version they do not use what V8
-  // passes to the function: an import's function can outlive its env, but
-  // the thread never gets another one, so the function can only meet its
-  // own. If a thread can get a second env one day, the function has to carry
-  // the id of its env as its data, and these two read it.
-  static V8WasmEnv* FromOptions(const v8::FastApiCallbackOptions& options);
-  static V8WasmEnv* FromV8Info(const v8::FunctionCallbackInfo<v8::Value>& info);
+  // An import's function has no data of its own: it finds the env through
+  // the thread, and gets nothing from V8 that names it. So a function that
+  // is left of an instantiation that failed finds the env of a later
+  // instance of the thread: script is not given such a function, and is
+  // trusted not to call one.
+  static V8WasmEnv* ForImport();
 
   // For the export binding: one call of one export. A raw export function
   // makes one, converts its arguments, and calls one of the Run functions.
@@ -154,9 +155,6 @@ class V8WasmEnv final : public WasmEnv {
   V8WasmEnv(v8::Local<v8::Context> context,
             scoped_refptr<base::SingleThreadTaskRunner> task_runner);
 
-  // What FromOptions() and FromV8Info() share.
-  static V8WasmEnv* ForImport();
-
   // Takes the memory and the functions of the exports from `exports`, the
   // exports object of the instance.
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
@@ -166,9 +164,6 @@ class V8WasmEnv final : public WasmEnv {
 
   v8::Isolate* const isolate_;
   v8::Global<v8::Context> context_;
-  // Whether the instance is instantiated in full. Until then its imports do
-  // not run.
-  bool is_ready_ = false;
 
   // The WebAssembly.Instance, once it is attached. The handle is weak: it
   // does not keep the instance alive, and V8 calls OnInstanceCollected()
