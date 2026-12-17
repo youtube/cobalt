@@ -92,6 +92,7 @@ component("wm") {
   deps = [
     "//cc/paint",
     "//skia",
+    "//skia:buildflags",
     "//ui/base/ime",
     "//ui/compositor_extra",
     "//ui/events/platform",
@@ -168,6 +169,7 @@ test("wm_unittests") {
     "//base/test:test_support",
     "//mojo/core/embedder",
     "//skia",
+    "//skia:buildflags",
     "//testing/gtest",
     "//ui/aura:test_support",
     "//ui/base",

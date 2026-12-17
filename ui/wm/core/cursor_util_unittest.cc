@@ -9,6 +9,7 @@
 
 #include "base/compiler_specific.h"
 #include "base/numerics/safe_conversions.h"
+#include "skia/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -25,7 +26,9 @@
 namespace wm {
 namespace {
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 using ::ui::mojom::CursorType;
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 // Parameterized test for cursor bitmaps with premultiplied and unpremultiplied
 // alpha.
@@ -82,6 +85,7 @@ TEST_P(CursorUtilTest, ScaleAndRotate) {
 
 INSTANTIATE_TEST_SUITE_P(All, CursorUtilTest, testing::Bool());
 
+#if BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 TEST(CursorUtil, GetCursorData) {
   // Data from `kNormalCursorResourceData` and `kLargeCursorResourceData`.
   constexpr struct {
@@ -237,6 +241,7 @@ TEST(CursorUtil, GetCursorDataWithColor) {
     EXPECT_FALSE(has_not_found_color);
   }
 }
+#endif  // BUILDFLAG(SKIA_SUPPORT_SKOTTIE)
 
 }  // namespace
 }  // namespace wm
