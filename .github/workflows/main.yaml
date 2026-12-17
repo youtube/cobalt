@@ -1069,57 +1069,7 @@ jobs:
         env:
           TARGETS: ${{ steps.expected-targets.outputs.targets }}
         shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s globstar nullglob
-
-          failed=0
-          xmls=()
-          logs=()
-          outcomes=()
-
-          while read -r name shards required; do
-            if [[ -z "${name}" ]]; then
-              continue
-            fi
-            target_xmls=(results/**/"${name}"*.xml)
-            xmls+=("${target_xmls[@]}")
-
-            if (( ${#target_xmls[@]} == shards )) && ! grep -q -e '<failure' -e '<error' "${target_xmls[@]}"; then
-              outcomes+=("${name} success")
-              continue
-            fi
-
-            outcomes+=("${name} failure")
-            logs+=(results/**/"${name}"*{log.txt,.log,logcat.txt,symbolized_crash.txt})
-            if [[ "${required}" == "true" ]]; then
-              level="error"
-              failed=1
-            else
-              level="warning"
-            fi
-            msg="${name} has failed tests or missing results (found ${#target_xmls[@]} of ${shards} result xmls)."
-            echo "::${level}::${msg}"
-            echo "- **${level}**: ${msg}" >> "${GITHUB_STEP_SUMMARY}"
-          done <<< "${TARGETS}"
-
-          write_output() {
-            local key="$1"
-            shift
-            if (( $# == 0 )); then
-              return 0
-            fi
-            {
-              echo "${key}<<EOF"
-              printf '%s\n' "$@"
-              echo "EOF"
-            } >> "${GITHUB_OUTPUT}"
-          }
-
-          write_output xmls "${xmls[@]}"
-          write_output logs "${logs[@]}"
-          write_output outcomes "${outcomes[@]}"
-          exit "${failed}"
+        run: python3 .github/workflows/main/find_failed_tests.py
       - name: Test Results
         if: ${{ !cancelled() && steps.find.outputs.xmls != '' }}
         continue-on-error: true
