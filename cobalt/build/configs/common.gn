@@ -114,3 +114,6 @@ use_mold = false
 # Disable Media Remoting (Casting / Remoter Mojo endpoints) for Cobalt.
 enable_media_remoting = false
 enable_media_remoting_rpc = false
+
+# Disable Skia PDF support on Cobalt (omits Skia PDF and HarfBuzz subsetting).
+skia_support_pdf = false

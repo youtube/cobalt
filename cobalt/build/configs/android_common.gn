@@ -13,3 +13,7 @@ media_use_opensles = true
 # TODO: b/553853122 - //starboard/android/shared/posix_emu/include breaks
 # the build when use_unified_system_module is true (the default).
 use_unified_system_module = false
+
+# Disable printing support on Android (also disables Skia PDF and HarfBuzz
+# subsetting).
+enable_printing = false
