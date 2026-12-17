@@ -99,6 +99,52 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8OptimizeForSize);
 // CRITICAL memory pressure GCs.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8FlushCodeOnCriticalMemoryPressure);
 
+// Target V8 JavaScript compilation tier for CobaltV8CompilationProfile.
+enum class CobaltV8CompilerTier {
+  // Do not override V8's default compiler tier flags.
+  kDefault,
+  // Interpreter only (--jitless). Note: --jitless also disables WebAssembly
+  // unless DrumBrake is built.
+  kJitless,
+  // Ignition + Sparkplug baseline JIT only (--no-jitless
+  // --no-disable-optimizing-compilers --sparkplug [--no-maglev] --no-turbofan).
+  // Leaves WebAssembly optimizing compilers unaffected.
+  kSparkplug,
+  // Ignition + Sparkplug + Maglev without TurboFan (--no-jitless
+  // --no-disable-optimizing-compilers --sparkplug --maglev --no-turbofan).
+  // Ignored on builds without Maglev support so devices do not silently fall
+  // back to Sparkplug-only.
+  kMaglev,
+  // Explicit full JIT (--no-jitless --no-disable-optimizing-compilers
+  // --sparkplug [--maglev] --turbofan).
+  kFull,
+};
+
+// When enabled, configures V8's JavaScript compilation target and code-flushing
+// policy via Finch/Mendel parameters. Disabled by default (preserving V8's
+// default pipeline and flushing policy).
+//
+// Parameters (all default to leaving V8's behavior unchanged):
+//   - "v8_compiler_tier": "default" | "jitless" | "sparkplug" | "maglev" |
+//     "full".
+//   - "v8_flush_baseline_code": When true (and JIT is active), enables
+//     --flush-baseline-code so idle Sparkplug baseline code is reclaimed on GC.
+//   - "v8_flush_code_old_time_seconds": When 0 (default) or negative, leaves
+//     V8's default GC-age code flushing unchanged. When > 0, enables
+//     --flush-code-based-on-time and sets --bytecode-old-time=<seconds>,
+//     clamped to 65535 (V8's uint16_t SharedFunctionInfo::age saturation cap).
+//
+// Example ("Maglev + Flush" arm):
+//   --enable-features=CobaltV8CompilationProfile:v8_compiler_tier/maglev/v8_flush_baseline_code/true/v8_flush_code_old_time_seconds/30
+//
+// Example ("Full JIT + Flush" arm):
+//   --enable-features=CobaltV8CompilationProfile:v8_flush_baseline_code/true/v8_flush_code_old_time_seconds/30
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8CompilationProfile);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(CobaltV8CompilerTier,
+                                       kCobaltV8CompilerTier);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kCobaltV8FlushBaselineCode);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltV8FlushCodeOldTimeSeconds);
+
 // When enabled, overrides the compositor skewport target times, which control
 // speculative pre-rastering of offscreen tiles. When disabled, the upstream
 // Chromium defaults apply (1.0 software raster / 0.2 GPU raster). Both params

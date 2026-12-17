@@ -183,6 +183,38 @@ BASE_FEATURE(kCobaltV8FlushCodeOnCriticalMemoryPressure,
              "CobaltV8FlushCodeOnCriticalMemoryPressure",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kCobaltV8CompilationProfile,
+             "CobaltV8CompilationProfile",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+constexpr FeatureParam<CobaltV8CompilerTier>::Option
+    kCobaltV8CompilerTierOptions[] = {
+        {CobaltV8CompilerTier::kDefault, "default"},
+        {CobaltV8CompilerTier::kJitless, "jitless"},
+        {CobaltV8CompilerTier::kSparkplug, "sparkplug"},
+        {CobaltV8CompilerTier::kMaglev, "maglev"},
+        {CobaltV8CompilerTier::kFull, "full"},
+};
+
+BASE_FEATURE_ENUM_PARAM(CobaltV8CompilerTier,
+                        kCobaltV8CompilerTier,
+                        &kCobaltV8CompilationProfile,
+                        "v8_compiler_tier",
+                        CobaltV8CompilerTier::kDefault,
+                        &kCobaltV8CompilerTierOptions);
+
+BASE_FEATURE_PARAM(bool,
+                   kCobaltV8FlushBaselineCode,
+                   &kCobaltV8CompilationProfile,
+                   "v8_flush_baseline_code",
+                   false);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltV8FlushCodeOldTimeSeconds,
+                   &kCobaltV8CompilationProfile,
+                   "v8_flush_code_old_time_seconds",
+                   0);
+
 // Enabled by default, except on Android where the upstream Chromium defaults
 // are kept until a dedicated experiment has been run there. The memory and
 // performance tradeoff of collapsing the skewport was only validated on TV

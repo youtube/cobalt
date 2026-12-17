@@ -47,6 +47,14 @@
 #include "v8/include/v8-initialization.h"
 #include "v8/include/v8-snapshot.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+#include <limits>
+
+#include "base/logging.h"
+#include "base/strings/string_number_conversions.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/apk_assets.h"
@@ -295,6 +303,99 @@ void SetDefaultEnabledFeatureFlags() {
   SetV8Flags("--js-explicit-resource-management");
   SetV8Flags("--js-regexp-escape");
 }
+
+#if BUILDFLAG(IS_COBALT)
+std::vector<std::string> BuildCobaltV8CompilationProfileFlags(bool has_jit,
+                                                              bool has_maglev) {
+  if (!base::FeatureList::IsEnabled(
+          base::features::kCobaltV8CompilationProfile)) {
+    return {};
+  }
+
+  std::vector<std::string> flags;
+  const auto tier = base::features::kCobaltV8CompilerTier.Get();
+  const bool effective_jit =
+      has_jit && tier != base::features::CobaltV8CompilerTier::kJitless;
+
+  switch (tier) {
+    case base::features::CobaltV8CompilerTier::kDefault:
+      break;
+    case base::features::CobaltV8CompilerTier::kJitless:
+      if (has_jit) {
+        flags.emplace_back("--jitless");
+      }
+      break;
+    case base::features::CobaltV8CompilerTier::kSparkplug:
+      if (has_jit) {
+        flags.emplace_back("--no-jitless");
+        flags.emplace_back("--no-disable-optimizing-compilers");
+        flags.emplace_back("--sparkplug");
+        if (has_maglev) {
+          flags.emplace_back("--no-maglev");
+        }
+        flags.emplace_back("--no-turbofan");
+      } else {
+        LOG(WARNING)
+            << "CobaltV8CompilationProfile: ignoring v8_compiler_tier=sparkplug"
+               " on a jitless V8 build.";
+      }
+      break;
+    case base::features::CobaltV8CompilerTier::kMaglev:
+      if (has_jit && has_maglev) {
+        flags.emplace_back("--no-jitless");
+        flags.emplace_back("--no-disable-optimizing-compilers");
+        flags.emplace_back("--sparkplug");
+        flags.emplace_back("--maglev");
+        flags.emplace_back("--no-turbofan");
+      } else {
+        LOG(WARNING)
+            << "CobaltV8CompilationProfile: ignoring v8_compiler_tier=maglev"
+               " because Maglev is not enabled in this V8 build.";
+      }
+      break;
+    case base::features::CobaltV8CompilerTier::kFull:
+      if (has_jit) {
+        flags.emplace_back("--no-jitless");
+        flags.emplace_back("--no-disable-optimizing-compilers");
+        flags.emplace_back("--sparkplug");
+        if (has_maglev) {
+          flags.emplace_back("--maglev");
+        }
+        flags.emplace_back("--turbofan");
+      } else {
+        LOG(WARNING)
+            << "CobaltV8CompilationProfile: ignoring v8_compiler_tier=full"
+               " on a jitless V8 build.";
+      }
+      break;
+  }
+
+  if (effective_jit && base::features::kCobaltV8FlushBaselineCode.Get()) {
+    flags.emplace_back("--flush-baseline-code");
+  }
+
+  const int flush_old_time_seconds =
+      base::features::kCobaltV8FlushCodeOldTimeSeconds.Get();
+  if (flush_old_time_seconds > 0) {
+    // V8 stores SharedFunctionInfo::age as uint16_t (saturating at 65535);
+    // values above UINT16_MAX would silently prevent code from ever aging out.
+    constexpr int kMaxBytecodeOldTimeSeconds =
+        static_cast<int>(std::numeric_limits<uint16_t>::max());
+    const int clamped_seconds =
+        std::min(flush_old_time_seconds, kMaxBytecodeOldTimeSeconds);
+    if (clamped_seconds != flush_old_time_seconds) {
+      LOG(WARNING) << "CobaltV8CompilationProfile: clamping "
+                      "v8_flush_code_old_time_seconds from "
+                   << flush_old_time_seconds << " to " << clamped_seconds;
+    }
+    flags.emplace_back("--flush-code-based-on-time");
+    flags.push_back("--bytecode-old-time=" +
+                    base::NumberToString(clamped_seconds));
+  }
+
+  return flags;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Sets feature controlled V8 flags.
 void SetFeatureFlags() {
@@ -561,6 +662,26 @@ void SetFeatureFlags() {
   SetV8FlagsIfOverridden(features::kWebAssemblyInliningCallIndirect,
                          "--wasm-inlining-call-indirect",
                          "--no-wasm-inlining-call-indirect");
+
+#if BUILDFLAG(IS_COBALT)
+  // Applied after Chromium's individual V8* compiler/flush features (and before
+  // explicit --js-flags in SetFlags()) so CobaltV8CompilationProfile takes
+  // precedence over default Finch overrides while still allowing CLI overrides.
+#if defined(COBALT_V8_HAS_JIT)
+  constexpr bool kCobaltV8HasJit = true;
+#else
+  constexpr bool kCobaltV8HasJit = false;
+#endif
+#if defined(COBALT_V8_HAS_MAGLEV)
+  constexpr bool kCobaltV8HasMaglev = true;
+#else
+  constexpr bool kCobaltV8HasMaglev = false;
+#endif
+  for (const std::string& flag : BuildCobaltV8CompilationProfileFlags(
+           kCobaltV8HasJit, kCobaltV8HasMaglev)) {
+    v8::V8::SetFlagsFromString(flag.c_str(), flag.size());
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 }  // namespace
@@ -751,5 +872,14 @@ V8SnapshotFileType GetLoadedSnapshotFileType() {
 }
 
 #endif  // defined(V8_USE_EXTERNAL_STARTUP_DATA)
+
+#if BUILDFLAG(IS_COBALT)
+// static
+std::vector<std::string>
+V8Initializer::GetCobaltV8CompilationProfileFlagsForTesting(bool has_jit,
+                                                            bool has_maglev) {
+  return BuildCobaltV8CompilationProfileFlags(has_jit, has_maglev);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace gin
