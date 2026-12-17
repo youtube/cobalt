@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "base/containers/contains.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/string.h"
 #include "starboard/media.h"
 #include "starboard/tvos/shared/media/drm_system_platform.h"
@@ -30,8 +31,8 @@ bool MediaIsKeySystemSupported(SbMediaVideoCodec video_codec,
   }
 
   constexpr std::string_view kSupportedWidevineSystems[] = {
-      "com.youtube.widevine.l3",
-      "com.youtube.widevine.forcehdcp",
+      kWidevineL3KeySystem,
+      kWidevineForceHdcpKeySystem,
   };
 
   if (base::Contains(kSupportedWidevineSystems, key_system)) {

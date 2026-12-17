@@ -444,7 +444,7 @@ public class MediaDrmBridge {
 
     mMediaDrm.setPropertyString("privacyMode", "disable");
     mMediaDrm.setPropertyString("sessionSharing", "enable");
-    if (keySystem.equals("com.youtube.widevine.l3")
+    if (keySystem.equals(KeySystems.WIDEVINE_L3_KEY_SYSTEM)
         && !mMediaDrm.getPropertyString("securityLevel").equals("L3")) {
       mMediaDrm.setPropertyString("securityLevel", "L3");
     }

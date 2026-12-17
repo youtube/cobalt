@@ -24,6 +24,7 @@
 
 #include "build/build_config.h"
 #include "starboard/common/check_op.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/instance_counter.h"
 #include "starboard/common/log.h"
 #include "starboard/common/once.h"
@@ -43,7 +44,6 @@ namespace starboard {
 namespace {
 
 const int kInitializationVectorSize = 16;
-const char* kWidevineKeySystems[] = {"com.widevine", "com.widevine.alpha"};
 const char kWidevineStorageFileName[] = "wvcdm.dat";
 
 // Key usage may be blocked due to incomplete HDCP authentication which could
@@ -279,13 +279,11 @@ bool DrmSystemWidevine::IsKeySystemSupported(const char* key_system) {
   }
   SB_DCHECK_EQ(mime_type->type(), "key_system");
 
-  for (auto wv_key_system : kWidevineKeySystems) {
-    if (mime_type->subtype() == wv_key_system) {
-      return mime_type->ValidateStringParameter(kMimeParamEncryptionScheme,
-                                                "cenc|cbcs|cbcs-1-9");
-    }
+  if (!IsWidevineDefaultKeySystem(mime_type->subtype())) {
+    return false;
   }
-  return false;
+  return mime_type->ValidateStringParameter(kMimeParamEncryptionScheme,
+                                            "cenc|cbcs|cbcs-1-9");
 }
 
 // static

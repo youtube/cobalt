@@ -16,7 +16,7 @@
 #include "starboard/android/shared/drm_system.h"
 // clang-format on
 
-#include "starboard/android/shared/media_common.h"
+#include "starboard/common/drm.h"
 
 SbDrmSystem SbDrmCreateSystem(
     const char* key_system,
@@ -27,8 +27,8 @@ SbDrmSystem SbDrmCreateSystem(
     SbDrmServerCertificateUpdatedFunc server_certificate_updated_callback,
     SbDrmSessionClosedFunc session_closed_callback) {
   using starboard::DrmSystem;
-  using starboard::IsWidevineL1;
-  using starboard::IsWidevineL3;
+  using starboard::IsWidevineDefaultKeySystem;
+  using starboard::IsWidevineL3KeySystem;
 
   if (!update_request_callback || !session_updated_callback ||
       !key_statuses_changed_callback || !server_certificate_updated_callback ||
@@ -36,7 +36,8 @@ SbDrmSystem SbDrmCreateSystem(
     return kSbDrmSystemInvalid;
   }
 
-  if (!IsWidevineL1(key_system) && !IsWidevineL3(key_system)) {
+  if (!IsWidevineDefaultKeySystem(key_system) &&
+      !IsWidevineL3KeySystem(key_system)) {
     return kSbDrmSystemInvalid;
   }
 

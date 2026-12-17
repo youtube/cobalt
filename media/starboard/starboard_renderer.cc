@@ -35,6 +35,7 @@
 #include "media/base/video_codecs.h"
 #include "media/starboard/buildflags.h"
 #include "media/starboard/decoder_buffer_allocator.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
 #include "starboard/common/player.h"
@@ -1481,7 +1482,7 @@ bool StarboardRenderer::IsSecondaryVideoProtected() const {
     return false;
   }
   const auto key_system = cdm_context_->GetKeySystem();
-  return key_system == "com.widevine" || key_system == "com.widevine.alpha";
+  return key_system && starboard::IsWidevineDefaultKeySystem(*key_system);
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 

@@ -35,6 +35,7 @@
 #include "starboard/android/shared/drm_session_id_mapper.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/media_drm_bridge.h"
+#include "starboard/common/drm.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/span.h"
 #include "starboard/shared/starboard/thread_checker.h"
@@ -107,7 +108,7 @@ class DrmSystem : public ::SbDrmSystemPrivate, public MediaDrmBridge::Host {
   void OnInsufficientOutputProtection();
 
   bool require_secured_decoder() const {
-    return IsWidevineL1(key_system_.c_str());
+    return IsWidevineDefaultKeySystem(key_system_);
   }
 
   // Return true when the drm system is ready for secure input buffers.

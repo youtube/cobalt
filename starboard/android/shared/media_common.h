@@ -48,15 +48,6 @@ constexpr jint COLOR_TRANSFER_ST2084 = 6;
 // implies that HDR playback should not be attempted.
 constexpr jint COLOR_VALUE_UNKNOWN = -1;
 
-inline bool IsWidevineL1(const char* key_system) {
-  return strcmp(key_system, "com.widevine") == 0 ||
-         strcmp(key_system, "com.widevine.alpha") == 0;
-}
-
-inline bool IsWidevineL3(const char* key_system) {
-  return strcmp(key_system, "com.youtube.widevine.l3") == 0;
-}
-
 // Map a supported |SbMediaAudioCodec| into its corresponding mime type
 // string.  Returns |nullptr| if |audio_codec| is not supported.
 // On return, |is_passthrough| will be set to true if the codec should be played
