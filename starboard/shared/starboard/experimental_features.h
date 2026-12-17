@@ -186,31 +186,6 @@ inline const char* ToString(NdkAudioMode mode) {
   return "unknown";
 }
 
-// Modes for Media.VideoPrerollTimeoutMode: what ends video preroll once the
-// preroll timeout of the video decoder has expired with too few decoded
-// frames.
-enum class VideoPrerollTimeoutMode {
-  // A poll every 25 ms that looks for one decoded frame.
-  kPoll = 0,  // Must stay 0: matches the experiment "unset" sentinel.
-  // As kPoll, and also the next decoded frame, as soon as it is decoded.
-  kEvent = 1,
-  // As kEvent, but two decoded frames are required, or one if a second
-  // doesn't come within about 50 ms.
-  kEventTwoFrames = 2,
-};
-
-inline const char* ToString(VideoPrerollTimeoutMode mode) {
-  switch (mode) {
-    case VideoPrerollTimeoutMode::kPoll:
-      return "poll";
-    case VideoPrerollTimeoutMode::kEvent:
-      return "event";
-    case VideoPrerollTimeoutMode::kEventTwoFrames:
-      return "event_two_frames";
-  }
-  return "unknown";
-}
-
 // -----------------------------------------------------------------------------
 // Experimental Feature Key Constants
 // -----------------------------------------------------------------------------
@@ -321,11 +296,13 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaVideoDecoderInitialPrerollCount(
         "Media.VideoDecoderInitialPrerollCount");
 
-// Selects what ends video preroll once the preroll timeout of the video
-// decoder has expired with too few decoded frames.  The int value maps to
-// `VideoPrerollTimeoutMode`.
-inline constexpr ExperimentalFeatureKey<int> kMediaVideoPrerollTimeoutMode(
-    "Media.VideoPrerollTimeoutMode");
+// The number of decoded frames that ends video preroll once the preroll
+// timeout of the video decoder has expired.  With N >= 1, preroll ends as soon
+// as N frames are decoded, or with fewer if no new frame comes for about
+// 50 ms.  When unset or <= 0, a poll every 25 ms ends preroll when it finds a
+// decoded frame.
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaVideoPrerollTimeoutFrameCount("Media.VideoPrerollTimeoutFrameCount");
 
 inline constexpr ExperimentalFeatureKey<int>
     kMediaVideoRendererMinDecodedFrames("Media.VideoRendererMinDecodedFrames");

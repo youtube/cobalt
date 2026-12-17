@@ -49,11 +49,6 @@ constexpr int64_t kFrameDurationUsec = 33'000;
 // How long to wait for something that is expected to happen.
 constexpr int64_t kWaitUsec = 5'000'000;
 
-constexpr int kModePoll = static_cast<int>(VideoPrerollTimeoutMode::kPoll);
-constexpr int kModeEvent = static_cast<int>(VideoPrerollTimeoutMode::kEvent);
-constexpr int kModeEventTwoFrames =
-    static_cast<int>(VideoPrerollTimeoutMode::kEventTwoFrames);
-
 class FakeVideoDecoder : public VideoDecoder {
  public:
   FakeVideoDecoder(size_t preroll_frame_count, int64_t preroll_timeout)
@@ -143,13 +138,13 @@ class VideoRendererImplTest : public ::testing::Test {
     video_renderer_.reset();
   }
 
-  void CreateRenderer(int preroll_timeout_mode,
+  void CreateRenderer(std::optional<int> preroll_timeout_frame_count,
                       size_t preroll_frame_count = kPrerollFrameCount,
                       int64_t preroll_timeout = kPrerollTimeoutUsec) {
     ExperimentalFeatures::Map settings;
-    if (preroll_timeout_mode != kModePoll) {
-      settings[std::string(kMediaVideoPrerollTimeoutMode.key())] =
-          static_cast<int64_t>(preroll_timeout_mode);
+    if (preroll_timeout_frame_count.has_value()) {
+      settings[std::string(kMediaVideoPrerollTimeoutFrameCount.key())] =
+          static_cast<int64_t>(*preroll_timeout_frame_count);
     }
     auto decoder = std::make_unique<FakeVideoDecoder>(preroll_frame_count,
                                                       preroll_timeout);
@@ -237,18 +232,19 @@ class VideoRendererImplTest : public ::testing::Test {
   int64_t next_frame_timestamp_ = 0;
 };
 
-class VideoRendererImplPrerollTimeoutTest
+class VideoRendererImplPrerollTimeoutUnsetTest
     : public VideoRendererImplTest,
-      public ::testing::WithParamInterface<int> {};
+      public ::testing::WithParamInterface<std::optional<int>> {};
 
 // The tests below that tell a frame event from a poll by the time are only
 // conclusive when the test thread wasn't held up for most of a poll interval.
 // They repeat the scenario until it is conclusive.
 constexpr int kMaxAttempts = 20;
 
-// 0 frames when the timeout expires, a frame a little later: preroll ends at
-// the next poll, not when the frame is decoded.  An unknown mode is mode 0.
-TEST_P(VideoRendererImplPrerollTimeoutTest, PollModeWaitsForThePoll) {
+// 0 frames when the timeout expires, a frame a little later: when
+// Media.VideoPrerollTimeoutFrameCount is unset, 0, or negative, preroll ends at
+// the next poll, not when the frame is decoded.
+TEST_P(VideoRendererImplPrerollTimeoutUnsetTest, WaitsForThePoll) {
   CreateRenderer(GetParam());
 
   bool conclusive = false;
@@ -272,22 +268,24 @@ TEST_P(VideoRendererImplPrerollTimeoutTest, PollModeWaitsForThePoll) {
   EXPECT_TRUE(conclusive);
 }
 
-INSTANTIATE_TEST_SUITE_P(PollModes,
-                         VideoRendererImplPrerollTimeoutTest,
-                         ::testing::Values(kModePoll, 3, -1));
+INSTANTIATE_TEST_SUITE_P(UnsetOrNonPositiveFrameCount,
+                         VideoRendererImplPrerollTimeoutUnsetTest,
+                         ::testing::Values<std::optional<int>>(std::nullopt,
+                                                               0,
+                                                               -1));
 
-class VideoRendererImplPrerollEventTest
+class VideoRendererImplPrerollFrameCountTest
     : public VideoRendererImplTest,
       public ::testing::WithParamInterface<int> {};
 
-INSTANTIATE_TEST_SUITE_P(EventModes,
-                         VideoRendererImplPrerollEventTest,
-                         ::testing::Values(kModeEvent, kModeEventTwoFrames));
+INSTANTIATE_TEST_SUITE_P(PositiveFrameCounts,
+                         VideoRendererImplPrerollFrameCountTest,
+                         ::testing::Values(1, 2, 3));
 
-// The same input as above with mode 1: preroll ends when the frame is decoded,
-// before the poll.
-TEST_F(VideoRendererImplTest, EventModeEndsPrerollOnTheFrame) {
-  CreateRenderer(kModeEvent);
+// The same input as above with frame count 1: preroll ends when the frame is
+// decoded, before the poll.
+TEST_F(VideoRendererImplTest, FrameCountOneEndsPrerollOnTheFrame) {
+  CreateRenderer(1);
 
   bool conclusive = false;
   for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
@@ -310,10 +308,10 @@ TEST_F(VideoRendererImplTest, EventModeEndsPrerollOnTheFrame) {
   EXPECT_TRUE(conclusive);
 }
 
-// Mode 1 with a frame decoded before the timeout expires: preroll ends when
-// the timeout expires, as in mode 0.
-TEST_F(VideoRendererImplTest, EventModeEndsPrerollAtTheTimeoutWithOneFrame) {
-  CreateRenderer(kModeEvent);
+// Frame count 1 with a frame decoded before the timeout expires: preroll ends
+// when the timeout expires, as when the flag is unset.
+TEST_F(VideoRendererImplTest, FrameCountOneEndsPrerollAtTheTimeoutWithOne) {
+  CreateRenderer(1);
 
   SeekAndWriteInput();
   DeliverFrame();
@@ -330,10 +328,10 @@ TEST_F(VideoRendererImplTest, EventModeEndsPrerollAtTheTimeoutWithOneFrame) {
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
-// Mode 2 with one frame when the timeout expires: preroll doesn't end.  It
-// ends when the second frame is decoded, before the poll.
-TEST_F(VideoRendererImplTest, TwoFrameModeEndsPrerollOnTheSecondFrame) {
-  CreateRenderer(kModeEventTwoFrames);
+// Frame count 2 with one frame when the timeout expires: preroll doesn't end.
+// It ends when the second frame is decoded, before the poll.
+TEST_F(VideoRendererImplTest, FrameCountTwoEndsPrerollOnTheSecondFrame) {
+  CreateRenderer(2);
 
   bool conclusive = false;
   for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
@@ -362,9 +360,9 @@ TEST_F(VideoRendererImplTest, TwoFrameModeEndsPrerollOnTheSecondFrame) {
   EXPECT_TRUE(conclusive);
 }
 
-// Mode 2 with two frames when the timeout expires: preroll ends then.
-TEST_F(VideoRendererImplTest, TwoFrameModeEndsPrerollAtTheTimeoutWithTwo) {
-  CreateRenderer(kModeEventTwoFrames);
+// Frame count 2 with two frames when the timeout expires: preroll ends then.
+TEST_F(VideoRendererImplTest, FrameCountTwoEndsPrerollAtTheTimeoutWithTwo) {
+  CreateRenderer(2);
 
   SeekAndWriteInput();
   DeliverFrame();
@@ -377,10 +375,10 @@ TEST_F(VideoRendererImplTest, TwoFrameModeEndsPrerollAtTheTimeoutWithTwo) {
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
-// Mode 2 with one frame and never a second: preroll ends with the one frame
-// at the second poll, about 50 ms after the timeout expired.
-TEST_F(VideoRendererImplTest, TwoFrameModeFallsBackToOneFrame) {
-  CreateRenderer(kModeEventTwoFrames);
+// Frame count 2 with one frame and never a second: preroll ends with the one
+// frame at the second poll, about 50 ms after the timeout expired.
+TEST_F(VideoRendererImplTest, FrameCountTwoFallsBackToOneFrame) {
+  CreateRenderer(2);
 
   bool conclusive = false;
   for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
@@ -401,10 +399,143 @@ TEST_F(VideoRendererImplTest, TwoFrameModeFallsBackToOneFrame) {
   EXPECT_TRUE(conclusive);
 }
 
-// Mode 2: a seek while waiting for the second frame starts the count of polls
-// over, so the fallback of the new seek again takes two polls.
+// Frame count 3: 2 frames after the timeout do not end preroll at once; the
+// 3rd frame ends it promptly, before the first poll.
+TEST_F(VideoRendererImplTest, FrameCountThreeEndsPrerollOnTheThirdFrame) {
+  CreateRenderer(3);
+
+  bool conclusive = false;
+  for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
+    SeekAndWriteInput();
+    RunUntilTimeoutExpired();
+    EXPECT_EQ(prerolled_count_.load(), 0);
+
+    DeliverFrame();
+    DeliverFrame();
+    job_queue_.RunUntilIdle();
+    const bool two_frames_check_is_conclusive = IsBeforeFirstPoll();
+    if (two_frames_check_is_conclusive) {
+      EXPECT_EQ(prerolled_count_.load(), 0);
+    }
+
+    DeliverFrame();
+    job_queue_.RunUntilIdle();
+    if (two_frames_check_is_conclusive && IsBeforeFirstPoll()) {
+      conclusive = true;
+      EXPECT_EQ(prerolled_count_.load(), 1);
+      EXPECT_LT(prerolled_after(), kPrerollTimeoutUsec + kPollIntervalUsec);
+    }
+
+    ASSERT_TRUE(RunUntilPrerolled());
+    RunUntil(CurrentMonotonicTime() + 2 * kPollIntervalUsec);
+    EXPECT_EQ(prerolled_count_.load(), 1);
+  }
+  EXPECT_TRUE(conclusive);
+}
+
+// Frame count 3 with two frames and never a third: preroll ends with the two
+// frames at the second poll in a row that sees two frames, not earlier.
+TEST_F(VideoRendererImplTest, FrameCountThreeFallsBackToTwoFrames) {
+  CreateRenderer(3);
+
+  bool conclusive = false;
+  for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
+    SeekAndWriteInput();
+    DeliverFrame();
+    DeliverFrame();
+
+    ASSERT_TRUE(RunUntilPrerolled());
+    EXPECT_GE(prerolled_after(), kPrerollTimeoutUsec + 2 * kPollIntervalUsec);
+    conclusive =
+        prerolled_after() < kPrerollTimeoutUsec + 3 * kPollIntervalUsec;
+    RunUntil(CurrentMonotonicTime() + 3 * kPollIntervalUsec);
+    EXPECT_EQ(prerolled_count_.load(), 1);
+  }
+  EXPECT_TRUE(conclusive);
+}
+
+// Frame count 3: the stalled-poll count resets when a new frame arrives.  With
+// 1 frame at the first poll and a 2nd frame before the second poll, the
+// fallback needs two polls observing 2 frames (polls #2 and #3).
+TEST_F(VideoRendererImplTest, NewFrameResetsTheFallbackCount) {
+  CreateRenderer(3);
+
+  bool conclusive = false;
+  for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
+    SeekAndWriteInput();
+    DeliverFrame();
+    RunUntilTimeoutExpired();
+    // The timeout has expired by now, so the first poll is due no later than
+    // one poll interval from here.
+    const int64_t timeout_expired_by = CurrentMonotonicTime();
+    if (!IsBeforeFirstPoll()) {
+      continue;
+    }
+
+    // Let the first poll observe 1 frame (stalled_polls_ == 1).
+    RunUntil(timeout_expired_by + kPollIntervalUsec);
+    if (prerolled_count_.load() != 0 ||
+        CurrentMonotonicTime() >=
+            seeked_at_ + kPrerollTimeoutUsec + 2 * kPollIntervalUsec) {
+      continue;
+    }
+
+    // Deliver a 2nd frame before the second poll runs.  The second poll must
+    // treat this as poll #1 for 2 frames and wait for the third poll before
+    // falling back.
+    const int64_t third_poll_floor =
+        seeked_at_ + kPrerollTimeoutUsec + 3 * kPollIntervalUsec;
+    const int64_t fourth_poll_floor =
+        seeked_at_ + kPrerollTimeoutUsec + 4 * kPollIntervalUsec;
+    DeliverFrame();
+    if (CurrentMonotonicTime() >=
+        seeked_at_ + kPrerollTimeoutUsec + 2 * kPollIntervalUsec) {
+      continue;
+    }
+    ASSERT_TRUE(RunUntilPrerolled());
+    EXPECT_GE(prerolled_at_, third_poll_floor);
+    conclusive = prerolled_at_ < fourth_poll_floor;
+    RunUntil(CurrentMonotonicTime() + 2 * kPollIntervalUsec);
+    EXPECT_EQ(prerolled_count_.load(), 1);
+  }
+  EXPECT_TRUE(conclusive);
+}
+
+// Frame count larger than the decoder's preroll frame count: normal preroll
+// completion still ends preroll at the decoder's preroll frame count.
+TEST_F(VideoRendererImplTest,
+       FrameCountAbovePrerollCountStillCompletesNormally) {
+  CreateRenderer(5, /*preroll_frame_count=*/2);
+
+  // Before the timeout expires.
+  SeekAndWriteInput();
+  DeliverFrame();
+  job_queue_.RunUntilIdle();
+  if (CurrentMonotonicTime() < seeked_at_ + kPrerollTimeoutUsec) {
+    EXPECT_EQ(prerolled_count_.load(), 0);
+  }
+  DeliverFrame();
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(prerolled_count_.load(), 1);
+  RunUntil(seeked_at_ + kPrerollTimeoutUsec + 3 * kPollIntervalUsec);
+  EXPECT_EQ(prerolled_count_.load(), 1);
+
+  // After the timeout expires with 0 frames.
+  SeekAndWriteInput();
+  RunUntilTimeoutExpired();
+  EXPECT_EQ(prerolled_count_.load(), 0);
+  DeliverFrame();
+  DeliverFrame();
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(prerolled_count_.load(), 1);
+  RunUntil(CurrentMonotonicTime() + 3 * kPollIntervalUsec);
+  EXPECT_EQ(prerolled_count_.load(), 1);
+}
+
+// Frame count 2: a seek while waiting for the second frame starts the count of
+// polls over, so the fallback of the new seek again takes two polls.
 TEST_F(VideoRendererImplTest, SeekResetsTheFallback) {
-  CreateRenderer(kModeEventTwoFrames);
+  CreateRenderer(2);
 
   bool conclusive = false;
   for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
@@ -431,25 +562,27 @@ TEST_F(VideoRendererImplTest, SeekResetsTheFallback) {
   EXPECT_TRUE(conclusive);
 }
 
-// Mode 2: releasing all frames after the first poll found one frame resets the
-// consecutive one-frame poll count even when a replacement frame is decoded
-// before the second poll runs, so the replacement frame still gets two full
-// polls before falling back.
+// Frame count 2: releasing all frames after the first poll found one frame
+// resets the consecutive stalled-poll count even when a replacement frame is
+// decoded before the second poll runs, so the replacement frame still gets two
+// full polls before falling back.
 TEST_F(VideoRendererImplTest, ReleaseAllFramesResetsTheFallbackCount) {
-  CreateRenderer(kModeEventTwoFrames);
+  CreateRenderer(2);
 
   bool conclusive = false;
   for (int i = 0; i < kMaxAttempts && !conclusive; ++i) {
     SeekAndWriteInput();
     DeliverFrame();
     RunUntilTimeoutExpired();
+    // The timeout has expired by now, so the first poll is due no later than
+    // one poll interval from here.
+    const int64_t timeout_expired_by = CurrentMonotonicTime();
     if (!IsBeforeFirstPoll()) {
       continue;
     }
 
-    // Let the first poll observe 1 frame (one_frame_polls_ == 1).
-    RunUntil(seek_returned_at_ + kPrerollTimeoutUsec + kPollIntervalUsec +
-             5'000);
+    // Let the first poll observe 1 frame (stalled_polls_ == 1).
+    RunUntil(timeout_expired_by + kPollIntervalUsec);
     if (prerolled_count_.load() != 0 ||
         CurrentMonotonicTime() >=
             seeked_at_ + kPrerollTimeoutUsec + 2 * kPollIntervalUsec) {
@@ -477,10 +610,10 @@ TEST_F(VideoRendererImplTest, ReleaseAllFramesResetsTheFallbackCount) {
   EXPECT_TRUE(conclusive);
 }
 
-// Mode 2: a frame that is dropped because it is before the seek time doesn't
-// count, neither for the two frames nor for the fallback.
-TEST_F(VideoRendererImplTest, TwoFrameModeIgnoresFramesBeforeTheSeekTime) {
-  CreateRenderer(kModeEventTwoFrames);
+// Frame count 2: a frame that is dropped because it is before the seek time
+// doesn't count, neither for the two frames nor for the fallback.
+TEST_F(VideoRendererImplTest, FrameCountTwoIgnoresFramesBeforeTheSeekTime) {
+  CreateRenderer(2);
 
   prerolled_count_ = 0;
   seeked_at_ = CurrentMonotonicTime();
@@ -499,10 +632,10 @@ TEST_F(VideoRendererImplTest, TwoFrameModeIgnoresFramesBeforeTheSeekTime) {
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
-// Mode 2 with the only frame decoded after the timeout expired: the fallback
-// still ends preroll, two polls after the frame.
-TEST_F(VideoRendererImplTest, TwoFrameModeFallsBackWhenTheFrameComesLate) {
-  CreateRenderer(kModeEventTwoFrames);
+// Frame count 2 with the only frame decoded after the timeout expired: the
+// fallback still ends preroll, two polls after the frame.
+TEST_F(VideoRendererImplTest, FrameCountTwoFallsBackWhenTheFrameComesLate) {
+  CreateRenderer(2);
 
   SeekAndWriteInput();
   RunUntilTimeoutExpired();
@@ -515,24 +648,27 @@ TEST_F(VideoRendererImplTest, TwoFrameModeFallsBackWhenTheFrameComesLate) {
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
-// No frame at all: preroll doesn't end in any mode, as before, and the poll
-// keeps going so a frame still ends it.
-TEST_P(VideoRendererImplPrerollEventTest, KeepsPollingWithoutFrames) {
-  CreateRenderer(GetParam());
+// No frame at all: preroll doesn't end for any frame count, as before, and the
+// poll keeps going so frames still end it.
+TEST_P(VideoRendererImplPrerollFrameCountTest, KeepsPollingWithoutFrames) {
+  const int frame_count = GetParam();
+  CreateRenderer(frame_count);
 
   SeekAndWriteInput();
   RunUntil(seeked_at_ + kPrerollTimeoutUsec + 6 * kPollIntervalUsec);
   EXPECT_EQ(prerolled_count_.load(), 0);
 
-  DeliverFrame();
-  DeliverFrame();
+  for (int i = 0; i < frame_count; ++i) {
+    DeliverFrame();
+  }
   ASSERT_TRUE(RunUntilPrerolled());
   RunUntil(CurrentMonotonicTime() + 3 * kPollIntervalUsec);
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
 // End of stream after the timeout expired without a frame ends preroll.
-TEST_P(VideoRendererImplPrerollEventTest, EndOfStreamAfterTimeoutEndsPreroll) {
+TEST_P(VideoRendererImplPrerollFrameCountTest,
+       EndOfStreamAfterTimeoutEndsPreroll) {
   CreateRenderer(GetParam());
 
   SeekAndWriteInput();
@@ -550,19 +686,22 @@ TEST_P(VideoRendererImplPrerollEventTest, EndOfStreamAfterTimeoutEndsPreroll) {
 
 // Frames decoded on another thread at about the time of a poll: the prerolled
 // callback runs once, whichever of the two ends preroll.
-TEST_P(VideoRendererImplPrerollEventTest, PrerolledOnceWhenEventMeetsPoll) {
-  CreateRenderer(GetParam());
+TEST_P(VideoRendererImplPrerollFrameCountTest,
+       PrerolledOnceWhenDecodedFrameMeetsPoll) {
+  const int frame_count = GetParam();
+  CreateRenderer(frame_count);
 
   for (int i = 0; i < 20; ++i) {
     SeekAndWriteInput();
     // Spread the frames over the 2 ms around the first poll.
     const int64_t deliver_at = seeked_at_ + kPrerollTimeoutUsec +
                                kPollIntervalUsec - 1'000 + (i % 20) * 100;
-    std::thread decoder_thread([this, deliver_at] {
+    std::thread decoder_thread([this, deliver_at, frame_count] {
       while (CurrentMonotonicTime() < deliver_at) {
       }
-      DeliverFrame();
-      DeliverFrame();
+      for (int f = 0; f < frame_count; ++f) {
+        DeliverFrame();
+      }
     });
 
     EXPECT_TRUE(RunUntilPrerolled());
@@ -574,18 +713,21 @@ TEST_P(VideoRendererImplPrerollEventTest, PrerolledOnceWhenEventMeetsPoll) {
 }
 
 // The same with the frames at about the time the timeout expires.
-TEST_P(VideoRendererImplPrerollEventTest, PrerolledOnceWhenEventMeetsTimeout) {
-  CreateRenderer(GetParam());
+TEST_P(VideoRendererImplPrerollFrameCountTest,
+       PrerolledOnceWhenDecodedFrameMeetsTimeout) {
+  const int frame_count = GetParam();
+  CreateRenderer(frame_count);
 
   for (int i = 0; i < 20; ++i) {
     SeekAndWriteInput();
     const int64_t deliver_at =
         seeked_at_ + kPrerollTimeoutUsec - 1'000 + (i % 20) * 100;
-    std::thread decoder_thread([this, deliver_at] {
+    std::thread decoder_thread([this, deliver_at, frame_count] {
       while (CurrentMonotonicTime() < deliver_at) {
       }
-      DeliverFrame();
-      DeliverFrame();
+      for (int f = 0; f < frame_count; ++f) {
+        DeliverFrame();
+      }
     });
 
     EXPECT_TRUE(RunUntilPrerolled());
@@ -595,20 +737,20 @@ TEST_P(VideoRendererImplPrerollEventTest, PrerolledOnceWhenEventMeetsTimeout) {
   }
 }
 
-class VideoRendererImplAllModesTest
+class VideoRendererImplAllFrameCountsTest
     : public VideoRendererImplTest,
-      public ::testing::WithParamInterface<int> {};
+      public ::testing::WithParamInterface<std::optional<int>> {};
 
-INSTANTIATE_TEST_SUITE_P(AllModes,
-                         VideoRendererImplAllModesTest,
-                         ::testing::Values(kModePoll,
-                                           kModeEvent,
-                                           kModeEventTwoFrames));
+INSTANTIATE_TEST_SUITE_P(
+    AllFrameCounts,
+    VideoRendererImplAllFrameCountsTest,
+    ::testing::Values<std::optional<int>>(std::nullopt, 0, -1, 1, 2, 3));
 
 // A frame decoded before the timeout expires, fewer than the preroll frame
-// count: with one frame required preroll ends when the timeout expires, at the
-// call made by the timer and not at a poll.
-TEST_P(VideoRendererImplPrerollTimeoutTest, OneFrameEndsPrerollAtTheTimeout) {
+// count: when the timeout frame count is unset or non-positive, preroll ends
+// when the timeout expires, at the call made by the timer and not at a poll.
+TEST_P(VideoRendererImplPrerollTimeoutUnsetTest,
+       OneFrameEndsPrerollAtTheTimeout) {
   CreateRenderer(GetParam());
 
   bool conclusive = false;
@@ -625,8 +767,9 @@ TEST_P(VideoRendererImplPrerollTimeoutTest, OneFrameEndsPrerollAtTheTimeout) {
 }
 
 // The preroll frame count is reached before the timeout expires: preroll ends
-// on that frame in every mode, and the timeout does nothing.
-TEST_P(VideoRendererImplAllModesTest, FrameCountBeforeTimeout) {
+// on that frame for every timeout frame count setting, and the timeout does
+// nothing.
+TEST_P(VideoRendererImplAllFrameCountsTest, FrameCountBeforeTimeout) {
   const size_t kFrameCount = 3;
   CreateRenderer(GetParam(), kFrameCount);
 
@@ -646,9 +789,9 @@ TEST_P(VideoRendererImplAllModesTest, FrameCountBeforeTimeout) {
   EXPECT_EQ(prerolled_count_.load(), 1);
 }
 
-// A decoder without a preroll timeout: one frame never ends preroll, in every
-// mode.
-TEST_P(VideoRendererImplAllModesTest, NoTimeout) {
+// A decoder without a preroll timeout: fewer than the preroll frame count never
+// ends preroll, for every timeout frame count setting.
+TEST_P(VideoRendererImplAllFrameCountsTest, NoTimeout) {
   CreateRenderer(GetParam(), kPrerollFrameCount, kNoPrerollTimeout);
 
   SeekAndWriteInput();
@@ -659,8 +802,8 @@ TEST_P(VideoRendererImplAllModesTest, NoTimeout) {
 }
 
 // A seek after the timeout expired starts over: the next preroll doesn't end
-// on a frame decoded before its own timeout expires.
-TEST_P(VideoRendererImplAllModesTest, SeekRearmsTheTimeout) {
+// on frames decoded before its own timeout expires.
+TEST_P(VideoRendererImplAllFrameCountsTest, SeekRearmsTheTimeout) {
   CreateRenderer(GetParam());
 
   SeekAndWriteInput();
