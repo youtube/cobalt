@@ -105,9 +105,11 @@ if (crashpad_is_in_chromium) {
   is_fuchsia = crashpad_is_fuchsia
 }
 
-# TODO: b/406511608 - Cobalt: Investigate enabling crashpad_flock_always_supported
+# flock() is not in the Evergreen ABI (b/432313938), so exclude only hermetic
+# Cobalt (default_toolchain); partner toolchains use flock() (b/573680509).
 crashpad_flock_always_supported =
-    !(crashpad_is_android || crashpad_is_fuchsia) && !is_starboard
+    !(crashpad_is_android || crashpad_is_fuchsia) &&
+    !(is_cobalt_hermetic_build && current_toolchain == default_toolchain)
 
 template("crashpad_executable") {
   executable(target_name) {
