@@ -14,14 +14,19 @@
 
 #include "media/starboard/starboard_cdm.h"
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "base/containers/to_vector.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "media/base/cdm_config.h"
+#include "media/base/mock_filters.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "media/starboard/fake_starboard_drm_api.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -29,9 +34,13 @@
 namespace media {
 namespace {
 
+constexpr char kSessionId[] = "session-1";
+constexpr uint8_t kInitData[] = {0x01, 0x02, 0x03};
+constexpr uint8_t kResponse[] = {0x04, 0x05, 0x06};
+
 // StarboardCdm creates its DRM system when it is constructed and destroys it
 // when its last reference is released. FakeStarboardDrmApi does both
-// synchronously and never invokes the DRM callbacks.
+// synchronously and only invokes a DRM callback when a test asks it to.
 class StarboardCdmTest : public ::testing::Test {
  protected:
   void SetUp() override { StarboardCdm::ResetFirstCreateForTesting(); }
@@ -161,6 +170,55 @@ TEST_F(StarboardCdmTest, GetDrmMetricsSkipsCallAndUmaWhenDrmSystemInvalid) {
   EXPECT_EQ(cdm->GetDrmMetrics(), std::nullopt);
   EXPECT_EQ(fake_api_.get_metrics_count(), 0);
   histogram_tester_.ExpectTotalCount(kSbDrmGetMetricsHistogram, 0);
+}
+
+TEST_F(StarboardCdmTest, GenerateSessionUpdateRequestRecordsLatency) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+
+  // The fake never answers the request, so the promise is rejected when the
+  // CDM is destroyed.
+  cdm->CreateSessionAndGenerateRequest(
+      CdmSessionType::kTemporary, EmeInitDataType::CENC,
+      base::ToVector(kInitData),
+      std::make_unique<MockCdmSessionPromise>(/*expect_success=*/false,
+                                              /*new_session_id=*/nullptr));
+  EXPECT_EQ(fake_api_.generate_session_update_request_count(), 1);
+  histogram_tester_.ExpectTotalCount(
+      kSbDrmGenerateSessionUpdateRequestHistogram, 1);
+}
+
+TEST_F(StarboardCdmTest, UpdateSessionRecordsLatency) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+  std::string session_id;
+  cdm->CreateSessionAndGenerateRequest(
+      CdmSessionType::kTemporary, EmeInitDataType::CENC,
+      base::ToVector(kInitData),
+      std::make_unique<MockCdmSessionPromise>(/*expect_success=*/true,
+                                              &session_id));
+  fake_api_.RunSessionUpdateRequestCallback(kSessionId);
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(session_id, kSessionId);
+
+  // The fake never reports the update, so the promise is rejected when the CDM
+  // is destroyed.
+  cdm->UpdateSession(
+      session_id, base::ToVector(kResponse),
+      std::make_unique<MockCdmPromise>(/*expect_success=*/false));
+  EXPECT_EQ(fake_api_.update_session_count(), 1);
+  histogram_tester_.ExpectTotalCount(kSbDrmUpdateSessionHistogram, 1);
+}
+
+TEST_F(StarboardCdmTest, UpdateSessionSkipsCallAndUmaForUnknownSession) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+
+  cdm->UpdateSession(
+      kSessionId, base::ToVector(kResponse),
+      std::make_unique<MockCdmPromise>(/*expect_success=*/false));
+  EXPECT_EQ(fake_api_.update_session_count(), 0);
+  histogram_tester_.ExpectTotalCount(kSbDrmUpdateSessionHistogram, 0);
 }
 
 }  // namespace
