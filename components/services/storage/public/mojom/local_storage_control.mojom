@@ -39,6 +39,15 @@ interface LocalStorageControl {
   // reports whether every triggered or in-flight commit succeeded on a
   // persistent database (returns false when running in memory, without a
   // backing database, or if any commit fails).
+  //
+  // Because blink.mojom.StorageArea uses a separate Mojo pipe, callers should
+  // wait for pending StorageArea mutation callbacks before calling
+  // FlushWithStatus() to ensure those writes are included in the flush.
+  //
+  // If the LocalStorageControl pipe disconnects or shuts down before
+  // completion, the callback is not invoked. Callers needing a guaranteed
+  // false on disconnect should wrap the callback client-side with
+  // mojo::WrapCallbackWithDefaultInvokeIfNotRun.
   [EnableIf=is_cobalt]
   FlushWithStatus() => (bool success);
 

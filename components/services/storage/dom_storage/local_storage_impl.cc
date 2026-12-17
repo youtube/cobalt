@@ -490,8 +490,6 @@ void LocalStorageImpl::Flush() {
 
 #if BUILDFLAG(IS_COBALT)
 void LocalStorageImpl::FlushWithStatus(FlushWithStatusCallback callback) {
-  callback =
-      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false);
   if (connection_state_ == CONNECTION_SHUTDOWN) {
     std::move(callback).Run(false);
     return;
@@ -526,6 +524,9 @@ void LocalStorageImpl::FlushWithStatus(FlushWithStatusCallback callback) {
   for (const auto& it : areas_) {
     areas.push_back(it.second->storage_area());
   }
+  // Guard the internal barrier (not the Mojo responder) if
+  // CancelAllPendingRequests() drops a LoadMap task during
+  // DeleteAndRecreateDatabase() while |control_receiver_| stays open.
   for (StorageAreaImpl* area : areas) {
     area->ScheduleImmediateCommitWithStatus(
         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
