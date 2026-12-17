@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <mutex>
+#include <utility>
 
 #include "starboard/android/shared/media_common.h"
 #include "starboard/audio_sink.h"
@@ -203,7 +205,8 @@ MediaCodecDecoder::MediaCodecDecoder(PassKey<MediaCodecDecoder>,
   // only when |audio_codec| == kSbMediaAudioCodecAac.
   if (audio_stream_info.codec != kSbMediaAudioCodecOpus &&
       !audio_stream_info.audio_specific_config.empty()) {
-    pending_inputs_.emplace_back(audio_stream_info.audio_specific_config);
+    audio_specific_config_ = audio_stream_info.audio_specific_config;
+    pending_inputs_.emplace_back(audio_specific_config_);
     ++number_of_pending_inputs_;
   }
 }
@@ -466,14 +469,16 @@ bool MediaCodecDecoder::Flush() {
 
   // 2.2. Clean up pending_inputs and input_buffer/output_buffer indices.
   {
-    std::unique_lock lock(mutex_, std::defer_lock);
-    if (enable_codec_thread_improvements_) {
-      // The MediaCodec callback thread may still touch the shared state, so
-      // hold |mutex_| while resetting it.
-      lock.lock();
-    }
-    number_of_pending_inputs_.store(0);
+    // The MediaCodec callback thread may still touch the shared state, so hold
+    // |mutex_| while resetting it.
+    std::scoped_lock lock(mutex_);
+    const bool preserve_codec_config =
+        !audio_specific_config_.empty() && !codec_config_queued_.load();
+    number_of_pending_inputs_.store(preserve_codec_config ? 1 : 0);
     pending_inputs_.clear();
+    if (preserve_codec_config) {
+      pending_inputs_.emplace_back(audio_specific_config_);
+    }
     input_buffer_indices_.clear();
     dequeue_output_results_.clear();
     pending_input_to_retry_ = std::nullopt;
@@ -1099,6 +1104,10 @@ bool MediaCodecDecoder::ProcessOneInputBuffer(
       pending_input_to_retry_ = {input_buffer_index, pending_input};
     }
     return false;
+  }
+
+  if (pending_input.type == PendingInput::kWriteCodecConfig) {
+    codec_config_queued_.store(true);
   }
 
   is_output_restricted_ = false;
