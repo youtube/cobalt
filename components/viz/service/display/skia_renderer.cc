@@ -2085,8 +2085,21 @@ std::optional<const DrawQuad*> SkiaRenderer::CanPassBeDrawnDirectly(
 
   // TODO(penghuang): support composite TileDrawQuad in a sub render pass for
   // raw draw directly.
+#if BUILDFLAG(IS_COBALT)
+  // A bypassed tile is drawn from a texture, as it is without RawDraw, in
+  // place of replaying it into the pass's backing every frame. The tile keeps
+  // that texture until it is rastered again, so only bypass when the texture is
+  // no larger than the backing it replaces.
+  if (is_using_raw_draw_ &&
+      quad->material == DrawQuad::Material::kTiledContent &&
+      TileDrawQuad::MaterialCast(quad)->texture_size.Area64() >
+          requirements.size.Area64()) {
+    return std::nullopt;
+  }
+#else
   if (is_using_raw_draw_ && quad->material == DrawQuad::Material::kTiledContent)
     return std::nullopt;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // If the quad specifies nearest-neighbor scaling then there could be two
   // scaling operations at different quality levels. This requires drawing to an
