@@ -42,38 +42,6 @@ using WasmEnvPtr = base::WeakPtr<WasmEnv>;
 // support code use are shown.
 class WasmEnv {
  public:
-  // Marks an import of the instance as running, for as long as it exists
-  // (R7.15). When it is destroyed, the arena of the env is cleared, also
-  // after a fault in the import. BeginImport() makes one.
-  class [[nodiscard]] ImportScope {
-   public:
-    ImportScope(const ImportScope&) = delete;
-    ImportScope& operator=(const ImportScope&) = delete;
-    ~ImportScope();
-
-   private:
-    friend class WasmEnv;
-    explicit ImportScope(WasmEnv& env);
-
-    const WasmEnvPtr env_;
-  };
-
-  // Marks a call from host to guest as in progress, for as long as it exists:
-  // an export or a callback. When it is destroyed, the payload of the env is
-  // cleared. BeginExport() makes one.
-  class [[nodiscard]] ExportScope {
-   public:
-    ExportScope(const ExportScope&) = delete;
-    ExportScope& operator=(const ExportScope&) = delete;
-    ~ExportScope();
-
-   private:
-    friend class WasmEnv;
-    explicit ExportScope(WasmEnv& env);
-
-    const WasmEnvPtr env_;
-  };
-
   virtual ~WasmEnv();
 
   // The guest's bytes [address, address + size). If they are not all inside
@@ -114,29 +82,41 @@ class WasmEnv {
   // that passes it on copies nothing.
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
-  // For the glue of an import: the arena of the import that is running. It is
-  // cleared when the import ends. Imports of one instance never nest (R7.15),
-  // so one arena is enough.
+  // For the glue of an import: the arena for the temporary arrays of an
+  // import. Imports of one instance never nest (R7.15), so one arena is
+  // enough. Nothing clears it yet: it keeps the arrays of every import until
+  // the env is destroyed.
   Arena& import_arena() { return import_arena_; }
 
   // For the glue of an export or a callback, and for the raw function of
-  // take (13.4): the payload of the call from host to guest that is in
-  // progress. It is empty if the call has no payload, once the guest has
-  // taken it, and when the call ends. At most one such call is in progress
-  // (R7.15), so one payload is enough.
+  // take (13.4): the payload of a call from host to guest. At most one such
+  // call is in progress (R7.15), so one payload is enough. It is empty once
+  // the guest has taken it, and on a dead instance. Nothing clears it when
+  // the call ends yet: a payload that the guest did not take stays, with
+  // its pointers to the data of the host.
   Payload& export_payload() { return export_payload_; }
 
-  // For the glue of an import: the import is running for as long as the
-  // result exists. This is a fatal error of the host if an import of the
-  // instance is running already: imports do not nest.
-  [[nodiscard]] ImportScope BeginImport();
+  // The four functions below find bugs of the host (R7.14, R7.15), in a
+  // build that has DCHECKs enabled. The glue calls each inside a DCHECK:
+  // `DCHECK(env.BeginImport());`. So a build without DCHECKs does not call
+  // them, and nothing but these functions depends on what they keep. Each
+  // DCHECKs what it expects, and returns true.
 
-  // For the glue of an export or a callback: the call from host to guest is
-  // in progress for as long as the result exists. This is a fatal error of
-  // the host, unless the caller is on the instance's thread, no import of
+  // For the glue of an import: the import starts, and ends. The caller is
+  // on the instance's thread, and no import of the instance is running
+  // already: imports do not nest. An import whose glue finds a fault returns
+  // with no EndImport(): the instance is dead, and no import or call to the
+  // guest of it starts again.
+  [[nodiscard]] bool BeginImport();
+  [[nodiscard]] bool EndImport();
+
+  // For the glue of an export or a callback: the call from host to guest
+  // starts, and ends. The caller is on the instance's thread, no import of
   // the instance is running (16.6, 16.7), and no other call from host to
-  // guest is in progress.
-  [[nodiscard]] ExportScope BeginExport();
+  // guest is in progress. The env can be dead or gone when the call has
+  // returned: the glue then does not call EndExport().
+  [[nodiscard]] bool BeginExport();
+  [[nodiscard]] bool EndExport();
 
  protected:
   // `task_runner` runs tasks on the instance's thread.
@@ -173,6 +153,8 @@ class WasmEnv {
   void Shutdown();
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
+  // What BeginImport() and BeginExport() keep. They change only in a build
+  // that has DCHECKs enabled.
   bool is_import_running_ = false;
   bool is_export_running_ = false;
   bool is_shut_down_ = false;
@@ -184,9 +166,9 @@ class WasmEnv {
   WasmEnvPtr weak_this_;
   // For WasmEnvPtr. MarkDead() makes its pointers null.
   base::WeakPtrFactory<WasmEnv> weak_factory_{this};
-  // For the env's own use: the task of MarkDead(), and the two scopes. Its
-  // pointers are null when the env is destroyed, and not before. No
-  // WasmEnvPtr of host code comes from it.
+  // For the env's own use: the task of MarkDead(). Its pointers are null
+  // when the env is destroyed, and not before. No WasmEnvPtr of host code
+  // comes from it.
   base::WeakPtrFactory<WasmEnv> lifetime_weak_factory_{this};
 };
 

@@ -537,7 +537,10 @@ class CppEmitter:
 
   def _raw_import(self, decl):
     fail = 'return;' if decl.result is None else 'return 0;'
-    body = ['auto import_scope_ = env.BeginImport();']
+    # The two DCHECKs find a bug of the host: an import that runs on another
+    # thread, or inside another import. After a fault the function returns
+    # with no EndImport(): the instance is dead.
+    body = ['DCHECK(env.BeginImport());']
     arguments = ['env.GetWeakPtr()']
     for param in decl.params:
       code, argument = self._import_param(param, fail)
@@ -546,9 +549,13 @@ class CppEmitter:
     call = 'cobalt::wasm::%s(%s)' % (m.function_name(decl),
                                      ', '.join(arguments))
     if decl.result is None:
-      body.append(call + ';')
+      body += [call + ';', 'DCHECK(env.EndImport());']
     else:
-      body.append('return %s;' % _to_wasm(call, decl.result))
+      body += [
+          'const %s result_ = %s;' % (_result_type(decl), call),
+          'DCHECK(env.EndImport());',
+          'return %s;' % _to_wasm('result_', decl.result),
+      ]
     return (c.echo(decl.text) + [
         '%s %s(%s) {' %
         (_raw_result_type(decl), m.function_name(decl), _raw_params(decl))
@@ -734,7 +741,7 @@ class CppEmitter:
     lines = [
         'WasmEnv* instance_ = %s.get();' % env,
         'if (!instance_) { return%s; }' % _zero(decl.result),
-        'auto export_scope_ = instance_->BeginExport();',
+        'DCHECK(instance_->BeginExport());',
     ]
     arguments = ['*instance_'] + list(first)
     if decl.has_payload:
@@ -756,10 +763,17 @@ class CppEmitter:
     else:
       arguments += [_to_wasm(param.name, param.type) for param in decl.params]
     call = 'raw::%s(%s)' % (raw_function, ', '.join(arguments))
+    # The instance can be dead or gone when the guest has run: `env` is null
+    # then, and `instance_` is not used.
+    end = 'DCHECK(!%s || instance_->EndExport());' % env
     if decl.result is None:
-      lines.append(call + ';')
+      lines += [call + ';', end]
     else:
-      lines.append('return %s;' % _from_wasm(call, decl.result))
+      lines += [
+          'const %s result_ = %s;' % (_raw_result_type(decl), call),
+          end,
+          'return %s;' % _from_wasm('result_', decl.result),
+      ]
     return lines
 
   def _export(self, decl):
