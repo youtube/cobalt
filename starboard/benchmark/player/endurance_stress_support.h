@@ -354,8 +354,11 @@ MergedConcurrentError MergeConcurrentPlayerErrors(
     const std::optional<ConcurrentErrorInput>& secondary_error);
 
 // Computes the authoritative iteration status taking into account any main
-// player error, any secondary concurrent player error (always a real failure,
-// never masked by ok or an expected stress status), and any hung watchdog step.
+// player error, any secondary concurrent player error, and any hung watchdog
+// step. A secondary error is a real failure that ok or an expected stress
+// status never masks, unless |secondary_error_is_surface_lost| says that the
+// secondary player only lost the video surface: the status is then
+// `surface_lost`, as it is when the main player loses the surface.
 std::string ResolveConcurrentIterationStatus(
     std::string_view main_status,
     bool has_main_player_error,
@@ -363,7 +366,8 @@ std::string ResolveConcurrentIterationStatus(
     bool has_secondary_error,
     ConcurrentMode concurrent_mode,
     std::optional<std::string_view> hung_step,
-    bool main_error_is_surface_lost = false);
+    bool main_error_is_surface_lost = false,
+    bool secondary_error_is_surface_lost = false);
 
 // Parses a finite decimal floating-point value in [min_value, max_value],
 // rejecting empty strings, whitespace, hex floats, non-finite values, and

@@ -434,7 +434,8 @@ std::string ResolveConcurrentIterationStatus(
     bool has_secondary_error,
     ConcurrentMode concurrent_mode,
     std::optional<std::string_view> hung_step,
-    bool main_error_is_surface_lost) {
+    bool main_error_is_surface_lost,
+    bool secondary_error_is_surface_lost) {
   std::string status(main_status);
   if (has_main_player_error) {
     if (main_error_is_surface_lost) {
@@ -452,8 +453,13 @@ std::string ResolveConcurrentIterationStatus(
   }
   if (has_secondary_error &&
       (status == kStatusOk || IsExpectedStressStatus(status))) {
-    status = (concurrent_mode == ConcurrentMode::kHolder) ? kStatusHolderError
-                                                          : kStatusOverlapError;
+    if (secondary_error_is_surface_lost) {
+      status = kStatusSurfaceLost;
+    } else {
+      status = (concurrent_mode == ConcurrentMode::kHolder)
+                   ? kStatusHolderError
+                   : kStatusOverlapError;
+    }
   }
   if (hung_step) {
     status = std::string(*hung_step) + kStatusHungSuffix;

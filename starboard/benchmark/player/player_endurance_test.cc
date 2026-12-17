@@ -2789,10 +2789,18 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     const bool main_error_is_surface_lost =
         main_player_error.has_value() &&
         IsSurfaceLostErrorMessage(main_player_error->message);
+    // The previous player of overlap mode loses the video surface as the main
+    // player does when the test activity goes to the background. In overlap
+    // mode |secondary_error| is the error of that one player.
+    const bool secondary_error_is_surface_lost =
+        options.concurrent_mode == ConcurrentMode::kOverlap &&
+        secondary_error.has_value() &&
+        IsSurfaceLostErrorMessage(secondary_error->message);
     result.status = ResolveConcurrentIterationStatus(
         result.status, main_player_error.has_value(),
         times.initialized.has_value(), secondary_error.has_value(),
-        options.concurrent_mode, hung_step, main_error_is_surface_lost);
+        options.concurrent_mode, hung_step, main_error_is_surface_lost,
+        secondary_error_is_surface_lost);
 
     const bool is_expected_stress = IsExpectedStressStatus(result.status);
     if (result.status != kStatusOk && !is_expected_stress) {
@@ -2824,8 +2832,13 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
                  << ", destroy_ms="
                  << FormatMilliseconds(cleanup_end - cleanup_start) << ")";
     if (auto err = overlap_prev_slot->GetPlayerError()) {
-      ADD_FAILURE() << "Concurrent overlap teardown error (id=prev_overlap, "
-                    << "code=" << err->error << "): " << err->message;
+      if (IsSurfaceLostErrorMessage(err->message)) {
+        SB_LOG(INFO) << "Endurance concurrent overlap player lost the video "
+                     << "surface (id=prev_overlap): " << err->message;
+      } else {
+        ADD_FAILURE() << "Concurrent overlap teardown error (id=prev_overlap, "
+                      << "code=" << err->error << "): " << err->message;
+      }
     }
     overlap_prev_slot = nullptr;
   }
@@ -3075,8 +3088,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
     EXPECT_EQ(sec_only.error_code, 1);
     EXPECT_EQ(sec_only.message, "[prev_overlap] NO_MEMORY");
 
-    // Secondary errors always fail the iteration (never masked by ok or
-    // expected stress statuses).
+    // Secondary errors other than a lost surface always fail the iteration
+    // (never masked by ok or expected stress statuses).
     EXPECT_EQ(
         ResolveConcurrentIterationStatus("ok", false, true, true,
                                          ConcurrentMode::kHolder, std::nullopt),
@@ -3380,6 +3393,41 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
                   "create_failed", true, false, false, ConcurrentMode::kNone,
                   "destroy", /*main_error_is_surface_lost=*/true),
               "destroy_hung");
+    // A previous overlap player that only lost the surface gives surface_lost
+    // and not overlap_error, whether or not the main player lost it too.
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "ok", false, true, true, ConcurrentMode::kOverlap,
+                  std::nullopt, /*main_error_is_surface_lost=*/false,
+                  /*secondary_error_is_surface_lost=*/true),
+              "surface_lost");
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "create_failed", true, false, true, ConcurrentMode::kOverlap,
+                  std::nullopt, /*main_error_is_surface_lost=*/true,
+                  /*secondary_error_is_surface_lost=*/true),
+              "surface_lost");
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "aborted_preroll", false, true, true,
+                  ConcurrentMode::kOverlap, std::nullopt,
+                  /*main_error_is_surface_lost=*/false,
+                  /*secondary_error_is_surface_lost=*/true),
+              "surface_lost");
+    // Any other error of that player is still overlap_error, a failure of the
+    // main player keeps its own status, and a hang overrides both.
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "ok", false, true, true, ConcurrentMode::kOverlap,
+                  std::nullopt, /*main_error_is_surface_lost=*/false,
+                  /*secondary_error_is_surface_lost=*/false),
+              "overlap_error");
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "create_failed", true, false, true, ConcurrentMode::kOverlap,
+                  std::nullopt, /*main_error_is_surface_lost=*/false,
+                  /*secondary_error_is_surface_lost=*/true),
+              "create_failed");
+    EXPECT_EQ(ResolveConcurrentIterationStatus(
+                  "ok", false, true, true, ConcurrentMode::kOverlap,
+                  "overlap_destroy", /*main_error_is_surface_lost=*/false,
+                  /*secondary_error_is_surface_lost=*/true),
+              "overlap_destroy_hung");
   }
 }
 
