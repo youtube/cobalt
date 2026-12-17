@@ -1278,10 +1278,9 @@ The generated code builds on a small amount of hand-written code, which is the s
 
 | File | What it is for |
 |---|---|
-| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), the arena for the temporary arrays of an import, and the payload of a call to the guest. |
+| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestBytes()`, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), the arena for the temporary arrays of an import, and the payload of a call to the guest. |
 | `arena.h`, `arena.cc` | `Arena`: the memory for the temporary arrays of an import (R16.35), and for the arrays that the glue builds in a payload |
 | `payload.h`, `payload.cc` | `Payload`: the builder of a payload (R13.11) |
-| `guest_memory.h`, `guest_memory.cc` | for the glue: checked views of data in the guest's memory (R12.9) |
 | `wire.h` | `wire::Pair`: a string or a variable-length array, as it is stored in memory (11.3) |
 | `wasm_resource.h`, `wasm_resource.cc` | `WasmResource`: what host code keeps for an instance, and the guest names by a handle (16.10) |
 | `runtime_take.cc` | the raw function of `take` (R16.8) |
@@ -1624,20 +1623,20 @@ The glue is the generated code between the raw functions (16.8) and the function
   | a number type | none | `p` |
   | `bool` | none | `p != 0` |
   | an enum `E` | `const auto p_ = static_cast<E>(p);` `DCHECK(IsValid(p_));` (R16.43) | `p_` |
-  | `string` | `std::string_view p_;` `GuestString(env, p, p_len, &p_)` | `p_` |
-  | `ARRAY(T)`, `T` plain | `base::span<const T> p_;` `GuestArray(env, p, p_count, &p_)` | `p_` |
+  | `string` | `std::string_view p_;` `env.GuestString(p, p_len, &p_)` | `p_` |
+  | `ARRAY(T)`, `T` plain | `base::span<const T> p_;` `env.GuestArray(p, p_count, &p_)` | `p_` |
   | `ARRAY(T)`, `T` not plain | the code of R16.35 | `p_` |
-  | `ARRAY(T, N)` | `const std::array<T, N>* p_;` `GuestValue(env, p, &p_)` | `*p_` |
-  | a plain struct `S` | `const S* p_;` `GuestValue(env, p, &p_)` | `*p_` |
+  | `ARRAY(T, N)` | `const std::array<T, N>* p_;` `env.GuestValue(p, &p_)` | `*p_` |
+  | a plain struct `S` | `const S* p_;` `env.GuestValue(p, &p_)` | `*p_` |
   | an indirect struct `S` | `S p_;` `GuestValue(env, p, &p_)`, the overload of R16.36 | `p_` |
   | a callback type `C` | none | `base::BindRepeating(&RunC, env.GetWeakPtr(), p)` (R16.39) |
-  | `T*`, a value | `T* p_;` `GuestValue(env, p, &p_)` | `p_` |
-  | `ARRAY(T)*`, a buffer | `base::span<T> p_;` `GuestArray(env, p, p_count, &p_)` | `p_` |
+  | `T*`, a value | `T* p_;` `env.GuestValue(p, &p_)` | `p_` |
+  | `ARRAY(T)*`, a buffer | `base::span<T> p_;` `env.GuestArray(p, p_count, &p_)` | `p_` |
 
 - **R16.35** An `ARRAY(T)` parameter whose elements are not plain is read into a temporary array:
   ```cpp
   base::span<const W> p_wire_;
-  if (!GuestArray(env, p, p_count, &p_wire_)) {
+  if (!env.GuestArray(p, p_count, &p_wire_)) {
     return 0;
   }
   auto* p_data_ = static_cast<V*>(
@@ -1647,14 +1646,14 @@ The glue is the generated code between the raw functions (16.8) and the function
     // Reads p_wire_[i0_] into p_[i0_].
   }
   ```
-  `W` is the element's type in memory: `wire::Pair` for a string or an array, and `wire::S` for an indirect struct `S`. `V` is the element's C++ type (R16.10). The loop reads one element with `GuestString` for a string, `GuestArray` for an array of plain elements, and `GuestValue` (R16.36) for an indirect struct, with the element's address: the array's address plus `i0_ * sizeof(wire::S)`. In a loop over indirect structs the index is a `uint32_t`, because it is used in that address; in the other loops it is a `size_t`. For an array whose elements are again not plain, it has the same code once more, with the depth in the names: at depth *n*, which is 1 for the first inner array, the variables are `p_wire<n>_`, `p_data<n>_`, `p<n>_` and `i<n>_`. After the inner loop, the inner temporary array is stored in the element of the outer one: `p_[i0_] = p1_;`.
-- **R16.36** For each indirect struct `S` that an import of the interface receives, directly or inside another type, the glue defines an overload of `GuestValue`: `bool GuestValue(WasmEnv& env, uint32_t address, S* out)`. It first gets the wire struct in place, with the template: `const wire::S* in_;` `GuestValue(env, address, &in_)`. It then fills `*out` field by field, in order, and returns false as soon as a helper does:
+  `W` is the element's type in memory: `wire::Pair` for a string or an array, and `wire::S` for an indirect struct `S`. `V` is the element's C++ type (R16.10). The loop reads one element with `env.GuestString` for a string, `env.GuestArray` for an array of plain elements, and the `GuestValue` of the glue (R16.36) for an indirect struct, with the element's address: the array's address plus `i0_ * sizeof(wire::S)`. In a loop over indirect structs the index is a `uint32_t`, because it is used in that address; in the other loops it is a `size_t`. For an array whose elements are again not plain, it has the same code once more, with the depth in the names: at depth *n*, which is 1 for the first inner array, the variables are `p_wire<n>_`, `p_data<n>_`, `p<n>_` and `i<n>_`. After the inner loop, the inner temporary array is stored in the element of the outer one: `p_[i0_] = p1_;`.
+- **R16.36** For each indirect struct `S` that an import of the interface receives, directly or inside another type, the glue defines a function `GuestValue`, one overload for each such struct: `bool GuestValue(WasmEnv& env, uint32_t address, S* out)`. It first gets the wire struct in place, with the check of `WasmEnv`: `const wire::S* in_;` `env.GuestValue(address, &in_)`. It then fills `*out` field by field, in order, and returns false as soon as a helper does:
   - a plain field is copied: `out->f = in_->f;`. If it is an enum, or a plain struct that holds an enum, the copy is followed by its `DCHECK` (R16.43);
-  - a string or an array of plain elements is viewed in place: `GuestString(env, in_->f.address, in_->f.count, &out->f)` or `GuestArray(...)`;
+  - a string or an array of plain elements is viewed in place: `env.GuestString(in_->f.address, in_->f.count, &out->f)` or `env.GuestArray(...)`;
   - an indirect struct is read with its own overload, at its address: `GuestValue(env, address + offsetof(wire::S, f), &out->f)`;
   - an array whose elements are not plain is read as R16.35 says.
 
-  There is no by-value template of `GuestValue`. So a call for an indirect struct whose overload is missing does not compile. A struct inside another struct, or inside an array, is checked again by its own overload, although its container has been checked: that costs one more bounds check.
+  The `GuestValue` of the glue is no template: it has these overloads only. So a call for an indirect struct whose overload is missing does not compile. A struct inside another struct, or inside an array, is checked again by its own overload, although its container has been checked: that costs one more bounds check.
 
   A temporary array is in the arena of the env, `env.import_arena()`, and lives until the import ends. The arena gives zeroed memory, and the glue constructs nothing in it: zero bytes are an empty string view, an empty span, and a struct of those.
 
@@ -1720,7 +1719,6 @@ The glue is the generated code between the raw functions (16.8) and the function
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/gen/host/system_host.h"
 #include "cobalt/wasm/gen/host/system_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -1746,7 +1744,7 @@ namespace raw {
 void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
-  if (!GuestValue(env, time, &time_)) {
+  if (!env.GuestValue(time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
@@ -1757,7 +1755,7 @@ void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
 void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
-  if (!GuestValue(env, time, &time_)) {
+  if (!env.GuestValue(time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);
@@ -1796,7 +1794,7 @@ The `GuestValue` overload of an indirect struct (R16.36), from `cobalt/wasm/gen/
 ```cpp
 bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerAudioSample* out) {
   const wire::CobaltPlayerAudioSample* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->buffer = in_->buffer;
@@ -1804,8 +1802,8 @@ bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerAudioSample* out) {
   out->discarded_duration_from_front = in_->discarded_duration_from_front;
   out->discarded_duration_from_back = in_->discarded_duration_from_back;
   base::span<const wire::CobaltDrmSampleInfo> drm_info_wire_;
-  if (!GuestArray(env, in_->drm_info.address, in_->drm_info.count,
-                  &drm_info_wire_)) {
+  if (!env.GuestArray(in_->drm_info.address, in_->drm_info.count,
+                      &drm_info_wire_)) {
     return false;
   }
   auto* drm_info_data_ =
@@ -1949,7 +1947,7 @@ bool GuestValue(WasmEnv& env,
                 uint32_t address,
                 CobaltMediaVideoStreamInfo* out) {
   const wire::CobaltMediaVideoStreamInfo* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->codec = in_->codec;

@@ -173,8 +173,9 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         ])
     # `_glue.cc` includes `<stddef.h>` (offsetof / size_t), `<string.h>`
     # (memset in ToWire), `check.h` (the DCHECKs of BeginImport() and the
-    # others), `bind.h` (BindRepeating), `guest_memory.h`,
-    # `payload.h` (`Payload` in `ToWire` and export payload), `wasm_env.h`,
+    # others), `bind.h` (BindRepeating), `payload.h` (`Payload` in `ToWire`
+    # and export payload), `wasm_env.h` (`WasmEnv`, with its checks of the
+    # guest's memory),
     # `wire.h` (`wire::Pair` for `ARRAY(string)`), `other_raw.h` (wire struct
     # converted), and `runtime_raw.h` (runs callback), while omitting
     # `_NOT_IN_GLUE` headers and `arena.h` (only `env.import_arena()` is used).
@@ -188,7 +189,6 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
             '"cobalt/wasm/gen/host/demo_raw.h"',
             '"cobalt/wasm/gen/host/other_raw.h"',
             '"cobalt/wasm/gen/host/runtime_raw.h"',
-            '"cobalt/wasm/host/core/guest_memory.h"',
             '"cobalt/wasm/host/core/payload.h"',
             '"cobalt/wasm/host/core/wasm_env.h"',
             '"cobalt/wasm/host/core/wire.h"',
@@ -860,16 +860,16 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'DCHECK(env.BeginImport());\n'
         # A string: checked, and passed as a view.
         'std::string_view url_;\n'
-        'if (!GuestString(env, url, url_len, &url_)) { return 0; }\n'
+        'if (!env.GuestString(url, url_len, &url_)) { return 0; }\n'
         # An array of plain elements: in place, and const.
         'base::span<const uint8_t> data_;\n'
-        'if (!GuestArray(env, data, data_count, &data_)) { return 0; }\n'
+        'if (!env.GuestArray(data, data_count, &data_)) { return 0; }\n'
         # `T*`: the guest's value, in place.
         'CobaltDemoInfo* out_;\n'
-        'if (!GuestValue(env, out, &out_)) { return 0; }\n'
+        'if (!env.GuestValue(out, &out_)) { return 0; }\n'
         # `ARRAY(T)*`: the guest's buffer, not const.
         'base::span<uint32_t> buffer_;\n'
-        'if (!GuestArray(env, buffer, buffer_count, &buffer_)) { return 0; }\n'
+        'if (!env.GuestArray(buffer, buffer_count, &buffer_)) { return 0; }\n'
         # An enum is cast and DCHECKed (R16.43).
         'const auto s_ = static_cast<CobaltDemoState>(s);\n'
         'DCHECK(IsValid(s_));\n'
@@ -1030,7 +1030,7 @@ class CppEnumChecksTest(unittest.TestCase):
     self.assertIn('out->pair = in_->pair;\n'
                   'DCHECK(IsValid(out->pair));\n', self.glue)
     self.assertIn(
-        'if (!GuestArray(env, in_->pairs.address, in_->pairs.count, '
+        'if (!env.GuestArray(in_->pairs.address, in_->pairs.count, '
         '&out->pairs)) { return false; }\n'
         'for (const auto& e0_ : out->pairs) {\n'
         'DCHECK(IsValid(e0_));\n'
@@ -1042,26 +1042,26 @@ class CppEnumChecksTest(unittest.TestCase):
         'const auto m_ = static_cast<CobaltDemoMode>(m);\n'
         'DCHECK(IsValid(m_));\n'
         'const CobaltDemoPair2* p_;\n'
-        'if (!GuestValue(env, p, &p_)) { return; }\n'
+        'if (!env.GuestValue(p, &p_)) { return; }\n'
         'DCHECK(IsValid(*p_));\n'
         'base::span<const CobaltDemoMode> modes_;\n'
-        'if (!GuestArray(env, modes, modes_count, &modes_)) { return; }\n'
+        'if (!env.GuestArray(modes, modes_count, &modes_)) { return; }\n'
         'for (const auto& e0_ : modes_) {\n'
         'DCHECK(IsValid(e0_));\n'
         '}\n', self.glue)
     # The elements of an array of arrays, at depth 1.
     self.assertIn(
-        'if (!GuestArray(env, nested_wire_[i0_].address, '
+        'if (!env.GuestArray(nested_wire_[i0_].address, '
         'nested_wire_[i0_].count, &nested_[i0_])) { return; }\n'
         'for (const auto& e1_ : nested_[i0_]) {\n'
         'DCHECK(IsValid(e1_));\n'
         '}\n', self.glue)
     self.assertIn(
-        'if (!GuestValue(env, grid, &grid_)) { return; }\n'
+        'if (!env.GuestValue(grid, &grid_)) { return; }\n'
         'DCHECK(IsValid(*grid_));\n', self.glue)
     # A `*` value is not checked: the host reads it in place.
     self.assertIn(
-        'if (!GuestValue(env, out, &out_)) { return; }\n'
+        'if (!env.GuestValue(out, &out_)) { return; }\n'
         'cobalt::wasm::cobalt_demo_put(env.GetWeakPtr(), m_, *p_, modes_, h_, '
         'nested_, *grid_, out_);\n', self.glue)
 

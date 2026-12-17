@@ -26,7 +26,6 @@
 #include "cobalt/wasm/gen/host/player_host.h"
 #include "cobalt/wasm/gen/host/player_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "cobalt/wasm/host/core/wire.h"
@@ -37,22 +36,22 @@ namespace {
 
 bool GuestValue(WasmEnv& env, uint32_t address, CobaltDrmSampleInfo* out) {
   const wire::CobaltDrmSampleInfo* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->encryption_scheme = in_->encryption_scheme;
   DCHECK(IsValid(out->encryption_scheme));
   out->encryption_pattern = in_->encryption_pattern;
-  if (!GuestArray(env, in_->initialization_vector.address,
-                  in_->initialization_vector.count,
-                  &out->initialization_vector)) {
+  if (!env.GuestArray(in_->initialization_vector.address,
+                      in_->initialization_vector.count,
+                      &out->initialization_vector)) {
     return false;
   }
-  if (!GuestArray(env, in_->key_id.address, in_->key_id.count, &out->key_id)) {
+  if (!env.GuestArray(in_->key_id.address, in_->key_id.count, &out->key_id)) {
     return false;
   }
-  if (!GuestArray(env, in_->subsample_mapping.address,
-                  in_->subsample_mapping.count, &out->subsample_mapping)) {
+  if (!env.GuestArray(in_->subsample_mapping.address,
+                      in_->subsample_mapping.count, &out->subsample_mapping)) {
     return false;
   }
   return true;
@@ -62,17 +61,17 @@ bool GuestValue(WasmEnv& env,
                 uint32_t address,
                 CobaltMediaVideoStreamInfo* out) {
   const wire::CobaltMediaVideoStreamInfo* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->codec = in_->codec;
   DCHECK(IsValid(out->codec));
-  if (!GuestString(env, in_->mime.address, in_->mime.count, &out->mime)) {
+  if (!env.GuestString(in_->mime.address, in_->mime.count, &out->mime)) {
     return false;
   }
-  if (!GuestString(env, in_->max_video_capabilities.address,
-                   in_->max_video_capabilities.count,
-                   &out->max_video_capabilities)) {
+  if (!env.GuestString(in_->max_video_capabilities.address,
+                       in_->max_video_capabilities.count,
+                       &out->max_video_capabilities)) {
     return false;
   }
   out->frame_width = in_->frame_width;
@@ -86,20 +85,20 @@ bool GuestValue(WasmEnv& env,
                 uint32_t address,
                 CobaltMediaAudioStreamInfo* out) {
   const wire::CobaltMediaAudioStreamInfo* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->codec = in_->codec;
   DCHECK(IsValid(out->codec));
-  if (!GuestString(env, in_->mime.address, in_->mime.count, &out->mime)) {
+  if (!env.GuestString(in_->mime.address, in_->mime.count, &out->mime)) {
     return false;
   }
   out->number_of_channels = in_->number_of_channels;
   out->samples_per_second = in_->samples_per_second;
   out->bits_per_sample = in_->bits_per_sample;
-  if (!GuestArray(env, in_->audio_specific_config.address,
-                  in_->audio_specific_config.count,
-                  &out->audio_specific_config)) {
+  if (!env.GuestArray(in_->audio_specific_config.address,
+                      in_->audio_specific_config.count,
+                      &out->audio_specific_config)) {
     return false;
   }
   return true;
@@ -109,10 +108,10 @@ bool GuestValue(WasmEnv& env,
                 uint32_t address,
                 CobaltPlayerExperimentalFeature* out) {
   const wire::CobaltPlayerExperimentalFeature* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
-  if (!GuestString(env, in_->key.address, in_->key.count, &out->key)) {
+  if (!env.GuestString(in_->key.address, in_->key.count, &out->key)) {
     return false;
   }
   out->value = in_->value;
@@ -123,12 +122,12 @@ bool GuestValue(WasmEnv& env,
                 uint32_t address,
                 CobaltPlayerSampleSideData* out) {
   const wire::CobaltPlayerSampleSideData* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->side_data_type = in_->side_data_type;
   DCHECK(IsValid(out->side_data_type));
-  if (!GuestArray(env, in_->data.address, in_->data.count, &out->data)) {
+  if (!env.GuestArray(in_->data.address, in_->data.count, &out->data)) {
     return false;
   }
   return true;
@@ -136,7 +135,7 @@ bool GuestValue(WasmEnv& env,
 
 bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerAudioSample* out) {
   const wire::CobaltPlayerAudioSample* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->buffer = in_->buffer;
@@ -144,8 +143,8 @@ bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerAudioSample* out) {
   out->discarded_duration_from_front = in_->discarded_duration_from_front;
   out->discarded_duration_from_back = in_->discarded_duration_from_back;
   base::span<const wire::CobaltDrmSampleInfo> drm_info_wire_;
-  if (!GuestArray(env, in_->drm_info.address, in_->drm_info.count,
-                  &drm_info_wire_)) {
+  if (!env.GuestArray(in_->drm_info.address, in_->drm_info.count,
+                      &drm_info_wire_)) {
     return false;
   }
   auto* drm_info_data_ =
@@ -167,15 +166,15 @@ bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerAudioSample* out) {
 
 bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerVideoSample* out) {
   const wire::CobaltPlayerVideoSample* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
   out->buffer = in_->buffer;
   out->timestamp = in_->timestamp;
   out->is_key_frame = in_->is_key_frame;
   base::span<const wire::CobaltPlayerSampleSideData> side_data_wire_;
-  if (!GuestArray(env, in_->side_data.address, in_->side_data.count,
-                  &side_data_wire_)) {
+  if (!env.GuestArray(in_->side_data.address, in_->side_data.count,
+                      &side_data_wire_)) {
     return false;
   }
   auto* side_data_data_ =
@@ -194,8 +193,8 @@ bool GuestValue(WasmEnv& env, uint32_t address, CobaltPlayerVideoSample* out) {
   }
   out->side_data = side_data_;
   base::span<const wire::CobaltDrmSampleInfo> drm_info_wire_;
-  if (!GuestArray(env, in_->drm_info.address, in_->drm_info.count,
-                  &drm_info_wire_)) {
+  if (!env.GuestArray(in_->drm_info.address, in_->drm_info.count,
+                      &drm_info_wire_)) {
     return false;
   }
   auto* drm_info_data_ =
@@ -313,8 +312,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
   DCHECK(IsValid(output_mode_));
   base::span<const wire::CobaltPlayerExperimentalFeature>
       experimental_features_wire_;
-  if (!GuestArray(env, experimental_features, experimental_features_count,
-                  &experimental_features_wire_)) {
+  if (!env.GuestArray(experimental_features, experimental_features_count,
+                      &experimental_features_wire_)) {
     return 0;
   }
   auto* experimental_features_data_ =
@@ -427,7 +426,7 @@ void cobalt_player_write_audio_samples(WasmEnv& env,
                                        uint32_t samples_count) {
   DCHECK(env.BeginImport());
   base::span<const wire::CobaltPlayerAudioSample> samples_wire_;
-  if (!GuestArray(env, samples, samples_count, &samples_wire_)) {
+  if (!env.GuestArray(samples, samples_count, &samples_wire_)) {
     return;
   }
   auto* samples_data_ =
@@ -454,7 +453,7 @@ void cobalt_player_write_video_samples(WasmEnv& env,
                                        uint32_t samples_count) {
   DCHECK(env.BeginImport());
   base::span<const wire::CobaltPlayerVideoSample> samples_wire_;
-  if (!GuestArray(env, samples, samples_count, &samples_wire_)) {
+  if (!env.GuestArray(samples, samples_count, &samples_wire_)) {
     return;
   }
   auto* samples_data_ =
@@ -523,7 +522,7 @@ void cobalt_player_set_volume(WasmEnv& env, uint32_t player, double volume) {
 void cobalt_player_get_info(WasmEnv& env, uint32_t player, uint32_t info) {
   DCHECK(env.BeginImport());
   CobaltPlayerInfo* info_;
-  if (!GuestValue(env, info, &info_)) {
+  if (!env.GuestValue(info, &info_)) {
     return;
   }
   cobalt::wasm::cobalt_player_get_info(env.GetWeakPtr(), player, info_);

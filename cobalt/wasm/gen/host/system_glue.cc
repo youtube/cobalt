@@ -24,7 +24,6 @@
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/gen/host/system_host.h"
 #include "cobalt/wasm/gen/host/system_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -50,7 +49,7 @@ namespace raw {
 void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
-  if (!GuestValue(env, time, &time_)) {
+  if (!env.GuestValue(time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
@@ -61,7 +60,7 @@ void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
 void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
   CobaltSystemTimestamp* time_;
-  if (!GuestValue(env, time, &time_)) {
+  if (!env.GuestValue(time, &time_)) {
     return;
   }
   cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);

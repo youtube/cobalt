@@ -22,7 +22,6 @@
 #include "base/check.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/media_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -38,11 +37,11 @@ uint32_t cobalt_media_can_play_mime_and_key_system(WasmEnv& env,
                                                    uint32_t key_system_len) {
   DCHECK(env.BeginImport());
   std::string_view mime_;
-  if (!GuestString(env, mime, mime_len, &mime_)) {
+  if (!env.GuestString(mime, mime_len, &mime_)) {
     return 0;
   }
   std::string_view key_system_;
-  if (!GuestString(env, key_system, key_system_len, &key_system_)) {
+  if (!env.GuestString(key_system, key_system_len, &key_system_)) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_can_play_mime_and_key_system(
@@ -59,11 +58,11 @@ uint32_t cobalt_media_can_change_type(WasmEnv& env,
                                       uint32_t new_mime_len) {
   DCHECK(env.BeginImport());
   std::string_view current_mime_;
-  if (!GuestString(env, current_mime, current_mime_len, &current_mime_)) {
+  if (!env.GuestString(current_mime, current_mime_len, &current_mime_)) {
     return 0;
   }
   std::string_view new_mime_;
-  if (!GuestString(env, new_mime, new_mime_len, &new_mime_)) {
+  if (!env.GuestString(new_mime, new_mime_len, &new_mime_)) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_can_change_type(
@@ -88,7 +87,7 @@ uint32_t cobalt_media_get_audio_configuration(WasmEnv& env,
                                               uint32_t configuration) {
   DCHECK(env.BeginImport());
   CobaltMediaAudioConfiguration* configuration_;
-  if (!GuestValue(env, configuration, &configuration_)) {
+  if (!env.GuestValue(configuration, &configuration_)) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_get_audio_configuration(

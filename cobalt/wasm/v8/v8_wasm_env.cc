@@ -181,9 +181,12 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
     // life of the env. `memory_store_` keeps the bytes alive.
     memory_store_ = memory_object->Buffer()->GetBackingStore();
     // SAFETY: the backing store holds ByteLength() bytes at Data().
-    memory_ = UNSAFE_BUFFERS(
+    SetGuestMemory(UNSAFE_BUFFERS(
         base::span<uint8_t>(static_cast<uint8_t*>(memory_store_->Data()),
-                            memory_store_->ByteLength()));
+                            memory_store_->ByteLength())));
+  } else {
+    // The memory can grow: ForImport() looks it up again for each import.
+    UpdateGuestMemory();
   }
   for (size_t i = 0; i < kV8ExportNames.size(); ++i) {
     v8::Local<v8::Value> function;
@@ -200,27 +203,18 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
   return true;
 }
 
-base::span<uint8_t> V8WasmEnv::GetMemory(uint32_t address, uint32_t size) {
-  // A memory that can't grow: where it is was kept.
-  base::span<uint8_t> memory = memory_;
-  if (!memory_store_) {
-    if (memory_object_.IsEmpty()) {
-      return {};
-    }
-    // The memory can grow, and move, whenever guest code runs: V8 tells
-    // where it is now. This creates handles. It allocates nothing in V8's
-    // heap and runs no script, so a fast function may do it.
-    v8::HandleScope handle_scope(isolate_);
-    v8::Local<v8::ArrayBuffer> buffer = memory_object_.Get(isolate_)->Buffer();
-    // SAFETY: the buffer holds ByteLength() bytes at Data(). They stay there
-    // until guest code runs again.
-    memory = UNSAFE_BUFFERS(base::span<uint8_t>(
-        static_cast<uint8_t*>(buffer->Data()), buffer->ByteLength()));
+void V8WasmEnv::UpdateGuestMemory() {
+  if (memory_object_.IsEmpty()) {
+    return;  // Not attached: the env has no memory yet.
   }
-  if (uint64_t{address} + size > memory.size()) {
-    return {};
-  }
-  return memory.subspan(address, size);
+  // V8 tells where the memory is now. This creates handles. It allocates
+  // nothing in V8's heap and runs no script, so a fast function may do it.
+  v8::HandleScope handle_scope(isolate_);
+  v8::Local<v8::ArrayBuffer> buffer = memory_object_.Get(isolate_)->Buffer();
+  // SAFETY: the buffer holds ByteLength() bytes at Data(). They stay there
+  // until guest code runs again.
+  SetGuestMemory(UNSAFE_BUFFERS(base::span<uint8_t>(
+      static_cast<uint8_t*>(buffer->Data()), buffer->ByteLength())));
 }
 
 // static
@@ -228,6 +222,11 @@ V8WasmEnv* V8WasmEnv::ForImport() {
   V8WasmEnv* env = current_env;
   if (!env || !env->GetWeakPtr()) {
     return nullptr;  // The thread has no env, or its instance is dead.
+  }
+  if (!env->memory_store_) {
+    // The memory can grow, and move, whenever guest code runs: the import
+    // gets where it is now. A memory that can't grow was set once.
+    env->UpdateGuestMemory();
   }
   return env;
 }
