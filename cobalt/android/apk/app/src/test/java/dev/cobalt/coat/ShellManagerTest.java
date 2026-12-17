@@ -30,6 +30,7 @@ import android.widget.FrameLayout;
 import dev.cobalt.shell.ContentViewRenderView;
 import dev.cobalt.shell.Shell;
 import dev.cobalt.shell.ShellManager;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -61,6 +62,11 @@ public class ShellManagerTest {
     mRootView = new FrameLayout(mActivity);
     mActivity.setContentView(mRootView);
     mShellManager = new ShellManager(mActivity);
+  }
+
+  @After
+  public void tearDown() {
+    ShellManager.setNativesForTesting(null);
   }
 
   @Test
