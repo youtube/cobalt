@@ -113,9 +113,11 @@ runs:
         run: |
           set -euo pipefail
           target_file="${PLATFORM_DIR}/test_targets.json"
+          mkdir -p "$(dirname "${OUT_JSON}")"
           if [[ -f "${target_file}" ]]; then
-            mkdir -p "$(dirname "${OUT_JSON}")"
             cp -av "${target_file}" "${OUT_JSON}"
+          else
+            echo '[]' > "${OUT_JSON}"
           fi
       - name: Archive test target JSON
         if: >-
@@ -138,13 +140,11 @@ runs:
           CONFIG: ${{ matrix.config }}
         run: |
           set -euo pipefail
-          if [[ -f "${TEST_TARGETS_JSON}" ]]; then
-            raw_targets=$(jq -r '.[] | select(.target != null) | .target' \
-              "${TEST_TARGETS_JSON}")
-            if [[ -n "${raw_targets}" ]]; then
-              readarray -t test_targets <<< "${raw_targets}"
-              time autoninja -C out/"${PLATFORM}_${CONFIG}" "${test_targets[@]}"
-            fi
+          raw_targets=$(jq -r '.[] | select(.target != null) | .target' \
+            "${TEST_TARGETS_JSON}")
+          if [[ -n "${raw_targets}" ]]; then
+            readarray -t test_targets <<< "${raw_targets}"
+            time autoninja -C out/"${PLATFORM}_${CONFIG}" "${test_targets[@]}"
           fi
         shell: bash
       - name: Ninja build
