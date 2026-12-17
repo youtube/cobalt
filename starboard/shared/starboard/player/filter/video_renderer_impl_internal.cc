@@ -35,24 +35,23 @@ using std::placeholders::_2;
 
 const int64_t kSeekTimeoutRetryInterval = 25'000;  // 25ms
 
-// Values of Media.VideoPrerollTimeoutMode, see |preroll_timeout_mode_|.  1 is
-// the event mode with one frame.
-const int kPrerollTimeoutModePoll = 0;
-const int kPrerollTimeoutModeEventTwoFrames = 2;
-
-// In mode 2, the number of polls in a row that find exactly one decoded frame
-// before preroll ends with that one frame.
+// With VideoPrerollTimeoutMode::kEventTwoFrames, the number of polls in a row
+// that find exactly one decoded frame before preroll ends with that one frame.
 const int kMaxOneFramePolls = 2;
 
-int GetPrerollTimeoutMode(const ExperimentalFeatures& experimental_features) {
-  const int mode = experimental_features.Get(kMediaVideoPrerollTimeoutMode)
-                       .value_or(kPrerollTimeoutModePoll);
-  if (mode < kPrerollTimeoutModePoll ||
-      mode > kPrerollTimeoutModeEventTwoFrames) {
-    SB_LOG(WARNING) << "Ignoring unknown video_preroll_timeout_mode " << mode;
-    return kPrerollTimeoutModePoll;
+VideoPrerollTimeoutMode GetPrerollTimeoutMode(
+    const ExperimentalFeatures& experimental_features) {
+  const int mode =
+      experimental_features.Get(kMediaVideoPrerollTimeoutMode)
+          .value_or(static_cast<int>(VideoPrerollTimeoutMode::kPoll));
+  switch (mode) {
+    case static_cast<int>(VideoPrerollTimeoutMode::kPoll):
+    case static_cast<int>(VideoPrerollTimeoutMode::kEvent):
+    case static_cast<int>(VideoPrerollTimeoutMode::kEventTwoFrames):
+      return static_cast<VideoPrerollTimeoutMode>(mode);
   }
-  return mode;
+  SB_LOG(WARNING) << "Ignoring unknown video_preroll_timeout_mode " << mode;
+  return VideoPrerollTimeoutMode::kPoll;
 }
 
 }  // namespace
@@ -79,7 +78,9 @@ VideoRendererImpl::VideoRendererImpl(
           experimental_features.GetBool(kMediaEnableTrivialOptimizations)),
       preroll_timeout_mode_(GetPrerollTimeoutMode(experimental_features)),
       preroll_timeout_min_frames_(
-          preroll_timeout_mode_ == kPrerollTimeoutModeEventTwoFrames ? 2 : 1) {
+          preroll_timeout_mode_ == VideoPrerollTimeoutMode::kEventTwoFrames
+              ? 2
+              : 1) {
   SB_CHECK(decoder_);
   SB_CHECK(algorithm_);
   SB_DCHECK_GT(decoder_->GetMaxNumberOfCachedFrames(), 1U);
@@ -103,9 +104,9 @@ VideoRendererImpl::VideoRendererImpl(
   } else {
     SB_LOG(INFO) << "VideoRendererImpl is created: using default preroll logic";
   }
-  if (preroll_timeout_mode_ != kPrerollTimeoutModePoll) {
+  if (preroll_timeout_mode_ != VideoPrerollTimeoutMode::kPoll) {
     SB_LOG(INFO) << "video_preroll_timeout_mode is set to "
-                 << preroll_timeout_mode_ << ".";
+                 << ToString(preroll_timeout_mode_) << ".";
   }
 }
 
@@ -457,7 +458,7 @@ void VideoRendererImpl::OnDecoderStatus(
                    << ", decoded_frames=" << number_of_frames_.load();
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
       Schedule(prerolled_cb_);
-    } else if (preroll_timeout_mode_ != kPrerollTimeoutModePoll &&
+    } else if (preroll_timeout_mode_ != VideoPrerollTimeoutMode::kPoll &&
                preroll_timeout_expired_.load() && seeking_.load()) {
       // The preroll timeout has expired without enough frames.  End preroll
       // on this frame instead of waiting for the next poll in
@@ -557,33 +558,24 @@ void VideoRendererImpl::OnSeekTimeout() {
   ++seek_timeout_calls_;
   const char* path = is_poll ? "poll" : "timer";
 
+  const bool ends_on_decoded_frame =
+      preroll_timeout_mode_ != VideoPrerollTimeoutMode::kPoll;
   int decoded_frames = number_of_frames_.load();
-  bool end_preroll = decoded_frames >= preroll_timeout_min_frames_;
-  if (!end_preroll && preroll_timeout_mode_ != kPrerollTimeoutModePoll) {
+  if (ends_on_decoded_frame && decoded_frames < preroll_timeout_min_frames_) {
     // From now on OnDecoderStatus() ends preroll when enough frames are
     // decoded.  A frame may have been decoded between the read above and the
     // store below, and OnDecoderStatus() would not have acted on it, so read
     // the number of frames again.
     preroll_timeout_expired_.store(true);
     decoded_frames = number_of_frames_.load();
-    const uint64_t generation =
-        frames_generation_.load(std::memory_order_acquire);
-    end_preroll = decoded_frames >= preroll_timeout_min_frames_;
-    if (!end_preroll) {
-      if (generation != one_frame_polls_generation_) {
-        one_frame_polls_generation_ = generation;
-        one_frame_polls_ = 0;
-      }
-      // With one frame required a frame always ends preroll above, so this is
-      // only reached with one frame when two are required.
-      if (decoded_frames != 1) {
-        one_frame_polls_ = 0;
-      } else if (is_poll && ++one_frame_polls_ >= kMaxOneFramePolls) {
-        // A second frame hasn't come.  Don't wait for it any longer.
-        end_preroll = true;
-        path = "fallback";
-      }
-    }
+  }
+
+  bool end_preroll = decoded_frames >= preroll_timeout_min_frames_;
+  if (ends_on_decoded_frame && !end_preroll &&
+      ShouldStopWaitingForSecondFrame(is_poll, decoded_frames)) {
+    // A second frame hasn't come.  Don't wait for it any longer.
+    end_preroll = true;
+    path = "fallback";
   }
 
   if (end_preroll) {
@@ -597,6 +589,25 @@ void VideoRendererImpl::OnSeekTimeout() {
     Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this),
              kSeekTimeoutRetryInterval);
   }
+}
+
+bool VideoRendererImpl::ShouldStopWaitingForSecondFrame(bool is_poll,
+                                                        int decoded_frames) {
+  SB_DCHECK(BelongsToCurrentThread());
+  const uint64_t generation =
+      frames_generation_.load(std::memory_order_acquire);
+  if (generation != one_frame_polls_generation_) {
+    one_frame_polls_generation_ = generation;
+    one_frame_polls_ = 0;
+  }
+  // With one frame required a frame always ends preroll in OnSeekTimeout(), so
+  // this is only called with one frame when two are required.
+  if (decoded_frames != 1) {
+    one_frame_polls_ = 0;
+    return false;
+  }
+  // True once a second frame hasn't come for |kMaxOneFramePolls| polls.
+  return is_poll && ++one_frame_polls_ >= kMaxOneFramePolls;
 }
 
 void VideoRendererImpl::LogPrerollTimeout(const char* path,

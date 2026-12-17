@@ -84,11 +84,16 @@ class VideoRendererImpl : public VideoRenderer, private JobQueue::JobOwner {
                        const scoped_refptr<VideoFrame>& frame);
   void Render(VideoRendererSink::DrawFrameCB draw_frame_cb);
   void OnSeekTimeout();
+  // Called by OnSeekTimeout() once the preroll timeout has expired and there
+  // are still too few decoded frames.  Counts the polls in a row that found
+  // exactly one frame, and returns true when preroll should end with that one
+  // frame instead of waiting for a second.
+  bool ShouldStopWaitingForSecondFrame(bool is_poll, int decoded_frames);
   // Logs how the preroll timeout ended preroll.  |path| is "timer" (the call
   // made when the timeout expired), "poll" (a later call that the timeout
   // re-posted), "event" (a decoded frame after the timeout expired) or
-  // "fallback" (mode 2 gave up waiting for a second frame).  Can be called on
-  // any thread.
+  // "fallback" (kEventTwoFrames gave up waiting for a second frame).  Can be
+  // called on any thread.
   void LogPrerollTimeout(const char* path, int decoded_frames);
   void WritePendingInputs();
 
@@ -102,13 +107,13 @@ class VideoRendererImpl : public VideoRenderer, private JobQueue::JobOwner {
   const bool enable_trivial_optimizations_;
   // The value of Media.VideoPrerollTimeoutMode.  It decides what happens once
   // the preroll timeout has expired:
-  // 0: preroll ends when OnSeekTimeout(), which re-posts itself every 25 ms,
-  //    finds a decoded frame.
-  // 1: as 0, and preroll also ends as soon as a frame is decoded.
-  // 2: as 1, but two decoded frames are required.  If a second frame doesn't
-  //    come, preroll ends with one frame at the second poll in a row that
-  //    finds exactly one.
-  const int preroll_timeout_mode_;
+  // kPoll: preroll ends when OnSeekTimeout(), which re-posts itself every
+  //    25 ms, finds a decoded frame.
+  // kEvent: as kPoll, and preroll also ends as soon as a frame is decoded.
+  // kEventTwoFrames: as kEvent, but two decoded frames are required.  If a
+  //    second frame doesn't come, preroll ends with one frame at the second
+  //    poll in a row that finds exactly one.
+  const VideoPrerollTimeoutMode preroll_timeout_mode_;
   // The number of decoded frames that ends preroll after the timeout expired.
   const int preroll_timeout_min_frames_;
 
@@ -128,7 +133,8 @@ class VideoRendererImpl : public VideoRenderer, private JobQueue::JobOwner {
   std::atomic_bool need_more_input_{true};
   std::atomic_bool seeking_{false};
   // Set once OnSeekTimeout() has found too few frames to end preroll, so that
-  // OnDecoderStatus() can end it.  Never set when |preroll_timeout_mode_| is 0.
+  // OnDecoderStatus() can end it.  Never set when |preroll_timeout_mode_| is
+  // kPoll.
   std::atomic_bool preroll_timeout_expired_{false};
   // Bumped whenever buffered frames are cleared (Seek() or kReleaseAllFrames)
   // so OnSeekTimeout() resets |one_frame_polls_| even if a replacement frame is
@@ -136,8 +142,9 @@ class VideoRendererImpl : public VideoRenderer, private JobQueue::JobOwner {
   std::atomic<uint64_t> frames_generation_{0};
   // The following three are only used on the PlayerWorker thread.  The number
   // of calls to OnSeekTimeout() since the last seek, the number of polls in a
-  // row that found exactly one frame from the same |frames_generation_| (mode 2
-  // only), and the |frames_generation_| observed by |one_frame_polls_|.
+  // row that found exactly one frame from the same |frames_generation_|
+  // (kEventTwoFrames only), and the |frames_generation_| observed by
+  // |one_frame_polls_|.
   int seek_timeout_calls_ = 0;
   int one_frame_polls_ = 0;
   uint64_t one_frame_polls_generation_ = 0;

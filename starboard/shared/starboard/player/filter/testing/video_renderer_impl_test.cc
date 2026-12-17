@@ -49,9 +49,10 @@ constexpr int64_t kFrameDurationUsec = 33'000;
 // How long to wait for something that is expected to happen.
 constexpr int64_t kWaitUsec = 5'000'000;
 
-constexpr int kModePoll = 0;
-constexpr int kModeEvent = 1;
-constexpr int kModeEventTwoFrames = 2;
+constexpr int kModePoll = static_cast<int>(VideoPrerollTimeoutMode::kPoll);
+constexpr int kModeEvent = static_cast<int>(VideoPrerollTimeoutMode::kEvent);
+constexpr int kModeEventTwoFrames =
+    static_cast<int>(VideoPrerollTimeoutMode::kEventTwoFrames);
 
 class FakeVideoDecoder : public VideoDecoder {
  public:
