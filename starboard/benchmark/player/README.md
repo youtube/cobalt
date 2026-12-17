@@ -12,8 +12,9 @@ are maintained outside this repository.
 
 Before the first iteration, the test loads the requested `.dmp` audio and video
 sample streams into memory so file I/O does not occur inside timed iterations.
-Only one `SbPlayer` exists at a time: each player is destroyed before the next
-is created.
+By default only one `SbPlayer` exists at a time: each player is destroyed
+before the next is created. `--endurance_concurrent_mode` and
+`--endurance_overlap_ms` keep a second player alive.
 
 On each iteration `i` (`0 .. iterations - 1`):
 
@@ -32,8 +33,7 @@ On each iteration `i` (`0 .. iterations - 1`):
 6. Calls `SbPlayerDestroy`.
 
 Each iteration also records the CPU time the test process consumed and its
-resident memory (see
-[CPU, Memory, and Playback Columns](#cpu-memory-and-playback-columns)).
+resident memory.
 
 Failed iterations are recorded to CSV and the loop continues so intermittent
 failures can be counted over long runs. Waits on `SbPlayer` callbacks are
@@ -150,8 +150,9 @@ timings and the status of that player. The other options are the
 - **Result path on Android:** pass an absolute writable path such as
   `--endurance_csv=/sdcard/Download/endurance.csv`.
 - **Keep the display awake:** while a screensaver shows or the device sleeps,
-  the test activity has no video surface and every iteration fails with
-  `create_failed`.
+  the test activity has no video surface and every iteration gets the status
+  `surface_lost`. The test does not count that status as a failure, so check
+  the status column of the CSV file.
 - **Test APK replacement:** Running `player_endurance_tests` on Android installs its
   `org.chromium.native_test` APK, replacing any APK with that package name
   already installed on the device.

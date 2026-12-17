@@ -54,11 +54,8 @@ bool TestFileExists(std::string_view filename) {
   const std::string path_inside_content = sep + "test" + sep + "starboard" +
                                           sep + "shared" + sep + "starboard" +
                                           sep + "player" + sep + "testdata";
-  const size_t last_sep = content.find_last_of(kSbFileSepChar);
   const std::string candidates[] = {
       content + path_inside_content,
-      content.substr(0, last_sep) + sep + "starboard" + sep +
-          content.substr(last_sep + 1) + path_inside_content,
       "/sdcard/chromium_tests_root" + path_inside_content,
   };
   for (const std::string& directory : candidates) {
@@ -769,25 +766,6 @@ EndurancePlayerDriver::WaitInitializedAndStartZeroSeek(
   return PhaseResult::kOk;
 }
 
-EndurancePlayerDriver::InitResult EndurancePlayerDriver::InitializePlayer(
-    std::string_view audio_file,
-    std::string_view video_file,
-    SbPlayerOutputMode output_mode) {
-  switch (CreatePlayerOnly(audio_file, video_file, output_mode)) {
-    case PhaseResult::kOk:
-      break;
-    case PhaseResult::kOutputModeNotSupported:
-      return InitResult::kOutputModeNotSupported;
-    case PhaseResult::kFailed:
-    case PhaseResult::kDeadlineExceeded:
-      return InitResult::kFailed;
-  }
-  if (WaitInitializedAndStartZeroSeek() != PhaseResult::kOk) {
-    return InitResult::kFailed;
-  }
-  return InitResult::kOk;
-}
-
 SbPlayer EndurancePlayerDriver::DetachPlayer() {
   SB_CHECK(thread_checker_.CalledOnValidThread());
 
@@ -1346,7 +1324,6 @@ void EndurancePlayerDriver::CommitVideoPass(PlayState* state, int pass_due) {
   result.pass_written_video_frames += pass_written;
   result.consumed_video_frames_preroll += pass_preroll;
   result.consumed_video_frames_play += pass_play;
-  result.consumed_video_frames += pass_total;
   result.effective_consumed_video_frames +=
       std::min(std::max(0, pass_due), pass_total);
   state->pass_active = false;
@@ -1530,20 +1507,6 @@ int EndurancePlayerDriver::PrepareSeek(std::chrono::microseconds seek_time) {
   received_player_states_.clear();
   presenting_time_.reset();
   return ++ticket_;
-}
-
-bool EndurancePlayerDriver::WaitForPlayerState(SbPlayerState state,
-                                               int ticket,
-                                               Clock::duration timeout) {
-  SB_CHECK(thread_checker_.CalledOnValidThread());
-
-  std::unique_lock<std::mutex> lock(mutex_);
-  condition_variable_.wait_for(lock, timeout, [this, state, ticket] {
-    return error_occurred_ ||
-           (ticket == ticket_ && received_player_states_.count(state) > 0);
-  });
-  return !error_occurred_ && ticket == ticket_ &&
-         received_player_states_.count(state) > 0;
 }
 
 // static

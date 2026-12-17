@@ -49,7 +49,7 @@ namespace starboard {
 //
 // Lifetime and ownership: Instantiated by the endurance test for a run or a
 // concurrent worker. Owns its FakeGraphicsContextProvider (unless given a
-// shared one), any SbPlayer created via CreatePlayer()/InitializePlayer(), and
+// shared one), any SbPlayer created via CreatePlayerOnly(), and
 // all cached VideoDmpReader instances, destroying the player in DestroyPlayer()
 // or on destruction and the readers on destruction.
 //
@@ -65,12 +65,6 @@ class EndurancePlayerDriver {
  public:
   // Monotonic clock used for phase timings and bounded waits.
   using Clock = std::chrono::steady_clock;
-
-  enum class InitResult {
-    kOk,
-    kOutputModeNotSupported,
-    kFailed,
-  };
 
   enum class PhaseResult {
     kOk,
@@ -98,8 +92,9 @@ class EndurancePlayerDriver {
   // rather than hang.
   static constexpr Clock::duration kDefaultTimeout = std::chrono::seconds(5);
 
-  // Timestamps recorded by InitializePlayer(). |created| and |initialized| are
-  // only set if the corresponding step succeeded; |initialized| is recorded
+  // Timestamps recorded by CreatePlayerOnly() and
+  // WaitInitializedAndStartZeroSeek(). |created| and |initialized| are only
+  // set if the corresponding step succeeded; |initialized| is recorded
   // inside the status callback, like the presenting time.
   struct InitializeTimes {
     Clock::time_point create_start;
@@ -187,18 +182,19 @@ class EndurancePlayerDriver {
     // passes in Play(), including preroll of each pass (excludes pre-seek
     // decode-only frames from earlier keyframes).
     int pass_written_video_frames = 0;
-    // Total video samples deallocated via SbPlayerDeallocateSampleFunc across
-    // preroll and active playback of all played passes (excluding pre-seek
-    // decode-only frames, seek flushes, and teardown). On Android MediaCodec,
-    // an InputBuffer is deallocated only after MediaCodec supplies a free input
-    // buffer and QueueInputBuffer() succeeds, so this tracks hardware decoder
-    // consumption in both punch_out and decode_to_texture modes.
-    int consumed_video_frames = 0;
-    // Subset of |consumed_video_frames| deallocated during preroll before the
-    // active playback window opened for each pass.
+    // Video samples deallocated via SbPlayerDeallocateSampleFunc during
+    // preroll, before the active playback window opened for each pass
+    // (excluding pre-seek decode-only frames, seek flushes, and teardown). On
+    // Android MediaCodec, an InputBuffer is deallocated only after MediaCodec
+    // supplies a free input buffer and QueueInputBuffer() succeeds, so this
+    // and |consumed_video_frames_play| track hardware decoder consumption in
+    // both punch_out and decode_to_texture modes.
+    // Both count one sample per callback. A player that makes the callback
+    // only for the first buffer of a write of several samples, which
+    // starboard/player.h allows, is undercounted when
+    // --endurance_feed_samples_per_write is above 1.
     int consumed_video_frames_preroll = 0;
-    // Subset of |consumed_video_frames| deallocated during active playback
-    // windows inside Play().
+    // Video samples deallocated during active playback windows inside Play().
     int consumed_video_frames_play = 0;
     // Sum across played passes of min(pass_due, pass_consumed_total), bounding
     // each pass at its due frames so excess preroll/pipeline buffering in one
@@ -275,7 +271,7 @@ class EndurancePlayerDriver {
 
   // Binds an externally owned FakeGraphicsContextProvider after construction
   // with DeferGraphicsContextProvider. Must be called when no player is active
-  // and before CreatePlayerOnly() / InitializePlayer().
+  // and before CreatePlayerOnly().
   void SetSharedGraphicsContextProvider(FakeGraphicsContextProvider* provider);
 
   // Frees all cached VideoDmpReader buffers (releasing sample payloads and
@@ -315,29 +311,22 @@ class EndurancePlayerDriver {
   // audio and video when both are loaded.
   std::chrono::microseconds GetDuration() const;
 
-  // Initializes the player with specific audio and video DMP files (an empty
-  // name means no stream of that type), loading them with LoadDmpFiles()
-  // first. If the player was created but did not initialize, it is left for
-  // DestroyPlayer() (or the destructor), so that the caller can time its
-  // destruction.
-  InitResult InitializePlayer(std::string_view audio_file,
-                              std::string_view video_file,
-                              SbPlayerOutputMode output_mode);
-
-  // Phase 1 of InitializePlayer(): resets callback state, loads DMP files (or
-  // reuses cached lightweight creation specs when |defer_sample_load| is true),
+  // Creates the player for the audio and video DMP files (an empty name means
+  // no stream of that type): resets callback state, loads DMP files (or reuses
+  // cached lightweight creation specs when |defer_sample_load| is true),
   // verifies output mode support, and calls SbPlayerCreate(), setting |player_|
   // and the |create_start| and |created| of initialize_times() without
-  // waiting for kSbPlayerStateInitialized. Used by stress
-  // abort_phase=creating and low-RSS start triggers.
+  // waiting for kSbPlayerStateInitialized. A player that was created is left
+  // for DestroyPlayer() (or the destructor) whatever happens next, so that the
+  // caller can time its destruction.
   PhaseResult CreatePlayerOnly(std::string_view audio_file,
                                std::string_view video_file,
                                SbPlayerOutputMode output_mode,
                                bool defer_sample_load = false);
 
-  // Phase 2 of InitializePlayer(): waits for kSbPlayerStateInitialized (bounded
-  // by |timeout| and optional wall-clock |hard_deadline|), records the
-  // |initialized| of initialize_times(), and calls Seek(0) +
+  // Call after CreatePlayerOnly(): waits for kSbPlayerStateInitialized
+  // (bounded by |timeout| and optional wall-clock |hard_deadline|), records
+  // the |initialized| of initialize_times(), and calls Seek(0) +
   // SbPlayerSetPlaybackRate(1.0).
   // Returns kDeadlineExceeded without logging an error if |hard_deadline| is
   // reached before initialization completes and no player error occurred.
@@ -355,8 +344,11 @@ class EndurancePlayerDriver {
 
   // Detaches and returns the active SbPlayer handle without calling
   // SbPlayerDestroy(). The caller takes ownership of destroying the returned
-  // handle (potentially on another thread) and MUST keep this helper alive
-  // until SbPlayerDestroy() returns because callbacks still reference |this|.
+  // handle (potentially on another thread). Until SbPlayerDestroy() returns,
+  // the caller MUST keep this helper alive, because callbacks still reference
+  // |this|, and MUST NOT create another player with it or call
+  // ClearLoadedDmpFiles(), because the detached player may still read the
+  // loaded samples.
   SbPlayer DetachPlayer();
 
   // Signals an active Play() (and any loop-seek preroll inside it) to stop
@@ -443,12 +435,6 @@ class EndurancePlayerDriver {
   // Prepares a seek by resetting DMP reader indices and returning the next
   // ticket. The caller then calls SbPlayerSeek() itself so that it can time it.
   int PrepareSeek(std::chrono::microseconds seek_time);
-
-  // Waits for the player to reach |state| for |ticket|.
-  // Returns false if the player reports an error or the timeout expires.
-  bool WaitForPlayerState(SbPlayerState state,
-                          int ticket,
-                          Clock::duration timeout = kDefaultTimeout);
 
   SbPlayer GetPlayer() const { return player_; }
 

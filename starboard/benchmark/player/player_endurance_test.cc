@@ -44,7 +44,6 @@
 #include "testing/gtest/include/gtest/gtest.h"
 
 #if defined(__linux__) || defined(__ANDROID__)
-#include <sys/mman.h>
 #include <unistd.h>
 #endif
 
@@ -1157,9 +1156,20 @@ class CsvWriter {
 
   void WriteLine(std::string_view line) {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::fwrite(line.data(), 1, line.size(), file_.get());
-    std::fputc('\n', file_.get());
-    std::fflush(file_.get());
+    const bool written =
+        std::fwrite(line.data(), 1, line.size(), file_.get()) == line.size() &&
+        std::fputc('\n', file_.get()) != EOF && std::fflush(file_.get()) == 0;
+    if (!written && !write_failed_) {
+      write_failed_ = true;
+      SB_LOG(ERROR) << "Cannot write the results: " << std::strerror(errno);
+    }
+  }
+
+  // True if any line could not be written in full, for example because the
+  // storage is full; the file then lacks rows.
+  bool write_failed() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return write_failed_;
   }
 
   void WriteRow(const IterationResult& result) {
@@ -1230,6 +1240,7 @@ class CsvWriter {
  private:
   std::mutex mutex_;
   std::unique_ptr<FILE, decltype(&std::fclose)> file_;
+  bool write_failed_ = false;
 };
 
 // Calls |on_hang| on its own thread if a step started with Begin() has not
@@ -1927,9 +1938,16 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
                 std::to_string(options.seek_zero_every));
   csv.WriteLine("# memory_ballast_mb: " +
                 std::to_string(options.memory_ballast_mb));
+  // With a start trigger the ballast is only allocated once the trigger
+  // fires, which is after this line is written.
+  const bool ballast_deferred =
+      has_start_trigger && !memory_ballast && options.memory_ballast_mb > 0;
   csv.WriteLine(
       "# memory_ballast_allocated_mb: " +
-      std::to_string(memory_ballast ? memory_ballast->allocated_mb() : 0));
+      (ballast_deferred
+           ? std::string("deferred")
+           : std::to_string(memory_ballast ? memory_ballast->allocated_mb()
+                                           : 0)));
   csv.WriteLine("# cpu_load_threads: " +
                 std::to_string(options.cpu_load_threads));
   csv.WriteLine("# cpu_duty_pct: " + std::to_string(options.cpu_duty_pct));
@@ -2821,6 +2839,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
   EXPECT_EQ(failed_iterations, 0)
       << failed_iterations << " of " << options.iterations
       << " iterations failed, see " << options.csv_path;
+  EXPECT_FALSE(csv.write_failed())
+      << "Rows are missing from " << options.csv_path;
 }
 
 // Shorthand for the media times of the test below.
@@ -3197,8 +3217,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
               "playback_video_stalled");
   }
 
-  // Start trigger parsing, cadence gating, surface-return state machine,
-  // file trigger consume, and surface_lost expected status classification.
+  // Start trigger parsing, cadence gating, surface-return state machine, and
+  // surface_lost expected status classification.
   {
     StartTriggerSpec spec;
     std::string err;

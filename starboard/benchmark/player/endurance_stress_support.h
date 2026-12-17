@@ -149,7 +149,6 @@ class StressIterationController {
                       int abandon_retries);
 
   int retry_burst_remaining() const { return retry_burst_remaining_; }
-  bool force_zero_gap_next() const { return force_zero_gap_next_; }
 
  private:
   // One abort of --endurance_abort_phase=cycle, with the delay it uses when
@@ -208,7 +207,6 @@ class MemoryBallast {
   bool stopped_at_floor() const { return stopped_at_floor_; }
   std::optional<int64_t> last_seen_avail_kb() const;
   int mmap_errno() const { return mmap_errno_; }
-  uint64_t retouch_steps() const { return retouch_steps_; }
 
   uint64_t ReadPageWordForTest(size_t chunk_index, size_t page_index) const;
 
@@ -226,7 +224,6 @@ class MemoryBallast {
   std::optional<int64_t> last_seen_avail_kb_;
   int mmap_errno_ = 0;
   size_t retouch_cursor_ = 0;
-  uint64_t retouch_steps_ = 0;
   volatile uint64_t sink_ = 0;
 };
 
@@ -510,7 +507,6 @@ class SurfaceReturnTriggerLatch {
 
 struct FileTriggerPollResult {
   bool fired = false;
-  bool unlinked = false;
   int unlink_errno = 0;
 };
 

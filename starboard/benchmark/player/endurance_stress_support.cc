@@ -260,7 +260,6 @@ int MemoryBallast::Maintain(std::optional<int64_t> current_avail_kb) {
       retouch_cursor_ = (retouch_cursor_ + 1) % chunks_.size();
     }
     sink_ ^= acc;
-    ++retouch_steps_;
   }
 #else
   (void)current_avail_kb;
@@ -696,9 +695,7 @@ FileTriggerPollResult PollAndConsumeFileTrigger(const std::string& path) {
     return result;
   }
   result.fired = true;
-  if (unlink(path.c_str()) == 0 || errno == ENOENT) {
-    result.unlinked = true;
-  } else {
+  if (unlink(path.c_str()) != 0 && errno != ENOENT) {
     result.unlink_errno = errno;
   }
   return result;
