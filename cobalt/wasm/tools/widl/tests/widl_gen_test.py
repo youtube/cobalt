@@ -231,8 +231,7 @@ class WidlGenCliOptionsAndStatusTest(unittest.TestCase):
       tree = testing_util.collect_tree(ok_out)
       self.assertIn(b'#include "alt/core/wasm_env.h"', tree['cpp/demo_host.h'])
       self.assertIn(b'#include "alt/core/wire.h"', tree['cpp/demo_raw.h'])
-      self.assertIn(b'#include "alt/core/guest_memory.h"',
-                    tree['cpp/demo_glue.cc'])
+      self.assertIn(b'#include "alt/core/wasm_env.h"', tree['cpp/demo_glue.cc'])
       self.assertIn(b'#include "alt/core/payload.h"', tree['cpp/demo_glue.cc'])
       for name, content in tree.items():
         if name.startswith('cpp/'):

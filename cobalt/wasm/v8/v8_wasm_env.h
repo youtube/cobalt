@@ -83,13 +83,11 @@ class V8WasmEnv final : public WasmEnv {
 
   ~V8WasmEnv() override;
 
-  // WasmEnv:
-  base::span<uint8_t> GetMemory(uint32_t address, uint32_t size) override;
-
   // For the import binding, in the fast function of an import and in the
   // slow one: the env of the instance whose import is called, or null if
   // the import must not run (R15.5). It is the env of the thread, or null if
-  // the thread has none, or if its instance is dead.
+  // the thread has none, or if its instance is dead. If the memory of the
+  // instance can grow, this also tells the env where the memory is now.
   //
   // An import's function has no data of its own: it finds the env through
   // the thread, and gets nothing from V8 that names it. So a function that
@@ -159,6 +157,10 @@ class V8WasmEnv final : public WasmEnv {
   // exports object of the instance.
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 
+  // Asks V8 where the guest's memory is now, and how large, and tells the
+  // WasmEnv (SetGuestMemory). Does nothing before the exports are attached.
+  void UpdateGuestMemory();
+
   // V8 has collected the instance.
   static void OnInstanceCollected(const v8::WeakCallbackInfo<V8WasmEnv>& info);
 
@@ -173,11 +175,10 @@ class V8WasmEnv final : public WasmEnv {
   // The guest's memory. Empty until the exports are attached. A memory does
   // not keep its instance alive.
   v8::Global<v8::WasmMemoryObject> memory_object_;
-  // For a memory that can't grow: where it is. Such a memory never moves,
-  // and `memory_store_` keeps its bytes alive. Both are empty for a memory
-  // that can grow: GetMemory() then asks V8 each time.
+  // For a memory that can't grow: what keeps its bytes alive. Such a memory
+  // never moves, so the WasmEnv is told once where it is. It is empty for a
+  // memory that can grow: ForImport() then asks V8 for each import.
   std::shared_ptr<v8::BackingStore> memory_store_;
-  base::span<uint8_t> memory_;
 
   // The function of each export, by index. The handles are weak: a function
   // keeps its instance alive. V8 collects the functions with the instance,

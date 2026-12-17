@@ -27,7 +27,6 @@
 #include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/gen/host/drm_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "cobalt/wasm/host/core/wire.h"
@@ -246,7 +245,7 @@ uint32_t cobalt_drm_create_system(WasmEnv& env,
                                   uint32_t session_closed_callback) {
   DCHECK(env.BeginImport());
   std::string_view key_system_;
-  if (!GuestString(env, key_system, key_system_len, &key_system_)) {
+  if (!env.GuestString(key_system, key_system_len, &key_system_)) {
     return 0;
   }
   const CobaltRuntimeHandle result_ = cobalt::wasm::cobalt_drm_create_system(
@@ -278,12 +277,12 @@ uint32_t cobalt_drm_generate_session_update_request(
     uint32_t initialization_data_count) {
   DCHECK(env.BeginImport());
   std::string_view init_data_type_;
-  if (!GuestString(env, init_data_type, init_data_type_len, &init_data_type_)) {
+  if (!env.GuestString(init_data_type, init_data_type_len, &init_data_type_)) {
     return 0;
   }
   base::span<const uint8_t> initialization_data_;
-  if (!GuestArray(env, initialization_data, initialization_data_count,
-                  &initialization_data_)) {
+  if (!env.GuestArray(initialization_data, initialization_data_count,
+                      &initialization_data_)) {
     return 0;
   }
   const int32_t result_ =
@@ -303,11 +302,11 @@ uint32_t cobalt_drm_update_session(WasmEnv& env,
                                    uint32_t session_id_count) {
   DCHECK(env.BeginImport());
   base::span<const uint8_t> key_;
-  if (!GuestArray(env, key, key_count, &key_)) {
+  if (!env.GuestArray(key, key_count, &key_)) {
     return 0;
   }
   base::span<const uint8_t> session_id_;
-  if (!GuestArray(env, session_id, session_id_count, &session_id_)) {
+  if (!env.GuestArray(session_id, session_id_count, &session_id_)) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_update_session(
@@ -324,7 +323,7 @@ void cobalt_drm_close_session(WasmEnv& env,
                               uint32_t session_id_count) {
   DCHECK(env.BeginImport());
   base::span<const uint8_t> session_id_;
-  if (!GuestArray(env, session_id, session_id_count, &session_id_)) {
+  if (!env.GuestArray(session_id, session_id_count, &session_id_)) {
     return;
   }
   cobalt::wasm::cobalt_drm_close_session(env.GetWeakPtr(), drm_system,
@@ -350,7 +349,7 @@ uint32_t cobalt_drm_update_server_certificate(WasmEnv& env,
                                               uint32_t certificate_count) {
   DCHECK(env.BeginImport());
   base::span<const uint8_t> certificate_;
-  if (!GuestArray(env, certificate, certificate_count, &certificate_)) {
+  if (!env.GuestArray(certificate, certificate_count, &certificate_)) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_update_server_certificate(
@@ -367,7 +366,7 @@ uint32_t cobalt_drm_get_metrics(WasmEnv& env,
                                 uint32_t metrics_count) {
   DCHECK(env.BeginImport());
   base::span<uint8_t> metrics_;
-  if (!GuestArray(env, metrics, metrics_count, &metrics_)) {
+  if (!env.GuestArray(metrics, metrics_count, &metrics_)) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_get_metrics(

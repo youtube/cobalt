@@ -301,7 +301,6 @@ Chapter 16 of the specification defines the content of the three C++ files of an
   | `WasmEnv`, `WasmEnvPtr` | `wasm_env.h` of the support code |
   | `Payload` | `payload.h` of the support code |
   | `wire::Pair` | `wire.h` of the support code |
-  | `GuestValue`, `GuestArray`, `GuestString` | `guest_memory.h` of the support code |
   | a generated type of another interface | that interface's `_host.h` |
   | a wire struct of another interface | that interface's `_raw.h` |
 
@@ -328,7 +327,7 @@ Chapter 16 of the specification defines the content of the three C++ files of an
 
 ```cpp
 base::span<const wire::Pair> groups_wire_;
-if (!GuestArray(env, groups, groups_count, &groups_wire_)) {
+if (!env.GuestArray(groups, groups_count, &groups_wire_)) {
   return;
 }
 auto* groups_data_ = static_cast<base::span<const std::string_view>*>(
@@ -339,8 +338,8 @@ base::span<base::span<const std::string_view>> groups_ =
         groups_data_, groups_wire_.size()));
 for (size_t i0_ = 0; i0_ < groups_wire_.size(); ++i0_) {
   base::span<const wire::Pair> groups_wire1_;
-  if (!GuestArray(env, groups_wire_[i0_].address, groups_wire_[i0_].count,
-                  &groups_wire1_)) {
+  if (!env.GuestArray(groups_wire_[i0_].address, groups_wire_[i0_].count,
+                      &groups_wire1_)) {
     return;
   }
   auto* groups_data1_ =
@@ -349,8 +348,8 @@ for (size_t i0_ = 0; i0_ < groups_wire_.size(); ++i0_) {
   base::span<std::string_view> groups1_ = UNSAFE_BUFFERS(
       base::span<std::string_view>(groups_data1_, groups_wire1_.size()));
   for (size_t i1_ = 0; i1_ < groups_wire1_.size(); ++i1_) {
-    if (!GuestString(env, groups_wire1_[i1_].address,
-                     groups_wire1_[i1_].count, &groups1_[i1_])) {
+    if (!env.GuestString(groups_wire1_[i1_].address, groups_wire1_[i1_].count,
+                         &groups1_[i1_])) {
       return;
     }
   }

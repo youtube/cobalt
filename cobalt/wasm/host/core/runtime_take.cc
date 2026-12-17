@@ -16,7 +16,6 @@
 
 #include "base/containers/span.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
@@ -32,8 +31,8 @@ uint32_t cobalt_runtime_take(WasmEnv& env, uint32_t dst, uint32_t size) {
     return 0;
   }
   base::span<uint8_t> to;
-  if (!GuestArray(env, dst, size, &to)) {
-    return 0;  // `dst` is not valid: GuestArray has reported the fault.
+  if (!env.GuestArray(dst, size, &to)) {
+    return 0;  // `dst` is not valid: GuestArray() has reported the fault.
   }
   payload.CopyTo(to);
   payload.Clear();

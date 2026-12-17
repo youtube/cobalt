@@ -28,8 +28,6 @@ source_set("host") {
   sources = [
     "host/core/arena.cc",
     "host/core/arena.h",
-    "host/core/guest_memory.cc",
-    "host/core/guest_memory.h",
     "host/core/payload.cc",
     "host/core/payload.h",
     "host/core/runtime_take.cc",

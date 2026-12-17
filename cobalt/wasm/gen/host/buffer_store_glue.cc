@@ -22,7 +22,6 @@
 #include "base/check.h"
 #include "cobalt/wasm/gen/host/buffer_store_host.h"
 #include "cobalt/wasm/gen/host/buffer_store_raw.h"
-#include "cobalt/wasm/host/core/guest_memory.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -31,10 +30,10 @@ namespace {
 
 bool GuestValue(WasmEnv& env, uint32_t address, CobaltBufferStoreBuffer* out) {
   const wire::CobaltBufferStoreBuffer* in_;
-  if (!GuestValue(env, address, &in_)) {
+  if (!env.GuestValue(address, &in_)) {
     return false;
   }
-  if (!GuestArray(env, in_->data.address, in_->data.count, &out->data)) {
+  if (!env.GuestArray(in_->data.address, in_->data.count, &out->data)) {
     return false;
   }
   return true;
@@ -71,7 +70,7 @@ uint32_t cobalt_buffer_store_add_buffers(WasmEnv& env,
                                          uint32_t ids_count) {
   DCHECK(env.BeginImport());
   base::span<const wire::CobaltBufferStoreBuffer> buffers_wire_;
-  if (!GuestArray(env, buffers, buffers_count, &buffers_wire_)) {
+  if (!env.GuestArray(buffers, buffers_count, &buffers_wire_)) {
     return 0;
   }
   auto* buffers_data_ =
@@ -86,7 +85,7 @@ uint32_t cobalt_buffer_store_add_buffers(WasmEnv& env,
     }
   }
   base::span<CobaltBufferStoreBufferId> ids_;
-  if (!GuestArray(env, ids, ids_count, &ids_)) {
+  if (!env.GuestArray(ids, ids_count, &ids_)) {
     return 0;
   }
   const uint32_t result_ = cobalt::wasm::cobalt_buffer_store_add_buffers(
@@ -103,7 +102,7 @@ void cobalt_buffer_store_remove_buffers(WasmEnv& env,
                                         uint32_t buffers_count) {
   DCHECK(env.BeginImport());
   base::span<const CobaltBufferStoreBufferId> buffers_;
-  if (!GuestArray(env, buffers, buffers_count, &buffers_)) {
+  if (!env.GuestArray(buffers, buffers_count, &buffers_)) {
     return;
   }
   cobalt::wasm::cobalt_buffer_store_remove_buffers(env.GetWeakPtr(),

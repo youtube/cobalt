@@ -52,7 +52,6 @@ _PROJECT_INCLUDES = (
     (r'\bbase::RepeatingCallback\b', 'base/functional/callback.h'),
 )
 _CORE_INCLUDES = (
-    (r'\bGuest(Value|Array|String)\b', 'guest_memory.h'),
     (r'\bPayload\b', 'payload.h'),
     (r'\b(WasmEnv|WasmEnvPtr)\b', 'wasm_env.h'),
     (r'\bPair\b', 'wire.h'),
@@ -568,18 +567,22 @@ class CppEmitter:
     name = param.name
     local = name + '_'
 
-    def checked(declaration, helper, arguments):
+    def checked(declaration, check, arguments):
+      # `check` is the start of the call: a check of WasmEnv, or, for an
+      # indirect struct, the overload of GuestValue that the glue has for
+      # it (R16.36).
       return [
           declaration,
-          'if (!%s(env, %s, &%s)) { %s }' % (helper, arguments, local, fail)
+          'if (!%s%s, &%s)) { %s }' % (check, arguments, local, fail)
       ]
 
     if param.is_star:
       if m.is_var_array(t):
         return checked(
             'base::span<%s> %s;' % (_type(m.strip(t).element), local),
-            'GuestArray', '%s, %s_count' % (name, name)), local
-      return checked('%s* %s;' % (_type(t), local), 'GuestValue', name), local
+            'env.GuestArray(', '%s, %s_count' % (name, name)), local
+      return checked('%s* %s;' % (_type(t), local), 'env.GuestValue(',
+                     name), local
     if m.is_enum(t):
       return [
           'const auto %s = static_cast<%s>(%s);' % (local, _type(t), name),
@@ -591,19 +594,20 @@ class CppEmitter:
       return [], 'base::BindRepeating(&Run%s, env.GetWeakPtr(), %s)' % (
           m.type_name(m.strip(t).decl), name)
     if m.is_string(t):
-      return checked('std::string_view %s;' % local, 'GuestString',
+      return checked('std::string_view %s;' % local, 'env.GuestString(',
                      '%s, %s_len' % (name, name)), local
     if m.is_var_array(t):
       element = m.strip(t).element
       if m.is_plain(element):
-        code = checked('%s %s;' % (_type(t), local), 'GuestArray',
+        code = checked('%s %s;' % (_type(t), local), 'env.GuestArray(',
                        '%s, %s_count' % (name, name))
         return code + _dchecks(local, t), local
       return self._read_array(name, name + '_count', element, name, 0,
                               fail), local
     if m.is_indirect_struct(t):
-      return checked('%s %s;' % (_type(t), local), 'GuestValue', name), local
-    code = checked('const %s* %s;' % (_type(t), local), 'GuestValue', name)
+      return checked('%s %s;' % (_type(t), local), 'GuestValue(env, ',
+                     name), local
+    code = checked('const %s* %s;' % (_type(t), local), 'env.GuestValue(', name)
     return code + _dchecks('*' + local, t), '*' + local
 
   def _read_array(self, address, count, element, base, depth, fail):
@@ -620,7 +624,7 @@ class CppEmitter:
     value_type = _type(element)
     lines = [
         'base::span<const %s> %s;' % (wire_type, wire),
-        'if (!GuestArray(env, %s, %s, &%s)) { %s }' %
+        'if (!env.GuestArray(%s, %s, &%s)) { %s }' %
         (address, count, wire, fail),
         'auto* %s = static_cast<%s*>(env.import_arena().Allocate('
         '%s.size() * sizeof(%s)));' % (data, value_type, wire, value_type),
@@ -639,10 +643,10 @@ class CppEmitter:
       lines.append('for (size_t %s = 0; %s < %s.size(); ++%s) {' %
                    (index, index, wire, index))
       if m.is_string(element):
-        lines.append('if (!GuestString(env, %s.address, %s.count, '
+        lines.append('if (!env.GuestString(%s.address, %s.count, '
                      '%s)) { %s }' % (at, at, to, fail))
       elif m.is_plain(m.strip(element).element):
-        lines.append('if (!GuestArray(env, %s.address, %s.count, '
+        lines.append('if (!env.GuestArray(%s.address, %s.count, '
                      '%s)) { %s }' % (at, at, to, fail))
         lines += _dchecks('%s[%s]' % (out, index), element, depth + 1)
       else:
@@ -660,19 +664,19 @@ class CppEmitter:
     lines = [
         'bool GuestValue(WasmEnv& env, uint32_t address, %s* out) {' % name,
         'const wire::%s* in_;' % name,
-        'if (!GuestValue(env, address, &in_)) { %s }' % fail,
+        'if (!env.GuestValue(address, &in_)) { %s }' % fail,
     ]
     for field in decl.fields:
       t = field.type
       at = 'in_->' + field.name
       to = '&out->' + field.name
       if m.is_string(t):
-        lines.append('if (!GuestString(env, %s.address, %s.count, '
+        lines.append('if (!env.GuestString(%s.address, %s.count, '
                      '%s)) { %s }' % (at, at, to, fail))
       elif m.is_var_array(t):
         element = m.strip(t).element
         if m.is_plain(element):
-          lines.append('if (!GuestArray(env, %s.address, %s.count, '
+          lines.append('if (!env.GuestArray(%s.address, %s.count, '
                        '%s)) { %s }' % (at, at, to, fail))
           lines += _dchecks('out->' + field.name, t)
         else:
