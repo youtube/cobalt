@@ -507,6 +507,7 @@ class SB_EXPORT_ANDROID Application {
   // unsafe (sharing the pre-existing constraint on QueueApplication's
   // event_queue_ mutex).
   std::mutex lifecycle_inject_mutex_;
+  static_assert(std::atomic<int>::is_always_lock_free);
   std::atomic<int> pending_wake_or_stop_injects_{0};
   std::atomic<uint64_t> wake_or_stop_epoch_{0};
 

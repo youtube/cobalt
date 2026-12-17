@@ -20,6 +20,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -84,6 +85,7 @@ struct InProcessHarnessState {
   std::condition_variable cv;
 
   TestQueueApplication* app = nullptr;
+  Application::State last_state = Application::kStateUnstarted;
   bool app_ready = false;
   bool exited = false;
   bool destroying = false;
@@ -273,6 +275,12 @@ class SystemRequestFreezeTest : public ::testing::Test {
     auto* holder = new std::shared_ptr<Barrier>(barrier);
     Application::Get()->WindowSizeChanged(holder, [](void* raw) {
       auto* ptr = static_cast<std::shared_ptr<Barrier>*>(raw);
+      if (auto* state = g_harness) {
+        std::lock_guard lock(state->mu);
+        if (state->app) {
+          state->last_state = state->app->CurrentState();
+        }
+      }
       {
         std::lock_guard lock((*ptr)->mu);
         (*ptr)->done = true;
@@ -331,8 +339,7 @@ class SystemRequestFreezeTest : public ::testing::Test {
 
   Application::State CurrentAppState() {
     std::lock_guard lock(harness_->mu);
-    return harness_->app ? harness_->app->CurrentState()
-                         : Application::kStateStopped;
+    return harness_->app ? harness_->last_state : Application::kStateStopped;
   }
 
   int ExitCode() {
@@ -373,7 +380,7 @@ TEST_F(SystemRequestFreezeTest, NormalFreezeInvokesStopHandlerOnceAfterFrozen) {
   EXPECT_EQ(CurrentAppState(), Application::kStateStarted);
 }
 
-// Case 1: Fast SIGCONT (Focus) arriving while Blur is in flight must suppress
+// Fast SIGCONT (Focus) arriving while Blur is in flight must suppress
 // FreezeDone's SIGSTOP so the queued Focus transition runs immediately.
 TEST_F(SystemRequestFreezeTest, FocusDuringBlurSuppressesStopAndResumes) {
   StartApp();
@@ -392,8 +399,8 @@ TEST_F(SystemRequestFreezeTest, FocusDuringBlurSuppressesStopAndResumes) {
   EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeFocus));
 }
 
-// Case 1: Fast SIGCONT (Focus) arriving during Conceal (e.g., GPU/video
-// hardware teardown) must suppress FreezeDone's SIGSTOP.
+// Fast SIGCONT (Focus) arriving during Conceal (e.g., GPU/video hardware
+// teardown) must suppress FreezeDone's SIGSTOP.
 TEST_F(SystemRequestFreezeTest, FocusDuringConcealSuppressesStopAndResumes) {
   StartApp();
   ArmBlockOnEvent(kSbEventTypeConceal);
@@ -412,9 +419,8 @@ TEST_F(SystemRequestFreezeTest, FocusDuringConcealSuppressesStopAndResumes) {
   EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeFocus));
 }
 
-// Case 1 & Case 3: SIGCONT (Focus) arriving during a slow Freeze callback
-// (e.g., renderer GC/JS stall or cookie flush WaitForAck) must suppress
-// FreezeDone's SIGSTOP.
+// SIGCONT (Focus) arriving during a slow Freeze callback (e.g., renderer GC/JS
+// stall or cookie flush WaitForAck) must suppress FreezeDone's SIGSTOP.
 TEST_F(SystemRequestFreezeTest,
        FocusDuringFreezeStallSuppressesStopAndResumes) {
   StartApp();
@@ -434,7 +440,7 @@ TEST_F(SystemRequestFreezeTest,
   EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeFocus));
 }
 
-// Case 2: SIGPWR (Stop) arriving right after SIGTSTP must not be blocked by
+// SIGPWR (Stop) arriving right after SIGTSTP must not be blocked by
 // FreezeDone's SIGSTOP before kSbEventTypeStop can be dequeued.
 TEST_F(SystemRequestFreezeTest,
        StopDuringFreezeSuppressesStopHandlerAndExitsCleanly) {
@@ -455,7 +461,7 @@ TEST_F(SystemRequestFreezeTest,
   EXPECT_THAT(DispatchedEvents(), Contains(kSbEventTypeStop));
 }
 
-// Case 4a: SIGTSTP delivered while state() is kStateUnstarted causes
+// SIGTSTP delivered while state() is kStateUnstarted causes
 // DispatchAndDelete() to return early, so FreezeDone() must not fire SIGSTOP.
 TEST_F(SystemRequestFreezeTest, FreezeWhileUnstartedDoesNotInvokeStopHandler) {
   StartApp(/*start_immediate=*/false);
@@ -470,7 +476,7 @@ TEST_F(SystemRequestFreezeTest, FreezeWhileUnstartedDoesNotInvokeStopHandler) {
   EXPECT_EQ(CurrentAppState(), Application::kStateUnstarted);
 }
 
-// Case 4b: SIGTSTP queued while Stop() is already tearing down remains in
+// SIGTSTP queued while Stop() is already tearing down remains in
 // QueueApplication::event_queue_ until ~EventQueue() deletes it; ~Event() must
 // not fire FreezeDone() -> SIGSTOP during shutdown teardown.
 TEST_F(SystemRequestFreezeTest,
@@ -494,7 +500,7 @@ TEST_F(SystemRequestFreezeTest,
   EXPECT_EQ(ExitCode(), 0);
 }
 
-// Case 4c: A second SIGTSTP while already kStateFrozen returns early in
+// A second SIGTSTP while already kStateFrozen returns early in
 // DispatchAndDelete() without transitioning; ~Event() must not fire a second
 // SIGSTOP.
 TEST_F(SystemRequestFreezeTest,
@@ -904,9 +910,8 @@ TEST_F(SuspendSignalsFreezeRaceTest, NormalSigTstpStopsChildAndSigContResumes) {
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// Case 1 & Case 3 (real signals): SIGCONT arriving while kSbEventTypeFreeze is
-// still executing must resume cleanly instead of leaving the process wedged in
-// kernel T state (SIGSTOP).
+// SIGCONT arriving while kSbEventTypeFreeze is still executing must resume
+// cleanly instead of leaving the process wedged in kernel T state (SIGSTOP).
 TEST_F(SuspendSignalsFreezeRaceTest,
        SigContDuringFreezeDoesNotLeaveProcessStopped) {
   SpawnHelper("block_on_freeze");
@@ -937,9 +942,8 @@ TEST_F(SuspendSignalsFreezeRaceTest,
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// Case 2 (real signals): SIGPWR arriving while kSbEventTypeFreeze is still
-// executing must allow the process to exit cleanly instead of stopping in
-// SIGSTOP.
+// SIGPWR arriving while kSbEventTypeFreeze is still executing must allow the
+// process to exit cleanly instead of stopping in SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest, SigPwrDuringFreezeExitsInsteadOfStopping) {
   SpawnHelper("block_on_freeze");
   ASSERT_TRUE(WaitForByteOrStateChange('S').got_byte);
@@ -966,8 +970,8 @@ TEST_F(SuspendSignalsFreezeRaceTest, SigPwrDuringFreezeExitsInsteadOfStopping) {
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// Case 4 (real signals): SIGTSTP delivered while the application is still in
-// kStateUnstarted must not put the process into SIGSTOP.
+// SIGTSTP delivered while the application is still in kStateUnstarted must not
+// put the process into SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest, SigTstpWhileUnstartedDoesNotStopProcess) {
   SpawnHelper("unstarted");
   ASSERT_TRUE(WaitForByteOrStateChange('U').got_byte)
@@ -993,9 +997,9 @@ TEST_F(SuspendSignalsFreezeRaceTest, SigTstpWhileUnstartedDoesNotStopProcess) {
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// Case 5 (real signals): SIGCONT arriving while kSbEventTypeConceal is still
-// executing (before entering kSbEventTypeFreeze) must resume cleanly instead of
-// leaving the child wedged in SIGSTOP.
+// SIGCONT arriving while kSbEventTypeConceal is still executing (before
+// entering kSbEventTypeFreeze) must resume cleanly instead of leaving the child
+// wedged in SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest,
        SigContDuringConcealDoesNotLeaveProcessStopped) {
   SpawnHelper("block_on_conceal");
