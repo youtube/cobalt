@@ -4,6 +4,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import argparse
 import unittest
 
 from unittest import mock
@@ -131,6 +132,24 @@ class TestRunnerHelperTest(unittest.TestCase):
     self.assertEqual(test_dict['fineName'], 'foo_suite')
     self.assertTrue(test_id in test_dict['caseNameComponents'])
     # pylint: disable=protected-access
+
+
+  def testGtestShardFlagAliases(self):
+    parser = argparse.ArgumentParser()
+    parser.set_defaults(command_line_flags=None)
+    test_runner.AddTestLauncherOptions(parser)
+
+    args, unknown = parser.parse_known_args(
+        ['--gtest_shard_index=2', '--gtest_total_shards=4', '--other-flag'])
+    self.assertEqual(args.test_launcher_shard_index, 2)
+    self.assertEqual(args.test_launcher_total_shards, 4)
+    self.assertEqual(unknown, ['--other-flag'])
+
+    launcher_args, unknown = parser.parse_known_args(
+        ['--test-launcher-shard-index=1', '--test-launcher-total-shards=3'])
+    self.assertEqual(launcher_args.test_launcher_shard_index, 1)
+    self.assertEqual(launcher_args.test_launcher_total_shards, 3)
+    self.assertEqual(unknown, [])
 
 
 if __name__ == '__main__':

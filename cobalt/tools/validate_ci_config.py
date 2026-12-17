@@ -14,9 +14,13 @@
 # limitations under the License.
 """Validates GitHub Actions configuration files for consistency."""
 
+import glob
 import json
 import os
 import unittest
+
+_MAX_SHARDS = 10
+_NON_SHARDABLE_TARGETS = frozenset({'player_filter_tests'})
 
 
 class TestCIConfigConsistency(unittest.TestCase):
@@ -96,6 +100,116 @@ class TestCIConfigConsistency(unittest.TestCase):
       test_browser = config.get('test_browser', False)
       self.assertFalse(test_browser,
                        'android-arm must have test_browser: false')
+
+  def _validate_test_target_shards(self, entries, source_label):
+    """Validates optional per-target 'shards' fields in test_targets.json."""
+    self.assertIsInstance(entries, list, f'{source_label}: root must be a list')
+    for idx, entry in enumerate(entries):
+      if not isinstance(entry, dict) or 'shards' not in entry:
+        continue
+      shards = entry['shards']
+      target = entry.get('target', '')
+      target_label = target or 'unnamed'
+      label = f'{source_label}[{idx}] ({target_label})'
+      self.assertTrue(
+          isinstance(shards, int) and not isinstance(shards, bool) and
+          1 <= shards <= _MAX_SHARDS,
+          f'{label}: shards must be int in 1..{_MAX_SHARDS}, got {shards!r}',
+      )
+      self.assertEqual(
+          (entry.get('runs_on'), entry.get('test_type')),
+          ('device', 'gtest'),
+          f'{label}: shards requires runs_on="device" and test_type="gtest"',
+      )
+      target_name = target.split(':')[-1] if isinstance(target, str) else ''
+      if shards > 1:
+        self.assertNotIn(
+            target_name,
+            _NON_SHARDABLE_TARGETS,
+            f'{label}: dynamic test registration is unsafe to shard '
+            '(see starboard/shared/starboard/player/filter/testing/'
+            'test_util.cc:150-237)',
+        )
+
+  def test_test_targets_shards_consistency(self):
+    """Verifies per-target shards config across all test_targets.json files."""
+    paths = sorted(
+        glob.glob(os.path.join(self.targets_dir, '*', 'test_targets.json')))
+    for path in paths:
+      with open(path, 'r', encoding='utf-8') as f:
+        self._validate_test_target_shards(
+            json.load(f), os.path.relpath(path, self.targets_dir))
+    self.assertGreater(len(paths), 0, 'Expected test_targets.json files')
+
+  def test_test_target_shards_validator_rejects_invalid_entries(self):
+    """Verifies shard validator catches invalid types, bounds, and targets."""
+    base = {
+        'target': 'cobalt:cobalt_unittests',
+        'runs_on': 'device',
+        'test_type': 'gtest'
+    }
+    player_target = (
+        'starboard/shared/starboard/player/filter/testing:player_filter_tests')
+    player_base = {
+        'target': player_target,
+        'runs_on': 'device',
+        'test_type': 'gtest'
+    }
+    self._validate_test_target_shards(
+        [
+            {
+                'TODO': 'metadata entry without target'
+            },
+            {
+                **base, 'shards': 1
+            },
+            {
+                **base, 'shards': 10
+            },
+            {
+                **player_base, 'shards': 1
+            },
+        ],
+        'valid_sample',
+    )
+    invalid = [
+        {
+            **base, 'shards': True
+        },
+        {
+            **base, 'shards': 1.5
+        },
+        {
+            **base, 'shards': 2.0
+        },
+        {
+            **base, 'shards': '4'
+        },
+        {
+            **base, 'shards': 0
+        },
+        {
+            **base, 'shards': 11
+        },
+        {
+            **base, 'runs_on': 'host',
+            'shards': 2
+        },
+        {
+            **base, 'test_type': 'e2e_test',
+            'shards': 2
+        },
+        {
+            **base, 'test_type': 'browsertest',
+            'shards': 2
+        },
+        {
+            **player_base, 'shards': 2
+        },
+    ]
+    for bad in invalid:
+      with self.subTest(entry=bad), self.assertRaises(AssertionError):
+        self._validate_test_target_shards([bad], 'invalid_sample')
 
 
 if __name__ == '__main__':
