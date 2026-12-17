@@ -19,6 +19,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "cobalt/common/ui_plane_visibility_android.h"
 #include "gpu/config/gpu_finch_features.h"
 #endif
 
@@ -154,10 +155,13 @@ bool OverlayStrategyUnderlayStarboard::Attempt(
   // coverage check also keeps black backgrounds, which are skipped in
   // |content_rect|.
   bool remove_ui_plane = false;
-  if (found_underlay && content_rect.IsEmpty() &&
+  const bool sc_remove_enabled =
       features::IsAndroidSurfaceControlEnabled() &&
       base::FeatureList::IsEnabled(
-          features::kCobaltRemoveUiPlaneDuringFullscreenVideo)) {
+          features::kCobaltRemoveUiPlaneDuringFullscreenVideo);
+  const bool egl_hide_enabled = features::IsCobaltHideUiPlaneInEglModeEnabled();
+  if (found_underlay && content_rect.IsEmpty() &&
+      (sc_remove_enabled || egl_hide_enabled)) {
     const DrawQuad* quad = *proposed_candidate.quad_iter;
     const SharedQuadState* sqs = quad->shared_quad_state;
     gfx::Rect underlay_rect = sqs->quad_to_target_transform.MapRect(quad->rect);
@@ -168,6 +172,9 @@ bool OverlayStrategyUnderlayStarboard::Attempt(
   }
   if (remove_ui_plane_ != remove_ui_plane) {
     remove_ui_plane_ = remove_ui_plane;
+    if (egl_hide_enabled) {
+      cobalt::SetUiPlaneHiddenRequested(remove_ui_plane);
+    }
     LOG(INFO) << "Single-layer video "
               << (remove_ui_plane ? "activated" : "deactivated");
   }

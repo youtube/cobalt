@@ -438,6 +438,9 @@ viz_component("service") {
           "display/starboard/overlay_strategy_underlay_starboard.cc",
           "display/starboard/overlay_strategy_underlay_starboard.h",
         ]
+        if (is_android) {
+          deps += [ "//cobalt/common:ui_plane_visibility_android" ]
+        }
       }
 
       deps += [ "//cobalt/media/service/mojom" ]
