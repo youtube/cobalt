@@ -487,7 +487,8 @@ void RunModeratePressureCase(std::optional<std::string> fraction_param,
 
   RunReleaseWithLimit(&registry, &manager, &task_environment, limit);
 
-  EXPECT_EQ(seg_size * expected_remaining_segments, manager.GetBytesAllocated());
+  EXPECT_EQ(seg_size * expected_remaining_segments,
+            manager.GetBytesAllocated());
   EXPECT_EQ(expected_enforce_pending, manager.enforce_memory_policy_pending());
   const size_t evicted_count = segment_count - expected_remaining_segments;
   for (size_t i = 0; i < segment_count; ++i) {
@@ -506,8 +507,7 @@ TEST(DiscardableSharedMemoryManagerCobaltTest, UsesFractionParam) {
 }
 
 TEST(DiscardableSharedMemoryManagerCobaltTest, ZeroFractionPurgesAll) {
-  ASSERT_NO_FATAL_FAILURE(
-      RunModeratePressureCase("0", 2, true, 50, 0, false));
+  ASSERT_NO_FATAL_FAILURE(RunModeratePressureCase("0", 2, true, 50, 0, false));
 }
 
 TEST(DiscardableSharedMemoryManagerCobaltTest, ClampsOutOfRangeFraction) {
