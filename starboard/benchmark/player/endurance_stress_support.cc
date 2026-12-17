@@ -434,7 +434,7 @@ std::string ResolveConcurrentIterationStatus(
     bool main_initialized,
     bool has_secondary_error,
     ConcurrentMode concurrent_mode,
-    const std::optional<std::string>& hung_step,
+    std::optional<std::string_view> hung_step,
     bool main_error_is_surface_lost) {
   std::string status(main_status);
   if (has_main_player_error) {
@@ -457,7 +457,7 @@ std::string ResolveConcurrentIterationStatus(
                                                           : kStatusOverlapError;
   }
   if (hung_step) {
-    status = *hung_step + kStatusHungSuffix;
+    status = std::string(*hung_step) + kStatusHungSuffix;
   }
   return status;
 }

@@ -365,7 +365,7 @@ std::string ResolveConcurrentIterationStatus(
     bool main_initialized,
     bool has_secondary_error,
     ConcurrentMode concurrent_mode,
-    const std::optional<std::string>& hung_step,
+    std::optional<std::string_view> hung_step,
     bool main_error_is_surface_lost = false);
 
 // Parses a finite decimal floating-point value in [min_value, max_value],

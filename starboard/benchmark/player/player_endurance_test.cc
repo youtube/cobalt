@@ -169,8 +169,8 @@ std::string CollectFlags(std::map<std::string, std::string>* out_flags) {
 
 // Parses a comma-separated list of .dmp clip names into |out_files|. Returns an
 // error message if the list or any entry is empty or contains whitespace.
-std::string ParseVideoFiles(const std::string& value,
-                            const char* flag_name,
+std::string ParseVideoFiles(std::string_view value,
+                            std::string_view flag_name,
                             std::vector<std::string>* out_files) {
   if (value.empty()) {
     return std::string(flag_name) + " must not be empty";
@@ -179,14 +179,15 @@ std::string ParseVideoFiles(const std::string& value,
   size_t start = 0;
   while (start <= value.size()) {
     size_t end = value.find(',', start);
-    if (end == std::string::npos) {
+    if (end == std::string_view::npos) {
       end = value.size();
     }
-    const std::string entry = value.substr(start, end - start);
-    if (entry.empty() || entry.find_first_of(" \t") != std::string::npos) {
-      return std::string(flag_name) + " has invalid clip entry '" + entry + "'";
+    const std::string_view entry = value.substr(start, end - start);
+    if (entry.empty() || entry.find_first_of(" \t") != std::string_view::npos) {
+      return std::string(flag_name) + " has invalid clip entry '" +
+             std::string(entry) + "'";
     }
-    out_files->push_back(entry);
+    out_files->emplace_back(entry);
     start = end + 1;
   }
   return "";
@@ -195,7 +196,7 @@ std::string ParseVideoFiles(const std::string& value,
 // Parses "Key1=1,Key2=0" into |out_features|. Returns an error message naming
 // the offending or duplicate entry, or an empty string if valid.
 std::string ParseExperimentalFeatures(
-    const std::string& value,
+    std::string_view value,
     std::map<std::string, int64_t>* out_features) {
   if (value.empty()) {
     return "--endurance_experimental_features must not be empty";
@@ -203,10 +204,11 @@ std::string ParseExperimentalFeatures(
   size_t start = 0;
   while (start <= value.size()) {
     size_t end = value.find(',', start);
-    if (end == std::string::npos) {
+    if (end == std::string_view::npos) {
       end = value.size();
     }
-    const std::string entry = value.substr(start, end - start);
+    // Only read here; the error messages and the key need their own copy.
+    const std::string entry(value.substr(start, end - start));
     const size_t equals = entry.find('=');
     if (equals == 0 || equals == std::string::npos ||
         entry.find_first_of(" \t") != std::string::npos) {
@@ -243,7 +245,7 @@ std::string FormatExperimentalFeatures(
   return result;
 }
 
-bool ParseInt(const std::string& value, int min_value, int* out_value) {
+bool ParseInt(std::string_view value, int min_value, int* out_value) {
   const char* end = value.data() + value.size();
   auto [ptr, error] = std::from_chars(value.data(), end, *out_value);
   return error == std::errc() && ptr == end && *out_value >= min_value;
@@ -282,8 +284,8 @@ struct NamedChoice {
 // Sets |out| to the choice that |value| names. Returns an error message that
 // lists the choices if it names none, or an empty string.
 template <typename T, size_t N>
-std::string ParseChoice(const char* flag_name,
-                        const std::string& value,
+std::string ParseChoice(std::string_view flag_name,
+                        std::string_view value,
                         const NamedChoice<T> (&choices)[N],
                         T* out) {
   for (const NamedChoice<T>& choice : choices) {
@@ -299,7 +301,11 @@ std::string ParseChoice(const char* flag_name,
     }
     names += choices[i].name;
   }
-  return std::string("--endurance_") + flag_name + " must be " + names;
+  std::string error = "--endurance_";
+  error += flag_name;
+  error += " must be ";
+  error += names;
+  return error;
 }
 
 // Returns an error message, or an empty string if all flags are valid.
@@ -1032,7 +1038,7 @@ struct ActiveOverlapTeardown {
   ~ActiveOverlapTeardown() { JoinIfNeeded(); }
 };
 
-std::string QuoteCsvField(const std::string& field) {
+std::string QuoteCsvField(std::string_view field) {
   std::string result = "\"";
   for (char c : field) {
     if (c == '"') {
@@ -1149,9 +1155,9 @@ class CsvWriter {
  public:
   explicit CsvWriter(FILE* file) : file_(file, &std::fclose) {}
 
-  void WriteLine(const std::string& line) {
+  void WriteLine(std::string_view line) {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::fputs(line.c_str(), file_.get());
+    std::fwrite(line.data(), 1, line.size(), file_.get());
     std::fputc('\n', file_.get());
     std::fflush(file_.get());
   }
@@ -1232,7 +1238,7 @@ class CsvWriter {
 class Watchdog {
  public:
   using OnHang =
-      std::function<void(const IterationResult& result, const char* step)>;
+      std::function<void(const IterationResult& result, std::string_view step)>;
 
   Watchdog(Clock::duration timeout, OnHang on_hang)
       : timeout_(timeout),
@@ -1248,7 +1254,9 @@ class Watchdog {
     thread_.join();
   }
 
-  void Begin(const IterationResult& result, const char* step) {
+  // |step| has to outlive the step it names; the callers pass string
+  // literals.
+  void Begin(const IterationResult& result, std::string_view step) {
     std::lock_guard<std::mutex> lock(mutex_);
     result_ = result;
     step_ = step;
@@ -1300,7 +1308,7 @@ class Watchdog {
   bool armed_ = false;
   bool fired_ = false;
   IterationResult result_;
-  const char* step_ = "";
+  std::string_view step_;
   Clock::time_point deadline_;
 
   // Declared last so that the members above are initialized when it starts.
@@ -1971,7 +1979,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
 
   Watchdog watchdog(
       std::chrono::milliseconds(options.hang_timeout_ms),
-      [&csv, &options](const IterationResult& result, const char* step) {
+      [&csv, &options](const IterationResult& result, std::string_view step) {
         SB_LOG(ERROR) << "Endurance iteration " << result.iteration << ": "
                       << step << " has not returned after "
                       << options.hang_timeout_ms << " ms";
@@ -2042,7 +2050,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     } else if (options.concurrent_mode == ConcurrentMode::kOverlap) {
       result.concurrent_mode = "overlap";
     }
-    std::optional<std::string> hung_step;
+    // The name of the first step that did not return; always a string literal.
+    std::optional<std::string_view> hung_step;
     std::optional<ConcurrentErrorInput> secondary_error;
     std::optional<std::string> playback_video_stall_message;
 
@@ -3349,7 +3358,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
               "holder_error");
     EXPECT_EQ(ResolveConcurrentIterationStatus(
                   "create_failed", true, false, false, ConcurrentMode::kNone,
-                  std::string("destroy"), /*main_error_is_surface_lost=*/true),
+                  "destroy", /*main_error_is_surface_lost=*/true),
               "destroy_hung");
   }
 }
