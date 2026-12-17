@@ -19,12 +19,15 @@
 #include <algorithm>
 #include <atomic>
 #include <optional>
+#include <string_view>
 
 #include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/video_codecs.h"
 #include "media/starboard/decoder_buffer_memory_info.h"
 #include "ui/gfx/geometry/size.h"
@@ -35,6 +38,28 @@
 
 namespace media {
 namespace {
+
+constexpr int kBytesPerMiB = 1024 * 1024;
+constexpr int k1080pWidth = 1920;
+constexpr int k1080pHeight = 1080;
+constexpr int k4kWidth = 3840;
+constexpr int k4kHeight = 2160;
+constexpr int kMaxSdrBitsPerPixel = 8;
+
+std::string_view GetVideoBufferBudgetHistogramName(const gfx::Size& resolution,
+                                                   int bits_per_pixel) {
+  if ((resolution.width() <= k1080pWidth &&
+       resolution.height() <= k1080pHeight) ||
+      resolution.width() <= 0 || resolution.height() <= 0) {
+    return kVideoBufferBudget1080pHistogram;
+  }
+  if (resolution.width() <= k4kWidth && resolution.height() <= k4kHeight) {
+    return bits_per_pixel <= kMaxSdrBitsPerPixel
+               ? kVideoBufferBudget4kSdrHistogram
+               : kVideoBufferBudget4kHdrHistogram;
+  }
+  return kVideoBufferBudgetAbove4kHistogram;
+}
 
 // |g_video_buffer_size_reduction_percent| is process-wide, and is currently set
 // by h5vcc flags.
@@ -126,9 +151,15 @@ size_t GetDemuxerStreamVideoMemoryLimit(
         VideoCodec::kH264, /*resolution=*/{1920, 1080}, bits_per_pixel);
   } else {
     bits_per_pixel = GetBitsPerPixel(*video_config);
-    limit = GetVideoDecoderBufferLimitBytes(video_config->codec(),
-                                            video_config->visible_rect().size(),
-                                            bits_per_pixel);
+    const gfx::Size resolution = video_config->visible_rect().size();
+    const int budget_bytes = GetVideoDecoderBufferLimitBytes(
+        video_config->codec(), resolution, bits_per_pixel);
+    const int budget_mib =
+        budget_bytes > 0 ? std::max(1, budget_bytes / kBytesPerMiB) : 0;
+    base::UmaHistogramMemoryMB(
+        GetVideoBufferBudgetHistogramName(resolution, bits_per_pixel),
+        budget_mib);
+    limit = budget_bytes;
   }
 
   if (const std::optional<size_t> override_bytes =

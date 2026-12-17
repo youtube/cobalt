@@ -111,6 +111,20 @@ inline constexpr char kSdrPrimariesHistogram[] = "Cobalt.Media.SDR.Primaries";
 inline constexpr char kSdrRangeHistogram[] = "Cobalt.Media.SDR.Range";
 
 inline constexpr char kSdrTransferHistogram[] = "Cobalt.Media.SDR.Transfer";
+
+// Video decoder buffer budget in MiB returned by SbMediaGetVideoBufferBudget(),
+// split by resolution tier.
+inline constexpr char kVideoBufferBudget1080pHistogram[] =
+    "Cobalt.Media.VideoBufferBudget.1080p";
+
+inline constexpr char kVideoBufferBudget4kHdrHistogram[] =
+    "Cobalt.Media.VideoBufferBudget.4kHdr";
+
+inline constexpr char kVideoBufferBudget4kSdrHistogram[] =
+    "Cobalt.Media.VideoBufferBudget.4kSdr";
+
+inline constexpr char kVideoBufferBudgetAbove4kHistogram[] =
+    "Cobalt.Media.VideoBufferBudget.Above4k";
 // keep-sorted end
 
 }  // namespace media
