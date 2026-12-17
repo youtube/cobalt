@@ -161,6 +161,7 @@ static_library("starboard_platform_sources") {
     "//starboard/shared/signal/suspend_signals.h",
     "//starboard/shared/signal/system_request_conceal.cc",
     "//starboard/shared/signal/system_request_freeze.cc",
+    "//starboard/shared/signal/system_request_freeze.h",
     "//starboard/shared/starboard/application.cc",
     "//starboard/shared/starboard/audio_sink/audio_sink_create.cc",
     "//starboard/shared/starboard/audio_sink/audio_sink_destroy.cc",
@@ -314,12 +315,26 @@ static_library("starboard_platform_sources") {
   }
 }
 
+executable("suspend_signals_test_helper") {
+  testonly = true
+
+  sources = [ "//starboard/shared/signal/suspend_signals_test_helper.cc" ]
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+
+  deps = [
+    ":starboard_platform",
+    "//starboard:starboard_group",
+  ]
+}
+
 source_set("starboard_platform_tests") {
   testonly = true
 
   sources = media_tests_sources + player_tests_sources + [
               "//starboard/linux/shared/low_memory_kill_test.cc",
               "//starboard/shared/ffmpeg/ffmpeg_audio_decoder_test.cc",
+              "//starboard/shared/signal/system_request_freeze_test.cc",
             ]
 
   configs += [ "//starboard/build/config:starboard_implementation" ]
@@ -331,4 +346,6 @@ source_set("starboard_platform_tests") {
     "//testing/gmock",
     "//testing/gtest",
   ]
+
+  data_deps = [ ":suspend_signals_test_helper" ]
 }

@@ -1,0 +1,3 @@
+// expect: 3: error: [R4.10]
+// expect: 3: warning: [R4.12]
+interface BadInterface {}

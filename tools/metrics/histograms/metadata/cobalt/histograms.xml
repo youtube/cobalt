@@ -341,11 +341,16 @@ Always run the pretty print utility on this file after editing:
   <owner>charleykim@google.com</owner>
   <summary>
     Records how many Local Storage commits failed in a row when a commit
-    succeeds again. The batches of the failed commits were dropped, so their
-    changes are lost unless the same keys were written again. Not recorded when
-    the run ends in a wipe (Cobalt.LocalStorage.DatabaseCommitError), at
-    shutdown, or when the process is killed; compare with the count of
+    succeeds again. Not recorded when the run ends in a wipe
+    (Cobalt.LocalStorage.DatabaseCommitError), an in-place reopen
+    (Cobalt.LocalStorage.RecoveryEvent), at shutdown, or when the process is
+    killed; compare with the count of
     Cobalt.LocalStorage.DatabaseFileError.Commit, which records every run.
+    Recorded in both arms of CobaltLocalStorageErrorRecovery. With the feature
+    disabled, the batches of the failed commits were dropped, so their changes
+    are lost unless the same keys were written again. With it enabled, failed
+    commits are retried from memory (retries count toward the streak), and the
+    successful commit rewrites them.
   </summary>
 </histogram>
 
@@ -429,6 +434,18 @@ Always run the pretty print utility on this file after editing:
     CURRENT file is missing while older database files remain. LevelDB then
     silently creates a new database: it replays the .log files, but data already
     compacted into .ldb files is lost and no open error is recorded.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.LocalStorage.RecoveryEvent"
+    enum="LocalStorageRecoveryEvent" expires_after="never">
+  <owner>haozheng@google.com</owner>
+  <owner>charleykim@google.com</owner>
+  <summary>
+    Records when CobaltLocalStorageErrorRecovery reopens the Local Storage
+    database in place after repeated commit errors instead of wiping it. In that
+    case Cobalt.LocalStorage.DatabaseCommitError is not recorded, so it counts
+    wipe attempts. Recorded only when the feature is enabled.
   </summary>
 </histogram>
 

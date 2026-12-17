@@ -1133,17 +1133,11 @@ void CobaltContentBrowserClient::ConfigureSSLConfig(
 // static
 void CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(
     network::mojom::NetworkContextParams* network_context_params) {
-  if (!base::FeatureList::IsEnabled(features::kCobaltSkipTrustedHeaderClient)) {
-    return;
-  }
-
   // Hand the client hint headers to the network service once, so it can add
-  // them to every request itself, rather than asking the browser through a
-  // TrustedHeaderClient on every request (see WillCreateURLLoaderFactory()).
-  // The values are captured here, when the NetworkContext is created. This
-  // works because all of them are set before the browser starts. If a value
-  // ever needs to change at runtime, add a NetworkContext setter for it, like
-  // SetAcceptLanguage().
+  // them to potentially trustworthy URLLoader requests itself. The values are
+  // captured here, when the NetworkContext is created. This works because all
+  // of them are set before the browser starts. If a value ever needs to change
+  // at runtime, add a NetworkContext setter for it, like SetAcceptLanguage().
   for (const auto& [name, value] :
        browser::CobaltHeaderValueProvider::GetInstance()->GetHeaderValues()) {
     network_context_params->cobalt_extra_request_headers.emplace(name, value);
@@ -1239,34 +1233,6 @@ void CobaltContentBrowserClient::ExposeInterfacesToRenderer(
       base::SingleThreadTaskRunner::GetCurrentDefault());
 }
 
-void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
-    content::BrowserContext* browser_context,
-    content::RenderFrameHost* frame,
-    int render_process_id,
-    URLLoaderFactoryType type,
-    const url::Origin& request_initiator,
-    const net::IsolationInfo& isolation_info,
-    std::optional<int64_t> navigation_id,
-    ukm::SourceIdObj ukm_source_id,
-    network::URLLoaderFactoryBuilder& factory_builder,
-    mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
-        header_client,
-    bool* bypass_redirect_checks,
-    bool* disable_secure_dns,
-    network::mojom::URLLoaderFactoryOverridePtr* factory_override,
-    scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner) {
-  if (base::FeatureList::IsEnabled(features::kCobaltSkipTrustedHeaderClient)) {
-    // With kCobaltSkipTrustedHeaderClient, the network service adds the client
-    // hint headers itself (see ConfigureNetworkContextParams()).
-    return;
-  }
-  if (header_client) {
-    mojo::MakeSelfOwnedReceiver(
-        std::make_unique<browser::CobaltTrustedURLLoaderHeaderClient>(),
-        header_client->InitWithNewPipeAndPassReceiver());
-  }
-}
-
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_paused_ = true;
@@ -1294,12 +1260,12 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         }
       },
       std::move(start_time)));
-  // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
-  // broken-QUIC marks), which is otherwise written on a 60 s timer that a
-  // background kill does not honor. This lives here rather than in
-  // DispatchBlur() so that both the Activity (DispatchBlur) and the Starboard
-  // (AppEventRunner::DoBlur) lifecycle paths reach it; platform targeting is
-  // left to the Finch study.
+  // Also persist HttpServerProperties (Alt-Svc, broken-QUIC marks), which is
+  // otherwise written on a 60 s timer that a background kill does not honor
+  // (b/576795220). This lives here rather than in DispatchBlur() so that both
+  // the Activity (DispatchBlur) and the Starboard (AppEventRunner::DoBlur)
+  // lifecycle paths reach it; kept behind a default-enabled Finch feature so a
+  // holdback study can still disable it.
   if (base::FeatureList::IsEnabled(
           features::kCobaltFlushHttpServerPropertiesOnPause)) {
     FlushHttpServerProperties(base::BindOnce(

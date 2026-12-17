@@ -446,6 +446,19 @@ BASE_FEATURE(kClientHintsXRFormFactor,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+// Skips redundant synchronous full-document layout in
+// Document::SetFocusedElement when UpdateSelectionOnFocus will perform neither
+// text selection nor scrolling (e.g. non-editable, non-text-control element
+// with preventScroll: true).
+BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
+             "CobaltSkipUnneededFocusSelectionLayout",
+#if BUILDFLAG(IS_ANDROID)
+             // Android is excluded pending Android TV verification.
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
 BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
@@ -456,6 +469,14 @@ BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
 // since Cobalt UI is a single-page app with dynamically generated DOM.
 BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
              "CobaltBypassHTMLPreloadScanner",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Defers creating a PaintImageGenerator in DeferredImageDecoder while an image
+// is still incomplete and has no fully received frames, avoiding premature
+// partial RGBA decodes so completed images stay eligible for multi-plane YUV
+// decoding.
+BASE_FEATURE(kCobaltDeferIncompleteImageDecode,
+             "CobaltDeferIncompleteImageDecode",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end

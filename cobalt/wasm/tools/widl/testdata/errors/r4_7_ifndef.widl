@@ -1,0 +1,3 @@
+// expect: 2: error: [R4.7]
+#ifndef GUARD_H
+interface r4_7_ifndef {}

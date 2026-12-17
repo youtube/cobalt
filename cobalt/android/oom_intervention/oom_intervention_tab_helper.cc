@@ -17,10 +17,7 @@
 #include <string>
 #include <utility>
 
-#include "base/feature_list.h"
-#include "base/functional/bind.h"
 #include "cobalt/android/oom_intervention/oom_intervention_config.h"
-#include "cobalt/android/oom_intervention/oom_intervention_features.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -57,7 +54,6 @@ OomInterventionTabHelper::~OomInterventionTabHelper() = default;
 
 void OomInterventionTabHelper::OnHighMemoryUsage() {
   near_oom_detected_time_ = base::TimeTicks::Now();
-  renderer_detection_timer_.Stop();
 }
 
 void OomInterventionTabHelper::WebContentsDestroyed() {
@@ -184,34 +180,8 @@ void OomInterventionTabHelper::StartDetectionInRenderer() {
       renderer_pause_enabled, navigate_ads_enabled, purge_v8_memory_enabled);
 }
 
-void OomInterventionTabHelper::OnNearOomDetected() {
-  CHECK(!OomInterventionConfig::GetInstance()->should_detect_in_renderer());
-  CHECK_EQ(web_contents()->GetVisibility(), content::Visibility::VISIBLE);
-  CHECK(!near_oom_detected_time_);
-
-  StartDetectionInRenderer();
-  CHECK(!renderer_detection_timer_.IsRunning());
-  base::TimeDelta detection_window = base::Seconds(60);
-  if (base::FeatureList::IsEnabled(features::kOomIntervention)) {
-    detection_window = base::Seconds(features::kDetectionWindowSeconds.Get());
-  }
-  renderer_detection_timer_.Start(
-      FROM_HERE, detection_window,
-      base::BindOnce(&OomInterventionTabHelper::
-                         OnDetectionWindowElapsedWithoutHighMemoryUsage,
-                     weak_factory_.GetWeakPtr()));
-}
-
-void OomInterventionTabHelper::
-    OnDetectionWindowElapsedWithoutHighMemoryUsage() {
-  ResetInterventionState();
-  ResetInterfaces();
-  StartMonitoringIfNeeded();
-}
-
 void OomInterventionTabHelper::ResetInterventionState() {
   near_oom_detected_time_.reset();
-  renderer_detection_timer_.Stop();
 }
 
 void OomInterventionTabHelper::ResetInterfaces() {

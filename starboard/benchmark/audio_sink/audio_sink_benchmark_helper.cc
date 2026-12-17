@@ -15,11 +15,24 @@
 #include "starboard/benchmark/audio_sink/audio_sink_benchmark_helper.h"
 
 #include <cstddef>
+#include <string>
 
 #include "starboard/common/check_op.h"
 #include "starboard/shared/starboard/media/media_util.h"
 
 namespace starboard {
+
+bool RegisterAudioSinkBenchmarks(std::string_view name,
+                                 AudioSinkBenchmarkFunction function,
+                                 ConfigureBenchmarkFunction configure) {
+  for (const NamedAudioSinkBenchmarkConfig& config :
+       kAudioSinkBenchmarkConfigs) {
+    configure(::benchmark::RegisterBenchmark(
+        std::string(name).append("/").append(config.name), function,
+        config.config));
+  }
+  return true;
+}
 
 AudioSinkConfigSupport GetAudioSinkConfigSupport(
     const AudioSinkBenchmarkConfig& config) {

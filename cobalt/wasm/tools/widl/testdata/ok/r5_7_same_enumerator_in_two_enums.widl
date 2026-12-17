@@ -1,0 +1,4 @@
+interface r5_7_same_enumerator_in_two_enums {
+enum First { NONE = 0, ACTIVE = 1, };
+enum Second { NONE = 0, IDLE = 2 };
+}

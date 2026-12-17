@@ -1,0 +1,6 @@
+// expect: 4: warning: [R4.12]
+// expect: 5: error: [R5.19]
+// expect: 6: error: [R5.19]
+interface foo {}
+interface foo_raw {}
+interface foo_glue {}

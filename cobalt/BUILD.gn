@@ -59,6 +59,7 @@ group("gn_all") {
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
       "//starboard/benchmark:drm_benchmarks",
+      "//starboard/benchmark:media_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
@@ -368,8 +369,6 @@ test("cobalt_unittests") {
 
   sources = [
     "//cobalt/browser/client_hint_headers/cobalt_header_value_provider_test.cc",
-    "//cobalt/browser/client_hint_headers/cobalt_trusted_header_client_test.cc",
-    "//cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client_test.cc",
     "//cobalt/browser/cobalt_content_browser_client_unittest.cc",
     "//cobalt/browser/cobalt_crash_annotations_unittest.cc",
     "//cobalt/browser/cobalt_secure_navigation_throttle_unittest.cc",
@@ -586,5 +585,12 @@ test("cobalt_unittests") {
 
   if (enable_in_app_dial) {
     deps += [ "//cobalt/browser/dial" ]
+  }
+
+  if (!cobalt_is_release_build) {
+    deps += [
+      "//cobalt/browser:proxy_server_support",
+      "//services/proxy_resolver/public/mojom",
+    ]
   }
 }
