@@ -480,6 +480,7 @@ MediaCapabilitiesInfo* DecodingInfo(
       context->GetExceptionState());
 }
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 // Wrapping encodingInfo() call for readability. Await resolution of the promise
 // and return its info.
 MediaCapabilitiesInfo* EncodingInfo(
@@ -497,6 +498,7 @@ MediaCapabilitiesInfo* EncodingInfo(
       v8::Isolate::GetCurrent(), tester.Value().V8Value(),
       context->GetExceptionState());
 }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
 // Mock Mojo struct and conversion helper for testing
 // KeySystemTrackConfiguration.
