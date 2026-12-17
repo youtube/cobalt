@@ -373,7 +373,7 @@ TEST_F(GpuDiskCacheTest, CobaltHistograms) {
       "Cobalt.Storage.GpuShaderCache.ConfiguredMaxSizeKB", 0, 1);
 }
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 TEST_F(GpuDiskCacheTest, CobaltMaxPreloadEntries) {
   InitCache();
 
@@ -542,7 +542,7 @@ TEST_F(GpuDiskCacheMockTimeTest, CobaltMaxPreloadAgeSkipsStaleShaders) {
   EXPECT_THAT(loaded_entries,
               testing::ElementsAre(std::pair(kCacheKey2, kCacheValue2)));
 }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace gpu
