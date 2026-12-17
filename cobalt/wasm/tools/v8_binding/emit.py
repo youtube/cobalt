@@ -96,15 +96,16 @@ def sources_gni(gen_dir):
   return '\n'.join(lines) + '\n'
 
 
-# The names of the engine layer for V8 that the generated code uses (chapters
-# 10 and 11 of the engine binding document). They are here, and nowhere else
-# in this generator, so that a change of the engine layer is a change of these
-# lines.
+# The names of the support code and of the engine layer for V8 that the
+# generated code uses (chapters 10 and 11 of the engine binding document).
+# They are here, and nowhere else in this generator, so that a change of
+# either is a change of these lines.
 #
 # How a binding function finds the env of the instance whose guest code made
 # the call (E5.2, steps 1 and 2). The fast function of an import and the slow
-# one find it in the same way: it is the env of the thread.
-_FIND_ENV = 'V8WasmEnv* env_ = V8WasmEnv::ForImport();'
+# one find it in the same way: it is the env of the thread, which the support
+# code has.
+_FIND_ENV = 'WasmEnv* env_ = WasmEnv::ForImport();'
 # The class that makes one call of one export (E6.2).
 _EXPORT_CALL = 'V8WasmEnv::ExportCall'
 
@@ -260,7 +261,7 @@ def _slow_function(function):
   return out + ['}']
 
 
-def import_binding(imports, gen_dir, engine_dir):
+def import_binding(imports, gen_dir, engine_dir, core_dir):
   out = _HEADER + [
       '// The import binding for V8: the two binding functions of each '
       'import, and',
@@ -273,8 +274,8 @@ def import_binding(imports, gen_dir, engine_dir):
       '',
   ]
   out += _includes(imports, [
+      core_dir + '/wasm_env.h',
       gen_dir + '/v8_binding_table.h',
-      engine_dir + '/v8_wasm_env.h',
       engine_dir + '/v8_wasm_values.h',
       'v8/include/v8-context.h',
       'v8/include/v8-fast-api-calls.h',
