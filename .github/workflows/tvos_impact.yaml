@@ -137,10 +137,10 @@ jobs:
           python3 cobalt/build/gn.py "${out}" -p tvos-arm64-simulator -C devel --no-rbe --no-check "${wrapper}"
 
           # gn analyze only knows headers listed in BUILD.gn, so add includers.
-          if headers=$(grep -E "${HEADERS}" "${files}"); then
+          if matched_headers=$(grep -E "${HEADERS}" "${files}"); then
             while IFS= read -r header; do
               git grep -lF "\"${header}\"" -- '*.c' '*.cc' '*.cpp' '*.cxx' '*.m' '*.mm' '*.h' '*.hh' '*.hpp' '*.inc' '*.inl' '*.def' >> "${files}" || true
-            done <<< "${headers}"
+            done <<< "${matched_headers}"
           fi
 
           jq -nR --argjson targets "${TEST_TARGETS}" '{
