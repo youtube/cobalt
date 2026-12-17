@@ -1,9 +1,7 @@
+// expect: 5: error: [R5.19]
+// expect: 5: warning: [R4.12]
 // expect: 6: error: [R5.19]
-// expect: 6: warning: [R4.12]
 // expect: 7: error: [R5.19]
-// expect: 8: error: [R5.19]
-// expect: 9: error: [R5.19]
 interface callbacks {}
-interface panics {}
 interface payload {}
 interface wire {}

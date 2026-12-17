@@ -53,7 +53,7 @@ inline constexpr size_t kGuestAlignOf = GuestAlign<std::remove_cv_t<T>>::value;
 
 // Each of the three functions below gives a view of data in the guest's
 // memory, in place. If the address is not valid (R11.3), it reports a fault
-// (chapter 15) and returns false. Nothing else is checked (R12.10).
+// (chapter 15) and returns false. Nothing else is checked (R12.11).
 
 // One value of the plain type T.
 template <typename T>
@@ -97,7 +97,7 @@ template <typename T>
   return true;
 }
 
-// The bytes of a string. They are not checked for UTF-8 (R12.10).
+// The bytes of a string. They are not checked for UTF-8 (R12.11).
 [[nodiscard]] bool GuestString(WasmEnv& env,
                                uint32_t address,
                                uint32_t len,

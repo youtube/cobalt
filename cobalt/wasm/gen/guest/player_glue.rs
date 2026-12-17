@@ -20,73 +20,16 @@
 
 use crate::drm::CobaltDrmSampleInfo;
 use crate::media::{CobaltMediaAudioStreamInfo, CobaltMediaType, CobaltMediaVideoStreamInfo};
-use crate::panics::undeclared_enum_value;
 use crate::payload::Payload;
 use crate::player::{
     CobaltPlayerAudioSample, CobaltPlayerDecoderState, CobaltPlayerDecoderStatusCallback,
     CobaltPlayerError, CobaltPlayerErrorCallback, CobaltPlayerExperimentalFeature,
-    CobaltPlayerInfo, CobaltPlayerOutputMode, CobaltPlayerSampleSideData,
-    CobaltPlayerSampleSideDataType, CobaltPlayerState, CobaltPlayerStatusCallback,
-    CobaltPlayerVideoSample,
+    CobaltPlayerInfo, CobaltPlayerOutputMode, CobaltPlayerSampleSideData, CobaltPlayerState,
+    CobaltPlayerStatusCallback, CobaltPlayerVideoSample,
 };
 use crate::player_raw;
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
-
-// ---- Enums: a value that the host sent (R17.12) ----
-
-impl CobaltPlayerDecoderState {
-    pub(crate) fn from_raw(value_: u32) -> CobaltPlayerDecoderState {
-        match value_ {
-            0 => CobaltPlayerDecoderState::NeedsData,
-            _ => undeclared_enum_value("CobaltPlayerDecoderState", value_),
-        }
-    }
-}
-
-impl CobaltPlayerState {
-    pub(crate) fn from_raw(value_: u32) -> CobaltPlayerState {
-        match value_ {
-            0 => CobaltPlayerState::Initialized,
-            1 => CobaltPlayerState::Prerolling,
-            2 => CobaltPlayerState::Presenting,
-            3 => CobaltPlayerState::EndOfStream,
-            4 => CobaltPlayerState::Destroyed,
-            _ => undeclared_enum_value("CobaltPlayerState", value_),
-        }
-    }
-}
-
-impl CobaltPlayerError {
-    pub(crate) fn from_raw(value_: u32) -> CobaltPlayerError {
-        match value_ {
-            0 => CobaltPlayerError::Decode,
-            1 => CobaltPlayerError::CapabilityChanged,
-            _ => undeclared_enum_value("CobaltPlayerError", value_),
-        }
-    }
-}
-
-impl CobaltPlayerOutputMode {
-    pub(crate) fn from_raw(value_: u32) -> CobaltPlayerOutputMode {
-        match value_ {
-            0 => CobaltPlayerOutputMode::DecodeToTexture,
-            1 => CobaltPlayerOutputMode::PunchOut,
-            2 => CobaltPlayerOutputMode::Invalid,
-            _ => undeclared_enum_value("CobaltPlayerOutputMode", value_),
-        }
-    }
-}
-
-impl CobaltPlayerSampleSideDataType {
-    #[allow(dead_code)]
-    pub(crate) fn from_raw(value_: u32) -> CobaltPlayerSampleSideDataType {
-        match value_ {
-            0 => CobaltPlayerSampleSideDataType::MatroskaBlockAdditional,
-            _ => undeclared_enum_value("CobaltPlayerSampleSideDataType", value_),
-        }
-    }
-}
 
 // ---- Indirect structs: resolved in a payload ----
 
@@ -165,7 +108,7 @@ pub(crate) fn new_cobalt_player_decoder_status_callback(
     mut f_: impl FnMut(CobaltRuntimeHandle, CobaltMediaType, CobaltPlayerDecoderState) + 'static,
 ) -> CobaltPlayerDecoderStatusCallback {
     let run_ = move |(player, media_type, state): (u32, u32, u32)| {
-        f_(player, CobaltMediaType::from_raw(media_type), CobaltPlayerDecoderState::from_raw(state))
+        f_(player, CobaltMediaType(media_type), CobaltPlayerDecoderState(state))
     };
     CobaltPlayerDecoderStatusCallback { id: runtime_glue::CALLBACKS_VIII.register(run_) }
 }
@@ -180,7 +123,7 @@ impl Drop for CobaltPlayerDecoderStatusCallback {
 pub(crate) fn new_cobalt_player_status_callback(
     mut f_: impl FnMut(CobaltRuntimeHandle, CobaltPlayerState) + 'static,
 ) -> CobaltPlayerStatusCallback {
-    let run_ = move |(player, state): (u32, u32)| f_(player, CobaltPlayerState::from_raw(state));
+    let run_ = move |(player, state): (u32, u32)| f_(player, CobaltPlayerState(state));
     CobaltPlayerStatusCallback { id: runtime_glue::CALLBACKS_VII.register(run_) }
 }
 
@@ -198,7 +141,7 @@ pub(crate) fn new_cobalt_player_error_callback(
         #[repr(C)]
         struct Header_<'a> {
             player: CobaltRuntimeHandle,
-            error: u32,
+            error: CobaltPlayerError,
             message: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 16 && align_of::<Header_<'_>>() == 4);
@@ -210,7 +153,7 @@ pub(crate) fn new_cobalt_player_error_callback(
             payload_.resolve_str(&raw mut (*at_).message);
             payload_.header::<Header_<'_>>()
         };
-        f_(header_.player, CobaltPlayerError::from_raw(header_.error), header_.message)
+        f_(header_.player, header_.error, header_.message)
     };
     CobaltPlayerErrorCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
 }
@@ -252,7 +195,7 @@ pub(crate) fn cobalt_player_create(
             video_surface_id,
             audio_stream_info as *const CobaltMediaAudioStreamInfo<'_> as u32,
             video_stream_info as *const CobaltMediaVideoStreamInfo<'_> as u32,
-            output_mode as u32,
+            output_mode.0,
             experimental_features.as_ptr() as u32,
             experimental_features.len() as u32,
             decoder_status_callback.id,
@@ -277,10 +220,10 @@ pub(crate) fn cobalt_player_get_preferred_output_mode(
             drm_system,
             audio_stream_info as *const CobaltMediaAudioStreamInfo<'_> as u32,
             video_stream_info as *const CobaltMediaVideoStreamInfo<'_> as u32,
-            output_mode as u32,
+            output_mode.0,
         )
     };
-    CobaltPlayerOutputMode::from_raw(result_)
+    CobaltPlayerOutputMode(result_)
 }
 
 // MODULE_IMPORT void destroy(Handle player);
@@ -361,7 +304,7 @@ pub(crate) fn cobalt_player_write_end_of_stream(
     player: CobaltRuntimeHandle,
     media_type: CobaltMediaType,
 ) {
-    unsafe { player_raw::cobalt_player_write_end_of_stream(player, media_type as u32) }
+    unsafe { player_raw::cobalt_player_write_end_of_stream(player, media_type.0) }
 }
 
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,

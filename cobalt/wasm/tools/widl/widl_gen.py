@@ -138,7 +138,7 @@ def _parse_args(argv):
   parser.add_argument(
       '--rust-support-modules',
       type=_names,
-      default=['callbacks', 'panics', 'payload', 'wire'],
+      default=['callbacks', 'payload', 'wire'],
       help='the modules of the Rust support code, which '
       'lib.rs declares, separated by commas')
   parser.add_argument(

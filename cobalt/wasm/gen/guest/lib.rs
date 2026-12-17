@@ -28,9 +28,6 @@ extern crate alloc;
 #[path = "../../guest/callbacks.rs"]
 mod callbacks;
 #[allow(dead_code)]
-#[path = "../../guest/panics.rs"]
-mod panics;
-#[allow(dead_code)]
 #[path = "../../guest/payload.rs"]
 mod payload;
 #[allow(dead_code)]

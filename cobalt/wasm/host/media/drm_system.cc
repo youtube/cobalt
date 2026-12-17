@@ -187,11 +187,12 @@ void DrmSystem::OnSbSessionUpdateRequest(SbDrmSystem sb_drm_system,
   DrmSystem* self = static_cast<DrmSystem*>(context);
   self->task_runner_->PostTask(
       FROM_HERE,
-      base::BindOnce(
-          &DrmSystem::RunSessionUpdateRequest, self->weak_this_, ticket,
-          FromSbDrmStatus(status), FromSbDrmSessionRequestType(type),
-          FromSbString(error_message), FromSbBytes(session_id, session_id_size),
-          FromSbBytes(content, content_size), FromSbString(url)));
+      base::BindOnce(&DrmSystem::RunSessionUpdateRequest, self->weak_this_,
+                     ticket, static_cast<CobaltDrmStatus>(status),
+                     static_cast<CobaltDrmSessionRequestType>(type),
+                     FromSbString(error_message),
+                     FromSbBytes(session_id, session_id_size),
+                     FromSbBytes(content, content_size), FromSbString(url)));
 }
 
 // static
@@ -204,10 +205,10 @@ void DrmSystem::OnSbSessionUpdated(SbDrmSystem sb_drm_system,
                                    int session_id_size) {
   DrmSystem* self = static_cast<DrmSystem*>(context);
   self->task_runner_->PostTask(
-      FROM_HERE,
-      base::BindOnce(&DrmSystem::RunSessionUpdated, self->weak_this_, ticket,
-                     FromSbDrmStatus(status), FromSbString(error_message),
-                     FromSbBytes(session_id, session_id_size)));
+      FROM_HERE, base::BindOnce(&DrmSystem::RunSessionUpdated, self->weak_this_,
+                                ticket, static_cast<CobaltDrmStatus>(status),
+                                FromSbString(error_message),
+                                FromSbBytes(session_id, session_id_size)));
 }
 
 // static
@@ -226,7 +227,8 @@ void DrmSystem::OnSbSessionKeyStatusesChanged(
     // Starboard gives `number_of_keys` elements at each of the two.
     for (int i = 0; i < number_of_keys; ++i) {
       key_ids_copy.push_back(key_ids[i]);
-      key_statuses_copy.push_back(FromSbDrmKeyStatus(key_statuses[i]));
+      key_statuses_copy.push_back(
+          static_cast<CobaltDrmKeyStatus>(key_statuses[i]));
     }
   }
   self->task_runner_->PostTask(
@@ -246,7 +248,7 @@ void DrmSystem::OnSbServerCertificateUpdated(SbDrmSystem sb_drm_system,
   self->task_runner_->PostTask(
       FROM_HERE,
       base::BindOnce(&DrmSystem::RunServerCertificateUpdated, self->weak_this_,
-                     ticket, FromSbDrmStatus(status),
+                     ticket, static_cast<CobaltDrmStatus>(status),
                      FromSbString(error_message)));
 }
 

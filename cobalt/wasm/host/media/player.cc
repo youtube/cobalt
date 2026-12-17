@@ -48,7 +48,7 @@ namespace cobalt::wasm {
 // The other values are those of the guest.
 struct AudioStreamInfo {
   explicit AudioStreamInfo(const CobaltMediaAudioStreamInfo& from)
-      : codec(ToSbMediaAudioCodec(from.codec)),
+      : codec(static_cast<SbMediaAudioCodec>(from.codec)),
         mime(ToCString(from.mime)),
         number_of_channels(
             base::saturated_cast<uint16_t>(from.number_of_channels)),
@@ -68,7 +68,7 @@ struct AudioStreamInfo {
 // The same for video.
 struct VideoStreamInfo {
   explicit VideoStreamInfo(const CobaltMediaVideoStreamInfo& from)
-      : codec(ToSbMediaVideoCodec(from.codec)),
+      : codec(static_cast<SbMediaVideoCodec>(from.codec)),
         mime(ToCString(from.mime)),
         max_video_capabilities(ToCString(from.max_video_capabilities)),
         frame_width(from.frame_width),
@@ -401,8 +401,8 @@ CobaltPlayerOutputMode Player::GetPreferredOutputMode(
   param.drm_system = sb_drm_system;
   ToSbMediaAudioStreamInfo(audio_info, &param.audio_stream_info);
   ToSbMediaVideoStreamInfo(video_info, &param.video_stream_info);
-  param.output_mode = ToSbPlayerOutputMode(output_mode);
-  return FromSbPlayerOutputMode(
+  param.output_mode = static_cast<SbPlayerOutputMode>(output_mode);
+  return static_cast<CobaltPlayerOutputMode>(
       GetSbPlayerInterface()->GetPreferredOutputMode(&param));
 }
 
@@ -458,7 +458,7 @@ Player::Player(
   param.drm_system = sb_drm_system;
   ToSbMediaAudioStreamInfo(audio_info, &param.audio_stream_info);
   ToSbMediaVideoStreamInfo(video_info, &param.video_stream_info);
-  param.output_mode = ToSbPlayerOutputMode(output_mode);
+  param.output_mode = static_cast<SbPlayerOutputMode>(output_mode);
   SetExperimentalFeaturesForCurrentThread(experimental_features);
   // No window, and no graphics context provider: only decode-to-texture
   // needs one. Starboard can call back before this returns: a callback only
@@ -879,7 +879,7 @@ void Player::RunStatus(SbPlayerState state, int ticket) {
     has_presented_ = true;
     PublishPlayerState();
   }
-  status_callback_.Run(handle(), FromSbPlayerState(state));
+  status_callback_.Run(handle(), static_cast<CobaltPlayerState>(state));
 }
 
 void Player::RunError(SbPlayerError error, const std::string& message) {
@@ -888,7 +888,7 @@ void Player::RunError(SbPlayerError error, const std::string& message) {
   if (!SbPlayerIsValid(sb_player_)) {
     return;
   }
-  error_callback_.Run(handle(), FromSbPlayerError(error), message);
+  error_callback_.Run(handle(), static_cast<CobaltPlayerError>(error), message);
 }
 
 void Player::ReportError(const std::string& message) {

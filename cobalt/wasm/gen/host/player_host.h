@@ -62,6 +62,15 @@ enum CobaltPlayerDecoderState : uint32_t {
   COBALT_PLAYER_DECODER_STATE_NEEDS_DATA = 0,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerDecoderState value) {
+  switch (value) {
+    case COBALT_PLAYER_DECODER_STATE_NEEDS_DATA:
+      return true;
+  }
+  return false;
+}
+
 // The state of the playback.
 enum CobaltPlayerState : uint32_t {
   // The player has just been made. It expects a call of seek(), to start
@@ -81,6 +90,19 @@ enum CobaltPlayerState : uint32_t {
   COBALT_PLAYER_STATE_DESTROYED = 4,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerState value) {
+  switch (value) {
+    case COBALT_PLAYER_STATE_INITIALIZED:
+    case COBALT_PLAYER_STATE_PREROLLING:
+    case COBALT_PLAYER_STATE_PRESENTING:
+    case COBALT_PLAYER_STATE_END_OF_STREAM:
+    case COBALT_PLAYER_STATE_DESTROYED:
+      return true;
+  }
+  return false;
+}
+
 enum CobaltPlayerError : uint32_t {
   // The player can't decode the media. A player also says it when it can't
   // go on for another reason, which the message of the callback says: its
@@ -96,6 +118,16 @@ enum CobaltPlayerError : uint32_t {
   COBALT_PLAYER_ERROR_CAPABILITY_CHANGED = 1,
 };
 
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerError value) {
+  switch (value) {
+    case COBALT_PLAYER_ERROR_DECODE:
+    case COBALT_PLAYER_ERROR_CAPABILITY_CHANGED:
+      return true;
+  }
+  return false;
+}
+
 // How the decoded video frames are output.
 enum CobaltPlayerOutputMode : uint32_t {
   // The player makes a texture that the client draws each frame.
@@ -107,6 +139,17 @@ enum CobaltPlayerOutputMode : uint32_t {
   // Not an output mode.
   COBALT_PLAYER_OUTPUT_MODE_INVALID = 2,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerOutputMode value) {
+  switch (value) {
+    case COBALT_PLAYER_OUTPUT_MODE_DECODE_TO_TEXTURE:
+    case COBALT_PLAYER_OUTPUT_MODE_PUNCH_OUT:
+    case COBALT_PLAYER_OUTPUT_MODE_INVALID:
+      return true;
+  }
+  return false;
+}
 
 // The state of a playback at one moment.
 struct CobaltPlayerInfo {
@@ -163,6 +206,15 @@ enum CobaltPlayerSampleSideDataType : uint32_t {
   // BlockAdditional follows.
   COBALT_PLAYER_SAMPLE_SIDE_DATA_TYPE_MATROSKA_BLOCK_ADDITIONAL = 0,
 };
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerSampleSideDataType value) {
+  switch (value) {
+    case COBALT_PLAYER_SAMPLE_SIDE_DATA_TYPE_MATROSKA_BLOCK_ADDITIONAL:
+      return true;
+  }
+  return false;
+}
 
 // Side data of a video sample: binary data that comes with it.
 struct CobaltPlayerSampleSideData {

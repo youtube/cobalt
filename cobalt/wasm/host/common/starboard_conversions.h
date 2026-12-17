@@ -52,15 +52,15 @@ std::string FromSbString(const char* text);
 // null or `size` is not positive.
 std::vector<uint8_t> FromSbBytes(const void* data, int size);
 
+// An enum of the IDL and the Starboard enum of the same name have the same
+// values, so host code converts a value with static_cast, in both
+// directions. A value from the guest is a declared one (R16.12 of the
+// specification).
+
 // IDL to Starboard.
 
-SbMediaVideoCodec ToSbMediaVideoCodec(CobaltMediaVideoCodec codec);
-SbMediaAudioCodec ToSbMediaAudioCodec(CobaltMediaAudioCodec codec);
-SbPlayerOutputMode ToSbPlayerOutputMode(CobaltPlayerOutputMode output_mode);
-
-// The color metadata of a video stream. For a number that an enum of
-// Starboard does not have, it gives the "unknown" or the "unspecified" value
-// of the enum. It gives 8 bits for a channel if the bits are not 10 or 12.
+// The color metadata of a video stream. It gives 8 bits for a channel if the
+// bits are not 10 or 12.
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
                             SbMediaColorMetadata* to);
 
@@ -68,9 +68,9 @@ void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
 // `subsample_mapping` gets the subsamples that have bytes, and `to` points at
 // them: `to` is valid for as long as `subsample_mapping` is not changed. An
 // initialization vector of fewer than 16 bytes is filled with zeros to 16.
-// False, and `to` is not to be used, if Starboard can't be given `from`: its
-// encryption scheme is not one of the enum, a number of its encryption
-// pattern is more than 2^31 - 1, its initialization vector or its
+// False, and `to` is not to be used, if Starboard can't be given `from`: a
+// number of its encryption pattern is more than 2^31 - 1, its initialization
+// vector or its
 // key id is empty or has more than 16 bytes, a subsample has a negative
 // count, or its subsamples together are not the `sample_size` bytes of the
 // sample, which are more than 0.
@@ -83,15 +83,6 @@ bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
 
 void FromSbMediaAudioConfiguration(const SbMediaAudioConfiguration& from,
                                    CobaltMediaAudioConfiguration* to);
-
-CobaltDrmStatus FromSbDrmStatus(SbDrmStatus status);
-CobaltDrmSessionRequestType FromSbDrmSessionRequestType(
-    SbDrmSessionRequestType type);
-CobaltDrmKeyStatus FromSbDrmKeyStatus(SbDrmKeyStatus status);
-
-CobaltPlayerState FromSbPlayerState(SbPlayerState state);
-CobaltPlayerError FromSbPlayerError(SbPlayerError error);
-CobaltPlayerOutputMode FromSbPlayerOutputMode(SbPlayerOutputMode output_mode);
 void FromSbPlayerInfo(const SbPlayerInfo& from, CobaltPlayerInfo* to);
 
 }  // namespace cobalt::wasm

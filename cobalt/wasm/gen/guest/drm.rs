@@ -43,41 +43,47 @@ pub const COBALT_DRM_INITIALIZATION_VECTOR_MAX_SIZE: u32 = 16;
 
 // The type of a session request. The values are those of MediaKeyMessageType
 // of Encrypted Media Extensions.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltDrmSessionRequestType {
-    LicenseRequest = 0,
-    LicenseRenewal = 1,
-    LicenseRelease = 2,
-    IndividualizationRequest = 3,
+pub struct CobaltDrmSessionRequestType(pub u32);
+
+impl CobaltDrmSessionRequestType {
+    pub const LICENSE_REQUEST: Self = Self(0);
+    pub const LICENSE_RENEWAL: Self = Self(1);
+    pub const LICENSE_RELEASE: Self = Self(2);
+    pub const INDIVIDUALIZATION_REQUEST: Self = Self(3);
 }
 
 // How an operation on a session ended. The errors are the error names of
 // Encrypted Media Extensions.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltDrmStatus {
-    Success = 0,
-    TypeError = 1,
-    NotSupportedError = 2,
-    InvalidStateError = 3,
-    QuotaExceededError = 4,
+pub struct CobaltDrmStatus(pub u32);
+
+impl CobaltDrmStatus {
+    pub const SUCCESS: Self = Self(0);
+    pub const TYPE_ERROR: Self = Self(1);
+    pub const NOT_SUPPORTED_ERROR: Self = Self(2);
+    pub const INVALID_STATE_ERROR: Self = Self(3);
+    pub const QUOTA_EXCEEDED_ERROR: Self = Self(4);
     // An error that is none of the others.
-    UnknownError = 5,
+    pub const UNKNOWN_ERROR: Self = Self(5);
 }
 
 // The status of a media key. The values are those of MediaKeyStatus of
 // Encrypted Media Extensions.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltDrmKeyStatus {
-    Usable = 0,
-    Expired = 1,
-    Released = 2,
-    Restricted = 3,
-    Downscaled = 4,
-    Pending = 5,
-    Error = 6,
+pub struct CobaltDrmKeyStatus(pub u32);
+
+impl CobaltDrmKeyStatus {
+    pub const USABLE: Self = Self(0);
+    pub const EXPIRED: Self = Self(1);
+    pub const RELEASED: Self = Self(2);
+    pub const RESTRICTED: Self = Self(3);
+    pub const DOWNSCALED: Self = Self(4);
+    pub const PENDING: Self = Self(5);
+    pub const ERROR: Self = Self(6);
 }
 
 // The clear and the encrypted bytes of one subsample. In a sample, the clear
@@ -101,11 +107,13 @@ pub struct CobaltDrmKeyInfo<'a> {
 }
 
 // The encryption scheme of a sample, as ISO/IEC 23001 part 7 defines it.
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CobaltDrmEncryptionScheme {
-    AesCtr = 0,
-    AesCbc = 1,
+pub struct CobaltDrmEncryptionScheme(pub u32);
+
+impl CobaltDrmEncryptionScheme {
+    pub const AES_CTR: Self = Self(0);
+    pub const AES_CBC: Self = Self(1);
 }
 
 // The encryption pattern of a sample, as ISO/IEC 23001 part 7 defines it.
