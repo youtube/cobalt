@@ -501,11 +501,11 @@ class SB_EXPORT_ANDROID Application {
   // newer wakeup or shutdown has been requested. |lifecycle_inject_mutex_|
   // serializes queue insertion with |wake_or_stop_epoch_| reads/updates across
   // Freeze() and InjectWakeOrStop() so epoch order always matches FIFO queue
-  // order; ShouldSuspendAfterFreeze() remains lock-free. Because this mutex is
-  // non-recursive, delivering SIGHUP/SIGINT/SIGTERM to a thread other than
-  // SignalHandlTh while it is inside Freeze() or InjectWakeOrStop() remains
-  // unsafe (sharing the pre-existing constraint on QueueApplication's
-  // event_queue_ mutex).
+  // order; ShouldSuspendAfterFreeze() remains lock-free. This mutex is
+  // non-recursive, so Freeze() and InjectWakeOrStop() must not be called from
+  // asynchronous signal handlers (suspend and stop signals are dispatched
+  // synchronously on SignalHandlTh when InstallSuspendSignalHandlers() is
+  // active).
   std::mutex lifecycle_inject_mutex_;
   static_assert(std::atomic<int>::is_always_lock_free);
   std::atomic<int> pending_wake_or_stop_injects_{0};
