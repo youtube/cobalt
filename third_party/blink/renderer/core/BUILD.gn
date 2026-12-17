@@ -525,6 +525,10 @@ component("core") {
     deps += [ "//printing:metafile" ]
   }
 
+  if (is_cobalt) {
+    deps -= [ ":xml_ffi" ]
+  }
+
   allow_circular_includes_from = [
     ":core_generated",
     ":core_hot",
@@ -599,6 +603,10 @@ blink_core_sources("core_hot") {
   if (enable_vectorized_html_scanning) {
     deps += [ "//third_party/highway:libhwy" ]
     defines += [ "BLINK_ENABLE_VECTORIZED_HTML_SCANNING=1" ]
+  }
+
+  if (is_cobalt) {
+    deps -= [ ":xml_ffi" ]
   }
 
   allow_circular_includes_from = [

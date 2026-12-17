@@ -44,6 +44,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_host.h"
 #include "cc/animation/animation_timeline.h"
 #include "cc/input/overscroll_behavior.h"
@@ -370,7 +371,9 @@
 #include "third_party/blink/renderer/core/view_transition/view_transition_supplement.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
 #include "third_party/blink/renderer/core/xml/parser/xml_document_parser.h"
-#include "third_party/blink/renderer/core/xml/parser/xml_document_parser_rs.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "third_party/blink/renderer/core/xml/parser/xml_document_parser_rs.h"  // nogncheck
+#endif
 #include "third_party/blink/renderer/core/xml_names.h"
 #include "third_party/blink/renderer/core/xmlns_names.h"
 #include "third_party/blink/renderer/platform/bindings/dom_data_store.h"
@@ -3597,6 +3600,7 @@ DocumentParser* Document::CreateParser() {
 
   data_->using_rust_xml_parser_ = false;
 
+#if !BUILDFLAG(IS_COBALT)
   // Use the Rust XML parser for situations non-XSLT situations: XMLHttpRequest,
   // JS DOMParser API, where no dom_window_ is available, or for SVG images.
   if (!GetFrame() || IsSVGDocument()) {
@@ -3619,6 +3623,9 @@ DocumentParser* Document::CreateParser() {
   } else {
     return MakeGarbageCollected<XMLDocumentParser>(*this, View());
   }
+#else
+  return MakeGarbageCollected<XMLDocumentParser>(*this, View());
+#endif
 }
 
 bool Document::IsFrameSet() const {
