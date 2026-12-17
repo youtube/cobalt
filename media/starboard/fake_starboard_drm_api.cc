@@ -38,9 +38,12 @@ SbDrmSystem FakeStarboardDrmApi::CreateSystem(
     return kSbDrmSystemInvalid;
   }
   ++create_count_;
+  context_ = context;
+  update_request_callback_ = update_request_callback;
   SbDrmSystem drm_system =
       reinterpret_cast<SbDrmSystem>(static_cast<uintptr_t>(next_handle_id_++));
   live_systems_.insert(drm_system);
+  last_created_drm_system_ = drm_system;
   return drm_system;
 }
 
@@ -51,6 +54,8 @@ void FakeStarboardDrmApi::GenerateSessionUpdateRequest(
     const void* initialization_data,
     int initialization_data_size) {
   CheckLive(drm_system);
+  ++generate_session_update_request_count_;
+  pending_request_ = PendingRequest{.drm_system = drm_system, .ticket = ticket};
 }
 
 void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
@@ -60,6 +65,7 @@ void FakeStarboardDrmApi::UpdateSession(SbDrmSystem drm_system,
                                         const void* session_id,
                                         int session_id_size) {
   CheckLive(drm_system);
+  ++update_session_count_;
 }
 
 void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,
@@ -95,6 +101,21 @@ void FakeStarboardDrmApi::DestroySystem(SbDrmSystem drm_system) {
   // Fails for a DRM system this object did not create, or already destroyed.
   CHECK_EQ(live_systems_.erase(drm_system), 1u);
   ++destroy_count_;
+}
+
+void FakeStarboardDrmApi::RunSessionUpdateRequestCallback(
+    std::string_view session_id) {
+  CHECK(pending_request_);
+  const PendingRequest request = *pending_request_;
+  CheckLive(request.drm_system);
+  CHECK_EQ(request.drm_system, last_created_drm_system_);
+  pending_request_.reset();
+  update_request_callback_(
+      request.drm_system, context_, request.ticket, kSbDrmStatusSuccess,
+      kSbDrmSessionRequestTypeLicenseRequest,
+      /*error_message=*/nullptr, session_id.data(),
+      static_cast<int>(session_id.size()), /*content=*/nullptr,
+      /*content_size=*/0, /*url=*/nullptr);
 }
 
 void FakeStarboardDrmApi::CheckLive(SbDrmSystem drm_system) const {

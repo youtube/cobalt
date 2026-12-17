@@ -630,6 +630,23 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmGenerateSessionUpdateRequest"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM license request latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmGenerateSessionUpdateRequest() Starboard
+    call that StarboardCdm makes for MediaKeySession.generateRequest(). Records
+    one sample per forwarded call, even if request generation fails or is
+    deferred. Only the synchronous call is timed, on the CDM sequence. On
+    Android and Widevine-based ports, request generation and the Starboard
+    callback can run inside the call. On Android, a call may generate a
+    provisioning request instead or defer until provisioning finishes.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbDrmGetMetrics"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard DRM metrics query latency. -->
@@ -644,6 +661,23 @@ Always run the pretty print utility on this file after editing:
     when the underlying SbDrmSystem is valid, including calls that return null
     or empty. It is usually called after DRM sessions have populated the
     metrics, so the payload can be larger than for a newly created DRM system.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmUpdateSession"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM license update latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmUpdateSession() Starboard call that
+    StarboardCdm makes for MediaKeySession.update(). Records one sample per
+    forwarded call, regardless of the outcome. Only the synchronous call is
+    timed, on the CDM sequence. On Android and Widevine-based ports the response
+    is normally applied, and the Starboard callback run, inside the call. On
+    Android, a successful provisioning response can also generate pending
+    license requests inside the call.
   </summary>
 </histogram>
 
