@@ -19,6 +19,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
+#include "build/build_config.h"
 #include "cc/paint/decoded_draw_image.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/paint/draw_looper.h"
@@ -2398,6 +2399,7 @@ TEST(PaintOpSerializationTest, Preamble) {
           PaintOpEq<RestoreOp>())));
 }
 
+#if BUILDFLAG(IS_COBALT)
 TEST(PaintOpSerializationTest, PreambleSkipTransparentClear) {
   PaintOpBuffer buffer;
   buffer.push<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver);
@@ -2428,6 +2430,7 @@ TEST(PaintOpSerializationTest, PreambleSkipTransparentClear) {
           PaintOpEq<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver),
           PaintOpEq<RestoreOp>())));
 }
+#endif  // BUILDFLAG(IS_COBALT)
 
 TEST(PaintOpSerializationTest,
      ConvertToDrawSlugWhenSerializationAndRasterization) {

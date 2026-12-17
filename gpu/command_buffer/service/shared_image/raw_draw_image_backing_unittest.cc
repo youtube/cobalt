@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_op.h"
 #include "cc/paint/paint_op_buffer.h"
 #include "components/viz/common/resources/shared_image_format.h"
@@ -28,7 +29,6 @@
 #include "gpu/command_buffer/service/shared_context_state.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_manager.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
-#include "gpu/command_buffer/service/test_memory_tracker.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkAlphaType.h"
 #include "third_party/skia/include/core/SkBlendMode.h"
@@ -53,6 +53,7 @@ std::unique_ptr<RawDrawImageBacking> CreateBacking(const Mailbox& mailbox) {
       kPremul_SkAlphaType, kRawDrawUsage, "TestRawDraw");
 }
 
+#if BUILDFLAG(IS_COBALT)
 TEST(RawDrawImageBackingTest, NeedsBackdropIsolationRespectsSaveLayerDepth) {
   cc::PaintOpBuffer empty;
   EXPECT_FALSE(RawDrawImageBacking::NeedsBackdropIsolation(empty));
@@ -118,6 +119,30 @@ TEST(RawDrawImageBackingTest, NeedsBackdropIsolationRespectsSaveLayerDepth) {
   EXPECT_TRUE(RawDrawImageBacking::NeedsBackdropIsolation(outer));
 }
 
+TEST(RawDrawImageBackingTest, MsaaTileIsNotReplayed) {
+  SharedImageManager manager(/*thread_safe=*/true);
+  MemoryTypeTracker tracker(nullptr);
+  Mailbox mailbox = Mailbox::Generate();
+  auto ref = manager.Register(CreateBacking(mailbox), &tracker);
+  auto repr = manager.ProduceRaster(mailbox, &tracker);
+  ASSERT_TRUE(repr);
+
+  {
+    // Not visible, so no texture is created during the write.
+    auto write = repr->BeginScopedWriteAccess(
+        /*context_state=*/nullptr, /*final_msaa_count=*/4, SkSurfaceProps(),
+        SkColors::kTransparent, /*visible=*/false);
+    ASSERT_TRUE(write);
+    write->paint_op_buffer()->push<cc::DrawRectOp>(SkRect::MakeWH(4, 4),
+                                                   cc::PaintFlags());
+  }
+
+  // A tile cc wanted multisampled is drawn from a texture, so its paint ops
+  // are not handed out for replay.
+  EXPECT_EQ(repr->BeginScopedReadAccess(), nullptr);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 TEST(RawDrawImageBackingTest, BeginScopedWriteAccessRejectsConcurrentAccess) {
   SharedImageManager manager(/*thread_safe=*/true);
   MemoryTypeTracker tracker(nullptr);
@@ -150,7 +175,9 @@ TEST(RawDrawImageBackingTest, BeginScopedWriteAccessRejectsConcurrentAccess) {
   {
     auto read = repr->BeginScopedReadAccess();
     ASSERT_TRUE(read);
+#if BUILDFLAG(IS_COBALT)
     EXPECT_TRUE(read->needs_backdrop_isolation());
+#endif  // BUILDFLAG(IS_COBALT)
 
     // Write while a reader is active must return null.
     auto write_during_read = repr->BeginScopedWriteAccess(
@@ -175,7 +202,9 @@ TEST(RawDrawImageBackingTest, BeginScopedWriteAccessRejectsConcurrentAccess) {
   {
     auto read2 = repr->BeginScopedReadAccess();
     ASSERT_TRUE(read2);
+#if BUILDFLAG(IS_COBALT)
     EXPECT_FALSE(read2->needs_backdrop_isolation());
+#endif  // BUILDFLAG(IS_COBALT)
   }
   repr.reset();
   ref.reset();

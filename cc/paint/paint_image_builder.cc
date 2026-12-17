@@ -6,7 +6,7 @@
 
 namespace cc {
 
-// static
+#if BUILDFLAG(IS_COBALT)
 // static
 PaintImage PaintImageBuilder::WrapTextureImage(sk_sp<SkImage> sk_image) {
   return WithDefault()
@@ -14,7 +14,9 @@ PaintImage PaintImageBuilder::WrapTextureImage(sk_sp<SkImage> sk_image) {
       .set_texture_image(std::move(sk_image), PaintImage::kNonLazyStableId)
       .TakePaintImage();
 }
+#endif  // BUILDFLAG(IS_COBALT)
 
+// static
 PaintImageBuilder PaintImageBuilder::WithDefault() {
   return PaintImageBuilder();
 }
