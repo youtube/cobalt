@@ -1,0 +1,4 @@
+// expect: 3: error: [R7.6]
+interface r7_6_default_value {
+MODULE_IMPORT void f(uint32_t x = 0);
+}

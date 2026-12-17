@@ -1,0 +1,6 @@
+// expect: 4: error: [R5.3]
+// expect: 5: error: [R5.3]
+interface r5_3_lowercase_enum {
+enum info { OK = 0 };
+enum video_codec { H264 = 0 };
+}

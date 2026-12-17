@@ -220,7 +220,8 @@ public class BaseStarboardBridge {
 
     // Make sure the JNI stack is properly initialized first as there is a
     // race condition as soon as any of the following objects creates a new thread.
-    BaseStarboardBridgeJni.get().initJNI(this);
+    Natives natives = BaseStarboardBridgeJni.get();
+    natives.initJNI(this);
 
     mAppContext = appContext;
     mActivityHolder = activityHolder;
@@ -236,19 +237,17 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = appContext.getPackageManager().hasSystemFeature(AMATI_EXPERIENCE_FEATURE);
 
     mNativeApp =
-        BaseStarboardBridgeJni.get()
-            .startNativeStarboard(
-                getAssetsFromContext(),
-                getFilesCanonicalPath(),
-                getCacheCanonicalPath(),
-                getNativeLibraryDir());
+        natives.startNativeStarboard(
+            getAssetsFromContext(),
+            getFilesCanonicalPath(),
+            getCacheCanonicalPath(),
+            getNativeLibraryDir());
 
-    BaseStarboardBridgeJni.get().handleDeepLink(startDeepLink, /* applicationStarted= */ false);
-    BaseStarboardBridgeJni.get().setAndroidBuildFingerprint(getBuildFingerprint());
-    BaseStarboardBridgeJni.get().setAndroidOSExperience(mIsAmatiDevice);
-    BaseStarboardBridgeJni.get().setAndroidPlayServicesVersion(getPlayServicesVersion());
-    BaseStarboardBridgeJni.get()
-        .setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
+    natives.handleDeepLink(startDeepLink, /* applicationStarted= */ false);
+    natives.setAndroidBuildFingerprint(getBuildFingerprint());
+    natives.setAndroidOSExperience(mIsAmatiDevice);
+    natives.setAndroidPlayServicesVersion(getPlayServicesVersion());
+    natives.setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
   }
 
   @NativeMethods
@@ -485,13 +484,14 @@ public class BaseStarboardBridge {
     // time the launcher is visible, our "Now Playing" card is already gone. Then Cobalt and the
     // web app can take their time suspending after that.
     for (CobaltService service : mCobaltServices.values()) {
-      runOnServiceThread(() -> {
-        try {
-          service.beforeSuspend();
-        } catch (Throwable e) {
-          Log.i(TAG, "Caught exception in beforeSuspend: " + e.getMessage());
-        }
-      });
+      runOnServiceThread(
+          () -> {
+            try {
+              service.beforeSuspend();
+            } catch (Throwable e) {
+              Log.i(TAG, "Caught exception in beforeSuspend: " + e.getMessage());
+            }
+          });
     }
   }
 

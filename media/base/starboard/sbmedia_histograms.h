@@ -22,6 +22,10 @@ namespace media {
 
 // keep-sorted start by_regex=k\w+ newline_separated=yes skip_lines=1
 
+// Maximum memory budget for audio decoder buffers in MiB.
+inline constexpr char kAudioBufferBudgetHistogram[] =
+    "Cobalt.Media.AudioBufferBudget";
+
 // Allocation unit of the decoder buffer pool in MiB.
 inline constexpr char kBufferAllocationUnitHistogram[] =
     "Cobalt.Media.BufferAllocationUnit";

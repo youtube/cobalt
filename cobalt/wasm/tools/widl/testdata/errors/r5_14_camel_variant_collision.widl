@@ -1,0 +1,7 @@
+// expect: 5: error: [R5.14]
+interface r5_14_camel_variant_collision {
+enum Mode {
+  KEY_4K = 0,
+  KEY4K = 1,
+};
+}
