@@ -816,22 +816,27 @@ class AudioTrackAudioSinkWakeOnStopTest
     : public AudioTrackAudioSinkTest,
       public ::testing::WithParamInterface<bool> {
  protected:
-  std::unique_ptr<AudioTrackAudioSink> CreateSink() {
+  std::unique_ptr<AudioTrackAudioSink> CreateSink(
+      AudioTrackAudioSinkType::Options options = {},
+      FakeAudioTrack** out_track = nullptr) {
+    options.wake_audio_thread_on_stop = GetParam();
     AudioTrackAudioSinkType::Callbacks callbacks{
         UpdateSourceStatusCB,
         ConsumeFramesCB,
         /*error=*/nullptr,
     };
+    auto track = std::make_unique<CountingFakeAudioTrack>(
+        &pause_and_flush_count_, &play_count_);
+    if (out_track) {
+      *out_track = track.get();
+    }
     return AudioTrackAudioSink::CreateForTesting(
         /*channels=*/2, /*sampling_frequency_hz=*/48'000,
         kSbMediaAudioSampleTypeFloat32, frame_buffers_,
         /*frames_per_channel=*/1024, /*preferred_buffer_size=*/512, callbacks,
         /*start_media_time=*/0,
-        /*tunnel_mode_audio_session_id=*/std::nullopt,
-        GetParam() ? WakeOnStopOptions() : AudioTrackAudioSinkType::Options{},
-        std::make_unique<CountingFakeAudioTrack>(&pause_and_flush_count_,
-                                                 &play_count_),
-        /*context=*/this);
+        /*tunnel_mode_audio_session_id=*/std::nullopt, options,
+        std::move(track), /*context=*/this);
   }
 
   void WaitForUpdateSourceStatusCalls(int count) {
@@ -916,6 +921,30 @@ TEST_P(AudioTrackAudioSinkWakeOnStopTest, FlushThenDestroy) {
 
   EXPECT_EQ(play_count_, 1);
   EXPECT_EQ(pause_and_flush_count_, GetParam() ? 1 : 2);
+}
+
+// A paused sink that received frames (without ever calling Play()) is still
+// paused and flushed on destruction so queued data is discarded.
+TEST_P(AudioTrackAudioSinkWakeOnStopTest, DestroyPausedSinkThatWrote) {
+  is_playing_ = false;
+  frames_in_buffer_ = 512;
+  AudioTrackAudioSinkType::Options options;
+  options.allow_audio_writing_on_pause = true;
+
+  FakeAudioTrack* track = nullptr;
+  auto sink = CreateSink(options, &track);
+  ASSERT_NE(sink, nullptr);
+  ASSERT_NE(track, nullptr);
+  for (int elapsed_ms = 0; track->written_frames() == 0 && elapsed_ms < 1000;
+       elapsed_ms += 1) {
+    usleep(1'000);
+  }
+  ASSERT_GT(track->written_frames(), 0);
+
+  sink.reset();
+
+  EXPECT_EQ(play_count_, 0);
+  EXPECT_EQ(pause_and_flush_count_, 1);
 }
 
 // Destroying an idle sink doesn't wait for the audio out thread to finish its
