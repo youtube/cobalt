@@ -15,6 +15,8 @@
 #ifndef MEDIA_BASE_STARBOARD_SBMEDIA_HISTOGRAMS_H_
 #define MEDIA_BASE_STARBOARD_SBMEDIA_HISTOGRAMS_H_
 
+#include <algorithm>
+
 // Names of the Cobalt.Media histograms recorded by Cobalt's Starboard media
 // integration (SbPlayer, SbDrm, SbAudioSink, SbMedia, etc.). Must match
 // tools/metrics/histograms/metadata/cobalt/histograms.xml.
@@ -116,6 +118,11 @@ inline constexpr char kSdrRangeHistogram[] = "Cobalt.Media.SDR.Range";
 
 inline constexpr char kSdrTransferHistogram[] = "Cobalt.Media.SDR.Transfer";
 // keep-sorted end
+
+inline int BytesToHistogramMiB(int bytes) {
+  constexpr int kBytesPerMiB = 1024 * 1024;
+  return bytes > 0 ? std::max(1, bytes / kBytesPerMiB) : 0;
+}
 
 }  // namespace media
 
