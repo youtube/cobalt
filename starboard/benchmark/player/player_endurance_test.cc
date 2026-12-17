@@ -56,8 +56,8 @@
 // see starboard/android/shared/player_create.cc.
 #if defined(__ANDROID__) && !BUILDFLAG(IS_STARBOARD)
 #define ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES 1
-#include "starboard/shared/starboard/feature_list.h"
-#include "starboard/testing/scoped_feature_list.h"
+#include "starboard/shared/starboard/feature_list.h"  // nogncheck
+#include "starboard/testing/scoped_feature_list.h"    // nogncheck
 #else
 #define ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES 0
 #endif
