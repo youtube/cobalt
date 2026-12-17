@@ -83,6 +83,16 @@ extern const base::Feature kCobaltVirtualAddressSpaceMetrics;
 extern const base::FeatureParam<double>
     kVirtualAddressSpaceSampleProbabilityParam;
 
+// Enables outbound ("web-to-app") deep links on Android TV: Chrome Android
+// Intents (intent://...#Intent;...;end), market:// and other non-web schemes.
+extern const base::Feature kCobaltOutboundDeepLinks;
+
+// Comma-separated list of Android package names that outbound deep links may
+// target. For market://details?id=<package> links, <package> is checked. Empty
+// (the default) allows any package.
+extern const base::FeatureParam<std::string>
+    kCobaltOutboundDeepLinksAllowedPackages;
+
 // Enables Cobalt Memory Attribution Manager.
 extern const base::Feature kCobaltMemoryAttributionManager;
 
