@@ -13,6 +13,7 @@
 #if BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/platform/bindings/v8_external_memory_accounter.h"
 #include "third_party/blink/renderer/platform/heap/prefinalizer.h"
+#include "v8/include/v8-forward.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
@@ -40,6 +41,11 @@ class CORE_EXPORT PlaceHolderBytesConsumer final : public BytesConsumer {
   String DebugName() const override;
 
   // This function can be called at most once.
+#if BUILDFLAG(IS_COBALT)
+  // `consumer` must be non-null and its Cancel() implementation must be safe to
+  // invoke from an Oilpan pre-finalizer (no Oilpan heap allocations and no
+  // JavaScript execution).
+#endif  // BUILDFLAG(IS_COBALT)
   void Update(BytesConsumer* consumer);
 
   void Trace(Visitor* visitor) const override;
@@ -58,6 +64,7 @@ class CORE_EXPORT PlaceHolderBytesConsumer final : public BytesConsumer {
 #if BUILDFLAG(IS_COBALT)
   Member<WeakClientBridge> client_bridge_;
   V8ExternalMemoryAccounter external_memory_accounter_;
+  v8::Isolate* external_memory_isolate_ = nullptr;
 #endif  // BUILDFLAG(IS_COBALT)
   Member<Client> client_;
   bool is_cancelled_ = false;

@@ -18,9 +18,11 @@ namespace blink {
 #if BUILDFLAG(IS_COBALT)
 namespace {
 
-// Approximate off-heap cost (default 512 KiB Mojo data pipe ring buffer and
-// file descriptor) reported to V8 while an unread fetch response remains open,
-// so low-JS-allocation bursts trigger GC well below RLIMIT_NOFILE.
+// Synthetic off-heap FD and pipe-pressure weight (matching the default 32-bit
+// 512 KiB Mojo data pipe size) reported to V8 while any attached placeholder
+// remains open (including active reads, buffered, and SRI bodies), so
+// low-JS-allocation bursts trigger GC well below RLIMIT_NOFILE even when actual
+// pipe sizes vary (e.g., 4 KiB content-length-sized pipes or 2 MiB on 64-bit).
 constexpr size_t kUnreadResponseExternalMemoryEstimate = 512 * 1024;
 
 }  // namespace
@@ -63,6 +65,9 @@ class PlaceHolderBytesConsumer::WeakClientBridge final
 
   bool ShouldCancelOnDispose() const { return cancel_on_owner_dispose_; }
 
+  // Invoked from PlaceHolderBytesConsumer::Dispose() (an Oilpan pre-finalizer).
+  // Callers of PlaceHolderBytesConsumer::Update() must guarantee that
+  // `underlying_->Cancel()` performs no Oilpan allocations and runs no JS.
   void CancelUnderlying() {
     cancel_on_owner_dispose_ = false;
     underlying_->Cancel();
@@ -265,11 +270,10 @@ String PlaceHolderBytesConsumer::DebugName() const {
 void PlaceHolderBytesConsumer::Update(BytesConsumer* consumer) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(!underlying_);
+  DCHECK(consumer);
   if (is_cancelled_) {
     // This consumer has already been closed.
-    if (consumer) {
-      consumer->Cancel();
-    }
+    consumer->Cancel();
     return;
   }
 
@@ -282,6 +286,7 @@ void PlaceHolderBytesConsumer::Update(BytesConsumer* consumer) {
     }
     if (client_bridge_->IsAttached()) {
       if (v8::Isolate* isolate = v8::Isolate::TryGetCurrent()) {
+        external_memory_isolate_ = isolate;
         external_memory_accounter_.Increase(
             isolate, kUnreadResponseExternalMemoryEstimate);
       }
@@ -320,7 +325,9 @@ void PlaceHolderBytesConsumer::Dispose() {
 }
 
 void PlaceHolderBytesConsumer::ClearExternalMemory() {
-  if (v8::Isolate* isolate = v8::Isolate::TryGetCurrent()) {
+  if (external_memory_isolate_) {
+    v8::Isolate* isolate = external_memory_isolate_;
+    external_memory_isolate_ = nullptr;
     external_memory_accounter_.Clear(isolate);
   }
 }

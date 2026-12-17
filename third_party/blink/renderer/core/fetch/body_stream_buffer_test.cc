@@ -41,12 +41,16 @@
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "third_party/blink/renderer/bindings/core/v8/v8_response.h"
+#include "third_party/blink/renderer/core/fetch/fetch_response_data.h"
 #include "third_party/blink/renderer/core/fetch/place_holder_bytes_consumer.h"
+#include "third_party/blink/renderer/core/fetch/response.h"
 #include "third_party/blink/renderer/platform/bindings/v8_external_memory_accounter.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/loader/fetch/data_pipe_bytes_consumer.h"
 #include "third_party/blink/renderer/platform/loader/fetch/response_body_loader.h"
 #include "third_party/blink/renderer/platform/loader/fetch/response_body_loader_client.h"
+#include "v8/include/v8-isolate.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
@@ -926,7 +930,20 @@ TEST_F(BodyStreamBufferTest, KeptAliveWhileLoading) {
 }
 
 #if BUILDFLAG(IS_COBALT)
-// Minimal ResponseBodyLoaderClient stub that records terminal loader callbacks.
+// Counts BytesConsumer::Client state-change notifications for unit tests.
+class CountingBytesConsumerClient final
+    : public GarbageCollected<CountingBytesConsumerClient>,
+      public BytesConsumer::Client {
+ public:
+  void OnStateChange() override { ++num_calls_; }
+  String DebugName() const override { return "CountingBytesConsumerClient"; }
+  int num_calls() const { return num_calls_; }
+
+ private:
+  int num_calls_ = 0;
+};
+
+// Minimal ResponseBodyLoaderClient stub that records loader cancellation.
 class TestResponseBodyLoaderClient final
     : public GarbageCollected<TestResponseBodyLoaderClient>,
       public ResponseBodyLoaderClient {
@@ -935,16 +952,13 @@ class TestResponseBodyLoaderClient final
   void DidReceiveDecodedData(
       const String& data,
       std::unique_ptr<ParkableStringImpl::SecureDigest> digest) override {}
-  void DidFinishLoadingBody() override { finished_ = true; }
-  void DidFailLoadingBody() override { failed_ = true; }
+  void DidFinishLoadingBody() override {}
+  void DidFailLoadingBody() override {}
   void DidCancelLoadingBody() override { cancelled_ = true; }
 
-  bool finished() const { return finished_; }
   bool cancelled() const { return cancelled_; }
 
  private:
-  bool finished_ = false;
-  bool failed_ = false;
   bool cancelled_ = false;
 };
 
@@ -1269,6 +1283,36 @@ TEST_F(BodyStreamBufferTest, UnreadFetchBodyAccountsExternalMemory) {
               BytesConsumer::PublicState::kErrored);
     EXPECT_LE(get_external_memory(), baseline);
   }
+
+  // Path 6: Clearing after the charged isolate is no longer current still
+  // releases external memory against the stored isolate.
+  {
+    const int64_t baseline = get_external_memory();
+    mojo::ScopedDataPipeProducerHandle producer_end;
+    DataPipeBytesConsumer::CompletionNotifier* notifier = nullptr;
+    Persistent<ResponseBodyLoader> body_loader =
+        create_loader(&producer_end, &notifier);
+
+    auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+    placeholder->Update(&body_loader->DrainAsBytesConsumer());
+    EXPECT_GE(get_external_memory(), baseline + kExpectedCharge);
+
+    int exit_depth = 0;
+    while (v8::Isolate::TryGetCurrent() == isolate) {
+      isolate->Exit();
+      ++exit_depth;
+    }
+    const bool cleared_without_current_isolate =
+        (v8::Isolate::TryGetCurrent() == nullptr);
+    placeholder->Cancel();
+    while (exit_depth-- > 0) {
+      isolate->Enter();
+    }
+
+    EXPECT_TRUE(cleared_without_current_isolate);
+    EXPECT_LE(get_external_memory(), baseline);
+    test::RunPendingTasks();
+  }
 }
 
 // Covers the user journey where a web app fires a tight burst of unread
@@ -1334,6 +1378,111 @@ TEST_F(BodyStreamBufferTest,
     }
   }
   EXPECT_GT(cancelled_count, 0);
+}
+
+// Covers the user journey where a fetch() response arrives already closed or
+// errored before any reader pulls bytes: attaching it to a
+// PlaceHolderBytesConsumer must notify the client once without reporting any
+// V8 external memory charge.
+TEST_F(BodyStreamBufferTest,
+       UpdateWithClosedOrErroredConsumerNotifiesWithoutExternalMemory) {
+  V8TestingScope scope;
+  auto* isolate = scope.GetIsolate();
+  auto get_external_memory = [&]() {
+    return V8ExternalMemoryAccounterBase::
+        GetTotalAmountOfExternalAllocatedMemoryForTesting(isolate);
+  };
+
+  {
+    const int64_t baseline = get_external_memory();
+    auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+    auto* client = MakeGarbageCollected<CountingBytesConsumerClient>();
+    placeholder->SetClient(client);
+    placeholder->Update(BytesConsumer::CreateClosed());
+    EXPECT_EQ(client->num_calls(), 1);
+    EXPECT_EQ(placeholder->GetPublicState(),
+              BytesConsumer::PublicState::kClosed);
+    EXPECT_LE(get_external_memory(), baseline);
+  }
+
+  {
+    const int64_t baseline = get_external_memory();
+    auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+    auto* client = MakeGarbageCollected<CountingBytesConsumerClient>();
+    placeholder->SetClient(client);
+    placeholder->Update(
+        BytesConsumer::CreateErrored(BytesConsumer::Error("network error")));
+    EXPECT_EQ(client->num_calls(), 1);
+    EXPECT_EQ(placeholder->GetPublicState(),
+              BytesConsumer::PublicState::kErrored);
+    EXPECT_LE(get_external_memory(), baseline);
+  }
+}
+
+// Covers the end-to-end user journey where JavaScript receives a full Response
+// wrapper (Response -> FetchResponseData -> BodyStreamBuffer ->
+// PlaceHolderBytesConsumer -> ResponseBodyLoader -> DataPipeBytesConsumer) and
+// discards it without reading or cancelling its body. Garbage collection must
+// reclaim the Response and cancel the underlying loader.
+TEST_F(BodyStreamBufferTest,
+       UnreadResponseGarbageCollectionCancelsResponseBodyLoader) {
+  V8TestingScope scope;
+  auto task_runner = scope.GetDocument().GetTaskRunner(TaskType::kNetworking);
+
+  mojo::ScopedDataPipeConsumerHandle consumer_end;
+  mojo::ScopedDataPipeProducerHandle producer_end;
+  ASSERT_EQ(mojo::CreateDataPipe(nullptr, producer_end, consumer_end),
+            MOJO_RESULT_OK);
+
+  DataPipeBytesConsumer::CompletionNotifier* completion_notifier = nullptr;
+  auto* data_pipe_consumer = MakeGarbageCollected<DataPipeBytesConsumer>(
+      task_runner, std::move(consumer_end), &completion_notifier);
+  Persistent<TestResponseBodyLoaderClient> loader_client =
+      MakeGarbageCollected<TestResponseBodyLoaderClient>();
+  Persistent<ResponseBodyLoader> body_loader =
+      MakeGarbageCollected<ResponseBodyLoader>(
+          *data_pipe_consumer, *loader_client, task_runner,
+          /*back_forward_cache_loader_helper=*/nullptr);
+
+  WeakPersistent<Response> weak_response;
+  WeakPersistent<BodyStreamBuffer> weak_buffer;
+  WeakPersistent<PlaceHolderBytesConsumer> weak_placeholder;
+  {
+    v8::HandleScope handle_scope(scope.GetIsolate());
+    auto* placeholder = MakeGarbageCollected<PlaceHolderBytesConsumer>();
+    BodyStreamBuffer* buffer = BodyStreamBuffer::Create(
+        scope.GetScriptState(), placeholder, /*abort_signal=*/nullptr,
+        /*cached_metadata_handler=*/nullptr);
+    FetchResponseData* response_data =
+        FetchResponseData::CreateWithBuffer(buffer);
+    Response* response =
+        Response::Create(scope.GetExecutionContext(), response_data);
+    v8::Local<v8::Value> v8_response =
+        ToV8Traits<Response>::ToV8(scope.GetScriptState(), response);
+    ASSERT_FALSE(v8_response.IsEmpty());
+
+    weak_response = response;
+    weak_buffer = buffer;
+    weak_placeholder = placeholder;
+    placeholder->Update(&body_loader->DrainAsBytesConsumer());
+  }
+
+  scope.PerformMicrotaskCheckpoint();
+  test::RunPendingTasks();
+  EXPECT_FALSE(loader_client->cancelled());
+
+  ThreadState::Current()->CollectAllGarbageForTesting();
+  EXPECT_EQ(weak_response.Get(), nullptr);
+  EXPECT_EQ(weak_buffer.Get(), nullptr);
+  EXPECT_EQ(weak_placeholder.Get(), nullptr);
+
+  test::RunPendingTasks();
+  EXPECT_TRUE(loader_client->cancelled());
+
+  size_t written = 0;
+  EXPECT_EQ(producer_end->WriteData(base::byte_span_from_cstring("!"),
+                                    MOJO_WRITE_DATA_FLAG_NONE, written),
+            MOJO_RESULT_FAILED_PRECONDITION);
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
