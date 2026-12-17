@@ -295,53 +295,61 @@ VideoSwitchLadder BuildVideoSwitchLadder(
   return ladder;
 }
 
-int64_t ComputeClipFrameDurationUs(
-    const std::vector<int64_t>& sorted_timestamps_us,
+std::chrono::microseconds ComputeClipFrameDuration(
+    const std::vector<std::chrono::microseconds>& sorted_timestamps,
     int fallback_fps) {
-  if (sorted_timestamps_us.size() >= 2) {
-    const int64_t first = sorted_timestamps_us.front();
-    for (size_t i = 1; i < sorted_timestamps_us.size(); ++i) {
-      if (sorted_timestamps_us[i] > first) {
-        return std::max<int64_t>(1'000, sorted_timestamps_us[i] - first);
+  using std::chrono::microseconds;
+  constexpr microseconds kShortestFrame(1'000);
+  if (sorted_timestamps.size() >= 2) {
+    const microseconds first = sorted_timestamps.front();
+    for (size_t i = 1; i < sorted_timestamps.size(); ++i) {
+      if (sorted_timestamps[i] > first) {
+        return std::max(kShortestFrame, sorted_timestamps[i] - first);
       }
     }
   }
   if (fallback_fps > 0) {
-    return std::max<int64_t>(1'000, 1'000'000LL / fallback_fps);
+    return std::max(kShortestFrame, microseconds(1'000'000LL / fallback_fps));
   }
-  return 33'333LL;
+  return microseconds(33'333);
 }
 
 MonotonicTimestampOffset ComputeMonotonicTimestampOffset(
-    int64_t last_written_video_us,
-    int64_t prev_frame_duration_us,
-    int64_t next_clip_min_raw_ts_us) {
-  const int64_t step_us = std::max<int64_t>(1, prev_frame_duration_us);
-  const int64_t next_start_pts_us = last_written_video_us + step_us;
-  return {next_start_pts_us - next_clip_min_raw_ts_us, next_start_pts_us};
+    std::chrono::microseconds last_written_video_time,
+    std::chrono::microseconds prev_frame_duration,
+    std::chrono::microseconds next_clip_min_raw_ts) {
+  const std::chrono::microseconds step =
+      std::max(std::chrono::microseconds(1), prev_frame_duration);
+  const std::chrono::microseconds next_start_pts =
+      last_written_video_time + step;
+  return {next_start_pts - next_clip_min_raw_ts, next_start_pts};
 }
 
 bool IsCleanReorderBoundary(bool has_next_sample,
-                            int64_t next_raw_ts_us,
+                            std::chrono::microseconds next_raw_ts,
                             bool next_is_key_frame,
-                            int64_t segment_max_raw_ts_us) {
+                            std::chrono::microseconds segment_max_raw_ts) {
   if (!has_next_sample || next_is_key_frame) {
     return true;
   }
-  return next_raw_ts_us >= segment_max_raw_ts_us;
+  return next_raw_ts >= segment_max_raw_ts;
 }
 
-int64_t ComputeSwitchPrerollRunwayUs(int64_t switch_every_us) {
-  return std::clamp<int64_t>(switch_every_us, 1'000'000LL, 2'000'000LL);
+std::chrono::microseconds ComputeSwitchPrerollRunway(
+    std::chrono::microseconds switch_every) {
+  return std::clamp<std::chrono::microseconds>(
+      switch_every, std::chrono::seconds(1), std::chrono::seconds(2));
 }
 
-int64_t ComputeNextSwitchMediaUsAfterLoop(int64_t next_switch_media_us,
-                                          int64_t prev_loop_media_us,
-                                          int64_t switch_every_us,
-                                          int64_t new_loop_start_us) {
-  const int64_t remaining_us = std::clamp<int64_t>(
-      next_switch_media_us - prev_loop_media_us, 0, switch_every_us);
-  return new_loop_start_us + remaining_us;
+std::chrono::microseconds ComputeNextSwitchMediaTimeAfterLoop(
+    std::chrono::microseconds next_switch_media_time,
+    std::chrono::microseconds prev_loop_media_time,
+    std::chrono::microseconds switch_every,
+    std::chrono::microseconds new_loop_start_time) {
+  const std::chrono::microseconds remaining =
+      std::clamp(next_switch_media_time - prev_loop_media_time,
+                 std::chrono::microseconds::zero(), switch_every);
+  return new_loop_start_time + remaining;
 }
 
 OverlapSchedule ClassifyOverlapSchedule(int overlap_ms) {

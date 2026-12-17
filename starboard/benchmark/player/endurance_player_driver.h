@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -136,12 +135,12 @@ class EndurancePlayerDriver {
     // end of the loop. The player extrapolates that timestamp between its
     // periodic updates, so each end of each loop is off by up to one update
     // period, in either direction.
-    int64_t media_advanced_us = 0;
+    std::chrono::microseconds media_advanced{0};
     // Number of times playback was restarted from 0.
     int loops = 0;
     // Number of video frames of the clip whose timestamps lie in the media
     // time played, summed over the loops: the frames the player was due to
-    // show. Its ends are as inexact as those of |media_advanced_us|.
+    // show. Its ends are as inexact as those of |media_advanced|.
     int total_video_frames = 0;
     // Increase of the |dropped_video_frames| of SbPlayerGetInfo() during
     // Play().
@@ -157,15 +156,15 @@ class EndurancePlayerDriver {
     // the first read of the media time made at least |kSteadySpanStartGuard|
     // after the media time of the loop was first seen to move, and ends at
     // the last read made while
-    // the media time was at least |kSteadySpanEndGuardUs| before the end of
+    // the media time was at least |kSteadySpanEndGuard| before the end of
     // the clip (or at the last read of Play()). It contains no seek, no
     // start of the audio sink and no wait at the end of the media, so
-    // |steady_media_us| / |steady_wall| is the rate of the player's clock,
+    // |steady_media| / |steady_wall| is the rate of the player's clock,
     // stalls in mid-playback included. Spans shorter than |kMinSteadySpan|
     // are not counted. Each end of a span is a media time the player
     // extrapolates with the monotonic clock since its last update (every
     // 200 ms), so it is off by (1 - true rate) times the age of that update.
-    int64_t steady_media_us = 0;
+    std::chrono::microseconds steady_media{0};
     Clock::duration steady_wall = Clock::duration::zero();
     int steady_spans = 0;
     // The slope of the least-squares line of media time over wall time
@@ -176,7 +175,7 @@ class EndurancePlayerDriver {
     // The largest distance of a read from the line of its span. A clock that
     // runs evenly, at whatever rate, stays near the line; a stall in
     // mid-playback moves the reads away from it by a good part of its length.
-    int64_t steady_max_residual_us = 0;
+    std::chrono::microseconds steady_max_residual{0};
     // Increase of the |dropped_video_frames| of SbPlayerGetInfo() over the
     // first |kEarlyDropWindow| of Play(); not set if Play() ended sooner.
     std::optional<int> early_dropped_video_frames;
@@ -260,7 +259,8 @@ class EndurancePlayerDriver {
 
   static constexpr Clock::duration kSteadySpanStartGuard =
       std::chrono::seconds(1);
-  static constexpr int64_t kSteadySpanEndGuardUs = 1'000'000;
+  static constexpr std::chrono::microseconds kSteadySpanEndGuard =
+      std::chrono::seconds(1);
   static constexpr Clock::duration kMinSteadySpan = std::chrono::seconds(2);
 
   // Tag selecting deferred FakeGraphicsContextProvider binding so callers
@@ -311,9 +311,9 @@ class EndurancePlayerDriver {
   // Returns true if |output_mode| is supported for the loaded DMP files.
   bool IsOutputModeSupportedForDmpFiles(SbPlayerOutputMode output_mode);
 
-  // Returns the playable duration (in microseconds) of the active DMP files, or
-  // the shorter of audio and video when both are loaded.
-  int64_t GetDurationUs() const;
+  // Returns the playable duration of the active DMP files, or the shorter of
+  // audio and video when both are loaded.
+  std::chrono::microseconds GetDuration() const;
 
   // Initializes the player with specific audio and video DMP files (an empty
   // name means no stream of that type), loading them with LoadDmpFiles()
@@ -422,7 +422,7 @@ class EndurancePlayerDriver {
 
   // Plays the presenting player for |duration| of wall time, feeding samples on
   // demand (and polling SbPlayerGetCurrentFrame() in decode-to-texture mode).
-  // When the media time reaches GetDurationUs(), or the player reports
+  // When the media time reaches GetDuration(), or the player reports
   // kSbPlayerStateEndOfStream, playback restarts from 0 with a seek that is fed
   // until the player presents again; these seeks go through PrepareSeek(), so
   // they also advance the kAbrBt709Bt601 color alternation. Returns early if
@@ -442,7 +442,7 @@ class EndurancePlayerDriver {
 
   // Prepares a seek by resetting DMP reader indices and returning the next
   // ticket. The caller then calls SbPlayerSeek() itself so that it can time it.
-  int PrepareSeek(int64_t seek_time_us);
+  int PrepareSeek(std::chrono::microseconds seek_time);
 
   // Waits for the player to reach |state| for |ticket|.
   // Returns false if the player reports an error or the timeout expires.
@@ -535,7 +535,7 @@ class EndurancePlayerDriver {
   // Ends the current loop and seeks back to 0 for the next one.
   bool RestartPlayLoop(PlayState* state, Clock::duration timeout);
   PlaybackResult FinishPlay(PlayState* state);
-  void Seek(int64_t seek_time_us);
+  void Seek(std::chrono::microseconds seek_time);
   void WriteSamples(SbMediaType type);
   void WriteSwitchedVideoSamples(int max_samples);
   bool IsAtCleanVideoReorderBoundary() const;
@@ -544,11 +544,12 @@ class EndurancePlayerDriver {
   // The earliest time at which the feed model allows a write of |type|.
   Clock::time_point NextWriteTime(SbMediaType type) const;
   void PumpDecodeTarget();
-  size_t FindAudioStartIndex(int64_t target_time_us);
-  size_t FindVideoStartIndex(int64_t target_time_us);
+  size_t FindAudioStartIndex(std::chrono::microseconds target_time);
+  size_t FindVideoStartIndex(std::chrono::microseconds target_time);
   // Returns the number of video frames of the active clip with a timestamp in
-  // [start_us, end_us).
-  int CountVideoFramesBetween(int64_t start_us, int64_t end_us) const;
+  // [start_time, end_time).
+  int CountVideoFramesBetween(std::chrono::microseconds start_time,
+                              std::chrono::microseconds end_time) const;
 
   struct CachedAudioSpec {
     AudioStreamInfo stream_info;
@@ -565,12 +566,12 @@ class EndurancePlayerDriver {
     std::unique_ptr<VideoDmpReader> reader;
     std::string mime;
     // For video: the timestamps of all frames, in presentation order.
-    std::vector<int64_t> video_timestamps_us;
+    std::vector<std::chrono::microseconds> video_timestamps;
     // For video: first keyframe index (npos if none), nominal frame duration,
     // minimum raw timestamp from |first_keyframe_index| onward, and size.
     size_t first_keyframe_index = std::string::npos;
-    int64_t frame_duration_us = 33'333;
-    int64_t min_raw_timestamp_from_keyframe_us = 0;
+    std::chrono::microseconds frame_duration{33'333};
+    std::chrono::microseconds min_raw_timestamp_from_keyframe{0};
     int frame_width = 0;
     int frame_height = 0;
   };
@@ -601,7 +602,7 @@ class EndurancePlayerDriver {
   // Point into |loaded_*_dmps_| and are referenced by creation parameters.
   const std::string* audio_mime_ = nullptr;
   const std::string* video_mime_ = nullptr;
-  const std::vector<int64_t>* video_timestamps_us_ = nullptr;
+  const std::vector<std::chrono::microseconds>* video_timestamps_ = nullptr;
 
   size_t next_audio_sample_index_ = 0;
   size_t next_video_sample_index_ = 0;
@@ -613,19 +614,20 @@ class EndurancePlayerDriver {
   std::vector<SwitchClip> active_switch_clips_;
   bool video_switch_enabled_ = false;
   bool video_switch_in_playback_ = false;
-  int64_t video_switch_every_us_ = 0;
+  std::chrono::microseconds video_switch_every_{0};
   size_t initial_switch_index_ = 0;
   size_t active_switch_index_ = 0;
-  int64_t video_timestamp_offset_us_ = 0;
-  int64_t last_seek_time_us_ = 0;
+  std::chrono::microseconds video_timestamp_offset_{0};
+  std::chrono::microseconds last_seek_time_{0};
   size_t video_frames_written_since_seek_ = 0;
   size_t segment_frames_written_ = 0;
-  int64_t segment_max_raw_ts_us_ = std::numeric_limits<int64_t>::min();
-  int64_t next_switch_media_us_ = 0;
-  int64_t playback_media_us_ = 0;
+  std::chrono::microseconds segment_max_raw_ts_ =
+      std::chrono::microseconds::min();
+  std::chrono::microseconds next_switch_media_time_{0};
+  std::chrono::microseconds playback_media_time_{0};
   Clock::time_point playback_start_time_;
   int playback_video_switches_ = 0;
-  std::vector<int64_t> written_video_timestamps_us_;
+  std::vector<std::chrono::microseconds> written_video_timestamps_;
   // The earliest time at which the feed model allows the next write: of any
   // stream after a seek, and of each stream after its last write.
   Clock::time_point feed_not_before_;
@@ -633,8 +635,8 @@ class EndurancePlayerDriver {
   Clock::time_point next_video_write_;
   // Highest timestamp written to each stream since the last seek; video
   // samples are written in decoding order, so this is not the last one.
-  int64_t last_written_audio_us_ = 0;
-  int64_t last_written_video_us_ = 0;
+  std::chrono::microseconds last_written_audio_time_{0};
+  std::chrono::microseconds last_written_video_time_{0};
   ColorMetadataMode color_metadata_mode_ = ColorMetadataMode::kDefault;
   int seek_color_phase_ = 0;
   bool initial_seek_pending_ = false;
@@ -675,7 +677,7 @@ class EndurancePlayerDriver {
   // video samples and exclude audio, pre-seek decode-only, and flushed samples.
   std::unordered_map<const void*, std::deque<PendingVideoSample>>
       pending_video_samples_;
-  int64_t current_seek_time_us_ = 0;
+  std::chrono::microseconds current_seek_time_{0};
   VideoCountPhase video_count_phase_ = VideoCountPhase::kNone;
   int pass_written_video_frames_ = 0;
   int pass_consumed_preroll_video_frames_ = 0;

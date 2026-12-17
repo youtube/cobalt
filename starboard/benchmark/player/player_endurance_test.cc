@@ -1112,17 +1112,21 @@ struct IterationResult {
   std::optional<WallClock::time_point> end_time;
 };
 
-int64_t ChooseSeekTargetUs(int64_t duration_us, int seek_index) {
+std::chrono::microseconds ChooseSeekTarget(
+    std::chrono::microseconds clip_duration,
+    int seek_index) {
   // Leave a 500 ms tail so post-seek preroll does not immediately hit EOS, and
   // step through 8 spread-out positions with a coprime stride (starting away
   // from 0) so consecutive seeks jump forward and backward across the clip.
-  constexpr int64_t kTailMarginUs = 500'000;
+  constexpr std::chrono::microseconds kTailMargin =
+      std::chrono::milliseconds(500);
   constexpr int kSlots = 8;
-  const int64_t max_seek_us = duration_us > kTailMarginUs
-                                  ? duration_us - kTailMarginUs
-                                  : std::max<int64_t>(0, duration_us / 2);
+  const std::chrono::microseconds max_seek =
+      clip_duration > kTailMargin
+          ? clip_duration - kTailMargin
+          : std::max(std::chrono::microseconds::zero(), clip_duration / 2);
   const int slot = (seek_index * 3 + 2) % kSlots;
-  return (max_seek_us * slot) / (kSlots - 1);
+  return (max_seek * slot) / (kSlots - 1);
 }
 
 void UpdateSeekStats(std::vector<Clock::duration> durations,
@@ -2454,15 +2458,16 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         const Clock::time_point seek_phase_start = Clock::now();
         const std::optional<Clock::duration> seek_cpu_start =
             GetProcessCpuTime();
-        const int64_t duration_us = helper.GetDurationUs();
+        const std::chrono::microseconds clip_duration = helper.GetDuration();
         const bool force_zero_seek =
             ShouldForceZeroSeek(options.seek_zero_every, i, 0);
-        const int64_t seek_target_us =
-            force_zero_seek ? 0 : ChooseSeekTargetUs(duration_us, 0);
+        const std::chrono::microseconds seek_target =
+            force_zero_seek ? std::chrono::microseconds::zero()
+                            : ChooseSeekTarget(clip_duration, 0);
         watchdog.Begin(result, "seek");
-        const int ticket = helper.PrepareSeek(seek_target_us);
+        const int ticket = helper.PrepareSeek(seek_target);
         const Clock::time_point seek_start = Clock::now();
-        SbPlayerSeek(helper.GetPlayer(), seek_target_us, ticket);
+        SbPlayerSeek(helper.GetPlayer(), seek_target.count(), ticket);
         std::optional<Clock::time_point> seek_hard_deadline;
         if (options.present_timeout_ms > 0) {
           seek_hard_deadline = seek_start + std::chrono::milliseconds(
@@ -2499,7 +2504,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         const Clock::time_point seek_phase_start = Clock::now();
         const std::optional<Clock::duration> seek_cpu_start =
             GetProcessCpuTime();
-        const int64_t duration_us = helper.GetDurationUs();
+        const std::chrono::microseconds clip_duration = helper.GetDuration();
         std::vector<Clock::duration> seek_durations;
         seek_durations.reserve(planned_seeks);
         for (int s = 0; s < planned_seeks; ++s) {
@@ -2508,12 +2513,13 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
           if (force_zero_seek && result.stress_action.empty()) {
             result.stress_action = kActionSeekZero;
           }
-          const int64_t seek_target_us =
-              force_zero_seek ? 0 : ChooseSeekTargetUs(duration_us, s);
+          const std::chrono::microseconds seek_target =
+              force_zero_seek ? std::chrono::microseconds::zero()
+                              : ChooseSeekTarget(clip_duration, s);
           watchdog.Begin(result, "seek");
-          const int ticket = helper.PrepareSeek(seek_target_us);
+          const int ticket = helper.PrepareSeek(seek_target);
           const Clock::time_point seek_start = Clock::now();
-          SbPlayerSeek(helper.GetPlayer(), seek_target_us, ticket);
+          SbPlayerSeek(helper.GetPlayer(), seek_target.count(), ticket);
           std::optional<Clock::time_point> seek_hard_deadline;
           if (options.present_timeout_ms > 0) {
             seek_hard_deadline = seek_start + std::chrono::milliseconds(
@@ -2570,24 +2576,19 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         if (playback_cpu_start && playback_cpu_end) {
           result.playback_cpu = *playback_cpu_end - *playback_cpu_start;
         }
-        result.playback_media = std::chrono::duration_cast<Clock::duration>(
-            std::chrono::microseconds(playback.media_advanced_us));
+        result.playback_media = playback.media_advanced;
         result.playback_loops = playback.loops;
         result.playback_total_video_frames = playback.total_video_frames;
         result.playback_dropped_video_frames = playback.dropped_video_frames;
         result.playback_written_video_frames = playback.written_video_frames;
-        result.playback_steady_media =
-            std::chrono::duration_cast<Clock::duration>(
-                std::chrono::microseconds(playback.steady_media_us));
+        result.playback_steady_media = playback.steady_media;
         result.playback_steady_wall = playback.steady_wall;
         result.playback_steady_spans = playback.steady_spans;
         result.playback_early_dropped_video_frames =
             playback.early_dropped_video_frames;
         result.playback_steady_rate = playback.steady_rate;
         if (playback.steady_rate) {
-          result.playback_steady_max_residual =
-              std::chrono::duration_cast<Clock::duration>(
-                  std::chrono::microseconds(playback.steady_max_residual_us));
+          result.playback_steady_max_residual = playback.steady_max_residual;
         }
         result.playback_video_switches = playback.video_switches;
         if (playback.has_video) {
@@ -2813,6 +2814,11 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
       << " iterations failed, see " << options.csv_path;
 }
 
+// Shorthand for the media times of the test below.
+constexpr std::chrono::microseconds Us(int64_t value) {
+  return std::chrono::microseconds(value);
+}
+
 TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
   // F3: ShouldForceZeroSeek gates on iteration index and first seek only.
   for (int i = 0; i < 12; ++i) {
@@ -2923,44 +2929,48 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
     EXPECT_EQ(ladder.clips[1], "480p.dmp");
   }
   {
-    EXPECT_EQ(ComputeClipFrameDurationUs({0, 42'000, 83'000}, 24), 42'000);
-    EXPECT_EQ(ComputeClipFrameDurationUs({0, 33'333, 66'666}, 30), 33'333);
-    EXPECT_EQ(ComputeClipFrameDurationUs({0}, 24), 41'666);
+    EXPECT_EQ(ComputeClipFrameDuration({Us(0), Us(42'000), Us(83'000)}, 24),
+              Us(42'000));
+    EXPECT_EQ(ComputeClipFrameDuration({Us(0), Us(33'333), Us(66'666)}, 30),
+              Us(33'333));
+    EXPECT_EQ(ComputeClipFrameDuration({Us(0)}, 24), Us(41'666));
 
     const MonotonicTimestampOffset next_start = ComputeMonotonicTimestampOffset(
-        /*last_written_video_us=*/5'000'000,
-        /*prev_frame_duration_us=*/42'000,
-        /*next_clip_min_raw_ts_us=*/0);
-    EXPECT_EQ(next_start.next_start_pts_us, 5'042'000);
-    EXPECT_EQ(next_start.offset_us, 5'042'000);
+        /*last_written_video_time=*/Us(5'000'000),
+        /*prev_frame_duration=*/Us(42'000),
+        /*next_clip_min_raw_ts=*/Us(0));
+    EXPECT_EQ(next_start.next_start_pts, Us(5'042'000));
+    EXPECT_EQ(next_start.offset, Us(5'042'000));
 
     // B-frame group: P(100ms), B(33ms), B(66ms), P(233ms).
-    EXPECT_FALSE(IsCleanReorderBoundary(true, 33'333, false, 100'000));
-    EXPECT_FALSE(IsCleanReorderBoundary(true, 66'666, false, 100'000));
-    EXPECT_TRUE(IsCleanReorderBoundary(true, 233'333, false, 100'000));
-    EXPECT_TRUE(IsCleanReorderBoundary(true, 0, true, 100'000));
-    EXPECT_TRUE(IsCleanReorderBoundary(false, 0, false, 100'000));
+    EXPECT_FALSE(IsCleanReorderBoundary(true, Us(33'333), false, Us(100'000)));
+    EXPECT_FALSE(IsCleanReorderBoundary(true, Us(66'666), false, Us(100'000)));
+    EXPECT_TRUE(IsCleanReorderBoundary(true, Us(233'333), false, Us(100'000)));
+    EXPECT_TRUE(IsCleanReorderBoundary(true, Us(0), true, Us(100'000)));
+    EXPECT_TRUE(IsCleanReorderBoundary(false, Us(0), false, Us(100'000)));
 
-    EXPECT_EQ(ComputeSwitchPrerollRunwayUs(500'000), 1'000'000);
-    EXPECT_EQ(ComputeSwitchPrerollRunwayUs(1'500'000), 1'500'000);
-    EXPECT_EQ(ComputeSwitchPrerollRunwayUs(5'000'000), 2'000'000);
+    EXPECT_EQ(ComputeSwitchPrerollRunway(Us(500'000)), Us(1'000'000));
+    EXPECT_EQ(ComputeSwitchPrerollRunway(Us(1'500'000)), Us(1'500'000));
+    EXPECT_EQ(ComputeSwitchPrerollRunway(Us(5'000'000)), Us(2'000'000));
 
     // Carry remaining switch interval across audio-loop Seek(0):
     // 5 s audio loop with 12 s interval -> 7 s remaining after loop 0, 2 s
     // remaining after loop 1, so the switch triggers during loop 2.
-    const int64_t after_loop0 =
-        ComputeNextSwitchMediaUsAfterLoop(12'000'000, 5'000'000, 12'000'000, 0);
-    EXPECT_EQ(after_loop0, 7'000'000);
-    const int64_t after_loop1 = ComputeNextSwitchMediaUsAfterLoop(
-        after_loop0, 5'000'000, 12'000'000, 0);
-    EXPECT_EQ(after_loop1, 2'000'000);
-    // Clamped to [0, switch_every_us] and anchored at new_loop_start_us.
-    EXPECT_EQ(ComputeNextSwitchMediaUsAfterLoop(15'042'000, 5'000'000,
-                                                10'000'000, 100'000),
-              10'100'000);
-    EXPECT_EQ(ComputeNextSwitchMediaUsAfterLoop(4'000'000, 5'000'000,
-                                                10'000'000, 50'000),
-              50'000);
+    const std::chrono::microseconds after_loop0 =
+        ComputeNextSwitchMediaTimeAfterLoop(Us(12'000'000), Us(5'000'000),
+                                            Us(12'000'000), Us(0));
+    EXPECT_EQ(after_loop0, Us(7'000'000));
+    const std::chrono::microseconds after_loop1 =
+        ComputeNextSwitchMediaTimeAfterLoop(after_loop0, Us(5'000'000),
+                                            Us(12'000'000), Us(0));
+    EXPECT_EQ(after_loop1, Us(2'000'000));
+    // Clamped to [0, switch_every] and anchored at new_loop_start_time.
+    EXPECT_EQ(ComputeNextSwitchMediaTimeAfterLoop(Us(15'042'000), Us(5'000'000),
+                                                  Us(10'000'000), Us(100'000)),
+              Us(10'100'000));
+    EXPECT_EQ(ComputeNextSwitchMediaTimeAfterLoop(Us(4'000'000), Us(5'000'000),
+                                                  Us(10'000'000), Us(50'000)),
+              Us(50'000));
   }
 
   // Concurrent two-decoder helpers: schedule classification, alternating output

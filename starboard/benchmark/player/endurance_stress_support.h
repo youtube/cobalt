@@ -15,6 +15,7 @@
 #ifndef STARBOARD_BENCHMARK_PLAYER_ENDURANCE_STRESS_SUPPORT_H_
 #define STARBOARD_BENCHMARK_PLAYER_ENDURANCE_STRESS_SUPPORT_H_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -247,48 +248,50 @@ VideoSwitchLadder BuildVideoSwitchLadder(
     std::string_view initial_video,
     const std::vector<std::string>& switch_videos);
 
-// Estimates the nominal video frame duration in microseconds from presentation-
-// ordered timestamps, falling back to |fallback_fps| or 30 fps (33,333 us).
-int64_t ComputeClipFrameDurationUs(
-    const std::vector<int64_t>& sorted_timestamps_us,
+// Estimates the nominal video frame duration from presentation-ordered
+// timestamps, falling back to |fallback_fps| or 30 fps (33,333 us).
+std::chrono::microseconds ComputeClipFrameDuration(
+    const std::vector<std::chrono::microseconds>& sorted_timestamps,
     int fallback_fps);
 
 // Where a switched or wrapped video clip continues the stream.
 struct MonotonicTimestampOffset {
   // Added to the raw timestamps of the clip.
-  int64_t offset_us = 0;
+  std::chrono::microseconds offset{0};
   // The presentation timestamp its starting keyframe gets.
-  int64_t next_start_pts_us = 0;
+  std::chrono::microseconds next_start_pts{0};
 };
 
 // Computes the timestamp offset to add to raw timestamps of a switched/wrapped
 // video clip so that every frame from its starting keyframe onward has
-// presentation timestamp strictly greater than |last_written_video_us|.
+// presentation timestamp strictly greater than |last_written_video_time|.
 MonotonicTimestampOffset ComputeMonotonicTimestampOffset(
-    int64_t last_written_video_us,
-    int64_t prev_frame_duration_us,
-    int64_t next_clip_min_raw_ts_us);
+    std::chrono::microseconds last_written_video_time,
+    std::chrono::microseconds prev_frame_duration,
+    std::chrono::microseconds next_clip_min_raw_ts);
 
 // Returns true when the current decoding-order position is a safe boundary at
 // which to splice in a new clip's keyframe without orphaning pending B-frames
 // whose presentation timestamps precede an already-written reference frame.
 bool IsCleanReorderBoundary(bool has_next_sample,
-                            int64_t next_raw_ts_us,
+                            std::chrono::microseconds next_raw_ts,
                             bool next_is_key_frame,
-                            int64_t segment_max_raw_ts_us);
+                            std::chrono::microseconds segment_max_raw_ts);
 
 // Bounds video write-ahead during preroll when in-player ABR switching is
 // armed, so preroll supplies well over Android's 8-frame preroll threshold
 // without dumping an entire short clip into MediaCodec before Play() starts.
-int64_t ComputeSwitchPrerollRunwayUs(int64_t switch_every_us);
+std::chrono::microseconds ComputeSwitchPrerollRunway(
+    std::chrono::microseconds switch_every);
 
 // Carries the unelapsed portion of the current ABR switch interval across an
 // audio-bounded loop Seek(0) so short audio clips do not suppress switches or
 // stretch the interval across loop boundaries.
-int64_t ComputeNextSwitchMediaUsAfterLoop(int64_t next_switch_media_us,
-                                          int64_t prev_loop_media_us,
-                                          int64_t switch_every_us,
-                                          int64_t new_loop_start_us);
+std::chrono::microseconds ComputeNextSwitchMediaTimeAfterLoop(
+    std::chrono::microseconds next_switch_media_time,
+    std::chrono::microseconds prev_loop_media_time,
+    std::chrono::microseconds switch_every,
+    std::chrono::microseconds new_loop_start_time);
 
 // Concurrent two-decoder stress mode (--endurance_concurrent_mode).
 // Default is kNone (single serialized player).

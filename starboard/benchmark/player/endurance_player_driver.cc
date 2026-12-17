@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,9 +75,11 @@ bool TestFileExists(std::string_view filename) {
 constexpr size_t kMinSwitchPrerollFrames = 24;
 // Keep video writes bounded near real-time during ABR switching so switches
 // happen while MediaCodec is actively decoding rather than queuing 512 frames
-// (~21 s) ahead, while staying strictly above Play()'s 2 s kMinRunwayUs.
-constexpr int64_t kSwitchWriteTriggerAheadUs = 2'500'000;
-constexpr int64_t kSwitchWriteFillAheadUs = 3'000'000;
+// (~21 s) ahead, while staying strictly above Play()'s 2 s kMinRunway.
+constexpr std::chrono::microseconds kSwitchWriteTriggerAhead =
+    std::chrono::milliseconds(2'500);
+constexpr std::chrono::microseconds kSwitchWriteFillAhead =
+    std::chrono::milliseconds(3'000);
 
 // The error messages of this file end up in the CSV of the test, so they carry
 // no source location, which Failure() would add.
@@ -96,7 +97,7 @@ constexpr auto kDecodeTargetPollInterval = std::chrono::milliseconds(16);
 // requested.
 constexpr auto kPlayPollInterval = std::chrono::milliseconds(50);
 // See ReadPlayProgress().
-constexpr int64_t kMinRunwayUs = 2'000'000;
+constexpr std::chrono::microseconds kMinRunway = std::chrono::seconds(2);
 
 // The reads of the media time over the steady spans of Play(), and what the
 // spans add up to; see PlaybackResult for what a steady span is.
@@ -105,32 +106,32 @@ class SteadySpans {
   using Clock = EndurancePlayerDriver::Clock;
 
   // Adds a read to the current span.
-  void AddRead(int64_t media_us, Clock::time_point time) {
-    span_.push_back({media_us, time});
+  void AddRead(std::chrono::microseconds media_time, Clock::time_point time) {
+    span_.push_back({media_time, time});
   }
 
   // Ends the current span. It counts if it is long enough.
   void CommitSpan();
 
-  int64_t media_us() const { return media_us_; }
+  std::chrono::microseconds media_time() const { return media_time_; }
   Clock::duration wall() const { return wall_; }
   int count() const { return count_; }
-  int64_t max_residual_us() const { return max_residual_us_; }
+  std::chrono::microseconds max_residual_time() const { return max_residual_; }
   // The rate over all spans that count, weighted by their wall time; not set
   // without one.
   std::optional<double> rate() const;
 
  private:
   struct Read {
-    int64_t media_us;
+    std::chrono::microseconds media_time;
     Clock::time_point time;
   };
 
   std::vector<Read> span_;
-  int64_t media_us_ = 0;
+  std::chrono::microseconds media_time_{0};
   Clock::duration wall_ = Clock::duration::zero();
   int count_ = 0;
-  int64_t max_residual_us_ = 0;
+  std::chrono::microseconds max_residual_{0};
   double rate_times_wall_ = 0.0;
 };
 
@@ -138,7 +139,7 @@ void SteadySpans::CommitSpan() {
   if (span_.size() >= 2 && span_.back().time - span_.front().time >=
                                EndurancePlayerDriver::kMinSteadySpan) {
     const Clock::duration wall = span_.back().time - span_.front().time;
-    media_us_ += span_.back().media_us - span_.front().media_us;
+    media_time_ += span_.back().media_time - span_.front().media_time;
     wall_ += wall;
     ++count_;
     // Least-squares line of media time over wall time, in seconds from the
@@ -149,7 +150,9 @@ void SteadySpans::CommitSpan() {
     for (const Read& read : span_) {
       const double t =
           std::chrono::duration<double>(read.time - span_.front().time).count();
-      const double m = (read.media_us - span_.front().media_us) / 1e6;
+      const double m = std::chrono::duration<double>(read.media_time -
+                                                     span_.front().media_time)
+                           .count();
       sum_t += t;
       sum_m += m;
       sum_tt += t * t;
@@ -165,13 +168,16 @@ void SteadySpans::CommitSpan() {
         const double t =
             std::chrono::duration<double>(read.time - span_.front().time)
                 .count();
-        const double m = (read.media_us - span_.front().media_us) / 1e6;
+        const double m = std::chrono::duration<double>(read.media_time -
+                                                       span_.front().media_time)
+                             .count();
         max_residual =
             std::max(max_residual, std::abs(m - (intercept + slope * t)));
       }
       rate_times_wall_ += slope * std::chrono::duration<double>(wall).count();
-      max_residual_us_ =
-          std::max(max_residual_us_, static_cast<int64_t>(max_residual * 1e6));
+      max_residual_ = std::max(
+          max_residual_,
+          std::chrono::microseconds(static_cast<int64_t>(max_residual * 1e6)));
     }
   }
   span_.clear();
@@ -218,7 +224,7 @@ struct EndurancePlayerDriver::PlayState {
   Clock::time_point start;
   Clock::time_point end;
   // The media time at which a loop ends; not positive if nothing bounds it.
-  int64_t duration_us = 0;
+  std::chrono::microseconds loop_duration{0};
   bool has_video = false;
   // True while the video frames of the current pass are still to be counted.
   bool pass_active = false;
@@ -231,9 +237,9 @@ struct EndurancePlayerDriver::PlayState {
   // the highest one read in this loop. The player extrapolates the media time
   // between its periodic updates and can report a lower one after an update,
   // so the time played is taken from the last one read, not from the highest.
-  int64_t loop_start_us = 0;
-  int64_t loop_media_us = 0;
-  int64_t loop_highest_us = 0;
+  std::chrono::microseconds loop_start_time{0};
+  std::chrono::microseconds loop_media_time{0};
+  std::chrono::microseconds loop_highest_time{0};
   Clock::time_point last_advance;
   // The extrapolated media time advances even if the player has stopped
   // working, so also require that the player keeps calling back for as long
@@ -290,9 +296,9 @@ void EndurancePlayerDriver::ClearLoadedDmpFiles() {
   active_video_dmp_ = nullptr;
   audio_mime_ = nullptr;
   video_mime_ = nullptr;
-  video_timestamps_us_ = nullptr;
+  video_timestamps_ = nullptr;
   active_switch_clips_.clear();
-  written_video_timestamps_us_.clear();
+  written_video_timestamps_.clear();
 }
 
 void EndurancePlayerDriver::CopyCachedCreationSpecsFrom(
@@ -363,12 +369,13 @@ Result<EndurancePlayerDriver::LoadedDmp*> EndurancePlayerDriver::LoadVideoDmp(
 // static
 void EndurancePlayerDriver::IndexVideoSamples(LoadedDmp* dmp) {
   const size_t count = dmp->reader->number_of_video_buffers();
-  dmp->video_timestamps_us.reserve(count);
-  int64_t min_raw_from_kf = std::numeric_limits<int64_t>::max();
+  dmp->video_timestamps.reserve(count);
+  std::chrono::microseconds min_raw_from_kf = std::chrono::microseconds::max();
   for (size_t i = 0; i < count; ++i) {
     const SbPlayerSampleInfo sample =
         dmp->reader->GetPlayerSampleInfo(kSbMediaTypeVideo, i);
-    dmp->video_timestamps_us.push_back(sample.timestamp);
+    const std::chrono::microseconds timestamp(sample.timestamp);
+    dmp->video_timestamps.push_back(timestamp);
     if (dmp->first_keyframe_index == std::string::npos &&
         sample.video_sample_info.is_key_frame) {
       dmp->first_keyframe_index = i;
@@ -376,15 +383,15 @@ void EndurancePlayerDriver::IndexVideoSamples(LoadedDmp* dmp) {
       dmp->frame_height = sample.video_sample_info.stream_info.frame_height;
     }
     if (dmp->first_keyframe_index != std::string::npos) {
-      min_raw_from_kf = std::min(min_raw_from_kf, sample.timestamp);
+      min_raw_from_kf = std::min(min_raw_from_kf, timestamp);
     }
   }
   if (dmp->first_keyframe_index != std::string::npos) {
-    dmp->min_raw_timestamp_from_keyframe_us = min_raw_from_kf;
+    dmp->min_raw_timestamp_from_keyframe = min_raw_from_kf;
   }
-  std::sort(dmp->video_timestamps_us.begin(), dmp->video_timestamps_us.end());
-  dmp->frame_duration_us = ComputeClipFrameDurationUs(dmp->video_timestamps_us,
-                                                      dmp->reader->video_fps());
+  std::sort(dmp->video_timestamps.begin(), dmp->video_timestamps.end());
+  dmp->frame_duration =
+      ComputeClipFrameDuration(dmp->video_timestamps, dmp->reader->video_fps());
 }
 
 Result<void> EndurancePlayerDriver::LoadDmpFilesInternal(
@@ -411,7 +418,7 @@ Result<void> EndurancePlayerDriver::LoadDmpFilesInternal(
     video_reader_ = nullptr;
     active_video_dmp_ = nullptr;
     video_mime_ = nullptr;
-    video_timestamps_us_ = nullptr;
+    video_timestamps_ = nullptr;
   } else {
     Result<LoadedDmp*> video = LoadVideoDmp(video_file);
     if (!video) {
@@ -421,10 +428,10 @@ Result<void> EndurancePlayerDriver::LoadDmpFilesInternal(
     video_reader_ = dmp->reader.get();
     active_video_dmp_ = dmp;
     video_mime_ = &dmp->mime;
-    if (dmp->video_timestamps_us.empty()) {
+    if (dmp->video_timestamps.empty()) {
       IndexVideoSamples(dmp);
     }
-    video_timestamps_us_ = &dmp->video_timestamps_us;
+    video_timestamps_ = &dmp->video_timestamps;
   }
 
   return Success();
@@ -472,10 +479,8 @@ Result<void> EndurancePlayerDriver::SetupVideoSwitchClips(
   active_switch_clips_ = std::move(resolved);
   initial_switch_index_ = ladder.start_index;
   active_switch_index_ = ladder.start_index;
-  video_switch_every_us_ =
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          video_switch_config_.switch_every)
-          .count();
+  video_switch_every_ = std::chrono::duration_cast<std::chrono::microseconds>(
+      video_switch_config_.switch_every);
   video_switch_enabled_ = true;
   return Success();
 }
@@ -571,16 +576,17 @@ bool EndurancePlayerDriver::IsOutputModeSupportedForDmpFiles(
   return IsOutputModeSupported(GetCreationParamForDmpFiles(output_mode));
 }
 
-int64_t EndurancePlayerDriver::GetDurationUs() const {
+std::chrono::microseconds EndurancePlayerDriver::GetDuration() const {
   SB_CHECK(thread_checker_.CalledOnValidThread());
   if (audio_reader_ && video_reader_) {
-    return std::min(audio_reader_->audio_duration(),
-                    video_reader_->video_duration());
+    return std::chrono::microseconds(std::min(audio_reader_->audio_duration(),
+                                              video_reader_->video_duration()));
   }
   if (video_reader_) {
-    return video_reader_->video_duration();
+    return std::chrono::microseconds(video_reader_->video_duration());
   }
-  return audio_reader_ ? audio_reader_->audio_duration() : 0;
+  return std::chrono::microseconds(
+      audio_reader_ ? audio_reader_->audio_duration() : 0);
 }
 
 std::optional<SbPlayerCreationParam>
@@ -635,7 +641,7 @@ void EndurancePlayerDriver::ResetStateForNewPlayer() {
     video_needs_data_ = false;
     ticket_ = SB_PLAYER_INITIAL_TICKET;
     pending_video_samples_.clear();
-    current_seek_time_us_ = 0;
+    current_seek_time_ = std::chrono::microseconds::zero();
     video_count_phase_ = VideoCountPhase::kNone;
     pass_written_video_frames_ = 0;
     pass_consumed_preroll_video_frames_ = 0;
@@ -645,18 +651,18 @@ void EndurancePlayerDriver::ResetStateForNewPlayer() {
   active_switch_clips_.clear();
   video_switch_enabled_ = false;
   video_switch_in_playback_ = false;
-  video_switch_every_us_ = 0;
+  video_switch_every_ = std::chrono::microseconds::zero();
   initial_switch_index_ = 0;
   active_switch_index_ = 0;
-  video_timestamp_offset_us_ = 0;
-  last_seek_time_us_ = 0;
+  video_timestamp_offset_ = std::chrono::microseconds::zero();
+  last_seek_time_ = std::chrono::microseconds::zero();
   video_frames_written_since_seek_ = 0;
   segment_frames_written_ = 0;
-  segment_max_raw_ts_us_ = std::numeric_limits<int64_t>::min();
-  next_switch_media_us_ = 0;
-  playback_media_us_ = 0;
+  segment_max_raw_ts_ = std::chrono::microseconds::min();
+  next_switch_media_time_ = std::chrono::microseconds::zero();
+  playback_media_time_ = std::chrono::microseconds::zero();
   playback_video_switches_ = 0;
-  written_video_timestamps_us_.clear();
+  written_video_timestamps_.clear();
 
   seek_color_phase_ = 0;
   initial_seek_pending_ = true;
@@ -757,7 +763,7 @@ EndurancePlayerDriver::WaitInitializedAndStartZeroSeek(
 
   // Start the playback pipeline at 1.0x so seek benchmarks measure seeking an
   // actively playing player.
-  Seek(0);
+  Seek(std::chrono::microseconds::zero());
   SbPlayerSetPlaybackRate(player_, 1.0);
 
   return PhaseResult::kOk;
@@ -795,8 +801,8 @@ SbPlayer EndurancePlayerDriver::DetachPlayer() {
   video_switch_enabled_ = false;
   video_switch_in_playback_ = false;
   active_switch_clips_.clear();
-  video_timestamp_offset_us_ = 0;
-  written_video_timestamps_us_.clear();
+  video_timestamp_offset_ = std::chrono::microseconds::zero();
+  written_video_timestamps_.clear();
   return detached;
 }
 
@@ -996,9 +1002,8 @@ EndurancePlayerDriver::FeedUntilPresentingWithDeadline(
       const bool preroll_video_capped =
           video_switch_enabled_ &&
           video_frames_written_since_seek_ >= kMinSwitchPrerollFrames &&
-          last_written_video_us_ >=
-              last_seek_time_us_ +
-                  ComputeSwitchPrerollRunwayUs(video_switch_every_us_);
+          last_written_video_time_ >=
+              last_seek_time_ + ComputeSwitchPrerollRunway(video_switch_every_);
       // A stream that wants data but that the feed model holds back is
       // written once its time has come; that wait is not the player's.
       write = DecideWritesLocked(now, /*audio_allowed=*/true,
@@ -1132,10 +1137,11 @@ EndurancePlayerDriver::PlaybackResult EndurancePlayerDriver::Play(
   state.poll_decode_target = output_mode_ == kSbPlayerOutputModeDecodeToTexture;
   // In continuous ABR switch mode, video never emits EOS and seamlessly wraps
   // or switches clips with monotonic timestamps, so only audio bounds a loop.
-  state.duration_us =
+  state.loop_duration =
       video_switch_enabled_
-          ? (audio_reader_ ? audio_reader_->audio_duration() : 0)
-          : GetDurationUs();
+          ? std::chrono::microseconds(
+                audio_reader_ ? audio_reader_->audio_duration() : 0)
+          : GetDuration();
   state.has_video = (video_reader_ != nullptr);
   state.result.has_video = state.has_video;
   state.pass_active = state.has_video;
@@ -1159,15 +1165,16 @@ EndurancePlayerDriver::PlaybackResult EndurancePlayerDriver::Play(
   SbPlayerGetInfo(player_, &state.info);
   state.start_total_video_frames = state.info.total_video_frames;
   state.start_dropped_video_frames = state.info.dropped_video_frames;
-  state.loop_start_us = state.info.current_media_timestamp;
-  state.loop_media_us = state.loop_start_us;
-  state.loop_highest_us = state.loop_start_us;
+  state.loop_start_time =
+      std::chrono::microseconds(state.info.current_media_timestamp);
+  state.loop_media_time = state.loop_start_time;
+  state.loop_highest_time = state.loop_start_time;
   playback_start_time_ = state.start;
-  playback_media_us_ = state.loop_media_us;
+  playback_media_time_ = state.loop_media_time;
   playback_video_switches_ = 0;
   if (video_switch_enabled_) {
     video_switch_in_playback_ = true;
-    next_switch_media_us_ = state.loop_start_us + video_switch_every_us_;
+    next_switch_media_time_ = state.loop_start_time + video_switch_every_;
   }
   state.last_advance = state.start;
   state.last_activity = state.start;
@@ -1196,7 +1203,8 @@ EndurancePlayerDriver::PlaybackResult EndurancePlayerDriver::Play(
     }
 
     if (state.end_of_stream ||
-        (state.duration_us > 0 && state.loop_media_us >= state.duration_us)) {
+        (state.loop_duration > std::chrono::microseconds::zero() &&
+         state.loop_media_time >= state.loop_duration)) {
       if (Clock::now() >= state.end || IsStopPlaybackRequested()) {
         // The clip and the phase end together: do not start a pass that
         // would not be played.
@@ -1229,8 +1237,8 @@ bool EndurancePlayerDriver::WaitForPlayWork(PlayState* state) {
   const Clock::time_point now = Clock::now();
   const bool video_within_horizon =
       !video_switch_enabled_ ||
-      last_written_video_us_ <
-          state->loop_media_us + kSwitchWriteTriggerAheadUs;
+      last_written_video_time_ <
+          state->loop_media_time + kSwitchWriteTriggerAhead;
   const WriteDecision write = DecideWritesLocked(
       now, /*audio_allowed=*/true, /*video_allowed=*/video_within_horizon);
   state->write_audio = write.audio;
@@ -1263,8 +1271,9 @@ bool EndurancePlayerDriver::ReadPlayProgress(PlayState* state,
   PlaybackResult& result = state->result;
   const Clock::time_point before_read = Clock::now();
   SbPlayerGetInfo(player_, &state->info);
-  state->loop_media_us = state->info.current_media_timestamp;
-  playback_media_us_ = state->loop_media_us;
+  state->loop_media_time =
+      std::chrono::microseconds(state->info.current_media_timestamp);
+  playback_media_time_ = state->loop_media_time;
   const Clock::time_point now = Clock::now();
   if (!result.early_dropped_video_frames &&
       now - state->start >= kEarlyDropWindow) {
@@ -1272,42 +1281,43 @@ bool EndurancePlayerDriver::ReadPlayProgress(PlayState* state,
         state->info.dropped_video_frames - state->start_dropped_video_frames;
   }
   const Clock::time_point read_time = before_read + (now - before_read) / 2;
-  if (!state->loop_moved_time && state->loop_media_us > state->loop_start_us) {
+  if (!state->loop_moved_time &&
+      state->loop_media_time > state->loop_start_time) {
     state->loop_moved_time = read_time;
   }
   // The start guard counts from when the media time was first seen to
   // move, not from presenting: an audio sink can start late.
   if (state->loop_moved_time && !state->end_of_stream &&
       read_time - *state->loop_moved_time >= kSteadySpanStartGuard &&
-      (state->duration_us <= 0 ||
-       state->loop_media_us <= state->duration_us - kSteadySpanEndGuardUs)) {
-    state->steady_spans.AddRead(state->loop_media_us, read_time);
+      (state->loop_duration <= std::chrono::microseconds::zero() ||
+       state->loop_media_time <= state->loop_duration - kSteadySpanEndGuard)) {
+    state->steady_spans.AddRead(state->loop_media_time, read_time);
   }
-  if (state->loop_media_us > state->loop_highest_us) {
-    state->loop_highest_us = state->loop_media_us;
+  if (state->loop_media_time > state->loop_highest_time) {
+    state->loop_highest_time = state->loop_media_time;
     state->last_advance = now;
   } else if (now - state->last_advance >= timeout) {
     SB_LOG(ERROR) << "Media time stopped advancing at "
-                  << state->loop_highest_us << " us during playback";
+                  << state->loop_highest_time.count() << " us during playback";
     result.status = PlaybackStatus::kStalled;
     return false;
   }
   // A player can hold many samples ahead and then ask for nothing for a
   // long time (the Android video decoder takes hundreds of frames), so
   // silence only counts against it while a stream that still has samples
-  // to come is written less than |kMinRunwayUs| ahead of the media time: a
+  // to come is written less than |kMinRunway| ahead of the media time: a
   // working player would be asking for more by then.
   const bool audio_short =
       audio_reader_ && !audio_eos_written_ &&
-      last_written_audio_us_ - state->loop_media_us < kMinRunwayUs;
+      last_written_audio_time_ - state->loop_media_time < kMinRunway;
   const bool video_short =
       video_reader_ && !video_eos_written_ &&
-      last_written_video_us_ - state->loop_media_us < kMinRunwayUs;
+      last_written_video_time_ - state->loop_media_time < kMinRunway;
   if (!audio_short && !video_short) {
     state->last_activity = now;
   } else if (now - state->last_activity >= timeout) {
     SB_LOG(ERROR) << "Player stopped calling back at media time "
-                  << state->loop_media_us << " us during playback";
+                  << state->loop_media_time.count() << " us during playback";
     result.status = PlaybackStatus::kStalled;
     return false;
   }
@@ -1345,15 +1355,16 @@ void EndurancePlayerDriver::CommitVideoPass(PlayState* state, int pass_due) {
 bool EndurancePlayerDriver::RestartPlayLoop(PlayState* state,
                                             Clock::duration timeout) {
   PlaybackResult& result = state->result;
-  result.media_advanced_us +=
-      std::max<int64_t>(0, state->loop_media_us - state->loop_start_us);
+  result.media_advanced +=
+      std::max(std::chrono::microseconds::zero(),
+               state->loop_media_time - state->loop_start_time);
   const int pass_due =
-      CountVideoFramesBetween(state->loop_start_us, state->loop_media_us);
+      CountVideoFramesBetween(state->loop_start_time, state->loop_media_time);
   result.total_video_frames += pass_due;
   CommitVideoPass(state, pass_due);
   state->steady_spans.CommitSpan();
-  const int64_t prev_loop_media_us = state->loop_media_us;
-  Seek(0);
+  const std::chrono::microseconds prev_loop_media_time = state->loop_media_time;
+  Seek(std::chrono::microseconds::zero());
   if (video_switch_enabled_) {
     video_switch_in_playback_ = false;
   }
@@ -1361,15 +1372,16 @@ bool EndurancePlayerDriver::RestartPlayLoop(PlayState* state,
   // Count the next loop from where the player is once it presents again,
   // which is not necessarily 0.
   SbPlayerGetInfo(player_, &state->info);
-  state->loop_start_us = state->info.current_media_timestamp;
-  state->loop_media_us = state->loop_start_us;
-  state->loop_highest_us = state->loop_start_us;
-  playback_media_us_ = state->loop_media_us;
+  state->loop_start_time =
+      std::chrono::microseconds(state->info.current_media_timestamp);
+  state->loop_media_time = state->loop_start_time;
+  state->loop_highest_time = state->loop_start_time;
+  playback_media_time_ = state->loop_media_time;
   if (video_switch_enabled_) {
     video_switch_in_playback_ = true;
-    next_switch_media_us_ = ComputeNextSwitchMediaUsAfterLoop(
-        next_switch_media_us_, prev_loop_media_us, video_switch_every_us_,
-        state->loop_start_us);
+    next_switch_media_time_ = ComputeNextSwitchMediaTimeAfterLoop(
+        next_switch_media_time_, prev_loop_media_time, video_switch_every_,
+        state->loop_start_time);
   }
   if (!presenting) {
     {
@@ -1401,25 +1413,27 @@ EndurancePlayerDriver::PlaybackResult EndurancePlayerDriver::FinishPlay(
   PlaybackResult& result = state->result;
   SbPlayerGetInfo(player_, &state->info);
   if (result.status == PlaybackStatus::kOk) {
-    state->loop_media_us = state->info.current_media_timestamp;
+    state->loop_media_time =
+        std::chrono::microseconds(state->info.current_media_timestamp);
     state->steady_spans.CommitSpan();
   }
-  result.media_advanced_us +=
-      std::max<int64_t>(0, state->loop_media_us - state->loop_start_us);
+  result.media_advanced +=
+      std::max(std::chrono::microseconds::zero(),
+               state->loop_media_time - state->loop_start_time);
   const int final_pass_due =
-      state->pass_active
-          ? CountVideoFramesBetween(state->loop_start_us, state->loop_media_us)
-          : 0;
+      state->pass_active ? CountVideoFramesBetween(state->loop_start_time,
+                                                   state->loop_media_time)
+                         : 0;
   result.total_video_frames += final_pass_due;
   CommitVideoPass(state, final_pass_due);
   result.written_video_frames =
       state->info.total_video_frames - state->start_total_video_frames;
   result.dropped_video_frames =
       state->info.dropped_video_frames - state->start_dropped_video_frames;
-  result.steady_media_us = state->steady_spans.media_us();
+  result.steady_media = state->steady_spans.media_time();
   result.steady_wall = state->steady_spans.wall();
   result.steady_spans = state->steady_spans.count();
-  result.steady_max_residual_us = state->steady_spans.max_residual_us();
+  result.steady_max_residual = state->steady_spans.max_residual_time();
   result.steady_rate = state->steady_spans.rate();
   video_switch_in_playback_ = false;
   result.video_switches = playback_video_switches_;
@@ -1427,30 +1441,31 @@ EndurancePlayerDriver::PlaybackResult EndurancePlayerDriver::FinishPlay(
   return result;
 }
 
-int EndurancePlayerDriver::CountVideoFramesBetween(int64_t start_us,
-                                                   int64_t end_us) const {
-  if (end_us <= start_us) {
+int EndurancePlayerDriver::CountVideoFramesBetween(
+    std::chrono::microseconds start_time,
+    std::chrono::microseconds end_time) const {
+  if (end_time <= start_time) {
     return 0;
   }
   if (video_switch_enabled_) {
     int count = 0;
-    for (int64_t ts : written_video_timestamps_us_) {
-      if (ts >= start_us && ts < end_us) {
+    for (std::chrono::microseconds ts : written_video_timestamps_) {
+      if (ts >= start_time && ts < end_time) {
         ++count;
       }
     }
     return count;
   }
-  if (!video_timestamps_us_) {
+  if (!video_timestamps_) {
     return 0;
   }
-  const auto begin = std::lower_bound(video_timestamps_us_->begin(),
-                                      video_timestamps_us_->end(), start_us);
-  const auto end = std::lower_bound(begin, video_timestamps_us_->end(), end_us);
+  const auto begin = std::lower_bound(video_timestamps_->begin(),
+                                      video_timestamps_->end(), start_time);
+  const auto end = std::lower_bound(begin, video_timestamps_->end(), end_time);
   return static_cast<int>(end - begin);
 }
 
-int EndurancePlayerDriver::PrepareSeek(int64_t seek_time_us) {
+int EndurancePlayerDriver::PrepareSeek(std::chrono::microseconds seek_time) {
   SB_CHECK(thread_checker_.CalledOnValidThread());
 
   if (initial_seek_pending_) {
@@ -1459,7 +1474,7 @@ int EndurancePlayerDriver::PrepareSeek(int64_t seek_time_us) {
     ++seek_color_phase_;
   }
 
-  const size_t audio_start_index = FindAudioStartIndex(seek_time_us);
+  const size_t audio_start_index = FindAudioStartIndex(seek_time);
   size_t video_start_index = 0;
   if (video_switch_enabled_ && !active_switch_clips_.empty()) {
     if (!video_switch_in_playback_) {
@@ -1468,43 +1483,43 @@ int EndurancePlayerDriver::PrepareSeek(int64_t seek_time_us) {
       video_reader_ = clip.dmp->reader.get();
       active_video_dmp_ = clip.dmp;
       video_mime_ = &clip.dmp->mime;
-      video_timestamps_us_ = &clip.dmp->video_timestamps_us;
-      video_timestamp_offset_us_ = 0;
-      video_start_index = FindVideoStartIndex(seek_time_us);
+      video_timestamps_ = &clip.dmp->video_timestamps;
+      video_timestamp_offset_ = std::chrono::microseconds::zero();
+      video_start_index = FindVideoStartIndex(seek_time);
     } else {
       // Loop seek inside Play(): keep the current clip in the ABR ladder and
-      // restart from its initial keyframe aligned at |seek_time_us|.
+      // restart from its initial keyframe aligned at |seek_time|.
       const SwitchClip& clip = active_switch_clips_[active_switch_index_];
       video_reader_ = clip.dmp->reader.get();
       active_video_dmp_ = clip.dmp;
       video_mime_ = &clip.dmp->mime;
-      video_timestamps_us_ = &clip.dmp->video_timestamps_us;
+      video_timestamps_ = &clip.dmp->video_timestamps;
       video_start_index = clip.dmp->first_keyframe_index;
-      video_timestamp_offset_us_ =
-          seek_time_us - clip.dmp->min_raw_timestamp_from_keyframe_us;
+      video_timestamp_offset_ =
+          seek_time - clip.dmp->min_raw_timestamp_from_keyframe;
     }
   } else {
-    video_timestamp_offset_us_ = 0;
-    video_start_index = FindVideoStartIndex(seek_time_us);
+    video_timestamp_offset_ = std::chrono::microseconds::zero();
+    video_start_index = FindVideoStartIndex(seek_time);
   }
 
   audio_eos_written_ = false;
   video_eos_written_ = false;
   next_audio_sample_index_ = audio_start_index;
   next_video_sample_index_ = video_start_index;
-  last_seek_time_us_ = seek_time_us;
+  last_seek_time_ = seek_time;
   video_frames_written_since_seek_ = 0;
   segment_frames_written_ = 0;
-  segment_max_raw_ts_us_ = std::numeric_limits<int64_t>::min();
-  written_video_timestamps_us_.clear();
-  last_written_audio_us_ = seek_time_us;
-  last_written_video_us_ = seek_time_us;
+  segment_max_raw_ts_ = std::chrono::microseconds::min();
+  written_video_timestamps_.clear();
+  last_written_audio_time_ = seek_time;
+  last_written_video_time_ = seek_time;
   feed_not_before_ = Clock::now() + feed_model_.first_write_delay;
   next_audio_write_ = Clock::time_point();
   next_video_write_ = Clock::time_point();
 
   std::lock_guard<std::mutex> lock(mutex_);
-  current_seek_time_us_ = std::max<int64_t>(seek_time_us, 0);
+  current_seek_time_ = std::max(seek_time, std::chrono::microseconds::zero());
   video_count_phase_ =
       video_reader_ ? VideoCountPhase::kPreroll : VideoCountPhase::kNone;
   pass_written_video_frames_ = 0;
@@ -1683,9 +1698,9 @@ bool EndurancePlayerDriver::ConfigureExperimentalFeaturesForCurrentThread(
   return true;
 }
 
-void EndurancePlayerDriver::Seek(int64_t seek_time_us) {
-  int ticket = PrepareSeek(seek_time_us);
-  SbPlayerSeek(player_, seek_time_us, ticket);
+void EndurancePlayerDriver::Seek(std::chrono::microseconds seek_time) {
+  int ticket = PrepareSeek(seek_time);
+  SbPlayerSeek(player_, seek_time.count(), ticket);
 }
 
 void EndurancePlayerDriver::WriteSamples(SbMediaType type) {
@@ -1741,9 +1756,10 @@ void EndurancePlayerDriver::WriteSamples(SbMediaType type) {
             ApplyColorMetadataOverride(
                 sample.video_sample_info.stream_info.color_metadata);
       }
-      int64_t& last_written_us =
-          is_audio ? last_written_audio_us_ : last_written_video_us_;
-      last_written_us = std::max(last_written_us, sample.timestamp);
+      std::chrono::microseconds& last_written_time =
+          is_audio ? last_written_audio_time_ : last_written_video_time_;
+      last_written_time = std::max(last_written_time,
+                                   std::chrono::microseconds(sample.timestamp));
       sample_infos.push_back(sample);
     }
   }
@@ -1760,7 +1776,8 @@ void EndurancePlayerDriver::WriteSamples(SbMediaType type) {
       if (!write_end_of_stream) {
         for (const SbPlayerSampleInfo& sample : sample_infos) {
           const bool count_for_pass =
-              (sample.timestamp >= current_seek_time_us_);
+              (std::chrono::microseconds(sample.timestamp) >=
+               current_seek_time_);
           pending_video_samples_[sample.buffer].push_back(
               PendingVideoSample{ticket_, count_for_pass});
           if (count_for_pass && video_count_phase_ != VideoCountPhase::kNone) {
@@ -1790,8 +1807,8 @@ bool EndurancePlayerDriver::IsAtCleanVideoReorderBoundary() const {
   const SbPlayerSampleInfo peek = video_reader_->GetPlayerSampleInfo(
       kSbMediaTypeVideo, next_video_sample_index_);
   return IsCleanReorderBoundary(
-      /*has_next_sample=*/true, peek.timestamp,
-      peek.video_sample_info.is_key_frame, segment_max_raw_ts_us_);
+      /*has_next_sample=*/true, std::chrono::microseconds(peek.timestamp),
+      peek.video_sample_info.is_key_frame, segment_max_raw_ts_);
 }
 
 void EndurancePlayerDriver::PerformVideoSwitch() {
@@ -1804,28 +1821,33 @@ void EndurancePlayerDriver::PerformVideoSwitch() {
   const SwitchClip& next_clip = active_switch_clips_[active_switch_index_];
 
   const MonotonicTimestampOffset next_start = ComputeMonotonicTimestampOffset(
-      last_written_video_us_, prev_clip.dmp->frame_duration_us,
-      next_clip.dmp->min_raw_timestamp_from_keyframe_us);
-  video_timestamp_offset_us_ = next_start.offset_us;
-  const int64_t next_start_pts_us = next_start.next_start_pts_us;
+      last_written_video_time_, prev_clip.dmp->frame_duration,
+      next_clip.dmp->min_raw_timestamp_from_keyframe);
+  video_timestamp_offset_ = next_start.offset;
+  const std::chrono::microseconds next_start_pts = next_start.next_start_pts;
 
   video_reader_ = next_clip.dmp->reader.get();
   active_video_dmp_ = next_clip.dmp;
   video_mime_ = &next_clip.dmp->mime;
-  video_timestamps_us_ = &next_clip.dmp->video_timestamps_us;
+  video_timestamps_ = &next_clip.dmp->video_timestamps;
   next_video_sample_index_ = next_clip.dmp->first_keyframe_index;
   segment_frames_written_ = 0;
-  segment_max_raw_ts_us_ = std::numeric_limits<int64_t>::min();
-  next_switch_media_us_ = next_start_pts_us + video_switch_every_us_;
+  segment_max_raw_ts_ = std::chrono::microseconds::min();
+  next_switch_media_time_ = next_start_pts + video_switch_every_;
   ++playback_video_switches_;
 
   const int64_t wall_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                               Clock::now() - playback_start_time_)
                               .count();
   SB_LOG(INFO) << "Endurance video switch #" << playback_video_switches_
-               << ": wall_ms=" << wall_ms
-               << ", media_ms=" << (playback_media_us_ / 1'000)
-               << ", stream_pts_ms=" << (next_start_pts_us / 1'000)
+               << ": wall_ms=" << wall_ms << ", media_ms="
+               << std::chrono::duration_cast<std::chrono::milliseconds>(
+                      playback_media_time_)
+                      .count()
+               << ", stream_pts_ms="
+               << std::chrono::duration_cast<std::chrono::milliseconds>(
+                      next_start_pts)
+                      .count()
                << ", from=" << prev_clip.name << " ("
                << prev_clip.dmp->frame_width << "x"
                << prev_clip.dmp->frame_height << ")"
@@ -1840,7 +1862,7 @@ void EndurancePlayerDriver::WriteSwitchedVideoSamples(int max_samples) {
   SB_CHECK(active_video_dmp_);
 
   if (video_switch_in_playback_ && segment_frames_written_ > 0 &&
-      last_written_video_us_ >= next_switch_media_us_ &&
+      last_written_video_time_ >= next_switch_media_time_ &&
       IsAtCleanVideoReorderBoundary()) {
     PerformVideoSwitch();
   }
@@ -1850,25 +1872,23 @@ void EndurancePlayerDriver::WriteSwitchedVideoSamples(int max_samples) {
     // Seamlessly wrap the current clip at its first keyframe with monotonic
     // timestamps (never write video EOS during continuous ABR switching).
     if (video_frames_written_since_seek_ > 0) {
-      video_timestamp_offset_us_ =
+      video_timestamp_offset_ =
           ComputeMonotonicTimestampOffset(
-              last_written_video_us_, active_video_dmp_->frame_duration_us,
-              active_video_dmp_->min_raw_timestamp_from_keyframe_us)
-              .offset_us;
+              last_written_video_time_, active_video_dmp_->frame_duration,
+              active_video_dmp_->min_raw_timestamp_from_keyframe)
+              .offset;
     } else {
-      video_timestamp_offset_us_ =
-          last_seek_time_us_ -
-          active_video_dmp_->min_raw_timestamp_from_keyframe_us;
+      video_timestamp_offset_ =
+          last_seek_time_ - active_video_dmp_->min_raw_timestamp_from_keyframe;
     }
     next_video_sample_index_ = active_video_dmp_->first_keyframe_index;
-    segment_max_raw_ts_us_ = std::numeric_limits<int64_t>::min();
+    segment_max_raw_ts_ = std::chrono::microseconds::min();
   }
 
-  const int64_t video_write_limit_us =
+  const std::chrono::microseconds video_write_limit =
       video_switch_in_playback_
-          ? (playback_media_us_ + kSwitchWriteFillAheadUs)
-          : (last_seek_time_us_ +
-             ComputeSwitchPrerollRunwayUs(video_switch_every_us_));
+          ? (playback_media_time_ + kSwitchWriteFillAhead)
+          : (last_seek_time_ + ComputeSwitchPrerollRunway(video_switch_every_));
 
   const size_t max_in_clip = std::min(static_cast<size_t>(max_samples),
                                       total_samples - next_video_sample_index_);
@@ -1878,30 +1898,32 @@ void EndurancePlayerDriver::WriteSwitchedVideoSamples(int max_samples) {
   for (size_t i = 0; i < max_in_clip; ++i) {
     SbPlayerSampleInfo sample = video_reader_->GetPlayerSampleInfo(
         kSbMediaTypeVideo, next_video_sample_index_++);
-    const int64_t raw_ts = sample.timestamp;
-    sample.timestamp = raw_ts + video_timestamp_offset_us_;
+    const std::chrono::microseconds raw_ts(sample.timestamp);
+    const std::chrono::microseconds timestamp =
+        raw_ts + video_timestamp_offset_;
+    sample.timestamp = timestamp.count();
     sample.video_sample_info.stream_info.color_metadata =
         ApplyColorMetadataOverride(
             sample.video_sample_info.stream_info.color_metadata);
-    segment_max_raw_ts_us_ = std::max(segment_max_raw_ts_us_, raw_ts);
-    last_written_video_us_ = std::max(last_written_video_us_, sample.timestamp);
+    segment_max_raw_ts_ = std::max(segment_max_raw_ts_, raw_ts);
+    last_written_video_time_ = std::max(last_written_video_time_, timestamp);
     ++segment_frames_written_;
     ++video_frames_written_since_seek_;
-    written_video_timestamps_us_.push_back(sample.timestamp);
+    written_video_timestamps_.push_back(timestamp);
     sample_infos.push_back(sample);
 
     // End the batch cleanly right before a switch so the new clip's keyframe
     // arrives as input_buffers.front() on the next SbPlayerWriteSamples() call.
     if (video_switch_in_playback_ &&
-        last_written_video_us_ >= next_switch_media_us_ &&
+        last_written_video_time_ >= next_switch_media_time_ &&
         IsAtCleanVideoReorderBoundary()) {
       break;
     }
     const bool past_horizon =
         video_switch_in_playback_
-            ? (last_written_video_us_ >= video_write_limit_us)
+            ? (last_written_video_time_ >= video_write_limit)
             : (video_frames_written_since_seek_ >= kMinSwitchPrerollFrames &&
-               last_written_video_us_ >= video_write_limit_us);
+               last_written_video_time_ >= video_write_limit);
     if (past_horizon && IsAtCleanVideoReorderBoundary()) {
       break;
     }
@@ -1911,7 +1933,8 @@ void EndurancePlayerDriver::WriteSwitchedVideoSamples(int max_samples) {
     std::lock_guard<std::mutex> lock(mutex_);
     video_needs_data_ = false;
     for (const SbPlayerSampleInfo& sample : sample_infos) {
-      const bool count_for_pass = (sample.timestamp >= current_seek_time_us_);
+      const bool count_for_pass =
+          (std::chrono::microseconds(sample.timestamp) >= current_seek_time_);
       pending_video_samples_[sample.buffer].push_back(
           PendingVideoSample{ticket_, count_for_pass});
       if (count_for_pass && video_count_phase_ != VideoCountPhase::kNone) {
@@ -1946,7 +1969,8 @@ void EndurancePlayerDriver::PumpDecodeTarget() {
   });
 }
 
-size_t EndurancePlayerDriver::FindAudioStartIndex(int64_t target_time_us) {
+size_t EndurancePlayerDriver::FindAudioStartIndex(
+    std::chrono::microseconds target_time) {
   if (!audio_reader_) {
     return 0;
   }
@@ -1954,7 +1978,7 @@ size_t EndurancePlayerDriver::FindAudioStartIndex(int64_t target_time_us) {
   size_t num_samples = audio_reader_->number_of_audio_buffers();
   for (size_t i = 0; i < num_samples; ++i) {
     if (audio_reader_->GetPlayerSampleInfo(kSbMediaTypeAudio, i).timestamp >=
-        target_time_us) {
+        target_time.count()) {
       return i;
     }
   }
@@ -1962,7 +1986,8 @@ size_t EndurancePlayerDriver::FindAudioStartIndex(int64_t target_time_us) {
   return num_samples;
 }
 
-size_t EndurancePlayerDriver::FindVideoStartIndex(int64_t target_time_us) {
+size_t EndurancePlayerDriver::FindVideoStartIndex(
+    std::chrono::microseconds target_time) {
   if (!video_reader_) {
     return 0;
   }
@@ -1977,7 +2002,7 @@ size_t EndurancePlayerDriver::FindVideoStartIndex(int64_t target_time_us) {
     if (!sample_info.video_sample_info.is_key_frame) {
       continue;
     }
-    if (sample_info.timestamp > target_time_us) {
+    if (sample_info.timestamp > target_time.count()) {
       break;
     }
     best_index = i;
