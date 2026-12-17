@@ -701,7 +701,7 @@ jobs:
     if: needs.initialize.outputs.internal_test_matrix != '[]'
     runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_${{ matrix.suite }}_tests
-    # Non-required suites (such as yts_wpt while productionizing) are driven by manifest required: false.
+    # Non-required suites are driven by manifest required: false.
     continue-on-error: ${{ matrix.continue_on_error }}
     permissions: {}
     strategy:
