@@ -15,10 +15,6 @@
 #ifndef STARBOARD_BENCHMARK_PLAYER_ENDURANCE_STRESS_SUPPORT_H_
 #define STARBOARD_BENCHMARK_PLAYER_ENDURANCE_STRESS_SUPPORT_H_
 
-#if defined(__linux__) || defined(__ANDROID__)
-#include <malloc.h>
-#include <sys/mman.h>
-#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -39,7 +35,26 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__) || defined(__ANDROID__)
+#include <malloc.h>
+#include <sys/mman.h>
+#endif
+
 namespace starboard {
+
+// 2^64 divided by the golden ratio: an odd number with well-mixed bits, used
+// as a seed and as a mask that changes the contents of memory.
+inline constexpr uint64_t kGoldenRatio64 = 0x9e3779b97f4a7c15ULL;
+
+// One step of the xorshift64 pseudo-random generator, with its usual shifts.
+// Used for busy work and for memory contents that do not compress, not where
+// the quality of the numbers matters. |state| must not be 0.
+inline uint64_t XorShift64(uint64_t state) {
+  state ^= state << 13;
+  state ^= state >> 7;
+  state ^= state << 17;
+  return state;
+}
 
 enum class AbortPhase {
   kNone,
@@ -264,7 +279,7 @@ class MemoryBallast {
     }
 #if defined(__linux__) || defined(__ANDROID__)
     int remaining_mb = requested_mb;
-    uint64_t rng = 0x9e3779b97f4a7c15ULL;
+    uint64_t rng = kGoldenRatio64;
     while (remaining_mb > 0) {
       const int chunk_mb = std::min(kMaxChunkMb, remaining_mb);
       const int64_t chunk_kb = static_cast<int64_t>(chunk_mb) * 1024;
@@ -287,9 +302,7 @@ class MemoryBallast {
       auto* words = static_cast<uint64_t*>(mapping);
       const size_t word_count = chunk_bytes / sizeof(uint64_t);
       for (size_t i = 0; i < word_count; ++i) {
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
+        rng = XorShift64(rng);
         words[i] = rng | 1ULL;
       }
       sink_ ^= words[word_count - 1];
@@ -351,7 +364,7 @@ class MemoryBallast {
         auto* words = static_cast<uint64_t*>(chunk.ptr);
         const size_t word_count = chunk.bytes / sizeof(uint64_t);
         for (size_t idx = 0; idx < word_count; idx += kWordsPerPage) {
-          words[idx] = (words[idx] ^ 0x9e3779b97f4a7c15ULL) | 1ULL;
+          words[idx] = (words[idx] ^ kGoldenRatio64) | 1ULL;
           acc ^= words[idx];
         }
         retouch_cursor_ = (retouch_cursor_ + 1) % chunks_.size();

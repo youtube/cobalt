@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <pthread.h>
-#if defined(__linux__) || defined(__ANDROID__)
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
-
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -29,6 +23,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -41,10 +36,22 @@
 #include "build/build_config.h"
 #include "starboard/benchmark/player/endurance_player_driver.h"
 #include "starboard/benchmark/player/endurance_stress_support.h"
+#include "starboard/common/log.h"
+#include "starboard/common/thread_platform.h"
+#include "starboard/player.h"
+#include "starboard/testing/fake_graphics_context_provider.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+#if defined(__linux__) || defined(__ANDROID__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 #if defined(__ANDROID__)
 #include "starboard/android/shared/video_window.h"
 #include "third_party/jni_zero/jni_zero.h"
 #endif
+
 // Starboard features can be overridden where the Android player reads them,
 // see starboard/android/shared/player_create.cc.
 #if defined(__ANDROID__) && !BUILDFLAG(IS_STARBOARD)
@@ -54,11 +61,6 @@
 #else
 #define ENDURANCE_CAN_OVERRIDE_STARBOARD_FEATURES 0
 #endif
-#include "starboard/common/log.h"
-#include "starboard/common/thread_platform.h"
-#include "starboard/player.h"
-#include "starboard/testing/fake_graphics_context_provider.h"
-#include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
 namespace {
@@ -246,6 +248,59 @@ bool ParseInt(const std::string& value, int min_value, int* out_value) {
   return error == std::errc() && ptr == end && *out_value >= min_value;
 }
 
+// An integer flag --endurance_<name>, read into |out| when it is given.
+struct IntFlag {
+  const char* name;
+  int min_value;
+  int max_value;
+  int* out;
+};
+
+// The |max_value| of an IntFlag that has no upper limit.
+constexpr int kNoMaximum = std::numeric_limits<int>::max();
+
+// Says which values |flag| takes, to follow "--endurance_<name> must be ".
+std::string DescribeRange(const IntFlag& flag) {
+  if (flag.max_value == kNoMaximum && flag.min_value == 1) {
+    return "a positive integer";
+  }
+  if (flag.max_value == kNoMaximum && flag.min_value == 0) {
+    return "a non-negative integer";
+  }
+  return "an integer from " + std::to_string(flag.min_value) + " to " +
+         std::to_string(flag.max_value);
+}
+
+// One of the values a flag can name.
+template <typename T>
+struct NamedChoice {
+  const char* name;
+  T value;
+};
+
+// Sets |out| to the choice that |value| names. Returns an error message that
+// lists the choices if it names none, or an empty string.
+template <typename T, size_t N>
+std::string ParseChoice(const char* flag_name,
+                        const std::string& value,
+                        const NamedChoice<T> (&choices)[N],
+                        T* out) {
+  for (const NamedChoice<T>& choice : choices) {
+    if (value == choice.name) {
+      *out = choice.value;
+      return "";
+    }
+  }
+  std::string names;
+  for (size_t i = 0; i < N; ++i) {
+    if (i > 0) {
+      names += N == 2 ? " or " : (i + 1 == N ? ", or " : ", ");
+    }
+    names += choices[i].name;
+  }
+  return std::string("--endurance_") + flag_name + " must be " + names;
+}
+
 // Returns an error message, or an empty string if all flags are valid.
 std::string ParseOptions(EnduranceOptions* options) {
   std::map<std::string, std::string> flags;
@@ -263,53 +318,49 @@ std::string ParseOptions(EnduranceOptions* options) {
     return value;
   };
 
-  if (auto value = take_flag("iterations")) {
-    if (!ParseInt(*value, 1, &options->iterations)) {
-      return "--endurance_iterations must be a positive integer";
+  // For these two it matters below whether they were given at all.
+  const bool trigger_every_specified = flags.count("trigger_every") > 0;
+  const bool trigger_timeout_specified = flags.count("trigger_timeout_ms") > 0;
+
+  const IntFlag int_flags[] = {
+      {"iterations", 1, kNoMaximum, &options->iterations},
+      {"gap_ms", 0, kNoMaximum, &options->gap_ms},
+      {"seeks", 0, kNoMaximum, &options->seeks},
+      {"playback_ms", 0, kNoMaximum, &options->playback_ms},
+      {"hang_timeout_ms", 1, kNoMaximum, &options->hang_timeout_ms},
+      // The delay and the interval stay well below the 5 s after which a
+      // player that got no data is taken to have stalled.
+      {"feed_first_write_delay_ms", 0, 2'000,
+       &options->feed_first_write_delay_ms},
+      {"feed_samples_per_write", 0, kNoMaximum,
+       &options->feed_samples_per_write},
+      {"feed_write_interval_ms", 0, 1'000, &options->feed_write_interval_ms},
+      {"abort_delay_ms", 0, 5'000, &options->abort_delay_ms},
+      {"abort_every", 1, kNoMaximum, &options->abort_every},
+      {"present_timeout_ms", 0, 30'000, &options->present_timeout_ms},
+      {"abandon_retries", 0, 5, &options->abandon_retries},
+      {"seek_zero_every", 0, kNoMaximum, &options->seek_zero_every},
+      {"memory_ballast_mb", 0, 2'048, &options->memory_ballast_mb},
+      {"cpu_load_threads", 0, 8, &options->cpu_load_threads},
+      {"cpu_duty_pct", 1, 100, &options->cpu_duty_pct},
+      {"switch_every_ms", 0, kNoMaximum, &options->switch_every_ms},
+      {"holder_recreate_every", 0, kNoMaximum, &options->holder_recreate_every},
+      {"overlap_ms", -5'000, 30'000, &options->overlap_ms},
+      {"trigger_every", 0, kNoMaximum, &options->trigger_every},
+      {"trigger_timeout_ms", 1, 3'600'000, &options->trigger_timeout_ms},
+  };
+  for (const IntFlag& flag : int_flags) {
+    const std::optional<std::string> value = take_flag(flag.name);
+    if (!value) {
+      continue;
+    }
+    if (!ParseInt(*value, flag.min_value, flag.out) ||
+        *flag.out > flag.max_value) {
+      return std::string("--endurance_") + flag.name + " must be " +
+             DescribeRange(flag);
     }
   }
-  if (auto value = take_flag("gap_ms")) {
-    if (!ParseInt(*value, 0, &options->gap_ms)) {
-      return "--endurance_gap_ms must be a non-negative integer";
-    }
-  }
-  if (auto value = take_flag("seeks")) {
-    if (!ParseInt(*value, 0, &options->seeks)) {
-      return "--endurance_seeks must be a non-negative integer";
-    }
-  }
-  if (auto value = take_flag("playback_ms")) {
-    if (!ParseInt(*value, 0, &options->playback_ms)) {
-      return "--endurance_playback_ms must be a non-negative integer";
-    }
-  }
-  if (auto value = take_flag("hang_timeout_ms")) {
-    if (!ParseInt(*value, 1, &options->hang_timeout_ms)) {
-      return "--endurance_hang_timeout_ms must be a positive integer";
-    }
-  }
-  // The delay and the interval stay well below the 5 s after which a player
-  // that got no data is taken to have stalled.
-  if (auto value = take_flag("feed_first_write_delay_ms")) {
-    if (!ParseInt(*value, 0, &options->feed_first_write_delay_ms) ||
-        options->feed_first_write_delay_ms > 2'000) {
-      return "--endurance_feed_first_write_delay_ms must be an integer from "
-             "0 to 2000";
-    }
-  }
-  if (auto value = take_flag("feed_samples_per_write")) {
-    if (!ParseInt(*value, 0, &options->feed_samples_per_write)) {
-      return "--endurance_feed_samples_per_write must be a non-negative "
-             "integer";
-    }
-  }
-  if (auto value = take_flag("feed_write_interval_ms")) {
-    if (!ParseInt(*value, 0, &options->feed_write_interval_ms) ||
-        options->feed_write_interval_ms > 1'000) {
-      return "--endurance_feed_write_interval_ms must be an integer from 0 "
-             "to 1000";
-    }
-  }
+
   if (auto value = take_flag("max_video_resolution")) {
     // Given as <width>x<height>, which needs no quoting on a command line.
     const size_t separator = value->find('x');
@@ -336,28 +387,29 @@ std::string ParseOptions(EnduranceOptions* options) {
     options->audio_file = *value;
   }
   if (auto value = take_flag("output_mode")) {
-    if (*value == "punch_out") {
-      options->output_mode = kSbPlayerOutputModePunchOut;
-    } else if (*value == "decode_to_texture") {
-      options->output_mode = kSbPlayerOutputModeDecodeToTexture;
-    } else {
-      return "--endurance_output_mode must be punch_out or decode_to_texture";
+    static constexpr NamedChoice<SbPlayerOutputMode> kChoices[] = {
+        {"punch_out", kSbPlayerOutputModePunchOut},
+        {"decode_to_texture", kSbPlayerOutputModeDecodeToTexture},
+    };
+    const std::string error =
+        ParseChoice("output_mode", *value, kChoices, &options->output_mode);
+    if (!error.empty()) {
+      return error;
     }
     options->output_mode_name = *value;
   }
   if (auto value = take_flag("color_mode")) {
-    if (*value == "default") {
-      options->color_mode = EndurancePlayerDriver::ColorMetadataMode::kDefault;
-    } else if (*value == "hdr10") {
-      options->color_mode = EndurancePlayerDriver::ColorMetadataMode::kHdr10;
-    } else if (*value == "bt601") {
-      options->color_mode = EndurancePlayerDriver::ColorMetadataMode::kBt601;
-    } else if (*value == "abr_bt709_bt601") {
-      options->color_mode =
-          EndurancePlayerDriver::ColorMetadataMode::kAbrBt709Bt601;
-    } else {
-      return "--endurance_color_mode must be default, hdr10, bt601, or "
-             "abr_bt709_bt601";
+    using ColorMode = EndurancePlayerDriver::ColorMetadataMode;
+    static constexpr NamedChoice<ColorMode> kChoices[] = {
+        {"default", ColorMode::kDefault},
+        {"hdr10", ColorMode::kHdr10},
+        {"bt601", ColorMode::kBt601},
+        {"abr_bt709_bt601", ColorMode::kAbrBt709Bt601},
+    };
+    const std::string error =
+        ParseChoice("color_mode", *value, kChoices, &options->color_mode);
+    if (!error.empty()) {
+      return error;
     }
     options->color_mode_name = *value;
   }
@@ -369,70 +421,20 @@ std::string ParseOptions(EnduranceOptions* options) {
     }
   }
   if (auto value = take_flag("abort_phase")) {
-    if (*value == "none") {
-      options->abort_phase = AbortPhase::kNone;
-    } else if (*value == "creating") {
-      options->abort_phase = AbortPhase::kCreating;
-    } else if (*value == "initialized") {
-      options->abort_phase = AbortPhase::kInitialized;
-    } else if (*value == "preroll") {
-      options->abort_phase = AbortPhase::kPreroll;
-    } else if (*value == "seeking") {
-      options->abort_phase = AbortPhase::kSeeking;
-    } else if (*value == "cycle") {
-      options->abort_phase = AbortPhase::kCycle;
-    } else {
-      return "--endurance_abort_phase must be none, creating, initialized, "
-             "preroll, seeking, or cycle";
+    static constexpr NamedChoice<AbortPhase> kChoices[] = {
+        {"none", AbortPhase::kNone},
+        {"creating", AbortPhase::kCreating},
+        {"initialized", AbortPhase::kInitialized},
+        {"preroll", AbortPhase::kPreroll},
+        {"seeking", AbortPhase::kSeeking},
+        {"cycle", AbortPhase::kCycle},
+    };
+    const std::string error =
+        ParseChoice("abort_phase", *value, kChoices, &options->abort_phase);
+    if (!error.empty()) {
+      return error;
     }
     options->abort_phase_name = *value;
-  }
-  if (auto value = take_flag("abort_delay_ms")) {
-    if (!ParseInt(*value, 0, &options->abort_delay_ms) ||
-        options->abort_delay_ms > 5'000) {
-      return "--endurance_abort_delay_ms must be an integer from 0 to 5000";
-    }
-  }
-  if (auto value = take_flag("abort_every")) {
-    if (!ParseInt(*value, 1, &options->abort_every)) {
-      return "--endurance_abort_every must be a positive integer";
-    }
-  }
-  if (auto value = take_flag("present_timeout_ms")) {
-    if (!ParseInt(*value, 0, &options->present_timeout_ms) ||
-        options->present_timeout_ms > 30'000) {
-      return "--endurance_present_timeout_ms must be an integer from 0 to "
-             "30000";
-    }
-  }
-  if (auto value = take_flag("abandon_retries")) {
-    if (!ParseInt(*value, 0, &options->abandon_retries) ||
-        options->abandon_retries > 5) {
-      return "--endurance_abandon_retries must be an integer from 0 to 5";
-    }
-  }
-  if (auto value = take_flag("seek_zero_every")) {
-    if (!ParseInt(*value, 0, &options->seek_zero_every)) {
-      return "--endurance_seek_zero_every must be a non-negative integer";
-    }
-  }
-  if (auto value = take_flag("memory_ballast_mb")) {
-    if (!ParseInt(*value, 0, &options->memory_ballast_mb) ||
-        options->memory_ballast_mb > 2'048) {
-      return "--endurance_memory_ballast_mb must be an integer from 0 to 2048";
-    }
-  }
-  if (auto value = take_flag("cpu_load_threads")) {
-    if (!ParseInt(*value, 0, &options->cpu_load_threads) ||
-        options->cpu_load_threads > 8) {
-      return "--endurance_cpu_load_threads must be an integer from 0 to 8";
-    }
-  }
-  if (auto value = take_flag("cpu_duty_pct")) {
-    if (!ParseInt(*value, 1, &options->cpu_duty_pct) ||
-        options->cpu_duty_pct > 100) {
-      return "--endurance_cpu_duty_pct must be an integer from 1 to 100";
-    }
   }
   if (auto value = take_flag("switch_videos")) {
     options->switch_videos_spec = *value;
@@ -440,11 +442,6 @@ std::string ParseOptions(EnduranceOptions* options) {
         *value, "--endurance_switch_videos", &options->switch_videos);
     if (!switch_error.empty()) {
       return switch_error;
-    }
-  }
-  if (auto value = take_flag("switch_every_ms")) {
-    if (!ParseInt(*value, 0, &options->switch_every_ms)) {
-      return "--endurance_switch_every_ms must be a non-negative integer";
     }
   }
   if (!options->switch_videos.empty() && options->switch_every_ms <= 0) {
@@ -456,14 +453,15 @@ std::string ParseOptions(EnduranceOptions* options) {
            "--endurance_switch_every_ms is positive";
   }
   if (auto value = take_flag("concurrent_mode")) {
-    if (*value == "none") {
-      options->concurrent_mode = ConcurrentMode::kNone;
-    } else if (*value == "holder") {
-      options->concurrent_mode = ConcurrentMode::kHolder;
-    } else if (*value == "overlap") {
-      options->concurrent_mode = ConcurrentMode::kOverlap;
-    } else {
-      return "--endurance_concurrent_mode must be none, holder, or overlap";
+    static constexpr NamedChoice<ConcurrentMode> kChoices[] = {
+        {"none", ConcurrentMode::kNone},
+        {"holder", ConcurrentMode::kHolder},
+        {"overlap", ConcurrentMode::kOverlap},
+    };
+    const std::string error = ParseChoice("concurrent_mode", *value, kChoices,
+                                          &options->concurrent_mode);
+    if (!error.empty()) {
+      return error;
     }
     options->concurrent_mode_name = *value;
   }
@@ -473,17 +471,6 @@ std::string ParseOptions(EnduranceOptions* options) {
              "commas or whitespace";
     }
     options->holder_video = *value;
-  }
-  if (auto value = take_flag("holder_recreate_every")) {
-    if (!ParseInt(*value, 0, &options->holder_recreate_every)) {
-      return "--endurance_holder_recreate_every must be a non-negative integer";
-    }
-  }
-  if (auto value = take_flag("overlap_ms")) {
-    if (!ParseInt(*value, -5'000, &options->overlap_ms) ||
-        options->overlap_ms > 30'000) {
-      return "--endurance_overlap_ms must be an integer from -5000 to 30000";
-    }
   }
   if (!options->holder_video.empty() &&
       options->concurrent_mode != ConcurrentMode::kHolder) {
@@ -517,22 +504,6 @@ std::string ParseOptions(EnduranceOptions* options) {
     if (!ParseStartTrigger(*value, &options->start_trigger, &trigger_error)) {
       return trigger_error;
     }
-  }
-  bool trigger_every_specified = false;
-  if (auto value = take_flag("trigger_every")) {
-    if (!ParseInt(*value, 0, &options->trigger_every)) {
-      return "--endurance_trigger_every must be a non-negative integer";
-    }
-    trigger_every_specified = true;
-  }
-  bool trigger_timeout_specified = false;
-  if (auto value = take_flag("trigger_timeout_ms")) {
-    if (!ParseInt(*value, 1, &options->trigger_timeout_ms) ||
-        options->trigger_timeout_ms > 3'600'000) {
-      return "--endurance_trigger_timeout_ms must be an integer from 1 to "
-             "3600000";
-    }
-    trigger_timeout_specified = true;
   }
   if (options->start_trigger.mode == StartTriggerMode::kNone) {
     if (trigger_every_specified && options->trigger_every > 0) {
@@ -681,32 +652,30 @@ class CpuLoadWorkers {
 
  private:
   void RunWorker(int worker_index) {
-#if defined(__APPLE__)
-    pthread_setname_np("cpu_load");
-#else
-    pthread_setname_np(pthread_self(), "cpu_load");
-#endif
+    SetCurrentThreadName("cpu_load");
 #if defined(__linux__) || defined(__ANDROID__)
     int nice_rc = nice(5);
     (void)nice_rc;
 #endif
+    // Each slice is busy for |duty_pct_| percent of its length.
     constexpr int64_t kSliceUs = 20'000;
+    // Steps of busy work between two looks at the clock.
+    constexpr int kStepsPerClockCheck = 1024;
     const auto busy_duration =
         std::chrono::microseconds((kSliceUs * duty_pct_) / 100);
     const auto idle_duration =
         std::chrono::microseconds(kSliceUs) - busy_duration;
+    // The value is never used: the steps are there to keep a core busy.
     uint64_t state =
-        0x9e3779b97f4a7c15ULL ^ (static_cast<uint64_t>(worker_index) + 1ULL);
+        kGoldenRatio64 ^ (static_cast<uint64_t>(worker_index) + 1ULL);
     volatile uint64_t local_sink = 0;
 
     while (!stopped_.load(std::memory_order_relaxed)) {
       const Clock::time_point busy_until = Clock::now() + busy_duration;
       while (!stopped_.load(std::memory_order_relaxed) &&
              Clock::now() < busy_until) {
-        for (int step = 0; step < 1024; ++step) {
-          state ^= state << 13;
-          state ^= state >> 7;
-          state ^= state << 17;
+        for (int step = 0; step < kStepsPerClockCheck; ++step) {
+          state = XorShift64(state);
         }
         local_sink = state;
       }
@@ -842,11 +811,7 @@ class BackgroundHolderPlayer {
     // Declared first so TerminateOnThread() runs last on every exit path,
     // after helper.~EndurancePlayerDriver() finishes any JNI calls.
     ScopedThreadTerminator thread_terminator;
-#if defined(__APPLE__)
-    pthread_setname_np("endurance_hold");
-#else
-    pthread_setname_np(pthread_self(), "endurance_hold");
-#endif
+    SetCurrentThreadName("endurance_hold");
     // Construct EndurancePlayerDriver on this thread so thread-local
     // Starboard experimental features and ThreadChecker bind here.
     EndurancePlayerDriver helper(config_.graphics_provider);
@@ -1013,11 +978,9 @@ class BackgroundHolderPlayer {
       // Only record a teardown error if Play() did not already record the
       // helper's first player error (DestroyPlayer does not clear
       // player_error_), preventing duplicate leakage into the next iteration.
-      if (!failure_recorded) {
-        if (auto err = helper.GetPlayerError()) {
-          std::lock_guard<std::mutex> lock(mutex_);
-          RecordFailureLocked(static_cast<int>(err->error), err->message);
-        }
+      if (auto err = helper.GetPlayerError(); err && !failure_recorded) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        RecordFailureLocked(static_cast<int>(err->error), err->message);
       }
     }
     {
@@ -1309,11 +1272,7 @@ class Watchdog {
 
  private:
   void Run() {
-#if defined(__APPLE__)
-    pthread_setname_np("watchdog");
-#else
-    pthread_setname_np(pthread_self(), "watchdog");
-#endif
+    SetCurrentThreadName("watchdog");
     std::unique_lock<std::mutex> lock(mutex_);
     while (!stopped_) {
       if (!armed_ || fired_) {
@@ -2218,11 +2177,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
             std::thread([&overlap_teardown, prev_player, i] {
               // Detach from ART JVM before exit (SbPlayerDestroy attaches JNI).
               ScopedThreadTerminator thread_terminator;
-#if defined(__APPLE__)
-              pthread_setname_np("overlap_destroy");
-#else
-              pthread_setname_np(pthread_self(), "overlap_destroy");
-#endif
+              SetCurrentThreadName("overlap_destroy");
               SB_LOG(INFO) << "Endurance concurrent overlap player destroying "
                            << "concurrently (id=prev_overlap, prev_iter="
                            << overlap_teardown.prev_iteration << ", iter=" << i
