@@ -55,15 +55,12 @@ struct TimeTestData {
   long expected_gmtoff;
   // The expected tm_zone value.
   const char* expected_zone;
-  // Whether the test is hermetic only.
-  bool hermetic_only = false;
 
   friend void PrintTo(const TimeTestData& data, ::std::ostream* os) {
     *os << "{ case_name: \"" << data.case_name << ", timezone: \""
         << data.timezone << ", time_val: " << data.time_val
         << ", expected_gmtoff: " << data.expected_gmtoff
         << ", expected_zone: \"" << data.expected_zone
-        << ", hermetic_only: " << data.hermetic_only
         << ", expected_tm: { tm_sec: " << data.expected_tm.tm_sec
         << ", tm_min: " << data.expected_tm.tm_min
         << ", tm_hour: " << data.expected_tm.tm_hour
@@ -109,13 +106,6 @@ TEST_P(PosixTimeExplosionTest, HandlesTime) {
 TEST_P(PosixTimeExplosionOverflowTest, HandlesTimeOverflow) {
   const auto& function_info = std::get<0>(GetParam());
   const auto& test_data = std::get<1>(GetParam());
-  // TODO: b/390675141 - Remove this after non-hermetic linux build is removed.
-#if !BUILDFLAG(ENABLE_COBALT_HERMETIC_HACKS)
-  if (test_data.hermetic_only) {
-    GTEST_SKIP() << "Non-hermetic builds fail this test for "
-                 << test_data.case_name;
-  }
-#endif
   ScopedTzSet tz(test_data.timezone);
 
   struct tm result_tm = {};
@@ -367,7 +357,37 @@ constexpr TimeTestData kLocaltimeCases[] = {
                      .tm_isdst = 0},
      .time_val = 1698316200,
      .expected_gmtoff = 0,
-     .expected_zone = kUtcOrGmt}};
+     .expected_zone = kUtcOrGmt},
+    {.case_name = "FarFutureTime",
+     .timezone = "UTC",
+     // A year far from the Epoch, but well within the range of tm_year.
+     // Generated using: date -u -d "300000-01-01 00:00:00" +%s
+     .expected_tm = {.tm_sec = 0,
+                     .tm_min = 0,
+                     .tm_hour = 0,
+                     .tm_mday = 1,
+                     .tm_mon = 0,        // January (0-11).
+                     .tm_year = 298100,  // 300000 - 1900.
+                     .tm_wday = 6,       // Saturday.
+                     .tm_yday = 0,       // Day of the year (0-365).
+                     .tm_isdst = 0},
+     .time_val = 9404918380800,
+     .expected_gmtoff = 0,
+     .expected_zone = kUtcOrGmt},
+    {.case_name = "MaxTimeValForStructTm",
+     .timezone = "America/New_York",
+     .expected_tm = {.tm_sec = 59,
+                     .tm_min = 59,
+                     .tm_hour = 23,
+                     .tm_mday = 31,       // 31st day of the month.
+                     .tm_mon = 11,        // December (0-11).
+                     .tm_year = INT_MAX,  // 2147485547 - 1900.
+                     .tm_wday = 3,        // Wednesday.
+                     .tm_yday = 364,      // Day of the year (0-365).
+                     .tm_isdst = 0},
+     .time_val = kNewYorkLastTimeForStructTm,
+     .expected_gmtoff = -18000,
+     .expected_zone = "EST"}};
 
 INSTANTIATE_TEST_SUITE_P(
     Gmtime,
@@ -433,12 +453,9 @@ constexpr TimeTestData kLocaltimeOverflowCases[] = {
     {.case_name = "TimeTHighValueOverflow",
      .timezone = "America/New_York",
      .expected_tm = {},
-     // Tue Dec 31 23:59:59  2147483647
-     // Ensure that time_val will overflow the tm_year member variable.
-     .time_val = 67767976233521999 + 1,
+     .time_val = kNewYorkLastTimeForStructTm + 1,
      .expected_gmtoff = 0,
-     .expected_zone = "EST",
-     .hermetic_only = true},
+     .expected_zone = "EST"},
     {.case_name = "TimeTMinValueOverflow",
      .timezone = "America/New_York",
      .expected_tm = {},
@@ -448,12 +465,11 @@ constexpr TimeTestData kLocaltimeOverflowCases[] = {
     {.case_name = "TimeTLowValueOverflow",
      .timezone = "America/New_York",
      .expected_tm = {},
-     // Thu Jan  1 00:00:00 -2147481748
-     // Ensure that time_val will overflow the tm_year member variable.
-     .time_val = -67768040609712422 - 1,
+     // One second before Thu Jan  1 00:00:00 -2147481748 LMT (-4:56:02), the
+     // first time whose year still fits in tm_year (INT_MIN).
+     .time_val = -67768040609723038 - 1,
      .expected_gmtoff = 0,
-     .expected_zone = "EST",
-     .hermetic_only = true}};
+     .expected_zone = "EST"}};
 
 INSTANTIATE_TEST_SUITE_P(
     Gmtime,

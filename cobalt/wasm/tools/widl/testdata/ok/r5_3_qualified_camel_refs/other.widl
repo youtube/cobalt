@@ -1,0 +1,4 @@
+interface other {
+typedef uint32_t Handle;
+enum State { NAME = 1 };
+}

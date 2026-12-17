@@ -1,0 +1,13 @@
+// R6.16: the value fits the type that the typedef names.
+// expect: 10: error: [R6.16]
+// expect: 11: error: [R6.16]
+// expect: 12: error: [R6.16]
+#include "runtime.widl"
+interface r6_16_const_of_a_typedef_out_of_range {
+typedef uint32_t Handle;
+typedef Handle PlayerHandle;
+typedef int32_t Delta;
+const Handle A = -1;
+const PlayerHandle B = 4294967296;
+const Delta C = 2147483648;
+}

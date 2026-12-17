@@ -234,6 +234,7 @@ cobalt_test_bundle_data_files = [
   "//content/test/data/scrollable_page_with_content.html",
   "//content/test/data/scrollable_page_with_iframe.html",
   "//content/test/data/service_worker/empty.html",
+  "//content/test/data/service_worker/empty.js",
   "//content/test/data/session_history/bot1.html",
   "//content/test/data/session_history/bot2.html",
   "//content/test/data/session_history/bot3.html",

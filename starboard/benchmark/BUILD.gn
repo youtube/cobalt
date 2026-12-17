@@ -150,6 +150,7 @@ test("drm_benchmarks") {
     "drm/drm_benchmark_helper.h",
     "drm/drm_create_system_benchmark.cc",
     "drm/drm_destroy_system_benchmark.cc",
+    "drm/drm_generate_session_update_request_benchmark.cc",
   ]
 
   deps = cobalt_platform_dependencies + [
@@ -158,6 +159,30 @@ test("drm_benchmarks") {
            "//starboard:starboard_test_main",
            "//starboard/common",
            "//starboard/shared/starboard/drm:drm_test_helpers",
+           "//testing/gtest",
+           "//third_party/google_benchmark",
+         ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
+# The SbMedia benchmarks.
+test("media_benchmarks") {
+  testonly = true
+
+  sources = [ "media/media_can_play_mime_and_key_system_benchmark.cc" ]
+
+  deps = cobalt_platform_dependencies + [
+           ":gtest_wrapper",
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
+           "//starboard/common",
            "//testing/gtest",
            "//third_party/google_benchmark",
          ]

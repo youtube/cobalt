@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.17]
+interface r5_17_array_count_clash {
+MODULE_IMPORT void f(uint32_t items_count, ARRAY(uint32_t) items);
+}

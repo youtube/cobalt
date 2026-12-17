@@ -23,10 +23,4 @@ BASE_FEATURE(kOomIntervention,
 const base::FeatureParam<double> kPhysicalMemoryThresholdRatio{
     &kOomIntervention, "physical_memory_threshold_ratio", 0.45};
 
-const base::FeatureParam<int> kDetectionWindowSeconds{
-    &kOomIntervention, "detection_window_seconds", 60};
-
-const base::FeatureParam<double> kSwapMemoryThresholdRatio{
-    &kOomIntervention, "swap_memory_threshold_ratio", 0.45};
-
 }  // namespace features

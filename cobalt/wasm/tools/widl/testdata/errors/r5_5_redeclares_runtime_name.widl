@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.5]
+interface r5_5_redeclares_runtime_name {
+struct Size { uint32_t x; };
+}

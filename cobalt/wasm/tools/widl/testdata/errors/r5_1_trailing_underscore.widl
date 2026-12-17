@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.3]
+interface r5_1_trailing_underscore {
+MODULE_IMPORT void handle_();
+}

@@ -3,7 +3,16 @@
   "failing_tests": [
     "MultiplePlayerTest.SunnyDay",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
-    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone"
   ],
   "_reasons": {
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.",

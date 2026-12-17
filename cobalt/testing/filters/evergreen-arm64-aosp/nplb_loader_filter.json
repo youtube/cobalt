@@ -1,8 +1,17 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
     "MultiplePlayerTest.SunnyDay",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone",
     "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
   ],
   "_reasons": {

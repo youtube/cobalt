@@ -1,0 +1,3 @@
+// cli-files: first.widl demo.widl
+// expect: 3: warning: [R4.12]
+interface demo {}

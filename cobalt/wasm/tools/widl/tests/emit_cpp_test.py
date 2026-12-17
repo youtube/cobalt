@@ -1,0 +1,1211 @@
+#!/usr/bin/env python3
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Direct unit tests for `widl.emit_cpp`."""
+
+import os
+import re
+import struct
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+
+_TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+_TOOLS_DIR = os.path.dirname(os.path.dirname(_TESTS_DIR))
+for _p in (_TOOLS_DIR, _TESTS_DIR):
+  if _p not in sys.path:
+    sys.path.insert(0, _p)
+
+# Reason: sys.path must be configured before importing local test/widl modules.
+# pylint: disable=wrong-import-position
+import testing_util
+from widl import emit_common
+from widl import emit_cpp
+# pylint: enable=wrong-import-position
+
+
+def _extract_includes(text):
+  return [
+      line[len('#include '):]
+      for line in text.splitlines()
+      if line.startswith('#include ')
+  ]
+
+
+def _extract_struct_fields(text, header_line):
+  lines = text.splitlines()
+  start = lines.index(header_line) + 1
+  end = lines.index('};', start)
+  fields = {}
+  for line in lines[start:end]:
+    stripped = line.strip()
+    if not stripped or stripped.startswith('//'):
+      continue
+    assert stripped.endswith(';'), stripped
+    name = stripped[:-1].rsplit(' ', 1)[1]
+    fields[name] = stripped
+  return fields
+
+
+def _extract_header_fields_in_function(glue_text, fn_marker):
+  start_fn = glue_text.index(fn_marker)
+  end_fn = glue_text.index('\n}\n', start_fn)
+  return _extract_struct_fields(glue_text[start_fn:end_fn], 'struct Header_ {')
+
+
+class CppFilesIncludesAndOrderTest(unittest.TestCase):
+  """G6.3, G7.1 to G7.4, R16.39, R16.41: file sets, guards, includes, order."""
+
+  def test_file_set_guards_and_empty_or_type_only_interfaces(self):
+    files = {
+        'runtime.widl': testing_util.runtime_text(),
+        'empty.widl': 'interface empty {}\n',
+        'types.widl': 'interface types { enum Kind { A = 0 }; }\n',
+    }
+    mod, rep = testing_util.analyze_files(files)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod, 'my/gen', 'my/core').files()
+
+    self.assertEqual(
+        sorted(cpp.keys()), [
+            'runtime_host.h',
+            'runtime_raw.h',
+            'types_glue.cc',
+            'types_host.h',
+            'types_raw.h',
+        ])
+    self.assertIn('#ifndef MY_GEN_TYPES_HOST_H_', cpp['types_host.h'])
+    self.assertIn('#define MY_GEN_TYPES_HOST_H_', cpp['types_host.h'])
+    self.assertIn('#endif  // MY_GEN_TYPES_HOST_H_', cpp['types_host.h'])
+
+    # `types` has no wire structs and no functions, so `types_raw.h` and
+    # `types_glue.cc` contain only their first comment.
+    self.assertNotIn('#ifndef', cpp['types_raw.h'])
+    self.assertNotIn('#include', cpp['types_raw.h'])
+    self.assertNotIn('#include', cpp['types_glue.cc'])
+    self.assertNotIn('namespace', cpp['types_glue.cc'])
+
+  def test_includes_ignore_strings_comments_and_member_names_g7_1(self):
+    idl_no_fn = ('interface demo {\n'
+                 'const string MSG = '
+                 '"GuestValue Pair Payload memset base::span https://a//b";\n'
+                 'const uint32_t Y = 1; // WasmEnv Pair Payload offsetof\n'
+                 'struct IndirectStruct { string memset; string offsetof; };\n'
+                 '}\n')
+    mod1, rep1 = testing_util.analyze_idl(idl_no_fn)
+    self.assertIsNotNone(mod1, [d.format() for d in rep1.diagnostics])
+    cpp1 = emit_cpp.CppEmitter(mod1, 'g/dir', 'c/dir').files()
+    self.assertEqual(
+        _extract_includes(cpp1['demo_host.h']), ['<stdint.h>', '<string_view>'])
+    self.assertEqual(
+        _extract_includes(cpp1['demo_raw.h']), ['<stddef.h>', '"c/dir/wire.h"'])
+
+    idl_fn = ('interface demo {\n'
+              'MODULE_IMPORT void fn_names(bool memset, bool offsetof);\n'
+              '}\n')
+    mod2, rep2 = testing_util.analyze_idl(idl_fn)
+    self.assertIsNotNone(mod2, [d.format() for d in rep2.diagnostics])
+    cpp2 = emit_cpp.CppEmitter(mod2, 'g/dir', 'c/dir').files()
+    self.assertEqual(
+        _extract_includes(cpp2['demo_host.h']), ['"c/dir/wasm_env.h"'])
+    self.assertEqual(
+        _extract_includes(cpp2['demo_raw.h']),
+        ['<stdint.h>', '"c/dir/wasm_env.h"'])
+    self.assertEqual(
+        _extract_includes(cpp2['demo_glue.cc']),
+        ['"c/dir/wasm_env.h"', '"g/dir/demo_host.h"', '"g/dir/demo_raw.h"'])
+
+  def test_glue_and_header_minimal_includes_and_cross_interface_deps_g7_1(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'struct PlainOther { uint32_t x; };\n'
+             'struct IndOther { string label; };\n'
+             'typedef void CbOther();\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'struct IndDemo { other::PlainOther p; other::IndOther sub; };\n'
+            'MODULE_IMPORT void take_all(\n'
+            '    IndDemo x, ARRAY(string) names, other::CbOther cb);\n'
+            'MODULE_EXPORT void send_ind(IndDemo x);\n'
+            '}\n')
+    rt = testing_util.runtime_text('MODULE_EXPORT void run_v(uint32_t id);\n')
+    mod, rep = testing_util.analyze_idl(
+        demo, runtime_idl=rt, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+
+    self.assertEqual(
+        _extract_includes(cpp['demo_host.h']), [
+            '<string_view>',
+            '"base/containers/span.h"',
+            '"cobalt/wasm/gen/host/other_host.h"',
+            '"cobalt/wasm/host/core/wasm_env.h"',
+        ])
+    self.assertEqual(
+        _extract_includes(cpp['demo_raw.h']), [
+            '<stddef.h>',
+            '<stdint.h>',
+            '"cobalt/wasm/gen/host/other_host.h"',
+            '"cobalt/wasm/gen/host/other_raw.h"',
+            '"cobalt/wasm/host/core/wasm_env.h"',
+        ])
+    self.assertEqual(
+        _extract_includes(cpp['other_raw.h']), [
+            '<stddef.h>',
+            '"cobalt/wasm/host/core/wire.h"',
+        ])
+    # `_glue.cc` includes `<stddef.h>` (offsetof / size_t), `<string.h>`
+    # (memset in ToWire), `bind.h` (BindRepeating), `guest_memory.h`,
+    # `payload.h` (`Payload` in `ToWire` and export payload), `wasm_env.h`,
+    # `wire.h` (`wire::Pair` for `ARRAY(string)`), `other_raw.h` (wire struct
+    # converted), and `runtime_raw.h` (runs callback), while omitting
+    # `_NOT_IN_GLUE` headers and `arena.h` (only `env.import_arena()` is used).
+    self.assertEqual(
+        _extract_includes(cpp['demo_glue.cc']), [
+            '<stddef.h>',
+            '<string.h>',
+            '"base/functional/bind.h"',
+            '"cobalt/wasm/gen/host/demo_host.h"',
+            '"cobalt/wasm/gen/host/demo_raw.h"',
+            '"cobalt/wasm/gen/host/other_raw.h"',
+            '"cobalt/wasm/gen/host/runtime_raw.h"',
+            '"cobalt/wasm/host/core/guest_memory.h"',
+            '"cobalt/wasm/host/core/payload.h"',
+            '"cobalt/wasm/host/core/wasm_env.h"',
+            '"cobalt/wasm/host/core/wire.h"',
+        ])
+    self.assertIn('env.import_arena()', cpp['demo_glue.cc'])
+    for text in cpp.values():
+      self.assertNotIn('arena.h', text)
+    custom_glue = emit_cpp.CppEmitter(mod, 'g/dir',
+                                      'c/dir').files()['demo_glue.cc']
+    self.assertIn('"c/dir/payload.h"', _extract_includes(custom_glue))
+
+  def test_order_in_host_raw_and_glue_and_runtime_callbacks_g7_2_to_g7_4(self):
+    rt = ('interface runtime {\n'
+          'const uint32_t ABI_VERSION_MAJOR = 1;\n'
+          'const uint32_t ABI_VERSION_MINOR = 0;\n'
+          'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
+          'typedef void TickCb(uint32_t step);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
+          '}\n')
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'const uint32_t C1 = 1;\n'
+           'const uint32_t C2 = 2;\n'
+           '// Documented constant gets a blank line above it.\n'
+           'const uint32_t C3 = 3;\n'
+           'typedef uint32_t T1;\n'
+           'typedef uint32_t T2;\n'
+           'typedef ARRAY(uint8_t) OmittedVarTd;\n'
+           'struct StructIn { string a; };\n'
+           'struct StructOut { string b; };\n'
+           'MODULE_EXPORT void exp_first(StructOut x);\n'
+           'MODULE_IMPORT void imp_second(StructIn x, TickCb cb);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl, runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+
+    self.assertNotIn('runtime_glue.cc', cpp)
+    self.assertIn('using CobaltRuntimeTickCb =', cpp['runtime_host.h'])
+
+    host_h = cpp['demo_host.h']
+    # Consecutive constants/typedefs without doc comments have no blank line.
+    self.assertIn(
+        'inline constexpr uint32_t COBALT_DEMO_C1 = 1;\n'
+        'inline constexpr uint32_t COBALT_DEMO_C2 = 2;\n\n'
+        '// Documented constant', host_h)
+    self.assertIn(
+        'using CobaltDemoT1 = uint32_t;\n'
+        'using CobaltDemoT2 = uint32_t;', host_h)
+    self.assertNotIn('OmittedVarTd', host_h)
+    # Imports come before exports even when `MODULE_EXPORT` came earlier in IDL.
+    self.assertLess(
+        host_h.index('void cobalt_demo_imp_second('),
+        host_h.index('void cobalt_demo_exp_first('))
+
+    raw_h = cpp['demo_raw.h']
+    self.assertLess(
+        raw_h.index('namespace wire {'), raw_h.index('namespace raw {'))
+    self.assertLess(
+        raw_h.index('void cobalt_demo_imp_second('),
+        raw_h.index('void cobalt_demo_exp_first('))
+
+    glue_cc = cpp['demo_glue.cc']
+    idx_gv = glue_cc.index('bool GuestValue(WasmEnv& env, uint32_t address, '
+                           'CobaltDemoStructIn* out)')
+    idx_tw = glue_cc.index('wire::CobaltDemoStructOut ToWire(Payload& payload, '
+                           'const CobaltDemoStructOut& value)')
+    idx_cb = glue_cc.index('void RunCobaltRuntimeTickCb(')
+    idx_raw = glue_cc.index('namespace raw {')
+    idx_exp = glue_cc.index('void cobalt_demo_exp_first(const WasmEnvPtr& env,')
+    self.assertTrue(idx_gv < idx_tw < idx_cb < idx_raw < idx_exp)
+    self.assertIn('UNSAFE_BUFFERS(memset(&wire_, 0, sizeof(wire_)));', glue_cc)
+
+  def test_license_header_and_regen_paragraph_in_all_cpp_files(self):
+    expected_license = (
+        '// Copyright 2026 The Cobalt Authors. All Rights Reserved.\n'
+        '//\n'
+        '// Licensed under the Apache License, Version 2.0 (the "License");\n'
+        '// you may not use this file except in compliance with the License.\n'
+        '// You may obtain a copy of the License at\n'
+        '//\n'
+        '//     http://www.apache.org/licenses/LICENSE-2.0\n'
+        '//\n'
+        '// Unless required by applicable law or agreed to in writing, '
+        'software\n'
+        '// distributed under the License is distributed on an "AS IS" '
+        'BASIS,\n'
+        '// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or '
+        'implied.\n'
+        '// See the License for the specific language governing permissions '
+        'and\n'
+        '// limitations under the License.\n'
+        '\n')
+    expected_regen = ('//\n'
+                      '// To change this file, change the IDL file and run\n'
+                      '// cobalt/wasm/tools/regen.py.\n')
+    files = {
+        'runtime.widl':
+            testing_util.runtime_text(),
+        'demo.widl': ('#include "runtime.widl"\n'
+                      '// Demo interface doc.\n'
+                      'interface demo {\n'
+                      'struct Item { string label; };\n'
+                      'MODULE_IMPORT void put(Item item);\n'
+                      'MODULE_EXPORT void got(Item item);\n'
+                      '}\n'),
+        # `bare` has only a variable-array typedef (no C++ alias, no wire
+        # structs, no functions), so all three generated files have no code.
+        'bare.widl': ('#include "runtime.widl"\n'
+                      'interface bare {\n'
+                      'typedef ARRAY(uint8_t) Blob;\n'
+                      '}\n'),
+    }
+    mod, rep = testing_util.analyze_files(files)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+
+    self.assertEqual(
+        sorted(cpp.keys()), [
+            'bare_glue.cc',
+            'bare_host.h',
+            'bare_raw.h',
+            'demo_glue.cc',
+            'demo_host.h',
+            'demo_raw.h',
+            'runtime_host.h',
+            'runtime_raw.h',
+        ])
+    for name, text in cpp.items():
+      with self.subTest(file=name):
+        self.assertTrue(text.startswith(expected_license), name)
+        after_license = text[len(expected_license):]
+        src_name = name.split('_')[0] + '.widl'
+        self.assertTrue(
+            after_license.startswith(f'// Generated from {src_name}. '), name)
+        first_comment_block = after_license.split('\n\n',
+                                                  1)[0].rstrip('\n') + '\n'
+        self.assertTrue(
+            first_comment_block.endswith(expected_regen), first_comment_block)
+        self.assertNotIn('IDL files', first_comment_block)
+        self.assertNotIn('\r', text)
+        self.assertTrue(text.endswith('\n'))
+        self.assertFalse(text.endswith('\n\n'))
+        for line in text.splitlines():
+          self.assertFalse(line.endswith(' '), f'{name}: {line!r}')
+
+    # Interface doc appears inside `_host.h`'s first comment before the regen
+    # paragraph.
+    demo_host_top = cpp['demo_host.h'][len(expected_license):].split('\n\n',
+                                                                     1)[0]
+    self.assertIn(
+        '//\n// Demo interface doc.\n//\n'
+        '// To change this file, change the IDL file and run', demo_host_top)
+
+    # Empty-body files contain only the license + blank line + first comment.
+    for empty_name in ('bare_host.h', 'bare_raw.h', 'bare_glue.cc'):
+      text = cpp[empty_name]
+      self.assertTrue(text.endswith(expected_regen), empty_name)
+      self.assertNotIn('#ifndef', text)
+      self.assertNotIn('#include', text)
+      self.assertNotIn('namespace', text)
+
+  def test_sources_gni_header_variable_name_and_sorted_entries(self):
+    files = {
+        'runtime.widl':
+            testing_util.runtime_text(),
+        'empty.widl':
+            'interface empty {}\n',
+        'demo.widl': ('#include "runtime.widl"\n'
+                      'interface demo { const uint32_t X = 1; }\n'),
+    }
+    mod, rep = testing_util.analyze_files(files)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+
+    expected_default = (
+        '# Copyright 2026 The Cobalt Authors. All Rights Reserved.\n'
+        '#\n'
+        '# Licensed under the Apache License, Version 2.0 (the "License");\n'
+        '# you may not use this file except in compliance with the License.\n'
+        '# You may obtain a copy of the License at\n'
+        '#\n'
+        '#     http://www.apache.org/licenses/LICENSE-2.0\n'
+        '#\n'
+        '# Unless required by applicable law or agreed to in writing, '
+        'software\n'
+        '# distributed under the License is distributed on an "AS IS" BASIS,\n'
+        '# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or '
+        'implied.\n'
+        '# See the License for the specific language governing permissions '
+        'and\n'
+        '# limitations under the License.\n'
+        '\n'
+        '# Generated from the IDL files. The generated C++ files of the host '
+        'binding,\n'
+        '# for a BUILD.gn file. Do not edit.\n'
+        '#\n'
+        '# To change this file, change the IDL files and run\n'
+        '# cobalt/wasm/tools/regen.py.\n'
+        '\n'
+        'cobalt_wasm_gen_host_sources = [\n'
+        '  "//cobalt/wasm/gen/host/demo_glue.cc",\n'
+        '  "//cobalt/wasm/gen/host/demo_host.h",\n'
+        '  "//cobalt/wasm/gen/host/demo_raw.h",\n'
+        '  "//cobalt/wasm/gen/host/runtime_host.h",\n'
+        '  "//cobalt/wasm/gen/host/runtime_raw.h",\n'
+        ']\n')
+    self.assertEqual(emit_cpp.CppEmitter(mod).sources_gni(), expected_default)
+
+    custom_gni = emit_cpp.CppEmitter(mod, 'alt/My-Gen').sources_gni()
+    self.assertIn('\nalt_my_gen_sources = [\n', custom_gni)
+    self.assertIn('  "//alt/My-Gen/demo_host.h",\n', custom_gni)
+    self.assertNotIn('cobalt_wasm_gen_host_sources', custom_gni)
+
+
+class CppConstantsNestedArraysAndCommentsTest(unittest.TestCase):
+  """G6.6, G6.7, R16.35, G7.5: constants, nested-array locals, echoes."""
+
+  def test_constant_literals_and_float32_round_trip_g7_5(self):
+    idl = ('interface demo {\n'
+           'const int64_t MIN_I64 = -(1 << 63);\n'
+           'const int64_t MAX_I64 = (1 << 63) - 1;\n'
+           'const uint64_t OVER_I64 = 1 << 63;\n'
+           'const uint64_t MAX_U64 = (1 << 63) | ((1 << 63) - 1);\n'
+           'const double WHOLE_DBL = 4;\n'
+           'const string GREET = "hi";\n'
+           'const float MAX_FLOAT = '
+           '340282346638528859811704183484516925440.0;\n'
+           'const float NEG_MAX_FLOAT = '
+           '-340282346638528859811704183484516925440.0;\n'
+           'const float PREV_MAX_FLOAT = '
+           '340282326356119256160033759537265639424.0;\n'
+           'const float SUBNORMAL_MIN = '
+           '0.000000000000000000000000000000000000000000001401298464324817;\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    host_h = emit_cpp.CppEmitter(mod).files()['demo_host.h']
+
+    self.assertIn(
+        'inline constexpr int64_t COBALT_DEMO_MIN_I64 = '
+        '(-9223372036854775807 - 1);', host_h)
+    self.assertIn(
+        'inline constexpr int64_t COBALT_DEMO_MAX_I64 = 9223372036854775807;',
+        host_h)
+    self.assertIn(
+        'inline constexpr uint64_t COBALT_DEMO_OVER_I64 = '
+        '9223372036854775808u;', host_h)
+    self.assertIn(
+        'inline constexpr uint64_t COBALT_DEMO_MAX_U64 = '
+        '18446744073709551615u;', host_h)
+    self.assertIn('inline constexpr double COBALT_DEMO_WHOLE_DBL = 4.0;',
+                  host_h)
+    self.assertIn('inline constexpr std::string_view COBALT_DEMO_GREET = "hi";',
+                  host_h)
+
+    for decl in mod.interface('demo').of_kind('constant'):
+      if decl.type_name != 'float':
+        continue
+      cpp_m = re.search(
+          rf'inline constexpr float COBALT_DEMO_{decl.name} = ([^;]+);', host_h)
+      self.assertIsNotNone(cpp_m, host_h)
+      cpp_lit = cpp_m.group(1)
+      self.assertTrue(cpp_lit.endswith('f'), cpp_lit)
+      cpp_f32 = struct.unpack('<f', struct.pack('<f', float(cpp_lit[:-1])))[0]
+      self.assertEqual(cpp_f32, decl.value)
+
+  def test_nested_array_locals_and_clean_non_colliding_locals_r16_35(self):
+    idl = (
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'struct Note { string text; };\n'
+        'typedef ARRAY(string) Row;\n'
+        'typedef ARRAY(Row) Grid;\n'
+        'typedef void OkCb(string id, uint32_t header);\n'
+        'MODULE_IMPORT void imp(\n'
+        '    uint32_t import_scope, OkCb instance, Grid g, ARRAY(Note) ns);\n'
+        'MODULE_EXPORT void exp(string header, uint32_t instance, Grid g);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    glue = emit_cpp.CppEmitter(mod).files()['demo_glue.cc']
+
+    self.assertIn('uint32_t import_scope', glue)
+    self.assertIn('std::string_view header, uint32_t instance', glue)
+    # Depth 0 and depth 1 locals for `grid g` in import:
+    self.assertIn('base::span<const wire::Pair> g_wire_;', glue)
+    self.assertIn('auto* g_data_ =', glue)
+    self.assertIn('for (size_t i0_ = 0; i0_ < g_wire_.size(); ++i0_)', glue)
+    self.assertIn('base::span<const wire::Pair> g_wire1_;', glue)
+    self.assertIn('auto* g_data1_ =', glue)
+    self.assertIn('for (size_t i1_ = 0; i1_ < g_wire1_.size(); ++i1_)', glue)
+    self.assertIn('g_[i0_] = g1_;', glue)
+    # Array of indirect structs uses `uint32_t` index for address arithmetic:
+    self.assertIn('for (uint32_t i0_ = 0; i0_ < ns_wire_.size(); ++i0_)', glue)
+    # Depth 0 and depth 1 locals for `grid g` in export:
+    self.assertIn('auto* g_ = static_cast<wire::Pair*>(', glue)
+    self.assertIn('auto* g1_ = static_cast<wire::Pair*>(', glue)
+    self.assertIn('UNSAFE_BUFFERS(&g_[i0_])', glue)
+    self.assertIn('UNSAFE_BUFFERS(g1_[i1_]) = payload_.AppendString(', glue)
+
+  def test_comments_and_wrapped_echoes_g6_6_and_g6_7(self):
+    idl = ('#include "runtime.widl"\n'
+           '// Detached top comment.\n'
+           '\n'
+           '// Interface doc.\n'
+           'interface demo {\n'
+           '\n'
+           '// Detached inner comment.\n'
+           '\n'
+           '// Doc on var-array typedef is dropped.\n'
+           'typedef ARRAY(uint8_t) RawBuf;\n'
+           '// Constant doc.\n'
+           'const uint32_t LIMIT = 8; // max items\n'
+           '// Typedef doc.\n'
+           'typedef uint32_t Handle; // opaque\n'
+           '// Enum doc.\n'
+           'enum Mode {\n'
+           '  // Idle doc.\n'
+           '  IDLE = 0, // rest\n'
+           '  BUSY = 1 // active\n'
+           '};\n'
+           '// Struct doc.\n'
+           'struct Packet {\n'
+           '  // Field doc.\n'
+           '  uint32_t seq; // seq num\n'
+           '};\n'
+           '// Long import doc.\n'
+           'MODULE_IMPORT void long_function_name(\n'
+           '    ARRAY(uint32_t, 4) first_fixed_param,\n'
+           '    uint32_t second_param,\n'
+           '    uint32_t third_param);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    host_h = cpp['demo_host.h']
+    raw_h = cpp['demo_raw.h']
+
+    self.assertNotIn('Detached', host_h)
+    self.assertNotIn('var-array typedef is dropped', host_h)
+    for expected in (
+        '// Interface doc.',
+        '// Constant doc.',
+        '  // max items',
+        '// Typedef doc.',
+        '  // opaque',
+        '// Enum doc.',
+        '// Idle doc.',
+        '  // rest',
+        '  // active',
+        '// Struct doc.',
+        '// Field doc.',
+        '  // seq num',
+        '// Long import doc.',
+    ):
+      self.assertIn(expected, host_h)
+
+    # Raw header gets none of the G6.6 comments and no echoes (G6.7).
+    self.assertNotIn('Interface doc', raw_h)
+    self.assertNotIn('Long import doc', raw_h)
+    self.assertNotIn('MODULE_IMPORT', raw_h)
+
+    # A long echo is broken after commas of the parameter list (never inside
+    # `ARRAY(uint32_t, 4)`), and the next lines start under the first
+    # parameter. The second and the third parameter do not fit on one line of
+    # 80 columns, so each has its own.
+    prefix = '// MODULE_IMPORT void long_function_name('
+    under = '// ' + ' ' * (len(prefix) - 3)
+    expected_echo = (f'{prefix}ARRAY(uint32_t, 4) first_fixed_param,\n'
+                     f'{under}uint32_t second_param,\n'
+                     f'{under}uint32_t third_param);\n')
+    self.assertIn(expected_echo, host_h)
+    for line in expected_echo.split('\n'):
+      self.assertLessEqual(len(line), 80)
+
+  def test_echo_wrapping_cases_and_boundaries_g6_7(self):
+    # Case 1: short text, indented short text, and long text without '('.
+    self.assertEqual(
+        emit_common.echo('MODULE_IMPORT void stop();'),
+        ['// MODULE_IMPORT void stop();'])
+    self.assertEqual(
+        emit_common.echo('MODULE_EXPORT void stop();', indent=4),
+        ['    // MODULE_EXPORT void stop();'])
+    no_paren = 'const string LONG_CONST = "' + 'a' * 65 + '";'
+    self.assertGreater(len('// ' + no_paren), 80)
+    self.assertEqual(emit_common.echo(no_paren), ['// ' + no_paren])
+
+    # Case 2: boundary at width (80 cols stays on one line; 81 wraps lined up)
+    # and greedy parameter filling.
+    t80 = ('MODULE_IMPORT void f(uint32_t alpha_param, uint32_t ' + 'b' * 23 +
+           ');')
+    self.assertEqual(len('// ' + t80), 80)
+    self.assertEqual(emit_common.echo(t80), ['// ' + t80])
+    t81 = ('MODULE_IMPORT void f(uint32_t alpha_param, uint32_t ' + 'b' * 24 +
+           ');')
+    self.assertEqual(len('// ' + t81), 81)
+    self.assertEqual(
+        emit_common.echo(t81), [
+            '// MODULE_IMPORT void f(uint32_t alpha_param,',
+            '//                      uint32_t ' + 'b' * 24 + ');',
+        ])
+    self.assertEqual(
+        emit_common.echo('MODULE_IMPORT void f(uint32_t first_param, '
+                         'uint32_t second_param, uint32_t third_param);'), [
+                             '// MODULE_IMPORT void f(uint32_t first_param, '
+                             'uint32_t second_param,',
+                             '//                      uint32_t third_param);',
+                         ])
+
+    # Case 3: real drm.widl example at indent=0 and indent=4.
+    drm = (
+        'MODULE_IMPORT Handle create_system('
+        'string key_system, '
+        'SessionUpdateRequestCallback update_request_callback, '
+        'SessionUpdatedCallback session_updated_callback, '
+        'SessionKeyStatusesChangedCallback key_statuses_changed_callback, '
+        'ServerCertificateUpdatedCallback server_certificate_updated_callback, '
+        'SessionClosedCallback session_closed_callback);')
+    self.assertEqual(
+        emit_common.echo(drm), [
+            '// MODULE_IMPORT Handle create_system(',
+            '//     string key_system, '
+            'SessionUpdateRequestCallback update_request_callback,',
+            '//     SessionUpdatedCallback session_updated_callback,',
+            '//     SessionKeyStatusesChangedCallback '
+            'key_statuses_changed_callback,',
+            '//     ServerCertificateUpdatedCallback '
+            'server_certificate_updated_callback,',
+            '//     SessionClosedCallback session_closed_callback);',
+        ])
+    drm_ind4 = emit_common.echo(drm, indent=4)
+    self.assertEqual(drm_ind4, [
+        '    // MODULE_IMPORT Handle create_system(',
+        '    //     string key_system,',
+        '    //     SessionUpdateRequestCallback update_request_callback,',
+        '    //     SessionUpdatedCallback session_updated_callback,',
+        '    //     SessionKeyStatusesChangedCallback '
+        'key_statuses_changed_callback,',
+        '    //     ServerCertificateUpdatedCallback '
+        'server_certificate_updated_callback,',
+        '    //     SessionClosedCallback session_closed_callback);',
+    ])
+    for line in drm_ind4:
+      self.assertTrue(line.startswith('    // '), line)
+      self.assertLessEqual(len(line), 80, line)
+
+    # Boundary between case 2 (0 columns to spare) and case 3 (1 column over).
+    b_fit = ('MODULE_IMPORT void some_long_fn(uint32_t a, uint32_t ' +
+             'p' * 34 + ');')
+    b_over = ('MODULE_IMPORT void some_long_fn(uint32_t a, uint32_t ' +
+              'p' * 35 + ');')
+    res_fit = emit_common.echo(b_fit)
+    self.assertEqual(res_fit, [
+        '// MODULE_IMPORT void some_long_fn(uint32_t a,',
+        '//                                 uint32_t ' + 'p' * 34 + ');',
+    ])
+    self.assertEqual(len(res_fit[1]), 80)
+    self.assertEqual(
+        emit_common.echo(b_over), [
+            '// MODULE_IMPORT void some_long_fn(',
+            '//     uint32_t a, uint32_t ' + 'p' * 35 + ');',
+        ])
+
+  def test_echo_nested_parens_case4_and_properties_g6_7(self):
+    # Nested parentheses stay in one piece in both case 2 and case 3.
+    nested_c2 = ('MODULE_IMPORT void decrypt_block(uint32_t session_handle, '
+                 'ARRAY(uint8_t, 16) key, uint32_t offset);')
+    self.assertEqual(
+        emit_common.echo(nested_c2), [
+            '// MODULE_IMPORT void decrypt_block(uint32_t session_handle,',
+            '//                                  ARRAY(uint8_t, 16) key, '
+            'uint32_t offset);',
+        ])
+    nested_c3 = ('MODULE_IMPORT void decrypt_block(uint32_t session_handle, '
+                 'ServerCertificateUpdatedCallback callback_fn, '
+                 'ARRAY(uint8_t, 16) key);')
+    self.assertEqual(
+        emit_common.echo(nested_c3), [
+            '// MODULE_IMPORT void decrypt_block(',
+            '//     uint32_t session_handle, '
+            'ServerCertificateUpdatedCallback callback_fn,',
+            '//     ARRAY(uint8_t, 16) key);',
+        ])
+
+    # Case 4: parameter longer than a whole line splits on words; only a single
+    # word longer than `width` may exceed `width`.
+    long_type = 'VeryLongInterfaceCallbackTypeNameForTestingX'
+    long_name = 'very_long_parameter_name_for_word_wrap_test'
+    c4_words = f'MODULE_IMPORT void f({long_type} {long_name}, uint32_t x);'
+    res_words = emit_common.echo(c4_words)
+    self.assertEqual(res_words, [
+        '// MODULE_IMPORT void f(',
+        '//     ' + long_type,
+        '//     ' + long_name + ', uint32_t x);',
+    ])
+    for line in res_words:
+      self.assertLessEqual(len(line), 80, line)
+
+    huge_word = 'A' * 80
+    c4_huge = f'MODULE_IMPORT void f({huge_word} x);'
+    res_huge = emit_common.echo(c4_huge)
+    self.assertEqual(res_huge, [
+        '// MODULE_IMPORT void f(',
+        '//     ' + huge_word,
+        '//     x);',
+    ])
+    self.assertLessEqual(len(res_huge[0]), 80)
+    self.assertGreater(len(res_huge[1]), 80)
+    self.assertLessEqual(len(res_huge[2]), 80)
+
+    # Properties over varied inputs: no trailing whitespace and lossless
+    # reconstruction of `text`.
+    samples = [
+        ('MODULE_IMPORT void stop();', 0, 80),
+        ('const string LONG_CONST = "' + 'a' * 65 + '";', 0, 80),
+        (nested_c2, 0, 80),
+        (nested_c3, 0, 80),
+        (nested_c3, 4, 80),
+        (c4_words, 0, 80),
+        (c4_huge, 0, 80),
+        ('MODULE_IMPORT void zero_arg_with_very_long_name_xxxxxxxxxx();', 0,
+         40),
+    ]
+    for count in (1, 2, 5, 9):
+      params = ', '.join(f'uint32_t p{i}' for i in range(count))
+      samples.append((f'MODULE_IMPORT void gen_fn({params});', 0, 60))
+      samples.append((f'MODULE_EXPORT void gen_fn({params});', 4, 50))
+    for text, indent, width in samples:
+      lines = emit_common.echo(text, indent=indent, width=width)
+      prefix = ' ' * indent + '// '
+      pieces = []
+      for line in lines:
+        self.assertEqual(line, line.rstrip(), repr(line))
+        self.assertTrue(line.startswith(prefix), repr(line))
+        pieces.append(line[len(prefix):].lstrip(' '))
+      reconstructed = pieces[0]
+      for piece in pieces[1:]:
+        reconstructed += piece if reconstructed.endswith('(') else ' ' + piece
+      self.assertEqual(reconstructed, text)
+
+  def test_long_callback_import_echo_case_3_g6_7(self):
+    rt = testing_util.runtime_text('MODULE_EXPORT void run_v(uint32_t id);\n')
+    idl = (
+        '#include "runtime.widl"\n'
+        'interface drm {\n'
+        'typedef uint32_t Handle;\n'
+        'typedef void SessionUpdateRequestCallback();\n'
+        'typedef void SessionUpdatedCallback();\n'
+        'typedef void SessionKeyStatusesChangedCallback();\n'
+        'typedef void ServerCertificateUpdatedCallback();\n'
+        'typedef void SessionClosedCallback();\n'
+        'MODULE_IMPORT Handle create_system(\n'
+        '    string key_system,\n'
+        '    SessionUpdateRequestCallback update_request_callback,\n'
+        '    SessionUpdatedCallback session_updated_callback,\n'
+        '    SessionKeyStatusesChangedCallback key_statuses_changed_callback,\n'
+        '    ServerCertificateUpdatedCallback '
+        'server_certificate_updated_callback,\n'
+        '    SessionClosedCallback session_closed_callback);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_files({
+        'runtime.widl': rt,
+        'drm.widl': idl,
+    })
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    expected_echo = ('// MODULE_IMPORT Handle create_system(\n'
+                     '//     string key_system, '
+                     'SessionUpdateRequestCallback update_request_callback,\n'
+                     '//     SessionUpdatedCallback session_updated_callback,\n'
+                     '//     SessionKeyStatusesChangedCallback '
+                     'key_statuses_changed_callback,\n'
+                     '//     ServerCertificateUpdatedCallback '
+                     'server_certificate_updated_callback,\n'
+                     '//     SessionClosedCallback session_closed_callback);\n')
+    self.assertIn(expected_echo, cpp['drm_host.h'])
+    for name in ('drm_host.h', 'drm_glue.cc'):
+      for line in cpp[name].splitlines():
+        if line.lstrip().startswith('//'):
+          self.assertLessEqual(len(line), 80, f'{name}: {line}')
+
+  def test_const_of_typedef_emits_builtin_type_and_no_extra_include(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'typedef uint32_t Handle;\n'
+             'typedef Handle PlayerHandle;\n'
+             'typedef int64_t Ticks;\n'
+             'typedef double Seconds;\n'
+             'typedef float Ratio;\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'typedef uint32_t LocalHandle;\n'
+            'typedef LocalHandle DeepHandle;\n'
+            'const other::Handle CROSS = 7;\n'
+            'const other::PlayerHandle CROSS_CHAIN = 8;\n'
+            'const DeepHandle LOCAL_CHAIN = 9;\n'
+            'const other::Ticks NEG = -1;\n'
+            'const other::Seconds SEC = 2;\n'
+            'const other::Ratio RAT = 0.5;\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    host_h = emit_cpp.CppEmitter(mod).files()['demo_host.h']
+
+    # Constants use their underlying built-in C++ type, never the typedef alias.
+    self.assertIn('inline constexpr uint32_t COBALT_DEMO_CROSS = 7;', host_h)
+    self.assertIn('inline constexpr uint32_t COBALT_DEMO_CROSS_CHAIN = 8;',
+                  host_h)
+    self.assertIn('inline constexpr uint32_t COBALT_DEMO_LOCAL_CHAIN = 9;',
+                  host_h)
+    self.assertIn('inline constexpr int64_t COBALT_DEMO_NEG = -1;', host_h)
+    self.assertIn('inline constexpr double COBALT_DEMO_SEC = 2.0;', host_h)
+    self.assertIn('inline constexpr float COBALT_DEMO_RAT = 0.5f;', host_h)
+    self.assertNotIn('CobaltOther', host_h)
+    self.assertEqual(_extract_includes(host_h), ['<stdint.h>'])
+
+  def test_multiword_camel_enum_and_callback_names_and_echo(self):
+    idl = ('#include "runtime.widl"\n'
+           'interface player {\n'
+           'enum VideoCodec { H264 = 0, VP9 = 1 };\n'
+           'typedef void ErrorCallback(uint32_t code);\n'
+           'MODULE_IMPORT void set_codec(VideoCodec codec,\n'
+           '                             ErrorCallback on_error);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_files({
+        'runtime.widl': testing_util.runtime_text(),
+        'player.widl': idl,
+    })
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    host_h = cpp['player_host.h']
+    glue_cc = cpp['player_glue.cc']
+
+    self.assertIn(
+        'enum CobaltPlayerVideoCodec : uint32_t {\n'
+        'COBALT_PLAYER_VIDEO_CODEC_H264 = 0,\n'
+        'COBALT_PLAYER_VIDEO_CODEC_VP9 = 1,\n'
+        '};', host_h)
+    self.assertIn(
+        '// typedef void ErrorCallback(uint32_t code);\n'
+        'using CobaltPlayerErrorCallback =', host_h)
+    self.assertIn(
+        '// MODULE_IMPORT void set_codec(VideoCodec codec, '
+        'ErrorCallback on_error);', host_h)
+    self.assertIn(
+        'void RunCobaltPlayerErrorCallback('
+        'const WasmEnvPtr& env_, uint32_t id_, uint32_t code)', glue_cc)
+    self.assertIn('base::BindRepeating(&RunCobaltPlayerErrorCallback,', glue_cc)
+
+
+class CppGlueOfBasicInterfaceTest(unittest.TestCase):
+  """The glue of `testing_util.BASIC_IDL`, function by function (16.9)."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.BASIC_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.files = emit_cpp.CppEmitter(mod).files()
+    cls.glue = cls.files['demo_glue.cc']
+
+  def test_raw_function_of_an_import_checks_and_converts_each_argument(self):
+    self.assertIn(
+        'uint32_t cobalt_demo_load(WasmEnv& env, uint32_t url, '
+        'uint32_t url_len, uint32_t data, uint32_t data_count, uint32_t out, '
+        'uint32_t buffer, uint32_t buffer_count, uint32_t s, uint32_t cb) {\n'
+        'auto import_scope_ = env.BeginImport();\n'
+        # A string: checked, and passed as a view.
+        'std::string_view url_;\n'
+        'if (!GuestString(env, url, url_len, &url_)) { return 0; }\n'
+        # An array of plain elements: in place, and const.
+        'base::span<const uint8_t> data_;\n'
+        'if (!GuestArray(env, data, data_count, &data_)) { return 0; }\n'
+        # `T*`: the guest's value, in place.
+        'CobaltDemoInfo* out_;\n'
+        'if (!GuestValue(env, out, &out_)) { return 0; }\n'
+        # `ARRAY(T)*`: the guest's buffer, not const.
+        'base::span<uint32_t> buffer_;\n'
+        'if (!GuestArray(env, buffer, buffer_count, &buffer_)) { return 0; }\n'
+        # An enum is cast, a callback is bound to its id, and a bool result
+        # becomes 1 or 0.
+        'return cobalt::wasm::cobalt_demo_load(env.GetWeakPtr(), url_, data_, '
+        'out_, buffer_, static_cast<CobaltDemoState>(s), '
+        'base::BindRepeating(&RunCobaltDemoReadyCallback, env.GetWeakPtr(), '
+        'cb)) ? 1 : 0;\n'
+        '}\n',
+        self.glue)
+
+  def test_raw_functions_of_imports_with_an_enum_result_and_with_none(self):
+    self.assertIn(
+        'uint32_t cobalt_demo_get_state(WasmEnv& env) {\n'
+        'auto import_scope_ = env.BeginImport();\n'
+        'return static_cast<uint32_t>('
+        'cobalt::wasm::cobalt_demo_get_state(env.GetWeakPtr()));\n'
+        '}\n', self.glue)
+    self.assertIn(
+        'void cobalt_demo_stop(WasmEnv& env) {\n'
+        'auto import_scope_ = env.BeginImport();\n'
+        'cobalt::wasm::cobalt_demo_stop(env.GetWeakPtr());\n'
+        '}\n', self.glue)
+
+  def test_export_with_a_payload_and_the_zero_value_of_an_enum(self):
+    self.assertIn(
+        'CobaltDemoState cobalt_demo_on_event(const WasmEnvPtr& env, '
+        'std::string_view name, CobaltDemoState s, '
+        'base::span<const CobaltDemoInfo> infos) {\n'
+        'WasmEnv* instance_ = env.get();\n'
+        # A dead instance: the zero value (R16.26).
+        'if (!instance_) { return static_cast<CobaltDemoState>(0); }\n'
+        'auto export_scope_ = instance_->BeginExport();\n'
+        'struct Header_ {\n'
+        'wire::Pair name;\n'
+        'CobaltDemoState s;\n'
+        'wire::Pair infos;\n'
+        '};\n'
+        'static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);\n'
+        'Payload& payload_ = instance_->export_payload();\n'
+        'auto* header_ = static_cast<Header_*>('
+        'payload_.AllocateHeader(sizeof(Header_)));\n'
+        'header_->name = payload_.AppendString(name);\n'
+        'header_->s = s;\n'
+        'header_->infos = payload_.AppendArray(infos.data(), infos.size(), '
+        'sizeof(CobaltDemoInfo));\n'
+        'return static_cast<CobaltDemoState>('
+        'raw::cobalt_demo_on_event(*instance_, payload_.size()));\n'
+        '}\n',
+        self.glue)
+
+  def test_export_with_scalars_and_the_zero_value_of_a_bool(self):
+    self.assertIn(
+        'bool cobalt_demo_on_tick(const WasmEnvPtr& env, uint32_t n) {\n'
+        'WasmEnv* instance_ = env.get();\n'
+        'if (!instance_) { return false; }\n'
+        'auto export_scope_ = instance_->BeginExport();\n'
+        'return raw::cobalt_demo_on_tick(*instance_, n) != 0;\n'
+        '}\n', self.glue)
+
+  def test_float_constant_with_a_whole_value(self):
+    self.assertIn('inline constexpr float COBALT_DEMO_WHOLE = 4.0f;',
+                  self.files['demo_host.h'])
+
+
+class CppAlignasAndTestdataTest(unittest.TestCase):
+  """R16.11 `alignas(8)`, `static_assert`s, and `testdata/zoo` & `wide`."""
+
+  _RT = testing_util.runtime_text(
+      'MODULE_EXPORT uint64_t run_ji(uint32_t id, uint32_t a0);\n'
+      'MODULE_EXPORT void run_vjd(uint32_t id, uint64_t a0, double a1);\n')
+
+  _IDL = (
+      '#include "runtime.widl"\n'
+      'interface demo {\n'
+      'const int64_t C_I64 = -42;\n'
+      'const uint64_t C_U64 = 42;\n'
+      'const double C_F64 = 1.5;\n'
+      'const uint32_t C_U32 = 7;\n'
+      'const float C_F32 = 2.5;\n'
+      'enum Mode { FAST = 0, SLOW = 1 };\n'
+      'typedef int64_t Time;\n'
+      'typedef Time Later;\n'
+      'typedef uint32_t Count32;\n'
+      'typedef ARRAY(uint64_t, 3) Triple;\n'
+      'typedef ARRAY(Triple, 2) Grid;\n'
+      'typedef ARRAY(uint32_t, 2) Pair32;\n'
+      'typedef ARRAY(uint64_t) Span64;\n'
+      'struct SmallPlain { uint32_t x; float y; };\n'
+      'struct WideBox { bool tag; int64_t val; };\n'
+      'typedef ARRAY(WideBox, 2) TwoBoxes;\n'
+      'struct SmallInd { string label; uint32_t code; };\n'
+      'struct WideInd { string label; double score; };\n'
+      'struct AllPlain {\n'
+      '  int32_t m_i32;\n'
+      '  uint32_t m_u32;\n'
+      '  Count32 m_td_u32;\n'
+      '  float m_f32;\n'
+      '  bool m_bool;\n'
+      '  Mode m_enum;\n'
+      '  ARRAY(uint8_t, 3) m_arr_u8;\n'
+      '  ARRAY(uint32_t, 2) m_arr_u32;\n'
+      '  Pair32 m_td_arr_u32;\n'
+      '  ARRAY(Mode, 2) m_arr_enum;\n'
+      '  SmallPlain m_small_struct;\n'
+      '  WideBox m_wide_struct;\n'
+      '  ARRAY(SmallPlain, 2) m_arr_small_struct;\n'
+      '  ARRAY(WideBox, 2) m_arr_wide_struct;\n'
+      '  TwoBoxes m_td_arr_wide_struct;\n'
+      '  int64_t w_i64;\n'
+      '  uint64_t w_u64;\n'
+      '  double w_f64;\n'
+      '  Time w_td_i64;\n'
+      '  Later w_td_chain;\n'
+      '  ARRAY(int64_t, 2) w_arr_i64;\n'
+      '  ARRAY(uint64_t, 2) w_arr_u64;\n'
+      '  ARRAY(double, 2) w_arr_f64;\n'
+      '  ARRAY(Later, 2) w_arr_td;\n'
+      '  Triple w_td_arr;\n'
+      '  Grid w_td_nested;\n'
+      '};\n'
+      'struct AllIndirect {\n'
+      '  int32_t m_i32;\n'
+      '  uint32_t m_u32;\n'
+      '  float m_f32;\n'
+      '  bool m_bool;\n'
+      '  Mode m_enum;\n'
+      '  string m_str;\n'
+      '  ARRAY(uint32_t) m_var_u32;\n'
+      '  ARRAY(int64_t) m_var_i64;\n'
+      '  ARRAY(double) m_var_f64;\n'
+      '  Span64 m_td_var_u64;\n'
+      '  SmallPlain m_small_struct;\n'
+      '  WideBox m_wide_struct;\n'
+      '  ARRAY(WideBox, 2) m_arr_wide_struct;\n'
+      '  SmallInd m_small_ind;\n'
+      '  WideInd m_wide_ind;\n'
+      '  int64_t w_i64;\n'
+      '  uint64_t w_u64;\n'
+      '  double w_f64;\n'
+      '  Time w_td_i64;\n'
+      '  Later w_td_chain;\n'
+      '  ARRAY(double, 2) w_arr_f64;\n'
+      '  ARRAY(Later, 2) w_arr_td;\n'
+      '  Triple w_td_arr;\n'
+      '  Grid w_td_nested;\n'
+      '};\n'
+      'typedef void PayloadCb(\n'
+      '  uint32_t m_u32, float m_f32, bool m_bool, Mode m_enum, string m_str,\n'
+      '  ARRAY(int64_t) m_var_i64, Span64 m_td_var_u64,\n'
+      '  WideBox m_wide_struct, ARRAY(WideBox, 2) m_arr_wide_struct,\n'
+      '  WideInd m_wide_ind, int64_t w_i64, uint64_t w_u64, double w_f64,\n'
+      '  Time w_td_i64, Later w_td_chain, ARRAY(double, 2) w_arr_f64,\n'
+      '  Triple w_td_arr, Grid w_td_nested);\n'
+      'typedef int64_t ScalarPayloadCb(\n'
+      '  uint32_t m_u32, int64_t w_i64, bool m_bool, uint64_t w_u64,\n'
+      '  float m_f32, double w_f64);\n'
+      'typedef void NoPayloadCb(int64_t a, double b);\n'
+      'MODULE_IMPORT int64_t imp(\n'
+      '  int64_t a, uint64_t b, double c, Time d, Triple e, Grid f,\n'
+      '  WideBox g, AllIndirect h, ARRAY(int64_t) xs,\n'
+      '  int64_t* out_i64, double* out_f64, Triple* out_triple,\n'
+      '  WideBox* out_box, ARRAY(uint64_t)* out_buf,\n'
+      '  PayloadCb cb1, ScalarPayloadCb cb2, NoPayloadCb cb3);\n'
+      'MODULE_EXPORT void exp_payload(\n'
+      '  uint32_t m_u32, float m_f32, bool m_bool, Mode m_enum, string m_str,\n'
+      '  ARRAY(int64_t) m_var_i64, Span64 m_td_var_u64,\n'
+      '  WideBox m_wide_struct, ARRAY(WideBox, 2) m_arr_wide_struct,\n'
+      '  WideInd m_wide_ind, int64_t w_i64, uint64_t w_u64, double w_f64,\n'
+      '  Time w_td_i64, Later w_td_chain, ARRAY(double, 2) w_arr_f64,\n'
+      '  Triple w_td_arr, Grid w_td_nested);\n'
+      'MODULE_EXPORT double exp_scalars(int64_t a, uint64_t b, double c);\n'
+      '}\n')
+
+  def _assert_w_vs_m_rule(self, fields):
+    self.assertTrue(any(k.startswith('w_') for k in fields), fields)
+    self.assertTrue(any(k.startswith('m_') for k in fields), fields)
+    for name, decl in fields.items():
+      if name.startswith('w_'):
+        self.assertTrue(
+            decl.startswith('alignas(8) '),
+            f'Expected alignas(8) on {name}: {decl}')
+      elif name.startswith('m_'):
+        self.assertNotIn('alignas', decl, f'Unexpected alignas on {name}')
+      else:
+        self.fail(f'Unclassified field {name}: {decl}')
+
+  def test_alignas_placement_in_api_structs_wire_structs_and_headers(self):
+    mod, rep = testing_util.analyze_idl(self._IDL, runtime_idl=self._RT)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    self.assertEqual(rep.diagnostics, [])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    host_h = cpp['demo_host.h']
+    raw_h = cpp['demo_raw.h']
+    glue_cc = cpp['demo_glue.cc']
+
+    plain_fields = _extract_struct_fields(host_h, 'struct CobaltDemoAllPlain {')
+    self.assertEqual(len(plain_fields), 26)
+    self._assert_w_vs_m_rule(plain_fields)
+
+    ind_fields = _extract_struct_fields(host_h,
+                                        'struct CobaltDemoAllIndirect {')
+    self.assertEqual(len(ind_fields), 24)
+    for name, decl in ind_fields.items():
+      self.assertNotIn('alignas', decl, f'Indirect API field {name}: {decl}')
+    self.assertNotIn('static_assert(sizeof(CobaltDemoAllIndirect)', host_h)
+    self.assertIn(
+        'static_assert(sizeof(CobaltDemoWideBox) == 16 && '
+        'alignof(CobaltDemoWideBox) == 8);', host_h)
+    self.assertIn('static_assert(offsetof(CobaltDemoWideBox, val) == 8);',
+                  host_h)
+
+    wire_fields = _extract_struct_fields(raw_h,
+                                         'struct CobaltDemoAllIndirect {')
+    self.assertEqual(len(wire_fields), 24)
+    self._assert_w_vs_m_rule(wire_fields)
+    self.assertIn(
+        'static_assert(sizeof(CobaltDemoWideInd) == 16 && '
+        'alignof(CobaltDemoWideInd) == 8);', raw_h)
+
+    exp_hdr = _extract_header_fields_in_function(
+        glue_cc, 'void cobalt_demo_exp_payload(')
+    self.assertEqual(len(exp_hdr), 18)
+    self._assert_w_vs_m_rule(exp_hdr)
+    cb_hdr = _extract_header_fields_in_function(glue_cc,
+                                                'void RunCobaltDemoPayloadCb(')
+    self.assertEqual(cb_hdr, exp_hdr)
+    scalar_cb_hdr = _extract_header_fields_in_function(
+        glue_cc, 'int64_t RunCobaltDemoScalarPayloadCb(')
+    self.assertEqual(len(scalar_cb_hdr), 6)
+    self._assert_w_vs_m_rule(scalar_cb_hdr)
+
+    self.assertEqual(host_h.count('alignas'), 12)
+    self.assertEqual(raw_h.count('alignas'), 10)
+    self.assertEqual(glue_cc.count('alignas'), 19)
+
+  def test_non_member_declarations_never_use_alignas(self):
+    mod, rep = testing_util.analyze_idl(self._IDL, runtime_idl=self._RT)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    host_h = cpp['demo_host.h']
+    # `alignas` is on members of structs only: a line that has it is one
+    # member, `alignas(8) <type> <name>;`, and nothing else has it.
+    member = re.compile(r'^alignas\(8\) [\w:<>, ]+ \w+;( *//.*)?$')
+    for name in ('demo_host.h', 'demo_raw.h', 'demo_glue.cc'):
+      for line in cpp[name].splitlines():
+        if 'alignas' in line:
+          self.assertRegex(line.strip(), member, name)
+    self.assertIn('using CobaltDemoTriple = std::array<uint64_t, 3>;', host_h)
+    self.assertIn(
+        'double cobalt_demo_exp_scalars(const WasmEnvPtr& env, int64_t a, '
+        'uint64_t b, double c);', host_h)
+    self.assertIn(
+        'double cobalt_demo_exp_scalars(WasmEnv& env, uint64_t a, uint64_t b, '
+        'double c);', cpp['demo_raw.h'])
+
+  def test_direct_nested_fixed_array_without_typedef_gets_alignas(self):
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'struct MatPlain {\n'
+           '  bool flag;\n'
+           '  ARRAY(ARRAY(int64_t, 2), 3) cells;\n'
+           '  ARRAY(ARRAY(uint32_t, 2), 3) narrow;\n'
+           '};\n'
+           'struct MatInd {\n'
+           '  string tag;\n'
+           '  ARRAY(ARRAY(double, 2), 2) weights;\n'
+           '};\n'
+           'typedef void MatCb(bool flag, ARRAY(ARRAY(uint64_t, 2), 2) grid);\n'
+           'MODULE_IMPORT void take_cb(MatCb cb);\n'
+           'MODULE_EXPORT void send_mat('
+           'bool flag, ARRAY(ARRAY(double, 3), 2) grid);\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl, runtime_idl=self._RT)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    cpp = emit_cpp.CppEmitter(mod).files()
+    self.assertEqual(
+        _extract_struct_fields(cpp['demo_host.h'],
+                               'struct CobaltDemoMatPlain {'),
+        {
+            'flag': 'bool flag;',
+            'cells': 'alignas(8) std::array<std::array<int64_t, 2>, 3> cells;',
+            'narrow': 'std::array<std::array<uint32_t, 2>, 3> narrow;',
+        })
+    self.assertEqual(
+        _extract_struct_fields(cpp['demo_raw.h'], 'struct CobaltDemoMatInd {'),
+        {
+            'tag':
+                'Pair tag;',
+            'weights':
+                'alignas(8) std::array<std::array<double, 2>, 2> weights;',
+        })
+    self.assertEqual(
+        _extract_header_fields_in_function(cpp['demo_glue.cc'],
+                                           'void RunCobaltDemoMatCb('),
+        {
+            'flag': 'bool flag;',
+            'grid': 'alignas(8) std::array<std::array<uint64_t, 2>, 2> grid;',
+        })
+    self.assertEqual(
+        _extract_header_fields_in_function(cpp['demo_glue.cc'],
+                                           'void cobalt_demo_send_mat('),
+        {
+            'flag': 'bool flag;',
+            'grid': 'alignas(8) std::array<std::array<double, 3>, 2> grid;',
+        })
+
+  def test_zoo_and_wide_cpp_emission(self):
+    zoo_mod, zoo_rep = testing_util.analyze_zoo()
+    self.assertIsNotNone(zoo_mod, [d.format() for d in zoo_rep.diagnostics])
+    zoo_cpp = emit_cpp.CppEmitter(zoo_mod).files()
+    self.assertEqual(
+        sorted(zoo_cpp.keys()), [
+            'runtime_host.h',
+            'runtime_raw.h',
+            'shapes_glue.cc',
+            'shapes_host.h',
+            'shapes_raw.h',
+            'zoo_glue.cc',
+            'zoo_host.h',
+            'zoo_raw.h',
+        ])
+    self.assertIn('(-9223372036854775807 - 1)', zoo_cpp['zoo_host.h'])
+    self.assertIn('18446744073709551615u', zoo_cpp['zoo_host.h'])
+    self.assertIn('1e+17', zoo_cpp['zoo_host.h'])
+    # 3-level nested array `cube` (`ARRAY(ARRAY(ARRAY(string)))`):
+    self.assertIn('cube_wire2_', zoo_cpp['zoo_glue.cc'])
+    self.assertIn('for (size_t i2_ = 0;', zoo_cpp['zoo_glue.cc'])
+    self.assertIn('RunCobaltShapesSeekCallback', zoo_cpp['zoo_glue.cc'])
+    for text in zoo_cpp.values():
+      self.assertNotIn('arena.h', text)
+
+    wide_mod, wide_rep = testing_util.analyze_wide()
+    self.assertIsNotNone(wide_mod, [d.format() for d in wide_rep.diagnostics])
+    wide_cpp = emit_cpp.CppEmitter(wide_mod).files()
+    plain_f = _extract_struct_fields(wide_cpp['wide_host.h'],
+                                     'struct CobaltWidePlain {')
+    for wide_field in ('b', 'd', 'f', 'h', 'j', 'l', 'n', 'p', 'r'):
+      self.assertTrue(plain_f[wide_field].startswith('alignas(8) '), wide_field)
+    outer_f = _extract_struct_fields(wide_cpp['wide_host.h'],
+                                     'struct CobaltWideOuter {')
+    # Struct members get alignment from their own members, so no `alignas(8)`.
+    self.assertNotIn('alignas', outer_f['inner'])
+    self.assertNotIn('alignas', outer_f['two'])
+
+
+if __name__ == '__main__':
+  unittest.main()
