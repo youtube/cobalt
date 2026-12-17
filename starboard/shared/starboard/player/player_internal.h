@@ -63,9 +63,7 @@ struct SbPlayerPrivate {
   // Returns the player's video frame counters, or std::nullopt if none are
   // available (for example, audio-only players).
   virtual std::optional<starboard::PlayerMetricsState::Snapshot>
-  GetVideoFrameMetrics() const {
-    return std::nullopt;
-  }
+  GetVideoFrameMetrics() const = 0;
 };
 
 namespace starboard {

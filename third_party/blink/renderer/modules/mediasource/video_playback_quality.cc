@@ -30,6 +30,7 @@
 
 #include "third_party/blink/renderer/modules/mediasource/video_playback_quality.h"
 
+#include "build/build_config.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
@@ -37,6 +38,7 @@
 
 namespace blink {
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
 VideoPlaybackQuality::VideoPlaybackQuality(
     const Document& document,
     unsigned total_video_frames,
@@ -44,7 +46,8 @@ VideoPlaybackQuality::VideoPlaybackQuality(
     unsigned corrupted_video_frames,
     std::optional<uint64_t> decoded_video_frames,
     std::optional<uint64_t> presented_video_frames,
-    std::optional<uint8_t> presented_video_frames_accuracy)
+    std::optional<media::StarboardPresentedFramesAccuracy>
+        presented_video_frames_accuracy)
     : creation_time_(0),
       total_video_frames_(total_video_frames),
       dropped_video_frames_(dropped_video_frames),
@@ -52,9 +55,10 @@ VideoPlaybackQuality::VideoPlaybackQuality(
       decoded_video_frames_(decoded_video_frames),
       presented_video_frames_(presented_video_frames),
       presented_video_frames_accuracy_(presented_video_frames_accuracy) {
-  if (document.domWindow())
+  if (document.domWindow()) {
     creation_time_ =
         DOMWindowPerformance::performance(*(document.domWindow()))->now();
+  }
 }
 
 String VideoPlaybackQuality::PresentedVideoFramesAccuracy() const {
@@ -62,17 +66,30 @@ String VideoPlaybackQuality::PresentedVideoFramesAccuracy() const {
       !presented_video_frames_accuracy_.has_value()) {
     return String();
   }
-  // Matches StarboardExtensionPresentedFramesAccuracy in
-  // starboard/extension/experimental/player_metrics.h (1 = Exact,
-  // 2 = LowerBound).
   switch (*presented_video_frames_accuracy_) {
-    case 1:
+    case media::StarboardPresentedFramesAccuracy::kExact:
       return String("exact");
-    case 2:
+    case media::StarboardPresentedFramesAccuracy::kLowerBound:
       return String("lower-bound");
-    default:
+    case media::StarboardPresentedFramesAccuracy::kUnknown:
       return String();
   }
+  return String();
 }
+#else
+VideoPlaybackQuality::VideoPlaybackQuality(const Document& document,
+                                           unsigned total_video_frames,
+                                           unsigned dropped_video_frames,
+                                           unsigned corrupted_video_frames)
+    : creation_time_(0),
+      total_video_frames_(total_video_frames),
+      dropped_video_frames_(dropped_video_frames),
+      corrupted_video_frames_(corrupted_video_frames) {
+  if (document.domWindow()) {
+    creation_time_ =
+        DOMWindowPerformance::performance(*(document.domWindow()))->now();
+  }
+}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 }  // namespace blink

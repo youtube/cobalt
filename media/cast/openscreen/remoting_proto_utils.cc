@@ -13,6 +13,7 @@
 #include "base/time/time.h"
 #include "base/types/optional_util.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "media/base/encryption_scheme.h"
 #include "media/base/timestamp_constants.h"
 #include "media/cast/openscreen/remoting_proto_enum_utils.h"
@@ -321,11 +322,14 @@ void ConvertProtoToPipelineStatistics(
 
   // These fields are not used by the rpc field.
   stats->video_frames_decoded_power_efficient = 0;
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   stats->has_starboard_decoded_video_frames = false;
   stats->has_starboard_presented_video_frames = false;
-  stats->starboard_presented_video_frames_accuracy = 0u;
+  stats->starboard_presented_video_frames_accuracy =
+      media::StarboardPresentedFramesAccuracy::kUnknown;
   stats->starboard_decoded_video_frames = 0u;
   stats->starboard_presented_video_frames = 0u;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // The following fields were added after the initial message definition. Check
   // that sender provided the values.

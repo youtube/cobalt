@@ -60,21 +60,6 @@ namespace {
 using ::jni_zero::AttachCurrentThread;
 using ::testing::Optional;
 
-// Copies a PlayerMetricsState snapshot into separate values for assertions.
-void ReadMetrics(const PlayerMetricsState& metrics_state,
-                 uint64_t* decoded,
-                 bool* has_decoded,
-                 uint64_t* presented,
-                 bool* has_presented,
-                 uint8_t* presented_accuracy) {
-  const PlayerMetricsState::Snapshot snapshot = metrics_state.Read();
-  *decoded = snapshot.decoded_video_frames;
-  *has_decoded = snapshot.has_decoded_video_frames;
-  *presented = snapshot.presented_video_frames;
-  *has_presented = snapshot.has_presented_video_frames;
-  *presented_accuracy = snapshot.presented_video_frames_accuracy;
-}
-
 const VideoStreamInfo kDefaultVideoStreamInfo = [] {
   VideoStreamInfo info;
   info.codec = kSbMediaVideoCodecH264;
@@ -2386,23 +2371,20 @@ TEST_F(MediaCodecVideoDecoderTest,
                                    [&] { return received_frames == 1; }));
   }
 
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t presented_accuracy = 0;
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 1u);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_EQ(metrics.decoded_video_frames, 1u);
+  }
 
   // Reset() tears down and resets decoded_output_frames_ to 0, while
   // PlayerMetricsState::decoded_video_frames_ must stay strictly monotonic.
   decoder_->Reset();
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 1u);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_EQ(metrics.decoded_video_frames, 1u);
+  }
 
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20000, 512)});
   FakeMediaCodec* recreated_codec = GetFakeVideoCodec();
@@ -2417,10 +2399,11 @@ TEST_F(MediaCodecVideoDecoderTest,
                                    [&] { return received_frames == 2; }));
   }
 
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 2u);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_EQ(metrics.decoded_video_frames, 2u);
+  }
   EXPECT_FALSE(error_called_);
 }
 
@@ -2448,18 +2431,12 @@ TEST_F(MediaCodecVideoDecoderTest,
   ASSERT_TRUE(result);
   decoder_ = std::move(result.value());
 
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t presented_accuracy = 99;
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 0u);
-  EXPECT_FALSE(has_presented);
-  EXPECT_EQ(presented, 0u);
-  EXPECT_EQ(presented_accuracy,
+  const auto metrics = metrics_state.Read();
+  EXPECT_TRUE(metrics.has_decoded_video_frames);
+  EXPECT_EQ(metrics.decoded_video_frames, 0u);
+  EXPECT_FALSE(metrics.has_presented_video_frames);
+  EXPECT_EQ(metrics.presented_video_frames, 0u);
+  EXPECT_EQ(metrics.presented_video_frames_accuracy,
             kStarboardExtensionPresentedFramesAccuracyUnknown);
 }
 
@@ -2494,18 +2471,12 @@ TEST_F(MediaCodecVideoDecoderTest,
   fake_codec->SimulateFrameRendered(1000);
   fake_codec->SimulateFrameRendered(2000);
 
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t presented_accuracy = 99;
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_FALSE(has_decoded);
-  EXPECT_EQ(decoded, 0u);
-  EXPECT_TRUE(has_presented);
-  EXPECT_EQ(presented, 2u);
-  EXPECT_EQ(presented_accuracy,
+  const auto metrics = metrics_state.Read();
+  EXPECT_FALSE(metrics.has_decoded_video_frames);
+  EXPECT_EQ(metrics.decoded_video_frames, 0u);
+  EXPECT_TRUE(metrics.has_presented_video_frames);
+  EXPECT_EQ(metrics.presented_video_frames, 2u);
+  EXPECT_EQ(metrics.presented_video_frames_accuracy,
             android_get_device_api_level() >= 34
                 ? kStarboardExtensionPresentedFramesAccuracyExact
                 : kStarboardExtensionPresentedFramesAccuracyUnknown);
@@ -2541,16 +2512,10 @@ TEST_F(MediaCodecVideoDecoderTest,
   fake_codec->SimulateFrameRendered(10000);
   fake_codec->SimulateFrameRendered(20000);
 
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t presented_accuracy = 0;
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_TRUE(has_presented);
-  EXPECT_EQ(presented, 2u);
+  const auto metrics = metrics_state.Read();
+  EXPECT_TRUE(metrics.has_decoded_video_frames);
+  EXPECT_TRUE(metrics.has_presented_video_frames);
+  EXPECT_EQ(metrics.presented_video_frames, 2u);
 }
 
 TEST_F(MediaCodecVideoDecoderTest,
@@ -2705,18 +2670,12 @@ TEST_F(MediaCodecVideoDecoderTest,
   // presentedVideoFrames must stay unlatched and zero.
   fake_codec->SimulateFrameRendered(10000);
 
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t presented_accuracy = 99;
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &presented_accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 1u);
-  EXPECT_FALSE(has_presented);
-  EXPECT_EQ(presented, 0u);
-  EXPECT_EQ(presented_accuracy,
+  const auto metrics = metrics_state.Read();
+  EXPECT_TRUE(metrics.has_decoded_video_frames);
+  EXPECT_EQ(metrics.decoded_video_frames, 1u);
+  EXPECT_FALSE(metrics.has_presented_video_frames);
+  EXPECT_EQ(metrics.presented_video_frames, 0u);
+  EXPECT_EQ(metrics.presented_video_frames_accuracy,
             kStarboardExtensionPresentedFramesAccuracyUnknown);
   EXPECT_FALSE(error_called_);
 
@@ -2747,50 +2706,55 @@ TEST_F(MediaCodecVideoDecoderTest, PlayerMetricsAccuracyClassificationRules) {
 TEST_F(MediaCodecVideoDecoderTest,
        PlayerMetricsStateAccuracyLatchAndPublishInvariant) {
   PlayerMetricsState metrics_state;
-  uint64_t decoded = 0;
-  bool has_decoded = false;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t accuracy = 99;
 
   // Before has_presented is true, Read() must report Unknown regardless of
   // accuracy stored ahead of publication.
   metrics_state.SetPresentedFramesAccuracy(
       kStarboardExtensionPresentedFramesAccuracyExact);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_FALSE(has_presented);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyUnknown);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_FALSE(metrics.has_presented_video_frames);
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyUnknown);
+  }
 
   // Publishing has_presented exposes the previously stored Exact accuracy.
   metrics_state.SetHasPresentedVideoFrames(true);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_TRUE(has_presented);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_presented_video_frames);
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyExact);
+  }
 
   // LowerBound latches monotonically and cannot be downgraded back to Exact or
   // Unknown.
   metrics_state.SetPresentedFramesAccuracy(
       kStarboardExtensionPresentedFramesAccuracyUnknown);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyExact);
+  }
 
   // Out-of-range values (> kMaxPresentedFramesAccuracy) must be rejected so
   // they cannot poison the monotonic CAS latch.
   metrics_state.SetPresentedFramesAccuracy(
       PlayerMetricsState::kMaxPresentedFramesAccuracy + 1);
   metrics_state.SetPresentedFramesAccuracy(255);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyExact);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyExact);
+  }
 
   metrics_state.SetPresentedFramesAccuracy(
       kStarboardExtensionPresentedFramesAccuracyLowerBound);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  }
 
   metrics_state.SetPresentedFramesAccuracy(
       kStarboardExtensionPresentedFramesAccuracyExact);
@@ -2798,9 +2762,11 @@ TEST_F(MediaCodecVideoDecoderTest,
       kStarboardExtensionPresentedFramesAccuracyUnknown);
   metrics_state.SetPresentedFramesAccuracy(
       PlayerMetricsState::kMaxPresentedFramesAccuracy + 1);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
+              kStarboardExtensionPresentedFramesAccuracyLowerBound);
+  }
 }
 
 TEST_F(MediaCodecVideoDecoderTest,
@@ -2831,13 +2797,9 @@ TEST_F(MediaCodecVideoDecoderTest,
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
 
-    uint64_t decoded = 0, presented = 0;
-    bool has_decoded = false, has_presented = false;
-    uint8_t accuracy = 99;
-    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
-                &has_presented, &accuracy);
-    EXPECT_TRUE(has_presented);
-    EXPECT_EQ(accuracy,
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_presented_video_frames);
+    EXPECT_EQ(metrics.presented_video_frames_accuracy,
               is_api_34_plus
                   ? kStarboardExtensionPresentedFramesAccuracyExact
                   : kStarboardExtensionPresentedFramesAccuracyUnknown);
@@ -2869,16 +2831,14 @@ TEST_F(MediaCodecVideoDecoderTest,
     decoder_ = std::move(result.value());
     InitializeDecoder();
 
-    uint64_t decoded = 0, presented = 0;
-    bool has_decoded = false, has_presented = false;
-    uint8_t accuracy = 99;
-    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
-                &has_presented, &accuracy);
-    EXPECT_TRUE(has_presented);
-    EXPECT_EQ(accuracy,
-              is_api_34_plus
-                  ? kStarboardExtensionPresentedFramesAccuracyExact
-                  : kStarboardExtensionPresentedFramesAccuracyUnknown);
+    {
+      const auto metrics = metrics_state.Read();
+      EXPECT_TRUE(metrics.has_presented_video_frames);
+      EXPECT_EQ(metrics.presented_video_frames_accuracy,
+                is_api_34_plus
+                    ? kStarboardExtensionPresentedFramesAccuracyExact
+                    : kStarboardExtensionPresentedFramesAccuracyUnknown);
+    }
 
     metrics_state.SetPresentedFramesAccuracy(
         kStarboardExtensionPresentedFramesAccuracyLowerBound);
@@ -2887,10 +2847,12 @@ TEST_F(MediaCodecVideoDecoderTest,
     decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10000, 512)});
     EXPECT_GE(fake_factory_->video_codec_create_count(), 2);
 
-    ReadMetrics(metrics_state, &decoded, &has_decoded, &presented,
-                &has_presented, &accuracy);
-    EXPECT_TRUE(has_presented);
-    EXPECT_EQ(accuracy, kStarboardExtensionPresentedFramesAccuracyLowerBound);
+    {
+      const auto metrics = metrics_state.Read();
+      EXPECT_TRUE(metrics.has_presented_video_frames);
+      EXPECT_EQ(metrics.presented_video_frames_accuracy,
+                kStarboardExtensionPresentedFramesAccuracyLowerBound);
+    }
     decoder_.reset();
   }
 }
@@ -2920,28 +2882,21 @@ TEST_F(MediaCodecVideoDecoderTest,
   decoder_ = std::move(result.value());
   InitializeDecoder();
 
-  uint64_t decoded = 0;
-  bool has_decoded = true;
-  uint64_t presented = 0;
-  bool has_presented = false;
-  uint8_t accuracy = 0;
-
   // Delayed AV1 init: no codec exists yet, so decodedVideoFrames stays null
   // rather than reporting 0.
   ASSERT_EQ(GetFakeVideoCodec(), nullptr);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_FALSE(has_decoded);
+  EXPECT_FALSE(metrics_state.Read().has_decoded_video_frames);
 
   decoder_->WriteInputBuffers(
       {CreateDummyVideoInputBuffer(0, 1024, &kAv1VideoStreamInfo),
        CreateDummyVideoInputBuffer(33'333, 1024, &kAv1VideoStreamInfo),
        CreateDummyVideoInputBuffer(66'666, 1024, &kAv1VideoStreamInfo)});
   ASSERT_NE(GetFakeVideoCodec(), nullptr);
-  ReadMetrics(metrics_state, &decoded, &has_decoded, &presented, &has_presented,
-              &accuracy);
-  EXPECT_TRUE(has_decoded);
-  EXPECT_EQ(decoded, 0u);
+  {
+    const auto metrics = metrics_state.Read();
+    EXPECT_TRUE(metrics.has_decoded_video_frames);
+    EXPECT_EQ(metrics.decoded_video_frames, 0u);
+  }
 
   decoder_->ResetForTeardown();
   decoder_.reset();

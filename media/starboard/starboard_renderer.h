@@ -355,7 +355,8 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
   uint64_t last_starboard_presented_frames_ = 0;
   bool reported_starboard_decoded_capable_ = false;
   bool reported_starboard_presented_capable_ = false;
-  uint8_t reported_starboard_presented_accuracy_ = 0;
+  StarboardPresentedFramesAccuracy reported_starboard_presented_accuracy_ =
+      StarboardPresentedFramesAccuracy::kUnknown;
 
   SbWindow sb_window_ = kSbWindowInvalid;
 

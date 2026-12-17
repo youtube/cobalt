@@ -1626,6 +1626,7 @@ unsigned WebMediaPlayerImpl::DroppedFrameCount() const {
   return GetPipelineStatistics().video_frames_dropped;
 }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
 WebMediaPlayer::VideoPlaybackQualityMetrics
 WebMediaPlayerImpl::GetVideoPlaybackQualityMetrics() const {
   DCHECK(main_task_runner_->BelongsToCurrentThread());
@@ -1641,14 +1642,15 @@ WebMediaPlayerImpl::GetVideoPlaybackQualityMetrics() const {
   if (stats.has_starboard_presented_video_frames) {
     metrics.starboard_presented_video_frames =
         stats.starboard_presented_video_frames;
-    if (stats.starboard_presented_video_frames_accuracy == 1 ||
-        stats.starboard_presented_video_frames_accuracy == 2) {
+    if (stats.starboard_presented_video_frames_accuracy !=
+        media::StarboardPresentedFramesAccuracy::kUnknown) {
       metrics.starboard_presented_video_frames_accuracy =
           stats.starboard_presented_video_frames_accuracy;
     }
   }
   return metrics;
 }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 uint64_t WebMediaPlayerImpl::AudioDecodedByteCount() const {
   DCHECK(main_task_runner_->BelongsToCurrentThread());

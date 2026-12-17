@@ -156,20 +156,28 @@ DefaultSbPlayerInterface::InvokePlayerMetricsApi(
   }
   if (sb_metrics.has_presented_video_frames) {
     metrics.presented_video_frames = sb_metrics.presented_video_frames;
-    const uint8_t presented_video_frames_accuracy =
-        sb_metrics.presented_video_frames_accuracy;
-    // Sanitize untrusted output at the Starboard boundary so out-of-range
-    // accuracy values (> LowerBound) cannot poison SbPlayerBridge's monotonic
-    // latch or fail Mojo StructTraits::Read().
-    if (presented_video_frames_accuracy >
-        kStarboardExtensionPresentedFramesAccuracyLowerBound) {
-      base::UmaHistogramSparse(
-          "Cobalt.Media.PlayerMetrics.InvalidPresentedFramesAccuracy",
-          presented_video_frames_accuracy);
-      metrics.presented_video_frames_accuracy =
-          kStarboardExtensionPresentedFramesAccuracyUnknown;
-    } else {
-      metrics.presented_video_frames_accuracy = presented_video_frames_accuracy;
+    // Translate Starboard C-ABI accuracy once at the boundary so downstream
+    // Chromium layers operate exclusively on StarboardPresentedFramesAccuracy.
+    switch (sb_metrics.presented_video_frames_accuracy) {
+      case kStarboardExtensionPresentedFramesAccuracyUnknown:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kUnknown;
+        break;
+      case kStarboardExtensionPresentedFramesAccuracyExact:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kExact;
+        break;
+      case kStarboardExtensionPresentedFramesAccuracyLowerBound:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kLowerBound;
+        break;
+      default:
+        base::UmaHistogramSparse(
+            "Cobalt.Media.PlayerMetrics.InvalidPresentedFramesAccuracy",
+            sb_metrics.presented_video_frames_accuracy);
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kUnknown;
+        break;
     }
   }
   return metrics;

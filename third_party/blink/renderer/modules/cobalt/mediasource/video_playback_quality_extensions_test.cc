@@ -50,7 +50,8 @@ TEST_F(VideoPlaybackQualityExtensionsTest,
   constexpr uint64_t kLargePresented = (uint64_t{1} << 33) + 99;
   auto* quality = MakeGarbageCollected<VideoPlaybackQuality>(
       GetDocument(), /*total_video_frames=*/100, /*dropped_video_frames=*/2,
-      /*corrupted_video_frames=*/0, kLargeDecoded, kLargePresented, uint8_t{1});
+      /*corrupted_video_frames=*/0, kLargeDecoded, kLargePresented,
+      media::StarboardPresentedFramesAccuracy::kExact);
 
   EXPECT_EQ(VideoPlaybackQualityExtensions::decodedVideoFrames(*quality),
             kLargeDecoded);
@@ -77,7 +78,8 @@ TEST_F(VideoPlaybackQualityExtensionsTest,
 
   auto* tunnel_quality = MakeGarbageCollected<VideoPlaybackQuality>(
       GetDocument(), /*total_video_frames=*/50, /*dropped_video_frames=*/0,
-      /*corrupted_video_frames=*/0, std::nullopt, uint64_t{48}, uint8_t{1});
+      /*corrupted_video_frames=*/0, std::nullopt, uint64_t{48},
+      media::StarboardPresentedFramesAccuracy::kExact);
 
   EXPECT_EQ(VideoPlaybackQualityExtensions::decodedVideoFrames(*tunnel_quality),
             std::nullopt);
@@ -92,32 +94,30 @@ TEST_F(VideoPlaybackQualityExtensionsTest,
 TEST_F(VideoPlaybackQualityExtensionsTest,
        PresentedVideoFramesAccuracyMapsValuesAndNullsWhenPresentedAbsent) {
   auto* exact_quality = MakeGarbageCollected<VideoPlaybackQuality>(
-      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{10}, uint8_t{1});
+      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{10},
+      media::StarboardPresentedFramesAccuracy::kExact);
   EXPECT_EQ(VideoPlaybackQualityExtensions::presentedVideoFramesAccuracy(
                 *exact_quality),
             "exact");
 
   auto* lower_bound_quality = MakeGarbageCollected<VideoPlaybackQuality>(
-      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{3}, uint8_t{2});
+      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{3},
+      media::StarboardPresentedFramesAccuracy::kLowerBound);
   EXPECT_EQ(VideoPlaybackQualityExtensions::presentedVideoFramesAccuracy(
                 *lower_bound_quality),
             "lower-bound");
 
   auto* unknown_quality = MakeGarbageCollected<VideoPlaybackQuality>(
-      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{10}, uint8_t{0});
+      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{10},
+      media::StarboardPresentedFramesAccuracy::kUnknown);
   EXPECT_TRUE(VideoPlaybackQualityExtensions::presentedVideoFramesAccuracy(
                   *unknown_quality)
                   .IsNull());
 
-  auto* invalid_enum_quality = MakeGarbageCollected<VideoPlaybackQuality>(
-      GetDocument(), 10, 0, 0, uint64_t{10}, uint64_t{10}, uint8_t{99});
-  EXPECT_TRUE(VideoPlaybackQualityExtensions::presentedVideoFramesAccuracy(
-                  *invalid_enum_quality)
-                  .IsNull());
-
   // Accuracy must always be null when presentedVideoFrames is null.
   auto* null_presented_quality = MakeGarbageCollected<VideoPlaybackQuality>(
-      GetDocument(), 10, 0, 0, uint64_t{10}, std::nullopt, uint8_t{1});
+      GetDocument(), 10, 0, 0, uint64_t{10}, std::nullopt,
+      media::StarboardPresentedFramesAccuracy::kExact);
   EXPECT_TRUE(VideoPlaybackQualityExtensions::presentedVideoFramesAccuracy(
                   *null_presented_quality)
                   .IsNull());

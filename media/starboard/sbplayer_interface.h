@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "media/base/media_export.h"
+#include "media/base/pipeline_status.h"
 #include "media/starboard/buildflags.h"
 #include "starboard/player.h"
 
@@ -46,9 +47,8 @@ namespace media {
 struct VideoFrameMetrics {
   std::optional<uint64_t> decoded_video_frames;
   std::optional<uint64_t> presented_video_frames;
-  // Matches StarboardExtensionPresentedFramesAccuracy
-  // (Unknown=0, Exact=1, LowerBound=2).
-  uint8_t presented_video_frames_accuracy = 0;
+  StarboardPresentedFramesAccuracy presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kUnknown;
 
   bool operator==(const VideoFrameMetrics&) const = default;
 };
@@ -199,9 +199,9 @@ class MEDIA_EXPORT DefaultSbPlayerInterface final : public SbPlayerInterface {
   static bool ValidatePlayerMetricsApi(
       const StarboardExtensionPlayerMetricsApi* api);
 
-  // Invokes a validated PlayerMetrics extension, clamping any out-of-range
-  // accuracy (> kStarboardExtensionPresentedFramesAccuracyLowerBound) to
-  // Unknown and returning std::nullopt when unavailable or the call fails.
+  // Invokes a validated PlayerMetrics extension, translating Starboard
+  // accuracy once at the boundary and clamping out-of-range values to
+  // kUnknown. Returns std::nullopt when unavailable or the call fails.
   static std::optional<VideoFrameMetrics> InvokePlayerMetricsApi(
       const StarboardExtensionPlayerMetricsApi* api,
       SbPlayer player);

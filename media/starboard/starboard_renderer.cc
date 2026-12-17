@@ -39,7 +39,6 @@
 #include "starboard/common/media.h"
 #include "starboard/common/player.h"
 #include "starboard/common/string.h"
-#include "starboard/extension/experimental/player_metrics.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "media/base/android/android_overlay.h"
@@ -866,7 +865,8 @@ void StarboardRenderer::CreatePlayerBridge() {
   last_starboard_presented_frames_ = 0;
   reported_starboard_decoded_capable_ = false;
   reported_starboard_presented_capable_ = false;
-  reported_starboard_presented_accuracy_ = 0;
+  reported_starboard_presented_accuracy_ =
+      StarboardPresentedFramesAccuracy::kUnknown;
 
 #if BUILDFLAG(IS_IOS_TVOS)
   if (IsUrlPlayer()) {
@@ -1160,13 +1160,8 @@ void StarboardRenderer::UpdateStatistics(
       }
       if (metrics->presented_video_frames.has_value()) {
         const uint64_t sb_presented = *metrics->presented_video_frames;
-        uint8_t sb_presented_accuracy =
+        const StarboardPresentedFramesAccuracy sb_presented_accuracy =
             metrics->presented_video_frames_accuracy;
-        if (sb_presented_accuracy >
-            kStarboardExtensionPresentedFramesAccuracyLowerBound) {
-          sb_presented_accuracy =
-              kStarboardExtensionPresentedFramesAccuracyUnknown;
-        }
         statistics.has_starboard_presented_video_frames = true;
         capability_latched |= !reported_starboard_presented_capable_;
         reported_starboard_presented_capable_ = true;

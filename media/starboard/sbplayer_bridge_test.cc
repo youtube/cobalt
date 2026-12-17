@@ -419,14 +419,16 @@ TEST_F(SbPlayerBridgeStatisticsTest,
       .WillRepeatedly(Return(VideoFrameMetrics{
           .decoded_video_frames = 10u,
           .presented_video_frames = 8u,
-          .presented_video_frames_accuracy = 2u,  // LowerBound
+          .presented_video_frames_accuracy =
+              StarboardPresentedFramesAccuracy::kLowerBound,
       }));
 
   std::optional<VideoFrameMetrics> metrics = bridge_->GetVideoFrameMetrics();
   ASSERT_TRUE(metrics.has_value());
   EXPECT_EQ(metrics->decoded_video_frames, 10u);
   EXPECT_EQ(metrics->presented_video_frames, 8u);
-  EXPECT_EQ(metrics->presented_video_frames_accuracy, 2u);
+  EXPECT_EQ(metrics->presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kLowerBound);
 
   // No SbPlayer exists while suspended, so no native metrics are reported.
   // In Chrobalt, PipelineImpl keeps the counters monotonic across
@@ -443,13 +445,15 @@ TEST_F(SbPlayerBridgeStatisticsTest,
       .WillRepeatedly(Return(VideoFrameMetrics{
           .decoded_video_frames = 4u,
           .presented_video_frames = 3u,
-          .presented_video_frames_accuracy = 1u,  // Exact
+          .presented_video_frames_accuracy =
+              StarboardPresentedFramesAccuracy::kExact,
       }));
   metrics = bridge_->GetVideoFrameMetrics();
   ASSERT_TRUE(metrics.has_value());
   EXPECT_EQ(metrics->decoded_video_frames, 4u);
   EXPECT_EQ(metrics->presented_video_frames, 3u);
-  EXPECT_EQ(metrics->presented_video_frames_accuracy, 1u);
+  EXPECT_EQ(metrics->presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kExact);
 }
 
 TEST_F(SbPlayerBridgeStatisticsTest,
@@ -799,21 +803,29 @@ TEST(DefaultSbPlayerInterfaceTest,
   StarboardExtensionPlayerMetricsApi api = {
       kStarboardExtensionPlayerMetricsName, 1, fake_get_metrics};
 
-  // Valid accuracy values (0, 1, 2) pass through unchanged without emitting
-  // the invalid-accuracy histogram.
+  // Valid accuracy values (0, 1, 2) translate cleanly without emitting the
+  // invalid-accuracy histogram.
   g_return_value = true;
   g_has_decoded = true;
   g_has_presented = true;
-  for (uint8_t valid_accuracy :
-       {uint8_t{kStarboardExtensionPresentedFramesAccuracyUnknown},
-        uint8_t{kStarboardExtensionPresentedFramesAccuracyExact},
-        uint8_t{kStarboardExtensionPresentedFramesAccuracyLowerBound}}) {
-    g_accuracy_to_return = valid_accuracy;
+  struct AccuracyMapping {
+    uint8_t raw;
+    StarboardPresentedFramesAccuracy expected;
+  };
+  for (const AccuracyMapping mapping : {
+           AccuracyMapping{kStarboardExtensionPresentedFramesAccuracyUnknown,
+                           StarboardPresentedFramesAccuracy::kUnknown},
+           AccuracyMapping{kStarboardExtensionPresentedFramesAccuracyExact,
+                           StarboardPresentedFramesAccuracy::kExact},
+           AccuracyMapping{kStarboardExtensionPresentedFramesAccuracyLowerBound,
+                           StarboardPresentedFramesAccuracy::kLowerBound},
+       }) {
+    g_accuracy_to_return = mapping.raw;
     std::optional<VideoFrameMetrics> metrics =
         DefaultSbPlayerInterface::InvokePlayerMetricsApi(&api,
                                                          kSbPlayerInvalid);
     ASSERT_TRUE(metrics.has_value());
-    EXPECT_EQ(metrics->presented_video_frames_accuracy, valid_accuracy);
+    EXPECT_EQ(metrics->presented_video_frames_accuracy, mapping.expected);
   }
   histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
 
@@ -829,7 +841,7 @@ TEST(DefaultSbPlayerInterfaceTest,
   EXPECT_FALSE(absent->decoded_video_frames.has_value());
   EXPECT_FALSE(absent->presented_video_frames.has_value());
   EXPECT_EQ(absent->presented_video_frames_accuracy,
-            kStarboardExtensionPresentedFramesAccuracyUnknown);
+            StarboardPresentedFramesAccuracy::kUnknown);
   histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
 
   // Returning false or null api returns std::nullopt without emitting UMA.
@@ -845,7 +857,7 @@ TEST(DefaultSbPlayerInterfaceTest,
                    .has_value());
   histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 0);
 
-  // Out-of-range accuracy values (> 2) are clamped to Unknown (0) at the
+  // Out-of-range accuracy values (> 2) are clamped to kUnknown at the
   // Starboard boundary and recorded in the sparse UMA histogram.
   g_return_value = true;
   for (uint8_t bad_accuracy : {uint8_t{3}, uint8_t{99}, uint8_t{255}}) {
@@ -857,7 +869,7 @@ TEST(DefaultSbPlayerInterfaceTest,
     EXPECT_EQ(metrics->decoded_video_frames, 42u);
     EXPECT_EQ(metrics->presented_video_frames, 40u);
     EXPECT_EQ(metrics->presented_video_frames_accuracy,
-              kStarboardExtensionPresentedFramesAccuracyUnknown);
+              StarboardPresentedFramesAccuracy::kUnknown);
   }
   histogram_tester.ExpectTotalCount(kInvalidAccuracyHistogram, 3);
   histogram_tester.ExpectBucketCount(kInvalidAccuracyHistogram, 3, 1);

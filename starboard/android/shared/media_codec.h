@@ -148,7 +148,7 @@ class MediaCodec {
 
   virtual ~MediaCodec() = default;
 
-  virtual bool IsFrameRenderedCallbackEnabled() const { return false; }
+  virtual bool IsFrameRenderedCallbackEnabled() const = 0;
 
   virtual span<uint8_t> GetInputBufferAddress(jint index) = 0;
   virtual jint QueueInputBuffer(jint index,

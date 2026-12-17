@@ -31,12 +31,18 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASOURCE_VIDEO_PLAYBACK_QUALITY_H_
 #define THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASOURCE_VIDEO_PLAYBACK_QUALITY_H_
 
+#include "build/build_config.h"
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
 #include <cstdint>
 #include <optional>
 
+#include "media/base/pipeline_status.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace blink {
 
@@ -46,6 +52,7 @@ class MODULES_EXPORT VideoPlaybackQuality : public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   VideoPlaybackQuality(
       const Document&,
       unsigned total_video_frames,
@@ -53,12 +60,20 @@ class MODULES_EXPORT VideoPlaybackQuality : public ScriptWrappable {
       unsigned corrupted_video_frames,
       std::optional<uint64_t> decoded_video_frames = std::nullopt,
       std::optional<uint64_t> presented_video_frames = std::nullopt,
-      std::optional<uint8_t> presented_video_frames_accuracy = std::nullopt);
+      std::optional<media::StarboardPresentedFramesAccuracy>
+          presented_video_frames_accuracy = std::nullopt);
+#else
+  VideoPlaybackQuality(const Document&,
+                       unsigned total_video_frames,
+                       unsigned dropped_video_frames,
+                       unsigned corrupted_video_frames);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   double creationTime() const { return creation_time_; }
   unsigned totalVideoFrames() const { return total_video_frames_; }
   unsigned droppedVideoFrames() const { return dropped_video_frames_; }
   unsigned corruptedVideoFrames() const { return corrupted_video_frames_; }
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   std::optional<uint64_t> DecodedVideoFrames() const {
     return decoded_video_frames_;
   }
@@ -66,15 +81,19 @@ class MODULES_EXPORT VideoPlaybackQuality : public ScriptWrappable {
     return presented_video_frames_;
   }
   String PresentedVideoFramesAccuracy() const;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
  private:
   double creation_time_;
   unsigned total_video_frames_;
   unsigned dropped_video_frames_;
   unsigned corrupted_video_frames_;
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   std::optional<uint64_t> decoded_video_frames_;
   std::optional<uint64_t> presented_video_frames_;
-  std::optional<uint8_t> presented_video_frames_accuracy_;
+  std::optional<media::StarboardPresentedFramesAccuracy>
+      presented_video_frames_accuracy_;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 };
 
 }  // namespace blink

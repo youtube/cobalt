@@ -249,7 +249,9 @@ class PLATFORM_EXPORT WebMediaPlayerImpl
 
   unsigned DecodedFrameCount() const override;
   unsigned DroppedFrameCount() const override;
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
   VideoPlaybackQualityMetrics GetVideoPlaybackQualityMetrics() const override;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
   uint64_t AudioDecodedByteCount() const override;
   uint64_t VideoDecodedByteCount() const override;
 

@@ -18,14 +18,19 @@
 #include <utility>
 #include <vector>
 
+#include "build/build_config.h"
 #include "media/base/pipeline_status.h"
 #include "media/mojo/mojom/media_types.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace media {
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
 TEST(PipelineStatisticsStructTraitsTest, RoundTripValidStarboardMetrics) {
-  for (uint8_t accuracy : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
+  for (StarboardPresentedFramesAccuracy accuracy :
+       {StarboardPresentedFramesAccuracy::kUnknown,
+        StarboardPresentedFramesAccuracy::kExact,
+        StarboardPresentedFramesAccuracy::kLowerBound}) {
     PipelineStatistics input;
     input.audio_bytes_decoded = 1024;
     input.video_bytes_decoded = 4096;
@@ -41,8 +46,8 @@ TEST(PipelineStatisticsStructTraitsTest, RoundTripValidStarboardMetrics) {
 
     std::vector<uint8_t> data = mojom::PipelineStatistics::Serialize(&input);
     PipelineStatistics output;
-    ASSERT_TRUE(mojom::PipelineStatistics::Deserialize(std::move(data),
-                                                       &output));
+    ASSERT_TRUE(
+        mojom::PipelineStatistics::Deserialize(std::move(data), &output));
     EXPECT_EQ(output, input);
   }
 }
@@ -50,34 +55,17 @@ TEST(PipelineStatisticsStructTraitsTest, RoundTripValidStarboardMetrics) {
 TEST(PipelineStatisticsStructTraitsTest,
      RejectsOutOfRangePresentedFramesAccuracy) {
   for (int raw_accuracy : {3, 99, 255}) {
-    auto mojom_stats = mojom::PipelineStatistics::New();
-    mojom_stats->has_starboard_presented_video_frames = true;
-    mojom_stats->starboard_presented_video_frames = 42;
-    mojom_stats->starboard_presented_video_frames_accuracy =
-        static_cast<mojom::StarboardPresentedFramesAccuracy>(raw_accuracy);
-
-    std::vector<uint8_t> data =
-        mojom::PipelineStatistics::Serialize(&mojom_stats);
-    PipelineStatistics output;
+    StarboardPresentedFramesAccuracy parsed =
+        StarboardPresentedFramesAccuracy::kExact;
     EXPECT_FALSE(
-        mojom::PipelineStatistics::Deserialize(std::move(data), &output))
+        (mojo::EnumTraits<mojom::StarboardPresentedFramesAccuracy,
+                          StarboardPresentedFramesAccuracy>::
+             FromMojom(static_cast<mojom::StarboardPresentedFramesAccuracy>(
+                           raw_accuracy),
+                       &parsed)))
         << "raw_accuracy=" << raw_accuracy;
   }
 }
-
-TEST(PipelineStatisticsStructTraitsTest,
-     NormalizesOutOfRangeInputAccuracyOnSerialize) {
-  PipelineStatistics input;
-  input.has_starboard_presented_video_frames = true;
-  input.starboard_presented_video_frames = 10;
-  input.starboard_presented_video_frames_accuracy = 99;
-
-  std::vector<uint8_t> data = mojom::PipelineStatistics::Serialize(&input);
-  PipelineStatistics output;
-  ASSERT_TRUE(mojom::PipelineStatistics::Deserialize(std::move(data), &output));
-  EXPECT_TRUE(output.has_starboard_presented_video_frames);
-  EXPECT_EQ(output.starboard_presented_video_frames, 10u);
-  EXPECT_EQ(output.starboard_presented_video_frames_accuracy, 0u);
-}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 }  // namespace media

@@ -851,6 +851,17 @@ mojom("mojom") {
         traits_public_deps = [ "//media" ]
       },
     ]
+    shared_typemaps += [
+      {
+        types = [
+          {
+            mojom = "media.mojom.StarboardPresentedFramesAccuracy"
+            cpp = "::media::StarboardPresentedFramesAccuracy"
+          },
+        ]
+        traits_headers = [ "pipeline_status_mojom_traits.h" ]
+      },
+    ]
   }
 
   cpp_typemaps += shared_typemaps
