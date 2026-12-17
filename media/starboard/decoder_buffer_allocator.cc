@@ -37,7 +37,6 @@ namespace media {
 namespace {
 
 constexpr base::TimeDelta kDefaultPeriodicDecommitInterval = base::Seconds(5);
-constexpr int kBytesPerMiB = 1024 * 1024;
 constexpr int kMaxBufferAllocationUnitMiB = 32;
 
 // The current default AllocatorStrategy is EmbeddedMetadataReuseAllocatorBase.
@@ -48,10 +47,6 @@ using DefaultReuseAllocatorStrategy =
 
 const char* ToString(bool value) {
   return value ? "enabled" : "disabled";
-}
-
-int BytesToHistogramMiB(int bytes) {
-  return bytes > 0 ? std::max(1, bytes / kBytesPerMiB) : 0;
 }
 
 }  // namespace

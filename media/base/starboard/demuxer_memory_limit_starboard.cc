@@ -38,8 +38,6 @@
 namespace media {
 namespace {
 
-constexpr int kBytesPerMiB = 1024 * 1024;
-
 // |g_video_buffer_size_reduction_percent| is process-wide, and is currently set
 // by h5vcc flags.
 std::atomic<std::optional<int>> g_video_buffer_size_reduction_percent{
@@ -119,9 +117,8 @@ size_t GetDemuxerStreamAudioMemoryLimit(
     const AudioDecoderConfig* audio_config) {
   const int budget_bytes = GetAudioDecoderBufferLimitBytes();
   if (audio_config) {
-    const int budget_mib =
-        budget_bytes > 0 ? std::max(1, budget_bytes / kBytesPerMiB) : 0;
-    base::UmaHistogramMemoryMB(kAudioBufferBudgetHistogram, budget_mib);
+    base::UmaHistogramMemoryMB(kAudioBufferBudgetHistogram,
+                               BytesToHistogramMiB(budget_bytes));
   }
   return budget_bytes;
 }
