@@ -813,19 +813,6 @@ static void AddColorMetadataToGstCaps(GstCaps* caps, const SbMediaColorMetadata&
   if (color_metadata.bits_per_channel < 8) {
     return;
   }
-  if (Is8BitSDRVideo(color_metadata.bits_per_channel,
-                     color_metadata.primaries,
-                     color_metadata.transfer,
-                     color_metadata.matrix)) {
-    return;
-  }
-
-  const SbMediaMasteringMetadata kEmptyMasteringMetadata = {};
-  if (color_metadata.bits_per_channel <= 8 &&
-      color_metadata.matrix == kSbMediaMatrixIdInvalid &&
-      memcmp(&color_metadata.mastering_metadata, &kEmptyMasteringMetadata, sizeof(SbMediaMasteringMetadata)) == 0) {
-    return;
-  }
 
   GstVideoColorimetry colorimetry;
   colorimetry.range = RangeIdToGstVideoColorRange(color_metadata.range);
@@ -842,6 +829,21 @@ static void AddColorMetadataToGstCaps(GstCaps* caps, const SbMediaColorMetadata&
     gst_caps_set_simple (caps, "colorimetry", G_TYPE_STRING, tmp, NULL);
     GST_DEBUG ("Setting \"colorimetry\" to %s", tmp);
     g_free (tmp);
+  }
+
+
+  if (Is8BitSDRVideo(color_metadata.bits_per_channel,
+                     color_metadata.primaries,
+                     color_metadata.transfer,
+                     color_metadata.matrix)) {
+    return;
+  }
+
+  const SbMediaMasteringMetadata kEmptyMasteringMetadata = {};
+  if (color_metadata.bits_per_channel <= 8 &&
+      color_metadata.matrix == kSbMediaMatrixIdInvalid &&
+      memcmp(&color_metadata.mastering_metadata, &kEmptyMasteringMetadata, sizeof(SbMediaMasteringMetadata)) == 0) {
+    return;
   }
 
   GstVideoMasteringDisplayInfo mastering_display_info;
@@ -1685,6 +1687,9 @@ class PlayerImpl : public Player {
   HangMonitor hang_monitor_ { "Player" };
   GstCaps* audio_caps_ { nullptr };
   GstCaps* video_caps_ { nullptr };
+  std::string audio_mime_;
+  uint16_t audio_channels_{0};
+  uint32_t audio_sample_rate_{0};
   GstClockTime buf_target_min_ts_ { GST_CLOCK_TIME_NONE };
   bool need_instant_rate_change_ { false };
   int need_first_segment_ack_ { static_cast<int>(MediaType::kBoth) };
@@ -2578,8 +2583,16 @@ bool PlayerImpl::UpdateSrcCaps(const SbPlayerSampleInfo& sample_info) {
   else if (sample_info.type == kSbMediaTypeAudio) {
     SB_DCHECK (audio_codec_ != kSbMediaAudioCodecNone);
 
-    if ( audio_caps_ == nullptr ) {
-      const auto& audio_info = sample_info.audio_sample_info.stream_info;
+    const auto& audio_info = sample_info.audio_sample_info.stream_info;
+    if (audio_caps_ == nullptr || audio_info.codec != audio_codec_ ||
+        audio_info.mime != audio_mime_ ||
+        audio_info.number_of_channels != audio_channels_ ||
+        audio_info.samples_per_second != audio_sample_rate_) {
+      audio_codec_ = audio_info.codec;
+      audio_mime_ = audio_info.mime;
+      audio_channels_ = audio_info.number_of_channels;
+      audio_sample_rate_ = audio_info.number_of_channels;
+
       GstCaps* gst_caps = CodecToGstCaps(audio_codec_, &audio_info);
       if (!gst_caps)
         return false;
