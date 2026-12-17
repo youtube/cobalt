@@ -944,17 +944,16 @@ void StorageAreaImpl::OnCommitComplete(leveldb::Status status) {
   // Call before |DidCommit| as delegate can destroy this object.
   UnloadMapIfPossible();
 
+  delegate_->DidCommit(status);
+
 #if BUILDFLAG(IS_COBALT)
-  base::WeakPtr<StorageAreaImpl> weak_this = weak_ptr_factory_.GetWeakPtr();
+  // |ready_waiters| is stack-local, so invoking it after |DidCommit| is safe
+  // even if |DidCommit| destroyed |this|, and lets the delegate update commit
+  // error state and histograms first.
   for (auto& waiter : ready_waiters) {
     std::move(waiter.callback).Run(waiter.ok);
   }
-  if (!weak_this) {
-    return;
-  }
 #endif  // BUILDFLAG(IS_COBALT)
-
-  delegate_->DidCommit(status);
 }
 
 void StorageAreaImpl::UnloadMapIfPossible() {

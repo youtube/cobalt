@@ -517,8 +517,17 @@ void LocalStorageImpl::FlushWithStatus(FlushWithStatusCallback callback) {
             std::move(done).Run(std::ranges::all_of(results, std::identity{}));
           },
           std::move(callback)));
+  // Snapshot pointers before iterating: when every area is clean, the last
+  // iteration runs |callback| synchronously before the loop advances, which
+  // could invalidate |areas_| iterators if a C++ caller calls PurgeMemory() or
+  // ShutDown().
+  std::vector<StorageAreaImpl*> areas;
+  areas.reserve(areas_.size());
   for (const auto& it : areas_) {
-    it.second->storage_area()->ScheduleImmediateCommitWithStatus(
+    areas.push_back(it.second->storage_area());
+  }
+  for (StorageAreaImpl* area : areas) {
+    area->ScheduleImmediateCommitWithStatus(
         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
             base::OnceCallback<void(bool)>(barrier), false));
   }
