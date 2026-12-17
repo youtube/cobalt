@@ -915,14 +915,17 @@ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
 #if BUILDFLAG(IS_COBALT)
 // Byte offset of the JPEG SOS (0xFFDA) marker in gracehopper.jpg.
 constexpr size_t kGracehopperStartOfScanOffset = 15217u;
+// Byte offset of the second JPEG SOS (0xFFDA) marker in
+// ycbcr-420-progressive.jpg, immediately after the complete first DC scan.
+constexpr size_t kProgressiveJpegSecondScanOffset = 466u;
 
-// User journey: Under Cobalt's default configuration,
-// CobaltDeferIncompleteImageDecode is disabled so existing incremental partial
-// decoding behavior remains unchanged until explicitly enabled via feature
-// flag.
+// User journey: When CobaltDeferIncompleteImageDecode is disabled, existing
+// incremental partial decoding behavior remains unchanged and a mid-download
+// paint keeps the completed image latched to RGBA.
 TEST_F(BitmapImageTest, DeferIncompleteDisabledByDefault) {
-  EXPECT_FALSE(base::FeatureList::IsEnabled(
-      features::kCobaltDeferIncompleteImageDecode));
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
 
   std::optional<Vector<char>> full_jpeg_opt = test::ReadFromFile(
       test::BlinkWebTestsImagesTestDataPath("gracehopper.jpg"));
@@ -975,6 +978,52 @@ TEST_F(BitmapImageTest, DeferIncompleteSingleFrameRepaintsAndPreservesYuv) {
                 /*all_data_received=*/false),
             Image::kSizeAvailable);
   EXPECT_EQ(gfx::Size(256, 256), image_->Size());
+  EXPECT_FALSE(image_->PaintImageForCurrentFrame());
+
+  // A second partial chunk keeps decoding deferred without latching off YUV.
+  const size_t three_quarter_size = (full_jpeg.size() * 3) / 4;
+  ASSERT_GT(three_quarter_size, half_size);
+  ASSERT_LT(three_quarter_size, full_jpeg.size());
+  ASSERT_EQ(
+      image_->SetData(
+          SharedBuffer::Create(base::span(full_jpeg).first(three_quarter_size)),
+          /*all_data_received=*/false),
+      Image::kSizeAvailable);
+  EXPECT_FALSE(image_->PaintImageForCurrentFrame());
+
+  ASSERT_EQ(image_->SetData(SharedBuffer::Create(full_jpeg),
+                            /*all_data_received=*/true),
+            Image::kSizeAvailable);
+  PaintImage complete_image = image_->PaintImageForCurrentFrame();
+  ASSERT_TRUE(complete_image);
+  ASSERT_TRUE(complete_image.GetImageHeaderMetadata());
+  EXPECT_TRUE(complete_image.GetImageHeaderMetadata()
+                  ->all_data_received_prior_to_decode);
+  EXPECT_TRUE(complete_image.IsYuv(SkYUVAPixmapInfo::SupportedDataTypes::All(),
+                                   cc::AuxImage::kDefault));
+}
+
+// User journey: A user views a progressive JPEG arriving over the network with
+// CobaltDeferIncompleteImageDecode enabled. Layout learns dimensions once the
+// first scan arrives, intermediate preview scans remain deferred until the full
+// stream completes, and EOF produces a valid multi-plane YUV-decodable image.
+TEST_F(BitmapImageTest, DeferIncompleteDefersProgressiveJpegScans) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
+
+  std::optional<Vector<char>> full_jpeg_opt = test::ReadFromFile(
+      test::BlinkWebTestsImagesTestDataPath("ycbcr-420-progressive.jpg"));
+  ASSERT_TRUE(full_jpeg_opt.has_value());
+  const Vector<char>& full_jpeg = *full_jpeg_opt;
+  ASSERT_GT(full_jpeg.size(), kProgressiveJpegSecondScanOffset);
+
+  CreateImage();
+  ASSERT_EQ(image_->SetData(SharedBuffer::Create(base::span(full_jpeg).first(
+                                kProgressiveJpegSecondScanOffset)),
+                            /*all_data_received=*/false),
+            Image::kSizeAvailable);
+  EXPECT_EQ(gfx::Size(99, 99), image_->Size());
   EXPECT_FALSE(image_->PaintImageForCurrentFrame());
 
   ASSERT_EQ(image_->SetData(SharedBuffer::Create(full_jpeg),

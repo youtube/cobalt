@@ -460,8 +460,8 @@ BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
 
 // Defers creating a PaintImageGenerator in DeferredImageDecoder while an image
 // is still incomplete and has no fully received frames, avoiding premature
-// partial RGBA decodes and preventing incremental_decode_needed_ from latching
-// off multi-plane YUV decoding on completed images.
+// partial RGBA decodes so completed images stay eligible for multi-plane YUV
+// decoding.
 BASE_FEATURE(kCobaltDeferIncompleteImageDecode,
              "CobaltDeferIncompleteImageDecode",
              base::FEATURE_DISABLED_BY_DEFAULT);
