@@ -246,6 +246,12 @@ bool InProcRasterPreProcessOp(
   switch (op.GetType()) {
     case cc::PaintOpType::kDrawImage: {
       const auto& draw_image_op = static_cast<const cc::DrawImageOp&>(op);
+      // Only the op's own image is pre-processed here, so with RawDraw an
+      // image filter or shader in its flags needs the serialized path.
+      if (is_raw_draw && (draw_image_op.flags.getImageFilter() ||
+                          draw_image_op.flags.HasShader())) {
+        return false;
+      }
       return ProcessPaintImage(draw_image_op.image,
                                SkIRect::MakeWH(draw_image_op.image.width(),
                                                draw_image_op.image.height()),
@@ -255,6 +261,10 @@ bool InProcRasterPreProcessOp(
     case cc::PaintOpType::kDrawImageRect: {
       const auto& draw_image_rect_op =
           static_cast<const cc::DrawImageRectOp&>(op);
+      if (is_raw_draw && (draw_image_rect_op.flags.getImageFilter() ||
+                          draw_image_rect_op.flags.HasShader())) {
+        return false;
+      }
       SkIRect int_src_rect;
       draw_image_rect_op.src.roundOut(&int_src_rect);
       return ProcessPaintImage(draw_image_rect_op.image, int_src_rect,
@@ -284,6 +294,14 @@ bool InProcRasterPreProcessOp(
         return false;
       }
       break;
+    case cc::PaintOpType::kSaveLayerFilters:
+      // Like an image filter in the flags below: RawDraw replays filters
+      // without an image provider.
+      if (is_raw_draw &&
+          !static_cast<const cc::SaveLayerFiltersOp&>(op).filters.empty()) {
+        return false;
+      }
+      [[fallthrough]];
     // All other drawing ops with PaintFlags serialize their flags via
     // PaintOpWriter::Write(const PaintFlags&, ...), which checks for image
     // shaders or nested PaintRecords. Ops without flags do nothing.
