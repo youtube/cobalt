@@ -33,6 +33,7 @@ if (use_blink) {
     public_deps = [
       ":privacy_check",
       "//base",
+      "//base:tracing_buildflags",
       "//build:blink_buildflags",
       "//mojo/public/cpp/bindings",
       "//services/tracing/public/cpp",
