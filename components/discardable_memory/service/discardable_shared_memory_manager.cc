@@ -47,8 +47,11 @@
 #endif
 
 #if BUILDFLAG(IS_COBALT)
+#include <optional>
+
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "base/numerics/safe_conversions.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace discardable_memory {
@@ -814,24 +817,33 @@ void DiscardableSharedMemoryManager::OnReleaseMemory() {
 void DiscardableSharedMemoryManager::HandleReleaseMemoryOnSequence(int limit) {
   DCHECK(memory_pressure_task_runner_->RunsTasksInCurrentSequence());
 
+#if BUILDFLAG(IS_COBALT)
+  std::optional<double> moderate_limit_fraction;
+  if (limit > base::kCriticalMemoryPressureThreshold &&
+      limit <= base::kModerateMemoryPressureThreshold &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltDiscardableModeratePressureLimit)) {
+    moderate_limit_fraction = std::clamp(
+        base::features::kCobaltDiscardableModeratePressureLimitFraction.Get(),
+        0.0, 1.0);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   base::AutoLock lock(lock_);
   effective_max_bytes_ = base::ScaleByMemoryLimit(max_bytes_, limit);
 #if BUILDFLAG(IS_COBALT)
-  if (limit > 0 && limit < base::kNoMemoryPressureThreshold &&
-      base::FeatureList::IsEnabled(
-          base::features::kCobaltDiscardableModeratePressureLimit)) {
-    const double clamped_fraction = std::clamp(
-        base::features::kCobaltDiscardableModeratePressureLimitFraction.Get(),
-        0.0, 1.0);
+  if (moderate_limit_fraction) {
     const size_t target_bytes =
-        static_cast<size_t>(max_bytes_ * clamped_fraction);
-    if (bytes_allocated_ > target_bytes) {
-      ReduceMemoryUsageUntilWithinBytes(target_bytes);
-      if (bytes_allocated_ > effective_max_bytes_) {
-        ScheduleEnforceMemoryPolicy();
+        base::saturated_cast<size_t>(max_bytes_ * *moderate_limit_fraction);
+    if (target_bytes < effective_max_bytes_) {
+      if (bytes_allocated_ > target_bytes) {
+        ReduceMemoryUsageUntilWithinBytes(target_bytes);
+        if (bytes_allocated_ > effective_max_bytes_) {
+          ScheduleEnforceMemoryPolicy();
+        }
       }
+      return;
     }
-    return;
   }
 #endif  // BUILDFLAG(IS_COBALT)
   ReduceMemoryUsageUntilWithinMaxBytes();
