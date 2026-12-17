@@ -472,11 +472,16 @@ bool MediaCodecDecoder::Flush() {
     // The MediaCodec callback thread may still touch the shared state, so hold
     // |mutex_| while resetting it.
     std::scoped_lock lock(mutex_);
-    const bool preserve_codec_config =
-        !audio_specific_config_.empty() && !codec_config_queued_.load();
-    number_of_pending_inputs_.store(preserve_codec_config ? 1 : 0);
+    // MediaCodec may drop a codec config that was queued as an input buffer
+    // when it is flushed before it has returned an output buffer or an output
+    // format change. Queue the config again unless that has happened; this
+    // also covers a config that was still waiting in |pending_inputs_|.
+    const bool requeue_codec_config =
+        !audio_specific_config_.empty() && !codec_config_retained_.load();
+    number_of_pending_inputs_.store(requeue_codec_config ? 1 : 0);
     pending_inputs_.clear();
-    if (preserve_codec_config) {
+    if (requeue_codec_config) {
+      codec_config_queued_.store(false);
       pending_inputs_.emplace_back(audio_specific_config_);
     }
     input_buffer_indices_.clear();
@@ -1246,6 +1251,12 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
     int32_t size) {
   SB_CHECK_GE(buffer_index, 0);
 
+  // Checked before the output can be discarded below: the codec has produced
+  // it either way.
+  if (codec_config_queued_.load()) {
+    codec_config_retained_.store(true);
+  }
+
   // TODO(b/291959069): After the output thread is destroyed, it may still
   // receive output buffer, discard this invalid output buffer.
   if (destroying_.load() || (!decoder_thread_ && !video_output_thread_)) {
@@ -1270,6 +1281,10 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
 }
 
 void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
+  if (codec_config_queued_.load()) {
+    codec_config_retained_.store(true);
+  }
+
   DequeueOutputResult dequeue_output_result = {};
   dequeue_output_result.index = -1;
 
