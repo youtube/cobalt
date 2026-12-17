@@ -231,19 +231,16 @@ class EmitTest(unittest.TestCase):
     fast_by_name = dict(fast_funcs)
     slow_by_name = dict(slow_funcs)
 
-    # Check fast functions: FromOptions, parameter types, return 0 vs void.
+    # Check fast functions: ForImport, parameter types, return 0 vs void.
     for fn_name, fn_text in fast_funcs:
-      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);',
-                    fn_text)
-      self.assertNotIn('FromV8Info', fn_text)
+      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::ForImport();', fn_text)
       self.assertNotIn('ArgFromV8', fn_text)
       self.assertNotIn('SetResult', fn_text)
 
     self.assertIn(
         '// cobalt_zeta.mix_i64: [i32 i64 f32 f64] -> [i64]\n'
         'uint64_t cobalt_zeta_raw_mix_i64(v8::Local<v8::Object> receiver_, '
-        'uint32_t info, uint64_t v8, float options, double receiver, '
-        'v8::FastApiCallbackOptions& options_)',
+        'uint32_t info, uint64_t v8, float options, double receiver)',
         fast_by_name['cobalt_zeta_raw_mix_i64'],
     )
     self.assertIn('if (!env_) {\nreturn 0;\n}',
@@ -254,8 +251,7 @@ class EmitTest(unittest.TestCase):
         fast_by_name['cobalt_zeta_raw_mix_i64'],
     )
     self.assertIn(
-        'void cobalt_zeta_noop(v8::Local<v8::Object> receiver_, '
-        'v8::FastApiCallbackOptions& options_)',
+        'void cobalt_zeta_noop(v8::Local<v8::Object> receiver_)',
         fast_by_name['cobalt_zeta_noop'],
     )
     self.assertIn('if (!env_) {\nreturn;\n}', fast_by_name['cobalt_zeta_noop'])
@@ -269,14 +265,13 @@ class EmitTest(unittest.TestCase):
     self.assertIn('double cobalt_zeta_get_f64(',
                   fast_by_name['cobalt_zeta_get_f64'])
 
-    # Check slow functions: ArgFromV8 indices, FromV8Info order, SetResult.
+    # Check slow functions: ArgFromV8 indices, ForImport order, SetResult.
     for fn_name, fn_text in slow_funcs:
       self.assertIn(
           f'void {fn_name}(const v8::FunctionCallbackInfo<v8::Value>& info_)',
           fn_text,
       )
-      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);', fn_text)
-      self.assertNotIn('FromOptions', fn_text)
+      self.assertIn('V8WasmEnv* env_ = V8WasmEnv::ForImport();', fn_text)
 
     mix_slow = slow_by_name['cobalt_zeta_raw_mix_i64']
     self.assertIn(
@@ -292,13 +287,13 @@ class EmitTest(unittest.TestCase):
         '!ArgFromV8(context_, info_[3], &receiver))',
         mix_slow,
     )
-    self.assertLess(mix_slow.index('ArgFromV8'), mix_slow.index('FromV8Info'))
+    self.assertLess(mix_slow.index('ArgFromV8'), mix_slow.index('ForImport'))
     # A conversion that fails ends the function, and so does a missing env:
     # the raw function is not called with a null env.
     self.assertIn('&receiver)) {\nreturn;  // The conversion has thrown.\n}\n',
                   mix_slow)
     self.assertIn(
-        'V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);\n'
+        'V8WasmEnv* env_ = V8WasmEnv::ForImport();\n'
         'if (!env_) {\n'
         'SetResult(info_, uint64_t{0});\n'
         'return;\n'
@@ -309,7 +304,7 @@ class EmitTest(unittest.TestCase):
         slow_by_name['cobalt_zeta_noop'].rstrip().endswith(
             'cobalt_zeta_noop(const v8::FunctionCallbackInfo<v8::Value>& '
             'info_) {\n'
-            'V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);\n'
+            'V8WasmEnv* env_ = V8WasmEnv::ForImport();\n'
             'if (!env_) {\n'
             'return;\n'
             '}\n'

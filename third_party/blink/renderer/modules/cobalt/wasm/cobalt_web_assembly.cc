@@ -246,7 +246,7 @@ ScriptPromise<IDLAny> Instantiate(ScriptState* script_state,
     return EmptyPromise();
   }
 
-  // 1. The env. It throws if the thread has had an instance.
+  // 1. The env. It throws if the thread has an env already.
   CobaltWasmContext& wasm_context =
       CobaltWasmContext::From(*ExecutionContext::From(script_state));
   cobalt::wasm::V8WasmEnv* env = wasm_context.CreateEnv(script_state);

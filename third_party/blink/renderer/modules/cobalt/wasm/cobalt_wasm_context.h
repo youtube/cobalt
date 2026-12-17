@@ -56,7 +56,8 @@ class MODULES_EXPORT CobaltWasmContext final
 
   // Creates the env of the instance that is about to be made in the context
   // of `script_state`. Returns null, with an exception pending, if the
-  // context is destroyed, or if the thread has an env, or has had one.
+  // context is destroyed, or if the thread has an env already: a thread has
+  // one at a time.
   cobalt::wasm::V8WasmEnv* CreateEnv(ScriptState* script_state);
 
   // The env, or null if there is none.

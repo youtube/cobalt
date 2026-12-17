@@ -25,8 +25,9 @@
     // results. It also binds every import of a "cobalt_" namespace.
     // `importObject` has the other imports of the module: it must not have a
     // property whose name starts with "cobalt_". A thread has one instance
-    // in its life: on a thread that has had one, this rejects with an
-    // InvalidStateError.
+    // at a time: on a thread that has one, also a dead one, or that is
+    // instantiating one, this rejects with an InvalidStateError. After an
+    // instantiation that failed, script can call it again.
     [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
         any source, optional object importObject);
 };

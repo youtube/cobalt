@@ -60,9 +60,11 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
                                      "The execution context is destroyed.");
     return nullptr;
   }
-  // Null if the thread has an env, or has had one. `env_` is set only to a
+  // Null if the thread has an env already: one whose instantiation is in
+  // progress, or one whose instance runs or is dead. `env_` is set only to a
   // new env: a second call must not destroy the env of the first one, whose
-  // instance can be running.
+  // instance can be running. After an instantiation that failed the thread
+  // has none, and script can try again.
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env =
       cobalt::wasm::V8WasmEnv::Create(
           script_state->GetContext(),
@@ -70,8 +72,8 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
   if (!env) {
     V8ThrowDOMException::Throw(
         isolate, DOMExceptionCode::kInvalidStateError,
-        "A thread has one Cobalt Wasm instance in its life, and this thread "
-        "has its instance, or has had it.");
+        "A thread has one Cobalt Wasm instance at a time, and this thread "
+        "has its instance, or is instantiating it.");
     return nullptr;
   }
   DCHECK(!env_);

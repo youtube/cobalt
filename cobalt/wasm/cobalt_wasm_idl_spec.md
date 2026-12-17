@@ -132,7 +132,7 @@ Only the first and the last layer are written by hand for an interface. Only the
 ### 3.1 Instances and threads
 - An *instance* is one guest module that the host has instantiated (chapter 14). It has one memory (R14.1).
 - An instance runs on one thread, the *instance's thread*: imports, exports and callbacks all run on it (R7.14). Host code on another thread posts a task to the instance's thread (R16.7, R16.23).
-- *Informative.* In Cobalt, script in a dedicated worker asks for an instance, with `CobaltWebAssembly.instantiate()`, and a thread has one instance in its life. Script keeps the instance alive: the instance is dead once script has let go of it and the engine has collected it, and it is gone when the worker ends. Part IV of the engine binding document describes this.
+- *Informative.* In Cobalt, script in a dedicated worker asks for an instance, with `CobaltWebAssembly.instantiate()`, and a thread has one instance at a time. Script keeps the instance alive: the instance is dead once script has let go of it and the engine has collected it, and it is gone when the worker ends. Part IV of the engine binding document describes this.
 
 ### 3.2 When each function may be called
 
@@ -1194,7 +1194,7 @@ Its Wasm parameters are the callback id and the payload size, 32, so its signatu
 - **R14.4** A guest module MUST export every export declared in the IDL files (R7.12, R13.1), with exactly the Wasm type that Part III gives it. This includes the run functions of `runtime` (R13.6).
 - **R14.5** Export names that start with `cobalt_` are reserved for this specification. A guest module MUST NOT export such a name, other than those of R14.4.
 - **R14.6** The host looks up the guest module's memory and its exports when it instantiates it. Instantiation MUST fail if the memory or a declared export is missing. The host SHOULD also make instantiation fail if the guest module breaks R14.1, R14.2 or R14.4 in another way, such as an import or an export with another Wasm type. The host need not detect a guest module that breaks R14.5.
-- **R14.7** A guest module MUST NOT call an import of a `cobalt_` namespace while it is instantiated, which the start function of a module could do. If it does, the import does nothing, as on a dead instance (R15.5), and the instantiation fails.
+- **R14.7** A guest module MUST NOT call an import of a `cobalt_` namespace while it is instantiated, which the start function of a module could do. The guest and the page ensure this. The host does not check it, and what such a call does is not defined.
 
 ## 15. Faults and dead instances
 
