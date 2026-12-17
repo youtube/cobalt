@@ -66,7 +66,6 @@ _DEPS_ARCH_MAP = {
     'rdk': '/data/test/',
 }
 _GCS_ARCHIVE_DEVICE_FAMILIES = ('rdk',)
-_MAX_SHARDS = 10
 
 
 class OnDeviceTestsGatewayClient:
@@ -237,47 +236,6 @@ def _with_target_test_attempts(base_test_args: List[str],
   return filtered_args
 
 
-def _parse_num_shards(target_data: Dict[str, Any], test_target: str) -> int:
-  """Parses and validates the optional per-target shard count."""
-  raw_shards = target_data.get('shards')
-  if raw_shards is None:
-    return 1
-  if isinstance(raw_shards, (bool, float)):
-    raise ValueError(f'Invalid shards value for {test_target}: {raw_shards}')
-  try:
-    num_shards = int(raw_shards)
-  except (TypeError, ValueError) as exc:
-    raise ValueError(
-        f'Invalid shards value for {test_target}: {raw_shards}') from exc
-  if not 1 <= num_shards <= _MAX_SHARDS:
-    raise ValueError(f'shards for {test_target} must be between 1 and '
-                     f'{_MAX_SHARDS}, got {num_shards}')
-  return num_shards
-
-
-def _has_shard_retry_filter(filter_json_dir: Optional[str], target_name: str,
-                            shard_index: int, gtest_filter: str) -> bool:
-  """Returns True when retrying explicit failed tests from a shard filter."""
-  if not filter_json_dir:
-    return False
-  shard_filter_file = os.path.join(filter_json_dir,
-                                   f'{target_name}_{shard_index}_filter.json')
-  return (os.path.exists(shard_filter_file) and
-          not gtest_filter.startswith('-') and gtest_filter != '*')
-
-
-def _shard_cmd_args(test_type: str, shard_index: int,
-                    num_shards: int) -> List[str]:
-  """Builds test runner sharding flags for a shard."""
-  if test_type != 'browser_test':
-    raise ValueError(
-        f'Sharding is only supported for browser_test targets, got {test_type}')
-  return [
-      f'--test-launcher-shard-index={shard_index}',
-      f'--test-launcher-total-shards={num_shards}',
-  ]
-
-
 def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
   """Builds the list of test requests based on the test type."""
   base_test_args, device_type, device_pool = _get_test_args_and_dimensions(args)
@@ -296,12 +254,10 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
         raise ValueError('Dimensions not specified: device_type, device_pool')
       target_gtest_filter = ''
       target_test_attempts = ''
-      num_shards = 1
       if isinstance(target_data, dict):
         test_target = target_data['target']
         target_test_attempts = str(target_data.get('test_attempts', '') or '')
         target_gtest_filter = target_data.get('gtest_filter', '')
-        num_shards = _parse_num_shards(target_data, test_target)
       else:
         test_target = target_data
 
@@ -311,109 +267,37 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
       target_name = test_target.split(':')[-1]
       if 'cobalt_browsertests' in target_name:
         test_type = 'browser_test'
-      if num_shards > 1 and test_type != 'browser_test':
-        raise ValueError(
-            f'Sharding is only supported for browser_test targets, got '
-            f'{test_type} for {test_target}')
       dir_on_device = _DIR_ON_DEV_MAP.get(args.device_family, '')
       files = _unit_test_files(args, target_name)
 
-      if num_shards == 1:
-        if args.gtest_filter:
-          gtest_filter = args.gtest_filter
-        elif target_gtest_filter:
-          gtest_filter = target_gtest_filter
-        else:
-          gtest_filter = get_gtest_filter(args.filter_json_dir, target_name)
-          if gtest_filter == '-*':
-            print(f'Skipping {target_name} due to test filter.')
-            continue
-        cmd_args = [
-            f'--gtest_output=xml:{dir_on_device}/{target_name}_testoutput.xml',
-            f'--gtest_filter={gtest_filter}',
-            '--single-process-tests',
-            '--num-retries=0',
-        ]
-        command_line_args = ' '.join(cmd_args)
-        params = _unit_test_params(
-            args,
-            target_name,
-            dir_on_device,
-            test_attempts=effective_test_attempts,
-        )
-        test_requests.append({
-            'device_type': device_type,
-            'device_pool': device_pool,
-            'test_cmd_args': [f'command_line_args={command_line_args}'],
-            'test_args': list(target_test_args),
-            'files': list(files),
-            'params': params,
-            'test_target': test_target,
-            'test_type': test_type,
-        })
+      if args.gtest_filter:
+        gtest_filter = args.gtest_filter
+      elif target_gtest_filter:
+        gtest_filter = target_gtest_filter
       else:
-        base_result_path = (
-            args.gcs_result_path.rstrip('/') if args.gcs_result_path else '')
-        for shard_index in range(num_shards):
-          use_shard_retry_filter = False
-          if args.gtest_filter:
-            gtest_filter = args.gtest_filter
-          elif target_gtest_filter:
-            gtest_filter = target_gtest_filter
-          else:
-            gtest_filter = get_gtest_filter(args.filter_json_dir, target_name,
-                                            shard_index)
-            if gtest_filter == '-*':
-              print(f'Skipping {target_name} (shard {shard_index} of '
-                    f'{num_shards}) due to test filter.')
-              continue
-            use_shard_retry_filter = _has_shard_retry_filter(
-                args.filter_json_dir, target_name, shard_index, gtest_filter)
-
-          xml_path_on_device = f'{dir_on_device}/{target_name}_testoutput.xml'
-          cmd_args = [
-              f'--gtest_output=xml:{xml_path_on_device}',
-              f'--gtest_filter={gtest_filter}',
-              '--single-process-tests',
-              '--num-retries=0',
-          ]
-          if not use_shard_retry_filter:
-            cmd_args.extend(_shard_cmd_args(test_type, shard_index, num_shards))
-          command_line_args = ' '.join(cmd_args)
-
-          shard_gcs_result_path = (f'{base_result_path}/shard_{shard_index}'
-                                   if base_result_path else None)
-          params = _unit_test_params(
-              args,
-              target_name,
-              dir_on_device,
-              gcs_result_path=shard_gcs_result_path,
-              test_attempts=effective_test_attempts,
-          )
-          # Avoid '/' in the shard suffix because the gateway service derives
-          # the session display label via test_target.split('/')[-1].
-          shard_label = f'{test_target} (shard {shard_index} of {num_shards})'
-          test_requests.append({
-              'device_type': device_type,
-              'device_pool': device_pool,
-              'test_cmd_args': [f'command_line_args={command_line_args}'],
-              'test_args': list(target_test_args),
-              'files': list(files),
-              'params': params,
-              'test_target': shard_label,
-              'test_type': test_type,
-          })
-      continue
+        gtest_filter = get_gtest_filter(args.filter_json_dir, target_name)
+        if gtest_filter == '-*':
+          print(f'Skipping {target_name} due to test filter.')
+          continue
+      cmd_args = [
+          f'--gtest_output=xml:{dir_on_device}/{target_name}_testoutput.xml',
+          f'--gtest_filter={gtest_filter}',
+          '--single-process-tests',
+          '--num-retries=0',
+      ]
+      command_line_args = ' '.join(cmd_args)
+      params = _unit_test_params(
+          args,
+          target_name,
+          dir_on_device,
+          test_attempts=effective_test_attempts,
+      )
+      test_cmd_args = [f'command_line_args={command_line_args}']
 
     elif test_type in ('e2e_test', 'yts_test'):
       if isinstance(target_data, dict):
         test_target = target_data.get('target', '')
         target_test_attempts = str(target_data.get('test_attempts', '') or '')
-        num_shards = _parse_num_shards(target_data, test_target)
-        if num_shards > 1:
-          raise ValueError(
-              f'Sharding is only supported for browser_test targets, got '
-              f'{test_type} for {test_target}')
       else:
         test_target = target_data
         target_test_attempts = ''
