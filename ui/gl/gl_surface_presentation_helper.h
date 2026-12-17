@@ -19,6 +19,7 @@
 
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/time/tick_clock.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -77,10 +78,13 @@ class GL_EXPORT GLSurfacePresentationHelper {
   void PreSwapBuffers(GLSurface::PresentationCallback callback, int frame_id);
   void PostSwapBuffers(gfx::SwapResult result);
 #if BUILDFLAG(IS_COBALT)
+  void DisableBufferedPacing();
 #if BUILDFLAG(IS_ANDROID)
   void SetNominalVSyncInterval(base::TimeDelta interval);
 #endif  // BUILDFLAG(IS_ANDROID)
-  void SetTickClockForTesting(const base::TickClock* tick_clock);
+  void SetClockAndTaskRunnerForTesting(
+      const base::TickClock* tick_clock,
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
   void SetNominalVSyncIntervalForTesting(base::TimeDelta interval);
   const CobaltBufferedPresentationPacer* buffered_pacer_for_testing() const {
     return buffered_pacer_.get();
@@ -139,6 +143,7 @@ class GL_EXPORT GLSurfacePresentationHelper {
 
   void ScheduleCheckPendingFrames(bool align_with_next_vsync);
 #if BUILDFLAG(IS_COBALT)
+  void HandleBufferedPacerDisjointOrNoFence();
   void OnFenceWaitCompleted(scoped_refptr<FenceWaitState> fence_wait_state);
   void OnDeferredPresentationTimerFired();
 #endif  // BUILDFLAG(IS_COBALT)

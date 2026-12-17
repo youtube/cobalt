@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/containers/contains.h"
 #include "base/functional/bind.h"
@@ -41,6 +42,23 @@ bool CheckBeginFrameContinuity(BeginFrameObserver* observer,
     return true;
   }
   return false;
+}
+
+base::TimeTicks SnapIntoCushion(base::TimeTicks frame_time,
+                                base::TimeTicks now,
+                                base::TimeDelta interval) {
+  const base::TimeDelta max_cushion =
+      interval * CobaltBufferedSwapBeginFrameSource::kMaxBufferedSwapFrames;
+  if (now - frame_time > max_cushion) {
+    // The EGL back-buffer cushion drained completely (either after an idle
+    // period or a multi-frame stall). Advance by whole VSync intervals back
+    // into the [now - max_cushion, now] window so animations reflect real
+    // elapsed VSyncs while preserving pre-fill capacity.
+    const int64_t missed_intervals =
+        (now - max_cushion - frame_time) / interval + 1;
+    frame_time += missed_intervals * interval;
+  }
+  return frame_time;
 }
 
 }  // namespace
@@ -82,21 +100,60 @@ base::TimeTicks CobaltBufferedSwapBeginFrameSource::ComputeNextFrameTime(
     return std::max(min_valid_ticks, prefill_origin);
   }
 
-  base::TimeTicks next_frame_time = last_frame_time_ + interval;
-  if (now - next_frame_time > max_cushion) {
-    // The EGL back-buffer cushion drained completely (either after an idle
-    // period or a multi-frame stall). Advance by whole VSync intervals back
-    // into the [now - max_cushion, now] window so animations reflect real
-    // elapsed VSyncs while preserving pre-fill capacity.
-    const int64_t missed_intervals =
-        (now - max_cushion - next_frame_time) / interval + 1;
-    next_frame_time += missed_intervals * interval;
-  }
+  const base::TimeTicks next_frame_time =
+      SnapIntoCushion(last_frame_time_ + interval, now, interval);
   return std::max(min_valid_ticks, next_frame_time);
 }
 
+base::TimeTicks CobaltBufferedSwapBeginFrameSource::ComputeFallbackTickTime(
+    base::TimeTicks now) const {
+  const base::TimeDelta interval = EffectiveInterval();
+  const base::TimeTicks fallback_time =
+      last_dispatch_time_.is_null()
+          ? now + interval
+          : std::max(now, last_dispatch_time_ + interval);
+  return std::max(fallback_time, ComputeNextFrameTime(now));
+}
+
+bool CobaltBufferedSwapBeginFrameSource::AllSyncObserversReady() const {
+  for (BeginFrameObserver* obs : observers_) {
+    if (!base::Contains(non_acking_observers_, obs) &&
+        !base::Contains(pending_begin_frame_observers_, obs)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void CobaltBufferedSwapBeginFrameSource::ReclampArmedTimerIfNeeded() {
+  // When the display switches dynamically to a higher refresh rate (for example
+  // 24 Hz cinema mode back to 60 Hz), re-clamp an already-armed tick timer so
+  // frame dispatch does not stall waiting out the stale lower-frequency slot.
+  if (!tick_scheduled_) {
+    return;
+  }
+  const base::TimeTicks now = CurrentTimeTicks();
+  if (!waiting_for_all_observers_ && !scheduled_frame_time_.is_null()) {
+    const base::TimeTicks recomputed = ComputeNextFrameTime(now);
+    if (recomputed < scheduled_frame_time_) {
+      scheduled_frame_time_ = recomputed;
+      ScheduleTickAt(scheduled_frame_time_);
+    }
+  } else if (waiting_for_all_observers_ && !fallback_tick_time_.is_null()) {
+    const base::TimeTicks recomputed = ComputeFallbackTickTime(now);
+    if (recomputed < fallback_tick_time_) {
+      fallback_tick_time_ = recomputed;
+      ScheduleTickAt(fallback_tick_time_);
+    }
+  }
+}
+
 void CobaltBufferedSwapBeginFrameSource::ScheduleNextTick() {
-  if (observers_.empty() || pending_begin_frame_observers_.empty()) {
+  if (in_dispatch_) {
+    return;
+  }
+  if (observers_.empty() ||
+      (pending_begin_frame_observers_.empty() && !acking_observers_.empty())) {
     waiting_for_all_observers_ = false;
     scheduled_frame_time_ = base::TimeTicks();
     fallback_tick_time_ = base::TimeTicks();
@@ -105,7 +162,7 @@ void CobaltBufferedSwapBeginFrameSource::ScheduleNextTick() {
   }
 
   const base::TimeTicks now = CurrentTimeTicks();
-  if (pending_begin_frame_observers_.size() == observers_.size()) {
+  if (!pending_begin_frame_observers_.empty() && AllSyncObserversReady()) {
     if (tick_scheduled_ && !waiting_for_all_observers_ &&
         !scheduled_frame_time_.is_null()) {
       return;
@@ -117,24 +174,20 @@ void CobaltBufferedSwapBeginFrameSource::ScheduleNextTick() {
     return;
   }
 
-  // At least one observer finished while another has not called
-  // DidFinishFrame() (for example a non-acking observer such as
-  // GpuServiceImpl). Arm a bounded fallback deadline so acking observers keep
-  // advancing at full refresh cadence without deadlocking, while still giving
-  // sibling acking observers up to one interval to synchronize.
+  // Either at least one observer finished while another has not yet called
+  // DidFinishFrame() (for example a newly attached fire-and-forget observer
+  // such as viz::FlingSchedulerAndroid or
+  // RootCompositorFrameSinkImpl::StandaloneBeginFrameObserver, or a slow acking
+  // observer), or only unacked/non-acking observers are registered. Arm a
+  // bounded fallback deadline so observers keep advancing at refresh cadence
+  // without deadlocking, while giving sibling acking observers up to one
+  // interval to synchronize.
   if (tick_scheduled_ && waiting_for_all_observers_) {
     return;
   }
   waiting_for_all_observers_ = true;
   scheduled_frame_time_ = base::TimeTicks();
-  const base::TimeDelta interval = EffectiveInterval();
-  base::TimeTicks fallback_time = last_dispatch_time_.is_null()
-                                      ? now + interval
-                                      : last_dispatch_time_ + interval;
-  if (fallback_time <= now) {
-    fallback_time = now + interval;
-  }
-  fallback_tick_time_ = std::max(fallback_time, ComputeNextFrameTime(now));
+  fallback_tick_time_ = ComputeFallbackTickTime(now);
   ScheduleTickAt(fallback_tick_time_);
 }
 
@@ -163,9 +216,7 @@ void CobaltBufferedSwapBeginFrameSource::AddObserver(BeginFrameObserver* obs) {
   DCHECK(obs);
   DCHECK(!base::Contains(observers_, obs));
 
-  const bool frame_in_flight =
-      !observers_.empty() &&
-      pending_begin_frame_observers_.size() < observers_.size();
+  const bool frame_in_flight = !observers_.empty() && !AllSyncObserversReady();
   observers_.insert(obs);
   obs->OnBeginFrameSourcePausedChanged(false);
 
@@ -176,6 +227,7 @@ void CobaltBufferedSwapBeginFrameSource::AddObserver(BeginFrameObserver* obs) {
       missed_args.deadline = std::max(missed_args.deadline,
                                       CurrentTimeTicks() + EffectiveInterval());
       FilterAndIssueBeginFrame(obs, missed_args);
+      ScheduleNextTick();
       return;
     }
     pending_begin_frame_observers_.insert(obs);
@@ -193,6 +245,8 @@ void CobaltBufferedSwapBeginFrameSource::RemoveObserver(
   DCHECK(base::Contains(observers_, obs));
   observers_.erase(obs);
   pending_begin_frame_observers_.erase(obs);
+  acking_observers_.erase(obs);
+  non_acking_observers_.erase(obs);
   if (observers_.empty()) {
     waiting_for_all_observers_ = false;
     scheduled_frame_time_ = base::TimeTicks();
@@ -200,9 +254,7 @@ void CobaltBufferedSwapBeginFrameSource::RemoveObserver(
     StopTick();
     return;
   }
-  if (!pending_begin_frame_observers_.empty()) {
-    ScheduleNextTick();
-  }
+  ScheduleNextTick();
 }
 
 void CobaltBufferedSwapBeginFrameSource::DidFinishFrame(
@@ -210,6 +262,8 @@ void CobaltBufferedSwapBeginFrameSource::DidFinishFrame(
   if (!base::Contains(observers_, obs)) {
     return;
   }
+  non_acking_observers_.erase(obs);
+  acking_observers_.insert(obs);
   pending_begin_frame_observers_.insert(obs);
   ScheduleNextTick();
 }
@@ -225,40 +279,14 @@ void CobaltBufferedSwapBeginFrameSource::OnUpdateVSyncParameters(
     interval = BeginFrameArgs::DefaultInterval();
   }
   vsync_interval_ = interval;
-
-  // When the display switches dynamically to a higher refresh rate (for example
-  // 24 Hz cinema mode back to 60 Hz), re-clamp an already-armed tick timer so
-  // frame dispatch does not stall waiting out the stale lower-frequency slot.
-  if (tick_scheduled_) {
-    const base::TimeTicks now = CurrentTimeTicks();
-    if (!waiting_for_all_observers_ && !scheduled_frame_time_.is_null()) {
-      const base::TimeTicks recomputed = ComputeNextFrameTime(now);
-      if (recomputed < scheduled_frame_time_) {
-        scheduled_frame_time_ = recomputed;
-        ScheduleTickAt(scheduled_frame_time_);
-      }
-    } else if (waiting_for_all_observers_ && !fallback_tick_time_.is_null()) {
-      const base::TimeDelta effective_interval = EffectiveInterval();
-      base::TimeTicks recomputed =
-          last_dispatch_time_.is_null()
-              ? now + effective_interval
-              : last_dispatch_time_ + effective_interval;
-      if (recomputed <= now) {
-        recomputed = now + effective_interval;
-      }
-      recomputed = std::max(recomputed, ComputeNextFrameTime(now));
-      if (recomputed < fallback_tick_time_) {
-        fallback_tick_time_ = recomputed;
-        ScheduleTickAt(fallback_tick_time_);
-      }
-    }
-  }
+  ReclampArmedTimerIfNeeded();
 }
 
 void CobaltBufferedSwapBeginFrameSource::SetMaxVrrInterval(
     const std::optional<base::TimeDelta>& max_vrr_interval) {
   DCHECK(!max_vrr_interval.has_value() || max_vrr_interval->is_positive());
   max_vrr_interval_ = max_vrr_interval;
+  ReclampArmedTimerIfNeeded();
 }
 
 void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
@@ -270,17 +298,25 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
   waiting_for_all_observers_ = false;
   fallback_tick_time_ = base::TimeTicks();
 
-  if (observers_.empty() || pending_begin_frame_observers_.empty()) {
+  if (observers_.empty()) {
     scheduled_frame_time_ = base::TimeTicks();
     return;
   }
-  if (!was_waiting_for_all_observers &&
-      pending_begin_frame_observers_.size() < observers_.size()) {
+  if (pending_begin_frame_observers_.empty() &&
+      (!was_waiting_for_all_observers || !acking_observers_.empty())) {
+    scheduled_frame_time_ = base::TimeTicks();
+    if (acking_observers_.empty()) {
+      ScheduleNextTick();
+    }
+    return;
+  }
+  if (!was_waiting_for_all_observers && !AllSyncObserversReady()) {
     scheduled_frame_time_ = base::TimeTicks();
     ScheduleNextTick();
     return;
   }
   if (RequestCallbackOnGpuAvailable()) {
+    scheduled_frame_time_ = base::TimeTicks();
     return;
   }
 
@@ -296,12 +332,7 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
     return;
   }
   const base::TimeDelta interval = EffectiveInterval();
-  const base::TimeDelta max_cushion = interval * kMaxBufferedSwapFrames;
-  if (now - frame_time > max_cushion) {
-    const int64_t missed_intervals =
-        (now - max_cushion - frame_time) / interval + 1;
-    frame_time += missed_intervals * interval;
-  }
+  frame_time = SnapIntoCushion(frame_time, now, interval);
 
   scheduled_frame_time_ = base::TimeTicks();
   last_frame_time_ = frame_time;
@@ -313,13 +344,31 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
   last_begin_frame_args_ = args;
 
   base::flat_set<raw_ptr<BeginFrameObserver, CtnExperimental>>
-      pending_observers;
-  pending_observers.swap(pending_begin_frame_observers_);
-  for (BeginFrameObserver* obs : pending_observers) {
-    if (base::Contains(observers_, obs)) {
-      FilterAndIssueBeginFrame(obs, args);
+      dispatch_observers;
+  dispatch_observers.swap(pending_begin_frame_observers_);
+  if (was_waiting_for_all_observers) {
+    for (BeginFrameObserver* obs : observers_) {
+      if (!base::Contains(dispatch_observers, obs) &&
+          !base::Contains(acking_observers_, obs)) {
+        non_acking_observers_.insert(obs);
+      }
     }
   }
+  for (BeginFrameObserver* obs : non_acking_observers_) {
+    if (base::Contains(observers_, obs) &&
+        CheckBeginFrameContinuity(obs, args)) {
+      dispatch_observers.insert(obs);
+    }
+  }
+  {
+    base::AutoReset<bool> in_dispatch(&in_dispatch_, true);
+    for (BeginFrameObserver* obs : dispatch_observers) {
+      if (base::Contains(observers_, obs)) {
+        FilterAndIssueBeginFrame(obs, args);
+      }
+    }
+  }
+  ScheduleNextTick();
 }
 
 }  // namespace viz

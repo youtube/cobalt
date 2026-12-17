@@ -29,6 +29,10 @@
 #include "ui/gfx/android/android_surface_control_compat.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/metrics/field_trial_params.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace features {
 namespace {
 
@@ -389,6 +393,9 @@ base::TimeDelta GetGLCompileShaderDelay() {
 BASE_FEATURE(kCobaltBufferedSwapPacing,
              "CobaltBufferedSwapPacing",
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+const base::FeatureParam<bool> kCobaltBufferedSwapPresentationPacer{
+    &kCobaltBufferedSwapPacing, "presentation_pacer", true};
 
 BASE_FEATURE(kCobaltBufferedSwapReplaceChoreographer,
              "CobaltBufferedSwapReplaceChoreographer",

@@ -19,7 +19,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/simple_test_tick_clock.h"
+#include "base/test/test_mock_time_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -31,6 +31,7 @@
 #include "ui/gl/gl_egl_api_implementation.h"
 #include "ui/gl/gl_features.h"
 #include "ui/gl/gl_mock.h"
+#include "ui/gl/gl_surface_egl.h"
 #include "ui/gl/gl_surface_stub.h"
 #include "ui/gl/gpu_timing.h"
 #include "ui/gl/gpu_timing_fake.h"
@@ -850,8 +851,9 @@ TEST_F(
         *params = static_cast<GLuint64>(gpu_ns);
       }));
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Seconds(1));
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(1));
   scoped_refptr<GPUTimingClient> timing_setup =
       context_->CreateGPUTimingClient();
   timing_setup->SetCpuTimeForTesting(
@@ -860,7 +862,8 @@ TEST_F(
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   constexpr base::TimeTicks kOrigin = base::TimeTicks() + base::Seconds(1);
@@ -890,25 +893,22 @@ TEST_F(
   // Now) while writes_done_timestamp preserves the 1006 ms GPU completion time.
   gpu_ns += 6'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.Advance(base::Milliseconds(6));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(6));
   gfx::PresentationFeedback fb2;
   bool fb2_ran = false;
-  base::RunLoop fb2_loop;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap(
         &helper,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           fb2 = fb;
           fb2_ran = true;
-          fb2_loop.Quit();
         }));
   }
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(fb2_ran);
 
   const int make_current_before_deferred = context_->make_current_calls();
-  test_clock.Advance(kVSync - base::Milliseconds(6));
-  fb2_loop.Run();
+  mock_runner->FastForwardBy(kVSync - base::Milliseconds(6));
   ASSERT_TRUE(fb2_ran);
   EXPECT_EQ(fb1.timestamp + kVSync, fb2.timestamp);
   EXPECT_EQ(kOrigin + base::Milliseconds(6), fb2.writes_done_timestamp);
@@ -918,7 +918,8 @@ TEST_F(
   // VSync slot at fb2.timestamp + kVSync = 1033.332 ms).
   gpu_ns += 24'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.SetNowTicks(kOrigin + base::Milliseconds(34));
+  mock_runner->AdvanceMockTickClock((kOrigin + base::Milliseconds(34)) -
+                                    mock_runner->NowTicks());
   gfx::PresentationFeedback fb3;
   {
     base::RunLoop loop;
@@ -939,7 +940,8 @@ TEST_F(
   // must report the real underrun timestamp rather than masking the drop.
   gpu_ns += 50'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.SetNowTicks(kOrigin + base::Milliseconds(80));
+  mock_runner->AdvanceMockTickClock((kOrigin + base::Milliseconds(80)) -
+                                    mock_runner->NowTicks());
   gfx::PresentationFeedback fb4;
   {
     base::RunLoop loop;
@@ -969,11 +971,13 @@ TEST_F(
 
   context_->set_return_null_gpu_timing_client(true);
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Seconds(10));
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(10));
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   gfx::PresentationFeedback last_fb;
@@ -988,7 +992,7 @@ TEST_F(
           }));
     }
     loop.Run();
-    test_clock.Advance(base::Milliseconds(20));
+    mock_runner->AdvanceMockTickClock(base::Milliseconds(20));
   }
   EXPECT_EQ(base::Milliseconds(20), last_fb.interval);
 
@@ -1035,13 +1039,15 @@ TEST_F(GLSurfacePresentationHelperTest,
   EXPECT_CALL(*gl_, QueryCounter(_, GL_TIMESTAMP_EXT))
       .Times(::testing::AnyNumber());
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Seconds(2));
-  const base::TimeTicks origin = test_clock.NowTicks();
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(2));
+  const base::TimeTicks origin = mock_runner->NowTicks();
   constexpr base::TimeDelta kVSync = base::Seconds(1) / 60;
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   // Frame 1 completes at t = 2000 ms despite disjoint.
@@ -1063,24 +1069,21 @@ TEST_F(GLSurfacePresentationHelperTest,
 
   // Frame 2 arrives 4 ms later while disjoint is still signaled: must defer to
   // origin + kVSync instead of draining immediately at t = 2004 ms.
-  test_clock.Advance(base::Milliseconds(4));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(4));
   gfx::PresentationFeedback fb2;
   bool fb2_ran = false;
-  base::RunLoop fb2_loop;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap(
         &helper,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           fb2 = fb;
           fb2_ran = true;
-          fb2_loop.Quit();
         }));
   }
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(fb2_ran);
 
-  test_clock.Advance(kVSync - base::Milliseconds(4));
-  fb2_loop.Run();
+  mock_runner->FastForwardBy(kVSync - base::Milliseconds(4));
   ASSERT_TRUE(fb2_ran);
   EXPECT_EQ(origin + kVSync, fb2.timestamp);
   EXPECT_EQ(origin + base::Milliseconds(4), fb2.writes_done_timestamp);
@@ -1139,8 +1142,9 @@ TEST_F(GLSurfacePresentationHelperTest,
         *params = static_cast<GLuint64>(gpu_ns);
       }));
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Seconds(1));
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(1));
   scoped_refptr<GPUTimingClient> timing_setup =
       context_->CreateGPUTimingClient();
   timing_setup->SetCpuTimeForTesting(
@@ -1149,7 +1153,8 @@ TEST_F(GLSurfacePresentationHelperTest,
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   // Calibrate 50 Hz (20 ms) cadence across 17 normal swaps without disjoints.
@@ -1159,7 +1164,7 @@ TEST_F(GLSurfacePresentationHelperTest,
     if (i > 0) {
       gpu_ns += 20'000'000;
       gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-      test_clock.Advance(k50HzInterval);
+      mock_runner->AdvanceMockTickClock(k50HzInterval);
     }
     base::RunLoop loop;
     {
@@ -1180,22 +1185,19 @@ TEST_F(GLSurfacePresentationHelperTest,
   // a GPU timer disjoint during query readback inside the pending-frame loop.
   gpu_ns += 4'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.Advance(base::Milliseconds(4));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(4));
   arm_mid_loop_disjoint = true;
 
   gfx::PresentationFeedback fb_a;
   bool fb_a_ran = false;
-  base::RunLoop fb_a_loop;
   gfx::PresentationFeedback fb_b;
   bool fb_b_ran = false;
-  base::RunLoop fb_b_loop;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap_a(
         &helper,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           fb_a = fb;
           fb_a_ran = true;
-          fb_a_loop.Quit();
         }));
   }
   {
@@ -1204,7 +1206,6 @@ TEST_F(GLSurfacePresentationHelperTest,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           fb_b = fb;
           fb_b_ran = true;
-          fb_b_loop.Quit();
         }));
   }
 
@@ -1215,8 +1216,7 @@ TEST_F(GLSurfacePresentationHelperTest,
 
   // First queued frame must present at calibrated_origin + 20 ms while the
   // second frame stays deferred for the next 20 ms slot.
-  test_clock.Advance(k50HzInterval - base::Milliseconds(4));
-  fb_a_loop.Run();
+  mock_runner->FastForwardBy(k50HzInterval - base::Milliseconds(4));
   ASSERT_TRUE(fb_a_ran);
   EXPECT_FALSE(fb_b_ran);
   EXPECT_EQ(calibrated_origin + k50HzInterval, fb_a.timestamp);
@@ -1225,8 +1225,7 @@ TEST_F(GLSurfacePresentationHelperTest,
   EXPECT_EQ(k50HzInterval, fb_a.interval);
 
   // Second queued frame must present one full 20 ms slot later.
-  test_clock.Advance(k50HzInterval);
-  fb_b_loop.Run();
+  mock_runner->FastForwardBy(k50HzInterval);
   ASSERT_TRUE(fb_b_ran);
   EXPECT_EQ(calibrated_origin + k50HzInterval * 2, fb_b.timestamp);
   EXPECT_EQ(calibrated_origin + base::Milliseconds(4),
@@ -1266,8 +1265,9 @@ TEST_F(GLSurfacePresentationHelperTest,
         *params = static_cast<GLuint64>(gpu_ns);
       }));
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Seconds(2000));
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(2000));
   scoped_refptr<GPUTimingClient> timing_setup =
       context_->CreateGPUTimingClient();
   timing_setup->SetCpuTimeForTesting(
@@ -1276,7 +1276,8 @@ TEST_F(GLSurfacePresentationHelperTest,
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   // Present frame 1 immediately to anchor last_presented_timestamp_.
@@ -1295,7 +1296,7 @@ TEST_F(GLSurfacePresentationHelperTest,
   // deferred presentation check.
   gpu_ns += 4'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.Advance(base::Milliseconds(4));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(4));
   bool frame2_ran = false;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap2(
@@ -1311,7 +1312,7 @@ TEST_F(GLSurfacePresentationHelperTest,
   // Pending frames are cleared and the armed deferred check must be canceled.
   gpu_ns += 4'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
-  test_clock.Advance(base::Milliseconds(4));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(4));
   context_->set_fail_make_current(true);
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap3(
@@ -1372,8 +1373,9 @@ TEST_F(GLSurfacePresentationHelperTest,
         *params = truncated_query_ns;
       }));
 
-  base::SimpleTestTickClock test_clock;
-  test_clock.Advance(base::Nanoseconds(current_ns));
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Nanoseconds(current_ns));
   scoped_refptr<GPUTimingClient> timing_setup =
       context_->CreateGPUTimingClient();
   timing_setup->SetCpuTimeForTesting(
@@ -1382,7 +1384,8 @@ TEST_F(GLSurfacePresentationHelperTest,
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
-  helper.SetTickClockForTesting(&test_clock);
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
   // Complete 5 frames spaced 20 ms apart so float32 quantization reaches 5/6
@@ -1391,7 +1394,7 @@ TEST_F(GLSurfacePresentationHelperTest,
     if (i > 0) {
       current_ns += 20'000'000;
       gpu_timing_fake_.SetCurrentCPUTime(current_ns / 1000);
-      test_clock.Advance(base::Milliseconds(20));
+      mock_runner->AdvanceMockTickClock(base::Milliseconds(20));
     }
     base::RunLoop loop;
     {
@@ -1409,19 +1412,16 @@ TEST_F(GLSurfacePresentationHelperTest,
   // frame 6 (destroying frame6.timer while frame7.timer remains live).
   current_ns += 4'000'000;
   gpu_timing_fake_.SetCurrentCPUTime(current_ns / 1000);
-  test_clock.Advance(base::Milliseconds(4));
+  mock_runner->AdvanceMockTickClock(base::Milliseconds(4));
 
   bool frame6_ran = false;
-  base::RunLoop frame6_loop;
   bool frame7_ran = false;
-  base::RunLoop frame7_loop;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap6(
         &helper,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           EXPECT_FALSE(fb.failed());
           frame6_ran = true;
-          frame6_loop.Quit();
         }));
   }
   {
@@ -1430,7 +1430,6 @@ TEST_F(GLSurfacePresentationHelperTest,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           EXPECT_FALSE(fb.failed());
           frame7_ran = true;
-          frame7_loop.Quit();
         }));
   }
 
@@ -1444,18 +1443,16 @@ TEST_F(GLSurfacePresentationHelperTest,
   // Because gpu_timing_client_ stayed alive for frame 7, CheckPendingFrames()
   // must detect the disjoint instead of skipping it with a null client.
   disjoint_pending = true;
-  test_clock.Advance(base::Hertz(60));
-  frame6_loop.Run();
+  mock_runner->FastForwardBy(base::Hertz(60));
   ASSERT_TRUE(frame6_ran);
   EXPECT_EQ(1, disjoint_signaled_count);
 
-  test_clock.Advance(base::Hertz(60));
-  frame7_loop.Run();
+  mock_runner->FastForwardBy(base::Hertz(60));
   ASSERT_TRUE(frame7_ran);
 
   // Now that no queued frame owns a GPUTimer, gpu_timing_client_ is cleared
   // and frame 8 switches to async EGLFenceWaitState.
-  test_clock.Advance(base::Hertz(60));
+  mock_runner->AdvanceMockTickClock(base::Hertz(60));
   base::RunLoop frame8_loop;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap8(
@@ -1514,30 +1511,100 @@ TEST_F(GLSurfacePresentationHelperTest,
       base::BindRepeating(&GPUTimingFake::GetFakeCPUTime));
   gpu_timing_fake_.SetCurrentCPUTime(gpu_ns / 1000);
 
+  auto mock_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>(
+      base::TestMockTimeTaskRunner::Type::kStandalone);
+  mock_runner->AdvanceMockTickClock(base::Seconds(2000));
+  base::TestMockTimeTaskRunner::ScopedContext scoped_context(mock_runner);
+
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
-  // Use a 2 ms nominal interval so 5 unready polls finish in ~10 ms instead of
-  // the >= 66 ms required by a hardcoded 60 Hz (16.67 ms) fallback.
+  // Use a 2 ms nominal interval so each poll delay stays <= 2 ms in mock time
+  // instead of falling back to a hardcoded 60 Hz (16.67 ms) interval.
+  helper.SetClockAndTaskRunnerForTesting(mock_runner->GetMockTickClock(),
+                                         mock_runner);
   helper.SetNominalVSyncIntervalForTesting(base::Milliseconds(2));
   helper.OnMakeCurrent(context_.get(), surface_.get());
 
-  const base::TimeTicks start = base::TimeTicks::Now();
-  base::RunLoop loop;
+  const base::TimeTicks start = mock_runner->NowTicks();
+  bool received_cb = false;
   gfx::PresentationFeedback received;
   {
     GLSurfacePresentationHelper::ScopedSwapBuffers swap(
         &helper,
         base::BindLambdaForTesting([&](const gfx::PresentationFeedback& fb) {
           received = fb;
-          loop.Quit();
+          received_cb = true;
         }));
   }
-  loop.Run();
-  const base::TimeDelta elapsed = base::TimeTicks::Now() - start;
+  for (int i = 0; i < 16 && !received_cb && mock_runner->HasPendingTask();
+       ++i) {
+    const base::TimeDelta delay = mock_runner->NextPendingTaskDelay();
+    EXPECT_LE(delay, base::Milliseconds(2));
+    mock_runner->FastForwardBy(delay);
+  }
+  const base::TimeDelta elapsed = mock_runner->NowTicks() - start;
 
+  ASSERT_TRUE(received_cb);
   EXPECT_FALSE(received.failed());
   EXPECT_GT(poll_count, kUnreadyPolls);
-  EXPECT_LT(elapsed, base::Milliseconds(50));
+  EXPECT_LE(elapsed, base::Milliseconds(12));
+}
+
+// Covers experiment ablation arms where kCobaltBufferedSwapPacing is enabled
+// with presentation_pacer=false: GLSurfacePresentationHelper must not allocate
+// CobaltBufferedPresentationPacer so 3-buffer scheduling can be evaluated with
+// raw presentation timestamps.
+TEST_F(GLSurfacePresentationHelperTest,
+       PresentationPacerFeatureParamFalseDisablesPacer) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeatureWithParameters(
+      features::kCobaltBufferedSwapPacing, {{"presentation_pacer", "false"}});
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  EXPECT_EQ(nullptr, helper.buffered_pacer_for_testing());
+}
+
+// Minimal NativeViewGLSurfaceEGL subclass overriding
+// GetVSyncEnabledSwapInterval() to simulate a platform configured with swap
+// interval > 1 (for example 30 Hz via swap interval 2 on a 60 Hz display).
+// Lifetime and ownership: Ref-counted via GLSurface and scoped to the test.
+// Threading model: Single-threaded on the test's main/GPU sequence.
+class FakeSwapIntervalGLSurfaceEGL : public NativeViewGLSurfaceEGL {
+ public:
+  FakeSwapIntervalGLSurfaceEGL(GLDisplayEGL* display, int swap_interval)
+      : NativeViewGLSurfaceEGL(display,
+                               static_cast<EGLNativeWindowType>(0),
+                               nullptr),
+        swap_interval_(swap_interval) {}
+
+ protected:
+  ~FakeSwapIntervalGLSurfaceEGL() override = default;
+  int GetVSyncEnabledSwapInterval() const override { return swap_interval_; }
+
+ private:
+  const int swap_interval_;
+};
+
+// Covers platforms where GetVSyncEnabledSwapInterval() > 1 (e.g., swap
+// interval 2): NativeViewGLSurfaceEGL must keep reporting the base 2-buffer
+// count so 60 Hz buffered swap pacing does not activate, and
+// DisableBufferedPacing() must tear down any allocated pacer cleanly.
+TEST_F(GLSurfacePresentationHelperTest,
+       SwapIntervalTwoKeepsBaseBufferCountAndDisablesBufferedPacing) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kCobaltBufferedSwapPacing);
+
+  auto surface_interval_1 = base::MakeRefCounted<FakeSwapIntervalGLSurfaceEGL>(
+      display_egl_.get(), /*swap_interval=*/1);
+  auto surface_interval_2 = base::MakeRefCounted<FakeSwapIntervalGLSurfaceEGL>(
+      display_egl_.get(), /*swap_interval=*/2);
+  EXPECT_EQ(3, surface_interval_1->GetBufferCount());
+  EXPECT_EQ(2, surface_interval_2->GetBufferCount());
+
+  GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
+  ASSERT_NE(nullptr, helper.buffered_pacer_for_testing());
+  helper.DisableBufferedPacing();
+  EXPECT_EQ(nullptr, helper.buffered_pacer_for_testing());
 }
 
 }  // namespace

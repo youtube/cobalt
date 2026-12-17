@@ -283,11 +283,10 @@ void GLSurfacePresentationHelper::Frame::Destroy(bool has_context) {
     fence_wait_state.reset();
 #endif  // BUILDFLAG(IS_COBALT)
   } else if (fence) {
-    if (has_context) {
+    if (has_context)
       fence = nullptr;
-    } else {
+    else
       fence->Invalidate();
-    }
   }
   std::move(callback).Run(gfx::PresentationFeedback::Failure());
 }
@@ -296,8 +295,9 @@ GLSurfacePresentationHelper::GLSurfacePresentationHelper(
     gfx::VSyncProvider* vsync_provider)
     : vsync_provider_(vsync_provider) {
 #if BUILDFLAG(IS_COBALT)
-  if (!vsync_provider_ && vsync_interval_.is_zero() &&
-      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
+  if (!vsync_provider_ &&
+      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing) &&
+      features::kCobaltBufferedSwapPresentationPacer.Get()) {
     buffered_pacer_ = std::make_unique<CobaltBufferedPresentationPacer>();
   }
 #endif  // BUILDFLAG(IS_COBALT)
@@ -311,7 +311,8 @@ GLSurfacePresentationHelper::GLSurfacePresentationHelper(
       vsync_interval_(interval) {
 #if BUILDFLAG(IS_COBALT)
   if (vsync_interval_.is_zero() &&
-      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
+      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing) &&
+      features::kCobaltBufferedSwapPresentationPacer.Get()) {
     buffered_pacer_ = std::make_unique<CobaltBufferedPresentationPacer>();
   }
 #endif  // BUILDFLAG(IS_COBALT)
@@ -346,9 +347,8 @@ void GLSurfacePresentationHelper::OnMakeCurrent(GLContext* context,
   DCHECK(context);
   DCHECK(surface);
   DCHECK(surface == surface_ || !surface_);
-  if (context == gl_context_) {
+  if (context == gl_context_)
     return;
-  }
 
   surface_ = surface;
 #if BUILDFLAG(IS_COBALT)
@@ -358,9 +358,8 @@ void GLSurfacePresentationHelper::OnMakeCurrent(GLContext* context,
 #endif  // BUILDFLAG(IS_COBALT)
   // If context is changed, we assume SwapBuffers issued for previous context
   // will be discarded.
-  if (gpu_timing_client_) {
+  if (gpu_timing_client_)
     gpu_timing_client_ = nullptr;
-  }
 #if BUILDFLAG(IS_COBALT)
   for (auto& frame : pending_frames_) {
     if (frame.fence_wait_state) {
@@ -382,14 +381,18 @@ void GLSurfacePresentationHelper::OnMakeCurrent(GLContext* context,
   // or not. If supported, then return as there is no need to use gpu timestamp
   // client or fence.
   if (egl_timestamp_client_) {
-    if (egl_timestamp_client_->IsEGLTimestampSupported()) {
 #if BUILDFLAG(IS_COBALT)
+    if (egl_timestamp_client_->IsEGLTimestampSupported()) {
       buffered_pacer_.reset();
-#endif  // BUILDFLAG(IS_COBALT)
       return;
-    } else {
-      egl_timestamp_client_ = nullptr;
     }
+    egl_timestamp_client_ = nullptr;
+#else
+    if (egl_timestamp_client_->IsEGLTimestampSupported())
+      return;
+    else
+      egl_timestamp_client_ = nullptr;
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
 #if BUILDFLAG(IS_COBALT)
@@ -510,9 +513,8 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
     }
   }
 
-  if (pending_frames_.empty()) {
+  if (pending_frames_.empty())
     return;
-  }
 
 #if BUILDFLAG(IS_COBALT)
   bool need_gl_context =
@@ -549,9 +551,8 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
       }
     }
 #endif  // BUILDFLAG(IS_COBALT)
-    for (auto& frame : pending_frames_) {
+    for (auto& frame : pending_frames_)
       frame.Destroy();
-    }
     pending_frames_.clear();
     return;
   }
@@ -560,72 +561,51 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
   bool disjoint_occurred = (!buffered_pacer_ || need_gl_context) &&
                            gpu_timing_client_ &&
                            gpu_timing_client_->CheckAndResetTimerErrors();
+  const bool should_fallback =
+      disjoint_occurred ||
+      (!egl_timestamp_client_ && !gpu_timing_client_ && !gl_fence_supported_);
+  if (should_fallback && buffered_pacer_) {
+    HandleBufferedPacerDisjointOrNoFence();
+  }
+  if (should_fallback && !buffered_pacer_) {
 #else
   bool disjoint_occurred =
       gpu_timing_client_ && gpu_timing_client_->CheckAndResetTimerErrors();
-#endif  // BUILDFLAG(IS_COBALT)
   if (disjoint_occurred ||
       (!egl_timestamp_client_ && !gpu_timing_client_ && !gl_fence_supported_)) {
-#if BUILDFLAG(IS_COBALT)
-    if (buffered_pacer_) {
-      const base::TimeTicks now = buffered_pacer_->CurrentTimeTicks();
-      for (auto& frame : pending_frames_) {
-        if (frame.fence_wait_state) {
-          frame.fence_wait_state->Cancel();
-        }
-      }
-      for (auto& frame : pending_frames_) {
-        if (frame.timer) {
-          frame.timer->Destroy(true /* has_context */);
-          frame.timer.reset();
-        } else if (frame.fence_wait_state) {
-          frame.fence_wait_state->CancelAndResetFence();
-          frame.fence_wait_state.reset();
-        } else if (frame.fence) {
-          frame.fence.reset();
-        }
-        if (frame.cached_gpu_done_timestamp.is_null()) {
-          frame.cached_gpu_done_timestamp = now;
-        }
-      }
-    } else
 #endif  // BUILDFLAG(IS_COBALT)
-    {
-      // If EGLTimestamps, GPUTimer and GLFence are not available or disjoint
-      // occurred, we will compute the next VSync's timestamp and use it to run
-      // presentation callback.
-      uint32_t flags = 0;
-      auto timestamp = base::TimeTicks::Now();
-      if (!vsync_interval_.is_zero()) {
-        timestamp =
-            timestamp.SnappedToNextTick(vsync_timebase_, vsync_interval_);
-        flags = gfx::PresentationFeedback::kVSync;
-      }
-      gfx::PresentationFeedback feedback(timestamp, vsync_interval_, flags);
-#if BUILDFLAG(IS_COBALT)
-      for (auto& frame : pending_frames_) {
-        if (frame.fence_wait_state) {
-          frame.fence_wait_state->Cancel();
-        }
-      }
-#endif  // BUILDFLAG(IS_COBALT)
-      for (auto& frame : pending_frames_) {
-        if (frame.timer) {
-          frame.timer->Destroy(true /* has_context */);
-#if BUILDFLAG(IS_COBALT)
-        } else if (frame.fence_wait_state) {
-          frame.fence_wait_state->CancelAndResetFence();
-          frame.fence_wait_state.reset();
-#endif  // BUILDFLAG(IS_COBALT)
-        }
-        if (frame.result == gfx::SwapResult::SWAP_ACK) {
-          std::move(frame.callback).Run(feedback);
-        } else {
-          std::move(frame.callback).Run(gfx::PresentationFeedback::Failure());
-        }
-      }
-      pending_frames_.clear();
+    // If EGLTimestamps, GPUTimer and GLFence are not available or disjoint
+    // occurred, we will compute the next VSync's timestamp and use it to run
+    // presentation callback.
+    uint32_t flags = 0;
+    auto timestamp = base::TimeTicks::Now();
+    if (!vsync_interval_.is_zero()) {
+      timestamp = timestamp.SnappedToNextTick(vsync_timebase_, vsync_interval_);
+      flags = gfx::PresentationFeedback::kVSync;
     }
+    gfx::PresentationFeedback feedback(timestamp, vsync_interval_, flags);
+#if BUILDFLAG(IS_COBALT)
+    for (auto& frame : pending_frames_) {
+      if (frame.fence_wait_state) {
+        frame.fence_wait_state->Cancel();
+      }
+    }
+#endif  // BUILDFLAG(IS_COBALT)
+    for (auto& frame : pending_frames_) {
+      if (frame.timer) {
+        frame.timer->Destroy(true /* has_context */);
+#if BUILDFLAG(IS_COBALT)
+      } else if (frame.fence_wait_state) {
+        frame.fence_wait_state->CancelAndResetFence();
+        frame.fence_wait_state.reset();
+#endif  // BUILDFLAG(IS_COBALT)
+      }
+      if (frame.result == gfx::SwapResult::SWAP_ACK)
+        std::move(frame.callback).Run(feedback);
+      else
+        std::move(frame.callback).Run(gfx::PresentationFeedback::Failure());
+    }
+    pending_frames_.clear();
   }
 
   while (!pending_frames_.empty()) {
@@ -738,13 +718,16 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
     ScheduleCheckPendingFrames(true /* align_with_next_vsync */);
   }
 #else
-  if (!pending_frames_.empty()) {
+  if (!pending_frames_.empty())
     ScheduleCheckPendingFrames(true /* align_with_next_vsync */);
-  }
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
 #if BUILDFLAG(IS_COBALT)
+void GLSurfacePresentationHelper::DisableBufferedPacing() {
+  buffered_pacer_.reset();
+}
+
 #if BUILDFLAG(IS_ANDROID)
 void GLSurfacePresentationHelper::SetNominalVSyncInterval(
     base::TimeDelta interval) {
@@ -754,10 +737,12 @@ void GLSurfacePresentationHelper::SetNominalVSyncInterval(
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
-void GLSurfacePresentationHelper::SetTickClockForTesting(
-    const base::TickClock* tick_clock) {
+void GLSurfacePresentationHelper::SetClockAndTaskRunnerForTesting(
+    const base::TickClock* tick_clock,
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
   if (buffered_pacer_) {
-    buffered_pacer_->SetTickClockForTesting(tick_clock);
+    buffered_pacer_->SetClockAndTaskRunnerForTesting(tick_clock,
+                                                     std::move(task_runner));
   }
 }
 
@@ -765,6 +750,29 @@ void GLSurfacePresentationHelper::SetNominalVSyncIntervalForTesting(
     base::TimeDelta interval) {
   if (buffered_pacer_) {
     buffered_pacer_->SetAuthoritativeVSyncInterval(interval);
+  }
+}
+
+void GLSurfacePresentationHelper::HandleBufferedPacerDisjointOrNoFence() {
+  const base::TimeTicks now = buffered_pacer_->CurrentTimeTicks();
+  for (auto& frame : pending_frames_) {
+    if (frame.fence_wait_state) {
+      frame.fence_wait_state->Cancel();
+    }
+  }
+  for (auto& frame : pending_frames_) {
+    if (frame.timer) {
+      frame.timer->Destroy(true /* has_context */);
+      frame.timer.reset();
+    } else if (frame.fence_wait_state) {
+      frame.fence_wait_state->CancelAndResetFence();
+      frame.fence_wait_state.reset();
+    } else if (frame.fence) {
+      frame.fence.reset();
+    }
+    if (frame.cached_gpu_done_timestamp.is_null()) {
+      frame.cached_gpu_done_timestamp = now;
+    }
   }
 }
 
@@ -843,11 +851,13 @@ void GLSurfacePresentationHelper::ScheduleCheckPendingFrames(
           ? (buffered_pacer_ ? buffered_pacer_->EffectiveNominalVSyncInterval()
                              : base::Seconds(1) / 60)
           : vsync_interval_;
+  auto now = buffered_pacer_ ? buffered_pacer_->CurrentTimeTicks()
+                             : base::TimeTicks::Now();
 #else
   base::TimeDelta interval =
       vsync_interval_.is_zero() ? base::Seconds(1) / 60 : vsync_interval_;
-#endif  // BUILDFLAG(IS_COBALT)
   auto now = base::TimeTicks::Now();
+#endif  // BUILDFLAG(IS_COBALT)
   auto next_vsync = now.SnappedToNextTick(vsync_timebase_, interval);
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,

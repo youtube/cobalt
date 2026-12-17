@@ -437,11 +437,16 @@ bool NativeViewGLSurfaceEGL::Initialize(GLSurfaceFormat format) {
 
   presentation_helper_ =
       std::make_unique<GLSurfacePresentationHelper>(GetVSyncProvider());
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+  if (GetVSyncEnabledSwapInterval() > 1) {
+    presentation_helper_->DisableBufferedPacing();
+  }
+#if BUILDFLAG(IS_ANDROID)
   if (!nominal_vsync_interval_.is_zero()) {
     presentation_helper_->SetNominalVSyncInterval(nominal_vsync_interval_);
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
   return true;
 }
 
@@ -534,11 +539,16 @@ void NativeViewGLSurfaceEGL::SetEnableSwapTimestamps() {
   // initialized.
   presentation_helper_ =
       std::make_unique<GLSurfacePresentationHelper>(GetVSyncProvider());
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+  if (GetVSyncEnabledSwapInterval() > 1) {
+    presentation_helper_->DisableBufferedPacing();
+  }
+#if BUILDFLAG(IS_ANDROID)
   if (!nominal_vsync_interval_.is_zero()) {
     presentation_helper_->SetNominalVSyncInterval(nominal_vsync_interval_);
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 bool NativeViewGLSurfaceEGL::InitializeNativeWindow() {
@@ -968,6 +978,7 @@ gfx::VSyncProvider* NativeViewGLSurfaceEGL::GetVSyncProvider() {
 #if BUILDFLAG(IS_COBALT)
 int NativeViewGLSurfaceEGL::GetBufferCount() const {
   if (!vsync_provider_external_ && !vsync_provider_internal_ &&
+      GetVSyncEnabledSwapInterval() <= 1 &&
       base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
     return 3;
   }

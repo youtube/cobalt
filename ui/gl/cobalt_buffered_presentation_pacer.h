@@ -15,10 +15,14 @@
 #ifndef UI_GL_COBALT_BUFFERED_PRESENTATION_PACER_H_
 #define UI_GL_COBALT_BUFFERED_PRESENTATION_PACER_H_
 
-#include "base/cancelable_callback.h"
+#include <cstdint>
+
 #include "base/containers/circular_deque.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/default_tick_clock.h"
 #include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -40,6 +44,11 @@ namespace gl {
 // GLSurfacePresentationHelper.
 class GL_EXPORT CobaltBufferedPresentationPacer {
  public:
+  // Maximum number of pre-buffered frames held ahead of scanout. Must match
+  // viz::CobaltBufferedSwapBeginFrameSource::kMaxBufferedSwapFrames and the
+  // pending-swap limit reported by NativeViewGLSurfaceEGL.
+  static constexpr int64_t kMaxBufferedSwapFrames = 2;
+
   CobaltBufferedPresentationPacer();
   CobaltBufferedPresentationPacer(const CobaltBufferedPresentationPacer&) =
       delete;
@@ -84,7 +93,12 @@ class GL_EXPORT CobaltBufferedPresentationPacer {
   base::TimeTicks CurrentTimeTicks() const;
   base::TimeDelta EffectiveNominalVSyncInterval() const;
 
-  void SetTickClockForTesting(const base::TickClock* tick_clock);
+  // Injects a matching tick clock and task runner for unit tests (e.g.,
+  // TestMockTimeTaskRunner) so tests exercise |deferred_presentation_timer_|
+  // directly without colliding with GlTestSuite's global TaskEnvironment.
+  void SetClockAndTaskRunnerForTesting(
+      const base::TickClock* tick_clock,
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
   base::TimeTicks deferred_target_time_for_testing() const {
     return deferred_target_time_;
   }
@@ -92,17 +106,19 @@ class GL_EXPORT CobaltBufferedPresentationPacer {
  private:
   void OnDeferredCheckFired();
 
-  raw_ptr<const base::TickClock> tick_clock_ = nullptr;
+  raw_ptr<const base::TickClock> tick_clock_ =
+      base::DefaultTickClock::GetInstance();
+  scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
   base::TimeDelta authoritative_vsync_interval_;
   base::TimeTicks last_swap_ack_time_;
   base::circular_deque<base::TimeDelta> recent_swap_deltas_;
+  base::circular_deque<base::TimeDelta> recent_unsupported_deltas_;
   base::TimeDelta estimated_vsync_interval_;
+  bool cadence_unsupported_ = false;
   base::TimeTicks last_presented_timestamp_;
   base::TimeTicks deferred_target_time_;
   base::OnceClosure deferred_callback_;
   base::DeadlineTimer deferred_presentation_timer_;
-  base::CancelableOnceClosure test_deferred_check_closure_;
-  bool test_deferred_check_pending_ = false;
 };
 
 }  // namespace gl
