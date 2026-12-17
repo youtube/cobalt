@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.13]
+interface r6_13_int_const_with_fraction {
+const uint32_t X = 1.5;
+}

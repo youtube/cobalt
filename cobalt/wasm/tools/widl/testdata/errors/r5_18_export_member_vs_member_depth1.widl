@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.18]
+interface r5_18_export_member_vs_member_depth1 {
+typedef ARRAY(string) StrList;
+MODULE_EXPORT void f(ARRAY(StrList) p, ARRAY(string) p1);
+}

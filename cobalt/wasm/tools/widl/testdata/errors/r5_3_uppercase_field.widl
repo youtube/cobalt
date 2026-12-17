@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.3]
+interface r5_3_uppercase_field {
+struct Info { uint32_t BadField; };
+}

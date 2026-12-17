@@ -22,6 +22,10 @@ namespace media {
 
 // keep-sorted start by_regex=k\w+ newline_separated=yes skip_lines=1
 
+// Maximum memory budget for audio decoder buffers in MiB.
+inline constexpr char kAudioBufferBudgetHistogram[] =
+    "Cobalt.Media.AudioBufferBudget";
+
 // Allocation unit of the decoder buffer pool in MiB.
 inline constexpr char kBufferAllocationUnitHistogram[] =
     "Cobalt.Media.BufferAllocationUnit";
@@ -58,6 +62,10 @@ inline constexpr char kSbAudioSinkDestroyHistogram[] =
 // Latency of SbAudioSinkGetMinBufferSizeInFrames().
 inline constexpr char kSbAudioSinkGetMinBufferSizeInFramesHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames";
+
+// Latency of SbDrmGetMetrics().
+inline constexpr char kSbDrmGetMetricsHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmGetMetrics";
 
 // Latency of SbMediaCanPlayMimeAndKeySystem(). Subsampled at 10% to target ~1
 // sample per video load/switch while keeping hot-path overhead negligible.

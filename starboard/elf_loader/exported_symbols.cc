@@ -78,6 +78,7 @@
 #include "starboard/shared/modular/starboard_layer_posix_socketpair_abi_wrappers.h"
 #include "starboard/shared/modular/starboard_layer_posix_stat_abi_wrappers.h"
 #include "starboard/shared/modular/starboard_layer_posix_statvfs_abi_wrappers.h"
+#include "starboard/shared/modular/starboard_layer_posix_stdlib_abi_wrappers.h"
 #include "starboard/shared/modular/starboard_layer_posix_time_abi_wrappers.h"
 #include "starboard/shared/modular/starboard_layer_posix_uio_abi_wrappers.h"
 #include "starboard/shared/modular/starboard_layer_posix_uname_abi_wrappers.h"
@@ -251,7 +252,6 @@ ExportedSymbols::ExportedSymbols() {
   REGISTER_SYMBOL(mincore);             // Linux API
   REGISTER_SYMBOL(mkdir);
   REGISTER_SYMBOL(mkdtemp);
-  REGISTER_SYMBOL(mkostemp);  // Linux API
   REGISTER_SYMBOL(mkstemp);
   REGISTER_SYMBOL(mprotect);
   REGISTER_SYMBOL(msync);
@@ -331,6 +331,7 @@ ExportedSymbols::ExportedSymbols() {
   REGISTER_WRAPPER(ioctl_FIONREAD);     // Linux API
   REGISTER_WRAPPER(isatty);
   REGISTER_WRAPPER(lseek);
+  REGISTER_WRAPPER(mkostemp);  // Linux API
   REGISTER_WRAPPER(mmap);
   REGISTER_WRAPPER(openat);
   REGISTER_WRAPPER(opendir);

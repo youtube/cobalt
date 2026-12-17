@@ -76,6 +76,8 @@ template("loader_final_target") {
       if (!_is_aosp) {
         data_deps += [ ":${original_target_name}_loader($starboard_toolchain)" ]
       }
+
+      write_runtime_deps = "$root_build_dir/${target_name}.runtime_deps"
     }
 
     shared_library(original_target_name) {
@@ -107,7 +109,6 @@ template("loader_final_target") {
       deps = [ "//starboard:starboard_shared" ]
 
       data_deps = [ ":${original_target_name}($default_toolchain)" ]
-      write_runtime_deps = "$root_build_dir/${target_name}.runtime_deps"
     }
   }
 }
@@ -172,7 +173,7 @@ template("evergreen_final_target") {
     outputs = [ "$root_out_dir/${original_target_name}_loader.py" ]
     args = [
       "--output",
-      rebase_path(outputs[0]),
+      rebase_path(outputs[0], root_build_dir),
       "--library",
       lib_name,
     ]

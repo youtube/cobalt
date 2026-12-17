@@ -96,6 +96,14 @@
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "url/url_util.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/test/scoped_feature_list.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_focus_options.h"
+#include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
+#include "third_party/blink/renderer/core/event_type_names.h"
+#include "third_party/blink/renderer/core/page/focus_controller.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace blink {
 
 using network::mojom::ContentSecurityPolicySource;
@@ -2190,5 +2198,162 @@ TEST_F(DocumentTest, PaymentLinkHandling_MultiplePaymentLink) {
             KURL("upi://payment_link_1"));
 }
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+namespace {
+
+// Records whether layout is still pending when a focus event fires, and
+// optionally mutates styles on a target element inside the handler to verify
+// that post-event layout in SendFocusNotification() leaves layout clean.
+class FocusLayoutObserverListener final : public NativeEventListener {
+ public:
+  explicit FocusLayoutObserverListener(Document& document,
+                                       Element* mutate_target = nullptr)
+      : document_(&document), mutate_target_(mutate_target) {}
+
+  void Invoke(ExecutionContext*, Event*) override {
+    invoked_ = true;
+    needs_layout_during_focus_event_ =
+        document_->NeedsLayoutTreeUpdate() || document_->View()->NeedsLayout();
+    if (mutate_target_) {
+      mutate_target_->setAttribute(html_names::kStyleAttr,
+                                   AtomicString("width: 210px"));
+    }
+  }
+
+  bool invoked() const { return invoked_; }
+  bool needs_layout_during_focus_event() const {
+    return needs_layout_during_focus_event_;
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(document_);
+    visitor->Trace(mutate_target_);
+    NativeEventListener::Trace(visitor);
+  }
+
+ private:
+  Member<Document> document_;
+  Member<Element> mutate_target_;
+  bool invoked_ = false;
+  bool needs_layout_during_focus_event_ = false;
+};
+
+}  // namespace
+
+// User journey: Navigating YouTube TV browse cards with D-pad triggers
+// focus({preventScroll: true}) on non-editable cards, which skips
+// pre-event synchronous layout while preserving layout for scroll-into-view,
+// text controls, and dynamically-enabled contenteditable elements.
+TEST_F(DocumentTest, SkipUnneededFocusSelectionLayoutForPreventScroll) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltSkipUnneededFocusSelectionLayout);
+
+  SetBodyInnerHTML(R"HTML(
+    <div id="card1" tabindex="0">Card 1</div>
+    <div id="card2" tabindex="0">Card 2</div>
+    <input id="search" type="text" value="abc">
+    <div id="editable" tabindex="0">Editable</div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  GetDocument().GetPage()->GetFocusController().SetFocused(true);
+
+  auto* card1 = GetDocument().getElementById(AtomicString("card1"));
+  auto* card2 = GetDocument().getElementById(AtomicString("card2"));
+  auto* search = GetDocument().getElementById(AtomicString("search"));
+  auto* editable = GetDocument().getElementById(AtomicString("editable"));
+  ASSERT_TRUE(card1 && card2 && search && editable);
+
+  // Non-editable element with preventScroll: true skips the pre-event
+  // synchronous layout, so layout is still pending when the focus event fires.
+  auto* card1_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument(), card1);
+  card1->addEventListener(event_type_names::kFocus, card1_listener);
+  card1->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* prevent_scroll_opts = FocusOptions::Create();
+  prevent_scroll_opts->setPreventScroll(true);
+  card1->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card1);
+  EXPECT_TRUE(card1_listener->invoked());
+  EXPECT_TRUE(card1_listener->needs_layout_during_focus_event());
+  // User journey: A focus handler mutating styles during
+  // focus({preventScroll: true}) coalesces with :focus invalidation into the
+  // single post-event layout triggered by SendFocusNotification().
+  EXPECT_FALSE(GetDocument().NeedsLayoutTreeUpdate());
+  EXPECT_FALSE(GetDocument().View()->NeedsLayout());
+
+  // Focusing a distinct element with preventScroll: false still runs
+  // synchronous layout before the focus event fires.
+  auto* card2_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  card2->addEventListener(event_type_names::kFocus, card2_listener);
+  card2->setAttribute(html_names::kStyleAttr, AtomicString("width: 220px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* scroll_opts = FocusOptions::Create();
+  scroll_opts->setPreventScroll(false);
+  card2->Focus(scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card2);
+  EXPECT_TRUE(card2_listener->invoked());
+  EXPECT_FALSE(card2_listener->needs_layout_during_focus_event());
+
+  // Focusing a text control (<input>) with preventScroll: true still runs
+  // synchronous layout before the focus event fires.
+  auto* search_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  search->addEventListener(event_type_names::kFocus, search_listener);
+  search->setAttribute(html_names::kStyleAttr, AtomicString("width: 240px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  search->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), search);
+  EXPECT_TRUE(search_listener->invoked());
+  EXPECT_FALSE(search_listener->needs_layout_during_focus_event());
+
+  // Dynamically setting contenteditable="true" and focusing in the same turn
+  // (before style recalc) still runs synchronous layout.
+  auto* editable_listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  editable->addEventListener(event_type_names::kFocus, editable_listener);
+  editable->setAttribute(html_names::kContenteditableAttr,
+                         AtomicString("true"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  editable->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), editable);
+  EXPECT_TRUE(editable_listener->invoked());
+  EXPECT_FALSE(editable_listener->needs_layout_during_focus_event());
+}
+
+// User journey: Disabling CobaltSkipUnneededFocusSelectionLayout via Finch
+// or CLI restores upstream synchronous focus layout behavior.
+TEST_F(DocumentTest, FocusSelectionLayoutRunsWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kCobaltSkipUnneededFocusSelectionLayout);
+
+  SetBodyInnerHTML(R"HTML(<div id="card" tabindex="0">Card</div>)HTML");
+  UpdateAllLifecyclePhasesForTest();
+  GetDocument().GetPage()->GetFocusController().SetFocused(true);
+
+  auto* card = GetDocument().getElementById(AtomicString("card"));
+  ASSERT_TRUE(card);
+  auto* listener =
+      MakeGarbageCollected<FocusLayoutObserverListener>(GetDocument());
+  card->addEventListener(event_type_names::kFocus, listener);
+  card->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
+  ASSERT_TRUE(GetDocument().NeedsLayoutTreeUpdate());
+
+  FocusOptions* prevent_scroll_opts = FocusOptions::Create();
+  prevent_scroll_opts->setPreventScroll(true);
+  card->Focus(prevent_scroll_opts);
+  EXPECT_EQ(GetDocument().FocusedElement(), card);
+  EXPECT_TRUE(listener->invoked());
+  EXPECT_FALSE(listener->needs_layout_during_focus_event());
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 }  // namespace blink

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.45]
+interface r6_45_callback_void_param {
+typedef bool Cb(void);
+}

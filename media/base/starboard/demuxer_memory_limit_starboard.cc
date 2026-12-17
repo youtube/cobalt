@@ -23,8 +23,10 @@
 #include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/video_codecs.h"
 #include "media/starboard/decoder_buffer_memory_info.h"
 #include "ui/gfx/geometry/size.h"
@@ -35,6 +37,8 @@
 
 namespace media {
 namespace {
+
+constexpr int kBytesPerMiB = 1024 * 1024;
 
 // |g_video_buffer_size_reduction_percent| is process-wide, and is currently set
 // by h5vcc flags.
@@ -112,8 +116,14 @@ void SetVideoBufferSizeReductionPercent(int reduction_pct) {
 }
 
 size_t GetDemuxerStreamAudioMemoryLimit(
-    const AudioDecoderConfig* /*audio_config*/) {
-  return GetAudioDecoderBufferLimitBytes();
+    const AudioDecoderConfig* audio_config) {
+  const int budget_bytes = GetAudioDecoderBufferLimitBytes();
+  if (audio_config) {
+    const int budget_mib =
+        budget_bytes > 0 ? std::max(1, budget_bytes / kBytesPerMiB) : 0;
+    base::UmaHistogramMemoryMB(kAudioBufferBudgetHistogram, budget_mib);
+  }
+  return budget_bytes;
 }
 
 size_t GetDemuxerStreamVideoMemoryLimit(

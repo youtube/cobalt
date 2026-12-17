@@ -16,16 +16,23 @@
 
 #include <numeric>
 #include <optional>
+#include <string>
 
 #include "base/base_paths.h"
+#include "base/check.h"
 #include "base/command_line.h"
+#include "base/environment.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
+#include "build/build_config.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/shell/browser/migrate_storage_record/storage.pb.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
@@ -37,6 +44,8 @@
 #include "net/cookies/cookie_constants.h"
 #include "net/cookies/cookie_inclusion_status.h"
 #include "services/network/test/test_cookie_manager.h"
+#include "starboard/common/storage.h"
+#include "starboard/storage.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
@@ -185,6 +194,44 @@ class MockStoragePartition : public content::TestStoragePartition {
   MockLocalStorageControl local_storage_control_;
 };
 
+class ScopedStorageTestDirs {
+ public:
+  ScopedStorageTestDirs() {
+    CHECK(temp_dir_.CreateUniqueTempDir());
+    user_data_dir_ = temp_dir_.GetPath().AppendASCII("user_data");
+    home_dir_ = temp_dir_.GetPath().AppendASCII("home");
+    CHECK(base::CreateDirectory(user_data_dir_));
+    CHECK(base::CreateDirectory(home_dir_));
+
+    env_ = base::Environment::Create();
+    previous_home_ = env_->GetVar("HOME");
+    CHECK(env_->SetVar("HOME", home_dir_.value()));
+  }
+
+  ~ScopedStorageTestDirs() {
+    if (env_) {
+      if (previous_home_.has_value()) {
+        env_->SetVar("HOME", *previous_home_);
+      } else {
+        env_->UnSetVar("HOME");
+      }
+    }
+  }
+
+  ScopedStorageTestDirs(const ScopedStorageTestDirs&) = delete;
+  ScopedStorageTestDirs& operator=(const ScopedStorageTestDirs&) = delete;
+
+  const base::FilePath& user_data_dir() const { return user_data_dir_; }
+  const base::FilePath& home_dir() const { return home_dir_; }
+
+ private:
+  base::ScopedTempDir temp_dir_;
+  base::FilePath user_data_dir_;
+  base::FilePath home_dir_;
+  std::unique_ptr<base::Environment> env_;
+  std::optional<std::string> previous_home_;
+};
+
 }  // namespace
 
 namespace cobalt {
@@ -194,10 +241,21 @@ class MigrationManagerTest : public testing::Test {
  protected:
   void SetUp() override {
     MigrationManager::ResetMigrationStatusForTesting();
+
     base::FilePath cache_dir;
     base::PathService::Get(base::DIR_CACHE, &cache_dir);
-    base::DeleteFile(cache_dir.Append("migration_completed.txt"));
+    base::DeleteFile(cache_dir.AppendASCII("migration_completed.txt"));
   }
+
+  void TearDown() override {
+    SbStorageDeleteRecord(nullptr);
+    MigrationManager::ResetMigrationStatusForTesting();
+  }
+
+  const base::FilePath& user_data_dir() const {
+    return storage_dirs_.user_data_dir();
+  }
+  const base::FilePath& home_dir() const { return storage_dirs_.home_dir(); }
 
   Task GroupTasks(std::vector<Task> tasks) {
     return MigrationManager::GroupTasks(std::move(tasks));
@@ -232,10 +290,13 @@ class MigrationManagerTest : public testing::Test {
   base::test::TaskEnvironment& task_environment() { return task_environment_; }
 
  private:
+  // Declared before `task_environment_` so `HOME` is only mutated before
+  // ThreadPool worker threads start and restored after they shut down.
+  ScopedStorageTestDirs storage_dirs_;
+  base::ScopedPathOverride cache_dir_override_{base::DIR_CACHE};
   base::test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::MainThreadType::IO,
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
-  base::ScopedPathOverride cache_dir_override_{base::DIR_CACHE};
 };
 
 // --- General State and Utility Tests ---
@@ -531,6 +592,233 @@ TEST_F(MigrationManagerTest, LocalStorageTaskFailureTest) {
 
   EXPECT_EQ(InjectionResult::kError, state->local_storage_result.load());
 }
+
+#if BUILDFLAG(IS_ANDROIDTV)
+// The optimized migration is Android TV only (see kOptimizeMigration).
+namespace {
+
+size_t CountStarboardStorageFiles(const base::FilePath& dir) {
+  size_t count = 0;
+  base::FileEnumerator enumerator(dir, /*recursive=*/false,
+                                  base::FileEnumerator::FILES,
+                                  FILE_PATH_LITERAL(".starboard*.storage"));
+  while (!enumerator.Next().empty()) {
+    ++count;
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST_F(MigrationManagerTest,
+       OptimizationSkipsMissingRecordAndPersistsSentinelInUserData) {
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  base::HistogramTester histograms;
+
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  run_loop.Run();
+  task_environment().RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kSkipped, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kRecordInvalid, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.SentinelWriteResult",
+                                SentinelWriteResult::kSuccess, 1);
+  EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
+
+  const base::FilePath user_data_sentinel =
+      user_data_dir().AppendASCII("migration_completed.txt");
+  const base::FilePath cache_sentinel =
+      base::PathService::CheckedGet(base::DIR_CACHE)
+          .AppendASCII("migration_completed.txt");
+  EXPECT_TRUE(base::PathExists(user_data_sentinel));
+  EXPECT_FALSE(base::PathExists(cache_sentinel));
+
+  // Clearing DIR_CACHE does not re-trigger migration on subsequent launches.
+  ASSERT_TRUE(base::DeletePathRecursively(
+      base::PathService::CheckedGet(base::DIR_CACHE)));
+  ASSERT_TRUE(
+      base::CreateDirectory(base::PathService::CheckedGet(base::DIR_CACHE)));
+
+  base::HistogramTester second_launch;
+  base::RunLoop second_loop;
+  MigrationManager::RunMigration(&partition, second_loop.QuitClosure());
+  second_loop.Run();
+  second_launch.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                   MigrationOutcome::kFastPath, 1);
+}
+
+TEST_F(MigrationManagerTest,
+       OptimizationBackfillsLegacyCacheSentinelOnceAndSurvivesCacheClear) {
+  const base::FilePath legacy_sentinel =
+      base::PathService::CheckedGet(base::DIR_CACHE)
+          .AppendASCII("migration_completed.txt");
+  const base::FilePath user_data_sentinel =
+      user_data_dir().AppendASCII("migration_completed.txt");
+  ASSERT_TRUE(base::WriteFile(legacy_sentinel, "0-0-0"));
+
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  {
+    base::HistogramTester histograms;
+    base::RunLoop run_loop;
+    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    run_loop.Run();
+    task_environment().RunUntilIdle();
+
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                  MigrationOutcome::kFastPath, 1);
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.SentinelWriteResult",
+                                  SentinelWriteResult::kSuccess, 1);
+    EXPECT_TRUE(base::PathExists(user_data_sentinel));
+  }
+
+  // Launch 2 (even before DIR_CACHE is cleared): UserData sentinel
+  // short-circuits without re-running backfill.
+  {
+    base::HistogramTester histograms;
+    base::RunLoop run_loop;
+    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    run_loop.Run();
+    task_environment().RunUntilIdle();
+
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                  MigrationOutcome::kFastPath, 1);
+    histograms.ExpectTotalCount("Cobalt.StorageMigration.SentinelWriteResult",
+                                0);
+  }
+
+  // Launch 3 after DIR_CACHE wipe: stays on FastPath.
+  ASSERT_TRUE(base::DeleteFile(legacy_sentinel));
+  {
+    base::HistogramTester histograms;
+    base::RunLoop run_loop;
+    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    run_loop.Run();
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                  MigrationOutcome::kFastPath, 1);
+  }
+}
+
+TEST_F(MigrationManagerTest,
+       OptimizationFlagsTruncatedHeaderAndMigratesDefaultFallbackRecord) {
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  const base::FilePath user_data_sentinel =
+      user_data_dir().AppendASCII("migration_completed.txt");
+
+  // 1. Truncated 2-byte default record still reports kSizeTooSmall / kFailed.
+  {
+    starboard::StorageRecord default_record;
+    ASSERT_TRUE(default_record.Write("SA", 2));
+    default_record.Close();
+
+    base::HistogramTester histograms;
+    base::RunLoop run_loop;
+    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    run_loop.Run();
+    task_environment().RunUntilIdle();
+
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                  StorageReadResult::kSizeTooSmall, 1);
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                  MigrationOutcome::kFailed, 1);
+    EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
+  }
+
+  // 2. Valid SAV1 payload in the fallback default record migrates cookies +
+  // localStorage even when no partitioned record exists.
+  ASSERT_TRUE(base::DeleteFile(user_data_sentinel));
+  {
+    cobalt::storage::Storage storage;
+    auto* cookie = storage.add_cookies();
+    cookie->set_name("SID");
+    cookie->set_value("token");
+    cookie->set_domain(".youtube.com");
+    cookie->set_path("/tv");
+    cookie->set_creation_time_us(100);
+    cookie->set_expiration_time_us(200);
+    cookie->set_last_access_time_us(150);
+    cookie->set_secure(true);
+    cookie->set_http_only(true);
+    auto* ls = storage.add_local_storages();
+    ls->set_serialized_origin("https://www.youtube.com");
+    auto* entry = ls->add_local_storage_entries();
+    entry->set_key("auth");
+    entry->set_value("ok");
+
+    std::string payload = "SAV1" + storage.SerializeAsString();
+    starboard::StorageRecord default_record;
+    ASSERT_TRUE(default_record.Write(payload.data(), payload.size()));
+    default_record.Close();
+
+    base::HistogramTester histograms;
+    base::RunLoop run_loop;
+    MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+    run_loop.Run();
+    task_environment().RunUntilIdle();
+
+    histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                  MigrationOutcome::kSuccess, 1);
+    EXPECT_EQ(1, partition.cookie_manager().set_canonical_cookie_call_count());
+    EXPECT_EQ(1, partition.local_storage_control().put_call_count());
+    EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
+    EXPECT_TRUE(base::PathExists(user_data_sentinel));
+  }
+}
+
+TEST_F(MigrationManagerTest,
+       OptimizationSkipsBackfillWhenPartitionPathIsEmpty) {
+  const base::FilePath legacy_sentinel =
+      base::PathService::CheckedGet(base::DIR_CACHE)
+          .AppendASCII("migration_completed.txt");
+  ASSERT_TRUE(base::WriteFile(legacy_sentinel, "0-0-0"));
+
+  MockStoragePartition partition;
+  base::HistogramTester histograms;
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  run_loop.Run();
+  task_environment().RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kFastPath, 1);
+  histograms.ExpectTotalCount("Cobalt.StorageMigration.SentinelWriteResult", 0);
+}
+
+// Journey: Fresh Android TV launch with a non-default --url skips migration
+// and prunes the 0-byte partitioned record without falling back to the
+// unpartitioned default record.
+TEST_F(MigrationManagerTest,
+       OptimizationSkipsMissingRecordForNonDefaultUrlWithoutFallback) {
+  // Seed a malformed default record to confirm the non-default URL does not
+  // fall back to it (which would otherwise emit kSizeTooSmall / kFailed).
+  starboard::StorageRecord default_record;
+  ASSERT_TRUE(default_record.Write("SA", 2));
+  default_record.Close();
+
+  base::test::ScopedCommandLine cmd_line;
+  cmd_line.GetProcessCommandLine()->AppendSwitchASCII(
+      switches::kInitialURL, "https://www.youtube.com/tv/custom");
+  MockStoragePartition partition;
+  partition.set_path(user_data_dir());
+  base::HistogramTester histograms;
+
+  base::RunLoop run_loop;
+  MigrationManager::RunMigration(&partition, run_loop.QuitClosure());
+  run_loop.Run();
+  task_environment().RunUntilIdle();
+
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.ReadResult",
+                                StorageReadResult::kRecordInvalid, 1);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kSkipped, 1);
+  EXPECT_EQ(CountStarboardStorageFiles(home_dir()), 0u);
+}
+#endif  // BUILDFLAG(IS_ANDROIDTV)
 
 }  // namespace migrate_storage_record
 }  // namespace cobalt
