@@ -60,7 +60,7 @@ runs:
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
-        TARGET_OS: ${{ inputs.target_os }}
+        TARGET_OS: ${{ inputs.target_os || 'linux' }}
       run: |
         cache_hit=false
         SRC_DIR="/runner-cache/golden-workspace/src"
@@ -89,7 +89,7 @@ runs:
       if: inputs.target_os != 'ios'
       shell: bash
       env:
-        TARGET_OS: ${{ inputs.target_os }}
+        TARGET_OS: ${{ inputs.target_os || 'linux' }}
         MAX_HISTORY_COMMITS: 200
         # Bump to invalidate snapshots already extracted on runner SSDs.
         # v2: snapshots hydrated into a reused staging dir may be corrupt.
@@ -198,7 +198,7 @@ runs:
       id: resolve-snapshot
       shell: bash
       env:
-        TARGET_OS: ${{ inputs.target_os }}
+        TARGET_OS: ${{ inputs.target_os || 'linux' }}
         SSD_CACHE_HIT: ${{ steps.detect-cache.outputs.cache_hit }}
       run: |
         SRC_DIR="/runner-cache/golden-workspace/src"
@@ -250,8 +250,3 @@ runs:
         for dir in "${MERGED_DIR}" "${MERGED_DIR}/src" "${MERGED_DIR}/depot_tools"; do
           git config --global --replace-all safe.directory "${dir}" "^${dir}$"
         done
-
-        echo "UPPER_DIR=${UPPER_DIR}" >> "${GITHUB_ENV}"
-        if [ -d "/runner-cache/golden-workspace/src/src/.git" ]; then
-          echo "SRC_DIR=/runner-cache/golden-workspace/src" >> "${GITHUB_ENV}"
-        fi
