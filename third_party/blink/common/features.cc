@@ -452,12 +452,7 @@ BASE_FEATURE(kClientHintsXRFormFactor,
 // with preventScroll: true).
 BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
              "CobaltSkipUnneededFocusSelectionLayout",
-#if BUILDFLAG(IS_ANDROID)
-             // Android is excluded pending Android TV verification.
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#else
              base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
 
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
