@@ -245,6 +245,11 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   void ReportError(SbPlayerError error, const std::string& error_message);
 
+  // Returns whether the upcoming preroll is the initial one (more frames, with
+  // a timeout) rather than one after a seek. Both GetPrerollFrameCount() and
+  // GetPrerollDeadlineUs() use it, so that they always agree.
+  bool IsInitialPreroll() const;
+
   void ResetInternal(bool skip_flush);
   bool NeedsCodecTransition(
       const scoped_refptr<InputBuffer>& input_buffer) const;
@@ -295,6 +300,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool ignore_stale_rendered_frames_after_seek_;
   const bool initialize_video_codec_with_color_metadata_;
   const bool start_preroll_deadline_at_codec_creation_;
+  const bool use_non_initial_preroll_after_seek_;
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
@@ -362,6 +368,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool first_texture_received_ = false;
   bool end_of_stream_written_ = false;
   volatile int64_t first_buffer_timestamp_;  // microseconds
+  // Set by Reset() once any input has been written, i.e. on the first seek
+  // during playback, and never cleared. Unlike |input_buffer_written_| and
+  // |first_buffer_timestamp_|, it doesn't depend on whether the codec is
+  // flushed or recreated. Atomic as GetPrerollFrameCount() is also called on
+  // the decoder thread.
+  std::atomic_bool has_reset_after_input_{false};
   std::atomic_bool has_new_texture_available_{false};
   // Set when the first frame is drawn, or when the surface is hidden on
   // teardown, so that the surface is shown at most once per decoder.
