@@ -31,18 +31,14 @@
 #ifndef THIRD_PARTY_BLINK_PUBLIC_PLATFORM_WEB_MEDIA_PLAYER_H_
 #define THIRD_PARTY_BLINK_PUBLIC_PLATFORM_WEB_MEDIA_PLAYER_H_
 
+#include <optional>
+
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/viz/common/surfaces/surface_id.h"
 #include "media/base/picture_in_picture_events_info.h"
-#if BUILDFLAG(USE_STARBOARD_MEDIA)
-#include <cstdint>
-#include <optional>
-
-#include "media/base/pipeline_status.h"
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/base/video_frame.h"
 #include "media/base/video_frame_metadata.h"
 #include "third_party/blink/public/platform/web_audio_source_provider_impl.h"
@@ -53,6 +49,12 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include <cstdint>
+
+#include "media/base/pipeline_status.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace cc {
 class PaintCanvas;

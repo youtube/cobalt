@@ -32,15 +32,14 @@
 #define THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASOURCE_VIDEO_PLAYBACK_QUALITY_H_
 
 #include "build/build_config.h"
+#include "third_party/blink/renderer/modules/modules_export.h"
+#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
 #include <cstdint>
 #include <optional>
 
 #include "media/base/pipeline_status.h"
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
-#include "third_party/blink/renderer/modules/modules_export.h"
-#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
-#if BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
