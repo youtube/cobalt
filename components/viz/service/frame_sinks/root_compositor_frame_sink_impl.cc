@@ -53,6 +53,8 @@
 #endif
 
 #if BUILDFLAG(IS_COBALT)
+#include <cmath>
+
 #include "base/feature_list.h"
 #include "components/viz/service/frame_sinks/cobalt_buffered_swap_begin_frame_source.h"
 #include "ui/gl/gl_features.h"
@@ -80,19 +82,9 @@ class RootCompositorFrameSinkImpl::StandaloneBeginFrameObserver
  public:
   StandaloneBeginFrameObserver(
       mojo::PendingRemote<mojom::BeginFrameObserver> observer,
-      BeginFrameSource* begin_frame_source
-#if BUILDFLAG(IS_COBALT)
-      ,
-      bool notify_did_finish_frame
-#endif  // BUILDFLAG(IS_COBALT)
-      )
+      BeginFrameSource* begin_frame_source)
       : remote_observer_(std::move(observer)),
-        begin_frame_source_(begin_frame_source)
-#if BUILDFLAG(IS_COBALT)
-        ,
-        notify_did_finish_frame_(notify_did_finish_frame)
-#endif  // BUILDFLAG(IS_COBALT)
-  {
+        begin_frame_source_(begin_frame_source) {
     remote_observer_.set_disconnect_handler(base::BindOnce(
         &StandaloneBeginFrameObserver::StopObserving, base::Unretained(this)));
     begin_frame_source_->AddObserver(this);
@@ -111,11 +103,6 @@ class RootCompositorFrameSinkImpl::StandaloneBeginFrameObserver
                   STEP_SEND_ON_STANDALONE_BEGIN_FRAME_MOJO_MESSAGE);
         });
     remote_observer_->OnStandaloneBeginFrame(args);
-#if BUILDFLAG(IS_COBALT)
-    if (notify_did_finish_frame_ && begin_frame_source_) {
-      begin_frame_source_->DidFinishFrame(this);
-    }
-#endif  // BUILDFLAG(IS_COBALT)
     return true;
   }
 
@@ -124,18 +111,14 @@ class RootCompositorFrameSinkImpl::StandaloneBeginFrameObserver
 
  private:
   void StopObserving() {
-    if (!begin_frame_source_) {
+    if (!begin_frame_source_)
       return;
-    }
     begin_frame_source_->RemoveObserver(this);
     begin_frame_source_ = nullptr;
   }
 
   mojo::Remote<mojom::BeginFrameObserver> remote_observer_;
   raw_ptr<BeginFrameSource> begin_frame_source_;
-#if BUILDFLAG(IS_COBALT)
-  const bool notify_did_finish_frame_ = false;
-#endif  // BUILDFLAG(IS_COBALT)
 };
 
 // static
@@ -302,9 +285,8 @@ RootCompositorFrameSinkImpl::Create(
   }
 
   BeginFrameSource* begin_frame_source = synthetic_begin_frame_source.get();
-  if (external_begin_frame_source) {
+  if (external_begin_frame_source)
     begin_frame_source = external_begin_frame_source.get();
-  }
   DCHECK(begin_frame_source);
 
   auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
@@ -354,13 +336,14 @@ RootCompositorFrameSinkImpl::Create(
       ));
 
 #if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-  if (params->refresh_rate > 0.f) {
+  if (std::isfinite(params->refresh_rate) && params->refresh_rate > 0.f) {
     const base::TimeDelta initial_interval = base::Hertz(params->refresh_rate);
     if (using_buffered_swap_begin_frame_source) {
       impl->display_frame_interval_ = initial_interval;
       impl->UpdateVSyncParameters();
     }
-    if (base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
+    if (base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing) &&
+        features::kCobaltBufferedSwapPresentationPacer.Get()) {
       impl->display_->SetNominalVSyncInterval(initial_interval);
     }
   }
@@ -373,14 +356,15 @@ RootCompositorFrameSinkImpl::Create(
   // RootCompositorFrameSinkImpl::SetPreferredFrameInterval().
 #if !BUILDFLAG(IS_APPLE)
   // On Mac vsync parameter updates does not come from OutputSurface.
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   // On Android with CobaltBufferedSwapBeginFrameSource, refresh rate updates
   // arrive authoritatively via UpdateRefreshRate(), so avoid letting
   // OutputSurface presentation feedback overwrite display_frame_interval_.
-  if (wants_vsync_updates || (impl->synthetic_begin_frame_source_
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-                              && !using_buffered_swap_begin_frame_source
+  if (wants_vsync_updates || (impl->synthetic_begin_frame_source_ &&
+                              !using_buffered_swap_begin_frame_source)) {
+#else
+  if (wants_vsync_updates || impl->synthetic_begin_frame_source_) {
 #endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
-                              )) {
     // |impl| owns and outlives display, and display owns the output surface so
     // unretained is safe.
     output_surface_ptr->SetUpdateVSyncParametersCallback(base::BindRepeating(
@@ -567,17 +551,20 @@ void RootCompositorFrameSinkImpl::ForceImmediateDrawAndSwapIfPossible() {
 
 #if BUILDFLAG(IS_ANDROID)
 void RootCompositorFrameSinkImpl::UpdateRefreshRate(float refresh_rate) {
-  if (external_begin_frame_source_) {
+  if (external_begin_frame_source_)
     external_begin_frame_source_->UpdateRefreshRate(refresh_rate);
-  }
 #if BUILDFLAG(IS_COBALT)
-  else if (using_buffered_swap_begin_frame_source_ &&
-           synthetic_begin_frame_source_ && refresh_rate > 0.f) {
+  if (!std::isfinite(refresh_rate) || refresh_rate <= 0.f) {
+    return;
+  }
+  if (!external_begin_frame_source_ &&
+      using_buffered_swap_begin_frame_source_ &&
+      synthetic_begin_frame_source_) {
     display_frame_interval_ = base::Hertz(refresh_rate);
     UpdateVSyncParameters();
   }
-  if (refresh_rate > 0.f &&
-      base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing)) {
+  if (base::FeatureList::IsEnabled(features::kCobaltBufferedSwapPacing) &&
+      features::kCobaltBufferedSwapPresentationPacer.Get()) {
     display_->SetNominalVSyncInterval(base::Hertz(refresh_rate));
   }
 #endif  // BUILDFLAG(IS_COBALT)
@@ -641,13 +628,8 @@ void RootCompositorFrameSinkImpl::SetDelegatedInkPointRenderer(
 void RootCompositorFrameSinkImpl::SetStandaloneBeginFrameObserver(
     mojo::PendingRemote<mojom::BeginFrameObserver> observer) {
   standalone_begin_frame_observer_ =
-      std::make_unique<StandaloneBeginFrameObserver>(
-          std::move(observer), begin_frame_source()
-#if BUILDFLAG(IS_COBALT)
-                                   ,
-          using_buffered_swap_begin_frame_source_
-#endif  // BUILDFLAG(IS_COBALT)
-      );
+      std::make_unique<StandaloneBeginFrameObserver>(std::move(observer),
+                                                     begin_frame_source());
 }
 
 void RootCompositorFrameSinkImpl::SetNeedsBeginFrame(bool needs_begin_frame) {

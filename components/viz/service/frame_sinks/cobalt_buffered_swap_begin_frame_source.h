@@ -83,6 +83,9 @@ class VIZ_SERVICE_EXPORT CobaltBufferedSwapBeginFrameSource
   base::TimeTicks CurrentTimeTicks() const;
   base::TimeDelta EffectiveInterval() const;
   base::TimeTicks ComputeNextFrameTime(base::TimeTicks now) const;
+  base::TimeTicks ComputeFallbackTickTime(base::TimeTicks now) const;
+  bool AllSyncObserversReady() const;
+  void ReclampArmedTimerIfNeeded();
   void ScheduleNextTick();
   void ScheduleTickAt(base::TimeTicks target_tick_time);
   void StopTick();
@@ -92,9 +95,14 @@ class VIZ_SERVICE_EXPORT CobaltBufferedSwapBeginFrameSource
   raw_ptr<const base::TickClock> tick_clock_;
   base::DeadlineTimer tick_timer_;
   bool tick_scheduled_ = false;
+  bool in_dispatch_ = false;
   base::flat_set<raw_ptr<BeginFrameObserver, CtnExperimental>> observers_;
   base::flat_set<raw_ptr<BeginFrameObserver, CtnExperimental>>
       pending_begin_frame_observers_;
+  base::flat_set<raw_ptr<BeginFrameObserver, CtnExperimental>>
+      acking_observers_;
+  base::flat_set<raw_ptr<BeginFrameObserver, CtnExperimental>>
+      non_acking_observers_;
   uint64_t next_sequence_number_;
   base::TimeDelta vsync_interval_ = BeginFrameArgs::DefaultInterval();
   std::optional<base::TimeDelta> max_vrr_interval_ = std::nullopt;
