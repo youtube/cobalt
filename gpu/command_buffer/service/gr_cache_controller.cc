@@ -132,11 +132,12 @@ void GrCacheController::PurgeGrCache(uint64_t idle_id) {
   // as it might take time.
   context_state_->StoreVkPipelineCacheIfNeeded();
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // The GPU is idle, so write the shaders whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache).
   context_state_->FlushGrShaderCacheDiskWrites();
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 }
 
 }  // namespace raster

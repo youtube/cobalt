@@ -254,6 +254,13 @@ class GPU_IPC_SERVICE_EXPORT GpuChannelManager
 
   // raster::GrShaderCache::Client implementation.
   void StoreShader(const std::string& key, const std::string& shader) override;
+<<<<<<< ours
+=======
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  void TouchShaderOnDisk(const std::string& key) override;
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+>>>>>>> theirs
 
   void SetImageDecodeAcceleratorWorkerForTesting(
       ImageDecodeAcceleratorWorker* worker);
