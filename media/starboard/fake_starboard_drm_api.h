@@ -104,6 +104,7 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     return generate_session_update_request_count_;
   }
   int update_session_count() const { return update_session_count_; }
+  int close_session_count() const { return close_session_count_; }
 
   // Answers the last GenerateSessionUpdateRequest() call as a real DRM system
   // would: invokes its update request callback with a successful license
@@ -124,6 +125,7 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   int get_metrics_count_ = 0;
   int generate_session_update_request_count_ = 0;
   int update_session_count_ = 0;
+  int close_session_count_ = 0;
   // The DRM system, context and update request callback of the most recent
   // successful CreateSystem() call.
   SbDrmSystem last_created_drm_system_ = kSbDrmSystemInvalid;

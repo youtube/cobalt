@@ -291,8 +291,12 @@ void StarboardCdm::CloseSession(const std::string& session_id,
     return;
   }
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->CloseSession(sb_drm_, session_id.c_str(),
                                    session_id.size());
+  RecordSbDrmLatency(kSbDrmCloseSessionHistogram, "SbDrmCloseSession()",
+                     timer.Elapsed(), /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 
   session_list_.erase(it);
   closed_cb_.Run(session_id, media::CdmSessionClosedReason::kClose);

@@ -51,6 +51,20 @@ class StarboardCdmTest : public ::testing::Test {
         base::DoNothing(), base::DoNothing(), base::DoNothing(), &fake_api_);
   }
 
+  // Creates a session on |cdm| the way a page would, with the fake answering
+  // the session request, and returns the session ID.
+  std::string CreateSession(StarboardCdm& cdm) {
+    std::string session_id;
+    cdm.CreateSessionAndGenerateRequest(
+        CdmSessionType::kTemporary, EmeInitDataType::CENC,
+        base::ToVector(kInitData),
+        std::make_unique<MockCdmSessionPromise>(/*expect_success=*/true,
+                                                &session_id));
+    fake_api_.RunSessionUpdateRequestCallback(kSessionId);
+    task_environment_.RunUntilIdle();
+    return session_id;
+  }
+
   base::test::SingleThreadTaskEnvironment task_environment_;
   FakeStarboardDrmApi fake_api_;
   base::HistogramTester histogram_tester_;
@@ -183,14 +197,7 @@ TEST_F(StarboardCdmTest, GenerateSessionUpdateRequestRecordsLatency) {
 TEST_F(StarboardCdmTest, UpdateSessionRecordsLatency) {
   auto cdm = CreateCdm();
   ASSERT_TRUE(cdm->HasValidSbDrm());
-  std::string session_id;
-  cdm->CreateSessionAndGenerateRequest(
-      CdmSessionType::kTemporary, EmeInitDataType::CENC,
-      base::ToVector(kInitData),
-      std::make_unique<MockCdmSessionPromise>(/*expect_success=*/true,
-                                              &session_id));
-  fake_api_.RunSessionUpdateRequestCallback(kSessionId);
-  task_environment_.RunUntilIdle();
+  const std::string session_id = CreateSession(*cdm);
   ASSERT_EQ(session_id, kSessionId);
 
   // The fake never reports the update, so the promise is rejected when the CDM
@@ -211,6 +218,29 @@ TEST_F(StarboardCdmTest, UpdateSessionSkipsCallAndUmaForUnknownSession) {
       std::make_unique<MockCdmPromise>(/*expect_success=*/false));
   EXPECT_EQ(fake_api_.update_session_count(), 0);
   histogram_tester_.ExpectTotalCount(kSbDrmUpdateSessionHistogram, 0);
+}
+
+TEST_F(StarboardCdmTest, CloseSessionRecordsLatency) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+  const std::string session_id = CreateSession(*cdm);
+  ASSERT_EQ(session_id, kSessionId);
+
+  cdm->CloseSession(session_id,
+                    std::make_unique<MockCdmPromise>(/*expect_success=*/true));
+  EXPECT_EQ(fake_api_.close_session_count(), 1);
+  histogram_tester_.ExpectTotalCount(kSbDrmCloseSessionHistogram, 1);
+}
+
+TEST_F(StarboardCdmTest, CloseSessionSkipsCallAndUmaForUnknownSession) {
+  auto cdm = CreateCdm();
+  ASSERT_TRUE(cdm->HasValidSbDrm());
+
+  // Closing an unknown session resolves the promise without calling Starboard.
+  cdm->CloseSession(kSessionId,
+                    std::make_unique<MockCdmPromise>(/*expect_success=*/true));
+  EXPECT_EQ(fake_api_.close_session_count(), 0);
+  histogram_tester_.ExpectTotalCount(kSbDrmCloseSessionHistogram, 0);
 }
 
 }  // namespace

@@ -59,6 +59,10 @@ inline constexpr char kSbAudioSinkDestroyHistogram[] =
 inline constexpr char kSbAudioSinkGetMinBufferSizeInFramesHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames";
 
+// Latency of SbDrmCloseSession().
+inline constexpr char kSbDrmCloseSessionHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmCloseSession";
+
 // Latency of SbDrmCreateSystem(), recorded for successful creates only. The
 // first successful create in the process is recorded separately from later
 // ones.
