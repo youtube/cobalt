@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -828,11 +829,11 @@ class BackgroundHolderPlayer {
       active_helper_ = &helper;
     }
 
-    EndurancePlayerDriver::InitializeTimes times;
     const EndurancePlayerDriver::PhaseResult create_result =
-        helper.CreatePlayerOnly(/*audio_file=*/nullptr,
-                                config_.video_file.c_str(),
-                                kSbPlayerOutputModeDecodeToTexture, &times);
+        helper.CreatePlayerOnly(/*audio_file=*/{}, config_.video_file,
+                                kSbPlayerOutputModeDecodeToTexture);
+    const EndurancePlayerDriver::InitializeTimes times =
+        helper.initialize_times();
     std::optional<Clock::duration> create_dur;
     if (times.created) {
       create_dur = *times.created - times.create_start;
@@ -850,10 +851,10 @@ class BackgroundHolderPlayer {
     std::string startup_failure_reason;
     if (create_result == EndurancePlayerDriver::PhaseResult::kOk) {
       const EndurancePlayerDriver::PhaseResult init_result =
-          helper.WaitInitializedAndStartZeroSeek(&times);
+          helper.WaitInitializedAndStartZeroSeek();
       if (init_result == EndurancePlayerDriver::PhaseResult::kOk) {
-        Clock::time_point presenting_time;
-        if (helper.FeedUntilPresenting(&presenting_time)) {
+        if (helper.FeedUntilPresenting()) {
+          const Clock::time_point presenting_time = helper.GetPresentingTime();
           started_ok = true;
           SB_LOG(INFO) << "Endurance concurrent holder presenting (id=holder, "
                        << "generation=" << generation
@@ -1054,7 +1055,7 @@ struct IterationResult {
   std::optional<Clock::duration> seek_median;
   std::optional<Clock::duration> seek_max;
   std::optional<Clock::duration> destroy;
-  std::string status = "ok";
+  std::string status = kStatusOk;
   bool has_error = false;
   std::optional<int> error_code;
   std::string error_message;
@@ -1733,8 +1734,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
                << ", concurrent_mode: " << options.concurrent_mode_name
                << ", start_trigger: " << options.start_trigger.raw;
 
-  const char* audio_file =
-      options.audio_file.empty() ? nullptr : options.audio_file.c_str();
+  // An empty name means no audio stream.
+  const std::string_view audio_file = options.audio_file;
   std::vector<SbPlayerOutputMode> required_output_modes = {options.output_mode};
   if (options.concurrent_mode == ConcurrentMode::kOverlap) {
     const SbPlayerOutputMode alt_mode =
@@ -1750,11 +1751,10 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     // so background waiting RSS stays minimal.
     if (!options.switch_videos.empty()) {
       for (SbPlayerOutputMode mode : required_output_modes) {
-        std::string switch_error;
-        ASSERT_TRUE(helpers[0]->ValidateVideoSwitchClips(
+        const Result<void> valid = helpers[0]->ValidateVideoSwitchClips(
             audio_file, options.video_files, options.switch_videos, mode,
-            &switch_error, /*clear_after_validation=*/true))
-            << switch_error;
+            /*clear_after_validation=*/true);
+        ASSERT_TRUE(valid.has_value()) << valid.error();
       }
       if (options.playback_ms > 0) {
         EndurancePlayerDriver::VideoSwitchConfig switch_config;
@@ -1767,10 +1767,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
       }
     } else {
       for (const std::string& video_file : options.video_files) {
-        std::string load_error;
-        ASSERT_TRUE(helpers[0]->LoadDmpFiles(audio_file, video_file.c_str(),
-                                             &load_error))
-            << load_error;
+        const Result<void> loaded =
+            helpers[0]->LoadDmpFiles(audio_file, video_file);
+        ASSERT_TRUE(loaded.has_value()) << loaded.error();
         for (SbPlayerOutputMode mode : required_output_modes) {
           ASSERT_TRUE(helpers[0]->IsOutputModeSupportedForDmpFiles(mode))
               << "Output mode " << OutputModeName(mode)
@@ -1786,11 +1785,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     for (auto& slot : helpers) {
       if (!options.switch_videos.empty()) {
         for (SbPlayerOutputMode mode : required_output_modes) {
-          std::string switch_error;
-          ASSERT_TRUE(slot->ValidateVideoSwitchClips(
-              audio_file, options.video_files, options.switch_videos, mode,
-              &switch_error))
-              << switch_error;
+          const Result<void> valid = slot->ValidateVideoSwitchClips(
+              audio_file, options.video_files, options.switch_videos, mode);
+          ASSERT_TRUE(valid.has_value()) << valid.error();
         }
         if (options.playback_ms > 0) {
           EndurancePlayerDriver::VideoSwitchConfig switch_config;
@@ -1801,10 +1798,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         }
       } else {
         for (const std::string& video_file : options.video_files) {
-          std::string load_error;
-          ASSERT_TRUE(
-              slot->LoadDmpFiles(audio_file, video_file.c_str(), &load_error))
-              << load_error;
+          const Result<void> loaded =
+              slot->LoadDmpFiles(audio_file, video_file);
+          ASSERT_TRUE(loaded.has_value()) << loaded.error();
           for (SbPlayerOutputMode mode : required_output_modes) {
             ASSERT_TRUE(slot->IsOutputModeSupportedForDmpFiles(mode))
                 << "Output mode " << OutputModeName(mode)
@@ -1834,11 +1830,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     }
     holder_validator.SetColorMetadataMode(
         EndurancePlayerDriver::ColorMetadataMode::kDefault);
-    std::string holder_load_error;
-    ASSERT_TRUE(holder_validator.LoadDmpFiles(
-        /*audio_file=*/nullptr, effective_holder_video.c_str(),
-        &holder_load_error))
-        << holder_load_error;
+    const Result<void> holder_loaded = holder_validator.LoadDmpFiles(
+        /*audio_file=*/{}, effective_holder_video);
+    ASSERT_TRUE(holder_loaded.has_value()) << holder_loaded.error();
     ASSERT_TRUE(holder_validator.IsOutputModeSupportedForDmpFiles(
         kSbPlayerOutputModeDecodeToTexture))
         << "Output mode decode_to_texture is not supported for holder clip "
@@ -1889,8 +1883,8 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
 
   csv.WriteLine("# start_time: " + FormatLocalTime(WallClock::now()));
   csv.WriteLine("# video: " + options.video_spec);
-  csv.WriteLine("# audio: " +
-                (audio_file ? options.audio_file : std::string("none")));
+  csv.WriteLine("# audio: " + (audio_file.empty() ? std::string("none")
+                                                  : options.audio_file));
   csv.WriteLine("# output_mode: " + options.output_mode_name);
   csv.WriteLine("# color_mode: " + options.color_mode_name);
   csv.WriteLine("# iterations: " + std::to_string(options.iterations));
@@ -1978,7 +1972,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
                       << step << " has not returned after "
                       << options.hang_timeout_ms << " ms";
         IterationResult hung_result = result;
-        hung_result.status = std::string(step) + "_hung";
+        hung_result.status = std::string(step) + kStatusHungSuffix;
         csv.WriteRow(hung_result);
       });
 
@@ -2074,7 +2068,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
                               i, &surface_trigger_latch);
       result.trigger_wait = trigger_wait.wait_duration;
       if (!trigger_wait.fired) {
-        result.status = "trigger_timeout";
+        result.status = kStatusTriggerTimeout;
         result.has_error = true;
         result.error_message = "start trigger timed out after " +
                                std::to_string(options.trigger_timeout_ms) +
@@ -2235,9 +2229,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
     if (!hung_step) {
       watchdog.Begin(result, "create");
       EndurancePlayerDriver::PhaseResult init_phase_result =
-          helper.CreatePlayerOnly(audio_file, video_file.c_str(),
-                                  iter_output_mode, &times,
+          helper.CreatePlayerOnly(audio_file, video_file, iter_output_mode,
                                   /*defer_sample_load=*/arm_trigger);
+      times = helper.initialize_times();
       if (options.concurrent_mode == ConcurrentMode::kOverlap &&
           init_phase_result == EndurancePlayerDriver::PhaseResult::kOk) {
         std::optional<Clock::duration> create_dur;
@@ -2259,18 +2253,19 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
       if (init_phase_result == EndurancePlayerDriver::PhaseResult::kOk &&
           effective_abort != AbortPhase::kCreating) {
         if (arm_trigger) {
-          std::string deferred_load_error;
-          if (!helper.EnsureDmpFilesLoadedForActivePlayer(
-                  audio_file, video_file.c_str(), &deferred_load_error)) {
-            SB_LOG(ERROR) << deferred_load_error;
+          if (Result<void> loaded = helper.EnsureDmpFilesLoadedForActivePlayer(
+                  audio_file, video_file);
+              !loaded) {
+            SB_LOG(ERROR) << loaded.error();
             deferred_load_failed = true;
-            deferred_load_error_message = std::move(deferred_load_error);
+            deferred_load_error_message = std::move(loaded.error());
             init_phase_result = EndurancePlayerDriver::PhaseResult::kFailed;
           }
         }
         if (init_phase_result == EndurancePlayerDriver::PhaseResult::kOk) {
           init_phase_result = helper.WaitInitializedAndStartZeroSeek(
-              &times, phase_stall_timeout, startup_hard_deadline);
+              phase_stall_timeout, startup_hard_deadline);
+          times = helper.initialize_times();
         }
       }
       if (watchdog.End()) {
@@ -2300,13 +2295,13 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
             std::this_thread::sleep_for(
                 std::chrono::milliseconds(effective_abort_delay_ms));
           }
-          result.status = "aborted_creating";
+          result.status = kStatusAbortedCreating;
         } else if (effective_abort == AbortPhase::kInitialized) {
           if (!hung_step && effective_abort_delay_ms > 0) {
             std::this_thread::sleep_for(
                 std::chrono::milliseconds(effective_abort_delay_ms));
           }
-          result.status = "aborted_initialized";
+          result.status = kStatusAbortedInitialized;
         } else if (effective_abort == AbortPhase::kPreroll) {
           watchdog.Begin(result, "presenting");
           const EndurancePlayerDriver::PhaseResult preroll_result =
@@ -2320,20 +2315,24 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
               std::this_thread::sleep_for(
                   std::chrono::milliseconds(effective_abort_delay_ms));
             }
-            result.status = "aborted_preroll";
+            result.status = kStatusAbortedPreroll;
           } else if (preroll_result ==
                      EndurancePlayerDriver::PhaseResult::kDeadlineExceeded) {
-            result.status = "abandoned";
-            result.stress_action = "abandon_timeout";
+            result.status = kStatusAbandoned;
+            result.stress_action = kActionAbandonTimeout;
           } else {
-            result.status = "presenting_failed";
+            result.status = kStatusPresentingFailed;
           }
         } else {
           Clock::time_point presenting_time;
           watchdog.Begin(result, "presenting");
           const EndurancePlayerDriver::FeedResult present_result =
-              helper.FeedUntilPresentingWithDeadline(
-                  &presenting_time, phase_stall_timeout, startup_hard_deadline);
+              helper.FeedUntilPresentingWithDeadline(phase_stall_timeout,
+                                                     startup_hard_deadline);
+          if (present_result ==
+              EndurancePlayerDriver::FeedResult::kPresenting) {
+            presenting_time = helper.GetPresentingTime();
+          }
           if (watchdog.End() && !hung_step) {
             hung_step = "presenting";
           }
@@ -2353,27 +2352,27 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
             reached_presenting = true;
           } else if (present_result ==
                      EndurancePlayerDriver::FeedResult::kDeadlineExceeded) {
-            result.status = "abandoned";
-            result.stress_action = "abandon_timeout";
+            result.status = kStatusAbandoned;
+            result.stress_action = kActionAbandonTimeout;
           } else {
-            result.status = "presenting_failed";
+            result.status = kStatusPresentingFailed;
           }
         }
       } else if (init_phase_result ==
                  EndurancePlayerDriver::PhaseResult::kDeadlineExceeded) {
-        result.status = "abandoned";
-        result.stress_action = "abandon_timeout";
+        result.status = kStatusAbandoned;
+        result.stress_action = kActionAbandonTimeout;
       } else {
         if (init_phase_result ==
             EndurancePlayerDriver::PhaseResult::kOutputModeNotSupported) {
-          result.status = "output_mode_not_supported";
+          result.status = kStatusOutputModeNotSupported;
         } else if (deferred_load_failed ||
                    times.create_start == Clock::time_point()) {
-          result.status = "load_failed";
+          result.status = kStatusLoadFailed;
         } else if (!times.created) {
-          result.status = "create_failed";
+          result.status = kStatusCreateFailed;
         } else {
-          result.status = "initialize_failed";
+          result.status = kStatusInitializeFailed;
         }
       }
     }
@@ -2486,13 +2485,13 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
             std::this_thread::sleep_for(
                 std::chrono::milliseconds(effective_abort_delay_ms));
           }
-          result.status = "aborted_seeking";
+          result.status = kStatusAbortedSeeking;
         } else if (seek_batch_result ==
                    EndurancePlayerDriver::PhaseResult::kDeadlineExceeded) {
-          result.status = "seek_abandoned";
-          result.stress_action = "abandon_timeout";
+          result.status = kStatusSeekAbandoned;
+          result.stress_action = kActionAbandonTimeout;
         } else {
-          result.status = "seek_failed";
+          result.status = kStatusSeekFailed;
         }
       } else if (options.seeks > 0 ||
                  ShouldForceZeroSeek(options.seek_zero_every, i, 0)) {
@@ -2507,7 +2506,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
           const bool force_zero_seek =
               ShouldForceZeroSeek(options.seek_zero_every, i, s);
           if (force_zero_seek && result.stress_action.empty()) {
-            result.stress_action = "seek_zero";
+            result.stress_action = kActionSeekZero;
           }
           const int64_t seek_target_us =
               force_zero_seek ? 0 : ChooseSeekTargetUs(duration_us, s);
@@ -2522,21 +2521,23 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
           }
           Clock::time_point seek_presenting_time;
           const EndurancePlayerDriver::FeedResult seek_result =
-              helper.FeedUntilPresentingWithDeadline(&seek_presenting_time,
-                                                     phase_stall_timeout,
+              helper.FeedUntilPresentingWithDeadline(phase_stall_timeout,
                                                      seek_hard_deadline);
+          if (seek_result == EndurancePlayerDriver::FeedResult::kPresenting) {
+            seek_presenting_time = helper.GetPresentingTime();
+          }
           const bool seek_hung = watchdog.End();
           if (seek_hung && !hung_step) {
             hung_step = "seek";
           }
           if (seek_result ==
               EndurancePlayerDriver::FeedResult::kDeadlineExceeded) {
-            result.status = "seek_abandoned";
-            result.stress_action = "abandon_timeout";
+            result.status = kStatusSeekAbandoned;
+            result.stress_action = kActionAbandonTimeout;
             break;
           }
           if (seek_result != EndurancePlayerDriver::FeedResult::kPresenting) {
-            result.status = "seek_failed";
+            result.status = kStatusSeekFailed;
             break;
           }
           seek_durations.push_back(seek_presenting_time - seek_start);
@@ -2553,7 +2554,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
           result.seek_cpu = std::nullopt;
         }
       }
-      if (!hung_step && result.status == "ok" && options.playback_ms > 0) {
+      if (!hung_step && result.status == kStatusOk && options.playback_ms > 0) {
         const std::optional<Clock::duration> playback_cpu_start =
             GetProcessCpuTime();
         watchdog.Begin(result, "playback");
@@ -2606,7 +2607,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
               progress.frames_consumed_preroll;
           if (playback.status == EndurancePlayerDriver::PlaybackStatus::kOk &&
               progress.stalled) {
-            result.status = "playback_video_stalled";
+            result.status = kStatusPlaybackVideoStalled;
             playback_video_stall_message =
                 FormatVideoStallMessage(progress, options.min_presented_ratio);
             SB_LOG(ERROR) << "Endurance iteration " << i << ": "
@@ -2614,10 +2615,10 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
           }
         }
         if (playback.status == EndurancePlayerDriver::PlaybackStatus::kError) {
-          result.status = "playback_error";
+          result.status = kStatusPlaybackError;
         } else if (playback.status ==
                    EndurancePlayerDriver::PlaybackStatus::kStalled) {
-          result.status = "playback_stalled";
+          result.status = kStatusPlaybackStalled;
         }
       }
     }
@@ -2631,7 +2632,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         options.concurrent_mode == ConcurrentMode::kOverlap &&
         (i + 1 < options.iterations) && !next_iter_has_trigger && !hung_step &&
         !main_player_error.has_value() &&
-        (result.status == "ok" || IsExpectedStressStatus(result.status)) &&
+        (result.status == kStatusOk || IsExpectedStressStatus(result.status)) &&
         SbPlayerIsValid(helper.GetPlayer());
 
     // Record player i-1's overlapped teardown duration in its own trailing
@@ -2766,7 +2767,7 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
         options.concurrent_mode, hung_step, main_error_is_surface_lost);
 
     const bool is_expected_stress = IsExpectedStressStatus(result.status);
-    if (result.status != "ok" && !is_expected_stress) {
+    if (result.status != kStatusOk && !is_expected_stress) {
       ++failed_iterations;
     }
     stress_controller.OnIterationEnd(result.status, iter_plan.in_retry_burst,
@@ -2902,38 +2903,36 @@ TEST(SbPlayerEnduranceTest, DISABLED_StressModesRegressionTest) {
   // In-player ABR video switching ladder, monotonic timestamp math, and
   // B-frame reorder boundary helpers.
   {
-    size_t start_index = 99;
-    auto ladder = BuildVideoSwitchLadder(
-        "1080p.dmp", {"1080p.dmp", "480p.dmp", "720p.dmp"}, &start_index);
-    ASSERT_EQ(ladder.size(), 3u);
-    EXPECT_EQ(start_index, 0u);
-    EXPECT_EQ(ladder[1], "480p.dmp");
+    VideoSwitchLadder ladder = BuildVideoSwitchLadder(
+        "1080p.dmp", {"1080p.dmp", "480p.dmp", "720p.dmp"});
+    ASSERT_EQ(ladder.clips.size(), 3u);
+    EXPECT_EQ(ladder.start_index, 0u);
+    EXPECT_EQ(ladder.clips[1], "480p.dmp");
 
-    ladder = BuildVideoSwitchLadder(
-        "1080p.dmp", {"480p.dmp", "720p.dmp", "1080p.dmp"}, &start_index);
-    ASSERT_EQ(ladder.size(), 3u);
-    EXPECT_EQ(start_index, 2u);
-    EXPECT_EQ(ladder[(start_index + 1) % ladder.size()], "480p.dmp");
+    ladder = BuildVideoSwitchLadder("1080p.dmp",
+                                    {"480p.dmp", "720p.dmp", "1080p.dmp"});
+    ASSERT_EQ(ladder.clips.size(), 3u);
+    EXPECT_EQ(ladder.start_index, 2u);
+    EXPECT_EQ(ladder.clips[(ladder.start_index + 1) % ladder.clips.size()],
+              "480p.dmp");
 
-    ladder = BuildVideoSwitchLadder("1080p.dmp", {"480p.dmp", "720p.dmp"},
-                                    &start_index);
-    ASSERT_EQ(ladder.size(), 3u);
-    EXPECT_EQ(start_index, 0u);
-    EXPECT_EQ(ladder[0], "1080p.dmp");
-    EXPECT_EQ(ladder[1], "480p.dmp");
+    ladder = BuildVideoSwitchLadder("1080p.dmp", {"480p.dmp", "720p.dmp"});
+    ASSERT_EQ(ladder.clips.size(), 3u);
+    EXPECT_EQ(ladder.start_index, 0u);
+    EXPECT_EQ(ladder.clips[0], "1080p.dmp");
+    EXPECT_EQ(ladder.clips[1], "480p.dmp");
   }
   {
     EXPECT_EQ(ComputeClipFrameDurationUs({0, 42'000, 83'000}, 24), 42'000);
     EXPECT_EQ(ComputeClipFrameDurationUs({0, 33'333, 66'666}, 30), 33'333);
     EXPECT_EQ(ComputeClipFrameDurationUs({0}, 24), 41'666);
 
-    int64_t next_start_pts = 0;
-    const int64_t offset = ComputeMonotonicTimestampOffsetUs(
+    const MonotonicTimestampOffset next_start = ComputeMonotonicTimestampOffset(
         /*last_written_video_us=*/5'000'000,
         /*prev_frame_duration_us=*/42'000,
-        /*next_clip_min_raw_ts_us=*/0, &next_start_pts);
-    EXPECT_EQ(next_start_pts, 5'042'000);
-    EXPECT_EQ(offset, 5'042'000);
+        /*next_clip_min_raw_ts_us=*/0);
+    EXPECT_EQ(next_start.next_start_pts_us, 5'042'000);
+    EXPECT_EQ(next_start.offset_us, 5'042'000);
 
     // B-frame group: P(100ms), B(33ms), B(66ms), P(233ms).
     EXPECT_FALSE(IsCleanReorderBoundary(true, 33'333, false, 100'000));

@@ -28,9 +28,11 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
+#include "starboard/common/result.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
 #include "starboard/shared/starboard/player/video_dmp_reader.h"
@@ -247,12 +249,14 @@ class EndurancePlayerDriver {
   // initial clip produces a switch ladder of at least 2 clips. When
   // |clear_after_validation| is true, each clip's sample buffers are freed
   // immediately after validating it while keeping only its ~1 KB stream spec.
-  bool ValidateVideoSwitchClips(const char* audio_file,
-                                const std::vector<std::string>& initial_videos,
-                                const std::vector<std::string>& switch_videos,
-                                SbPlayerOutputMode output_mode,
-                                std::string* out_error,
-                                bool clear_after_validation = false);
+  // An empty |audio_file| means no audio stream. On failure, the error says
+  // which clip is at fault.
+  Result<void> ValidateVideoSwitchClips(
+      std::string_view audio_file,
+      const std::vector<std::string>& initial_videos,
+      const std::vector<std::string>& switch_videos,
+      SbPlayerOutputMode output_mode,
+      bool clear_after_validation = false);
 
   static constexpr Clock::duration kSteadySpanStartGuard =
       std::chrono::seconds(1);
@@ -285,26 +289,24 @@ class EndurancePlayerDriver {
   // loading any DMP sample payloads.
   void CopyCachedCreationSpecsFrom(const EndurancePlayerDriver& other);
 
-  // Loads and caches the audio and video DMP files (a null file means no stream
-  // of that type) and selects them as the active files, reusing any file that
-  // was already loaded on this helper. Cached files stay in memory across
-  // DestroyPlayer() and subsequent LoadDmpFiles() calls so switching between
-  // preloaded clips does not touch the filesystem. Returns false and sets
-  // |out_error| if a file cannot be found or has no samples of its type. Must
-  // not be called while a player exists, as the player may still reference
-  // samples of the loaded files.
-  bool LoadDmpFiles(const char* audio_file,
-                    const char* video_file,
-                    std::string* out_error);
+  // Loads and caches the audio and video DMP files (an empty name means no
+  // stream of that type) and selects them as the active files, reusing any
+  // file that was already loaded on this helper. Cached files stay in memory
+  // across DestroyPlayer() and subsequent LoadDmpFiles() calls so switching
+  // between preloaded clips does not touch the filesystem. Fails if a file
+  // cannot be found or has no samples of its type. Must not be called while a
+  // player exists, as the player may still reference samples of the loaded
+  // files.
+  Result<void> LoadDmpFiles(std::string_view audio_file,
+                            std::string_view video_file);
 
   // Loads the active player's DMP sample payloads (and ABR switch ladder if
   // configured) after CreatePlayerOnly(..., /*defer_sample_load=*/true) and
   // strictly before WaitInitializedAndStartZeroSeek() writes any samples, so
   // DMP loading overlaps with asynchronous MediaCodec creation on the player
   // worker thread.
-  bool EnsureDmpFilesLoadedForActivePlayer(const char* audio_file,
-                                           const char* video_file,
-                                           std::string* out_error);
+  Result<void> EnsureDmpFilesLoadedForActivePlayer(std::string_view audio_file,
+                                                   std::string_view video_file);
 
   // Returns true if |output_mode| is supported for the loaded DMP files.
   bool IsOutputModeSupportedForDmpFiles(SbPlayerOutputMode output_mode);
@@ -313,37 +315,40 @@ class EndurancePlayerDriver {
   // the shorter of audio and video when both are loaded.
   int64_t GetDurationUs() const;
 
-  // Initializes the player with specific audio and video DMP files, loading
-  // them with LoadDmpFiles() first. If |out_times| is non-null, it receives
-  // the timestamps of the creation steps. If the player was created but did
-  // not initialize, it is left for DestroyPlayer() (or the destructor), so
-  // that the caller can time its destruction.
-  InitResult InitializePlayer(const char* audio_file,
-                              const char* video_file,
-                              SbPlayerOutputMode output_mode,
-                              InitializeTimes* out_times = nullptr);
+  // Initializes the player with specific audio and video DMP files (an empty
+  // name means no stream of that type), loading them with LoadDmpFiles()
+  // first. If the player was created but did not initialize, it is left for
+  // DestroyPlayer() (or the destructor), so that the caller can time its
+  // destruction.
+  InitResult InitializePlayer(std::string_view audio_file,
+                              std::string_view video_file,
+                              SbPlayerOutputMode output_mode);
 
   // Phase 1 of InitializePlayer(): resets callback state, loads DMP files (or
   // reuses cached lightweight creation specs when |defer_sample_load| is true),
   // verifies output mode support, and calls SbPlayerCreate(), setting |player_|
-  // and |out_times->create_start| / |out_times->created| without waiting for
-  // kSbPlayerStateInitialized. Used by stress abort_phase=creating and
-  // low-RSS start triggers.
-  PhaseResult CreatePlayerOnly(const char* audio_file,
-                               const char* video_file,
+  // and the |create_start| and |created| of initialize_times() without
+  // waiting for kSbPlayerStateInitialized. Used by stress
+  // abort_phase=creating and low-RSS start triggers.
+  PhaseResult CreatePlayerOnly(std::string_view audio_file,
+                               std::string_view video_file,
                                SbPlayerOutputMode output_mode,
-                               InitializeTimes* out_times = nullptr,
                                bool defer_sample_load = false);
 
   // Phase 2 of InitializePlayer(): waits for kSbPlayerStateInitialized (bounded
-  // by |timeout| and optional wall-clock |hard_deadline|), records
-  // |out_times->initialized|, and calls Seek(0) + SbPlayerSetPlaybackRate(1.0).
+  // by |timeout| and optional wall-clock |hard_deadline|), records the
+  // |initialized| of initialize_times(), and calls Seek(0) +
+  // SbPlayerSetPlaybackRate(1.0).
   // Returns kDeadlineExceeded without logging an error if |hard_deadline| is
   // reached before initialization completes and no player error occurred.
   PhaseResult WaitInitializedAndStartZeroSeek(
-      InitializeTimes* out_times = nullptr,
       Clock::duration timeout = kDefaultTimeout,
       std::optional<Clock::time_point> hard_deadline = std::nullopt);
+
+  // The timestamps of the creation steps of the last player: reset by
+  // CreatePlayerOnly() and filled in by it and by
+  // WaitInitializedAndStartZeroSeek().
+  const InitializeTimes& initialize_times() const { return initialize_times_; }
 
   // Safely destroys the player, if any.
   void DestroyPlayer();
@@ -388,20 +393,23 @@ class EndurancePlayerDriver {
 
   // Feeds audio/video samples on demand (and polls SbPlayerGetCurrentFrame() in
   // decode-to-texture mode) until kSbPlayerStatePresenting is received for the
-  // current ticket. If |out_presenting_time| is non-null, stores the timestamp
-  // recorded inside the status callback when kSbPlayerStatePresenting arrived.
+  // current ticket; GetPresentingTime() then gives the time it arrived.
   // Returns false if the player reports an error or stalls for |timeout|.
-  bool FeedUntilPresenting(Clock::time_point* out_presenting_time = nullptr,
-                           Clock::duration timeout = kDefaultTimeout);
+  bool FeedUntilPresenting(Clock::duration timeout = kDefaultTimeout);
 
   // Like FeedUntilPresenting(), but also enforces an optional wall-clock
   // |hard_deadline| that is not pushed out by sample writes, returning
   // FeedResult::kDeadlineExceeded if |hard_deadline| expires without a player
   // error or kSbPlayerStatePresenting.
   FeedResult FeedUntilPresentingWithDeadline(
-      Clock::time_point* out_presenting_time = nullptr,
       Clock::duration timeout = kDefaultTimeout,
       std::optional<Clock::time_point> hard_deadline = std::nullopt);
+
+  // The timestamp recorded inside the status callback when
+  // kSbPlayerStatePresenting arrived for the current ticket. Only to be
+  // called after FeedUntilPresenting() or FeedUntilPresentingWithDeadline()
+  // reported that the player presents, and before the next seek.
+  Clock::time_point GetPresentingTime();
 
   // Waits for the primary stream (video if loaded, otherwise audio) to request
   // data for the current ticket and writes a single sample batch (plus one
@@ -467,23 +475,66 @@ class EndurancePlayerDriver {
                                   SbPlayerError error,
                                   const char* message);
 
-  bool LoadDmpFilesInternal(const char* audio_file,
-                            const char* video_file,
-                            std::string* out_error);
-  bool SetupVideoSwitchClips(const char* audio_file,
-                             const char* video_file,
-                             std::string* out_error);
-  bool GetCreationParamFromCachedSpecs(
-      const char* audio_file,
-      const char* video_file,
-      SbPlayerOutputMode output_mode,
-      SbPlayerCreationParam* out_creation_param) const;
+  struct LoadedDmp;
+  struct PlayState;
+
+  // Which streams to write now. Decided under |mutex_|.
+  struct WriteDecision {
+    bool audio = false;
+    bool video = false;
+    // The earliest time at which a stream that wants data, but that the feed
+    // model holds back, may be written; time_point::max() if none is held.
+    Clock::time_point held_until = Clock::time_point::max();
+  };
+
+  Result<void> LoadDmpFilesInternal(std::string_view audio_file,
+                                    std::string_view video_file);
+  // Return the loaded file, loading and caching it first if it is not yet.
+  Result<LoadedDmp*> LoadAudioDmp(std::string_view audio_file);
+  Result<LoadedDmp*> LoadVideoDmp(std::string_view video_file);
+  // Fills in what is kept about the video samples of |dmp|: their timestamps
+  // in presentation order, the first keyframe and the frame duration.
+  static void IndexVideoSamples(LoadedDmp* dmp);
+  Result<void> SetupVideoSwitchClips(std::string_view audio_file,
+                                     std::string_view video_file);
+  // Not set if the spec of a file is not cached.
+  std::optional<SbPlayerCreationParam> GetCreationParamFromCachedSpecs(
+      std::string_view audio_file,
+      std::string_view video_file,
+      SbPlayerOutputMode output_mode) const;
+  // Clears what is kept about the previous player.
+  void ResetStateForNewPlayer();
   bool ConfigureExperimentalFeaturesForCurrentThread(
       const std::map<std::string, int64_t>& features) const;
   SbMediaColorMetadata ApplyColorMetadataOverride(
       const SbMediaColorMetadata& base) const;
-  void GetCreationParamForDmpFiles(SbPlayerOutputMode output_mode,
-                                   SbPlayerCreationParam* out_creation_param);
+  SbPlayerCreationParam GetCreationParamForDmpFiles(
+      SbPlayerOutputMode output_mode);
+  // Decides which streams to write at |now|. A stream is only written if it
+  // is allowed, loaded, not at its end, and asked for by the player. Requires
+  // |mutex_| to be held.
+  WriteDecision DecideWritesLocked(Clock::time_point now,
+                                   bool audio_allowed,
+                                   bool video_allowed) const;
+  // Waits for a callback of the player, but no longer than until the earliest
+  // of the given times. |lock| holds |mutex_|.
+  void WaitForFeedEvent(
+      std::unique_lock<std::mutex>* lock,
+      Clock::time_point deadline,
+      Clock::time_point held_until,
+      std::optional<Clock::time_point> hard_deadline,
+      std::optional<Clock::time_point> next_decode_target_poll);
+  // The steps of Play(). The ones that return bool return false when Play()
+  // has to end, having set the status in |state| if that is a failure.
+  // Waits until there is something to write or to look at.
+  bool WaitForPlayWork(PlayState* state);
+  // Reads the media time and checks that the player is still at work.
+  bool ReadPlayProgress(PlayState* state, Clock::duration timeout);
+  // Adds the video frames of the pass that ends to the result.
+  void CommitVideoPass(PlayState* state, int pass_due);
+  // Ends the current loop and seeks back to 0 for the next one.
+  bool RestartPlayLoop(PlayState* state, Clock::duration timeout);
+  PlaybackResult FinishPlay(PlayState* state);
   void Seek(int64_t seek_time_us);
   void WriteSamples(SbMediaType type);
   void WriteSwitchedVideoSamples(int max_samples);
@@ -537,10 +588,13 @@ class EndurancePlayerDriver {
   SbPlayer player_ = kSbPlayerInvalid;
   SbPlayerOutputMode output_mode_ = kSbPlayerOutputModeInvalid;
 
-  std::map<std::string, CachedAudioSpec> cached_audio_specs_;
-  std::map<std::string, CachedVideoSpec> cached_video_specs_;
-  std::map<std::string, LoadedDmp> loaded_audio_dmps_;
-  std::map<std::string, LoadedDmp> loaded_video_dmps_;
+  InitializeTimes initialize_times_;
+
+  // Keyed by file name; std::less<> allows lookups by std::string_view.
+  std::map<std::string, CachedAudioSpec, std::less<>> cached_audio_specs_;
+  std::map<std::string, CachedVideoSpec, std::less<>> cached_video_specs_;
+  std::map<std::string, LoadedDmp, std::less<>> loaded_audio_dmps_;
+  std::map<std::string, LoadedDmp, std::less<>> loaded_video_dmps_;
   VideoDmpReader* audio_reader_ = nullptr;
   VideoDmpReader* video_reader_ = nullptr;
   LoadedDmp* active_video_dmp_ = nullptr;

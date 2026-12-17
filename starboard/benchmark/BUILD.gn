@@ -226,6 +226,7 @@ test("player_endurance_tests") {
   sources = [
     "player/endurance_player_driver.cc",
     "player/endurance_player_driver.h",
+    "player/endurance_stress_support.cc",
     "player/endurance_stress_support.h",
     "player/player_endurance_test.cc",
   ]
