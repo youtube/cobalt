@@ -26,8 +26,8 @@ if (is_ios) {
   import("//build/config/apple/mobile_config.gni")
 }
 
-# TODO(crbug.com/1336055, spang): Investigate using shell_views with cast builds as
-# true.
+# TODO(crbug.com/1336055, spang): Investigate using shell_views with cast builds
+# as true.
 shell_use_toolkit_views = toolkit_views && !is_castos
 
 support_web_tests =
@@ -420,20 +420,10 @@ group("cobalt_shell_app_deps") {
 
 repack("pak") {
   sources = [
-    "$root_gen_dir/base/tracing/protos/tracing_proto_resources.pak",
     "$root_gen_dir/cobalt/shell/cobalt_shell_resources.pak",
-    "$root_gen_dir/components/ukm_resources.pak",
-    "$root_gen_dir/content/browser/resources/media/media_internals_resources.pak",
-    "$root_gen_dir/content/browser/webrtc/resources/webrtc_internals_resources.pak",
     "$root_gen_dir/content/content_resources.pak",
-    "$root_gen_dir/content/gpu_resources.pak",
-    "$root_gen_dir/content/histograms_resources.pak",
-    "$root_gen_dir/content/process_resources.pak",
-    "$root_gen_dir/content/service_worker_resources.pak",
-    "$root_gen_dir/mojo/public/js/mojo_bindings_resources.pak",
     "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
     "$root_gen_dir/third_party/blink/public/resources/blink_scaled_resources_100_percent.pak",
-    "$root_gen_dir/third_party/blink/public/resources/inspector_overlay_resources.pak",
     "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
     "$root_gen_dir/third_party/blink/public/strings/permission_element_generated_strings.pak",
     "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
@@ -442,24 +432,11 @@ repack("pak") {
     "$root_gen_dir/ui/strings/auto_image_annotation_strings_en-US.pak",
     "$root_gen_dir/ui/strings/ax_strings_en-US.pak",
     "$root_gen_dir/ui/strings/ui_strings_en-US.pak",
-    "$root_gen_dir/ui/webui/resources/webui_resources.pak",
   ]
-
-  if (!is_official_build) {
-    sources += [ "$root_gen_dir/content/test/web_ui_mojo_test_resources.pak" ]
-  }
 
   deps = [
     ":resources",
-    "//base/tracing/protos:chrome_track_event_resources",
-    "//components/ukm/debug:resources",
     "//content:content_resources",
-    "//content/browser/resources",
-    "//content/browser/resources/media:resources",
-    "//content/browser/webrtc/resources",
-    "//content/test:web_ui_mojo_test_resources",
-    "//mojo/public/js:resources",
-    "//third_party/blink/public:devtools_inspector_resources",
     "//third_party/blink/public:resources",
     "//third_party/blink/public:scaled_resources_100_percent",
     "//third_party/blink/public/strings",
@@ -467,8 +444,39 @@ repack("pak") {
     "//third_party/blink/public/strings:permission_element_strings",
     "//ui/resources",
     "//ui/strings",
-    "//ui/webui/resources",
   ]
+
+  if (!cobalt_is_release_build) {
+    sources += [
+      "$root_gen_dir/base/tracing/protos/tracing_proto_resources.pak",
+      "$root_gen_dir/components/ukm_resources.pak",
+      "$root_gen_dir/content/browser/resources/media/media_internals_resources.pak",
+      "$root_gen_dir/content/gpu_resources.pak",
+      "$root_gen_dir/content/histograms_resources.pak",
+      "$root_gen_dir/content/process_resources.pak",
+      "$root_gen_dir/content/service_worker_resources.pak",
+      "$root_gen_dir/mojo/public/js/mojo_bindings_resources.pak",
+      "$root_gen_dir/ui/webui/resources/webui_resources.pak",
+    ]
+    deps += [
+      "//base/tracing/protos:chrome_track_event_resources",
+      "//components/ukm/debug:resources",
+      "//content/browser/resources",
+      "//content/browser/resources/media:resources",
+      "//mojo/public/js:resources",
+      "//ui/webui/resources",
+    ]
+  }
+
+  if (enable_devtools_backend) {
+    sources += [ "$root_gen_dir/third_party/blink/public/resources/inspector_overlay_resources.pak" ]
+    deps += [ "//third_party/blink/public:devtools_inspector_resources" ]
+  }
+
+  if (!is_official_build) {
+    sources += [ "$root_gen_dir/content/test/web_ui_mojo_test_resources.pak" ]
+    deps += [ "//content/test:web_ui_mojo_test_resources" ]
+  }
 
   if (shell_use_toolkit_views) {
     deps += [ "//ui/views/resources" ]
