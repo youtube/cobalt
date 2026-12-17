@@ -37,6 +37,9 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.GET_ACCOUNTS"/>
+    <!-- //components/external_intents resolves intents with queryIntentActivities(), which is
+         subject to Android 11+ package visibility. Chrome declares this too. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <!-- This is needed when targeting API 28+ to use foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

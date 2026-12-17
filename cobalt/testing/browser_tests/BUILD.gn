@@ -150,7 +150,10 @@ if (is_android) {
 
   generate_jni("content_browsertests_jni_headers") {
     testonly = true
-    sources = [ "browsertests_apk/src/org/chromium/content_browsertests_apk/MockProcessExitReasonHelper.java" ]
+    sources = [
+      "browsertests_apk/src/org/chromium/content_browsertests_apk/MockProcessExitReasonHelper.java",
+      "browsertests_apk/src/org/chromium/content_browsertests_apk/OutboundDeepLinkTestHelper.java",
+    ]
   }
 
   android_library("content_browsertests_java") {
@@ -161,6 +164,7 @@ if (is_android) {
       "browsertests_apk/src/org/chromium/content_browsertests_apk/ContentBrowserTestsActivity.java",
       "browsertests_apk/src/org/chromium/content_browsertests_apk/ContentBrowserTestsApplication.java",
       "browsertests_apk/src/org/chromium/content_browsertests_apk/MockProcessExitReasonHelper.java",
+      "browsertests_apk/src/org/chromium/content_browsertests_apk/OutboundDeepLinkTestHelper.java",
     ]
     deps = [
       ":cobalt_browsertests_manifest_gen",
@@ -172,6 +176,7 @@ if (is_android) {
       "//cobalt/shell/android:cobalt_shell_java",
       "//components/crash/android:java",
       "//components/download/internal/common:internal_java",
+      "//components/external_intents/android:java",
       "//components/metrics:metrics_java",
       "//components/viz/service:service_java",
       "//content/public/android:content_java",
@@ -263,6 +268,7 @@ test("cobalt_browsertests") {
 
   if (is_android) {
     sources += [
+      "//cobalt/browser/android/outbound_deep_link_browsertest.cc",
       "//cobalt/browser/h5vcc_system_android_browsertest.cc",
       "//cobalt/browser/metrics/cobalt_process_state_summary_browsertest.cc",
       "browsertests_apk/content_browser_tests_jni_onload.cc",
@@ -312,6 +318,7 @@ test("cobalt_browsertests") {
     "//build:chromeos_buildflags",
     "//cc/slim",
     "//cobalt/browser",
+    "//cobalt/browser:features",
     "//cobalt/browser:global_features",
     "//cobalt/browser:metrics",
     "//cobalt/browser:switches",
@@ -429,6 +436,11 @@ test("cobalt_browsertests") {
     "//ui/snapshot",
     "//ui/webui:test_support",
   ]
+
+  if (is_android) {
+    # Natives for //components/external_intents (via //cobalt/android:cobalt_main_java).
+    deps += [ "//cobalt/android:external_intents_natives" ]
+  }
 
   data = []
   data_deps = [
