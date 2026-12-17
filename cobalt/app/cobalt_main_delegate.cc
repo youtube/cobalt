@@ -120,17 +120,24 @@ CobaltMainDelegate::~CobaltMainDelegate() {
 
 #if BUILDFLAG(IS_STARBOARD)
 // static
-void CobaltMainDelegate::ApplyPreloadGpuShaderDiskCache(
+void CobaltMainDelegate::ApplyGpuShaderDiskCache(
     base::CommandLine* command_line,
     bool is_visible,
     std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas) {
-  // Preload launches compile the startup shaders off the user's path.
-  if (is_visible ||
-      command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache)) {
+  // Preload launches compile startup shaders off the user's path; visible
+  // launches persist GrShaderCache when kCobaltGpuShaderDiskCache is enabled.
+  const bool feature_enabled =
+      base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache);
+  const bool preload_enabled =
+      !is_visible &&
+      !command_line->HasSwitch(switches::kDisablePreloadGpuShaderDiskCache);
+  if (!feature_enabled && !preload_enabled) {
     return;
   }
   command_line->RemoveSwitch(switches::kDisableGpuShaderDiskCache);
-  // GrShaderCache only.
+  // GrShaderCache only: shared by both preload and kCobaltGpuShaderDiskCache
+  // launches so GpuHostImpl and GpuChannelManager keep other GPU disk caches
+  // disabled without duplicating feature checks.
   command_line->AppendSwitch(switches::kGpuShaderDiskCacheGrOnly);
   // Chromium's gpu::GetDefaultGpuDiskCacheSize() reads --gpu-disk-cache-size-kb
   // directly from the process command line rather than querying
@@ -218,7 +225,7 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
   // PostEarlyInitialization() also runs in child processes (where
   // browser_client_ is null). In the browser process, resolve quotas once
   // (logging any warnings/errors) and cache the pre-mutation result before
-  // Starboard's ApplyPreloadGpuShaderDiskCache() rewrites
+  // Starboard's ApplyGpuShaderDiskCache() rewrites
   // --gpu-disk-cache-size-kb so later browser-side quota readers and startup
   // UMAs observe the same allocation result.
   std::optional<CobaltContentBrowserClient::CacheQuotas> startup_quotas;
@@ -230,8 +237,8 @@ std::optional<int> CobaltMainDelegate::PostEarlyInitialization(
     browser_client_->SetStartupCacheQuotas(*startup_quotas);
   }
 #if BUILDFLAG(IS_STARBOARD)
-  ApplyPreloadGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(),
-                                 is_visible_, startup_quotas);
+  ApplyGpuShaderDiskCache(base::CommandLine::ForCurrentProcess(), is_visible_,
+                          startup_quotas);
 #endif  // BUILDFLAG(IS_STARBOARD)
 #endif  // BUILDFLAG(IS_ANDROID)
 

@@ -115,7 +115,8 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // Only Skia's GrShaderCache is persisted (see kCobaltGpuShaderDiskCache),
   // and only under base::DIR_CACHE. Android: empty unless
   // kCobaltGpuShaderDiskCache is enabled. Starboard: always set; the cache
-  // itself is only opened for preload launches.
+  // itself is opened for preload launches and when kCobaltGpuShaderDiskCache
+  // is enabled.
   base::FilePath GetGrShaderDiskCacheDirectory() override;
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
