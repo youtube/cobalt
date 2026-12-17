@@ -426,6 +426,12 @@ void StarboardRenderer::Flush(base::OnceClosure flush_cb) {
     return;
   }
 
+  if (pending_capability_changed_error_) {
+    DeliverPendingCapabilityChangedError();
+    std::move(flush_cb).Run();
+    return;
+  }
+
   LOG(INFO) << "Flushing StarboardRenderer.";
 
   // Prepares the |player_bridge_| for Seek(), the |player_bridge_| won't
@@ -508,6 +514,11 @@ void StarboardRenderer::SetPlaybackRate(double playback_rate) {
   }
 
   playback_rate_ = playback_rate;
+
+  if (playback_rate_ > 0.0 && pending_capability_changed_error_) {
+    DeliverPendingCapabilityChangedError();
+    return;
+  }
 
   if (player_bridge_) {
     player_bridge_->SetPlaybackRate(playback_rate_);
@@ -1330,6 +1341,8 @@ void StarboardRenderer::OnPlayerError(SbPlayerError error,
     return;
   }
 
+  const bool is_paused_during_playback =
+      state_ == STATE_PLAYING && playback_rate_ == 0.0 && !init_cb_;
   state_ = STATE_ERROR;
 
 #if BUILDFLAG(IS_IOS_TVOS)
@@ -1348,15 +1361,21 @@ void StarboardRenderer::OnPlayerError(SbPlayerError error,
       MEDIA_LOG(ERROR, media_log_) << message;
       NotifyError(PIPELINE_ERROR_DECODE);
       break;
-    case kSbPlayerErrorCapabilityChanged:
-      MEDIA_LOG(ERROR, media_log_)
-          << (message.empty()
-                  ? kSbPlayerCapabilityChangedErrorMessage
-                  : base::StringPrintf("%s: %s",
-                                       kSbPlayerCapabilityChangedErrorMessage,
-                                       message.c_str()));
+    case kSbPlayerErrorCapabilityChanged: {
+      const std::string capability_changed_message =
+          message.empty()
+              ? kSbPlayerCapabilityChangedErrorMessage
+              : base::StringPrintf("%s: %s",
+                                   kSbPlayerCapabilityChangedErrorMessage,
+                                   message.c_str());
+      if (is_paused_during_playback) {
+        pending_capability_changed_error_ = capability_changed_message;
+        return;
+      }
+      MEDIA_LOG(ERROR, media_log_) << capability_changed_message;
       NotifyError(PIPELINE_ERROR_DECODE);
       break;
+    }
     case kSbPlayerErrorMax:
       NOTREACHED();
       break;
@@ -1376,6 +1395,16 @@ void StarboardRenderer::NotifyError(PipelineStatus status) {
   } else if (client_) {
     client_->OnError(status);
   }
+}
+
+void StarboardRenderer::DeliverPendingCapabilityChangedError() {
+  DCHECK(task_runner_->RunsTasksInCurrentSequence());
+  if (!pending_capability_changed_error_) {
+    return;
+  }
+  MEDIA_LOG(ERROR, media_log_) << *pending_capability_changed_error_;
+  pending_capability_changed_error_.reset();
+  NotifyError(PIPELINE_ERROR_DECODE);
 }
 
 // static
@@ -1435,6 +1464,10 @@ void StarboardRenderer::OnConcealFallbackSuspend() {
   DCHECK(task_runner_->RunsTasksInCurrentSequence());
   if (player_bridge_) {
     player_bridge_->Suspend();
+  }
+  if (pending_capability_changed_error_) {
+    DeliverPendingCapabilityChangedError();
+    return;
   }
   if (state_ == STATE_UNINITIALIZED || state_ == STATE_ERROR) {
     return;
