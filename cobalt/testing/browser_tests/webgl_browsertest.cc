@@ -13,13 +13,13 @@
 // limitations under the License.
 
 #include <string>
+#include <string_view>
 
 #include "cobalt/testing/browser_tests/browser/test_shell.h"
 #include "cobalt/testing/browser_tests/content_browser_test.h"
-#include "content/browser/gpu/gpu_data_manager_impl.h"
+#include "cobalt/testing/browser_tests/webgl_browsertest_utils.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "gpu/config/gpu_info.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -30,10 +30,8 @@ namespace {
 // Creates a WebGL context of the given type, draws a full-screen triangle in
 // a known color and reads back the center pixel. Resolves to "ok" on success,
 // or to a short description of the first failure.
-constexpr char kNoContext[] = "getContext returned null";
-
 constexpr char kDrawAndReadBackScript[] = R"(
-(contextType) => {
+(contextType, noContext) => {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
@@ -41,7 +39,7 @@ constexpr char kDrawAndReadBackScript[] = R"(
   canvas.addEventListener('webglcontextlost', () => { lost = true; });
   const gl = canvas.getContext(contextType, {preserveDrawingBuffer: true});
   if (!gl) {
-    return 'getContext returned null';
+    return noContext;
   }
   const webgl2 = contextType === 'webgl2';
   const vsSource = webgl2
@@ -103,14 +101,6 @@ constexpr char kDrawAndReadBackScript[] = R"(
 }
 )";
 
-// Returns true if WebGL is expected to work: the GPU runs through ANGLE.
-// Some CI configurations have no usable GL, and WebGL is unavailable there.
-bool UsesAngle() {
-  return content::GpuDataManagerImpl::GetInstance()
-             ->GetGPUInfo()
-             .gl_renderer.find("ANGLE") != std::string::npos;
-}
-
 }  // namespace
 
 // Checks that WebGL works end to end: a context can be created, shaders
@@ -125,12 +115,12 @@ class WebGLBrowserTest : public content::ContentBrowserTest {
     ContentBrowserTest::SetUp();
   }
 
-  std::string DrawAndReadBack(const std::string& context_type) {
+  std::string DrawAndReadBack(std::string_view context_type) {
     return content::EvalJs(
                shell()->web_contents(),
                content::JsReplace(
-                   std::string("(") + kDrawAndReadBackScript + ")($1)",
-                   context_type))
+                   std::string("(") + kDrawAndReadBackScript + ")($1, $2)",
+                   context_type, kWebGLNoContext))
         .ExtractString();
   }
 };
@@ -140,8 +130,11 @@ IN_PROC_BROWSER_TEST_F(WebGLBrowserTest, WebGL1DrawAndReadBack) {
   ASSERT_TRUE(content::NavigateToURL(
       shell()->web_contents(), embedded_test_server()->GetURL("/title1.html")));
   const std::string result = DrawAndReadBack("webgl");
-  if (result == kNoContext && !UsesAngle()) {
-    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer";
+  const std::string gl_renderer = GetGlRenderer();
+  if (result == kWebGLNoContext && !gl_renderer.empty() &&
+      !UsesAngle(gl_renderer)) {
+    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer: "
+                 << gl_renderer;
   }
   EXPECT_EQ("ok", result);
 }
@@ -151,8 +144,11 @@ IN_PROC_BROWSER_TEST_F(WebGLBrowserTest, WebGL2DrawAndReadBack) {
   ASSERT_TRUE(content::NavigateToURL(
       shell()->web_contents(), embedded_test_server()->GetURL("/title1.html")));
   const std::string result = DrawAndReadBack("webgl2");
-  if (result == kNoContext && !UsesAngle()) {
-    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer";
+  const std::string gl_renderer = GetGlRenderer();
+  if (result == kWebGLNoContext && !gl_renderer.empty() &&
+      !UsesAngle(gl_renderer)) {
+    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer: "
+                 << gl_renderer;
   }
   EXPECT_EQ("ok", result);
 }

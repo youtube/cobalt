@@ -41,8 +41,10 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -58,6 +60,7 @@ CDP_HOST_PORT = CDP_PORT
 AQUARIUM = "https://webglsamples.org/aquarium/aquarium.html?numFish=100"
 YOUTUBE = "https://www.youtube.com/tv"
 KEEP_FLAG = "--enable-features=CobaltKeepWebGLContextsOnBackground"
+VALID_SCENARIOS = ("restore", "aquarium", "keep", "youtube")
 
 # Test page: a spinning quad that handles context loss the right way.
 CTX_PAGE = r"""(() => {
@@ -115,7 +118,8 @@ class Device:
         body = {"jsonrpc": "2.0", "id": 1, "method": method}
         if params is not None:
             body["params"] = params
-        out = self.sh(f"curl -s http://127.0.0.1:9998/jsonrpc -d '{json.dumps(body)}'").strip()
+        payload = shlex.quote(json.dumps(body))
+        out = self.sh(f"curl -s http://127.0.0.1:9998/jsonrpc -d {payload}").strip()
         try:
             return json.loads(out) if out else {}
         except ValueError:
@@ -130,6 +134,10 @@ class Device:
         self.rpc("Controller.1.configuration@YouTube", cfg)
         self.rpc("Controller.1.activate", {"callsign": "YouTube"})
         subprocess.run([ADB, "-s", self.serial, "forward", f"tcp:{CDP_PORT}", f"tcp:{CDP_PORT}"],
+                       capture_output=True)
+
+    def unforward(self):
+        subprocess.run([ADB, "-s", self.serial, "forward", "--remove", f"tcp:{CDP_PORT}"],
                        capture_output=True)
 
     def home(self):
@@ -149,9 +157,11 @@ class Device:
         t = self.sh(
             "P=$(for f in /proc/[0-9]*/comm; do grep -qx YouTube $f 2>/dev/null && "
             "{ p=${f%/comm}; echo ${p##*/}; }; done | head -n 1); "
+            'if [ -n "$P" ]; then '
             "grep -E '^Pss:' /proc/$P/smaps_rollup; "
-            "grep -E \"^[0-9a-f]+ +$P \" /sys/kernel/debug/mali0/gpu_memory | "
-            "awk '{s+=$3} END {print \"MALI_PAGES=\" s+0}'", timeout=30)
+            'grep -E "^[0-9a-f]+ +$P " /sys/kernel/debug/mali0/gpu_memory | '
+            'awk \'{s+=$3} END {print "MALI_PAGES=" s+0}\'; '
+            "fi", timeout=30)
         pss = re.search(r"Pss:\s+(\d+)", t)
         gpu = re.search(r"MALI_PAGES=(\d+)", t)
         return {"pss_mb": round(int(pss.group(1)) / 1024) if pss else None,
@@ -171,7 +181,7 @@ async def cdp_eval(expr, timeout=45):
             pass
         if time.time() > deadline:
             raise RuntimeError("no CDP page target")
-        time.sleep(1)
+        await asyncio.sleep(1)
     ws_url = re.sub(r"ws://[^/]+/", f"ws://127.0.0.1:{CDP_HOST_PORT}/", pages[0]["webSocketDebuggerUrl"])
     # ping_interval=None: the renderer is frozen while in background.
     async with websockets.connect(ws_url, open_timeout=10, ping_interval=None, max_size=None) as ws:
@@ -180,7 +190,12 @@ async def cdp_eval(expr, timeout=45):
         while True:
             msg = json.loads(await asyncio.wait_for(ws.recv(), 25))
             if msg.get("id") == 1:
-                return msg.get("result", {}).get("result", {}).get("value")
+                if "error" in msg:
+                    raise RuntimeError(f"CDP error: {msg['error']}")
+                res = msg.get("result", {})
+                if "exceptionDetails" in res:
+                    raise RuntimeError(f"JS exception: {res['exceptionDetails']}")
+                return res.get("result", {}).get("value")
 
 
 def status():
@@ -193,7 +208,9 @@ def run_scenario(dev, name, url, extra_args=(), ctx_page=False, cycles=1, bg_sec
     dev.launch(url, extra_args)
     time.sleep(25)
     if ctx_page:
-        asyncio.run(cdp_eval(CTX_PAGE))
+        res = asyncio.run(cdp_eval(CTX_PAGE))
+        if res != "ok":
+            raise RuntimeError(f"CTX_PAGE setup failed: {res!r}")
         time.sleep(8)
     rows = []
     before = status()
@@ -223,18 +240,39 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device-id", help="ADB serial of the RDK device. "
                     "Auto-detected if exactly one device is attached.")
-    ap.add_argument("--scenarios", default="restore,aquarium,keep,youtube",
-                    help="Comma-separated list of scenarios to run.")
+    ap.add_argument("--scenarios", default=",".join(VALID_SCENARIOS),
+                    help="Comma-separated list of scenarios to run "
+                         f"({', '.join(VALID_SCENARIOS)}).")
     ap.add_argument("--cdp-host-port", type=int, default=CDP_PORT,
                     help="Host port forwarded to the device DevTools port.")
+    ap.add_argument("--backup-file",
+                    help="Path to save the original YouTube plugin config backup. "
+                         "Defaults to a temporary file removed after restore.")
     args = ap.parse_args()
+    scenarios = [s.strip() for s in args.scenarios.split(",") if s.strip()]
+    unknown = [s for s in scenarios if s not in VALID_SCENARIOS]
+    if not scenarios or unknown:
+        ap.error(f"Invalid --scenarios {args.scenarios!r}; valid choices: "
+                 f"{', '.join(VALID_SCENARIOS)}")
     CDP_HOST_PORT = args.cdp_host_port
     dev = Device(args.device_id or detect_device())
     orig = dev.rpc("Controller.1.configuration@YouTube")["result"]
-    json.dump(orig, open("youtube_config_backup.json", "w"))
+    auto_backup = args.backup_file is None
+    if auto_backup:
+        with tempfile.NamedTemporaryFile(
+            mode="w", prefix="youtube_config_backup_", suffix=".json",
+            delete=False, encoding="utf-8",
+        ) as f:
+            json.dump(orig, f)
+            backup_path = f.name
+    else:
+        backup_path = args.backup_file
+        with open(backup_path, "w", encoding="utf-8") as f:
+            json.dump(orig, f)
     rows = []
+    restored = False
     try:
-        for s in args.scenarios.split(","):
+        for s in scenarios:
             if s == "restore":
                 rows += run_scenario(dev, s, "about:blank", ctx_page=True, cycles=2, bg_secs=10)
             elif s == "aquarium":
@@ -244,10 +282,25 @@ def main():
             elif s == "youtube":
                 rows += run_scenario(dev, s, YOUTUBE)
     finally:
-        dev.rpc("Controller.1.deactivate", {"callsign": "YouTube"})
-        time.sleep(2)
-        dev.rpc("Controller.1.configuration@YouTube", orig)
-        dev.rpc("Controller.1.activate", {"callsign": "YouTube"})
+        try:
+            dev.unforward()
+        finally:
+            try:
+                dev.rpc("Controller.1.deactivate", {"callsign": "YouTube"})
+                time.sleep(2)
+                dev.rpc("Controller.1.configuration@YouTube", orig)
+                dev.rpc("Controller.1.activate", {"callsign": "YouTube"})
+                restored = True
+            except Exception:
+                print(f"Failed to restore YouTube config; backup kept at {backup_path}",
+                      file=sys.stderr)
+                raise
+            finally:
+                if restored and auto_backup:
+                    try:
+                        os.unlink(backup_path)
+                    except OSError:
+                        pass
     print("\n| scenario | cycle | fg GPU MB | bg GPU MB | bg PSS MB | after return |")
     print("|---|---|---|---|---|---|")
     for name, i, fg, bg, after in rows:

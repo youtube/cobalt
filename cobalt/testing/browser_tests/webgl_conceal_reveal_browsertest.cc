@@ -14,6 +14,7 @@
 
 #include <string>
 
+#include "base/location.h"
 #include "base/run_loop.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
@@ -22,15 +23,16 @@
 #include "cobalt/shell/browser/shell_platform_delegate.h"
 #include "cobalt/testing/browser_tests/browser/test_shell.h"
 #include "cobalt/testing/browser_tests/content_browser_test.h"
+#include "cobalt/testing/browser_tests/webgl_browsertest_utils.h"
 #include "components/viz/client/frame_eviction_manager.h"
-#include "content/browser/gpu/gpu_data_manager_impl.h"
 #include "content/browser/gpu/gpu_process_host.h"
+#include "content/browser/renderer_host/render_process_host_impl.h"
 #include "content/public/browser/gpu_utils.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "gpu/config/gpu_finch_features.h"
-#include "gpu/config/gpu_info.h"
 #include "gpu/ipc/common/memory_stats.h"
 #include "services/viz/privileged/mojom/gl/gpu_service.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -45,10 +47,11 @@ namespace cobalt {
 
 namespace {
 
-// Sets up a WebGL canvas on the page and exposes helpers to draw a known color
-// and read it back, and to count webglcontextlost events.
+// Sets up a WebGL canvas with a compiled shader program and VBO on the page,
+// and exposes helpers to draw a full-screen triangle in a known color and read
+// it back, and to count webglcontextlost events.
 constexpr char kSetUpWebGLScript[] = R"(
-(() => {
+(noContext) => {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
@@ -59,18 +62,61 @@ constexpr char kSetUpWebGLScript[] = R"(
   });
   const gl = canvas.getContext('webgl', {preserveDrawingBuffer: true});
   if (!gl) {
-    return 'getContext returned null';
+    return noContext;
   }
+  const vsSource =
+      'attribute vec2 p;\n' +
+      'void main() { gl_Position = vec4(p, 0.0, 1.0); }';
+  const fsSource =
+      'precision mediump float;\n' +
+      'uniform vec3 uColor;\n' +
+      'void main() { gl_FragColor = vec4(uColor, 1.0); }';
+  function compile(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
+  }
+  const vs = compile(gl.VERTEX_SHADER, vsSource);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+  if (!vs || !fs) {
+    return 'shader compile failed';
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    return 'program link failed';
+  }
+  gl.useProgram(program);
+  const colorLocation = gl.getUniformLocation(program, 'uColor');
+  if (!colorLocation) {
+    return 'uniform lookup failed';
+  }
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]),
+                gl.STATIC_DRAW);
+  const posLocation = gl.getAttribLocation(program, 'p');
+  gl.enableVertexAttribArray(posLocation);
+  gl.vertexAttribPointer(posLocation, 2, gl.FLOAT, false, 0, 0);
+  gl.viewport(0, 0, 64, 64);
+
   window.webglDrawAndReadBack = (r, g, b) => {
     if (gl.isContextLost()) {
       return 'context lost';
     }
-    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(program);
+    gl.uniform3f(colorLocation, r / 255, g / 255, b / 255);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     const pixel = new Uint8Array(4);
     gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    if (gl.getError() !== gl.NO_ERROR) {
-      return 'GL error';
+    const error = gl.getError();
+    if (error !== gl.NO_ERROR) {
+      return 'GL error ' + error;
     }
     const expected = [r, g, b, 255];
     for (let i = 0; i < 4; ++i) {
@@ -81,16 +127,8 @@ constexpr char kSetUpWebGLScript[] = R"(
     return 'ok';
   };
   return window.webglDrawAndReadBack(255, 64, 128);
-})()
-)";
-
-// Returns true if WebGL is expected to work: the GPU runs through ANGLE.
-// Some CI configurations have no usable GL, and WebGL is unavailable there.
-bool UsesAngle() {
-  return content::GpuDataManagerImpl::GetInstance()
-             ->GetGPUInfo()
-             .gl_renderer.find("ANGLE") != std::string::npos;
 }
+)";
 
 }  // namespace
 
@@ -113,22 +151,48 @@ class WebGLConcealRevealBrowserTest : public content::ContentBrowserTest {
     ContentBrowserTest::SetUp();
   }
 
-  // Performs a synchronous round-trip to the GPU main thread so that prior
-  // lifecycle calls posted to it have completed.
-  void FlushGpuMainThread() {
+  // Performs a synchronous Mojo round-trip to the renderer so prior async
+  // lifecycle IPCs (`WasHidden()` / `WasShown()`) are guaranteed to have been
+  // processed before the next step runs.
+  void FlushRendererProcessState() {
     base::RunLoop loop;
-    auto* gpu_host = content::GpuProcessHost::Get();
-    ASSERT_NE(gpu_host, nullptr);
-    gpu_host->gpu_service()->GetVideoMemoryUsageStats(
-        base::BindLambdaForTesting(
-            [&](const gpu::VideoMemoryUsageStats&) { loop.Quit(); }));
+    auto* rph = static_cast<content::RenderProcessHostImpl*>(
+        shell()->web_contents()->GetPrimaryMainFrame()->GetProcess());
+    rph->GetRendererInterface()->PurgeResourceCache(loop.QuitClosure());
     loop.Run();
+  }
+
+  // Performs a synchronous round-trip to the GPU main thread via CallOnUI() so
+  // that prior lifecycle calls posted via CallOnUI() (such as
+  // RestoreGpuProcessOnUI()'s OnForegrounded()) have completed.
+  bool FlushGpuMainThread() {
+    base::RunLoop loop;
+    bool flushed = false;
+    content::GpuProcessHost::CallOnUI(
+        FROM_HERE, content::GPU_PROCESS_KIND_SANDBOXED,
+        /*force_create=*/false,
+        base::BindLambdaForTesting([&](content::GpuProcessHost* gpu_host) {
+          if (!gpu_host || !gpu_host->gpu_service()) {
+            ADD_FAILURE() << "GpuProcessHost or gpu_service is null";
+            loop.Quit();
+            return;
+          }
+          gpu_host->gpu_service()->GetVideoMemoryUsageStats(
+              base::BindLambdaForTesting(
+                  [&](const gpu::VideoMemoryUsageStats&) {
+                    flushed = true;
+                    loop.Quit();
+                  }));
+        }));
+    loop.Run();
+    return flushed;
   }
 
   // Simulates Cobalt's conceal sequence: hide the page and window, evict
   // frames, and run the background GPU cleanup.
   void Conceal() {
     shell()->web_contents()->WasHidden();
+    FlushRendererProcessState();
 #if BUILDFLAG(IS_ANDROID)
     if (auto* window = shell()->web_contents()->GetTopLevelNativeWindow()) {
       if (auto* compositor =
@@ -150,7 +214,7 @@ class WebGLConcealRevealBrowserTest : public content::ContentBrowserTest {
   // window and the page.
   void Reveal() {
     content::RestoreGpuProcessOnUI();
-    FlushGpuMainThread();
+    ASSERT_TRUE(FlushGpuMainThread());
 #if BUILDFLAG(IS_ANDROID)
     if (auto* window = shell()->web_contents()->GetTopLevelNativeWindow()) {
       if (auto* compositor =
@@ -165,6 +229,7 @@ class WebGLConcealRevealBrowserTest : public content::ContentBrowserTest {
 #endif
 #endif
     shell()->web_contents()->WasShown();
+    FlushRendererProcessState();
   }
 
  private:
@@ -176,15 +241,21 @@ IN_PROC_BROWSER_TEST_F(WebGLConcealRevealBrowserTest, ContextSurvives) {
   ASSERT_TRUE(content::NavigateToURL(
       shell()->web_contents(), embedded_test_server()->GetURL("/title1.html")));
   const std::string setup =
-      content::EvalJs(shell()->web_contents(), kSetUpWebGLScript)
+      content::EvalJs(
+          shell()->web_contents(),
+          content::JsReplace(std::string("(") + kSetUpWebGLScript + ")($1)",
+                             kWebGLNoContext))
           .ExtractString();
-  if (setup == "getContext returned null" && !UsesAngle()) {
-    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer";
+  const std::string gl_renderer = GetGlRenderer();
+  if (setup == kWebGLNoContext && !gl_renderer.empty() &&
+      !UsesAngle(gl_renderer)) {
+    GTEST_SKIP() << "WebGL unavailable on a non-ANGLE GL renderer: "
+                 << gl_renderer;
   }
   ASSERT_EQ("ok", setup);
 
   Conceal();
-  Reveal();
+  ASSERT_NO_FATAL_FAILURE(Reveal());
 
   EXPECT_EQ(0,
             content::EvalJs(shell()->web_contents(), "window.webglLostCount"));
