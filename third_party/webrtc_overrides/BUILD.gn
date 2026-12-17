@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//build/config/cast.gni")
+import("//services/network/public/cpp/features.gni")
 import("//third_party/webrtc/webrtc.gni")
 
 if (is_android) {
@@ -186,6 +187,12 @@ webrtc_peerconnection_deps = [
 ]
 if (!is_cobalt) {
   webrtc_public_deps += webrtc_peerconnection_deps
+} else if (is_p2p_enabled) {
+  webrtc_public_deps += [
+    "//third_party/webrtc/call:simulated_network",
+    "//third_party/webrtc/media:rtp_utils",
+    "//third_party/webrtc/media:turn_utils",
+  ]
 }
 
 group("webrtc_peerconnection_deps") {
