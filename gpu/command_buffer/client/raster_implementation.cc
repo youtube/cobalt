@@ -1468,16 +1468,17 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
     bool requires_clear,
     const ScrollOffsetMap* raster_inducing_scroll_offsets) {
   const bool is_raw_draw = raster_properties_->is_raw_draw;
-  // Keep decoded transfer-cache entries locked until UnmapRasterCHROMIUM
-  // queues the RasterCHROMIUM command referencing them.
+  // With RawDraw, keep decoded transfer-cache entries locked until
+  // UnmapRasterCHROMIUM queues the RasterCHROMIUM command referencing them.
   std::optional<cc::DecodeStashingImageProvider> stashing_provider;
-  if (provider) {
+  if (provider && is_raw_draw) {
     stashing_provider.emplace(provider);
   }
   base::flat_map<cc::PaintImage::Id, uint32_t> image_to_transfer_cache_id;
-  if (!InProcRasterPreProcess(list->paint_op_buffer(), &temp_raster_offsets_,
-                              stashing_provider ? &*stashing_provider : nullptr,
-                              &image_to_transfer_cache_id, is_raw_draw)) {
+  if (!InProcRasterPreProcess(
+          list->paint_op_buffer(), &temp_raster_offsets_,
+          stashing_provider ? &*stashing_provider : provider,
+          &image_to_transfer_cache_id, is_raw_draw)) {
     return false;
   }
 
