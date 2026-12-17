@@ -18,6 +18,7 @@
 #include "base/feature_list.h"
 #include "base/features.h"
 #include "base/no_destructor.h"
+#include "cobalt/browser/features.h"
 
 // Must come after headers that provide symbols used by @JniType.
 #include "cobalt/android/cobalt_feature_map_jni/CobaltFeatureMap_jni.h"
@@ -27,9 +28,10 @@ namespace cobalt::features {
 namespace {
 
 // Array of features exposed through the Java CobaltFeatureMap API, e.g., for
-// the CachedFeatureParams in CobaltFeatureList.java.
+// the CachedFlags and CachedFeatureParams in CobaltFeatureList.java.
 const base::Feature* const kFeaturesExposedToJava[] = {
     &base::features::kLowEndMemoryExperiment,
+    &cobalt::features::kCobaltAndroidMultiProcess,
 };
 
 base::android::FeatureMap* GetFeatureMap() {

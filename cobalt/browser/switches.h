@@ -54,6 +54,11 @@ constexpr char kEnableActivityLifecycleCoordination[] =
 constexpr char kAllowCriticalMemoryPressureHandlingInForeground[] =
     "allow-critical-memory-pressure-handling-in-foreground";
 
+// Enables Android TV multi-process mode (sandboxed renderer + in-process GPU).
+// Applied automatically before native load when the CobaltAndroidMultiProcess
+// CachedFlag is enabled, or can be passed directly on the command line.
+constexpr char kCobaltMultiProcess[] = "cobalt-multi-process";
+
 }  // namespace switches
 }  // namespace cobalt
 

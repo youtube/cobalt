@@ -407,6 +407,27 @@ TEST_F(StarboardRendererClientTest, InitializeWithBypassBridge_Failure) {
 }
 
 TEST_F(StarboardRendererClientTest,
+       InitializeWithBypassBridge_SkippedWithoutSingleProcess) {
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->RemoveSwitch("single-process");
+
+  InitializeStarboardRendererClient(/*with_gpu_factories=*/true,
+                                    /*bypass_mojo_for_media=*/true);
+
+  EXPECT_CALL(renderer_init_cb_, Run(HasStatusCode(PIPELINE_OK)));
+  starboard_renderer_client_->Initialize(
+      media_resource_.get(), &renderer_client_, renderer_init_cb_.Get());
+  starboard_renderer_client_->UpdateStarboardRenderingMode(
+      StarboardRenderingMode::kPunchOut);
+
+  task_environment_.RunUntilIdle();
+
+  EXPECT_FALSE(
+      fake_mojom_renderer_record_.initialize_with_bypass_bridge_called);
+  EXPECT_EQ(fake_mojom_renderer_record_.last_bypass_bridge_id, 0u);
+}
+
+TEST_F(StarboardRendererClientTest,
        InitializeErrorWithoutRenderingModeRunsInitCb) {
   InitializeStarboardRendererClient(/*with_gpu_factories=*/true,
                                     /*bypass_mojo_for_media=*/false,

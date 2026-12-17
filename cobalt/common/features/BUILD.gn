@@ -22,7 +22,7 @@ static_library("features") {
 
   deps = [
     "//base",
-    "//starboard/common:common",
+    "//starboard/common",
     "//starboard/extension:feature_config_header",
   ]
 
@@ -37,6 +37,7 @@ if (is_android) {
     deps = [
       "//base",
       "//cobalt/android:cobalt_feature_map_jni",
+      "//cobalt/browser:features",
     ]
   }
 }

@@ -43,10 +43,15 @@ cobalt::AndroidTvFlagMap TakeAndroidTvFlags() {
 
 // Applies Cobalt's command-line defaults right after LibraryLoader switches the
 // CommandLine to native. LibraryLoader runs this hook once per process.
-// Cobalt on Android runs in a single (browser) process (--single-process is a
-// default), so the library is never loaded by a child process.
+// Child processes receive their command line from the browser process and must
+// skip browser-only Android TV flag expansion and default switch setup.
 bool NativeInit(base::android::LibraryProcessType type) {
-  CHECK_EQ(type, base::android::PROCESS_BROWSER);
+  if (type != base::android::PROCESS_BROWSER) {
+    return true;
+  }
+
+  base::memory::SetCurrentMemoryContext(
+      base::memory::MemoryContext::kBrowserMain);
 
   // Defaults must be applied before base::FeatureList is created.
   CHECK(!base::FeatureList::GetInstance());
@@ -62,8 +67,6 @@ bool NativeInit(base::android::LibraryProcessType type) {
 
 // This is called by the VM when the shared library is first loaded.
 JNI_EXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
-  base::memory::SetCurrentMemoryContext(
-      base::memory::MemoryContext::kBrowserMain);
   base::android::InitVM(vm);
   if (!content::android::OnJNIOnLoadInit()) {
     return -1;
