@@ -6,11 +6,15 @@
   "collationUCAData": "implicithan",
 // Based on the Site Language Summary for Youtube
 // https://ytglobal.googleplex.com/config/languages
-// Includes only below locales.
+// Includes only below locales (excluding Android developer pseudolocales
+// en_XA and ar_XB, matching third_party/icu/scripts/make_data_all.sh).
   "localeFilter": {
-    "filterType": "language",
-    "includeChildren": false,
-    "includelist": [
+    "filterType": "intersection",
+    "intersectionOf": [
+      {
+        "filterType": "language",
+        "includeChildren": false,
+        "includelist": [
       "af",
       "am",
       "ar",
@@ -88,6 +92,15 @@
       "zh",
       "zu"
     ]
+      },
+      {
+        "filterType": "file-stem",
+        "excludelist": [
+          "en_XA",
+          "ar_XB"
+        ]
+      }
+    ]
   },
   "featureFilters": {
     "brkitr_dictionaries": {
@@ -160,9 +173,12 @@
 // Removed locales per cast/patch_locale.sh:
 // "bn", "et", "gu", "kn", "ml", "mr", "ms", "ta", "te"
     "curr_tree": {
-      "filterType": "language",
-      "includeChildren": false,
-      "includelist": [
+      "filterType": "intersection",
+      "intersectionOf": [
+        {
+          "filterType": "language",
+          "includeChildren": false,
+          "includelist": [
         "am",
         "ar",
         "as",
@@ -213,6 +229,15 @@
         "uz",
         "vi",
         "zh"
+      ]
+        },
+        {
+          "filterType": "file-stem",
+          "excludelist": [
+            "en_XA",
+            "ar_XB"
+          ]
+        }
       ]
     },
 // Based on the ICU63 version of
@@ -290,9 +315,12 @@
 // https://ytglobal.googleplex.com/config/languages
 // Includes only below locales.
     "region_tree": {
-      "filterType": "language",
-      "includeChildren": false,
-      "includelist": [
+      "filterType": "intersection",
+      "intersectionOf": [
+        {
+          "filterType": "language",
+          "includeChildren": false,
+          "includelist": [
 //        "am",
         "ar",
 //        "bg",
@@ -335,6 +363,15 @@
         "vi",
         "zh"
       ]
+        },
+        {
+          "filterType": "file-stem",
+          "excludelist": [
+            "en_XA",
+            "ar_XB"
+          ]
+        }
+      ]
     },
 // Based on the ICU63 version of
 // https://cs.chromium.org/chromium/src/third_party/icu/source/data/sprep/spreplocal.mk?rcl=797b7c
@@ -351,9 +388,12 @@
 // Removed locales per cast/patch_locale.sh:
 // "bn", "et", "gu", "kn", "ml", "mr", "ms", "ta", "te"
     "unit_tree": {
-      "filterType": "language",
-      "includeChildren": false,
-      "includelist": [
+      "filterType": "intersection",
+      "intersectionOf": [
+        {
+          "filterType": "language",
+          "includeChildren": false,
+          "includelist": [
         "am",
         "ar",
         "bg",
@@ -396,6 +436,15 @@
         "vi",
         "zh"
       ]
+        },
+        {
+          "filterType": "file-stem",
+          "excludelist": [
+            "en_XA",
+            "ar_XB"
+          ]
+        }
+      ]
     },
 // Based on the ICU63 version of
 // https://cs.chromium.org/chromium/src/third_party/icu/source/data/zone/reslocal.mk?rcl=797b7c
@@ -403,9 +452,12 @@
 // Removed locales per cast/patch_locale.sh:
 // "bn", "et", "gu", "kn", "ml", "mr", "ms", "ta", "te"
     "zone_tree": {
-      "filterType": "language",
-      "includeChildren": false,
-      "includelist": [
+      "filterType": "intersection",
+      "intersectionOf": [
+        {
+          "filterType": "language",
+          "includeChildren": false,
+          "includelist": [
         "am",
         "ar",
         "bg",
@@ -447,6 +499,15 @@
         "uk",
         "vi",
         "zh"
+      ]
+        },
+        {
+          "filterType": "file-stem",
+          "excludelist": [
+            "en_XA",
+            "ar_XB"
+          ]
+        }
       ]
     },
 // Based on
