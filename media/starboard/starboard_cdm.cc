@@ -214,9 +214,14 @@ void StarboardCdm::CreateSessionAndGenerateRequest(
             << ", init data size: " << init_data.size()
             << ", ticket: " << ticket;
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->GenerateSessionUpdateRequest(
       sb_drm_, ticket, GetInitDataTypeName(init_data_type), init_data.data(),
       init_data.size());
+  RecordSbDrmLatency(kSbDrmGenerateSessionUpdateRequestHistogram,
+                     "SbDrmGenerateSessionUpdateRequest()", timer.Elapsed(),
+                     /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 }
 
 void StarboardCdm::LoadSession(CdmSessionType session_type,
@@ -263,9 +268,13 @@ void StarboardCdm::UpdateSession(const std::string& session_id,
             << "), response length: " << response.size()
             << ", ticket: " << ticket << ", session id: " << session_id;
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->UpdateSession(sb_drm_, ticket, response.data(),
                                     response.size(), session_id.c_str(),
                                     session_id.size());
+  RecordSbDrmLatency(kSbDrmUpdateSessionHistogram, "SbDrmUpdateSession()",
+                     timer.Elapsed(), /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 }
 
 // Runs the parallel steps from https://w3c.github.io/encrypted-media/#close.
