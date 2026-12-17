@@ -18,6 +18,7 @@
 #include "base/sequence_checker.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "media/base/audio_parameters.h"
 #include "media/base/audio_processing.h"
 #include "media/base/audio_push_fifo.h"
@@ -28,12 +29,14 @@
 #include "third_party/webrtc/modules/audio_processing/include/audio_processing.h"
 #include "third_party/webrtc/modules/audio_processing/include/audio_processing_statistics.h"
 
+#if !BUILDFLAG(IS_COBALT)
 // third_party/flatbuffers/ used by third_party/tflite has 64-bit truncation
 // issues on 32-bit platforms.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wshorten-64-to-32"
 #include "third_party/tflite/src/tensorflow/lite/model_builder.h"
 #pragma clang diagnostic pop
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace media {
 class AudioBus;

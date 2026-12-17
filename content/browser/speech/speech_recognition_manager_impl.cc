@@ -57,7 +57,9 @@
 #elif !BUILDFLAG(IS_FUCHSIA)
 #include "components/soda/constants.h"
 #include "components/soda/soda_util.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "content/browser/speech/on_device_speech_recognition_engine_impl.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "content/browser/speech/soda_speech_recognition_engine_impl.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -753,6 +755,14 @@ int SpeechRecognitionManagerImpl::CreateSession(
 
 #if !BUILDFLAG(IS_FUCHSIA)
   if (UseOnDeviceSpeechRecognition(config)) {
+#if BUILDFLAG(IS_COBALT)
+    std::unique_ptr<SodaSpeechRecognitionEngineImpl>
+        soda_speech_recognition_engine =
+            std::make_unique<SodaSpeechRecognitionEngineImpl>(config);
+    if (soda_speech_recognition_engine->Initialize()) {
+      speech_recognition_engine = std::move(soda_speech_recognition_engine);
+    }
+#else
     if (IsOptimizationGuideSpeechModel(config)) {
       speech_recognition_engine =
           std::make_unique<OnDeviceSpeechRecognitionEngine>(config);
@@ -764,6 +774,7 @@ int SpeechRecognitionManagerImpl::CreateSession(
         speech_recognition_engine = std::move(soda_speech_recognition_engine);
       }
     }
+#endif  // BUILDFLAG(IS_COBALT)
   }
 #endif  //! BUILDFLAG(IS_FUCHSIA)
 

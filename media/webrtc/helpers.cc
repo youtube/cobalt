@@ -18,8 +18,10 @@
 #include "third_party/webrtc/api/audio/audio_processing.h"
 #include "third_party/webrtc/api/audio/builtin_audio_processing_builder.h"
 #include "third_party/webrtc/api/audio/echo_canceller3_config.h"
-#include "third_party/webrtc/api/audio/neural_residual_echo_estimator_creator.h"
-#include "third_party/webrtc/api/audio/tflite_model_handle.h"
+#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_COBALT)
+#include "third_party/webrtc/api/audio/neural_residual_echo_estimator_creator.h"  // nogncheck
+#include "third_party/webrtc/api/audio/tflite_model_handle.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_COBALT)
 #include "third_party/webrtc/api/make_ref_counted.h"
 #include "third_party/webrtc/modules/audio_processing/aec_dump/aec_dump_factory.h"
 #include "third_party/webrtc_overrides/environment.h"
@@ -31,6 +33,7 @@
 namespace media {
 namespace {
 
+#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_COBALT)
 class ChromeTfliteModelHandle : public webrtc::TfliteModelHandle {
  public:
   explicit ChromeTfliteModelHandle(scoped_refptr<media::MlModelHandle> handle)
@@ -43,6 +46,7 @@ class ChromeTfliteModelHandle : public webrtc::TfliteModelHandle {
  private:
   const scoped_refptr<media::MlModelHandle> handle_;
 };
+#endif  // !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_COBALT)
 
 using Agc1Mode = webrtc::AudioProcessing::Config::GainController1::Mode;
 
