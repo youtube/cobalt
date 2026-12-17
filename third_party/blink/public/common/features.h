@@ -241,6 +241,7 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kCobaltSkipUnneededFocusSelectionLayout);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCobaltBypassBufferingBytesConsumer);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCobaltBypassHTMLPreloadScanner);
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCobaltDeferIncompleteImageDecode);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCobaltPreserveTrivial3DTransform);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kCobaltSkipHiddenMediaControlsCreation);
