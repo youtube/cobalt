@@ -123,6 +123,8 @@ static_library("starboard_platform") {
     "media/avutil/utils.mm",
     "media/decode_target_internal.h",
     "media/decode_target_release.cc",
+    "media/display_criteria_controller.h",
+    "media/display_criteria_controller.mm",
     "media/drm_manager.h",
     "media/drm_manager.mm",
     "media/drm_system_platform.h",

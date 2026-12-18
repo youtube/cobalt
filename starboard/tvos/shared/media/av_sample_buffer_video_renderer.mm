@@ -14,24 +14,21 @@
 
 #include "starboard/tvos/shared/media/av_sample_buffer_video_renderer.h"
 
-#import <AVKit/AVKit.h>
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <libkern/OSByteOrder.h>
 
-#include "base/apple/foundation_util.h"
+#include <cmath>
+
 #import "starboard/tvos/shared/defines.h"
 #include "starboard/tvos/shared/media/avutil/utils.h"
+#import "starboard/tvos/shared/media/display_criteria_controller.h"
 #import "starboard/tvos/shared/media/player_manager.h"
 #import "starboard/tvos/shared/starboard_application.h"
 
 static NSString* kAVSBDLStatusKeyPath = @"status";
 static NSString* kAVSBDLOutputObscuredKeyPath =
     @"outputObscuredDueToInsufficientExternalProtection";
-
-// From Apple doc and our experiments, frame rate 1 is the default value and
-// won't make tvOS change the refresh rate.
-constexpr int kDisplayCriteriaDefaultFrameRate = 1;
 
 @interface SBDAVSampleBufferDisplayView : UIView
 @end
@@ -40,82 +37,6 @@ constexpr int kDisplayCriteriaDefaultFrameRate = 1;
 
 + (Class)layerClass {
   return [AVSampleBufferDisplayLayer class];
-}
-
-@end
-
-@interface SBAVAssetResourceLoaderDelegate
-    : NSObject <AVAssetResourceLoaderDelegate> {
-  NSString* content_;
-}
-
-- (instancetype)initWithTransferId:(SbMediaTransferId)transfer_id
-                         frameRate:(int)frame_rate;
-
-@end
-
-@implementation SBAVAssetResourceLoaderDelegate
-
-static NSString* kDummyMasterPlaylistUrl = @"cobalt://dummy_master.m3u8";
-
-// Valid BANDWIDTH, VIDEO-RANGE, CODECS and FRAME-RATE are required for AVAsset
-// to return a valid |preferredDisplayCriteria|. As long as these values are
-// valid, they don't have any other effort on AVDisplayCriteria, so it's ok to
-// use any valid value here.
-static NSString* kDummyMasterPlaylistFormatString =
-    @"#EXTM3U\n"
-    @"#EXT-X-STREAM-INF:BANDWIDTH=29999999,VIDEO-RANGE=%@,CODECS=\"hvc1.2.4."
-    @"L150.B0\",FRAME-RATE=%d\n"
-    @"cobalt://dummy_video.m3u8r";
-
-- (instancetype)initWithTransferId:(SbMediaTransferId)transfer_id
-                         frameRate:(int)frame_rate {
-  self = [super init];
-  switch (transfer_id) {
-    case kSbMediaTransferIdBt709:
-    case kSbMediaTransferIdUnspecified:
-    case kSbMediaTransferIdSmpte170M:
-    case kSbMediaTransferIdSmpte240M:
-      content_ = [NSString stringWithFormat:kDummyMasterPlaylistFormatString,
-                                            @"SDR", frame_rate];
-      break;
-    case kSbMediaTransferId10BitBt2020:
-    case kSbMediaTransferId12BitBt2020:
-    case kSbMediaTransferIdSmpteSt2084:
-      content_ = [NSString
-          stringWithFormat:kDummyMasterPlaylistFormatString, @"PQ", frame_rate];
-      break;
-    case kSbMediaTransferIdAribStdB67:
-      content_ = [NSString stringWithFormat:kDummyMasterPlaylistFormatString,
-                                            @"HLG", frame_rate];
-      break;
-    case kSbMediaTransferIdLinear:
-    case kSbMediaTransferIdGamma22:
-    case kSbMediaTransferIdGamma24:
-    case kSbMediaTransferIdGamma28:
-    case kSbMediaTransferIdIec6196621:
-    case kSbMediaTransferIdReserved0:
-    case kSbMediaTransferIdReserved:
-    case kSbMediaTransferIdCustom:
-    case kSbMediaTransferIdUnknown:
-    case kSbMediaTransferIdLog:
-    case kSbMediaTransferIdLogSqrt:
-    case kSbMediaTransferIdIec6196624:
-    case kSbMediaTransferIdBt1361Ecg:
-    case kSbMediaTransferIdSmpteSt2084NonHdr:
-    case kSbMediaTransferIdSmpteSt4281:
-      SB_NOTREACHED();
-  }
-  return self;
-}
-
-- (BOOL)resourceLoader:(AVAssetResourceLoader*)resourceLoader
-    shouldWaitForLoadingOfRequestedResource:
-        (AVAssetResourceLoadingRequest*)loadingRequest {
-  [loadingRequest.dataRequest
-      respondWithData:[content_ dataUsingEncoding:NSUTF8StringEncoding]];
-  [loadingRequest finishLoading];
-  return YES;
 }
 
 @end
@@ -130,20 +51,15 @@ const size_t kCachedFramesLowWatermark = 16;
 const size_t kCachedFramesHighWatermark = 40;
 const int kRequiredBuffersInDisplayLayer = 16;
 
-UIWindow* GetPlatformWindow() {
-  // This function calls UIKit code that may only be invoked from the UI thread.
+bool CoversScreen(const Rect& rect) {
   SB_DCHECK(NSThread.isMainThread);
-  NSSet<UIScene*>* connected_scenes =
-      UIApplication.sharedApplication.connectedScenes;
-  if (connected_scenes.count == 0) {
-    return nil;
-  }
-  // We don't expect multiple scenes on tvOS. This will assert if that
-  // assumption is violated.
-  SB_CHECK_EQ(connected_scenes.count, 1U);
-  UIWindowScene* scene =
-      base::apple::ObjCCastStrict<UIWindowScene>(connected_scenes.anyObject);
-  return scene.keyWindow;
+  UIScreen* screen = [UIScreen mainScreen];
+  const CGFloat scale = screen.scale;
+  return rect.x <= 0 && rect.y <= 0 &&
+         rect.x + rect.size.width >=
+             std::lround(screen.bounds.size.width * scale) &&
+         rect.y + rect.size.height >=
+             std::lround(screen.bounds.size.height * scale);
 }
 
 }  // namespace
@@ -189,8 +105,7 @@ AVSBVideoRenderer::AVSBVideoRenderer(JobQueue* job_queue,
       (__bridge const void*)display_layer_,
       CFNotificationSuspensionBehaviorDrop);
 
-  // Notify tvOS the color range of current content.
-  UpdatePreferredDisplayCriteria();
+  PrepareDisplayCriteria(video_stream_info_.color_metadata.transfer);
 }
 
 AVSBVideoRenderer::~AVSBVideoRenderer() {
@@ -225,8 +140,7 @@ AVSBVideoRenderer::~AVSBVideoRenderer() {
     [display_layer flush];
     [display_view removeFromSuperview];
 
-    // Clear preferred display criteria.
-    GetPlatformWindow().avDisplayManager.preferredDisplayCriteria = nil;
+    ReleaseDisplayCriteria(this);
   });
 }
 
@@ -337,6 +251,11 @@ void AVSBVideoRenderer::SetBounds(int z_index, const Rect& rect) {
         CGRectMake(rect.x / scale, rect.y / scale, rect.size.width / scale,
                    rect.size.height / scale);
     display_layer.zPosition = z_index;
+
+    if (!acquired_display_criteria_ && CoversScreen(rect)) {
+      acquired_display_criteria_ = true;
+      AcquireDisplayCriteria(this, video_stream_info_.color_metadata.transfer);
+    }
   });
 }
 
@@ -407,32 +326,6 @@ void AVSBVideoRenderer::ReportError(const std::string& message) {
   if (!error_occurred_) {
     error_occurred_ = true;
     error_cb_(kSbPlayerErrorDecode, message);
-  }
-}
-
-void AVSBVideoRenderer::UpdatePreferredDisplayCriteria() {
-  __block AVDisplayManager* avDisplayManager;
-  onApplicationMainThread(^{
-    avDisplayManager = GetPlatformWindow().avDisplayManager;
-  });
-  if (avDisplayManager.isDisplayCriteriaMatchingEnabled == YES) {
-    NSURL* url = [NSURL URLWithString:kDummyMasterPlaylistUrl];
-
-    // TODO: Support frame rate match if needed. Currently we use default value,
-    // so that tvOS won't change display frame rate.
-    SBAVAssetResourceLoaderDelegate* delegate =
-        [[SBAVAssetResourceLoaderDelegate alloc]
-            initWithTransferId:video_stream_info_.color_metadata.transfer
-                     frameRate:kDisplayCriteriaDefaultFrameRate];
-    AVURLAsset* asset = [AVURLAsset assetWithURL:url];
-    [asset.resourceLoader setDelegate:delegate queue:dispatch_get_main_queue()];
-    // Note that any sync inquiry of AVAsset which may trigger resource loader
-    // delegate cannot be performed on the resource loader's queue thread.
-    // Otherwise, it will cause deadlock.
-    AVDisplayCriteria* criteria = asset.preferredDisplayCriteria;
-    onApplicationMainThread(^{
-      avDisplayManager.preferredDisplayCriteria = criteria;
-    });
   }
 }
 
