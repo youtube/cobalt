@@ -15,8 +15,6 @@
 package dev.cobalt.testing;
 
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
@@ -30,17 +28,12 @@ import org.chromium.build.gtest_apk.NativeTestIntent;
 import org.chromium.test.reporter.TestStatusReporter;
 
 /**
- * Activity that runs a gtest suite through the Evergreen loader.
+ * Activity that runs a gtest suite through the app's loader.
  *
- * <p>This is shared by every test apk. The module library and content directory it runs with are
- * passed as meta-data.
+ * <p>This is shared by every test apk. The module it runs is passed as meta-data.
  */
 public class CobaltTestActivity extends MainActivity {
   private static final String TAG = "CobaltTestInstrumentation";
-
-  // Manifest meta-data holding this apk's loader arguments, written by modular_apk.gni.
-  private static final String META_DATA_LIBRARY = "dev.cobalt.testing.EvergreenLibrary";
-  private static final String META_DATA_CONTENT = "dev.cobalt.testing.EvergreenContent";
 
   private TestStatusReporter mReporter;
 
@@ -59,37 +52,16 @@ public class CobaltTestActivity extends MainActivity {
 
   @Override
   protected String[] getArgs() {
-    ArrayList<String> args = new ArrayList<>();
+    ArrayList<String> args = new ArrayList<>(getLoaderArgs());
 
-    Bundle metaData = getMetaData();
-    String library = metaData.getString(META_DATA_LIBRARY);
-    String content = metaData.getString(META_DATA_CONTENT);
-    assert library != null && content != null : "This apk declares no Evergreen module.";
-
-    args.add("--evergreen_library=" + library);
-    args.add("--evergreen_content=" + content);
-
-    // Suites running on base::TestLauncher spawn a child process per test, which Evergreen cannot
-    // do, so they have to run their tests in-process. nplb has its own main and ignores the flag.
+    // Suites running on base::TestLauncher spawn a child process per test, which the app's loader
+    // cannot do, so they have to run their tests in-process. nplb has its own main and ignores the
+    // flag.
     args.add("--single-process-tests");
 
     args.addAll(gtestArgsFromIntent());
     Log.i(TAG, "Test loader argv: " + args);
     return args.toArray(new String[0]);
-  }
-
-  /** Returns the application meta-data, or an empty bundle if it cannot be read. */
-  private Bundle getMetaData() {
-    try {
-      ApplicationInfo info =
-          getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA);
-      if (info.metaData != null) {
-        return info.metaData;
-      }
-    } catch (PackageManager.NameNotFoundException e) {
-      Log.e(TAG, "Failed to read the application meta-data", e);
-    }
-    return new Bundle();
   }
 
   private ArrayList<String> gtestArgsFromIntent() {
