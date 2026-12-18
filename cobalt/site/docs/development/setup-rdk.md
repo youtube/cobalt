@@ -39,6 +39,15 @@ The source for the RDK Starboard implementation originates in the [RDK Central r
    echo 'export RDK_HOME=$HOME/rdk/toolchain' >> ~/.bashrc
    ```
 
+   To build for RDK 7 devices, also install the RDK 7 toolchain. `deploy_rdk.py`
+   looks for it in `~/rdk/toolchain_v7`, or in `RDK7_HOME` when that is set:
+
+   ```bash
+   wget https://storage.googleapis.com/cobalt-static-storage-public/20261208_rdk-glibc-x86_64-arm-toolchain-2.0.sh \
+     -O /tmp/rdk7-toolchain.sh
+   sh /tmp/rdk7-toolchain.sh -d $HOME/rdk/toolchain_v7 -y
+   ```
+
 5. Get the Cobalt source code and install the build dependencies:
 
    ```bash
