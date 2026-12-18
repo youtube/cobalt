@@ -43,7 +43,7 @@ class CONTROLLER_EXPORT MemorySaverController
   // Applies memory saver mode if either input asks for it.
   void UpdateMemorySaverMode();
 
-  std::unique_ptr<base::MemoryPressureListenerRegistration>
+  std::unique_ptr<base::AsyncMemoryPressureListenerRegistration>
       memory_pressure_listener_registration_;
   base::OneShotTimer memory_pressure_hold_timer_;
   // Set by Sample() when available memory is low (MemorySaverModeRenderTuning).
