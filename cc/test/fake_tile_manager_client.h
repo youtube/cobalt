@@ -8,12 +8,7 @@
 #include <memory>
 #include <vector>
 
-#include "build/build_config.h"
 #include "cc/tiles/tile_manager_client.h"
-
-#if BUILDFLAG(IS_COBALT)
-#include "base/functional/callback.h"
-#endif
 
 namespace cc {
 
@@ -44,10 +39,6 @@ class FakeTileManagerClient : public TileManagerClient {
   int GetMSAASampleCountForRaster(
       const DisplayItemList& display_list) const override;
   bool HasPendingTree() override;
-#if BUILDFLAG(IS_COBALT)
-  void NotifyWhenWorkerRasterCommandsComplete(
-      base::OnceClosure callback) override;
-#endif
 
  private:
   gfx::ColorSpace color_space_;

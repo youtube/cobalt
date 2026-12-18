@@ -56,9 +56,9 @@ ImageDecodeCache::GetUploadedImageBindingForDirectPicture(
   return std::nullopt;
 }
 
-bool ImageDecodeCache::HasPendingTransferCacheUpload(
+std::optional<uint32_t> ImageDecodeCache::GetPendingTransferCacheUploadId(
     const DrawImage& image) const {
-  return false;
+  return std::nullopt;
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

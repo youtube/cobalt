@@ -13,6 +13,8 @@
 
 #if BUILDFLAG(IS_COBALT)
 #include "cc/cobalt/direct_tiling_geometry.h"
+#include "cc/paint/display_item_list.h"
+#include "cc/raster/raster_source.h"
 #endif
 
 namespace cc {
@@ -124,15 +126,6 @@ gfx::Size CalculateGpuRawDrawTileSize(const gfx::Size& base_tile_size,
 }  // namespace
 
 // AffectingParams.
-#if BUILDFLAG(IS_COBALT)
-TileSizeCalculator::AffectingParams::AffectingParams() = default;
-TileSizeCalculator::AffectingParams::AffectingParams(const AffectingParams&) =
-    default;
-TileSizeCalculator::AffectingParams&
-TileSizeCalculator::AffectingParams::operator=(const AffectingParams&) =
-    default;
-TileSizeCalculator::AffectingParams::~AffectingParams() = default;
-#endif
 bool TileSizeCalculator::AffectingParams::operator==(
     const AffectingParams& other) const = default;
 
@@ -141,6 +134,18 @@ TileSizeCalculator::TileSizeCalculator(PictureLayerImpl* layer_impl)
     : layer_impl_(layer_impl),
       is_using_raw_draw_(features::IsUsingRawDraw()),
       raw_draw_tile_size_factor_(features::RawDrawTileSizeFactor()) {}
+
+#if BUILDFLAG(IS_COBALT)
+TileSizeCalculator::~TileSizeCalculator() = default;
+
+void TileSizeCalculator::ClearCobaltStripMergeCache() {
+  cached_strip_merge_display_list_.reset();
+  cached_strip_merge_recorded_bounds_ = gfx::Rect();
+  cached_strip_merge_scale_y_ = 0.0f;
+  cached_strip_merge_valid_ = false;
+  cached_can_merge_sub_viewport_strips_ = false;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 bool TileSizeCalculator::UpdateAffectingParams(gfx::Size content_bounds) {
   AffectingParams new_params = GetAffectingParams(content_bounds);
@@ -175,19 +180,6 @@ TileSizeCalculator::AffectingParams TileSizeCalculator::GetAffectingParams(
       layer_tree_impl->settings().max_untiled_layer_size;
   params.default_tile_size = layer_tree_impl->settings().default_tile_size;
   params.content_bounds = content_bounds;
-#if BUILDFLAG(IS_COBALT)
-  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
-      params.use_gpu_rasterization) {
-    const gfx::Size base_tile_size = ApplyDsfAdjustment(
-        params.gpu_raster_max_texture_size, params.device_scale_factor);
-    const gfx::Size gpu_tile_size = CalculateGpuTileSize(
-        base_tile_size, content_bounds, params.max_tile_size,
-        params.min_height_for_gpu_raster_tile);
-    params.can_merge_sub_viewport_strips = cobalt::CanMergeSubViewportStrips(
-        layer_impl(), base_tile_size, gpu_tile_size, params.device_scale_factor,
-        content_bounds);
-  }
-#endif
   return params;
 }
 
@@ -204,19 +196,62 @@ gfx::Size TileSizeCalculator::CalculateTileSize(gfx::Size content_bounds) {
 
   // If |affecting_params_| is already computed and not changed, return
   // pre-calculated tile size.
+#if BUILDFLAG(IS_COBALT)
+  const bool params_changed = UpdateAffectingParams(content_bounds);
+  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
+      affecting_params_.use_gpu_rasterization) {
+    const RasterSource* raster_source = layer_impl()->GetRasterSource();
+    const DisplayItemList* display_list =
+        raster_source ? raster_source->GetDisplayItemList().get() : nullptr;
+    const gfx::Rect recorded_bounds =
+        raster_source ? raster_source->recorded_bounds() : gfx::Rect();
+    const float scale_y = layer_impl()->raster_contents_scale().y();
+    const bool strip_merge_cache_hit =
+        !params_changed && cached_strip_merge_valid_ &&
+        cached_strip_merge_display_list_.get() == display_list &&
+        cached_strip_merge_recorded_bounds_ == recorded_bounds &&
+        cached_strip_merge_scale_y_ == scale_y;
+    if (strip_merge_cache_hit) {
+      return tile_size_;
+    }
+    const bool was_merged = cached_can_merge_sub_viewport_strips_;
+    const gfx::Size base_tile_size =
+        ApplyDsfAdjustment(affecting_params_.gpu_raster_max_texture_size,
+                           affecting_params_.device_scale_factor);
+    const gfx::Size gpu_tile_size = CalculateGpuTileSize(
+        base_tile_size, content_bounds, affecting_params_.max_tile_size,
+        affecting_params_.min_height_for_gpu_raster_tile);
+    ++strip_merge_eval_count_for_testing_;
+    cached_can_merge_sub_viewport_strips_ = cobalt::CanMergeSubViewportStrips(
+        layer_impl(), base_tile_size, gpu_tile_size,
+        affecting_params_.device_scale_factor, content_bounds);
+    cached_strip_merge_display_list_ = display_list;
+    cached_strip_merge_recorded_bounds_ = recorded_bounds;
+    cached_strip_merge_scale_y_ = scale_y;
+    cached_strip_merge_valid_ = true;
+    if (cached_can_merge_sub_viewport_strips_) {
+      tile_size_ = cobalt::CalculateDirectMergedTileSize(
+          content_bounds, kTileMinimalAlignment,
+          affecting_params_.max_texture_size, affecting_params_.max_tile_size);
+      return tile_size_;
+    }
+    if (!params_changed && !was_merged) {
+      return tile_size_;
+    }
+  } else {
+    const bool was_merged = cached_can_merge_sub_viewport_strips_;
+    if (cached_strip_merge_valid_) {
+      ClearCobaltStripMergeCache();
+    }
+    if (!params_changed && !was_merged) {
+      return tile_size_;
+    }
+  }
+#else
   if (!UpdateAffectingParams(content_bounds)) {
     return tile_size_;
   }
-
-#if BUILDFLAG(IS_COBALT)
-  if (layer_impl()->IsSingleTileVisibleInterestAreaEnabled() &&
-      affecting_params_.can_merge_sub_viewport_strips) {
-    tile_size_ = cobalt::CalculateDirectMergedTileSize(
-        content_bounds, kTileMinimalAlignment,
-        affecting_params_.max_texture_size, affecting_params_.max_tile_size);
-    return tile_size_;
-  }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 
   int default_tile_width = 0;
   int default_tile_height = 0;

@@ -169,6 +169,9 @@ class CC_ANIMATION_EXPORT AnimationHost : public MutatorHost,
       ElementId element_id,
       ElementListType list_type,
       gfx::Transform* out_target_transform) const override;
+  bool HasOnlyInfiniteActiveAnimations(
+      ElementId element_id,
+      ElementListType list_type) const override;
 #endif
 
   bool IsElementAnimating(ElementId element_id) const override;

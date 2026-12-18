@@ -763,18 +763,50 @@ bool AnimationHost::GetTransformAnimationTarget(
   // In Blink property trees, Animations attach to ElementAnimations using the
   // kPrimaryEffect ElementId while TransformNode carries the per-property
   // kPrimaryTransform/kTranslate/kScale/kRotate ElementId stored on each
-  // KeyframeModel. Scan active ElementAnimations entries for a matching model.
-  for (const auto& [registered_id, element_animations] :
-       element_to_animations_map_.Read(*this)) {
-    if (registered_id == element_id || !element_animations) {
+  // KeyframeModel. Scan only ticking animations rather than the full map.
+  for (const auto& animation : ticking_animations_.Read(*this)) {
+    const KeyframeEffect* effect =
+        animation ? animation->keyframe_effect() : nullptr;
+    if (!effect || effect->element_id() == element_id) {
       continue;
     }
-    if (element_animations->GetTransformAnimationTarget(
-            element_id, list_type, out_target_transform)) {
+    if (effect->GetTransformAnimationTarget(element_id, list_type,
+                                            out_target_transform)) {
       return true;
     }
   }
   return false;
+}
+
+bool AnimationHost::HasOnlyInfiniteActiveAnimations(
+    ElementId element_id,
+    ElementListType list_type) const {
+  if (!element_id) {
+    return false;
+  }
+  bool has_finite = false;
+  bool has_infinite = false;
+  if (const auto* element_animations =
+          GetElementAnimationsForElementId(element_id)) {
+    element_animations->ClassifyActiveAnimations(element_id, list_type,
+                                                 &has_finite, &has_infinite);
+    if (has_finite) {
+      return false;
+    }
+  }
+  for (const auto& animation : ticking_animations_.Read(*this)) {
+    const KeyframeEffect* effect =
+        animation ? animation->keyframe_effect() : nullptr;
+    if (!effect || effect->element_id() == element_id) {
+      continue;
+    }
+    effect->ClassifyActiveAnimations(element_id, list_type, &has_finite,
+                                     &has_infinite);
+    if (has_finite) {
+      return false;
+    }
+  }
+  return has_infinite;
 }
 #endif
 

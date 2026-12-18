@@ -186,6 +186,19 @@ bool ElementAnimations::GetTransformAnimationTarget(
   }
   return false;
 }
+
+void ElementAnimations::ClassifyActiveAnimations(ElementId element_id,
+                                                 ElementListType list_type,
+                                                 bool* has_finite,
+                                                 bool* has_infinite) const {
+  for (const auto& keyframe_effect : keyframe_effects_list_) {
+    keyframe_effect.ClassifyActiveAnimations(element_id, list_type, has_finite,
+                                             has_infinite);
+    if (*has_finite) {
+      return;
+    }
+  }
+}
 #endif
 
 bool ElementAnimations::ScrollOffsetAnimationWasInterrupted() const {

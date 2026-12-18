@@ -88,6 +88,8 @@ TileManagerSettings LayerTreeSettings::ToTileManagerSettings() const {
       max_concurrent_image_decodes;
   tile_manager_settings.use_direct_picture_quads_when_static =
       use_direct_picture_quads_when_static;
+  tile_manager_settings.single_tile_visible_interest_area =
+      single_tile_visible_interest_area;
 #endif
   return tile_manager_settings;
 }

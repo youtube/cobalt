@@ -465,6 +465,7 @@ void TileManager::FinishTasksAndCleanUp() {
   if (direct_picture_coordinator_) {
     direct_picture_coordinator_->CleanUp();
   }
+  needs_direct_picture_resource_flush_ = false;
   DCHECK(!direct_picture_coordinator_ ||
          !direct_picture_coordinator_->HasLockedImages());
 #endif
@@ -684,6 +685,7 @@ void TileManager::DidFinishRunningAllTileTasks(base::TimeTicks start_time,
   if (direct_picture_coordinator_) {
     direct_picture_coordinator_->OnDidFinishRunningAllTileTasks();
   }
+  FlushDirectPictureEvictedResources();
 #endif
 
   if (all_tiles_that_need_to_be_rasterized_are_scheduled_ &&
@@ -780,6 +782,9 @@ void TileManager::PrepareToDraw() {
 
   tile_task_manager_->CheckForCompletedTasks();
   did_check_for_completed_tasks_since_last_schedule_tasks_ = true;
+#if BUILDFLAG(IS_COBALT)
+  FlushDirectPictureEvictedResources();
+#endif
 
   CheckPendingGpuWorkAndIssueSignals();
 
@@ -945,23 +950,16 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
   MemoryUsage soft_memory_limit(global_state_.soft_memory_limit_in_bytes,
                                 global_state_.num_resources_limit);
 #if BUILDFLAG(IS_COBALT)
-  PrioritizedWorkToSchedule work_to_schedule;
+  // Run before `memory_usage` and `raster_priority_queue` so freed
+  // static-layer textures are reflected in available memory and tiles
+  // switched to PICTURE_QUAD_MODE are excluded from the raster queue.
+  std::vector<DrawImage> direct_picture_images;
   CheckerImageTracker::ImageDecodeQueue direct_picture_checker_queue;
-  bool freed_direct_picture_resource = false;
   if (direct_picture_coordinator_) {
-    freed_direct_picture_resource =
-        direct_picture_coordinator_->ProcessDirectPictureTiles(
-            &work_to_schedule.direct_picture_images,
-            &direct_picture_checker_queue);
+    direct_picture_coordinator_->ProcessDirectPictureTiles(
+        &direct_picture_images, &direct_picture_checker_queue);
   }
-  MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
-                           resource_pool_->resource_count());
-
-  std::unique_ptr<RasterTilePriorityQueue> raster_priority_queue(
-      client_->BuildRasterQueue(global_state_.tree_priority,
-                                RasterTilePriorityQueue::Type::ALL));
-  std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue;
-#else
+#endif  // BUILDFLAG(IS_COBALT)
   MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
                            resource_pool_->resource_count());
 
@@ -970,15 +968,23 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
                                 RasterTilePriorityQueue::Type::ALL));
   std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue;
   PrioritizedWorkToSchedule work_to_schedule;
-#endif
+#if BUILDFLAG(IS_COBALT)
+  work_to_schedule.direct_picture_images = std::move(direct_picture_images);
+#endif  // BUILDFLAG(IS_COBALT)
   const bool raster_occluded_tiles = ShouldRasterOccludedTiles();
 #if BUILDFLAG(IS_COBALT)
   const bool skewport_lookahead =
       !tile_manager_settings_.use_direct_picture_quads_when_static &&
+      !tile_manager_settings_.single_tile_visible_interest_area &&
       global_state_.memory_limit_policy ==
           TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM &&
       base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead);
+  const bool direct_animated_lookahead =
+      tile_manager_settings_.single_tile_visible_interest_area &&
+      global_state_.memory_limit_policy ==
+          TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM;
+  const bool any_lookahead = skewport_lookahead || direct_animated_lookahead;
   constexpr int kMaxLookaheadMemoryPercentage = 15;
   constexpr int64_t kMaxLookaheadBytesCap = 8LL * 1024 * 1024;
   const int64_t max_lookahead_bytes = std::min<int64_t>(
@@ -987,7 +993,7 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
           kMaxLookaheadMemoryPercentage,
       kMaxLookaheadBytesCap);
   int64_t lookahead_bytes_used = 0;
-  if (skewport_lookahead) {
+  if (any_lookahead) {
     for (const auto& [tile_id, existing_tile] : tiles_) {
       if (existing_tile->tiling() &&
           existing_tile->tiling()->IsSkewportLookaheadTile(existing_tile) &&
@@ -1097,7 +1103,7 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
     // memory is 0 and non-NOW tiles violate policy. Assigning lookahead tiles
     // to NOW with distance > 0 lets them use spare hard-limit memory while
     // never evicting cached tiles and staying within min(15% hard limit, 8 MB).
-    const bool is_lookahead_tile = skewport_lookahead && tile_is_needed_now &&
+    const bool is_lookahead_tile = any_lookahead && tile_is_needed_now &&
                                    priority.distance_to_visible > 0.f;
     if (is_lookahead_tile) {
       int64_t new_bytes =
@@ -1198,9 +1204,7 @@ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
   eviction_priority_queue = FreeTileResourcesUntilUsageIsWithinLimit(
       std::move(eviction_priority_queue), hard_memory_limit, &memory_usage);
 #if BUILDFLAG(IS_COBALT)
-  if (freed_direct_picture_resource) {
-    resource_pool_->EvictUnusedResources();
-  }
+  FlushDirectPictureEvictedResources();
   if (!direct_picture_checker_queue.empty()) {
     work_to_schedule.checker_image_decode_queue.insert(
         work_to_schedule.checker_image_decode_queue.begin(),
@@ -1308,6 +1312,31 @@ void TileManager::FreeResourcesForTile(Tile* tile) {
     pending_gpu_work_tiles_.erase(tile);
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+void TileManager::FreeAndEvictResourcesForTile(Tile* tile) {
+  TileDrawInfo& draw_info = tile->draw_info();
+
+  if (draw_info.is_checker_imaged()) {
+    num_of_tiles_with_checker_images_--;
+  }
+  DCHECK_GE(num_of_tiles_with_checker_images_, 0);
+
+  if (draw_info.has_resource()) {
+    resource_pool_->ReleaseAndEvictResource(draw_info.TakeResource());
+    pending_gpu_work_tiles_.erase(tile);
+    needs_direct_picture_resource_flush_ = true;
+  }
+}
+
+void TileManager::FlushDirectPictureEvictedResources() {
+  if (!needs_direct_picture_resource_flush_ || !resource_pool_) {
+    return;
+  }
+  needs_direct_picture_resource_flush_ = false;
+  resource_pool_->FlushEvictedResourcesForDirectTiling();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void TileManager::FreeResourcesForTileAndNotifyClientIfTileWasReadyToDraw(
     Tile* tile) {
@@ -1525,6 +1554,7 @@ void TileManager::ScheduleTasks(PrioritizedWorkToSchedule work_to_schedule) {
             std::move(work_to_schedule.direct_picture_images), &graph_,
             &priority, &all_count, all_done_task.get());
   }
+  FlushDirectPictureEvictedResources();
 #endif
 
   // We must reduce the amount of unused resources before calling
@@ -1891,13 +1921,16 @@ void TileManager::OnRasterTaskCompleted(
 
   if (was_canceled) {
     ++raster_task_completion_stats_.canceled_count;
-    resource_pool_->ReleaseResource(std::move(resource));
 #if BUILDFLAG(IS_COBALT)
-    if (direct_picture_coordinator_ &&
-        (!tile || !tile->tiling() ||
-         !tile->tiling()->is_caching_in_texture())) {
-      resource_pool_->EvictUnusedResources();
+    if (direct_picture_coordinator_ && tile && tile->tiling() &&
+        !tile->tiling()->is_caching_in_texture()) {
+      resource_pool_->ReleaseAndEvictResource(std::move(resource));
+      needs_direct_picture_resource_flush_ = true;
+    } else {
+      resource_pool_->ReleaseResource(std::move(resource));
     }
+#else
+    resource_pool_->ReleaseResource(std::move(resource));
 #endif
     return;
   }
@@ -1914,8 +1947,8 @@ void TileManager::OnRasterTaskCompleted(
   if (direct_picture_coordinator_ && tile->tiling() &&
       !tile->tiling()->is_caching_in_texture()) {
     raster_buffer_provider_->NotifyWorkSubmitted();
-    resource_pool_->ReleaseResource(std::move(resource));
-    resource_pool_->EvictUnusedResources();
+    resource_pool_->ReleaseAndEvictResource(std::move(resource));
+    needs_direct_picture_resource_flush_ = true;
     if (!tile->draw_info().IsReadyToDraw()) {
       tile->draw_info().set_use_picture_quad();
       client_->NotifyTileStateChanged(tile);
@@ -1974,6 +2007,11 @@ std::unique_ptr<Tile> TileManager::CreateTile(const Tile::CreateInfo& info,
   DCHECK(!base::Contains(tiles_, tile->id()));
 
   tiles_[tile->id()] = tile.get();
+#if BUILDFLAG(IS_COBALT)
+  if (direct_picture_coordinator_) {
+    direct_picture_coordinator_->OnTileCreated(tile.get());
+  }
+#endif
   return tile;
 }
 
@@ -2054,6 +2092,9 @@ void TileManager::CheckForCompletedTasksAndIssueSignals() {
   TRACE_EVENT0("cc", "TileManager::CheckForCompletedTasksAndIssueSignals");
   tile_task_manager_->CheckForCompletedTasks();
   did_check_for_completed_tasks_since_last_schedule_tasks_ = true;
+#if BUILDFLAG(IS_COBALT)
+  FlushDirectPictureEvictedResources();
+#endif
 
   CheckPendingGpuWorkAndIssueSignals();
 }
@@ -2122,6 +2163,9 @@ void TileManager::IssueSignals() {
 void TileManager::CheckIfMoreTilesNeedToBePrepared() {
   tile_task_manager_->CheckForCompletedTasks();
   did_check_for_completed_tasks_since_last_schedule_tasks_ = true;
+#if BUILDFLAG(IS_COBALT)
+  FlushDirectPictureEvictedResources();
+#endif
 
   // When OOM, keep re-assigning memory until we reach a steady state
   // where top-priority tiles are initialized.
@@ -2223,6 +2267,13 @@ void TileManager::ClearCheckerImageTracking(
 void TileManager::ClearDirectPictureCaches() {
   if (direct_picture_coordinator_) {
     direct_picture_coordinator_->ClearLockedImagesAndPendingHandoffs();
+  }
+}
+
+void TileManager::TrackDirectPictureTiles(
+    const PictureLayerTilingSet* tiling_set) {
+  if (direct_picture_coordinator_) {
+    direct_picture_coordinator_->TrackDirectPictureTilingSet(tiling_set);
   }
 }
 #endif
