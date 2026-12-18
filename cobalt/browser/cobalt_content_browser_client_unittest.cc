@@ -40,11 +40,8 @@
 #include "cobalt/shell/common/shell_paths.h"
 #include "components/services/storage/public/cpp/constants.h"
 #include "content/public/browser/overlay_window.h"
-<<<<<<< ours
-=======
 #include "content/public/browser/site_instance.h"
 #include "content/test/test_web_contents.h"
->>>>>>> theirs
 #include "gpu/config/gpu_finch_features.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/isolation_info.h"
