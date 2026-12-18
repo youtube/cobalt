@@ -11,6 +11,7 @@
 #include "base/compiler_specific.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/logging.h"
+#include "build/build_config.h"
 #include "cc/base/features.h"
 #include "cc/layers/solid_color_scrollbar_layer.h"
 #include "cc/paint/display_item_list.h"
@@ -40,6 +41,12 @@
 #include "third_party/blink/renderer/platform/wtf/hash_map.h"
 #include "third_party/blink/renderer/platform/wtf/hash_set.h"
 #include "ui/gfx/geometry/rect.h"
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+#include <limits>
+
+#include "base/feature_list.h"
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 namespace blink {
 
@@ -536,8 +543,16 @@ class PaintArtifactCompositor::Layerizer {
   Layerizer(PaintArtifactCompositor& compositor,
             const PaintArtifact& artifact,
             wtf_size_t reserve_capacity)
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+      : layer_merge_distance_limit_(
+            base::FeatureList::IsEnabled(features::kLimitLayerMergeDistance)
+                ? base::saturated_cast<wtf_size_t>(
+                      features::kLayerMergeDistanceLimit.Get())
+                : std::numeric_limits<wtf_size_t>::max()),
+#else
       : layer_merge_distance_limit_(base::saturated_cast<wtf_size_t>(
             features::kLayerMergeDistanceLimit.Get())),
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
         compositor_(compositor),
         artifact_(artifact),
         chunk_cursor_(artifact.GetPaintChunks().begin()) {
