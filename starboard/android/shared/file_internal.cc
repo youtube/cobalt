@@ -18,13 +18,20 @@
 #include <android/log.h>
 #include <string.h>
 
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
+#include "starboard/common/no_destructor.h"
 #include "starboard/common/string.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -58,6 +65,21 @@ using jni_zero::ScopedJavaGlobalRef;
 // allowing native code to load assets packaged within the APK.
 ScopedJavaGlobalRef<jobject> g_java_asset_manager;
 AAssetManager* g_asset_manager;
+
+// Contents of asset directories by path. They're cached, as APK assets don't
+// change. Empty listings aren't cached, so only real directories are kept.
+struct AssetDirCache {
+  std::mutex mutex;
+  std::map<std::string, std::shared_ptr<const std::vector<std::string>>>
+      contents;
+};
+
+AssetDirCache& GetAssetDirCache() {
+  static NoDestructor<AssetDirCache> cache;
+  return *cache;
+}
+
+std::atomic<int> g_asset_dir_list_calls{0};
 }  // namespace
 
 void SbFileAndroidInitialize(ScopedJavaGlobalRef<jobject> asset_manager,
@@ -86,6 +108,12 @@ void SbFileAndroidInitialize(ScopedJavaGlobalRef<jobject> asset_manager,
 }
 
 void SbFileAndroidTeardown() {
+  {
+    AssetDirCache& cache = GetAssetDirCache();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.contents.clear();
+  }
+
   if (g_java_asset_manager) {
     g_java_asset_manager.Reset();
     g_asset_manager = NULL;
@@ -121,11 +149,14 @@ AAsset* OpenAndroidAsset(const char* path) {
   return AAssetManager_open(g_asset_manager, asset_path, AASSET_MODE_RANDOM);
 }
 
-std::vector<std::string> ListAndroidAssetDir(const char* path) {
+namespace {
+
+std::vector<std::string> ListAndroidAssetDirUncached(const char* path) {
   std::vector<std::string> names;
   if (!IsAndroidAssetPath(path) || g_java_asset_manager.is_null()) {
     return names;
   }
+  g_asset_dir_list_calls++;
   const char* asset_path = path + strlen(g_app_assets_dir);
   if (*asset_path == '/') {
     asset_path++;
@@ -151,6 +182,76 @@ std::vector<std::string> ListAndroidAssetDir(const char* path) {
   }
   base::android::AppendJavaStringArrayToStringVector(env, j_names, &names);
   return names;
+}
+
+// Returns the contents of asset directory `dir`, listing it with a JNI call
+// only until it is cached.
+std::shared_ptr<const std::vector<std::string>> GetAssetDirContents(
+    const std::string& dir) {
+  AssetDirCache& cache = GetAssetDirCache();
+  {
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    auto it = cache.contents.find(dir);
+    if (it != cache.contents.end()) {
+      return it->second;
+    }
+  }
+  auto contents = std::make_shared<const std::vector<std::string>>(
+      ListAndroidAssetDirUncached(dir.c_str()));
+  if (!contents->empty()) {
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.contents.try_emplace(dir, contents);
+  }
+  return contents;
+}
+
+// Returns true if each name in `relative_path` (e.g. "/fonts/a.ttf") is
+// non-empty and not "." or "..".
+bool IsCanonicalAssetPath(std::string_view relative_path) {
+  while (!relative_path.empty()) {
+    relative_path.remove_prefix(1);
+    const std::string_view name =
+        relative_path.substr(0, relative_path.find('/'));
+    if (name.empty() || name == "." || name == "..") {
+      return false;
+    }
+    relative_path.remove_prefix(name.size());
+  }
+  return true;
+}
+
+}  // namespace
+
+std::vector<std::string> ListAndroidAssetDir(const char* path) {
+  if (!IsAndroidAssetPath(path) || g_java_asset_manager.is_null()) {
+    return {};
+  }
+  std::string_view relative_path(path + strlen(g_app_assets_dir));
+  if (!IsCanonicalAssetPath(relative_path)) {
+    return ListAndroidAssetDirUncached(path);
+  }
+  // Each listing is a JNI call. Walk down from the assets root with cached
+  // listings and stop at the first name that isn't in the APK, e.g. for fonts
+  // in `fonts.xml` that are loaded from `/system/fonts` instead.
+  std::string dir(g_app_assets_dir);
+  std::shared_ptr<const std::vector<std::string>> entries =
+      GetAssetDirContents(dir);
+  while (!relative_path.empty()) {
+    relative_path.remove_prefix(1);
+    const std::string_view name =
+        relative_path.substr(0, relative_path.find('/'));
+    if (std::find(entries->begin(), entries->end(), name) == entries->end()) {
+      return {};
+    }
+    dir.append("/").append(name);
+    entries = GetAssetDirContents(dir);
+    relative_path.remove_prefix(name.size());
+  }
+  return *entries;
+}
+
+int GetAndroidAssetDirListCallsForTesting() {
+  return g_asset_dir_list_calls.load();
 }
 
 // NOTE: While Cobalt now provides a mechanism for loading system fonts through
