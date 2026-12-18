@@ -406,6 +406,39 @@ class TestArchiveTestArtifacts(unittest.TestCase):
         out_deps)
 
   @mock.patch('archive_test_artifacts._make_tar')
+  def test_create_archive_keeps_compressed_testdata(self, mock_make_tar):
+    target_name = 'starboard_unittests'
+    deps_file = os.path.join(self.out_dir, f'{target_name}.runtime_deps')
+    with open(deps_file, 'w', encoding='utf-8') as f:
+      f.write('starboard/libsanitizer_shared_hooks.so\n')
+      f.write('starboard/starboard_unittests\n')
+      f.write('starboard/test/starboard/elf_loader/testdata/compressed.lz4\n')
+      f.write('starboard/test/starboard/elf_loader/testdata/compressed.zst\n')
+      f.write('starboard/test/starboard/elf_loader/testdata/uncompressed\n')
+
+    archive_test_artifacts.create_archive(
+        targets=[f'starboard:{target_name}'],
+        source_dir=self.source_dir,
+        out_dir=self.out_dir,
+        destination_dir=self.dest_dir,
+        archive_per_target=True,
+        use_android_deps_path=False,
+        compression='gz',
+        compression_level=1,
+        flatten_deps=True)
+
+    self.assertTrue(mock_make_tar.called)
+    out_deps = mock_make_tar.call_args[0][3][0][0]
+    self.assertIn('starboard/libsanitizer_shared_hooks.so', out_deps)
+    self.assertIn('starboard/starboard_unittests', out_deps)
+    self.assertIn('starboard/test/starboard/elf_loader/testdata/compressed.lz4',
+                  out_deps)
+    self.assertIn('starboard/test/starboard/elf_loader/testdata/compressed.zst',
+                  out_deps)
+    self.assertIn('starboard/test/starboard/elf_loader/testdata/uncompressed',
+                  out_deps)
+
+  @mock.patch('archive_test_artifacts._make_tar')
   def test_create_archive_keeps_cobalt_loader_app_so(self, mock_make_tar):
     target_name = 'cobalt_loader'
     deps_file = os.path.join(self.out_dir, f'{target_name}.runtime_deps')
