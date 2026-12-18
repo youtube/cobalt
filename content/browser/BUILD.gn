@@ -3749,6 +3749,12 @@ source_set("browser") {
     ]
 
     if (!is_android) {
+      deps -= [
+        "//components/soda",
+        "//components/soda:constants",
+        "//components/soda:utils",
+        "//components/speech",
+      ]
       sources -= [
         "hid/hid_service.cc",
         "hid/hid_service.h",
@@ -3756,11 +3762,19 @@ source_set("browser") {
         "service_worker/service_worker_hid_delegate_observer.h",
         "service_worker/service_worker_usb_delegate_observer.cc",
         "service_worker/service_worker_usb_delegate_observer.h",
+        "speech/network_speech_recognition_engine_impl.cc",
+        "speech/network_speech_recognition_engine_impl.h",
+        "speech/speech_recognition_engine.cc",
+        "speech/speech_recognition_engine.h",
+        "speech/speech_recognizer_impl.cc",
+        "speech/speech_recognizer_impl.h",
       ]
       if (!is_fuchsia) {
         sources -= [
           "speech/on_device_speech_recognition_engine_impl.cc",
           "speech/on_device_speech_recognition_engine_impl.h",
+          "speech/soda_speech_recognition_engine_impl.cc",
+          "speech/soda_speech_recognition_engine_impl.h",
         ]
       }
     }
