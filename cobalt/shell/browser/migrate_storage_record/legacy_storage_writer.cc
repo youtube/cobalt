@@ -38,6 +38,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/elapsed_timer.h"
 #include "cobalt/browser/features.h"
@@ -545,7 +546,9 @@ class ReconcileState : public base::RefCounted<ReconcileState> {
     }
     partition->GetLocalStorageControl()->FlushWithStatus(
         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-            base::BindOnce(&ReconcileState::OnFlushComplete, this), false));
+            base::BindPostTaskToCurrentDefault(
+                base::BindOnce(&ReconcileState::OnFlushComplete, this)),
+            false));
   }
 
   void OnFlushComplete(bool success) {

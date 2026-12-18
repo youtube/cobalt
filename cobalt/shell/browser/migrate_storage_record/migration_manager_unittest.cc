@@ -32,6 +32,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "cobalt/browser/features.h"
@@ -1563,11 +1564,16 @@ TEST_F(MigrationManagerTest,
   // flush callback (simulating a Mojo disconnect during pruning).
   partition.local_storage_control().set_drop_flush_with_status_on_call(2);
 
+  base::HistogramTester histograms;
+  const base::TimeTicks start = task_environment().NowTicks();
   ReconcileResult result = RunMigrationSync(&partition);
   task_environment().RunUntilIdle();
 
+  EXPECT_EQ(start, task_environment().NowTicks());
   EXPECT_EQ(2, partition.local_storage_control().flush_call_count());
   EXPECT_FALSE(result.ok);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kFailed, 1);
   EXPECT_FALSE(
       base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
 }
@@ -1589,11 +1595,16 @@ TEST_F(MigrationManagerTest,
 
   MockStoragePartition partition;
   partition.local_storage_control().set_drop_flush_with_status_on_call(1);
+  base::HistogramTester histograms;
+  const base::TimeTicks start = task_environment().NowTicks();
   ReconcileResult result = RunMigrationSync(&partition);
   task_environment().RunUntilIdle();
 
+  EXPECT_EQ(start, task_environment().NowTicks());
   EXPECT_EQ(1, partition.local_storage_control().flush_call_count());
   EXPECT_FALSE(result.ok);
+  histograms.ExpectUniqueSample("Cobalt.StorageMigration.Outcome",
+                                MigrationOutcome::kFailed, 1);
   EXPECT_FALSE(
       base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));
 }

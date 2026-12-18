@@ -53,7 +53,6 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
-#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/schemeful_site.h"
@@ -67,6 +66,11 @@
 #include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_STARBOARD)
+#include "base/task/bind_post_task.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 namespace cobalt {
 namespace migrate_storage_record {
@@ -518,7 +522,8 @@ class PruneStaleKeysState : public base::RefCounted<PruneStaleKeysState> {
     }
     partition->GetLocalStorageControl()->FlushWithStatus(
         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-            base::BindOnce(&PruneStaleKeysState::OnFlushComplete, this),
+            base::BindPostTaskToCurrentDefault(
+                base::BindOnce(&PruneStaleKeysState::OnFlushComplete, this)),
             false));
   }
 
@@ -1359,7 +1364,7 @@ Task MigrationManager::LocalStorageTask(
               if (IsLegacyRollbackActive()) {
                 partition->GetLocalStorageControl()->FlushWithStatus(
                     mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                        base::BindOnce(
+                        base::BindPostTaskToCurrentDefault(base::BindOnce(
                             [](scoped_refptr<MigrationState> state,
                                scoped_refptr<SharedClosureState> shared_state,
                                bool success) {
@@ -1375,7 +1380,7 @@ Task MigrationManager::LocalStorageTask(
                               }
                               shared_state->Run();
                             },
-                            std::move(state), std::move(shared_state)),
+                            std::move(state), std::move(shared_state))),
                         false));
                 return;
               }

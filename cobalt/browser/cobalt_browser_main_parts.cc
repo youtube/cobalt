@@ -774,8 +774,12 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
 
 void CobaltBrowserMainParts::RunInitialWindowCreation() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (auto* platform = content::Shell::GetPlatform();
-      platform && platform->IsFrozen()) {
+  auto* platform = content::Shell::GetPlatform();
+  if (!platform) {
+    FinishPendingInitialWindow();
+    return;
+  }
+  if (platform->IsFrozen()) {
     platform->SetUnfreezeCallback(
         base::BindOnce(&CobaltBrowserMainParts::RunInitialWindowCreation,
                        weak_ptr_factory_.GetWeakPtr()));

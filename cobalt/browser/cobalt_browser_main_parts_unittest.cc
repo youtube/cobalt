@@ -56,6 +56,7 @@ using CobaltBrowserMainPartsTest = content::ShellTestBase;
 // credentials.
 TEST_F(CobaltBrowserMainPartsTest,
        DefersInitialWindowCreationUntilStorageMigrationFinishes) {
+  InitializeShell(/*is_visible=*/true);
   TestCobaltBrowserMainParts main_parts;
 
   main_parts.RunInitializeMessageLoopContext();
@@ -170,6 +171,27 @@ TEST_F(CobaltBrowserMainPartsTest,
 
   content::Shell::OnUnfreeze();
   EXPECT_EQ(0, window_created_count);
+}
+
+// If the app stops during preload and storage migration finishes after
+// Shell::Shutdown() clears the platform delegate, teardown skips creating a new
+// window and still unblocks any waiter.
+TEST_F(CobaltBrowserMainPartsTest,
+       SkipsInitialWindowCreationAfterShellShutdown) {
+  InitializeShell(/*is_visible=*/false);
+  TestCobaltBrowserMainParts main_parts;
+  main_parts.RunInitializeMessageLoopContext();
+  bool callback_ran = false;
+  main_parts.SetInitialWindowCreatedCallback(
+      base::BindLambdaForTesting([&]() { callback_ran = true; }));
+
+  ClearPlatform();
+  content::Shell::Shutdown();
+  main_parts.FinishStorageMigration();
+
+  EXPECT_FALSE(main_parts.has_pending_initial_window());
+  EXPECT_EQ(0, main_parts.window_created_count());
+  EXPECT_TRUE(callback_ran);
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
