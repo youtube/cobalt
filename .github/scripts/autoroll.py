@@ -51,8 +51,9 @@ def main():
 
   # Commits in source but not in target
   commits_to_target = lib.get_commits(args.source_branch, target_start)
+  rev_range = f'{args.target_branch}..HEAD'
   already_rolled_shas, already_rolled_prs = lib.get_rolled_source_items(
-      f'{args.target_branch}..HEAD')
+      rev_range)
   target_shas, target_prs = lib.get_rolled_source_items(args.target_branch)
 
   if args.mode == 'label':
@@ -62,7 +63,7 @@ def main():
     lib.load_pr_labels_from_file(args.prs_json)
 
   target_label = f'cp-{args.target_branch}'
-  commits_added = []
+  commit_count = int(lib.get_out(['git', 'rev-list', '--count', rev_range]))
   existing_refs = set(
       lib.get_out([
           'git', 'for-each-ref', '--format=%(refname:short)', 'refs/heads/',
@@ -71,7 +72,6 @@ def main():
 
   limit_reached = False
   for sha, title, pr_num in commits_to_target:
-    identifier = f'- #{pr_num}' if pr_num else f'- {sha}'
 
     conflict_branch = (f'autoroll-{args.source_branch}-to-'
                        f'{args.target_branch}-conflict-{pr_num or sha[:7]}')
@@ -100,7 +100,6 @@ def main():
     # Skip if already in autoroll (matched by SHA or original PR number)
     if sha in already_rolled_shas or (pr_num_int and
                                       pr_num_int in already_rolled_prs):
-      commits_added.append(identifier)
       if had_conflict_branch:
         lib.cleanup_conflict_branch(conflict_branch)
         existing_refs.discard(conflict_branch)
@@ -115,7 +114,7 @@ def main():
       if target_label not in labels:
         continue
 
-    if not limit_reached and len(commits_added) >= args.max_commits:
+    if not limit_reached and commit_count >= args.max_commits:
       lib.log(f'Reached commit limit ({args.max_commits}).')
       limit_reached = True
     if limit_reached and not had_conflict_branch:
@@ -140,15 +139,15 @@ def main():
                 f'{conflict_branch}; keeping intact.')
       continue
 
-    commits_added.append(identifier)
+    commit_count += 1
     if had_conflict_branch:
       lib.log(f'Conflict resolved for {sha}; cleaning up {conflict_branch}.')
       lib.cleanup_conflict_branch(conflict_branch)
       existing_refs.discard(conflict_branch)
       existing_refs.discard(f'origin/{conflict_branch}')
 
-  if commits_added:
-    print('\n'.join(commits_added))
+  if pr_links := lib.get_rolled_commit_links(rev_range):
+    print('\n'.join(pr_links))
 
 
 if __name__ == '__main__':
