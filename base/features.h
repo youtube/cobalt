@@ -172,12 +172,25 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
 // Finch/Mendel A/B experimentation (--enable-features=CobaltDirectTiling).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
 
-// When enabled alongside CobaltDirectTiling, checkers large CSS background
-// images (>= 128 KB) without an explicit async hint, re-checkers evicted
-// images, and enables bounded parallel ThreadPool out-of-raster image decode
-// workers. Disabled by default
+// When enabled alongside CobaltDirectTiling, checkers eligible lazy images
+// above the configured min_image_bytes_to_checker threshold (set in
+// GenerateLayerTreeSettings) that lack a kAsync decoding hint, including
+// explicit <img decoding="sync"> and <img> content transitions (which may
+// briefly checker on source swaps). Also re-checkers evicted unlocked images
+// and enables bounded parallel ThreadPool out-of-raster image decode workers.
+// Disabled by default
 // (--enable-features=CobaltDirectTiling,CobaltDirectTilingAsyncImageDecode).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTilingAsyncImageDecode);
+
+// Overrides the concurrent out-of-raster image decode worker count when
+// CobaltDirectTilingAsyncImageDecode is enabled: 0 uses the caller's automatic
+// core-based cap (clamp(cores / 2, 1, kMaxConcurrentCobaltImageDecodes)), 1
+// keeps Chromium's stock single-worker path so async checkering can be
+// measured independently from parallel decoding, and values > 1 request that
+// many concurrent workers (clamped by the caller).
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMaxWorkers);
 
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type

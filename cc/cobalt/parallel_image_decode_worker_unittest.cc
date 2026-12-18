@@ -15,8 +15,10 @@
 #include "cc/cobalt/parallel_image_decode_worker.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -24,8 +26,10 @@
 #include "base/run_loop.h"
 #include "base/synchronization/condition_variable.h"
 #include "base/synchronization/lock.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/test/bind.h"
 #include "base/threading/thread_checker.h"
 #include "base/threading/thread_checker_impl.h"
 #include "base/threading/thread_restrictions.h"
@@ -142,17 +146,23 @@ class BlockingTask : public TileTask {
   void RunOnWorkerThread() override {
     EXPECT_FALSE(HasCompleted());
     EXPECT_FALSE(thread_checker_.CalledOnValidThread());
+    EXPECT_EQ(1, active_runs_.fetch_add(1, std::memory_order_acq_rel) + 1);
+    run_count_.fetch_add(1, std::memory_order_relaxed);
+    started_.Signal();
     base::AutoLock hold(lock_);
     base::ScopedAllowBaseSyncPrimitivesForTesting allow_base_sync_primitives;
     while (!can_run_) {
       run_cv_.Wait();
     }
     has_run_ = true;
+    active_runs_.fetch_sub(1, std::memory_order_acq_rel);
   }
 
   void OnTaskCompleted() override {
     EXPECT_TRUE(thread_checker_.CalledOnValidThread());
   }
+
+  void WaitUntilStarted() { started_.Wait(); }
 
   void AllowToRun() {
     base::AutoLock hold(lock_);
@@ -160,13 +170,17 @@ class BlockingTask : public TileTask {
     run_cv_.Signal();
   }
 
-  bool has_run() const { return has_run_; }
+  bool has_run() const { return has_run_.load(std::memory_order_acquire); }
+  int run_count() const { return run_count_.load(std::memory_order_acquire); }
 
  private:
   ~BlockingTask() override = default;
 
   base::ThreadCheckerImpl thread_checker_;
-  bool has_run_ = false;
+  std::atomic<bool> has_run_{false};
+  std::atomic<int> run_count_{0};
+  std::atomic<int> active_runs_{0};
+  base::WaitableEvent started_;
   base::Lock lock_;
   base::ConditionVariable run_cv_;
   bool can_run_ = false;
@@ -365,6 +379,142 @@ TEST_F(ParallelImageDecodeWorkerTest,
   controller()->SetImageDecodeCache(nullptr);
   EXPECT_EQ(0, cache()->number_of_refs());
   ResetController();
+}
+
+// Verifies the user experience when the GPU context is lost and recreated while
+// a background thumbnail decode is actively running: SetImageDecodeCache(null)
+// blocks inside WaitUntilIdleForStop() until the active decode exits, resets
+// the `stopping` flag, and after SetImageDecodeCache(&cache) re-attaches a new
+// cache all orphaned and newly queued requests run to completion even with
+// previously queued CONTINUE_ON_SHUTDOWN WorkerEntry callbacks still pending.
+TEST_F(ParallelImageDecodeWorkerTest,
+       StopsWhileTaskIsRunningAndResumesAfterCacheReattach) {
+  controller()->EnableParallelDecodeWorkers(4u);
+
+  auto blocking_task = base::MakeRefCounted<BlockingTask>();
+  cache()->SetTaskToUse(blocking_task);
+
+  base::RunLoop resume_loop;
+  int remaining = 3;
+  auto on_done = base::BindRepeating(
+      [](int* count, base::RepeatingClosure quit) {
+        if (--(*count) == 0) {
+          quit.Run();
+        }
+      },
+      base::Unretained(&remaining), resume_loop.QuitClosure());
+
+  std::array<DecodeClient, 3> clients;
+  controller()->QueueImageDecode(
+      image(),
+      base::BindOnce(&DecodeClient::Callback, base::Unretained(&clients[0]),
+                     on_done),
+      /*speculative=*/false);
+  blocking_task->WaitUntilStarted();
+
+  // Queue two additional tasks that will be orphaned across the cache reset.
+  auto second_task = base::MakeRefCounted<SimpleTask>();
+  auto third_task = base::MakeRefCounted<SimpleTask>();
+  cache()->SetTaskToUse(second_task);
+  controller()->QueueImageDecode(
+      image(),
+      base::BindOnce(&DecodeClient::Callback, base::Unretained(&clients[1]),
+                     on_done),
+      /*speculative=*/false);
+  cache()->SetTaskToUse(third_task);
+  controller()->QueueImageDecode(
+      image(),
+      base::BindOnce(&DecodeClient::Callback, base::Unretained(&clients[2]),
+                     on_done),
+      /*speculative=*/false);
+
+  // Release the running decode strictly after WaitUntilIdleForStop() enters its
+  // wait path, proving the blocking synchronization path actually executed.
+  bool stop_waited = false;
+  controller()->parallel_worker_for_testing()->SetOnStopWaitingForTesting(
+      base::BindOnce(
+          [](bool* waited, scoped_refptr<BlockingTask> task) {
+            *waited = true;
+            base::ThreadPool::PostTask(
+                FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+                base::BindOnce(&BlockingTask::AllowToRun, std::move(task)));
+          },
+          base::Unretained(&stop_waited), blocking_task));
+
+  controller()->SetImageDecodeCache(nullptr);
+  EXPECT_TRUE(stop_waited);
+  EXPECT_TRUE(blocking_task->has_run());
+  EXPECT_EQ(0, cache()->number_of_refs());
+
+  // Re-attach the cache with a fresh task and verify all orphaned requests
+  // complete (confirming `stopping` was cleared).
+  auto resumed_task = base::MakeRefCounted<SimpleTask>();
+  cache()->SetTaskToUse(resumed_task);
+  controller()->SetImageDecodeCache(cache());
+  RunOrTimeout(&resume_loop);
+  EXPECT_TRUE(resumed_task->has_run());
+  for (const auto& client : clients) {
+    EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, client.result());
+  }
+}
+
+// Verifies the user experience when two tiles or callers request the same
+// thumbnail simultaneously under concurrency 4: the shared TileTask executes
+// only once (never dispatched concurrently to a second worker), an unrelated
+// thumbnail still runs in parallel, and both callers receive SUCCESS callbacks
+// only after the shared decode finishes.
+TEST_F(ParallelImageDecodeWorkerTest,
+       SharedTileTaskRunsOnceAndCompletesBothRequestsUnderConcurrency4) {
+  controller()->EnableParallelDecodeWorkers(4u);
+
+  auto shared_task = base::MakeRefCounted<BlockingTask>();
+  cache()->SetTaskToUse(shared_task);
+
+  std::vector<ImageController::ImageDecodeRequestId> completion_order;
+  base::RunLoop both_done_loop;
+  auto record_done = [&](ImageController::ImageDecodeRequestId id,
+                         ImageController::ImageDecodeResult result) {
+    EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, result);
+    EXPECT_TRUE(shared_task->has_run());
+    completion_order.push_back(id);
+    if (completion_order.size() == 2u) {
+      both_done_loop.Quit();
+    }
+  };
+
+  ImageController::ImageDecodeRequestId first_id =
+      controller()->QueueImageDecode(image(),
+                                     base::BindLambdaForTesting(record_done),
+                                     /*speculative=*/false);
+  shared_task->WaitUntilStarted();
+
+  ImageController::ImageDecodeRequestId second_id =
+      controller()->QueueImageDecode(image(),
+                                     base::BindLambdaForTesting(record_done),
+                                     /*speculative=*/false);
+
+  // An independent fast task should complete while the shared task is blocked,
+  // confirming parallel workers are active without dispatching `second_id`.
+  auto fast_task = base::MakeRefCounted<SimpleTask>();
+  cache()->SetTaskToUse(fast_task);
+  base::RunLoop fast_loop;
+  DecodeClient fast_client;
+  controller()->QueueImageDecode(
+      image(),
+      base::BindOnce(&DecodeClient::Callback, base::Unretained(&fast_client),
+                     fast_loop.QuitClosure()),
+      /*speculative=*/false);
+  RunOrTimeout(&fast_loop);
+  EXPECT_TRUE(fast_task->has_run());
+  EXPECT_TRUE(completion_order.empty());
+  EXPECT_EQ(1, shared_task->run_count());
+
+  shared_task->AllowToRun();
+  RunOrTimeout(&both_done_loop);
+  EXPECT_EQ(1, shared_task->run_count());
+  ASSERT_EQ(2u, completion_order.size());
+  EXPECT_EQ(first_id, completion_order[0]);
+  EXPECT_EQ(second_id, completion_order[1]);
 }
 
 // Verifies the DispatchState shutdown/teardown contract under repeated bursts:

@@ -18,6 +18,10 @@
 #include "cc/tiles/image_decode_cache_utils.h"
 #include "cc/tiles/tile_priority.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
 // ImageDecodeCache is responsible for generating decode tasks, decoding
@@ -195,8 +199,16 @@ class CC_EXPORT ImageDecodeCache {
   virtual ClientId GenerateClientId();
 
 #if BUILDFLAG(IS_COBALT)
+  // Returns true if `image` is already resident or should not be re-checkered
+  // (e.g. decode failure or non-cacheable). Defaults to true so caches without
+  // an override never trigger eviction re-checkering.
   virtual bool HasCachedImageForDraw(const DrawImage& image) const;
-#endif
+
+  // Monotonically increasing counter bumped whenever an eviction or unlock may
+  // change `HasCachedImageForDraw()` from true to false. Returns 0 when the
+  // cache does not track eviction generations (callers must query directly).
+  virtual uint64_t GetCacheEvictionGeneration() const;
+#endif  // BUILDFLAG(IS_COBALT)
 
  protected:
   static const ClientId kDefaultClientId;

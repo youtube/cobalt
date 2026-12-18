@@ -192,8 +192,20 @@ bool SoftwareImageDecodeCache::HasCachedImageForDraw(
   if (decoded_it == decoded_images_.end()) {
     return false;
   }
-  const CacheEntry* entry = decoded_it->second.get();
-  return entry->decode_failed || entry->is_locked || entry->memory != nullptr;
+  CacheEntry* entry = decoded_it->second.get();
+  if (entry->decode_failed || entry->is_locked) {
+    return true;
+  }
+  if (!entry->memory) {
+    return false;
+  }
+  // CacheEntry::Unlock() leaves `memory` non-null until a failed Lock() clears
+  // purged discardable pages, so probe residency directly under `lock_`.
+  if (!entry->Lock()) {
+    return false;
+  }
+  entry->Unlock();
+  return true;
 }
 #endif
 

@@ -14,6 +14,8 @@
 
 #include "cc/cobalt/async_checker_image_policy.h"
 
+#include <stdint.h>
+
 #include <memory>
 #include <unordered_set>
 #include <utility>
@@ -23,8 +25,10 @@
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/simple_test_tick_clock.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/test/skia_common.h"
+#include "cc/test/stub_decode_cache.h"
 #include "cc/tiles/checker_image_tracker.h"
 #include "cc/tiles/image_controller.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -57,12 +61,29 @@ class FakeAsyncImageController : public ImageController {
     }
   }
 
+  void set_eviction_generation(uint64_t generation) {
+    eviction_generation_ = generation;
+  }
+  void set_lock_on_completion(bool lock_on_completion) {
+    lock_on_completion_ = lock_on_completion;
+  }
+  int has_cached_query_count() const { return has_cached_query_count_; }
+  void reset_has_cached_query_count() { has_cached_query_count_ = 0; }
+  void clear_decodes_requested() { decodes_requested_.clear(); }
+
   bool HasCachedImageForDraw(const DrawImage& image) const override {
+    ++has_cached_query_count_;
     return !evicted_images_.contains(image.paint_image().stable_id());
   }
 
+  uint64_t GetCacheEvictionGeneration() const override {
+    return eviction_generation_;
+  }
+
   void UnlockImageDecode(ImageDecodeRequestId id) override {
-    DCHECK_EQ(locked_images_.count(id), 1U);
+    // Mirrors real ImageController::UnlockImageDecode(), which is idempotent
+    // and returns when `id` is absent (for example, an early unlock during
+    // ClearTracker() followed by DidFinishImageDecode()'s safety unlock).
     locked_images_.erase(id);
   }
 
@@ -72,11 +93,22 @@ class FakeAsyncImageController : public ImageController {
     last_id_++;
     decoded_images_.push_back(image);
     decodes_requested_.insert(image.paint_image().stable_id());
-    locked_images_.insert(last_id_);
+    if (!lock_on_completion_) {
+      locked_images_.insert(last_id_);
+    }
 
+    const ImageDecodeRequestId request_id = last_id_;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(std::move(callback), last_id_,
-                                  ImageDecodeResult::SUCCESS));
+        FROM_HERE,
+        base::BindOnce(
+            [](FakeAsyncImageController* self, ImageDecodeRequestId id,
+               ImageDecodedCallback cb) {
+              if (self->lock_on_completion_) {
+                self->locked_images_.insert(id);
+              }
+              std::move(cb).Run(id, ImageDecodeResult::SUCCESS);
+            },
+            base::Unretained(this), request_id, std::move(callback)));
     return last_id_;
   }
 
@@ -86,6 +118,9 @@ class FakeAsyncImageController : public ImageController {
   PaintImageIdFlatSet decodes_requested_;
   std::vector<DrawImage> decoded_images_;
   PaintImageIdFlatSet evicted_images_;
+  uint64_t eviction_generation_ = 0;
+  bool lock_on_completion_ = false;
+  mutable int has_cached_query_count_ = 0;
 };
 
 class AsyncCheckerImagePolicyTest : public testing::Test,
@@ -232,10 +267,30 @@ TEST_F(AsyncCheckerImagePolicyTest,
   EXPECT_FALSE(
       tracker_->ShouldCheckerImage(css_thumbnail, WhichTree::ACTIVE_TREE));
 
-  // After cache eviction, revisiting the row re-checkers asynchronously.
+  // After cache eviction, revisiting the row re-checkers asynchronously, queues
+  // a fresh decode, and reports the image back through
+  // TakeImagesToInvalidateOnSyncTree().
   image_controller_.set_image_evicted(id, true);
+  image_controller_.clear_decodes_requested();
+  invalidation_request_pending_ = false;
   EXPECT_TRUE(
       tracker_->ShouldCheckerImage(css_thumbnail, WhichTree::ACTIVE_TREE));
+
+  CheckerImageTracker::ImageDecodeQueue redecode_queue =
+      BuildImageDecodeQueue({css_thumbnail}, WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(redecode_queue.size(), 1u);
+  tracker_->ScheduleImageDecodeQueue(std::move(redecode_queue));
+  image_controller_.set_image_evicted(id, false);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_TRUE(invalidation_request_pending_);
+  EXPECT_TRUE(image_controller_.decodes_requested().contains(id));
+  PaintImageIdFlatSet re_invalidated =
+      tracker_->TakeImagesToInvalidateOnSyncTree();
+  ASSERT_EQ(re_invalidated.size(), 1u);
+  EXPECT_EQ(*re_invalidated.begin(), id);
+  tracker_->DidActivateSyncTree();
+  EXPECT_EQ(image_controller_.num_of_locked_images(), 0);
 }
 
 // Verifies the user experience when scrolling onto a cold YouTube TV shelf row
@@ -398,6 +453,198 @@ TEST_F(AsyncCheckerImagePolicyTest,
   ASSERT_EQ(1u, settled.size());
   EXPECT_EQ(new_thumb.paint_image().stable_id(), *settled.begin());
   tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+}
+
+// Verifies the user experience when an unknown ImageDecodeCache lacks a custom
+// residency override: the base-class default conservatively returns true so the
+// tracker never repeatedly re-checkers images on every schedule pass.
+TEST_F(AsyncCheckerImagePolicyTest,
+       BaseImageDecodeCacheDefaultsToCachedAndZeroGeneration) {
+  StubDecodeCache stub_cache;
+  DrawImage img(CreateDiscardablePaintImage(gfx::Size(640, 360)), false,
+                SkIRect::MakeWH(640, 360), PaintFlags::FilterQuality::kLow,
+                SkM44(), PaintImage::kDefaultFrameIndex,
+                kDefaultTargetColorParams);
+  EXPECT_TRUE(stub_cache.HasCachedImageForDraw(img));
+  EXPECT_EQ(0u, stub_cache.GetCacheEvictionGeneration());
+}
+
+// Verifies the user experience under tight GPU memory budgets or incompatible
+// multi-tile DrawImage parameters: eviction re-checkering obeys the per-image
+// cooldown and maximum count so a single thumbnail cannot thrash in an
+// unbounded decode/invalidation loop.
+TEST_F(AsyncCheckerImagePolicyTest,
+       BoundsRecheckerFrequencyWithCooldownAndMaxCount) {
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(10));
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+  tracker_->SetTickClockForTesting(&clock);
+
+  DrawImage thumb = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  const PaintImage::Id id = thumb.paint_image().stable_id();
+
+  auto decode_and_activate = [&]() {
+    auto queue = BuildImageDecodeQueue({thumb}, WhichTree::ACTIVE_TREE);
+    ASSERT_EQ(1u, queue.size());
+    tracker_->ScheduleImageDecodeQueue(std::move(queue));
+    base::RunLoop().RunUntilIdle();
+    ASSERT_EQ(1u, tracker_->TakeImagesToInvalidateOnSyncTree().size());
+    tracker_->DidActivateSyncTree();
+  };
+
+  // Initial decode succeeds and becomes SYNC.
+  decode_and_activate();
+  image_controller_.set_image_evicted(id, true);
+
+  for (size_t i = 0; i < AsyncCheckerImagePolicy::kMaxRecheckersPerImage; ++i) {
+    if (i > 0) {
+      // Within cooldown, re-checkering is suppressed without querying the
+      // cache.
+      image_controller_.reset_has_cached_query_count();
+      EXPECT_FALSE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+      EXPECT_EQ(0, image_controller_.has_cached_query_count());
+      clock.Advance(AsyncCheckerImagePolicy::kRecheckerCooldown);
+    }
+    EXPECT_TRUE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+    decode_and_activate();
+  }
+
+  // Once the per-image cap is reached, advancing time no longer re-checkers.
+  clock.Advance(AsyncCheckerImagePolicy::kRecheckerCooldown * 10);
+  image_controller_.reset_has_cached_query_count();
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+  EXPECT_EQ(0, image_controller_.has_cached_query_count());
+}
+
+// Verifies the steady-state scheduling hot path across multiple frames when no
+// cache evictions occur: once a SYNC image is verified resident at a non-zero
+// eviction generation, repeated ShouldCheckerImage() calls skip calling
+// HasCachedImageForDraw() until the generation changes or ClearTracker(false)
+// invalidates cached verdicts.
+TEST_F(AsyncCheckerImagePolicyTest,
+       SkipsHasCachedImageQueriesUntilEvictionGenerationChanges) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+  image_controller_.set_eviction_generation(1u);
+
+  DrawImage thumb = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  const PaintImage::Id id = thumb.paint_image().stable_id();
+  auto queue = BuildImageDecodeQueue({thumb}, WhichTree::PENDING_TREE);
+  tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  base::RunLoop().RunUntilIdle();
+  ASSERT_EQ(1u, tracker_->TakeImagesToInvalidateOnSyncTree().size());
+  tracker_->DidActivateSyncTree();
+
+  image_controller_.reset_has_cached_query_count();
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+  EXPECT_EQ(1, image_controller_.has_cached_query_count());
+
+  // Subsequent checks at the same generation avoid hitting the cache.
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(thumb, WhichTree::PENDING_TREE));
+  EXPECT_EQ(1, image_controller_.has_cached_query_count());
+
+  // Bumping generation after an eviction forces a fresh residency query.
+  image_controller_.set_image_evicted(id, true);
+  image_controller_.set_eviction_generation(2u);
+  EXPECT_TRUE(tracker_->ShouldCheckerImage(thumb, WhichTree::ACTIVE_TREE));
+  EXPECT_EQ(2, image_controller_.has_cached_query_count());
+}
+
+// Verifies the user experience when an image spans two tiles and is evicted
+// after the first tile rasterizes: the second tile triggers ACTIVE_TREE
+// re-checkering, completion invalidates the image so both tiles converge, and
+// ClearTracker(false) while the sync tree is awaiting activation does not allow
+// PENDING_TREE re-checkering to overwrite the pending sync-tree entry.
+TEST_F(AsyncCheckerImagePolicyTest,
+       TwoTileImageConvergesAndSkipsRecheckerWhilePendingSyncActivation) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+
+  DrawImage tile1_image =
+      MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  const PaintImage::Id id = tile1_image.paint_image().stable_id();
+  DrawImage tile2_image(
+      tile1_image.paint_image(), false, SkIRect::MakeWH(640, 360),
+      PaintFlags::FilterQuality::kLow, SkM44(), PaintImage::kDefaultFrameIndex,
+      kDefaultTargetColorParams);
+
+  auto queue = BuildImageDecodeQueue({tile1_image}, WhichTree::ACTIVE_TREE);
+  tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  base::RunLoop().RunUntilIdle();
+  ASSERT_EQ(1u, tracker_->TakeImagesToInvalidateOnSyncTree().size());
+  tracker_->DidActivateSyncTree();
+
+  // Tile 1 rasterizes synchronously while resident; then cache evicts before
+  // tile 2 queries ShouldCheckerImage() on ACTIVE_TREE.
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(tile1_image, WhichTree::ACTIVE_TREE));
+  image_controller_.set_image_evicted(id, true);
+  EXPECT_TRUE(
+      tracker_->ShouldCheckerImage(tile2_image, WhichTree::ACTIVE_TREE));
+
+  // Re-decode completes and invalidates the image so both tiles converge.
+  auto re_queue = BuildImageDecodeQueue({tile2_image}, WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(1u, re_queue.size());
+  tracker_->ScheduleImageDecodeQueue(std::move(re_queue));
+  image_controller_.set_image_evicted(id, false);
+  base::RunLoop().RunUntilIdle();
+
+  PaintImageIdFlatSet invalidated =
+      tracker_->TakeImagesToInvalidateOnSyncTree();
+  ASSERT_EQ(1u, invalidated.size());
+  EXPECT_EQ(id, *invalidated.begin());
+
+  // While `id` is still in `invalidated_images_on_current_sync_tree_`, a
+  // memory-pressure ClearTracker(false) plus eviction must not re-checker it on
+  // PENDING_TREE before DidActivateSyncTree() runs.
+  tracker_->ClearTracker(/*can_clear_decode_policy_tracking=*/false);
+  image_controller_.set_image_evicted(id, true);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(tile1_image, WhichTree::PENDING_TREE));
+  tracker_->DidActivateSyncTree();
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+}
+
+// Verifies that ClearTracker(true) and ClearTracker(false) called while
+// concurrent decodes are in flight do not leak locked ImageController refs when
+// locks are inserted on completion (mirroring real ImageController::
+// CompleteTaskForRequest() rather than synchronous QueueImageDecode() locking).
+TEST_F(AsyncCheckerImagePolicyTest,
+       ClearTrackerWithInFlightDecodesUnlocksWithCompletionTimeLocking) {
+  image_controller_.set_lock_on_completion(true);
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/2u);
+
+  // Case 1: ClearTracker(true) drops policy tracking while 2 decodes run.
+  DrawImage a = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  DrawImage b = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  tracker_->ScheduleImageDecodeQueue(
+      BuildImageDecodeQueue({a, b}, WhichTree::ACTIVE_TREE));
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+  tracker_->ClearTracker(/*can_clear_decode_policy_tracking=*/true);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+
+  // Case 2: ClearTracker(false) preserves policy tracking while 2 decodes run;
+  // late completions must adopt fresh ScopedDecodeHolders and unlock on sync
+  // tree activation.
+  DrawImage c = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  DrawImage d = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  tracker_->ScheduleImageDecodeQueue(
+      BuildImageDecodeQueue({c, d}, WhichTree::ACTIVE_TREE));
+  tracker_->ClearTracker(/*can_clear_decode_policy_tracking=*/false);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(2, image_controller_.num_of_locked_images());
+  ASSERT_EQ(2u, tracker_->TakeImagesToInvalidateOnSyncTree().size());
+  tracker_->DidActivateSyncTree();
   EXPECT_EQ(0, image_controller_.num_of_locked_images());
 }
 
