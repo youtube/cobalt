@@ -263,6 +263,18 @@ TEST(MediaUtilTest, Is8BitSDRVideo) {
                              kSbMediaTransferIdBt709,
                              kSbMediaMatrixIdSmpte170M));
 
+  // A bit depth of 0 is unspecified, and is assumed to be 8-bit.
+  EXPECT_TRUE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt709, kSbMediaTransferIdBt709,
+                             kSbMediaMatrixIdBt709));
+  EXPECT_TRUE(Is8BitSDRVideo(0, kSbMediaPrimaryIdUnspecified,
+                             kSbMediaTransferIdUnspecified,
+                             kSbMediaMatrixIdUnspecified));
+  EXPECT_FALSE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt2020,
+                              kSbMediaTransferIdBt709, kSbMediaMatrixIdBt709));
+  EXPECT_FALSE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt709,
+                              kSbMediaTransferIdSmpteSt2084,
+                              kSbMediaMatrixIdBt709));
+
   EXPECT_FALSE(Is8BitSDRVideo(10, kSbMediaPrimaryIdBt709,
                               kSbMediaTransferIdBt709, kSbMediaMatrixIdBt709));
   EXPECT_FALSE(Is8BitSDRVideo(12, kSbMediaPrimaryIdBt709,

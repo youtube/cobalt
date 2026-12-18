@@ -262,9 +262,12 @@ bool Is8BitSDRVideo(int bit_depth,
                     SbMediaPrimaryId primary_id,
                     SbMediaTransferId transfer_id,
                     SbMediaMatrixId matrix_id) {
-  SB_CHECK(bit_depth == 8 || bit_depth == 10 || bit_depth == 12);
+  // 0 means that the bit depth is unspecified (see `SbMediaColorMetadata` in
+  // `media.h`).  Assume 8-bit, so that the color values decide.
+  SB_CHECK(bit_depth == 0 || bit_depth == 8 || bit_depth == 10 ||
+           bit_depth == 12);
 
-  if (bit_depth != 8) {
+  if (bit_depth != 0 && bit_depth != 8) {
     return false;
   }
 

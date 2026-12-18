@@ -84,6 +84,31 @@ TEST(SbPlayerGetPreferredOutputModeTest, HdrPlaybackRequiresPunchOut) {
   EXPECT_EQ(preferred_output_mode, kSbPlayerOutputModePunchOut);
 }
 
+// `SbMediaColorMetadata::bits_per_channel` is 0 when the bit depth is
+// unspecified, which is treated as 8-bit.
+TEST(SbPlayerGetPreferredOutputModeTest, UnspecifiedBitDepthIsTreatedAs8Bit) {
+  for (auto output_mode :
+       {kSbPlayerOutputModeDecodeToTexture, kSbPlayerOutputModePunchOut}) {
+    SbPlayerCreationParam creation_param = GetSdrPlaybackParam();
+    creation_param.output_mode = output_mode;
+    // An 8-bit SDR playback gets the output mode it asks for.
+    ASSERT_EQ(SbPlayerGetPreferredOutputMode(&creation_param), output_mode);
+
+    creation_param.video_stream_info.color_metadata.bits_per_channel = 0;
+    EXPECT_EQ(SbPlayerGetPreferredOutputMode(&creation_param), output_mode);
+  }
+}
+
+TEST(SbPlayerGetPreferredOutputModeTest,
+     UnspecifiedBitDepthWithHdrColorRequiresPunchOut) {
+  SbPlayerCreationParam creation_param = GetHdrPlaybackParam();
+  creation_param.video_stream_info.color_metadata.bits_per_channel = 0;
+
+  creation_param.output_mode = kSbPlayerOutputModeDecodeToTexture;
+  auto preferred_output_mode = SbPlayerGetPreferredOutputMode(&creation_param);
+  EXPECT_EQ(preferred_output_mode, kSbPlayerOutputModePunchOut);
+}
+
 TEST(SbPlayerGetPreferredOutputModeTest,
      SecondaryPlayerRequiresDecodeToTexture) {
   SbPlayerCreationParam creation_param = GetSdrPlaybackParam();
