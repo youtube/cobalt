@@ -237,7 +237,23 @@ component("modules") {
   if (is_cobalt) {
     sub_modules -= [
       "//third_party/blink/renderer/modules/ai",
+      "//third_party/blink/renderer/modules/badging",
+      "//third_party/blink/renderer/modules/contacts_picker",
       "//third_party/blink/renderer/modules/content_extraction",
+      "//third_party/blink/renderer/modules/delegated_ink",
+      "//third_party/blink/renderer/modules/eyedropper",
+      "//third_party/blink/renderer/modules/font_access",
+      "//third_party/blink/renderer/modules/global_privacy_control",
+      "//third_party/blink/renderer/modules/handwriting",
+      "//third_party/blink/renderer/modules/idle",
+      "//third_party/blink/renderer/modules/locked_mode",
+      "//third_party/blink/renderer/modules/managed_device",
+      "//third_party/blink/renderer/modules/shapedetection",
+      "//third_party/blink/renderer/modules/spell_check_custom_dictionary",
+      "//third_party/blink/renderer/modules/subapps",
+      "//third_party/blink/renderer/modules/web_install",
+      "//third_party/blink/renderer/modules/webmidi",
+      "//third_party/blink/renderer/modules/window_controls_overlay",
     ]
   }
 
@@ -933,12 +949,17 @@ source_set("unit_tests") {
     deps += [ "//third_party/blink/renderer/modules/cobalt/h5vcc_experiments:experiments_utils" ]
     deps -= [
       "//third_party/blink/renderer/modules/hid:unit_tests",
+      "//third_party/blink/renderer/modules/idle:unit_tests",
       "//third_party/blink/renderer/modules/ml:unit_tests",
+      "//third_party/blink/renderer/modules/spell_check_custom_dictionary:unit_tests",
+      "//third_party/blink/renderer/modules/web_install:unit_tests",
       "//third_party/blink/renderer/modules/webgpu:unit_tests",
     ]
     sources -= [
       "bluetooth/bluetooth_unittest.cc",
       "bluetooth/bluetooth_uuid_unittest.cc",
+      "delegated_ink/delegated_ink_trail_presenter_unittest.cc",
+      "handwriting/handwriting_type_converters_unittest.cc",
       "nfc/nfc_proxy_test.cc",
       "xr/xr_rigid_transform_test.cc",
       "xr/xr_test_utils.cc",

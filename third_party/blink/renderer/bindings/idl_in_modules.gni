@@ -1365,6 +1365,29 @@ if (is_cobalt) {
     "//third_party/blink/renderer/modules/mediarecorder/media_recorder.idl",
   ]
 
+  _cobalt_unused_module_idls = filter_exclude(
+          static_idl_files_in_modules,
+          [
+            "//third_party/blink/renderer/modules/badging/*",
+            "//third_party/blink/renderer/modules/contacts_picker/*",
+            "//third_party/blink/renderer/modules/delegated_ink/*",
+            "//third_party/blink/renderer/modules/eyedropper/*",
+            "//third_party/blink/renderer/modules/font_access/*",
+            "//third_party/blink/renderer/modules/global_privacy_control/*",
+            "//third_party/blink/renderer/modules/handwriting/*",
+            "//third_party/blink/renderer/modules/idle/*",
+            "//third_party/blink/renderer/modules/locked_mode/*",
+            "//third_party/blink/renderer/modules/managed_device/*",
+            "//third_party/blink/renderer/modules/shapedetection/*",
+            "//third_party/blink/renderer/modules/spell_check_custom_dictionary/*",
+            "//third_party/blink/renderer/modules/subapps/*",
+            "//third_party/blink/renderer/modules/web_install/*",
+            "//third_party/blink/renderer/modules/webmidi/*",
+            "//third_party/blink/renderer/modules/window_controls_overlay/*",
+          ])
+  static_idl_files_in_modules = []
+  static_idl_files_in_modules = _cobalt_unused_module_idls
+
   if (enable_in_app_dial) {
     static_idl_files_in_modules += get_path_info(
             [
