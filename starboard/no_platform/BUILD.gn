@@ -15,7 +15,3 @@
 static_library("starboard_platform") {
   sources = [ "main.cc" ]
 }
-
-static_library("starboard_platform_with_main") {
-  public_deps = [ ":starboard_platform" ]
-}
