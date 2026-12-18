@@ -5,6 +5,7 @@
 #include "cc/tiles/software_image_decode_cache.h"
 
 #include "base/feature_list.h"
+#include "build/build_config.h"
 #include "cc/base/features.h"
 #include "cc/paint/draw_image.h"
 #include "cc/paint/paint_image_builder.h"
@@ -22,6 +23,17 @@
 #include "third_party/skia/include/core/SkRect.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "third_party/skia/include/core/SkSize.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+
+#include <memory>
+#include <vector>
+
+#include "base/memory/discardable_memory.h"
+#include "base/memory/discardable_memory_allocator.h"
+#include "base/memory/raw_ptr.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {
@@ -2304,6 +2316,124 @@ TEST_F(SoftwareImageDecodeCacheTest, ReduceCacheOnUnrefWithDraw) {
   EXPECT_EQ(cache_.GetNumCacheEntriesForTesting(),
             cache_.GetMaxNumCacheEntriesForTesting());
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Minimal DiscardableMemory whose relock behavior can be toggled to simulate
+// OS/allocator purging of unlocked pages while keeping CacheEntry alive in
+// SoftwareImageDecodeCache. Owned by SoftwareImageDecodeCacheUtils::CacheEntry;
+// used only on the single test thread.
+class ToggleableDiscardableMemory : public base::DiscardableMemory {
+ public:
+  ToggleableDiscardableMemory(size_t size, const bool* allow_relock)
+      : data_(size), allow_relock_(allow_relock) {}
+
+  bool Lock() override {
+    DCHECK(!is_locked_);
+    if (!*allow_relock_) {
+      return false;
+    }
+    is_locked_ = true;
+    return true;
+  }
+
+  void Unlock() override {
+    DCHECK(is_locked_);
+    is_locked_ = false;
+  }
+
+  void* data() const override {
+    DCHECK(is_locked_);
+    return const_cast<uint8_t*>(data_.data());
+  }
+
+  void DiscardForTesting() override {}
+
+  base::trace_event::MemoryAllocatorDump* CreateMemoryAllocatorDump(
+      const char* name,
+      base::trace_event::ProcessMemoryDump* pmd) const override {
+    return nullptr;
+  }
+
+ private:
+  bool is_locked_ = true;
+  std::vector<uint8_t> data_;
+  raw_ptr<const bool> allow_relock_;
+};
+
+// Scoped DiscardableMemoryAllocator that retains unlocked pages until
+// `set_allow_relock(false)` simulates purging, restoring the prior global
+// allocator on destruction. Stack-owned on the single test thread.
+class ScopedToggleableDiscardableAllocator
+    : public base::DiscardableMemoryAllocator {
+ public:
+  ScopedToggleableDiscardableAllocator()
+      : previous_(base::DiscardableMemoryAllocator::GetInstance()) {
+    base::DiscardableMemoryAllocator::SetInstance(nullptr);
+    base::DiscardableMemoryAllocator::SetInstance(this);
+  }
+
+  ~ScopedToggleableDiscardableAllocator() override {
+    base::DiscardableMemoryAllocator::SetInstance(nullptr);
+    base::DiscardableMemoryAllocator::SetInstance(previous_);
+  }
+
+  void set_allow_relock(bool allow_relock) { allow_relock_ = allow_relock; }
+
+  std::unique_ptr<base::DiscardableMemory> AllocateLockedDiscardableMemory(
+      size_t size) override {
+    return std::make_unique<ToggleableDiscardableMemory>(size, &allow_relock_);
+  }
+
+  size_t GetBytesAllocated() const override { return 0u; }
+  void ReleaseFreeMemory() override {}
+
+ private:
+  raw_ptr<base::DiscardableMemoryAllocator> previous_;
+  bool allow_relock_ = true;
+};
+
+// Verifies the user experience when scrolling back to a software-decoded image
+// whose unlocked discardable pages were purged under memory pressure:
+// SoftwareImageDecodeCache::HasCachedImageForDraw() returns false while
+// uncached, true while locked and unlocked-resident, false once the allocator
+// purges unlocked pages (even while CacheEntry stays in decoded_images_), and
+// false after ClearCache().
+TEST_F(SoftwareImageDecodeCacheTest,
+       CobaltHasCachedImageForDrawDetectsPurgedDiscardableMemory) {
+  ScopedToggleableDiscardableAllocator allocator;
+  SoftwareImageDecodeCache cache(kN32_SkColorType, kLockedMemoryLimitBytes);
+  const ImageDecodeCache::ClientId client_id = cache.GenerateClientId();
+
+  PaintImage paint_image = CreatePaintImage(100, 100);
+  DrawImage draw_image(paint_image, false, SkIRect::MakeWH(100, 100),
+                       PaintFlags::FilterQuality::kLow,
+                       CreateMatrix(SkSize::Make(1.0f, 1.0f), true),
+                       PaintImage::kDefaultFrameIndex,
+                       DefaultTargetColorParams());
+
+  EXPECT_FALSE(cache.HasCachedImageForDraw(draw_image));
+
+  ImageDecodeCache::TaskResult result = cache.GetTaskForImageAndRef(
+      client_id, draw_image, ImageDecodeCache::TracingInfo());
+  ASSERT_TRUE(result.need_unref);
+  ASSERT_TRUE(result.task);
+  TestTileTaskRunner::ProcessTask(result.task.get());
+  EXPECT_TRUE(cache.HasCachedImageForDraw(draw_image));
+
+  // Unlocked but still resident returns true.
+  cache.UnrefImage(draw_image);
+  EXPECT_EQ(1u, cache.GetNumCacheEntriesForTesting());
+  EXPECT_TRUE(cache.HasCachedImageForDraw(draw_image));
+
+  // Once the allocator purges unlocked pages, probing returns false even though
+  // the LRU entry is still present in decoded_images_.
+  allocator.set_allow_relock(false);
+  EXPECT_FALSE(cache.HasCachedImageForDraw(draw_image));
+
+  cache.ClearCache();
+  EXPECT_FALSE(cache.HasCachedImageForDraw(draw_image));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc
