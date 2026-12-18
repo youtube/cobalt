@@ -12,17 +12,33 @@
 #include <memory>
 #include <type_traits>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_span.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/numerics/checked_math.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "gpu/command_buffer/client/fenced_allocator.h"
 #include "gpu/command_buffer/client/gpu_command_buffer_client_export.h"
 #include "gpu/command_buffer/common/buffer.h"
 #include "gpu/command_buffer/common/constants.h"
 
 namespace gpu {
+
+#if BUILDFLAG(IS_COBALT)
+// Enables Finch-configurable GPU mapped memory cleanup backpressure threshold
+// and optional maximum allocated bytes cap on Cobalt.
+GPU_COMMAND_BUFFER_CLIENT_EXPORT BASE_DECLARE_FEATURE(
+    kCobaltMappedMemoryLimits);
+GPU_COMMAND_BUFFER_CLIENT_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltMappedMemoryCleanupThresholdMb);
+GPU_COMMAND_BUFFER_CLIENT_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltMappedMemoryMaxAllocatedMb);
+#endif  // BUILDFLAG(IS_COBALT)
 
 class CommandBufferHelper;
 
@@ -131,12 +147,19 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT MappedMemoryManager {
   // to be reclaimed before allocating more memory.
   MappedMemoryManager(CommandBufferHelper* helper,
                       size_t unused_memory_reclaim_limit);
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
   MappedMemoryManager(CommandBufferHelper* helper,
                       size_t unused_memory_reclaim_limit,
                       size_t allocated_bytes_cleanup_threshold);
-#endif
 
+  // Applies optional Cobalt Finch overrides (kCobaltMappedMemoryLimits) to the
+  // cleanup threshold and max allocated bytes cap. No-op when disabled.
+  void ApplyCobaltLimitsFromFeature();
+
+  size_t allocated_bytes_cleanup_threshold() const {
+    return allocated_bytes_cleanup_threshold_;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   MappedMemoryManager(const MappedMemoryManager&) = delete;
   MappedMemoryManager& operator=(const MappedMemoryManager&) = delete;
@@ -268,7 +291,7 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT MappedMemoryManager {
   // A process-unique ID used for disambiguating memory dumps from different
   // mapped memory manager.
   int tracing_id_;
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
   // The threshold for total in-flight mapped memory that triggers
   // backpressure. When the total size of all allocated memory chunks exceeds
   // this value, the client will wait for the GPU to finish processing commands
@@ -277,7 +300,7 @@ class GPU_COMMAND_BUFFER_CLIENT_EXPORT MappedMemoryManager {
   // It is a tunable trade-off between memory usage and performance.
   // A value of 0 (SharedMemoryLimits::kNoLimit) means no limit.
   size_t allocated_bytes_cleanup_threshold_;
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 // A class that will manage the lifetime of a mapped memory allocation

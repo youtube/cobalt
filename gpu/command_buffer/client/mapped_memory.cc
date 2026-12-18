@@ -25,6 +25,29 @@
 #include "gpu/command_buffer/common/buffer.h"
 
 namespace gpu {
+
+#if BUILDFLAG(IS_COBALT)
+BASE_FEATURE(kCobaltMappedMemoryLimits,
+             "CobaltMappedMemoryLimits",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Backpressure cleanup threshold in MB when kCobaltMappedMemoryLimits is
+// enabled. Negative keeps the platform default; 0 disables backpressure.
+BASE_FEATURE_PARAM(int,
+                   kCobaltMappedMemoryCleanupThresholdMb,
+                   &kCobaltMappedMemoryLimits,
+                   "cleanup_threshold_mb",
+                   8);
+
+// Hard cap on total mapped memory in MB when kCobaltMappedMemoryLimits is
+// enabled. Values <= 0 keep SharedMemoryLimits::kNoLimit.
+BASE_FEATURE_PARAM(int,
+                   kCobaltMappedMemoryMaxAllocatedMb,
+                   &kCobaltMappedMemoryLimits,
+                   "max_allocated_mb",
+                   0);
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace {
 
 // Generates process-unique IDs to use for tracing a MappedMemoryManager's
@@ -50,12 +73,12 @@ MappedMemoryManager::MappedMemoryManager(CommandBufferHelper* helper,
       max_free_bytes_(unused_memory_reclaim_limit),
       max_allocated_bytes_(SharedMemoryLimits::kNoLimit),
       tracing_id_(g_next_mapped_memory_manager_tracing_id.GetNext()) {
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
   allocated_bytes_cleanup_threshold_ = SharedMemoryLimits::kNoLimit;
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
 MappedMemoryManager::MappedMemoryManager(
     CommandBufferHelper* helper,
     size_t unused_memory_reclaim_limit,
@@ -67,7 +90,30 @@ MappedMemoryManager::MappedMemoryManager(
     CHECK_GE(max_allocated_bytes_, allocated_bytes_cleanup_threshold_);
   }
 }
-#endif
+
+void MappedMemoryManager::ApplyCobaltLimitsFromFeature() {
+  if (!base::FeatureList::IsEnabled(kCobaltMappedMemoryLimits)) {
+    return;
+  }
+  constexpr size_t kBytesPerMb = 1024 * 1024;
+  const int cleanup_mb = kCobaltMappedMemoryCleanupThresholdMb.Get();
+  if (cleanup_mb == 0) {
+    allocated_bytes_cleanup_threshold_ = SharedMemoryLimits::kNoLimit;
+  } else if (cleanup_mb > 0) {
+    allocated_bytes_cleanup_threshold_ =
+        static_cast<size_t>(cleanup_mb) * kBytesPerMb;
+  }
+
+  const int max_mb = kCobaltMappedMemoryMaxAllocatedMb.Get();
+  if (max_mb > 0) {
+    max_allocated_bytes_ = static_cast<size_t>(max_mb) * kBytesPerMb;
+    if (allocated_bytes_cleanup_threshold_ != SharedMemoryLimits::kNoLimit &&
+        allocated_bytes_cleanup_threshold_ > max_allocated_bytes_) {
+      allocated_bytes_cleanup_threshold_ = max_allocated_bytes_;
+    }
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 MappedMemoryManager::~MappedMemoryManager() {
   helper_->OrderingBarrier();
@@ -85,7 +131,7 @@ base::span<uint8_t> MappedMemoryManager::Alloc(
   DCHECK(shm_id);
   DCHECK(shm_offset);
 
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
   // If the total allocated memory has exceeded our backpressure limit,
   // we must wait for the GPU to release resources.
   if (allocated_bytes_cleanup_threshold_ != SharedMemoryLimits::kNoLimit) {
@@ -121,7 +167,7 @@ base::span<uint8_t> MappedMemoryManager::Alloc(
     }
   }
 
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
   if (size <= allocated_memory_) {
     size_t total_bytes_in_use = 0;
     // See if any of the chunks can satisfy this request.

@@ -15,7 +15,9 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "build/build_config.h"
 #include "gpu/command_buffer/client/cmd_buffer_helper.h"
 #include "gpu/command_buffer/client/command_buffer_direct_locked.h"
 #include "gpu/command_buffer/service/mocks.h"
@@ -452,5 +454,53 @@ TEST_F(MappedMemoryManagerTest, MaxAllocationTest) {
   manager_->Free(span1.data());
   manager_->Free(span4.data());
 }
+
+#if BUILDFLAG(IS_COBALT)
+TEST_F(MappedMemoryManagerTest, CobaltMappedMemoryLimitsDisabledByDefault) {
+  constexpr size_t kDefaultThreshold = 24 * 1024 * 1024;
+  manager_ = std::make_unique<MappedMemoryManager>(
+      helper_.get(), MappedMemoryManager::kNoLimit, kDefaultThreshold);
+  manager_->ApplyCobaltLimitsFromFeature();
+  EXPECT_EQ(kDefaultThreshold, manager_->allocated_bytes_cleanup_threshold());
+  EXPECT_EQ(static_cast<size_t>(MappedMemoryManager::kNoLimit),
+            manager_->max_allocated_bytes());
+}
+
+TEST_F(MappedMemoryManagerTest, CobaltMappedMemoryLimitsDefaultParams) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kCobaltMappedMemoryLimits);
+  manager_ = std::make_unique<MappedMemoryManager>(
+      helper_.get(), MappedMemoryManager::kNoLimit,
+      MappedMemoryManager::kNoLimit);
+  manager_->ApplyCobaltLimitsFromFeature();
+  EXPECT_EQ(8u * 1024u * 1024u, manager_->allocated_bytes_cleanup_threshold());
+  EXPECT_EQ(static_cast<size_t>(MappedMemoryManager::kNoLimit),
+            manager_->max_allocated_bytes());
+}
+
+TEST_F(MappedMemoryManagerTest, CobaltMappedMemoryLimitsCustomParamsAndClamp) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kCobaltMappedMemoryLimits,
+      {{"cleanup_threshold_mb", "16"}, {"max_allocated_mb", "12"}});
+  manager_ = std::make_unique<MappedMemoryManager>(
+      helper_.get(), MappedMemoryManager::kNoLimit,
+      MappedMemoryManager::kNoLimit);
+  manager_->ApplyCobaltLimitsFromFeature();
+  EXPECT_EQ(12u * 1024u * 1024u, manager_->max_allocated_bytes());
+  EXPECT_EQ(12u * 1024u * 1024u, manager_->allocated_bytes_cleanup_threshold());
+}
+
+TEST_F(MappedMemoryManagerTest, CobaltMappedMemoryLimitsZeroDisablesThreshold) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kCobaltMappedMemoryLimits, {{"cleanup_threshold_mb", "0"}});
+  manager_ = std::make_unique<MappedMemoryManager>(
+      helper_.get(), MappedMemoryManager::kNoLimit, 24u * 1024u * 1024u);
+  manager_->ApplyCobaltLimitsFromFeature();
+  EXPECT_EQ(static_cast<size_t>(MappedMemoryManager::kNoLimit),
+            manager_->allocated_bytes_cleanup_threshold());
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace gpu

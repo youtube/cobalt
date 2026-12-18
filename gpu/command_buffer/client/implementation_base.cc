@@ -12,6 +12,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "gpu/command_buffer/client/cmd_buffer_helper.h"
 #include "gpu/command_buffer/client/gpu_control.h"
 #include "gpu/command_buffer/client/mapped_memory.h"
@@ -271,11 +272,14 @@ gpu::ContextResult ImplementationBase::Initialize(
 
   mapped_memory_ = std::make_unique<MappedMemoryManager>(
       helper_, limits.mapped_memory_reclaim_limit
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_COBALT)
       ,
       limits.mapped_memory_allocated_bytes_cleanup_threshold
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
   );
+#if BUILDFLAG(IS_COBALT)
+  mapped_memory_->ApplyCobaltLimitsFromFeature();
+#endif  // BUILDFLAG(IS_COBALT)
   mapped_memory_->set_chunk_size_multiple(limits.mapped_memory_chunk_size);
   query_tracker_ = std::make_unique<gles2::QueryTracker>(mapped_memory_.get());
 
