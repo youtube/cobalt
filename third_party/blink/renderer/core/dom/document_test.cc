@@ -2199,7 +2199,7 @@ TEST_F(DocumentTest, PaymentLinkHandling_MultiplePaymentLink) {
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
 namespace {
 
 // Records whether layout is still pending when a focus event fires, and
@@ -2354,6 +2354,6 @@ TEST_F(DocumentTest, FocusSelectionLayoutRunsWhenFeatureDisabled) {
   EXPECT_TRUE(listener->invoked());
   EXPECT_FALSE(listener->needs_layout_during_focus_event());
 }
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace blink
