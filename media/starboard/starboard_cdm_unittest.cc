@@ -67,6 +67,32 @@ TEST_F(StarboardCdmTest, DoesNotDestroyInvalidDrmSystem) {
   EXPECT_EQ(fake_api_.destroy_count(), 0);
 }
 
+// The first successful create in the process is recorded to the base
+// histogram, so whether it lands there depends on tests that ran earlier. At
+// most one create can be the first, so all the others are subsequent.
+TEST_F(StarboardCdmTest, CreateSystemRecordsLatency) {
+  constexpr int kCreateCount = 2;
+  auto first_cdm = CreateCdm();
+  auto second_cdm = CreateCdm();
+  ASSERT_TRUE(first_cdm->HasValidSbDrm());
+  ASSERT_TRUE(second_cdm->HasValidSbDrm());
+
+  base::HistogramTester::CountsMap counts =
+      histogram_tester_.GetTotalCountsForPrefix(kSbDrmCreateSystemHistogram);
+  EXPECT_LE(counts[kSbDrmCreateSystemHistogram], 1);
+  EXPECT_EQ(counts[kSbDrmCreateSystemSubsequentHistogram],
+            kCreateCount - counts[kSbDrmCreateSystemHistogram]);
+}
+
+TEST_F(StarboardCdmTest, CreateSystemSkipsLatencyWhenCreateFails) {
+  fake_api_.set_create_succeeds(false);
+  auto cdm = CreateCdm();
+  ASSERT_FALSE(cdm->HasValidSbDrm());
+
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemHistogram, 0);
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemSubsequentHistogram, 0);
+}
+
 TEST_F(StarboardCdmTest, GetDrmMetricsReturnsPayloadAndRecordsLatency) {
   fake_api_.set_metrics("YWJjMTIz");
   auto cdm = CreateCdm();
