@@ -249,8 +249,8 @@ class CC_EXPORT LayerTreeSettings {
 #if BUILDFLAG(IS_COBALT)
   bool checker_images_without_async_hint = false;
   bool allow_parallel_image_worker_tasks = false;
-  size_t max_concurrent_image_decodes = 4;
-#endif
+  size_t max_concurrent_image_decodes = kMaxConcurrentCobaltImageDecodes;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace cc

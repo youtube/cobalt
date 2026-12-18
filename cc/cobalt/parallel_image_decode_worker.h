@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/synchronization/lock.h"
@@ -35,6 +36,12 @@ namespace cobalt {
 // base::ThreadPool for ImageController while keeping ImageController's
 // WorkerState unified and leaving the stock single-worker path untouched when
 // this object is null.
+//
+// Ownership and threading model: Owned by ImageController and destroyed before
+// ImageController's WorkerState is released. Public dispatch methods are called
+// on ImageController's origin sequence while holding worker_state_->lock;
+// WorkerEntry callbacks execute concurrently on base::ThreadPool and coordinate
+// via worker_state_->lock and the disjoint DispatchState::dispatch_lock.
 //
 // Shutdown and teardown contract:
 // - WaitUntilIdleForStop() waits only for active running_worker_tasks to reach
@@ -55,6 +62,7 @@ class CC_EXPORT ParallelImageDecodeWorker {
 
   void SetMaxConcurrentTasks(size_t max_concurrent_tasks);
   size_t max_concurrent_tasks_for_testing() const;
+  void SetOnStopWaitingForTesting(base::OnceClosure callback);
 
   static bool IsRequestReadyToRun(
       const ImageController::ImageDecodeRequest& request);
@@ -89,6 +97,7 @@ class CC_EXPORT ParallelImageDecodeWorker {
     size_t running_worker_tasks = 0;
     bool stopping = false;
     raw_ptr<CompletionEvent> idle_completion_event = nullptr;
+    base::OnceClosure on_stop_waiting_for_testing;
 
    private:
     friend class base::RefCountedThreadSafe<DispatchState>;

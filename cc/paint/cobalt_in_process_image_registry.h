@@ -18,6 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+
 #include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
@@ -73,6 +75,25 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
     MakeCurrentCallback make_current_cb_;
   };
 
+  // RAII token held by a producer (e.g. ServiceTransferCache when in-process
+  // image registration is enabled) so readers such as GpuImageDecodeCache can
+  // tell whether this registry is actively populated without duplicating
+  // feature/switch/DRDC checks.
+  class CC_PAINT_EXPORT ScopedProducer {
+   public:
+    ScopedProducer();
+    ScopedProducer(ScopedProducer&& other) noexcept;
+    ScopedProducer& operator=(ScopedProducer&& other) noexcept;
+    ScopedProducer(const ScopedProducer&) = delete;
+    ScopedProducer& operator=(const ScopedProducer&) = delete;
+    ~ScopedProducer();
+
+    void Reset();
+
+   private:
+    bool active_ = false;
+  };
+
   // RAII handle owned by ServiceImageTransferCacheEntry to unregister on
   // destruction, eviction, move-overwrite, or cache teardown without requiring
   // per-eviction-site hooks in ServiceTransferCache.
@@ -116,6 +137,8 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
   // |expected_image|, preventing cross-decoder or stale-entry clobbering.
   void Unregister(uint32_t entry_id, const SkImage* expected_image);
   bool Contains(uint32_t entry_id) const;
+  bool IsActive() const;
+  uint64_t eviction_generation() const;
   ScopedInProcessImage Acquire(uint32_t entry_id);
 
   void ReleaseScopedRef(
@@ -152,6 +175,8 @@ class CC_PAINT_EXPORT CobaltInProcessImageRegistry {
       scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
       MakeCurrentCallback make_current_cb);
 
+  std::atomic<uint32_t> active_producers_{0};
+  std::atomic<uint64_t> eviction_generation_{0};
   mutable base::Lock lock_;
   base::flat_map<uint32_t, Entry> entries_ GUARDED_BY(lock_);
 };

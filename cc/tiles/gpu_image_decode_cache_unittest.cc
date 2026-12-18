@@ -67,6 +67,10 @@
 #include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
 #include "third_party/skia/include/gpu/ganesh/SkImageGanesh.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using testing::_;
 using testing::StrictMock;
 
@@ -112,6 +116,29 @@ class FakeDiscardableManager {
   }
 
   size_t live_textures_count() const { return live_textures_count_; }
+
+#if BUILDFLAG(IS_COBALT)
+  bool IsDeleted(GLuint texture_id) const {
+    auto it = textures_.find(texture_id);
+    return it == textures_.end() || it->second == kHandleDeleted;
+  }
+
+  bool DeleteUnlockedByIndex(size_t index) {
+    size_t seen = 0;
+    for (auto& [id, state] : textures_) {
+      if (state != kHandleUnlocked) {
+        continue;
+      }
+      if (seen++ == index) {
+        state = kHandleDeleted;
+        gl_->TestGLES2Interface::DeleteTextures(1, &id);
+        --live_textures_count_;
+        return true;
+      }
+    }
+    return false;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   void ExpectLocked(GLuint texture_id) {
     EXPECT_TRUE(base::Contains(textures_, texture_id));
@@ -186,6 +213,12 @@ class FakeGPUImageDecodeTestGLES2Interface : public viz::TestGLES2Interface,
   }
   void CompleteLockDiscardableTexureOnContextThread(
       uint32_t texture_id) override {}
+#if BUILDFLAG(IS_COBALT)
+  bool ThreadsafeDiscardableTextureIsDeletedForTracing(
+      uint32_t texture_id) override {
+    return discardable_manager_->IsDeleted(texture_id);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   void* MapTransferCacheEntry(uint32_t serialized_size) override {
     mapped_entry_size_ = serialized_size;
@@ -5615,6 +5648,114 @@ TEST_P(GpuImageDecodeCacheTest, CobaltEagerRasterFlushOnImageUpload) {
   }
 }
 #endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies that GpuImageDecodeCache::HasCachedImageForDraw() and
+// GetCacheEvictionGeneration() accurately report residency across uncached,
+// locked, unlocked-resident, and evicted states in both transfer-cache mode
+// (including conservative true when CobaltInProcessImageRegistry has no active
+// producer) and GL discardable-texture mode (including partial YUVA plane
+// eviction where only the U plane is deleted).
+TEST_P(GpuImageDecodeCacheTest,
+       CobaltHasCachedImageForDrawTracksEvictionAndRegistry) {
+  auto cache = CreateCache();
+  const auto client_id = cache->GenerateClientId();
+
+  PaintImage image = CreatePaintImageInternal(GetNormalImageSize());
+  DrawImage draw_image = CreateDrawImageInternal(image);
+  EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+
+  ImageDecodeCache::TaskResult result = cache->GetTaskForImageAndRef(
+      client_id, draw_image, ImageDecodeCache::TracingInfo());
+  ASSERT_TRUE(result.need_unref);
+  ASSERT_TRUE(result.task);
+  TestTileTaskRunner::ProcessTask(result.task->dependencies()[0].get());
+  TestTileTaskRunner::ProcessTask(result.task.get());
+
+  EXPECT_TRUE(cache->HasCachedImageForDraw(draw_image));
+
+  cache->UnrefImage(draw_image);
+  cache->ReduceCacheUsage();
+  // Drain async OnInProcessImageTransferCompleted() unrefs when
+  // kCobaltInProcessImageTransferCache is enabled so decode.is_locked() drops.
+  FlushRunLoop();
+
+  if (use_transfer_cache_) {
+    const uint64_t gen_before_producer = cache->GetCacheEvictionGeneration();
+    EXPECT_GT(gen_before_producer, 0u);
+
+    // Without an active ServiceTransferCache producer, return true
+    // conservatively so unlocked entries are not repeatedly re-checkered.
+    EXPECT_FALSE(CobaltInProcessImageRegistry::GetInstance().IsActive());
+    EXPECT_TRUE(cache->HasCachedImageForDraw(draw_image));
+
+    // With an active producer and an empty registry, report evicted.
+    CobaltInProcessImageRegistry::ScopedProducer producer;
+    const uint64_t gen_active_empty = cache->GetCacheEvictionGeneration();
+    EXPECT_NE(gen_before_producer, gen_active_empty);
+    EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+
+    // Registering the entry marks it resident; unregistering bumps generation
+    // and marks it evicted again.
+    const uint32_t entry_id = transfer_cache_helper_.GetLastAddedEntry().second;
+    SkBitmap bitmap;
+    bitmap.allocN32Pixels(4, 4);
+    sk_sp<SkImage> dummy_image = SkImages::RasterFromBitmap(bitmap);
+    ASSERT_TRUE(dummy_image);
+    {
+      CobaltInProcessImageRegistry::ScopedRegistration registration;
+      registration.Register(entry_id, dummy_image);
+      EXPECT_TRUE(cache->HasCachedImageForDraw(draw_image));
+    }
+    EXPECT_NE(gen_active_empty, cache->GetCacheEvictionGeneration());
+    EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+  } else {
+    EXPECT_EQ(0u, cache->GetCacheEvictionGeneration());
+    EXPECT_TRUE(cache->HasCachedImageForDraw(draw_image));
+
+    // Delete only the second unlocked plane (U) for YUVA images, or the single
+    // RGBA texture otherwise, verifying partial YUVA eviction reports false.
+    const size_t plane_index = do_yuv_decode_ ? 1u : 0u;
+    ASSERT_TRUE(discardable_manager_.DeleteUnlockedByIndex(plane_index));
+    EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+  }
+
+  cache->ClearCache();
+  EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+  FlushRunLoop();
+}
+
+// Verifies that an image decoded into CPU discardable memory and unlocked
+// without ever completing GPU upload reports false from
+// HasCachedImageForDraw() instead of treating a non-null discardable wrapper as
+// resident.
+TEST_P(GpuImageDecodeCacheTest,
+       CobaltHasCachedImageForDrawReturnsFalseForUnlockedUnuploadedDecode) {
+  auto cache = CreateCache();
+  const auto client_id = cache->GenerateClientId();
+
+  PaintImage image = CreatePaintImageInternal(GetNormalImageSize());
+  DrawImage draw_image = CreateDrawImageInternal(image);
+
+  ImageDecodeCache::TaskResult result = cache->GetTaskForImageAndRef(
+      client_id, draw_image, ImageDecodeCache::TracingInfo());
+  ASSERT_TRUE(result.need_unref);
+  ASSERT_TRUE(result.task);
+  ASSERT_EQ(1u, result.task->dependencies().size());
+
+  // Run only the CPU decode task and cancel the upload task.
+  TestTileTaskRunner::ProcessTask(result.task->dependencies()[0].get());
+  TestTileTaskRunner::CancelTask(result.task.get());
+  TestTileTaskRunner::CompleteTask(result.task.get());
+  EXPECT_TRUE(cache->HasCachedImageForDraw(draw_image));
+
+  cache->UnrefImage(draw_image);
+  EXPECT_FALSE(cache->HasCachedImageForDraw(draw_image));
+
+  cache->ClearCache();
+  FlushRunLoop();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc
