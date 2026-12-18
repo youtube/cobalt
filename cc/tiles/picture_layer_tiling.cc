@@ -238,6 +238,23 @@ void PictureLayerTiling::TakeTilesAndPropertiesFrom(
   if (all_tiles_done_ && !pending_twin->all_tiles_done_) {
     all_tiles_done_ = false;
   }
+#if BUILDFLAG(IS_COBALT)
+  // Keep `is_caching_in_texture_` as copied from `pending_twin` above: during
+  // activation `LayerImpl::PushPropertiesTo()` does not copy
+  // `draw_properties_`, so a newly created or previously offscreen active layer
+  // still has an empty `visible_layer_rect()` until `UpdateDrawProperties()`
+  // runs. Re-querying `ShouldCacheTileInTexture()` here would flip the tiling
+  // out of texture mode and let `CheckIfMoreTilesNeedToBePrepared()` evict the
+  // freshly rasterized tile before `PrepareToDraw()` flips it back.
+  ComputeTilePriorityRects(
+      pending_twin->current_visible_rect_in_layer_space_,
+      pending_twin->current_skewport_rect_in_layer_space_,
+      pending_twin->current_soon_border_rect_in_layer_space_,
+      pending_twin->current_eventually_rect_in_layer_space_,
+      pending_twin->current_content_to_screen_scale_ * contents_scale_key(),
+      pending_twin->current_occlusion_in_layer_space_,
+      /*update_caching_in_texture=*/false);
+#else
   ComputeTilePriorityRects(
       pending_twin->current_visible_rect_in_layer_space_,
       pending_twin->current_skewport_rect_in_layer_space_,
@@ -245,6 +262,7 @@ void PictureLayerTiling::TakeTilesAndPropertiesFrom(
       pending_twin->current_eventually_rect_in_layer_space_,
       pending_twin->current_content_to_screen_scale_ * contents_scale_key(),
       pending_twin->current_occlusion_in_layer_space_);
+#endif  // BUILDFLAG(IS_COBALT)
 
   DCHECK(pending_twin->tiles_.empty());
   pending_twin->all_tiles_done_ = true;
@@ -552,6 +570,16 @@ void PictureLayerTiling::Reset() {
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
+#if BUILDFLAG(IS_COBALT)
+void PictureLayerTiling::ComputeTilePriorityRects(
+    const gfx::Rect& visible_rect_in_layer_space,
+    const gfx::Rect& skewport_rect_in_layer_space,
+    const gfx::Rect& soon_border_rect_in_layer_space,
+    const gfx::Rect& eventually_rect_in_layer_space,
+    float ideal_contents_scale,
+    const Occlusion& occlusion_in_layer_space,
+    bool update_caching_in_texture) {
+#else
 void PictureLayerTiling::ComputeTilePriorityRects(
     const gfx::Rect& visible_rect_in_layer_space,
     const gfx::Rect& skewport_rect_in_layer_space,
@@ -559,6 +587,7 @@ void PictureLayerTiling::ComputeTilePriorityRects(
     const gfx::Rect& eventually_rect_in_layer_space,
     float ideal_contents_scale,
     const Occlusion& occlusion_in_layer_space) {
+#endif  // BUILDFLAG(IS_COBALT)
   // If we have, or had occlusions, mark the tiles as 'not done' to ensure that
   // we reiterate the tiles for rasterization.
   if (occlusion_in_layer_space.HasOcclusion() ||
@@ -583,23 +612,25 @@ void PictureLayerTiling::ComputeTilePriorityRects(
                   /*evicts_tiles=*/true);
 
 #if BUILDFLAG(IS_COBALT)
-  if (client_->IsDirectPictureQuadModeEnabled()) {
-    const bool target_cache_in_texture = client_->ShouldCacheTileInTexture();
-    const PictureLayerTiling* active_twin =
-        tree_ == PENDING_TREE ? client_->GetPendingOrActiveTwinTiling(this)
-                              : nullptr;
-    const bool twin_needs_texture_tiles =
-        active_twin && target_cache_in_texture &&
-        !active_twin->is_caching_in_texture_;
-    if (target_cache_in_texture != is_caching_in_texture_) {
-      SetIsCachingInTexture(target_cache_in_texture);
+  if (update_caching_in_texture) {
+    if (client_->IsDirectPictureQuadModeEnabled()) {
+      const bool target_cache_in_texture = client_->ShouldCacheTileInTexture();
+      const PictureLayerTiling* active_twin =
+          tree_ == PENDING_TREE ? client_->GetPendingOrActiveTwinTiling(this)
+                                : nullptr;
+      const bool twin_needs_texture_tiles =
+          active_twin && target_cache_in_texture &&
+          !active_twin->is_caching_in_texture_;
+      if (target_cache_in_texture != is_caching_in_texture_) {
+        SetIsCachingInTexture(target_cache_in_texture);
+      }
+      if (twin_needs_texture_tiles && tiles_.empty()) {
+        live_tiles_rect_ = gfx::Rect();
+        all_tiles_done_ = false;
+      }
+    } else if (!is_caching_in_texture_) {
+      SetIsCachingInTexture(true);
     }
-    if (twin_needs_texture_tiles && tiles_.empty()) {
-      live_tiles_rect_ = gfx::Rect();
-      all_tiles_done_ = false;
-    }
-  } else if (!is_caching_in_texture_) {
-    SetIsCachingInTexture(true);
   }
 #endif
 
