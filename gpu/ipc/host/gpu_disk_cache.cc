@@ -311,6 +311,20 @@ void GpuDiskCacheReadHelper::LoadCache() {
   load_start_time_ = base::TimeTicks::Now();
   loaded_entries_count_ = 0;
   loaded_bytes_ = 0;
+<<<<<<< ours
+=======
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+  if (base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache)) {
+    max_preload_entries_ =
+        ::features::kCobaltGpuShaderDiskCacheMaxPreloadEntries.Get();
+    const base::TimeDelta max_age =
+        ::features::kCobaltGpuShaderDiskCacheMaxPreloadAge.Get();
+    if (max_age.is_positive()) {
+      min_preload_last_used_time_ = base::Time::Now() - max_age;
+    }
+  }
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+>>>>>>> theirs
 #endif  // BUILDFLAG(IS_COBALT)
   OnOpComplete(net::OK);
 }
@@ -738,6 +752,20 @@ void GpuDiskCache::Cache(const std::string& key, const std::string& blob) {
   if (!cache_available_)
     return;
 
+<<<<<<< ours
+=======
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+  if (blob.empty()) {
+    // Empty blob signals an in-memory GrShaderCache hit; refresh the entry's
+    // last-used metadata via OnExternalCacheHit() without rewriting the shader
+    // payload (in RAM on SimpleCache, metadata-only on Blockfile).
+    backend_->OnExternalCacheHit(key);
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
+
+>>>>>>> theirs
   auto shim = std::make_unique<GpuDiskCacheEntry>(this, key, blob);
   shim->Cache();
   auto* ptr = shim.get();

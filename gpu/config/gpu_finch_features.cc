@@ -100,7 +100,9 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltRemoveUiPlaneDuringFullscreenVideo,
                    "destroy_buffers_delay",
                    base::Seconds(5));
+#endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 // When enabled, Cobalt persists Skia's compiled shaders (GrShaderCache) to the
 // GPU shader disk cache instead of disabling the disk cache. The other GPU disk
 // caches stay off since every opened cache is read in full during startup.
@@ -119,7 +121,30 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltGpuShaderDiskCache,
                    "CobaltGpuShaderDiskCache_size_kb",
                    2048);
+<<<<<<< ours
 #endif  // BUILDFLAG(IS_ANDROID)
+=======
+
+// Maximum number of shader entries that GpuDiskCacheReadHelper::LoadCache()
+// preloads at startup, most recently used first. Non-positive values disable
+// the cap.
+BASE_FEATURE_PARAM(int,
+                   kCobaltGpuShaderDiskCacheMaxPreloadEntries,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_entries",
+                   32);
+
+// Maximum age of cached shader entries to preload during cold start. Entries
+// older than `Now() - max_preload_age` are skipped during startup preloading so
+// stale shaders from old web UI versions do not consume preload slots.
+// Non-positive values disable the age cutoff.
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kCobaltGpuShaderDiskCacheMaxPreloadAge,
+                   &kCobaltGpuShaderDiskCache,
+                   "CobaltGpuShaderDiskCache_max_preload_age",
+                   base::Days(30));
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
+>>>>>>> theirs
 #endif  // BUILDFLAG(IS_COBALT)
 
 // More aggressive behavior for the shader cache: increase size, and do not
