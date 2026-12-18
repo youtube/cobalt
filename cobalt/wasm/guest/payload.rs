@@ -16,29 +16,49 @@
 //! guest receives it.
 
 use alloc::boxed::Box;
-use core::cell::{Cell, UnsafeCell};
+use core::cell::Cell;
 use core::mem::MaybeUninit;
 
 use crate::runtime_raw;
 use crate::wire::Pair;
 
-/// A payload of up to this many bytes is taken into the static buffer. A
-/// larger one gets a block from the heap, which is freed with the payload.
-const STATIC_BUFFER_SIZE: usize = 8 * 1024;
+/// The first size of the buffer that the host is given, and the largest. A
+/// payload of more than the largest gets a block of its own, which is freed
+/// with the payload.
+const FIRST_CAPACITY: usize = 8 * 1024;
+const MAX_CAPACITY: usize = 128 * 1024;
 
-// The static buffer, in 8-byte units, so that its address is a multiple of 8
-// (R13.13). At most one call from host to guest is in progress (R7.15), so
-// one is enough. A guest module has one thread, so plain cells are enough.
-struct StaticBuffer {
-    units: UnsafeCell<[MaybeUninit<u64>; STATIC_BUFFER_SIZE / 8]>,
+// The buffer that the host has (13.4): the host writes a payload there
+// itself, if the payload fits, and the guest then calls no `take`. It is a
+// block from the heap, in 8-byte units, so that its address is a multiple of
+// 8 (R13.13). It has no block, and so a capacity of 0, until the first
+// payload: a block exists only once the host was given it. When a payload
+// does not fit, the buffer gets a larger block, and it never gets a smaller
+// one.
+//
+// At most one call from host to guest is in progress (R7.15), so one buffer
+// is enough. A guest module has one thread, so plain cells are enough.
+struct Buffer {
+    block: Cell<*mut [MaybeUninit<u64>]>,
     in_use: Cell<bool>,
 }
 // SAFETY: a guest module has one thread (R14.1: its memory is not shared).
-unsafe impl Sync for StaticBuffer {}
-static STATIC_BUFFER: StaticBuffer = StaticBuffer {
-    units: UnsafeCell::new([MaybeUninit::uninit(); STATIC_BUFFER_SIZE / 8]),
+unsafe impl Sync for Buffer {}
+static BUFFER: Buffer = Buffer {
+    block: Cell::new(core::ptr::slice_from_raw_parts_mut(core::ptr::null_mut(), 0)),
     in_use: Cell::new(false),
 };
+
+impl Buffer {
+    // The size of the block in bytes: what the host was told.
+    fn capacity(&self) -> usize {
+        self.block.get().len() * 8
+    }
+
+    fn base(&self) -> *mut u8 {
+        self.block.get() as *mut u8
+    }
+}
 
 // A `&str` takes the place of an offset and a size in a payload.
 const _: () =
@@ -57,33 +77,63 @@ pub struct Payload {
     base: *mut u8,
     // The payload's size in bytes.
     size: usize,
-    // The payload's block from the heap, if it did not fit in the static
+    // The payload's own block from the heap, if it is too large for the
     // buffer.
     heap_block: Option<*mut [MaybeUninit<u64>]>,
 }
 
 impl Payload {
-    /// Takes the payload of the call in progress: one call to `take` (13.4).
-    /// `size` is the payload size that the host passed. Panics if `take`
-    /// fails (R17.43), or if a payload in the static buffer is in use already,
-    /// which the glue never does.
+    /// Gets the payload of the call in progress (13.4). `size` is the payload
+    /// size that the host passed. If the payload fits the buffer that the
+    /// host has, the host wrote it there already. If not, this is one call to
+    /// `take`: into a larger buffer, which the host has from then on, or, for
+    /// a payload of more than MAX_CAPACITY bytes, into a block of its own.
+    /// Panics if `take` fails (R17.43), or if a payload in the buffer is in
+    /// use already, which the glue never does.
     pub fn take(size: u32) -> Payload {
         let size = size as usize;
-        // The memory is not filled first: the host writes every byte of the
-        // payload (R13.14).
-        let (base, heap_block) = if size <= STATIC_BUFFER_SIZE {
-            // Two payloads would have the same memory.
-            assert!(!STATIC_BUFFER.in_use.replace(true), "payload: one is in use already");
-            (STATIC_BUFFER.units.get() as *mut u8, None)
-        } else {
+        // No memory is filled first: the guest reads nothing of a payload
+        // but what the host wrote.
+        if size > MAX_CAPACITY {
             let block = Box::into_raw(Box::<[u64]>::new_uninit_slice(size.div_ceil(8)));
-            (block as *mut u8, Some(block))
-        };
-        let payload = Payload { base, size, heap_block };
-        // SAFETY: `base` is valid for `size` bytes, and a multiple of 8.
-        let taken = unsafe { runtime_raw::cobalt_runtime_take(base as u32, size as u32) };
-        assert!(taken != 0, "cobalt_runtime.take failed");
-        payload
+            let payload = Payload { base: block as *mut u8, size, heap_block: Some(block) };
+            // SAFETY: `base` is valid for `size` bytes, and a multiple of 8.
+            // A capacity of 0: the block is for this payload only, and the
+            // host keeps the buffer that it has.
+            let taken =
+                unsafe { runtime_raw::cobalt_runtime_take(payload.base as u32, size as u32, 0) };
+            assert!(taken != 0, "cobalt_runtime.take failed");
+            return payload;
+        }
+        // Two payloads would have the same memory.
+        assert!(!BUFFER.in_use.replace(true), "payload: one is in use already");
+        if size > BUFFER.capacity() {
+            // Twice the size, or more: the smallest that holds the payload.
+            let mut capacity = BUFFER.capacity().max(FIRST_CAPACITY);
+            while capacity < size {
+                capacity *= 2;
+            }
+            let block = Box::into_raw(Box::<[u64]>::new_uninit_slice(capacity / 8));
+            // SAFETY: `block` is valid for `capacity` bytes, and a multiple of
+            // 8. The host writes this payload there, and later ones: the
+            // block lives until the host is given another one.
+            let taken = unsafe {
+                runtime_raw::cobalt_runtime_take(
+                    block as *mut u8 as u32,
+                    size as u32,
+                    capacity as u32,
+                )
+            };
+            assert!(taken != 0, "cobalt_runtime.take failed");
+            // The host has the new block: the one before it is freed.
+            let old = BUFFER.block.replace(block);
+            if !old.is_null() {
+                // SAFETY: `old` came from Box::into_raw, and is freed once.
+                drop(unsafe { Box::from_raw(old) });
+            }
+        }
+        // Else the host wrote the payload there already: no call.
+        Payload { base: BUFFER.base(), size, heap_block: None }
     }
 
     /// The address of the header: the payload's first bytes, as the struct
@@ -203,7 +253,7 @@ impl Drop for Payload {
         match self.heap_block {
             // SAFETY: `block` came from Box::into_raw, and is freed once.
             Some(block) => drop(unsafe { Box::from_raw(block) }),
-            None => STATIC_BUFFER.in_use.set(false),
+            None => BUFFER.in_use.set(false),
         }
     }
 }

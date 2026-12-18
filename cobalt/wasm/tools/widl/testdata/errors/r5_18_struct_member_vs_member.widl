@@ -1,4 +1,4 @@
-// R5.18: ToGuest of a struct has a variable for each depth of an array
+// R5.18: PayloadWrite of a struct has a variable for each depth of an array
 // whose elements are not plain.
 // expect: 6: error: [R5.18]
 interface r5_18_struct_member_vs_member {

@@ -20,14 +20,13 @@
 // cobalt/wasm/tools/regen.py.
 
 #include <stddef.h>
-#include <string.h>
 
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/gen/host/drm_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
-#include "cobalt/wasm/host/core/guest_pair.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
@@ -35,14 +34,84 @@ namespace cobalt::wasm {
 
 namespace {
 
-guest::CobaltDrmKeyInfo ToGuest(Payload& payload,
-                                const CobaltDrmKeyInfo& value) {
+// The bytes that `value` needs in the data of a payload.
+size_t PayloadSize(const CobaltDrmKeyInfo& value) {
+  size_t size_ = 0;
+  size_ += PayloadAlign(value.key_id.size_bytes());
+  return size_;
+}
+
+// Writes `value` at the offset `at` of a payload, and its data after
+// what the payload has.
+void PayloadWrite(PayloadWriter& writer,
+                  size_t at,
+                  const CobaltDrmKeyInfo& value) {
   guest::CobaltDrmKeyInfo guest_;
-  UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));
-  guest_.key_id = payload.AppendArray(value.key_id.data(), value.key_id.size(),
-                                      sizeof(uint8_t));
+  guest_.key_id = {
+      writer.Append(value.key_id.data(), value.key_id.size_bytes()),
+      static_cast<uint32_t>(value.key_id.size())};
   guest_.status = value.status;
-  return guest_;
+  writer.Write(at, guest_);
+}
+
+// The parameters of RunCobaltDrmSessionUpdateRequestCallback(), as host code
+// passes them.
+struct CobaltDrmSessionUpdateRequestCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  CobaltDrmSessionRequestType request_type;
+  std::string_view error_message;
+  base::span<const uint8_t> session_id;
+  base::span<const uint8_t> content;
+  std::string_view url;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmSessionUpdateRequestCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  CobaltDrmSessionRequestType request_type;
+  guest::string_view error_message;
+  guest::span<const uint8_t> session_id;
+  guest::span<const uint8_t> content;
+  guest::string_view url;
+};
+static_assert(sizeof(CobaltDrmSessionUpdateRequestCallbackHeader_) == 48 &&
+              alignof(CobaltDrmSessionUpdateRequestCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(const CobaltDrmSessionUpdateRequestCallbackParams_& value) {
+  size_t size_ =
+      PayloadAlign(sizeof(CobaltDrmSessionUpdateRequestCallbackHeader_));
+  size_ += PayloadAlign(value.error_message.size());
+  size_ += PayloadAlign(value.session_id.size_bytes());
+  size_ += PayloadAlign(value.content.size_bytes());
+  size_ += PayloadAlign(value.url.size());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(PayloadWriter& writer,
+                  const CobaltDrmSessionUpdateRequestCallbackParams_& value) {
+  CobaltDrmSessionUpdateRequestCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.ticket = value.ticket;
+  header_.status = value.status;
+  header_.request_type = value.request_type;
+  header_.error_message = {writer.AppendString(value.error_message),
+                           static_cast<uint32_t>(value.error_message.size())};
+  header_.session_id = {
+      writer.Append(value.session_id.data(), value.session_id.size_bytes()),
+      static_cast<uint32_t>(value.session_id.size())};
+  header_.content = {
+      writer.Append(value.content.data(), value.content.size_bytes()),
+      static_cast<uint32_t>(value.content.size())};
+  header_.url = {writer.AppendString(value.url),
+                 static_cast<uint32_t>(value.url.size())};
+  writer.Write(0, header_);
 }
 
 // typedef void SessionUpdateRequestCallback(Handle drm_system, int32_t ticket,
@@ -68,32 +137,75 @@ void RunCobaltDrmSessionUpdateRequestCallback(
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    int32_t ticket;
-    CobaltDrmStatus status;
-    CobaltDrmSessionRequestType request_type;
-    guest::Pair error_message;
-    guest::Pair session_id;
-    guest::Pair content;
-    guest::Pair url;
-  };
-  static_assert(sizeof(Header_) == 48 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->ticket = ticket;
-  header_->status = status;
-  header_->request_type = request_type;
-  header_->error_message = payload_.AppendString(error_message);
-  header_->session_id = payload_.AppendArray(
-      session_id.data(), session_id.size(), sizeof(uint8_t));
-  header_->content =
-      payload_.AppendArray(content.data(), content.size(), sizeof(uint8_t));
-  header_->url = payload_.AppendString(url);
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  const CobaltDrmSessionUpdateRequestCallbackParams_ params_{
+      drm_system,    ticket,     status,  request_type,
+      error_message, session_id, content, url};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<const CobaltDrmSessionUpdateRequestCallbackParams_*>(
+                value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
+}
+
+// The parameters of RunCobaltDrmSessionUpdatedCallback(), as host code passes
+// them.
+struct CobaltDrmSessionUpdatedCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  std::string_view error_message;
+  base::span<const uint8_t> session_id;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmSessionUpdatedCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  guest::string_view error_message;
+  guest::span<const uint8_t> session_id;
+};
+static_assert(sizeof(CobaltDrmSessionUpdatedCallbackHeader_) == 28 &&
+              alignof(CobaltDrmSessionUpdatedCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(const CobaltDrmSessionUpdatedCallbackParams_& value) {
+  size_t size_ = PayloadAlign(sizeof(CobaltDrmSessionUpdatedCallbackHeader_));
+  size_ += PayloadAlign(value.error_message.size());
+  size_ += PayloadAlign(value.session_id.size_bytes());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(PayloadWriter& writer,
+                  const CobaltDrmSessionUpdatedCallbackParams_& value) {
+  CobaltDrmSessionUpdatedCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.ticket = value.ticket;
+  header_.status = value.status;
+  header_.error_message = {writer.AppendString(value.error_message),
+                           static_cast<uint32_t>(value.error_message.size())};
+  header_.session_id = {
+      writer.Append(value.session_id.data(), value.session_id.size_bytes()),
+      static_cast<uint32_t>(value.session_id.size())};
+  writer.Write(0, header_);
 }
 
 // typedef void SessionUpdatedCallback(Handle drm_system, int32_t ticket,
@@ -111,25 +223,79 @@ void RunCobaltDrmSessionUpdatedCallback(const WasmEnvPtr& env_,
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    int32_t ticket;
-    CobaltDrmStatus status;
-    guest::Pair error_message;
-    guest::Pair session_id;
-  };
-  static_assert(sizeof(Header_) == 28 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->ticket = ticket;
-  header_->status = status;
-  header_->error_message = payload_.AppendString(error_message);
-  header_->session_id = payload_.AppendArray(
-      session_id.data(), session_id.size(), sizeof(uint8_t));
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  const CobaltDrmSessionUpdatedCallbackParams_ params_{
+      drm_system, ticket, status, error_message, session_id};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<const CobaltDrmSessionUpdatedCallbackParams_*>(
+                value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
+}
+
+// The parameters of RunCobaltDrmSessionKeyStatusesChangedCallback(), as host
+// code passes them.
+struct CobaltDrmSessionKeyStatusesChangedCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  base::span<const uint8_t> session_id;
+  base::span<const CobaltDrmKeyInfo> keys;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmSessionKeyStatusesChangedCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  guest::span<const uint8_t> session_id;
+  guest::span<const guest::CobaltDrmKeyInfo> keys;
+};
+static_assert(sizeof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_) == 20 &&
+              alignof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(
+    const CobaltDrmSessionKeyStatusesChangedCallbackParams_& value) {
+  size_t size_ =
+      PayloadAlign(sizeof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_));
+  size_ += PayloadAlign(value.session_id.size_bytes());
+  size_ += PayloadAlign(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
+  for (const auto& e0_ : value.keys) {
+    size_ += PayloadSize(e0_);
+  }
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(
+    PayloadWriter& writer,
+    const CobaltDrmSessionKeyStatusesChangedCallbackParams_& value) {
+  CobaltDrmSessionKeyStatusesChangedCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.session_id = {
+      writer.Append(value.session_id.data(), value.session_id.size_bytes()),
+      static_cast<uint32_t>(value.session_id.size())};
+  const uint32_t keys_ =
+      writer.Reserve(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
+  for (size_t i0_ = 0; i0_ < value.keys.size(); ++i0_) {
+    PayloadWrite(writer, keys_ + i0_ * sizeof(guest::CobaltDrmKeyInfo),
+                 value.keys[i0_]);
+  }
+  header_.keys = {keys_, static_cast<uint32_t>(value.keys.size())};
+  writer.Write(0, header_);
 }
 
 // typedef void SessionKeyStatusesChangedCallback(Handle drm_system,
@@ -146,25 +312,72 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    guest::Pair session_id;
-    guest::Pair keys;
-  };
-  static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->session_id = payload_.AppendArray(
-      session_id.data(), session_id.size(), sizeof(uint8_t));
-  auto* keys_ = static_cast<guest::CobaltDrmKeyInfo*>(payload_.AllocateArray(
-      keys.size(), sizeof(guest::CobaltDrmKeyInfo), &header_->keys));
-  for (size_t i0_ = 0; i0_ < keys.size(); ++i0_) {
-    UNSAFE_BUFFERS(keys_[i0_]) = ToGuest(payload_, keys[i0_]);
+  const CobaltDrmSessionKeyStatusesChangedCallbackParams_ params_{
+      drm_system, session_id, keys};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<
+                const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
+                value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
+}
+
+// The parameters of RunCobaltDrmServerCertificateUpdatedCallback(), as host
+// code passes them.
+struct CobaltDrmServerCertificateUpdatedCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  std::string_view error_message;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmServerCertificateUpdatedCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  int32_t ticket;
+  CobaltDrmStatus status;
+  guest::string_view error_message;
+};
+static_assert(sizeof(CobaltDrmServerCertificateUpdatedCallbackHeader_) == 20 &&
+              alignof(CobaltDrmServerCertificateUpdatedCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(
+    const CobaltDrmServerCertificateUpdatedCallbackParams_& value) {
+  size_t size_ =
+      PayloadAlign(sizeof(CobaltDrmServerCertificateUpdatedCallbackHeader_));
+  size_ += PayloadAlign(value.error_message.size());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(
+    PayloadWriter& writer,
+    const CobaltDrmServerCertificateUpdatedCallbackParams_& value) {
+  CobaltDrmServerCertificateUpdatedCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.ticket = value.ticket;
+  header_.status = value.status;
+  header_.error_message = {writer.AppendString(value.error_message),
+                           static_cast<uint32_t>(value.error_message.size())};
+  writer.Write(0, header_);
 }
 
 // typedef void ServerCertificateUpdatedCallback(Handle drm_system,
@@ -182,22 +395,64 @@ void RunCobaltDrmServerCertificateUpdatedCallback(
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    int32_t ticket;
-    CobaltDrmStatus status;
-    guest::Pair error_message;
-  };
-  static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->ticket = ticket;
-  header_->status = status;
-  header_->error_message = payload_.AppendString(error_message);
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  const CobaltDrmServerCertificateUpdatedCallbackParams_ params_{
+      drm_system, ticket, status, error_message};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<
+                const CobaltDrmServerCertificateUpdatedCallbackParams_*>(
+                value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
+}
+
+// The parameters of RunCobaltDrmSessionClosedCallback(), as host code passes
+// them.
+struct CobaltDrmSessionClosedCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  base::span<const uint8_t> session_id;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmSessionClosedCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  guest::span<const uint8_t> session_id;
+};
+static_assert(sizeof(CobaltDrmSessionClosedCallbackHeader_) == 12 &&
+              alignof(CobaltDrmSessionClosedCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(const CobaltDrmSessionClosedCallbackParams_& value) {
+  size_t size_ = PayloadAlign(sizeof(CobaltDrmSessionClosedCallbackHeader_));
+  size_ += PayloadAlign(value.session_id.size_bytes());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(PayloadWriter& writer,
+                  const CobaltDrmSessionClosedCallbackParams_& value) {
+  CobaltDrmSessionClosedCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.session_id = {
+      writer.Append(value.session_id.data(), value.session_id.size_bytes()),
+      static_cast<uint32_t>(value.session_id.size())};
+  writer.Write(0, header_);
 }
 
 // typedef void SessionClosedCallback(Handle drm_system,
@@ -211,18 +466,26 @@ void RunCobaltDrmSessionClosedCallback(const WasmEnvPtr& env_,
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    guest::Pair session_id;
-  };
-  static_assert(sizeof(Header_) == 12 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->session_id = payload_.AppendArray(
-      session_id.data(), session_id.size(), sizeof(uint8_t));
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  const CobaltDrmSessionClosedCallbackParams_ params_{drm_system, session_id};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<const CobaltDrmSessionClosedCallbackParams_*>(value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
 

@@ -490,7 +490,8 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
           'struct Packet { string tag; };\n'
           'typedef void TickCb(uint32_t step);\n'
           'typedef bool MsgCb(Packet p, Status s);\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
           'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n'
           '}\n')

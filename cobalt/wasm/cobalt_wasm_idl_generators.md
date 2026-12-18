@@ -299,15 +299,14 @@ Chapter 16 of the specification defines the content of the three C++ files of an
   | Used in the file | Include |
   |---|---|
   | `WasmEnv`, `WasmEnvPtr` | `wasm_env.h` of the support code |
-  | `Payload` | `payload.h` of the support code |
-  | `guest::Pair` | `guest_pair.h` of the support code |
+  | `PayloadWriter`, `PayloadAlign` | `payload.h` of the support code |
   | `guest::string_view`, `guest::span`, or a `guest::` struct that the file declares | `guest.h` of the support code |
   | a generated type of another interface | that interface's `_host.h` |
 
   A glue file also includes the `_host.h` and the `_raw.h` of its own interface, and `runtime_raw.h` if it runs a callback. It does not repeat the includes that these headers have, and it gets `UNSAFE_BUFFERS` through `wasm_env.h`.
 - **G7.2** *The order in `<interface>_host.h`:* the constants, types and callback types, in the order of the IDL file; then the imports; then the exports. Each enum is followed by its `IsValid`, and each plain struct that holds an enum, at any depth, by its layout checks and then its `IsValid` (R16.9). An indirect struct is its `guest::` struct with its layout checks (R16.31), after the struct that host code fills if the struct is sent (R16.9). The comments of the IDL file are on the first struct of the two: the `guest::` struct of a struct that is sent has one line of its own instead, ``// `S` as it is in the guest's memory and in a payload.``, and no comments on its fields. Constants that follow one another are written with no blank line between them, and so are type aliases, unless one has a comment of its own.
 - **G7.3** *The order in `<interface>_raw.h`:* in the namespace `cobalt::wasm::raw`, the imports and then the exports.
-- **G7.4** *The order in `<interface>_glue.cc`:* in an unnamed namespace, the `ToGuest` functions (R16.41), then the functions that callbacks run (R16.39), each group in the order in which the IDL files declare the types; then, in the namespace `raw`, the raw functions of the imports; then the functions of the exports. A glue file has the functions of the unnamed namespace also for an indirect struct or a callback type that another interface declares.
+- **G7.4** *The order in `<interface>_glue.cc`:* in an unnamed namespace, `PayloadSize` and `PayloadWrite` of each indirect struct that is sent (R16.41), then the functions that callbacks run (R16.39), each group in the order in which the IDL files declare the types, then what each export with a payload has (R16.37), in the order of the exports; then, in the namespace `raw`, the raw functions of the imports; then the functions of the exports. A callback type or an export with a payload has, in this order, the struct of its parameters, the header struct with its check, `PayloadSize` and `PayloadWrite`; for a callback type they come right before its function. A glue file has the functions of the unnamed namespace also for an indirect struct or a callback type that another interface declares.
 - **G7.5** *Constants.* A constant is written as the value that the front end has computed, not as its expression (R6.19):
 
   | Type | C++ | Rust |
@@ -331,21 +330,39 @@ const base::span<const guest::span<const guest::string_view>> groups_ =
                                                                 groups_count);
 ```
 
-And the same type in an export, `on_names`, which builds the arrays in the payload. R16.38 names its variables, at every depth:
+And the same type in an export, `on_names`. R16.38 names the variables, at every depth. In `PayloadSize` for the parameters of `on_names`, what `groups` adds to the payload size:
 
 ```cpp
-auto* groups_ = static_cast<guest::span<const guest::string_view>*>(
-    payload_.AllocateArray(groups.size(),
-                           sizeof(guest::span<const guest::string_view>),
-                           &header_->groups));
-for (size_t i0_ = 0; i0_ < groups.size(); ++i0_) {
-  auto* groups1_ = static_cast<guest::string_view*>(
-      payload_.AllocateArray(groups[i0_].size(), sizeof(guest::string_view),
-                             UNSAFE_BUFFERS(&groups_[i0_])));
-  for (size_t i1_ = 0; i1_ < groups[i0_].size(); ++i1_) {
-    UNSAFE_BUFFERS(groups1_[i1_]) = payload_.AppendString(groups[i0_][i1_]);
+size_ += PayloadAlign(value.groups.size() *
+                      sizeof(guest::span<const guest::string_view>));
+for (const auto& e0_ : value.groups) {
+  size_ += PayloadAlign(e0_.size() * sizeof(guest::string_view));
+  for (const auto& e1_ : e0_) {
+    size_ += PayloadAlign(e1_.size());
   }
 }
+```
+
+And in `PayloadWrite`, how `groups` is written:
+
+```cpp
+const uint32_t groups_ = writer.Reserve(
+    value.groups.size() * sizeof(guest::span<const guest::string_view>));
+for (size_t i0_ = 0; i0_ < value.groups.size(); ++i0_) {
+  const uint32_t groups1_ =
+      writer.Reserve(value.groups[i0_].size() * sizeof(guest::string_view));
+  for (size_t i1_ = 0; i1_ < value.groups[i0_].size(); ++i1_) {
+    writer.Write(groups1_ + i1_ * sizeof(guest::string_view),
+                 guest::string_view{
+                     writer.AppendString(value.groups[i0_][i1_]),
+                     static_cast<uint32_t>(value.groups[i0_][i1_].size())});
+  }
+  writer.Write(
+      groups_ + i0_ * sizeof(guest::span<const guest::string_view>),
+      guest::span<const guest::string_view>{
+          groups1_, static_cast<uint32_t>(value.groups[i0_].size())});
+}
+header_.groups = {groups_, static_cast<uint32_t>(value.groups.size())};
 ```
 
 ## 8. The Rust files
@@ -392,7 +409,7 @@ Chapter 3 of the engine binding document defines the binding description: its me
       "namespace": "cobalt_runtime",
       "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
       "imports": [
-        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size", "capacity"]}
       ],
       "exports": [
         {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
@@ -526,7 +543,7 @@ The tests of the IDL generator are in these files of `widl/tests/`. `testing_uti
 | `parser_test.py` | `widl/parser.py` alone: the forms of names (R5.1, R5.2), the node of each kind of declaration, the type of a constant with its place, expressions and their precedence, arrays inside arrays, the 64 levels of G5.7, syntax errors, and which comments a declaration gets |
 | `analyzer_test.py` | `widl/analyzer.py`: the order of the files (G4.5), names, constant expressions, constants whose type is a typedef (R6.13), layouts, Wasm types, signatures of callback types, headers of payloads, generated names, and that a broken declaration is given up with one message (G5.4) |
 | `rule_cases_test.py` | every case of `testdata/errors/` and `testdata/ok/`, through the whole front end (13.2): one test for each case, and one that the cases are found |
-| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), nested arrays in an import and in an export (R16.35, R16.38), the two structs of an indirect struct (R16.9, R16.31), `IsValid` of enums and plain structs, and the `DCHECK`s of R16.43, comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
+| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), nested arrays in an import and in an export (R16.35, R16.38), the size of a payload and how it is written, with the fast and the slow path (R16.37 to R16.41), the two structs of an indirect struct (R16.9, R16.31), `IsValid` of enums and plain structs, and the `DCHECK`s of R16.43, comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
 | `emit_rust_test.py` | the Rust text: the glue of the same small interface, function by function (17.8 of the specification); `use` lines (G8.1), `lib.rs` (G8.2), the order (G8.3 to G8.5), the closure `f_` and its result (R17.38), enum constants (R17.8), types of `runtime` (R17.41); the first comments of every file (G6.5); `lib.rs` with the support files in another directory (G8.2) |
 | `emit_description_test.py` | the binding description: the raw parameters of strings, arrays and payloads, `version`, the order, the interfaces that are left out, `raw_header`, one function on each line (chapter 9); no comment (G6.5) |
 | `widl_gen_test.py` | the command line: the options, the exit status (G3.3), a run that only checks (G3.2), all or nothing (G6.1), `--werror`, the formatter options with a stand-in for a formatter, and that the output is the same for two runs (G6.2); the order of the input files: every order gives the same files where the includes fix the order of the interfaces, as in `zoo` and in `wide`, and between files of which neither includes the other it changes only what follows the order of the IDL files (G4.5), which is the order of the interfaces in the binding description, and the order of the functions of G7.4 in a glue file; `--sources-gni-out` and `--rust-support-dir`; what the include directories can be (G7.6) |

@@ -615,7 +615,8 @@ class NameResolutionAndRulesTest(unittest.TestCase):
           'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
           'const uint32_t SHARED = 100;\n'
           'enum RtKind { BASE = 7 };\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           '}\n')
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
@@ -740,10 +741,10 @@ class NameResolutionAndRulesTest(unittest.TestCase):
                'interface demo {\n'
                'enum Mode { A = 0 };\n'
                'struct BadGuest { ARRAY(string) guest; };\n'
-               'typedef void BadCb(ARRAY(string) id);\n'
+               'typedef void BadCb(ARRAY(string) header);\n'
                'MODULE_IMPORT bool imp_result(string result);\n'
                'MODULE_IMPORT void imp_loop(ARRAY(Mode) modes, string e0);\n'
-               'MODULE_EXPORT void exp_payload(ARRAY(string) payload);\n'
+               'MODULE_EXPORT void exp_header(ARRAY(string) header);\n'
                'MODULE_EXPORT void exp_idx(ARRAY(string) i0);\n'
                '}\n')
     mod, rep = testing_util.analyze_idl(bad_idl)
@@ -770,31 +771,38 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     mod, rep = testing_util.analyze_idl(good_idl)
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
 
-  def test_r5_18_result_local_only_in_a_function_with_a_result(self):
-    # A function with a result keeps it in `result_`: a parameter that gets
-    # a variable of that name clashes with it.
+  def test_r5_18_result_local_only_in_the_raw_function_of_an_import(self):
+    # The raw function of an import with a result keeps it in `result_`: a
+    # parameter that gets a variable of that name clashes with it.
     rt = testing_util.runtime_text(
         'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n')
     bad_idl = ('#include "runtime.widl"\n'
                'interface demo {\n'
-               'typedef bool BadCb(ARRAY(string) result);\n'
                'MODULE_IMPORT bool imp(uint32_t* result);\n'
-               'MODULE_EXPORT uint32_t exp(ARRAY(string) result);\n'
                '}\n')
     mod, rep = testing_util.analyze_idl(bad_idl, runtime_idl=rt)
     self.assertIsNone(mod)
-    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 3)
+    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'])
     # With no result there is no `result_`, and a parameter that gets no
-    # variable never clashes. The names of the scopes that the glue had
-    # once are free too.
+    # variable never clashes. The function of an export, and the function
+    # that a callback runs, have no variable that is named after a
+    # parameter: PayloadWrite has them, and its own variable is `header_`.
+    # So the names of the variables of those functions are free.
     good_idl = ('#include "runtime.widl"\n'
                 'interface demo {\n'
                 'typedef void GoodCb(ARRAY(string) result);\n'
+                'typedef uint32_t ResultCb(ARRAY(string) result,\n'
+                '                          ARRAY(string) id);\n'
                 'MODULE_IMPORT void imp(string result, string import_scope);\n'
                 'MODULE_IMPORT bool imp2(uint32_t result);\n'
                 'MODULE_EXPORT void exp(ARRAY(string) result,\n'
                 '                       ARRAY(string) export_scope);\n'
                 'MODULE_EXPORT bool exp2(string result);\n'
+                'MODULE_EXPORT uint32_t exp3(\n'
+                '    ARRAY(string) result, ARRAY(string) instance,\n'
+                '    ARRAY(string) payload, ARRAY(string) params,\n'
+                '    ARRAY(string) size, ARRAY(string) buffer,\n'
+                '    ARRAY(string) writer, ARRAY(string) value);\n'
                 '}\n')
     mod, rep = testing_util.analyze_idl(good_idl, runtime_idl=rt)
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])

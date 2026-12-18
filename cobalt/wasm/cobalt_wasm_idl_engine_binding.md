@@ -113,7 +113,7 @@ This document uses the terms of the specification (2.2 of the specification), am
 - **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
 - **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave. Nothing reads the guest's memory outside an import.
-- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread. Every `WasmEnvPtr` to the instance is null from then on (R16.6), and the payload of a call in progress is dropped. `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
+- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread. Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
 - **E4.6** *The life of the env.* The env is created before its instance, exists for as long as the instance runs, and can outlive it:
 
 | When | The env |
@@ -644,7 +644,7 @@ From `cobalt/wasm/gen/host/binding_description.json`, which the IDL generator wr
       "namespace": "cobalt_runtime",
       "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
       "imports": [
-        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size", "capacity"]}
       ],
       "exports": [
         {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
@@ -700,7 +700,7 @@ The files of the host side, and who writes each. The paths are those of the `#in
 
 | Path | Content | Written by | Defined in |
 |---|---|---|---|
-| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `Arena`, `Payload`, the checked access to the guest's memory, the `guest::` types of a string and an array, and the raw function of the import `take` | hand | 16.2 of the specification |
+| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `PayloadWriter`, the checked access to the guest's memory, the `guest::` types of a string and an array, and the raw function of the import `take` | hand | 16.2 of the specification |
 | `cobalt/wasm/gen/host/` | the generated host binding: `<interface>_host.h`, `<interface>_raw.h` and `<interface>_glue.cc` of each interface, and `sources.gni`, the list of these files | the IDL generator | 16.1 of the specification |
 | `cobalt/wasm/gen/host/binding_description.json` | the binding description | the IDL generator | chapter 3 |
 | `cobalt/wasm/v8/` | the engine layer for V8: `v8_wasm_env.h`, `v8_wasm_env.cc` and `v8_wasm_values.h` | hand | chapters 8 to 11 |

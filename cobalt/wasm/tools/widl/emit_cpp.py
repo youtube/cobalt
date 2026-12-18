@@ -37,9 +37,8 @@ RAW_TYPE = {
 
 # What a file includes for a name that its text uses.
 _SYSTEM_INCLUDES = (
-    (r'\boffsetof\(|\bsize_t i\d+_ =', '<stddef.h>'),
+    (r'\boffsetof\(|\bsize_t\b', '<stddef.h>'),
     (r'\bu?int(8|32|64)_t\b', '<stdint.h>'),
-    (r'\bmemset\(&guest_', '<string.h>'),
 )
 _STD_INCLUDES = (
     (r'\bstd::array\b', '<array>'),
@@ -52,10 +51,9 @@ _PROJECT_INCLUDES = (
     (r'\bbase::RepeatingCallback\b', 'base/functional/callback.h'),
 )
 _CORE_INCLUDES = (
-    (r'\bPayload\b', 'payload.h'),
+    (r'\b(PayloadWriter|PayloadAlign)\b', 'payload.h'),
     (r'\b(WasmEnv|WasmEnvPtr)\b', 'wasm_env.h'),
     (r'\bnamespace guest\b|\bguest::(span|string_view)\b', 'guest.h'),
-    (r'\bguest::Pair\b', 'guest_pair.h'),
 )
 _NOT_IN_GLUE = ('<stdint.h>', '<array>', '<string_view>',
                 'base/containers/span.h', 'base/functional/callback.h')
@@ -90,14 +88,6 @@ def _guest_type(t, prefix='guest::'):
   if m.is_indirect_struct(t):
     return prefix + m.type_name(stripped.decl)
   return _type(t)
-
-
-def _header_type(t):
-  """The C++ type of a member of the header of a payload: an untyped pair
-    for a string or an array, which the Payload gives."""
-  if m.is_string(t) or m.is_var_array(t):
-    return 'guest::Pair'
-  return _guest_type(t)
 
 
 def _member(type_text, t, name):
@@ -214,10 +204,20 @@ def _dchecks(expr, t, depth=0):
   return []
 
 
-def _address_of(place):
-  if place.startswith('UNSAFE_BUFFERS('):
-    return 'UNSAFE_BUFFERS(&' + place[len('UNSAFE_BUFFERS('):]
-  return '&' + place
+def _payload_names(decl):
+  """The names of the two structs that the glue has for a function with a
+    payload (R16.37): the parameters as host code passes them, and the header
+    of the payload. A callback type has them from the name of its type, and
+    an export from the name of its function, so no two are the same."""
+  if decl.kind == 'callback type':
+    name = m.type_name(decl)
+    return name + 'Params_', name + 'Header_'
+  name = m.function_name(decl)
+  return name + '_params_', name + '_header_'
+
+
+def _count(value):
+  return 'static_cast<uint32_t>(%s.size())' % value
 
 
 _GUEST_OPEN = 'namespace guest {'
@@ -545,9 +545,14 @@ class CppEmitter:
   def _glue(self, interface):
     helpers = []
     for decl in interface.passed_structs:
-      helpers += [''] + self._to_guest(decl)
+      helpers += [''] + self._struct_payload(decl)
     for decl in interface.taken_callbacks:
+      if decl.has_payload:
+        helpers += [''] + self._params_payload(decl)
       helpers += [''] + self._run_callback(decl)
+    for decl in interface.exports:
+      if decl.has_payload:
+        helpers += [''] + self._params_payload(decl)
     imports = []
     for decl in interface.imports:
       imports += [''] + self._raw_import(decl)
@@ -665,50 +670,147 @@ class CppEmitter:
 
   # -- Exports and callbacks (R16.37 to R16.41) --
 
-  def _put(self, place, value, t, payload, base, depth=0):
-    """Puts a value in the payload: sets `place`, which is a member of
-        the header, a member of a `guest::` struct, or an element of an
-        array that the glue builds (R16.38)."""
-    # pylint: disable=too-many-positional-arguments
+  def _size_lines(self, value, t, depth=0):
+    """The statements that add, to `size_`, what the data of `value` takes
+        in a payload (R16.38). None for a plain value: it has no data."""
     if m.is_string(t):
-      return ['%s = %s.AppendString(%s);' % (place, payload, value)]
+      return ['size_ += PayloadAlign(%s.size());' % value]
     if m.is_indirect_struct(t):
-      return ['%s = ToGuest(%s, %s);' % (place, payload, value)]
+      return ['size_ += PayloadSize(%s);' % value]
     if not m.is_var_array(t):
-      return ['%s = %s;' % (place, value)]
+      return []
     element = m.strip(t).element
     if m.is_plain(element):
-      return [
-          '%s = %s.AppendArray(%s.data(), %s.size(), sizeof(%s));' %
-          (place, payload, value, value, _type(element))
-      ]
+      return ['size_ += PayloadAlign(%s.size_bytes());' % value]
+    # The elements, as they are in memory, and then the data of each.
+    each = 'e%d_' % depth
+    return [
+        'size_ += PayloadAlign(%s.size() * sizeof(%s));' %
+        (value, _guest_type(element)),
+        'for (const auto& %s : %s) {' % (each, value)
+    ] + self._size_lines(each, element, depth + 1) + ['}']
+
+  def _pair(self, value, t):
+    """For a string or an array of plain elements: the expression that
+        appends its bytes to the payload, and gives its offset and count."""
+    if m.is_string(t):
+      return '{writer.AppendString(%s), %s}' % (value, _count(value))
+    return '{writer.Append(%s.data(), %s.size_bytes()), %s}' % (value, value,
+                                                                _count(value))
+
+  def _write_array(self, value, t, base, depth):
+    """Writes an array whose elements are not plain: reserves the elements,
+        as they are in memory, and writes each of them, with its data.
+        Returns the statements, and the variable that has the offset of the
+        elements: `<base>_`, and `<base><n>_` at depth n."""
+    element = m.strip(t).element
     array = '%s%s_' % (base, depth if depth else '')
     index = 'i%d_' % depth
     guest_type = _guest_type(element)
+    at = '%s + %s * sizeof(%s)' % (array, index, guest_type)
+    item = '%s[%s]' % (value, index)
     lines = [
-        'auto* %s = static_cast<%s*>(%s.AllocateArray(%s.size(), '
-        'sizeof(%s), %s));' %
-        (array, guest_type, payload, value, guest_type, _address_of(place)),
+        'const uint32_t %s = writer.Reserve(%s.size() * sizeof(%s));' %
+        (array, value, guest_type),
         'for (size_t %s = 0; %s < %s.size(); ++%s) {' %
         (index, index, value, index),
     ]
-    lines += self._put('UNSAFE_BUFFERS(%s[%s])' % (array, index),
-                       '%s[%s]' % (value, index), element, payload, base,
-                       depth + 1)
-    return lines + ['}']
+    if m.is_indirect_struct(element):
+      lines.append('PayloadWrite(writer, %s, %s);' % (at, item))
+    elif m.is_var_array(element) and not m.is_plain(m.strip(element).element):
+      inner, inner_array = self._write_array(item, element, base, depth + 1)
+      lines += inner
+      lines.append('writer.Write(%s, %s{%s, %s});' %
+                   (at, guest_type, inner_array, _count(item)))
+    else:
+      lines.append('writer.Write(%s, %s%s);' %
+                   (at, guest_type, self._pair(item, element)))
+    return lines + ['}'], array
 
-  def _to_guest(self, decl):
-    """ToGuest for an indirect struct (R16.41)."""
+  def _write_members(self, target, layout, at, members):
+    """The statements that fill `target`, a local struct with the layout
+        `layout`, from the members of `value`, and append their data to the
+        payload. And the statements for after `target` is written at `at`:
+        a member that is an indirect struct is written there, in place."""
+    lines = []
+    after = []
+    for member in members:
+      t = member.type
+      place = '%s.%s' % (target, member.name)
+      value = 'value.' + member.name
+      if m.is_indirect_struct(t):
+        after.append('PayloadWrite(writer, %soffsetof(%s, %s), %s);' %
+                     (at, layout, member.name, value))
+      elif m.is_string(t) or (m.is_var_array(t) and
+                              m.is_plain(m.strip(t).element)):
+        lines.append('%s = %s;' % (place, self._pair(value, t)))
+      elif m.is_var_array(t):
+        inner, array = self._write_array(value, t, member.name, 0)
+        lines += inner
+        lines.append('%s = {%s, %s};' % (place, array, _count(value)))
+      else:
+        lines.append('%s = %s;' % (place, value))
+    return lines, after
+
+  def _struct_payload(self, decl):
+    """PayloadSize and PayloadWrite for an indirect struct that is sent
+        (R16.41)."""
     name = m.type_name(decl)
     lines = [
-        'guest::%s ToGuest(Payload& payload, const %s& value) {' % (name, name),
-        'guest::%s guest_;' % name,
-        'UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));',
+        '// The bytes that `value` needs in the data of a payload.',
+        'size_t PayloadSize(const %s& value) {' % name, 'size_t size_ = 0;'
     ]
     for field in decl.fields:
-      lines += self._put('guest_.' + field.name, 'value.' + field.name,
-                         field.type, 'payload', field.name)
-    return lines + ['return guest_;', '}']
+      lines += self._size_lines('value.' + field.name, field.type)
+    lines += ['return size_;', '}', '']
+    fill, after = self._write_members('guest_', 'guest::' + name, 'at + ',
+                                      decl.fields)
+    lines += [
+        '// Writes `value` at the offset `at` of a payload, and its data '
+        'after', '// what the payload has.',
+        'void PayloadWrite(PayloadWriter& writer, size_t at, const %s& value) {'
+        % name,
+        'guest::%s guest_;' % name
+    ]
+    return lines + fill + ['writer.Write(at, guest_);'] + after + ['}']
+
+  def _params_payload(self, decl):
+    """For an export or a callback type with a payload (R16.37): the struct
+        of its parameters, the header of its payload, and PayloadSize and
+        PayloadWrite for the parameters."""
+    params_name, header_name = _payload_names(decl)
+    function = ('Run' + m.type_name(decl)
+                if decl.kind == 'callback type' else m.function_name(decl))
+    lines = c.paragraph('The parameters of %s(), as host code passes them.' %
+                        function) + ['struct %s {' % params_name]
+    for param in decl.params:
+      lines.append('%s %s;' % (_param_type(param), param.name))
+    lines += ['};'] + c.paragraph(
+        'The header of its payload: the parameters, as they are in the '
+        "guest's memory.") + ['struct %s {' % header_name]
+    for param in decl.params:
+      lines.append(
+          _member(_guest_type(param.type), param.type, param.name) + ';')
+    lines += [
+        '};',
+        'static_assert(sizeof(%s) == %d && alignof(%s) == %d);' %
+        (header_name, decl.header_size, header_name, decl.header_align), '',
+        '// The size of the payload: the header, and the data.',
+        'size_t PayloadSize(const %s& value) {' % params_name,
+        'size_t size_ = PayloadAlign(sizeof(%s));' % header_name
+    ]
+    for param in decl.params:
+      lines += self._size_lines('value.' + param.name, param.type)
+    lines += ['return size_;', '}', '']
+    fill, after = self._write_members('header_', header_name, '', decl.params)
+    lines += [
+        '// Writes the payload: the header at its start, and the data after '
+        'it.',
+        'void PayloadWrite(PayloadWriter& writer, const %s& value) {' %
+        params_name,
+        '%s header_;' % header_name, 'writer.Reserve(sizeof(header_));'
+    ]
+    return lines + fill + ['writer.Write(0, header_);'] + after + ['}']
 
   def _call_guest(self, decl, env, raw_function, first=()):
     """The body of the function of an export, or of the function that a
@@ -720,22 +822,7 @@ class CppEmitter:
     ]
     arguments = ['*instance_'] + list(first)
     if decl.has_payload:
-      lines.append('struct Header_ {')
-      for param in decl.params:
-        lines.append(
-            _member(_header_type(param.type), param.type, param.name) + ';')
-      lines += [
-          '};',
-          'static_assert(sizeof(Header_) == %d && alignof(Header_) == '
-          '%d);' % (decl.header_size, decl.header_align),
-          'Payload& payload_ = instance_->export_payload();',
-          'auto* header_ = static_cast<Header_*>('
-          'payload_.AllocateHeader(sizeof(Header_)));',
-      ]
-      for param in decl.params:
-        lines += self._put('header_->' + param.name, param.name, param.type,
-                           'payload_', param.name)
-      arguments.append('payload_.size()')
+      arguments.append('static_cast<uint32_t>(size_)')
     else:
       arguments += [_to_wasm(param.name, param.type) for param in decl.params]
     call = 'raw::%s(%s)' % (raw_function, ', '.join(arguments))
@@ -743,14 +830,40 @@ class CppEmitter:
     # then, and `instance_` is not used.
     end = 'DCHECK(!%s || instance_->EndExport());' % env
     if decl.result is None:
-      lines += [call + ';', end]
+      tail = [call + ';', end]
     else:
-      lines += [
+      tail = [
           'const %s result_ = %s;' % (_raw_result_type(decl), call),
           end,
           'return %s;' % _from_wasm('result_', decl.result),
       ]
-    return lines
+    if not decl.has_payload:
+      return lines + tail
+    params_name, _ = _payload_names(decl)
+    lines += [
+        'const %s params_{%s};' %
+        (params_name, ', '.join(param.name for param in decl.params)),
+        'const size_t size_ = PayloadSize(params_);',
+        'const base::span<uint8_t> buffer_ = '
+        'instance_->PayloadBuffer(size_);',
+        # The payload fits the buffer that the guest gave: it is written
+        # there now, and the guest calls no take.
+        'if (!buffer_.empty()) {',
+        'PayloadWriter writer_(buffer_);',
+        'PayloadWrite(writer_, params_);',
+        'DCHECK(writer_.end() == size_);',
+    ]
+    lines += tail + ([] if decl.result is not None else ['return;']) + ['}']
+    lines += [
+        "// The payload does not fit the guest's buffer: take writes it, "
+        'during the',
+        '// call.',
+        'instance_->KeepPayloadForTake(size_, &params_, '
+        '[](PayloadWriter& writer_, const void* value_) {',
+        'PayloadWrite(writer_, *static_cast<const %s*>(value_));' % params_name,
+        '});',
+    ]
+    return lines + tail
 
   def _export(self, decl):
     name = m.function_name(decl)

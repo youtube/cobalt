@@ -688,8 +688,12 @@ class DeterminismTests(unittest.TestCase):
     for sig in (
         'bool RunCobaltACb1(const WasmEnvPtr& env_, uint32_t id_)',
         'bool RunCobaltBCb2(const WasmEnvPtr& env_, uint32_t id_)',
-        'guest::CobaltAS1 ToGuest(Payload& payload, const CobaltAS1& value)',
-        'guest::CobaltBS2 ToGuest(Payload& payload, const CobaltBS2& value)',
+        'size_t PayloadSize(const CobaltAS1& value)',
+        'size_t PayloadSize(const CobaltBS2& value)',
+        'void PayloadWrite(PayloadWriter& writer, size_t at, '
+        'const CobaltAS1& value)',
+        'void PayloadWrite(PayloadWriter& writer, size_t at, '
+        'const CobaltBS2& value)',
     ):
       self.assertIn(sig, glue1)
       self.assertIn(sig, glue2)

@@ -862,13 +862,15 @@ class Analyzer:
     if take is None or (
         not take.broken and
         not (take.kind == 'import' and is_type(take.result, 'bool') and
-             [param.name for param in take.params] == ['dst', 'size'] and all(
-                 is_type(param.type, 'uint32_t') and not param.is_star
-                 for param in take.params))):
+             [param.name
+              for param in take.params] == ['dst', 'size', 'capacity'] and all(
+                  is_type(param.type, 'uint32_t') and not param.is_star
+                  for param in take.params))):
       error(
           take.pos if take else runtime.pos, 'R4.24',
           "'runtime' declares the import 'take' exactly as "
-          "'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);'")
+          "'MODULE_IMPORT bool take(uint32_t dst, uint32_t size, "
+          "uint32_t capacity);'")
     for decl in runtime.imports:
       if decl.name != 'take':
         error(decl.pos, 'R4.26',
@@ -1046,9 +1048,8 @@ class Analyzer:
 
   @staticmethod
   def _array_locals(name, type_):
-    """For an array whose elements are not plain, in a function that builds
-        a payload: the variables at each depth, and the indexes of the
-        loops."""
+    """For an array whose elements are not plain, in a PayloadWrite: the
+        variables at each depth, and the indexes of the loops."""
     names = []
     indexes = []
     depth = 0
@@ -1079,8 +1080,8 @@ class Analyzer:
     """R5.18: no two local variables of one function of the C++ glue have
         the same name. `fixed` are the names that the function always has,
         and `members` its parameters, or the fields of its struct. The
-        function is the raw function of an import, or one that builds a
-        payload."""
+        function is the raw function of an import, or a PayloadWrite, which
+        writes a payload or a struct in one."""
     taken = {}
     indexes = set()
     for member in members:
@@ -1121,18 +1122,16 @@ class Analyzer:
     for interface in self.model.interfaces:
       for decl in interface.decls:
         what = "'%s'" % decl.name
-        if decl.kind in ('import', 'export', 'callback type'):
-          # A function with a result keeps it in `result_`.
+        if decl.kind == 'import':
+          # Its raw function. With a result, it keeps it in `result_`.
           fixed = ['result_'] if decl.result is not None else []
-          if decl.kind == 'import':
-            self._check_locals(fixed, decl.params, True, what)
-            continue
-          fixed += ['instance_', 'payload_', 'header_']
-          if decl.kind == 'callback type':
-            fixed += ['env_', 'id_']
-          self._check_locals(fixed, decl.params, False, what)
+          self._check_locals(fixed, decl.params, True, what)
+        elif decl.kind in ('export', 'callback type'):
+          # PayloadWrite for its parameters, which fills `header_`. Its own
+          # function has no variable that is named after a parameter.
+          self._check_locals(['header_'], decl.params, False, what)
         elif decl.kind == 'struct' and not decl.is_plain:
-          # Its ToGuest.
+          # Its PayloadWrite, which fills `guest_`.
           self._check_locals(['guest_'], decl.fields, False, what)
 
   def _collect_usage(self):

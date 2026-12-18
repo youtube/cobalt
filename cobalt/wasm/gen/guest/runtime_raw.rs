@@ -24,7 +24,7 @@ use crate::runtime_glue;
 #[link(wasm_import_module = "cobalt_runtime")]
 unsafe extern "C" {
     #[link_name = "take"]
-    pub(crate) fn cobalt_runtime_take(dst: u32, size: u32) -> u32;
+    pub(crate) fn cobalt_runtime_take(dst: u32, size: u32, capacity: u32) -> u32;
 }
 
 // Exports: the Wasm exports of the guest module. These are the run functions

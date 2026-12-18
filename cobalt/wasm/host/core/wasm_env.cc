@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <utility>
 
 #include "base/check.h"
@@ -63,9 +64,6 @@ void WasmEnv::Fault() {
   current_ = nullptr;
   // Every WasmEnvPtr is null from now on (R16.6), and `weak_this_` too.
   weak_factory_.InvalidateWeakPtrs();
-  // If a call from host to guest is in progress, its payload is not taken
-  // any more.
-  export_payload_.Clear();
   // The resources are not told now: this can run inside an import, or inside
   // a call from host to guest.
   task_runner_->PostTask(
@@ -143,6 +141,55 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
   std::unique_ptr<WasmResource> resource = std::move(slot.resource);
   slot.generation = slot.generation == 0xFFFF ? 1 : slot.generation + 1;
   free_resource_slots_.push_back(index);
+}
+
+void WasmEnv::KeepPayloadForTake(size_t size,
+                                 const void* params,
+                                 PayloadWriteFunction write) {
+  DCHECK(is_export_running_);
+  DCHECK(params);
+  DCHECK(write);
+  // The glue comes here only with a payload that does not fit the buffer.
+  DCHECK(size > payload_buffer_capacity_);
+  pending_payload_params_ = params;
+  pending_payload_write_ = write;
+  // A payload is smaller than 4 GB (R13.11). With more, a bug of the host,
+  // the guest gets a size that is too small, and the writer of take stops at
+  // the end of `dst`, with a CHECK.
+  pending_payload_size_ = static_cast<uint32_t>(size);
+}
+
+bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
+  // The guest reads a payload through references to its types, so it gives a
+  // place that is aligned for all of them (R13.13). The host only writes
+  // bytes there.
+  DCHECK(dst % 8 == 0);
+  // A bug of the guest (R13.16): no payload waits, `size` is not its size,
+  // or the buffer is too small for it. A smaller `size` would make the
+  // writer go past `dst`, so the size has to be the same.
+  if (!pending_payload_write_ || size != pending_payload_size_ ||
+      (capacity != 0 && capacity < size)) {
+    Fault();
+    return false;
+  }
+  // The whole buffer is checked now: later payloads are written there with
+  // no check of their own.
+  const base::span<uint8_t> buffer =
+      GuestArray<uint8_t>(dst, std::max(size, capacity));
+  if (buffer.empty()) {
+    return false;  // `dst` is not valid: GuestArray() has reported the fault.
+  }
+  PayloadWriter writer(buffer.first(size));
+  pending_payload_write_(writer, pending_payload_params_);
+  DCHECK(writer.end() == size);
+  // The payload is taken: a second take for it finds none.
+  pending_payload_params_ = nullptr;
+  pending_payload_write_ = nullptr;
+  if (capacity != 0) {
+    payload_buffer_address_ = dst;
+    payload_buffer_capacity_ = capacity;
+  }
+  return true;
 }
 
 // The glue calls the four functions below inside a DCHECK, so they run only

@@ -16,8 +16,8 @@ struct Size {
   uint32_t height;
 };
 
-// Copies the payload of the call in progress into the guest's memory.
-MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+// Writes the payload of the call in progress into the guest's memory.
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size, uint32_t capacity);
 
 // One run function for each callback signature in use.
 MODULE_EXPORT uint32_t run_i(uint32_t id);
