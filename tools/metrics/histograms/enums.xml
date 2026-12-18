@@ -25726,6 +25726,7 @@ Called by update_net_error_codes.py.-->
   <int value="8" label="kCodecHEVC"/>
   <int value="9" label="kCodecDolbyVision"/>
   <int value="10" label="kCodecAV1"/>
+  <int value="11" label="kCodecAV2"/>
 </enum>
 
 <!-- LINT.ThenChange(//media/base/video_codecs.h:VideoCodec) -->
@@ -25785,6 +25786,13 @@ Called by update_net_error_codes.py.-->
   <int value="49" label="VVC Main10 444 Still-picture"/>
   <int value="50" label="VVC Main12 444 Still-picture"/>
   <int value="51" label="VVC Main16 444 Still-picture"/>
+  <int value="52" label="AV2 Main_420_10_IP0"/>
+  <int value="53" label="AV2 Main_420_10_IP1"/>
+  <int value="54" label="AV2 Main_420_10_IP2"/>
+  <int value="55" label="AV2 Main_422_10_IP1"/>
+  <int value="56" label="AV2 Main_444_10_IP1"/>
+  <int value="57" label="AV2 Main_444C_12_IP2"/>
+  <int value="58" label="AV2 Configurable"/>
 </enum>
 
 <!-- LINT.ThenChange(//gpu/config/gpu_info.h:VideoCodecProfile, //media/base/video_codecs.h:VideoCodecProfile) -->
@@ -25806,6 +25814,7 @@ Called by update_net_error_codes.py.-->
   <int value="16" label="V4l2 Video Decoder"/>
   <int value="18" label="OOP Video Decoder"/>
   <int value="19" label="VideoToolbox Video Decoder"/>
+  <int value="20" label="Dav2d Video Decoder"/>
 </enum>
 
 <enum name="VideoEncoderUseCase">
