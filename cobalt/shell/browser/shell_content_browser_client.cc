@@ -48,16 +48,12 @@
 #include "cobalt/shell/common/shell_paths.h"
 #include "cobalt/shell/common/shell_switches.h"
 #include "cobalt/shell/common/url_constants.h"
-#include "components/custom_handlers/protocol_handler_registry.h"
-#include "components/custom_handlers/protocol_handler_throttle.h"
 #include "components/embedder_support/switches.h"
 #include "components/embedder_support/user_agent_utils.h"
 #include "components/metrics/client_info.h"
 #include "components/metrics/metrics_service.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/network_hints/browser/simple_network_hints_handler_impl.h"
-#include "components/performance_manager/embedder/binders.h"
-#include "components/performance_manager/embedder/performance_manager_registry.h"
 #include "components/prefs/json_pref_store.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service_factory.h"
@@ -97,6 +93,7 @@
 #include "services/network/public/mojom/network_service.mojom.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-shared.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "ui/base/ui_base_features.h"
@@ -139,9 +136,6 @@
 namespace content {
 
 namespace {
-
-using PerformanceManagerRegistry =
-    performance_manager::PerformanceManagerRegistry;
 
 // Tests may install their own ShellContentBrowserClient, track the list here.
 // The list is ordered with oldest first and newer ones added after it.
@@ -366,8 +360,6 @@ std::string ShellContentBrowserClient::GetDefaultDownloadName() {
 std::unique_ptr<WebContentsViewDelegate>
 ShellContentBrowserClient::GetWebContentsViewDelegate(
     WebContents* web_contents) {
-  PerformanceManagerRegistry::GetInstance()->MaybeCreatePageNodeForWebContents(
-      web_contents);
   return CreateShellWebContentsViewDelegate(web_contents);
 }
 
@@ -478,13 +470,7 @@ ShellContentBrowserClient::CreateDevToolsManagerDelegate() {
 void ShellContentBrowserClient::ExposeInterfacesToRenderer(
     service_manager::BinderRegistry* registry,
     blink::AssociatedInterfaceRegistry* associated_registry,
-    RenderProcessHost* render_process_host) {
-  PerformanceManagerRegistry::GetInstance()->CreateProcessNode(
-      render_process_host);
-  PerformanceManagerRegistry::GetInstance()
-      ->GetBinders()
-      .ExposeInterfacesToRendererProcess(registry, render_process_host);
-}
+    RenderProcessHost* render_process_host) {}
 
 mojo::Remote<::media::mojom::MediaService>
 ShellContentBrowserClient::RunSecondaryMediaService() {
@@ -501,9 +487,6 @@ ShellContentBrowserClient::RunSecondaryMediaService() {
 void ShellContentBrowserClient::RegisterBrowserInterfaceBindersForFrame(
     RenderFrameHost* render_frame_host,
     mojo::BinderMapWithContext<RenderFrameHost*>* map) {
-  PerformanceManagerRegistry::GetInstance()
-      ->GetBinders()
-      .ExposeInterfacesToRenderFrame(map);
   map->Add<network_hints::mojom::NetworkHintsHandler>(
       base::BindRepeating(&BindNetworkHintsHandler));
 }
