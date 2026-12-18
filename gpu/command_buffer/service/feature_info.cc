@@ -990,8 +990,7 @@ void FeatureInfo::InitializeFeatures(uint32_t complete_fbo_for_workarounds) {
   // untouched.
   if (texture_storage_incompatible_with_bgra && has_texture_storage &&
       (context_type_ == CONTEXT_TYPE_OPENGLES2 ||
-       context_type_ == CONTEXT_TYPE_OPENGLES3 ||
-       context_type_ == CONTEXT_TYPE_OPENGLES31_FOR_TESTING)) {
+       context_type_ == CONTEXT_TYPE_OPENGLES3)) {
     enable_render_buffer_bgra = false;
   }
 #endif  // BUILDFLAG(IS_COBALT)
