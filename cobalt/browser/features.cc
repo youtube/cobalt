@@ -242,10 +242,6 @@ BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
              "CobaltStabilityMetricsDeduplication",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kCobaltStartupPreconnect,
-             "CobaltStartupPreconnect",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kCobaltCodeCacheOptimization,
              "CobaltCodeCacheOptimization",
              base::FEATURE_DISABLED_BY_DEFAULT);
