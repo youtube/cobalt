@@ -371,12 +371,8 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 
  public:
   static base::TimeDelta GetTrimPrepaintTilesDelay();
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
-  // Android is excluded pending Android TV verification.
-  static constexpr base::TimeDelta kDelayBeforeTimeReclaim = base::Seconds(3);
-#else
+  static base::TimeDelta GetDelayBeforeTimeReclaim();
   static constexpr base::TimeDelta kDelayBeforeTimeReclaim = base::Minutes(5);
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
  private:
   void InsertNodesForRasterTask(TileTask* raster_task,
