@@ -464,6 +464,14 @@ BASE_FEATURE(kCobaltBypassResourceLoadScheduler,
              "CobaltBypassResourceLoadScheduler",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Defers creating a PaintImageGenerator in DeferredImageDecoder while an image
+// is still incomplete and has no fully received frames, avoiding premature
+// partial RGBA decodes so completed images stay eligible for multi-plane YUV
+// decoding.
+BASE_FEATURE(kCobaltDeferIncompleteImageDecode,
+             "CobaltDeferIncompleteImageDecode",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end
 // devices so that shelf tracks and carousels are promoted to dedicated
 // hardware-composited cc::PictureLayers rather than triggering CPU repaints.
