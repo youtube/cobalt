@@ -623,6 +623,14 @@ jobs:
         uses: ./.github/actions/api_leak_detector
         if: inputs.run_api_leak_detector
 
+      - name: Run Binary Size & GN Path Guardrail
+        uses: ./.github/actions/binary_size_guardrail
+        if: >-
+          matrix.config == 'gold' &&
+          (matrix.platform == 'evergreen-arm-hardfp-rdk' ||
+           matrix.platform == 'android-arm' ||
+           matrix.platform == 'android-arm64')
+
       - name: Run Symbolize Tests
         uses: ./.github/actions/symbolize_test
         if: matrix.platform == 'linux-x64x11' && matrix.config == 'devel'

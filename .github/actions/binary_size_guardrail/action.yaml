@@ -1,0 +1,32 @@
+name: Binary Size & GN Path Guardrail
+description: >-
+  Runs fast severed-target `gn path` checks and records shipped compressed
+  artifact and ELF section sizes on an already-built `gold` output directory.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run GN Path Guardrail and Measure Gold Sizes
+      shell: bash
+      env:
+        PLATFORM: ${{ matrix.platform }}
+        CONFIG: ${{ matrix.config }}
+      run: |
+        set -euo pipefail
+        export PATH="${PWD}/cobalt/src/buildtools/linux64:${PWD}/cobalt/src/third_party/depot_tools:${PATH}"
+        python3 cobalt/src/cobalt/tools/binary_size/check_size_guardrails.py \
+          --src-dir cobalt/src \
+          --out-dir "cobalt/src/out/${PLATFORM}_${CONFIG}" \
+          --platform "${PLATFORM}" \
+          --manifest cobalt/src/cobalt/tools/binary_size/size_guardrails.json \
+          --summary-file "${GITHUB_STEP_SUMMARY}" \
+          --json-output "cobalt/src/out/${PLATFORM}_${CONFIG}/binary_size_report.json" \
+          --strict
+    - name: Upload Binary Size Report
+      if: always()
+      uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+      with:
+        name: binary-size-report-${{ matrix.platform }}_${{ matrix.config }}
+        path: cobalt/src/out/${{ matrix.platform }}_${{ matrix.config }}/binary_size_report.json
+        if-no-files-found: ignore
+        retention-days: 14
