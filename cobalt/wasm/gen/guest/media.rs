@@ -351,6 +351,7 @@ pub struct CobaltMediaAudioStreamInfo<'a> {
 // that names no codec.
 // MODULE_IMPORT bool can_play_mime_and_key_system(string mime,
 //                                                 string key_system);
+#[inline]
 pub fn cobalt_media_can_play_mime_and_key_system(mime: &str, key_system: &str) -> bool {
     media_glue::cobalt_media_can_play_mime_and_key_system(mime, key_system)
 }
@@ -358,12 +359,14 @@ pub fn cobalt_media_can_play_mime_and_key_system(mime: &str, key_system: &str) -
 // Says whether the player can go from a stream of `current_mime` to one of
 // `new_mime` without being made again.
 // MODULE_IMPORT bool can_change_type(string current_mime, string new_mime);
+#[inline]
 pub fn cobalt_media_can_change_type(current_mime: &str, new_mime: &str) -> bool {
     media_glue::cobalt_media_can_change_type(current_mime, new_mime)
 }
 
 // Gives the number of audio outputs of the device. It is at least 1.
 // MODULE_IMPORT int32_t get_audio_output_count();
+#[inline]
 pub fn cobalt_media_get_audio_output_count() -> i32 {
     media_glue::cobalt_media_get_audio_output_count()
 }
@@ -372,6 +375,7 @@ pub fn cobalt_media_get_audio_output_count() -> i32 {
 // result is false if the device has no such output, or can't tell.
 // MODULE_IMPORT bool get_audio_configuration(
 //     int32_t output_index, AudioConfiguration* configuration);
+#[inline]
 pub fn cobalt_media_get_audio_configuration(
     output_index: i32,
     configuration: &mut CobaltMediaAudioConfiguration,
@@ -382,6 +386,7 @@ pub fn cobalt_media_get_audio_configuration(
 // The media stack allocates more memory for media buffers in units of this
 // many bytes. 0: it allocates as much as it needs each time.
 // MODULE_IMPORT int32_t get_buffer_allocation_unit();
+#[inline]
 pub fn cobalt_media_get_buffer_allocation_unit() -> i32 {
     media_glue::cobalt_media_get_buffer_allocation_unit()
 }
@@ -389,6 +394,7 @@ pub fn cobalt_media_get_buffer_allocation_unit() -> i32 {
 // The most memory, in bytes, that the audio buffers of a media source use
 // before buffers are evicted.
 // MODULE_IMPORT int32_t get_audio_buffer_budget();
+#[inline]
 pub fn cobalt_media_get_audio_buffer_budget() -> i32 {
     media_glue::cobalt_media_get_audio_buffer_budget()
 }
@@ -396,6 +402,7 @@ pub fn cobalt_media_get_audio_buffer_budget() -> i32 {
 // When the buffers of a source buffer are longer than this, in microseconds,
 // buffers are evicted.
 // MODULE_IMPORT int64_t get_buffer_garbage_collection_duration_threshold();
+#[inline]
 pub fn cobalt_media_get_buffer_garbage_collection_duration_threshold() -> i64 {
     media_glue::cobalt_media_get_buffer_garbage_collection_duration_threshold()
 }
@@ -403,6 +410,7 @@ pub fn cobalt_media_get_buffer_garbage_collection_duration_threshold() -> i64 {
 // The memory for media buffers, in bytes, that is allocated when the system
 // starts. It can be 0.
 // MODULE_IMPORT int32_t get_initial_buffer_capacity();
+#[inline]
 pub fn cobalt_media_get_initial_buffer_capacity() -> i32 {
     media_glue::cobalt_media_get_initial_buffer_capacity()
 }
@@ -410,6 +418,7 @@ pub fn cobalt_media_get_initial_buffer_capacity() -> i32 {
 // Whether the pool of media buffers is allocated when it is needed, and
 // given back to the system when no media buffer is in use.
 // MODULE_IMPORT bool is_buffer_pool_allocate_on_demand();
+#[inline]
 pub fn cobalt_media_is_buffer_pool_allocate_on_demand() -> bool {
     media_glue::cobalt_media_is_buffer_pool_allocate_on_demand()
 }
@@ -421,6 +430,7 @@ pub fn cobalt_media_is_buffer_pool_allocate_on_demand() -> bool {
 //                                               int32_t resolution_width,
 //                                               int32_t resolution_height,
 //                                               int32_t bits_per_pixel);
+#[inline]
 pub fn cobalt_media_get_video_buffer_budget(
     codec: CobaltMediaVideoCodec,
     resolution_width: i32,

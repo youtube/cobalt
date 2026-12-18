@@ -2366,6 +2366,7 @@ A typedef of a number type is an alias: `typedef int64_t Timestamp;` of `system`
 
 *Example.* The function of `MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat, TimerCallback callback);` of `system` (10.1), from `cobalt/wasm/gen/guest/system.rs`:
 ```rust
+#[inline]
 pub fn cobalt_system_set_timer(
     delay_ms: u32,
     repeat: bool,
@@ -2552,7 +2553,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 **Imports**
 
-- **R17.35** The body of the function of an import in `<interface>.rs` (R17.12) is one call: it calls the glue function of the same name, with the same arguments. The glue function calls the Wasm import (R17.25) with the raw arguments of this table, and returns the result: `result_ != 0` for `bool`, `E(result_)` for an enum `E`, `result_ as i32` or `result_ as i64` for a signed number, whose raw type differs, and the number itself otherwise.
+- **R17.35** The body of the function of an import in `<interface>.rs` (R17.12) is one call: it calls the glue function of the same name, with the same arguments. Both functions have `#[inline]`: the compiler can then put their code where app code calls the function, also when the app's crate is built without link-time optimization, and the app code then calls the Wasm import itself. The glue function calls the Wasm import (R17.25) with the raw arguments of this table, and returns the result: `result_ != 0` for `bool`, `E(result_)` for an enum `E`, `result_ as i32` or `result_ as i64` for a signed number, whose raw type differs, and the number itself otherwise.
 
 | IDL parameter `p` | Raw arguments |
 |---|---|
@@ -2569,6 +2570,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 *Example.* The glue function of `set_timer` of `system` (17.4), from `cobalt/wasm/gen/guest/system_glue.rs`. It passes the number as it is, the `bool` as `repeat as u32` and the callback as `callback.id`, and its result needs no conversion:
 ```rust
+#[inline]
 pub(crate) fn cobalt_system_set_timer(
     delay_ms: u32,
     repeat: bool,

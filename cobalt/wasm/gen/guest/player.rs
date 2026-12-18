@@ -299,6 +299,7 @@ impl CobaltPlayerErrorCallback {
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
 //                             ErrorCallback error_callback);
+#[inline]
 pub fn cobalt_player_create(
     buffer_store: CobaltRuntimeHandle,
     drm_system: CobaltRuntimeHandle,
@@ -334,6 +335,7 @@ pub fn cobalt_player_create(
 // MODULE_IMPORT OutputMode get_preferred_output_mode(
 //     Handle drm_system, media::AudioStreamInfo audio_stream_info,
 //     media::VideoStreamInfo video_stream_info, OutputMode output_mode);
+#[inline]
 pub fn cobalt_player_get_preferred_output_mode(
     drm_system: CobaltRuntimeHandle,
     audio_stream_info: &CobaltMediaAudioStreamInfo<'_>,
@@ -351,6 +353,7 @@ pub fn cobalt_player_get_preferred_output_mode(
 // Destroys a player, with everything that it has. No callback of the player
 // runs after it, and the handle is not one of a player any more.
 // MODULE_IMPORT void destroy(Handle player);
+#[inline]
 pub fn cobalt_player_destroy(player: CobaltRuntimeHandle) {
     player_glue::cobalt_player_destroy(player)
 }
@@ -365,6 +368,7 @@ pub fn cobalt_player_destroy(player: CobaltRuntimeHandle) {
 // them. A seek can come before an earlier one has ended. A timestamp below 0
 // counts as 0.
 // MODULE_IMPORT void seek(Handle player, int64_t seek_to_timestamp);
+#[inline]
 pub fn cobalt_player_seek(player: CobaltRuntimeHandle, seek_to_timestamp: i64) {
     player_glue::cobalt_player_seek(player, seek_to_timestamp)
 }
@@ -378,6 +382,7 @@ pub fn cobalt_player_seek(player: CobaltRuntimeHandle, seek_to_timestamp: i64) {
 // enum, or if the player was made with no audio track.
 // MODULE_IMPORT void update_audio_stream_info(
 //     Handle player, media::AudioStreamInfo stream_info);
+#[inline]
 pub fn cobalt_player_update_audio_stream_info(
     player: CobaltRuntimeHandle,
     stream_info: &CobaltMediaAudioStreamInfo<'_>,
@@ -389,6 +394,7 @@ pub fn cobalt_player_update_audio_stream_info(
 // on, as update_audio_stream_info() does for audio.
 // MODULE_IMPORT void update_video_stream_info(
 //     Handle player, media::VideoStreamInfo stream_info);
+#[inline]
 pub fn cobalt_player_update_video_stream_info(
     player: CobaltRuntimeHandle,
     stream_info: &CobaltMediaVideoStreamInfo<'_>,
@@ -409,6 +415,7 @@ pub fn cobalt_player_update_video_stream_info(
 // audio stream was written. The player plays nothing after an error.
 // MODULE_IMPORT void write_audio_samples(Handle player,
 //                                        ARRAY(AudioSample) samples);
+#[inline]
 pub fn cobalt_player_write_audio_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerAudioSample<'_>],
@@ -421,6 +428,7 @@ pub fn cobalt_player_write_audio_samples(
 // more than one element, or one whose type is not of the enum.
 // MODULE_IMPORT void write_video_samples(Handle player,
 //                                        ARRAY(VideoSample) samples);
+#[inline]
 pub fn cobalt_player_write_video_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerVideoSample<'_>],
@@ -433,6 +441,7 @@ pub fn cobalt_player_write_video_samples(
 // of seek() undoes it, as it does the samples that were written.
 // MODULE_IMPORT void write_end_of_stream(Handle player,
 //                                        media::Type media_type);
+#[inline]
 pub fn cobalt_player_write_end_of_stream(player: CobaltRuntimeHandle, media_type: CobaltMediaType) {
     player_glue::cobalt_player_write_end_of_stream(player, media_type)
 }
@@ -447,6 +456,7 @@ pub fn cobalt_player_write_end_of_stream(player: CobaltRuntimeHandle, media_type
 // then on.
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,
 //                               int32_t y, int32_t width, int32_t height);
+#[inline]
 pub fn cobalt_player_set_bounds(
     player: CobaltRuntimeHandle,
     z_index: i32,
@@ -462,6 +472,7 @@ pub fn cobalt_player_set_bounds(
 // A rate below 0.0 counts as 0.0, and a rate above 16.0 as 16.0. The result
 // is false if the player can't play at that rate.
 // MODULE_IMPORT bool set_playback_rate(Handle player, double playback_rate);
+#[inline]
 pub fn cobalt_player_set_playback_rate(player: CobaltRuntimeHandle, playback_rate: f64) -> bool {
     player_glue::cobalt_player_set_playback_rate(player, playback_rate)
 }
@@ -469,6 +480,7 @@ pub fn cobalt_player_set_playback_rate(player: CobaltRuntimeHandle, playback_rat
 // Sets the volume of the player, from 0.0, which is silent, to 1.0. A
 // volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0.
 // MODULE_IMPORT void set_volume(Handle player, double volume);
+#[inline]
 pub fn cobalt_player_set_volume(player: CobaltRuntimeHandle, volume: f64) {
     player_glue::cobalt_player_set_volume(player, volume)
 }
@@ -476,6 +488,7 @@ pub fn cobalt_player_set_volume(player: CobaltRuntimeHandle, volume: f64) {
 // Gives the state of the playback as it is now. It is cheap, and can be
 // called often. The info is all zeros if the player has had an error.
 // MODULE_IMPORT void get_info(Handle player, Info* info);
+#[inline]
 pub fn cobalt_player_get_info(player: CobaltRuntimeHandle, info: &mut CobaltPlayerInfo) {
     player_glue::cobalt_player_get_info(player, info)
 }

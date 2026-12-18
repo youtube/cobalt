@@ -257,7 +257,11 @@ class RustEmitter:
       for decl in interface.imports:
         file.use('crate::' + glue)
         body += [''] + c.comment_lines(decl.doc) + c.echo(decl.text)
+        # `#[inline]`, here and on the glue function: an app crate that is
+        # built without link-time optimization then calls the Wasm import
+        # itself (R17.35).
         body += [
+            '#[inline]',
             'pub fn %s(%s)%s {' %
             (m.function_name(decl), file.params(decl), file.result(decl)),
             '%s::%s(%s)' % (glue, m.function_name(decl), ', '.join(
@@ -636,6 +640,7 @@ class RustEmitter:
     call = 'unsafe { %s::%s(%s) }' % (raw, m.function_name(decl),
                                       ', '.join(arguments))
     lines = c.echo(decl.text)
+    lines.append('#[inline]')
     lines.append('pub(crate) fn %s(%s)%s {' %
                  (m.function_name(decl), file.params(decl), file.result(decl)))
     if rules:

@@ -61,6 +61,7 @@ pub struct CobaltBufferStoreBuffer<'a> {
 // stores that exist are, together, at most the buffer budget of the
 // platform, for the audio and for the largest video that it can play.
 // MODULE_IMPORT Handle create(int32_t max_size);
+#[inline]
 pub fn cobalt_buffer_store_create(max_size: i32) -> CobaltRuntimeHandle {
     buffer_store_glue::cobalt_buffer_store_create(max_size)
 }
@@ -69,6 +70,7 @@ pub fn cobalt_buffer_store_create(max_size: i32) -> CobaltRuntimeHandle {
 // buffer store any more. A player that was made with the store plays the
 // samples that were written to it, and no more samples can be written to it.
 // MODULE_IMPORT void destroy(Handle buffer_store);
+#[inline]
 pub fn cobalt_buffer_store_destroy(buffer_store: CobaltRuntimeHandle) {
     buffer_store_glue::cobalt_buffer_store_destroy(buffer_store)
 }
@@ -82,6 +84,7 @@ pub fn cobalt_buffer_store_destroy(buffer_store: CobaltRuntimeHandle) {
 // MODULE_IMPORT uint32_t add_buffers(Handle buffer_store,
 //                                    ARRAY(Buffer) buffers,
 //                                    ARRAY(BufferId)* ids);
+#[inline]
 pub fn cobalt_buffer_store_add_buffers(
     buffer_store: CobaltRuntimeHandle,
     buffers: &[CobaltBufferStoreBuffer<'_>],
@@ -96,6 +99,7 @@ pub fn cobalt_buffer_store_add_buffers(
 // An id that is not the id of a buffer of the store is passed over.
 // MODULE_IMPORT void remove_buffers(Handle buffer_store,
 //                                   ARRAY(BufferId) buffers);
+#[inline]
 pub fn cobalt_buffer_store_remove_buffers(
     buffer_store: CobaltRuntimeHandle,
     buffers: &[CobaltBufferStoreBufferId],
@@ -107,6 +111,7 @@ pub fn cobalt_buffer_store_remove_buffers(
 // for a buffer that has at most `max_size` less this, if it has fewer than
 // 1,048,576 buffers.
 // MODULE_IMPORT int32_t get_bytes_in_use(Handle buffer_store);
+#[inline]
 pub fn cobalt_buffer_store_get_bytes_in_use(buffer_store: CobaltRuntimeHandle) -> i32 {
     buffer_store_glue::cobalt_buffer_store_get_bytes_in_use(buffer_store)
 }

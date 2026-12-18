@@ -42,12 +42,14 @@ impl Drop for CobaltSystemTimerCallback {
 // ---- Imports ----
 
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
+#[inline]
 pub(crate) fn cobalt_system_monotonic_time(time: &mut CobaltSystemTimestamp) {
     // SAFETY: the addresses are valid for the call (R12.5, R12.6).
     unsafe { system_raw::cobalt_system_monotonic_time(time as *mut CobaltSystemTimestamp as u32) }
 }
 
 // MODULE_IMPORT void wall_time(Timestamp* time);
+#[inline]
 pub(crate) fn cobalt_system_wall_time(time: &mut CobaltSystemTimestamp) {
     // SAFETY: the addresses are valid for the call (R12.5, R12.6).
     unsafe { system_raw::cobalt_system_wall_time(time as *mut CobaltSystemTimestamp as u32) }
@@ -55,6 +57,7 @@ pub(crate) fn cobalt_system_wall_time(time: &mut CobaltSystemTimestamp) {
 
 // MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
 //                                TimerCallback callback);
+#[inline]
 pub(crate) fn cobalt_system_set_timer(
     delay_ms: u32,
     repeat: bool,
@@ -64,6 +67,7 @@ pub(crate) fn cobalt_system_set_timer(
 }
 
 // MODULE_IMPORT void cancel_timer(Handle timer);
+#[inline]
 pub(crate) fn cobalt_system_cancel_timer(timer: CobaltRuntimeHandle) {
     unsafe { system_raw::cobalt_system_cancel_timer(timer) }
 }

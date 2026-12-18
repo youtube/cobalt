@@ -63,6 +63,7 @@ impl CobaltMediaAudioStreamInfo<'_> {
 
 // MODULE_IMPORT bool can_play_mime_and_key_system(string mime,
 //                                                 string key_system);
+#[inline]
 pub(crate) fn cobalt_media_can_play_mime_and_key_system(mime: &str, key_system: &str) -> bool {
     // SAFETY: the addresses are valid for the call (R12.4, R12.5).
     let result_ = unsafe {
@@ -77,6 +78,7 @@ pub(crate) fn cobalt_media_can_play_mime_and_key_system(mime: &str, key_system: 
 }
 
 // MODULE_IMPORT bool can_change_type(string current_mime, string new_mime);
+#[inline]
 pub(crate) fn cobalt_media_can_change_type(current_mime: &str, new_mime: &str) -> bool {
     // SAFETY: the addresses are valid for the call (R12.4, R12.5).
     let result_ = unsafe {
@@ -91,6 +93,7 @@ pub(crate) fn cobalt_media_can_change_type(current_mime: &str, new_mime: &str) -
 }
 
 // MODULE_IMPORT int32_t get_audio_output_count();
+#[inline]
 pub(crate) fn cobalt_media_get_audio_output_count() -> i32 {
     let result_ = unsafe { media_raw::cobalt_media_get_audio_output_count() };
     result_ as i32
@@ -98,6 +101,7 @@ pub(crate) fn cobalt_media_get_audio_output_count() -> i32 {
 
 // MODULE_IMPORT bool get_audio_configuration(
 //     int32_t output_index, AudioConfiguration* configuration);
+#[inline]
 pub(crate) fn cobalt_media_get_audio_configuration(
     output_index: i32,
     configuration: &mut CobaltMediaAudioConfiguration,
@@ -113,18 +117,21 @@ pub(crate) fn cobalt_media_get_audio_configuration(
 }
 
 // MODULE_IMPORT int32_t get_buffer_allocation_unit();
+#[inline]
 pub(crate) fn cobalt_media_get_buffer_allocation_unit() -> i32 {
     let result_ = unsafe { media_raw::cobalt_media_get_buffer_allocation_unit() };
     result_ as i32
 }
 
 // MODULE_IMPORT int32_t get_audio_buffer_budget();
+#[inline]
 pub(crate) fn cobalt_media_get_audio_buffer_budget() -> i32 {
     let result_ = unsafe { media_raw::cobalt_media_get_audio_buffer_budget() };
     result_ as i32
 }
 
 // MODULE_IMPORT int64_t get_buffer_garbage_collection_duration_threshold();
+#[inline]
 pub(crate) fn cobalt_media_get_buffer_garbage_collection_duration_threshold() -> i64 {
     let result_ =
         unsafe { media_raw::cobalt_media_get_buffer_garbage_collection_duration_threshold() };
@@ -132,12 +139,14 @@ pub(crate) fn cobalt_media_get_buffer_garbage_collection_duration_threshold() ->
 }
 
 // MODULE_IMPORT int32_t get_initial_buffer_capacity();
+#[inline]
 pub(crate) fn cobalt_media_get_initial_buffer_capacity() -> i32 {
     let result_ = unsafe { media_raw::cobalt_media_get_initial_buffer_capacity() };
     result_ as i32
 }
 
 // MODULE_IMPORT bool is_buffer_pool_allocate_on_demand();
+#[inline]
 pub(crate) fn cobalt_media_is_buffer_pool_allocate_on_demand() -> bool {
     let result_ = unsafe { media_raw::cobalt_media_is_buffer_pool_allocate_on_demand() };
     result_ != 0
@@ -147,6 +156,7 @@ pub(crate) fn cobalt_media_is_buffer_pool_allocate_on_demand() -> bool {
 //                                               int32_t resolution_width,
 //                                               int32_t resolution_height,
 //                                               int32_t bits_per_pixel);
+#[inline]
 pub(crate) fn cobalt_media_get_video_buffer_budget(
     codec: CobaltMediaVideoCodec,
     resolution_width: i32,
