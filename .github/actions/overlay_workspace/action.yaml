@@ -204,17 +204,23 @@ runs:
         SRC_DIR="/runner-cache/golden-workspace/src"
         GCLIENT_DIR="/runner-cache/golden-workspace/gclient/${TARGET_OS}"
         lower_dirs=()
+        gclient_mounted=false
 
-        if [ -d "${GCLIENT_DIR}" ]; then
-          if cmp -s DEPS "${GCLIENT_DIR}/src/DEPS"; then
-            lower_dirs+=("${GCLIENT_DIR}")
-          else
-            echo "Notice: DEPS differs from the golden gclient snapshot. Skipping gclient overlay."
-          fi
-        fi
+        # Put SRC_DIR above GCLIENT_DIR so src/DEPS always matches src/.git HEAD,
+        # and only mount GCLIENT_DIR when SRC_DIR/src/.git is present (otherwise
+        # checkout removes cobalt/src and leaves an opaque whiteout).
         if [ -d "${SRC_DIR}/src/.git" ]; then
           lower_dirs+=("${SRC_DIR}")
+          if [ -d "${GCLIENT_DIR}" ]; then
+            if cmp -s DEPS "${GCLIENT_DIR}/src/DEPS"; then
+              lower_dirs+=("${GCLIENT_DIR}")
+              gclient_mounted=true
+            else
+              echo "Notice: DEPS differs from the golden gclient snapshot. Skipping gclient overlay."
+            fi
+          fi
         fi
+        echo "GOLDEN_GCLIENT_MOUNTED=${gclient_mounted}" >> "${GITHUB_ENV}"
 
         if [ "${#lower_dirs[@]}" -ge 1 ]; then
           lower_dir=$(IFS=:; echo "${lower_dirs[*]}")

@@ -136,7 +136,7 @@ runs:
         deps_match=false
         LOWER_DIR="/runner-cache/golden-workspace/gclient/${TARGET_OS:-linux}"
 
-        if cmp -s "${LOWER_DIR}/src/DEPS" src/DEPS && cmp -s "${LOWER_DIR}/.gclient" .gclient; then
+        if [[ "${GOLDEN_GCLIENT_MOUNTED:-}" == "true" ]] && cmp -s "${LOWER_DIR}/src/DEPS" src/DEPS && cmp -s "${LOWER_DIR}/.gclient" .gclient; then
           echo "Golden workspace DEPS and .gclient match. Skipping gclient sync."
           deps_match=true
         fi
