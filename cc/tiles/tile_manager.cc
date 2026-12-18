@@ -18,6 +18,7 @@
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
@@ -449,7 +450,7 @@ void TileManager::ScheduleReduceTileMemoryWhenIdle(
   }
 
   has_pending_idle_task_ = true;
-  base::TimeDelta delay = kDelayBeforeTimeReclaim - time_since_last_active;
+  base::TimeDelta delay = GetDelayBeforeTimeReclaim() - time_since_last_active;
 
   TaskRunnerWithOverride()->PostDelayedTask(
       FROM_HERE,
@@ -459,7 +460,26 @@ void TileManager::ScheduleReduceTileMemoryWhenIdle(
 }
 
 // static
+base::TimeDelta TileManager::GetDelayBeforeTimeReclaim() {
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim)) {
+    return base::Seconds(3);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+  return kDelayBeforeTimeReclaim;
+}
+
+// static
 base::TimeDelta TileManager::GetTrimPrepaintTilesDelay() {
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim) &&
+      base::GetFieldTrialParamValueByFeature(
+          ::features::kSmallerInterestArea,
+          ::features::kReclaimDelayInSeconds.name)
+          .empty()) {
+    return base::Seconds(2);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   return base::Seconds(::features::kReclaimDelayInSeconds.Get());
 }
 
@@ -490,7 +510,7 @@ void TileManager::ReduceTileMemoryWhenIdle() {
   base::TimeDelta time_since_last_active =
       NowWithOverride() - last_active_time_;
 
-  if (time_since_last_active < kDelayBeforeTimeReclaim) {
+  if (time_since_last_active < GetDelayBeforeTimeReclaim()) {
     ScheduleReduceTileMemoryWhenIdle(time_since_last_active);
     return;
   }
@@ -535,9 +555,19 @@ void TileManager::TrimPrepaintTiles() {
     // practice, as of 2023, the memory policy generally doesn't allow tiles are
     // not in the SOON bin to be rasterized anyway, but this is to ensure that
     // we are not wasting CPU and GPU time.
+#if BUILDFLAG(IS_COBALT)
+    const TilePriority::PriorityBin trim_bin_threshold =
+        base::FeatureList::IsEnabled(features::kCobaltLivingRoomTileReclaim)
+            ? TilePriority::NOW
+            : TilePriority::SOON;
+    bool eligible =
+        prioritized_tile.priority().priority_bin > trim_bin_threshold &&
+        TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());
+#else
     bool eligible =
         prioritized_tile.priority().priority_bin > TilePriority::SOON &&
         TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());
+#endif  // BUILDFLAG(IS_COBALT)
     if (!eligible) {
       continue;
     }

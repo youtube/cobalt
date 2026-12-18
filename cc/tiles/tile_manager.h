@@ -23,6 +23,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/target_color_params.h"
@@ -370,6 +371,7 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 
  public:
   static base::TimeDelta GetTrimPrepaintTilesDelay();
+  static base::TimeDelta GetDelayBeforeTimeReclaim();
   static constexpr base::TimeDelta kDelayBeforeTimeReclaim = base::Minutes(5);
 
  private:

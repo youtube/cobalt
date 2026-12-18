@@ -3011,13 +3011,13 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesAreDroppedWhenIdle) {
   EXPECT_TRUE(task_runner->HasPendingTask());
 
   // Too soon.
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   prepaint_tiles =
       count_prepaint_tiles(host_impl()->tile_manager()->AllTilesForTesting());
   EXPECT_GT(prepaint_tiles, 0);
   EXPECT_TRUE(task_runner->HasPendingTask());
 
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
 
   // Prepaint tiles are dropped.
   prepaint_tiles =
@@ -3107,9 +3107,9 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesContinuousIdleTime) {
 
   EXPECT_TRUE(task_runner->HasPendingTask());
   // Not enough continuous idle time.
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   prepare_tiles();
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   // A task has been re-posted.
   EXPECT_TRUE(task_runner->HasPendingTask());
 
@@ -3117,7 +3117,7 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesContinuousIdleTime) {
       count_prepaint_tiles(host_impl()->tile_manager()->AllTilesForTesting());
   EXPECT_EQ(after_prepaint_tiles, before_prepaint_tiles);
 
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   EXPECT_EQ(0, count_prepaint_tiles(
                    host_impl()->tile_manager()->AllTilesForTesting()));
   // No task is posted when there is nothing to do.
@@ -4710,6 +4710,93 @@ TEST_F(CobaltTileManagerLookaheadTest,
   EXPECT_TRUE(seen_non_drawing_visible_now);
 }
 #endif  // BUILDFLAG(IS_COBALT)
+
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// User journey: During YouTube TV browse/watch transitions on non-Android
+// Cobalt, stale SOON/EVENTUALLY prepaint tiles and unused pool resources
+// are reclaimed promptly under ALLOW_ABSOLUTE_MINIMUM when
+// CobaltLivingRoomTileReclaim is enabled.
+TEST_F(TileManagerTileReclaimTest,
+       CobaltConfiguresPoolExpirationAndTrimsSoonTilesUnderMinimumPolicy) {
+  base::test::ScopedFeatureList scoped_feature_list{
+      features::kReclaimOldPrepaintTiles};
+  ASSERT_TRUE(host_impl()->resource_pool());
+  EXPECT_EQ(
+      base::Seconds(1),
+      host_impl()->resource_pool()->resource_expiration_delay_for_testing());
+  EXPECT_EQ(base::Seconds(3), TileManager::GetDelayBeforeTimeReclaim());
+  EXPECT_EQ(base::Seconds(2), TileManager::GetTrimPrepaintTilesDelay());
+
+  gfx::Rect viewport{100, 100, 100, 100};
+  GlobalStateThatImpactsTilePriority global_tile_state =
+      host_impl()->global_tile_state();
+  host_impl()->active_tree()->SetDeviceViewportRect(viewport);
+  MakeFrame(global_tile_state);
+
+  bool had_soon_tiles = false;
+  for (auto eviction_queue = host_impl()->BuildEvictionQueue(
+           host_impl()->global_tile_state().tree_priority);
+       !eviction_queue->IsEmpty(); eviction_queue->Pop()) {
+    const auto& tile = eviction_queue->Top();
+    had_soon_tiles |= tile.priority().priority_bin == TilePriority::SOON &&
+                      tile.tile()->draw_info().IsReadyToDraw();
+  }
+  ASSERT_TRUE(had_soon_tiles);
+
+  // Switch to Cobalt's ALLOW_ABSOLUTE_MINIMUM policy and advance two trim
+  // cycles: both SOON and EVENTUALLY tiles must be reclaimed, leaving only NOW.
+  global_tile_state.memory_limit_policy =
+      TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM;
+  MakeFrame(global_tile_state);
+  task_runner()->FastForwardBy(TileManager::GetTrimPrepaintTilesDelay());
+  task_runner()->FastForwardBy(TileManager::GetTrimPrepaintTilesDelay());
+
+  bool checked_any_tiles = false;
+  for (auto eviction_queue = host_impl()->BuildEvictionQueue(
+           host_impl()->global_tile_state().tree_priority);
+       !eviction_queue->IsEmpty(); eviction_queue->Pop()) {
+    const auto& tile = eviction_queue->Top();
+    EXPECT_EQ(TilePriority::NOW, tile.priority().priority_bin);
+    checked_any_tiles = true;
+  }
+  EXPECT_TRUE(checked_any_tiles);
+}
+
+// User journey: Disabling CobaltLivingRoomTileReclaim via Finch/CLI
+// restores upstream ResourcePool::kDefaultExpirationDelay.
+class TileManagerLivingRoomTileReclaimDisabledTest
+    : public TileManagerTileReclaimTest {
+ public:
+  TileManagerLivingRoomTileReclaimDisabledTest() {
+    disabled_feature_.InitAndDisableFeature(
+        features::kCobaltLivingRoomTileReclaim);
+  }
+
+ private:
+  base::test::ScopedFeatureList disabled_feature_;
+};
+
+TEST_F(TileManagerLivingRoomTileReclaimDisabledTest,
+       KillswitchRestoresDefaultExpiration) {
+  ASSERT_TRUE(host_impl()->resource_pool());
+  EXPECT_EQ(
+      ResourcePool::kDefaultExpirationDelay,
+      host_impl()->resource_pool()->resource_expiration_delay_for_testing());
+  EXPECT_EQ(TileManager::kDelayBeforeTimeReclaim,
+            TileManager::GetDelayBeforeTimeReclaim());
+  EXPECT_EQ(base::Seconds(30), TileManager::GetTrimPrepaintTilesDelay());
+}
+
+TEST_F(TileManagerTileReclaimTest,
+       ExplicitReclaimDelayParamOverridesLivingRoomDefault) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{features::kCobaltLivingRoomTileReclaim, {}},
+       {features::kSmallerInterestArea, {{"reclaim_delay_s", "15"}}}},
+      {});
+  EXPECT_EQ(base::Seconds(15), TileManager::GetTrimPrepaintTilesDelay());
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 }  // namespace cc
