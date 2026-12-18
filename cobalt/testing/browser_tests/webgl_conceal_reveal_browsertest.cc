@@ -14,6 +14,7 @@
 
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/location.h"
 #include "base/run_loop.h"
 #include "base/test/bind.h"
@@ -34,6 +35,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/ipc/common/memory_stats.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "services/viz/privileged/mojom/gl/gpu_service.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -178,11 +180,18 @@ class WebGLConcealRevealBrowserTest : public content::ContentBrowserTest {
             return;
           }
           gpu_host->gpu_service()->GetVideoMemoryUsageStats(
-              base::BindLambdaForTesting(
-                  [&](const gpu::VideoMemoryUsageStats&) {
-                    flushed = true;
+              mojo::WrapCallbackWithDropHandler(
+                  base::OnceCallback<void(const gpu::VideoMemoryUsageStats&)>(
+                      base::BindLambdaForTesting(
+                          [&](const gpu::VideoMemoryUsageStats&) {
+                            flushed = true;
+                            loop.Quit();
+                          })),
+                  base::BindLambdaForTesting([&]() {
+                    ADD_FAILURE()
+                        << "GetVideoMemoryUsageStats callback was dropped";
                     loop.Quit();
-                  }));
+                  })));
         }));
     loop.Run();
     return flushed;

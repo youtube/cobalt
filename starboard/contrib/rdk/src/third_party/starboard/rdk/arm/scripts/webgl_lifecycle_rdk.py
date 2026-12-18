@@ -55,7 +55,7 @@ except ImportError:
 
 ADB = os.environ.get("ADB", "adb")
 CDP_PORT = 9222  # Remote debugging port on the device.
-# Host port forwarded to the device CDP port (differs when tunneling adb).
+# Local host port forwarded to the device CDP port.
 CDP_HOST_PORT = CDP_PORT
 AQUARIUM = "https://webglsamples.org/aquarium/aquarium.html?numFish=100"
 YOUTUBE = "https://www.youtube.com/tv"
@@ -106,20 +106,28 @@ STATUS_JS = r"""JSON.stringify((() => {
 })())"""
 
 
+def _rpc_ok(resp):
+    return isinstance(resp, dict) and "result" in resp and "error" not in resp
+
+
 class Device:
     def __init__(self, serial):
         self.serial = serial
+        self._forwarded_port = None
 
-    def sh(self, cmd, timeout=60):
+    def sh(self, cmd, timeout=60, check=False):
         return subprocess.run([ADB, "-s", self.serial, "shell", cmd], capture_output=True,
-                              text=True, timeout=timeout).stdout
+                              text=True, timeout=timeout, check=check).stdout
 
     def rpc(self, method, params=None):
         body = {"jsonrpc": "2.0", "id": 1, "method": method}
         if params is not None:
             body["params"] = params
         payload = shlex.quote(json.dumps(body))
-        out = self.sh(f"curl -s http://127.0.0.1:9998/jsonrpc -d {payload}").strip()
+        try:
+            out = self.sh(f"curl -s http://127.0.0.1:9998/jsonrpc -d {payload}", check=True).strip()
+        except subprocess.CalledProcessError:
+            return {}
         try:
             return json.loads(out) if out else {}
         except ValueError:
@@ -133,12 +141,18 @@ class Device:
         cfg["sbmainargs"] = [f"--remote-debugging-port={CDP_PORT}", *extra_args]
         self.rpc("Controller.1.configuration@YouTube", cfg)
         self.rpc("Controller.1.activate", {"callsign": "YouTube"})
-        subprocess.run([ADB, "-s", self.serial, "forward", f"tcp:{CDP_PORT}", f"tcp:{CDP_PORT}"],
-                       capture_output=True)
+        res = subprocess.run(
+            [ADB, "-s", self.serial, "forward", f"tcp:{CDP_HOST_PORT}", f"tcp:{CDP_PORT}"],
+            capture_output=True)
+        if res.returncode == 0:
+            self._forwarded_port = CDP_HOST_PORT
 
     def unforward(self):
-        subprocess.run([ADB, "-s", self.serial, "forward", "--remove", f"tcp:{CDP_PORT}"],
-                       capture_output=True)
+        if self._forwarded_port is not None:
+            subprocess.run(
+                [ADB, "-s", self.serial, "forward", "--remove", f"tcp:{self._forwarded_port}"],
+                capture_output=True)
+            self._forwarded_port = None
 
     def home(self):
         self.rpc("org.rdk.RDKShell.1.moveToFront", {"client": "residentapp"})
@@ -288,19 +302,19 @@ def main():
             try:
                 dev.rpc("Controller.1.deactivate", {"callsign": "YouTube"})
                 time.sleep(2)
-                dev.rpc("Controller.1.configuration@YouTube", orig)
-                dev.rpc("Controller.1.activate", {"callsign": "YouTube"})
-                restored = True
-            except Exception:
-                print(f"Failed to restore YouTube config; backup kept at {backup_path}",
-                      file=sys.stderr)
-                raise
+                cfg_resp = dev.rpc("Controller.1.configuration@YouTube", orig)
+                act_resp = dev.rpc("Controller.1.activate", {"callsign": "YouTube"})
+                restored = _rpc_ok(cfg_resp) and _rpc_ok(act_resp)
             finally:
-                if restored and auto_backup:
-                    try:
-                        os.unlink(backup_path)
-                    except OSError:
-                        pass
+                if restored:
+                    if auto_backup:
+                        try:
+                            os.unlink(backup_path)
+                        except OSError:
+                            pass
+                else:
+                    print(f"Failed to restore YouTube config; backup kept at {backup_path}",
+                          file=sys.stderr)
     print("\n| scenario | cycle | fg GPU MB | bg GPU MB | bg PSS MB | after return |")
     print("|---|---|---|---|---|---|")
     for name, i, fg, bg, after in rows:
