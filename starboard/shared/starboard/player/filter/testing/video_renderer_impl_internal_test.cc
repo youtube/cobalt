@@ -49,13 +49,13 @@ using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::SaveArg;
 
-constexpr int64_t kSeekToTime = 1'000'000;  // 1 second
-constexpr int64_t kFrameDuration = 33'333;  // ~30 fps
+constexpr int64_t kSeekToTimeUs = 1'000'000;  // 1 second
+constexpr int64_t kFrameDurationUs = 33'333;  // ~30 fps
 constexpr size_t kMaxNumberOfCachedFrames = 12;
-// Matches kMinDecodedFramesPrerollTimeout in video_renderer_impl_internal.cc.
-constexpr int64_t kMinDecodedFramesPrerollTimeout = 250'000;  // 250ms
+// Matches kFallbackPrerollTimeoutUs in video_renderer_impl_internal.cc.
+constexpr int64_t kFallbackPrerollTimeoutUs = 250'000;  // 250ms
 // Extra time to wait for a timeout, to make sure that it has expired.
-constexpr int64_t kTimeoutMargin = 50'000;  // 50ms
+constexpr int64_t kTimeoutMarginUs = 50'000;  // 50ms
 
 class FakeMediaTimeProvider : public MediaTimeProvider {
  public:
@@ -95,23 +95,23 @@ ExperimentalFeatures CreateMinPrerollFeatures(int min_input_buffers,
 class VideoRendererImplTest : public ::testing::Test {
  protected:
   // Creates |renderer_| with a decoder that asks for |preroll_frame_count|
-  // frames. When |preroll_timeout| is set, the preroll deadline of the decoder
-  // is |preroll_timeout| after it's queried, i.e. after each seek. Otherwise,
-  // the decoder has no preroll deadline.
+  // frames. When |preroll_timeout_us| is set, the preroll deadline of the
+  // decoder is |preroll_timeout_us| after it's queried, i.e. after each seek.
+  // Otherwise, the decoder has no preroll deadline.
   void CreateRenderer(const ExperimentalFeatures& experimental_features,
                       size_t preroll_frame_count,
-                      std::optional<int64_t> preroll_timeout) {
+                      std::optional<int64_t> preroll_timeout_us) {
     auto decoder = std::make_unique<NiceMock<MockVideoDecoder>>();
     decoder_ = decoder.get();
     ON_CALL(*decoder_, GetPrerollFrameCount())
         .WillByDefault(Return(preroll_frame_count));
     ON_CALL(*decoder_, GetPrerollDeadlineUs())
         .WillByDefault(
-            InvokeWithoutArgs([preroll_timeout]() -> std::optional<int64_t> {
-              if (!preroll_timeout) {
+            InvokeWithoutArgs([preroll_timeout_us]() -> std::optional<int64_t> {
+              if (!preroll_timeout_us) {
                 return std::nullopt;
               }
-              return CurrentMonotonicTime() + *preroll_timeout;
+              return CurrentMonotonicTime() + *preroll_timeout_us;
             }));
     ON_CALL(*decoder_, GetMaxNumberOfCachedFrames())
         .WillByDefault(Return(kMaxNumberOfCachedFrames));
@@ -129,38 +129,39 @@ class VideoRendererImplTest : public ::testing::Test {
         [this]() { prerolled_ = true; }, []() {});
   }
 
-  // Writes a sample before seeking to |seek_to_time|, so the decoder is reset
-  // as it is for seeks during playback.
-  void SeekAfterFirstInput(int64_t seek_to_time) {
+  // Writes a sample before seeking to |seek_to_time_us|, so the decoder is
+  // reset as it is for seeks during playback.
+  void SeekAfterFirstInput(int64_t seek_to_time_us) {
     renderer_->Seek(0);
-    WriteSamples(0, 1);
+    WriteSamples(/*timestamp_us=*/0, /*count=*/1);
     EXPECT_CALL(*decoder_, Reset());
-    renderer_->Seek(seek_to_time);
+    renderer_->Seek(seek_to_time_us);
     job_queue_.RunUntilIdle();
   }
 
-  // Writes |count| samples to the renderer, starting at |timestamp|.
-  void WriteSamples(int64_t timestamp, int count) {
+  // Writes |count| samples to the renderer, starting at |timestamp_us|.
+  void WriteSamples(int64_t timestamp_us, int count) {
     InputBuffers input_buffers;
     for (int i = 0; i < count; ++i) {
       input_buffers.push_back(
-          CreateInputBuffer(timestamp + i * kFrameDuration));
+          CreateInputBuffer(timestamp_us + i * kFrameDurationUs));
     }
     renderer_->WriteSamples(input_buffers);
     job_queue_.RunUntilIdle();
   }
 
-  // Sends a decoded frame at |timestamp| to the renderer, as the decoder does.
-  void OutputFrame(int64_t timestamp) {
+  // Sends a decoded frame at |timestamp_us| to the renderer, as the decoder
+  // does.
+  void OutputFrame(int64_t timestamp_us) {
     ASSERT_TRUE(decoder_status_cb_);
-    scoped_refptr<VideoFrame> frame = new VideoFrame(timestamp);
+    scoped_refptr<VideoFrame> frame = new VideoFrame(timestamp_us);
     decoder_status_cb_(VideoDecoder::kNeedMoreInput, frame);
     job_queue_.RunUntilIdle();
   }
 
-  // Waits for |duration| microseconds, then runs the jobs that are due.
-  void WaitAndRunJobs(int64_t duration) {
-    usleep(duration);
+  // Waits for |duration_us|, then runs the jobs that are due.
+  void WaitAndRunJobs(int64_t duration_us) {
+    usleep(duration_us);
     job_queue_.RunUntilIdle();
   }
 
@@ -176,12 +177,12 @@ class VideoRendererImplTest : public ::testing::Test {
   static constexpr int kSampleSize = 16;
   static constexpr uint8_t kSampleData[kSampleSize] = {};
 
-  scoped_refptr<InputBuffer> CreateInputBuffer(int64_t timestamp) {
+  scoped_refptr<InputBuffer> CreateInputBuffer(int64_t timestamp_us) {
     SbPlayerSampleInfo sample_info = {};
     sample_info.type = kSbMediaTypeVideo;
     sample_info.buffer = kSampleData;
     sample_info.buffer_size = kSampleSize;
-    sample_info.timestamp = timestamp;
+    sample_info.timestamp = timestamp_us;
     sample_info.video_sample_info.is_key_frame = true;
     return new InputBuffer(StubDeallocateSampleFunc, nullptr, nullptr,
                            sample_info);
@@ -196,65 +197,70 @@ class VideoRendererImplTest : public ::testing::Test {
 TEST_F(VideoRendererImplTest, PrerollTimesOutWithoutEnoughDecodedFrames) {
   CreateRenderer(CreateMinPrerollFeatures(/*min_input_buffers=*/1,
                                           /*min_decoded_frames=*/8),
-                 /*preroll_frame_count=*/1, /*preroll_timeout=*/std::nullopt);
-  SeekAfterFirstInput(kSeekToTime);
+                 /*preroll_frame_count=*/1,
+                 /*preroll_timeout_us=*/std::nullopt);
+  SeekAfterFirstInput(kSeekToTimeUs);
 
-  WriteSamples(kSeekToTime, 1);
-  OutputFrame(kSeekToTime);
+  WriteSamples(kSeekToTimeUs, /*count=*/1);
+  OutputFrame(kSeekToTimeUs);
   EXPECT_FALSE(prerolled_);
 
-  WaitAndRunJobs(kMinDecodedFramesPrerollTimeout + kTimeoutMargin);
+  WaitAndRunJobs(kFallbackPrerollTimeoutUs + kTimeoutMarginUs);
   EXPECT_TRUE(prerolled_);
 }
 
 TEST_F(VideoRendererImplTest, PrerollCompletesWithPrerollFrameCountByDefault) {
   CreateRenderer(ExperimentalFeatures(), /*preroll_frame_count=*/1,
-                 /*preroll_timeout=*/std::nullopt);
-  SeekAfterFirstInput(kSeekToTime);
+                 /*preroll_timeout_us=*/std::nullopt);
+  SeekAfterFirstInput(kSeekToTimeUs);
 
-  WriteSamples(kSeekToTime, 1);
-  OutputFrame(kSeekToTime);
+  WriteSamples(kSeekToTimeUs, /*count=*/1);
+  OutputFrame(kSeekToTimeUs);
   EXPECT_TRUE(prerolled_);
 }
 
-TEST_F(VideoRendererImplTest,
-       PrerollDoesNotTimeOutWhenDecoderCanOutputMinDecodedFrames) {
+TEST_F(VideoRendererImplTest, PrerollWaitsForMinInputBuffersWithoutTimeout) {
   CreateRenderer(CreateMinPrerollFeatures(/*min_input_buffers=*/4,
                                           /*min_decoded_frames=*/2),
-                 /*preroll_frame_count=*/2, /*preroll_timeout=*/std::nullopt);
-  SeekAfterFirstInput(kSeekToTime);
+                 /*preroll_frame_count=*/2,
+                 /*preroll_timeout_us=*/std::nullopt);
+  SeekAfterFirstInput(kSeekToTimeUs);
 
-  WriteSamples(kSeekToTime, 2);
-  OutputFrame(kSeekToTime);
-  OutputFrame(kSeekToTime + kFrameDuration);
+  WriteSamples(kSeekToTimeUs, /*count=*/2);
+  OutputFrame(kSeekToTimeUs);
+  OutputFrame(kSeekToTimeUs + kFrameDurationUs);
   // There are enough decoded frames, but not enough inputs.
   EXPECT_FALSE(prerolled_);
 
-  WaitAndRunJobs(kMinDecodedFramesPrerollTimeout + kTimeoutMargin);
+  WaitAndRunJobs(kFallbackPrerollTimeoutUs + kTimeoutMarginUs);
   EXPECT_FALSE(prerolled_);
 
-  WriteSamples(kSeekToTime + 2 * kFrameDuration, 2);
-  OutputFrame(kSeekToTime + 2 * kFrameDuration);
+  WriteSamples(kSeekToTimeUs + 2 * kFrameDurationUs, /*count=*/2);
+  OutputFrame(kSeekToTimeUs + 2 * kFrameDurationUs);
   EXPECT_TRUE(prerolled_);
 }
 
 TEST_F(VideoRendererImplTest, PrerollTimesOutAtDecoderPrerollDeadline) {
-  // Much longer than kMinDecodedFramesPrerollTimeout, so it's clear which
-  // timeout completes the preroll, even on a loaded machine.
-  constexpr int64_t kDecoderPrerollTimeout = 1'000'000;  // 1s
+  // Much longer than kFallbackPrerollTimeoutUs, so it's clear which timeout
+  // completes the preroll, even on a loaded machine.
+  constexpr int64_t kDecoderPrerollTimeoutUs = 1'000'000;  // 1s
+  // The first wait is past the fallback timeout but well before the decoder
+  // preroll deadline.
+  constexpr int64_t kFirstWaitUs = kFallbackPrerollTimeoutUs + kTimeoutMarginUs;
   CreateRenderer(CreateMinPrerollFeatures(/*min_input_buffers=*/1,
                                           /*min_decoded_frames=*/8),
-                 /*preroll_frame_count=*/1, kDecoderPrerollTimeout);
-  SeekAfterFirstInput(kSeekToTime);
+                 /*preroll_frame_count=*/1, kDecoderPrerollTimeoutUs);
+  SeekAfterFirstInput(kSeekToTimeUs);
 
-  WriteSamples(kSeekToTime, 1);
-  OutputFrame(kSeekToTime);
+  WriteSamples(kSeekToTimeUs, /*count=*/1);
+  OutputFrame(kSeekToTimeUs);
   EXPECT_FALSE(prerolled_);
 
-  WaitAndRunJobs(kMinDecodedFramesPrerollTimeout + kTimeoutMargin);
+  WaitAndRunJobs(kFirstWaitUs);
   EXPECT_FALSE(prerolled_);
 
-  WaitAndRunJobs(kDecoderPrerollTimeout - kMinDecodedFramesPrerollTimeout);
+  // Wait for the rest of the decoder preroll deadline, plus a margin.
+  WaitAndRunJobs(kDecoderPrerollTimeoutUs - kFirstWaitUs + kTimeoutMarginUs);
   EXPECT_TRUE(prerolled_);
 }
 

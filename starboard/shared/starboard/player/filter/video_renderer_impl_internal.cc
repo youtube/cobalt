@@ -40,7 +40,7 @@ const int64_t kSeekTimeoutRetryInterval = 25'000;  // 25ms
 // preroll deadline. The decoder may not be able to output that many frames
 // before playback starts, e.g. when the frames held by the renderer use up all
 // of its output buffers.
-const int64_t kMinDecodedFramesPrerollTimeout = 250'000;  // 250ms
+const int64_t kFallbackPrerollTimeoutUs = 250'000;  // 250ms
 
 }  // namespace
 
@@ -263,8 +263,7 @@ void VideoRendererImpl::Seek(int64_t seek_to_time) {
           static_cast<int>(decoder_->GetPrerollFrameCount())) {
     // The decoder only guarantees that GetPrerollFrameCount() frames can be
     // decoded without a timeout, so don't wait for more frames forever.
-    preroll_deadline_us =
-        CurrentMonotonicTime() + kMinDecodedFramesPrerollTimeout;
+    preroll_deadline_us = CurrentMonotonicTime() + kFallbackPrerollTimeoutUs;
   }
   if (preroll_deadline_us) {
     const int64_t delay_us =
