@@ -110,3 +110,8 @@ enable_mojom_message_id_scrambling = false
 # Disable advanced V8 BigInt algorithms on Cobalt Linux/Evergreen to match
 # Android for binary size.
 v8_advanced_bigint_algorithms = false
+
+# Disable CppGC object names (and Blink VERBOSE_PERSISTENT) on Cobalt
+# Linux/Evergreen to match Android/Fuchsia and eliminate ~1 MiB of Blink
+# GetTypename<T> strings and GCInfo metadata.
+cppgc_enable_object_names = false
