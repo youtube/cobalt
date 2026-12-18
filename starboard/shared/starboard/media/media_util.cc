@@ -262,25 +262,16 @@ bool Is8BitSDRVideo(int bit_depth,
                     SbMediaPrimaryId primary_id,
                     SbMediaTransferId transfer_id,
                     SbMediaMatrixId matrix_id) {
-  SB_CHECK(bit_depth == 8 || bit_depth == 10 || bit_depth == 12);
+  // 0 means that the bit depth is unspecified (see `SbMediaColorMetadata` in
+  // `media.h`).  Assume 8-bit, so that the color values decide.
+  SB_CHECK(bit_depth == 0 || bit_depth == 8 || bit_depth == 10 ||
+           bit_depth == 12);
 
-  if (bit_depth != 8) {
+  if (bit_depth != 0 && bit_depth != 8) {
     return false;
   }
 
   return IsSDRColor(primary_id, transfer_id, matrix_id);
-}
-
-bool Is8BitSDRVideo(const SbMediaColorMetadata& color_metadata) {
-  // The color metadata comes from the caller of the Starboard API, so an
-  // unexpected bit depth must not abort.  0 means unspecified.
-  if (color_metadata.bits_per_channel != 0 &&
-      color_metadata.bits_per_channel != 8) {
-    return false;
-  }
-
-  return IsSDRColor(color_metadata.primaries, color_metadata.transfer,
-                    color_metadata.matrix);
 }
 
 bool Is8BitSDRVideo(const char* mime) {

@@ -263,6 +263,18 @@ TEST(MediaUtilTest, Is8BitSDRVideo) {
                              kSbMediaTransferIdBt709,
                              kSbMediaMatrixIdSmpte170M));
 
+  // A bit depth of 0 is unspecified, and is assumed to be 8-bit.
+  EXPECT_TRUE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt709, kSbMediaTransferIdBt709,
+                             kSbMediaMatrixIdBt709));
+  EXPECT_TRUE(Is8BitSDRVideo(0, kSbMediaPrimaryIdUnspecified,
+                             kSbMediaTransferIdUnspecified,
+                             kSbMediaMatrixIdUnspecified));
+  EXPECT_FALSE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt2020,
+                              kSbMediaTransferIdBt709, kSbMediaMatrixIdBt709));
+  EXPECT_FALSE(Is8BitSDRVideo(0, kSbMediaPrimaryIdBt709,
+                              kSbMediaTransferIdSmpteSt2084,
+                              kSbMediaMatrixIdBt709));
+
   EXPECT_FALSE(Is8BitSDRVideo(10, kSbMediaPrimaryIdBt709,
                               kSbMediaTransferIdBt709, kSbMediaMatrixIdBt709));
   EXPECT_FALSE(Is8BitSDRVideo(12, kSbMediaPrimaryIdBt709,
@@ -276,35 +288,6 @@ TEST(MediaUtilTest, Is8BitSDRVideo) {
   EXPECT_FALSE(Is8BitSDRVideo(8, kSbMediaPrimaryIdBt709,
                               kSbMediaTransferIdBt709,
                               kSbMediaMatrixIdBt2020NonconstantLuminance));
-}
-
-TEST(MediaUtilTest, Is8BitSDRVideo_ColorMetadata) {
-  SbMediaColorMetadata color_metadata = {};
-  color_metadata.primaries = kSbMediaPrimaryIdBt709;
-  color_metadata.transfer = kSbMediaTransferIdBt709;
-  color_metadata.matrix = kSbMediaMatrixIdBt709;
-
-  color_metadata.bits_per_channel = 8;
-  EXPECT_TRUE(Is8BitSDRVideo(color_metadata));
-  // 0 means that the bit depth is unspecified, which is treated as 8-bit.
-  color_metadata.bits_per_channel = 0;
-  EXPECT_TRUE(Is8BitSDRVideo(color_metadata));
-
-  color_metadata.bits_per_channel = 10;
-  EXPECT_FALSE(Is8BitSDRVideo(color_metadata));
-  color_metadata.bits_per_channel = 12;
-  EXPECT_FALSE(Is8BitSDRVideo(color_metadata));
-  // An unexpected bit depth is not 8-bit, and doesn't abort.
-  color_metadata.bits_per_channel = 16;
-  EXPECT_FALSE(Is8BitSDRVideo(color_metadata));
-
-  // An unspecified bit depth with HDR color isn't SDR.
-  color_metadata.bits_per_channel = 0;
-  color_metadata.transfer = kSbMediaTransferIdSmpteSt2084;
-  EXPECT_FALSE(Is8BitSDRVideo(color_metadata));
-  color_metadata.transfer = kSbMediaTransferIdBt709;
-  color_metadata.primaries = kSbMediaPrimaryIdBt2020;
-  EXPECT_FALSE(Is8BitSDRVideo(color_metadata));
 }
 
 TEST(MediaUtilTest, IsSDRColor) {
