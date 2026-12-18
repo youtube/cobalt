@@ -126,3 +126,7 @@ skia_support_pdf = false
 enable_device_bound_sessions = false
 enable_disk_cache_sql_backend = false
 use_kerberos = false
+
+# Disable the crowdsourced V8 compile hints producer (already false on Android;
+# only collects data on Windows in Chromium).
+produce_v8_compile_hints = false
