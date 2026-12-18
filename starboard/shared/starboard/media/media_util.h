@@ -125,6 +125,10 @@ bool Is8BitSDRVideo(int bit_depth,
                     SbMediaPrimaryId primary_id,
                     SbMediaTransferId transfer_id,
                     SbMediaMatrixId matrix_id);
+// Same as above, for the color metadata of a stream.  A `bits_per_channel` of 0
+// means that the bit depth is unspecified (see `SbMediaColorMetadata` in
+// `media.h`), and is treated as 8-bit.
+bool Is8BitSDRVideo(const SbMediaColorMetadata& color_metadata);
 bool Is8BitSDRVideo(const char* mime);
 
 int GetBytesPerSample(SbMediaAudioSampleType sample_type);
