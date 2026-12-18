@@ -18,12 +18,10 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
-#include "components/soda/soda_util.h"
 #include "content/browser/browser_main_loop.h"
 #include "content/browser/renderer_host/media/media_stream_manager.h"
 #include "content/browser/renderer_host/media/media_stream_ui_proxy.h"
-#include "content/browser/speech/network_speech_recognition_engine_impl.h"
-#include "content/browser/speech/speech_recognizer_impl.h"
+#include "content/browser/speech/speech_recognizer.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -54,13 +52,13 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "content/browser/speech/speech_recognizer_impl_android.h"
-#elif !BUILDFLAG(IS_FUCHSIA)
-#include "components/soda/constants.h"
-#include "components/soda/soda_util.h"
-#if !BUILDFLAG(IS_COBALT)
+#elif !BUILDFLAG(IS_COBALT)
+#include "content/browser/speech/network_speech_recognition_engine_impl.h"
+#include "content/browser/speech/speech_recognizer_impl.h"
+#if !BUILDFLAG(IS_FUCHSIA)
 #include "content/browser/speech/on_device_speech_recognition_engine_impl.h"
-#endif  // !BUILDFLAG(IS_COBALT)
 #include "content/browser/speech/soda_speech_recognition_engine_impl.h"
+#endif  // !BUILDFLAG(IS_FUCHSIA)
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace content {
@@ -667,6 +665,10 @@ int SpeechRecognitionManagerImpl::CreateSession(
     error = media::mojom::SpeechRecognitionErrorCode::kAudioCapture;
   }
 
+#if !BUILDFLAG(IS_ANDROID) && BUILDFLAG(IS_COBALT)
+  error = media::mojom::SpeechRecognitionErrorCode::kServiceNotAllowed;
+#endif  // !BUILDFLAG(IS_ANDROID) && BUILDFLAG(IS_COBALT)
+
   // Throw the error and do not create the session if error is found.
   if (error != media::mojom::SpeechRecognitionErrorCode::kNone) {
     LogBackendSpecificErrorOccurred(config, error);
@@ -690,6 +692,7 @@ int SpeechRecognitionManagerImpl::CreateSession(
     return session_id;
   }
 
+#if !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
   // Set-up the new session.
   auto session = std::make_unique<Session>();
   session->id = session_id;
@@ -755,14 +758,6 @@ int SpeechRecognitionManagerImpl::CreateSession(
 
 #if !BUILDFLAG(IS_FUCHSIA)
   if (UseOnDeviceSpeechRecognition(config)) {
-#if BUILDFLAG(IS_COBALT)
-    std::unique_ptr<SodaSpeechRecognitionEngineImpl>
-        soda_speech_recognition_engine =
-            std::make_unique<SodaSpeechRecognitionEngineImpl>(config);
-    if (soda_speech_recognition_engine->Initialize()) {
-      speech_recognition_engine = std::move(soda_speech_recognition_engine);
-    }
-#else
     if (IsOptimizationGuideSpeechModel(config)) {
       speech_recognition_engine =
           std::make_unique<OnDeviceSpeechRecognitionEngine>(config);
@@ -774,7 +769,6 @@ int SpeechRecognitionManagerImpl::CreateSession(
         speech_recognition_engine = std::move(soda_speech_recognition_engine);
       }
     }
-#endif  // BUILDFLAG(IS_COBALT)
   }
 #endif  //! BUILDFLAG(IS_FUCHSIA)
 
@@ -834,6 +828,9 @@ int SpeechRecognitionManagerImpl::CreateSession(
                               weak_factory_.GetWeakPtr())));
 
   return session_id;
+#else
+  NOTREACHED();
+#endif  // !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 }
 
 void SpeechRecognitionManagerImpl::OnRecognitionEnd(int session_id) {
@@ -858,7 +855,7 @@ SpeechRecognitionSessionContext SpeechRecognitionManagerImpl::GetSessionContext(
 
 bool SpeechRecognitionManagerImpl::UseOnDeviceSpeechRecognition(
     const SpeechRecognitionSessionConfig& config) {
-#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_COBALT)
   return config.on_device &&
          (config.on_device_available || !config.allow_cloud_fallback);
 #else
