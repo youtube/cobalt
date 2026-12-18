@@ -446,6 +446,14 @@ BASE_FEATURE(kClientHintsXRFormFactor,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_COBALT)
+// Skips redundant synchronous full-document layout in
+// Document::SetFocusedElement when UpdateSelectionOnFocus will perform neither
+// text selection nor scrolling (e.g. non-editable, non-text-control element
+// with preventScroll: true).
+BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
+             "CobaltSkipUnneededFocusSelectionLayout",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
 BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
@@ -1344,11 +1352,20 @@ BASE_FEATURE(kAttributionReportingInBrowserMigration,
 BASE_FEATURE(kLimitLayerMergeDistance,
              "LimitLayerMergeDistance",
              base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// Android is excluded pending Android TV verification.
+BASE_FEATURE_PARAM(size_t,
+                   kLayerMergeDistanceLimit,
+                   &kLimitLayerMergeDistance,
+                   "limit",
+                   16);
+#else
 BASE_FEATURE_PARAM(size_t,
                    kLayerMergeDistanceLimit,
                    &kLimitLayerMergeDistance,
                    "limit",
                    0x10000000);
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kLCPCriticalPathPredictor,
              "LCPCriticalPathPredictor",
