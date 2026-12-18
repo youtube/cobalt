@@ -34,11 +34,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 # Disable AI agent environment variables to avoid siso wrapper flag issues
 os.environ.pop("ANTIGRAVITY_AGENT", None)
@@ -55,10 +56,10 @@ EXTRACTED_MARKER = "deploy_rdk: extracted"
 STORAGE_TEST_LEFTOVER = "~/.cobalt_storage/test_file.data"
 
 # Settings that differ between RDK versions. The toolchain is looked up in the
-# "toolchain_env" variable, then RDK_HOME, then "toolchain_dir", and
-# --setup-toolchain installs it to "toolchain_env" or "toolchain_dir". Builds go
-# to out/<"out_dir_prefix">_<config>, so the builds for both versions can be
-# kept. "glibc_symbol" is a symbol version that builds for the version need and
+# "toolchain_env" variable, then RDK_HOME, then "toolchain_dir".
+# --setup-toolchain installs it to "toolchain_env", or to "toolchain_dir" when
+# the variable is not set or holds another toolchain. Builds go to
+# out/<"out_dir_prefix">_<config>, so the builds for both versions can be kept. "glibc_symbol" is a symbol version that builds for the version need and
 # that the glibc of older RDK versions lacks.
 RDK_VERSIONS = {
     6: {
@@ -89,6 +90,8 @@ def run_command(
     verbose: bool = True,
     check: bool = True,
     sleep_time: int = 0,
+    cwd: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> str:
     """Utility to run shell commands."""
     if verbose:
@@ -97,7 +100,8 @@ def run_command(
 
     is_shell = isinstance(command, str)
     process = subprocess.Popen(
-        command, shell=is_shell, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        command, shell=is_shell, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        cwd=cwd, env=env
     )
     stdout_lines = []
     for line in process.stdout:
@@ -345,14 +349,17 @@ def launch_on_device(
             # /etc/localtime. Without a time zone, devel builds abort in
             # SbTimeZoneGetName(). The \$ leaves a TZ of the device in place.
             r"if [ ! -e /etc/localtime ]; then export TZ=\${TZ:-UTC}; fi",
-            # TODO(b/556954355): Remove once RDK 7 images have room for it.
-            # nplb's StorageTest leaves its 64 MB file behind when it fails. On
-            # RDK 7 images that fills the root filesystem, and the next test
-            # run then aborts at startup.
+            # TODO(b/556954355): Remove both removals of the file once RDK 7
+            # images have room for it. nplb's StorageTest leaves its 64 MB file
+            # behind when it fails. On RDK 7 images that fills the root
+            # filesystem, so the file is removed before the tests, in case an
+            # earlier run left it, and right after them. The tests' exit status
+            # is kept.
             f"rm -f {STORAGE_TEST_LEFTOVER}",
             "rdkDisplay create",
             "sleep 2",
-            f"XDG_RUNTIME_DIR={xdg_runtime_dir} WAYLAND_DISPLAY=test-0 ./{test_name}_loader.py {xml_out}{gtest_filter}",
+            f"{{ XDG_RUNTIME_DIR={xdg_runtime_dir} WAYLAND_DISPLAY=test-0 ./{test_name}_loader.py {xml_out}{gtest_filter}; "
+            f"rc=\\$?; rm -f {STORAGE_TEST_LEFTOVER}; (exit \\$rc); }}",
             "rdkDisplay remove",
             "sleep 2",
         ]
@@ -513,8 +520,9 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help=(
             "Download and install the RDK 6 and RDK 7 toolchains that are not installed yet. "
-            "They are installed to RDK_HOME (RDK 6) and RDK7_HOME (RDK 7) when set, "
-            "and to ~/rdk/toolchain_v6 and ~/rdk/toolchain_v7 otherwise."),
+            "They are installed to RDK_HOME (RDK 6) and RDK7_HOME (RDK 7). When the variable "
+            "is not set or holds another toolchain, they are installed to "
+            "~/rdk/toolchain_v6 and ~/rdk/toolchain_v7."),
     )
     parser.add_argument(
         "--revert-c25",
@@ -772,9 +780,9 @@ def get_toolchain_dirs(rdk_version: int) -> List[str]:
     dirs = [
         os.environ.get(settings["toolchain_env"]),
         os.environ.get("RDK_HOME"),
-        os.path.expanduser(settings["toolchain_dir"]),
+        settings["toolchain_dir"],
     ]
-    return list(dict.fromkeys(d for d in dirs if d))
+    return list(dict.fromkeys(os.path.expanduser(d) for d in dirs if d))
 
 
 def find_toolchain(rdk_version: int) -> Optional[str]:
@@ -795,6 +803,23 @@ def get_build_rdk_version(binary: Path) -> int:
     return DEFAULT_RDK_VERSION
 
 
+def install_toolchain(rdk_version: int, rdk_home: str, tmp_dir: str) -> bool:
+    """Downloads and runs the toolchain installer of an RDK version."""
+    installer_path = os.path.join(tmp_dir, f"installer_{rdk_version}.sh")
+    # The installer runs Python and the toolchain's setup scripts, which these
+    # variables of the calling shell can break.
+    installer_env = {
+        name: value for name, value in os.environ.items()
+        if name not in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
+    }
+    try:
+        run_command(["wget", RDK_VERSIONS[rdk_version]["toolchain_installer_url"], "-O", installer_path])
+        run_command(["sh", installer_path, "-d", rdk_home, "-y"], cwd=tmp_dir, env=installer_env)
+    except (SystemExit, OSError):
+        return False
+    return get_toolchain_rdk_version(rdk_home) == rdk_version
+
+
 def setup_toolchain() -> None:
     """Downloads and installs the toolchain of each RDK version that has none."""
     failed = []
@@ -807,21 +832,31 @@ def setup_toolchain() -> None:
 
             # Install where find_toolchain() looks for the toolchain. The
             # variable can also point to the toolchain of another RDK version.
-            rdk_home = os.environ.get(settings["toolchain_env"])
-            if not rdk_home or is_toolchain_installed(rdk_home):
-                rdk_home = os.path.expanduser(settings["toolchain_dir"])
+            default_dir = os.path.expanduser(settings["toolchain_dir"])
+            rdk_home = os.path.expanduser(os.environ.get(settings["toolchain_env"]) or default_dir)
+            if rdk_home != default_dir and is_toolchain_installed(rdk_home):
+                print(f"{settings['toolchain_env']} ({rdk_home}) holds another toolchain. "
+                      f"The RDK {rdk_version} toolchain goes to {default_dir} instead.")
+                rdk_home = default_dir
+            # The installer would extract on top of what is there.
+            if is_toolchain_installed(rdk_home):
+                print(f"Error: {rdk_home} holds another or an incomplete toolchain. "
+                      f"Please remove it to install the RDK {rdk_version} toolchain there.")
+                failed.append(rdk_version)
+                continue
 
             print(f"=== Setting up the RDK {rdk_version} toolchain in: {rdk_home} ===")
-            installer_path = os.path.join(tmp_dir, f"installer_{rdk_version}.sh")
-            run_command(
-                f"wget {settings['toolchain_installer_url']} -O '{installer_path}' && "
-                f"sh '{installer_path}' -d '{rdk_home}' -y",
-                check=False)
-            # A failed installation must not keep the other toolchain from
-            # being installed, so check the result instead of the exit status.
-            if get_toolchain_rdk_version(rdk_home) != rdk_version:
-                print(f"Error: Failed to install the RDK {rdk_version} toolchain to {rdk_home}.")
-                failed.append(rdk_version)
+            is_new_dir = not os.path.exists(rdk_home)
+            if install_toolchain(rdk_version, rdk_home, tmp_dir):
+                continue
+            print(f"Error: Failed to install the RDK {rdk_version} toolchain to {rdk_home}.")
+            failed.append(rdk_version)
+            # A partly installed toolchain must not be taken for an installed
+            # one by the next run.
+            if is_new_dir:
+                shutil.rmtree(rdk_home, ignore_errors=True)
+            if is_toolchain_installed(rdk_home):
+                print(f"Please remove {rdk_home} before running --setup-toolchain again.")
 
     if len(failed) == len(RDK_VERSIONS):
         print("Error: No RDK toolchain could be installed.")
