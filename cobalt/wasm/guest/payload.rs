@@ -136,81 +136,34 @@ impl Payload {
         Payload { base: BUFFER.base(), size, heap_block: None }
     }
 
-    /// The address of the header: the payload's first bytes, as the struct
-    /// `H`. For the `resolve` functions.
-    pub fn header_ptr<H>(&mut self) -> *mut H {
-        const { assert!(align_of::<H>() <= 8) };
-        debug_assert!(size_of::<H>() <= self.size);
-        self.base as *mut H
-    }
-
-    /// The header, after its strings and arrays are resolved.
+    /// The header: the payload's first bytes, as the struct `H`, resolved in
+    /// place.
     ///
     /// # Safety
-    /// `H` is the header that the host built for this call (R13.11), and each
-    /// string and array of it is resolved. The lifetimes in `H` are not tied
-    /// to the payload: the caller gives the header's values only to functions
-    /// that take them for any lifetime, so nothing keeps them after the call.
-    pub unsafe fn header<H>(&self) -> &H {
+    /// `H` is the header that the host built for this call (R13.11), and this
+    /// is the one call for the payload: the header is not resolved yet. The
+    /// lifetimes in `H` are not tied to the payload: the caller gives the
+    /// header's values only to functions that take them for any lifetime, so
+    /// nothing keeps them after the call.
+    pub unsafe fn resolve_header<H: Resolve>(&mut self) -> &H {
         const { assert!(align_of::<H>() <= 8) };
         debug_assert!(size_of::<H>() <= self.size);
         // SAFETY: the caller's condition.
-        unsafe { &*(self.base as *const H) }
+        unsafe {
+            H::resolve(self.base as *mut H, self);
+            &*(self.base as *const H)
+        }
     }
 
-    /// Resolves a string: replaces the offset and the size at `at` by the
-    /// `&str` for them, which is the text where it is in the payload. The
-    /// text is not checked for UTF-8 (R17.34).
+    /// Resolves a field of a struct or of a header, in place: a string, an
+    /// array of any depth, or an indirect struct. `at` is its address.
     ///
     /// # Safety
-    /// `at` is in this payload, and holds a string as the host wrote it
+    /// `at` is in this payload, and holds the value as the host wrote it
     /// (R13.11): it is not resolved yet.
-    pub unsafe fn resolve_str(&mut self, at: *mut &str) {
-        // SAFETY: the caller's condition, and the host sends valid UTF-8
-        // (R6.27).
-        unsafe {
-            let bytes = self.elements::<u8>(at as *const Pair);
-            at.write(core::str::from_utf8_unchecked(&*bytes));
-        }
-    }
-
-    /// Resolves an array of a plain type: replaces the offset and the count
-    /// at `at` by the `&[T]` for them, which is the elements where they are
-    /// in the payload.
-    ///
-    /// # Safety
-    /// `at` is in this payload, and holds an array as the host wrote it
-    /// (R13.11): it is not resolved yet. Its elements have the layout of `T`.
-    pub unsafe fn resolve_slice<T>(&mut self, at: *mut &[T]) {
+    pub unsafe fn resolve_field<T: Resolve>(&mut self, at: *mut T) {
         // SAFETY: the caller's condition.
-        unsafe {
-            let elements = self.elements::<T>(at as *const Pair);
-            at.write(&*elements);
-        }
-    }
-
-    /// Resolves an array whose elements are not plain: first each element,
-    /// with `resolve_element(payload, address of the element)`, then the
-    /// array itself, as `resolve_slice` does.
-    ///
-    /// # Safety
-    /// As for `resolve_slice`. No other string or array of the payload uses
-    /// the elements (R13.11), and `resolve_element` resolves one element.
-    pub unsafe fn resolve_slice_with<T>(
-        &mut self,
-        at: *mut &[T],
-        mut resolve_element: impl FnMut(&mut Payload, *mut T),
-    ) {
-        // SAFETY: the caller's condition.
-        unsafe {
-            let elements = self.elements::<T>(at as *const Pair);
-            for i in 0..elements.len() {
-                resolve_element(self, (elements as *mut T).add(i));
-            }
-            // After the elements: they do not change once there is a
-            // reference to them.
-            at.write(&*elements);
-        }
+        unsafe { T::resolve(at, self) }
     }
 
     // The bytes or elements that the offset and the count at `pair` stand
@@ -245,6 +198,80 @@ impl Payload {
         // (R13.11).
         let first = unsafe { self.base.add(pair.address as usize) as *mut T };
         core::ptr::slice_from_raw_parts_mut(first, pair.count as usize)
+    }
+}
+
+/// A type that a payload can hold. A plain type is right as the host wrote
+/// it: `impl Resolve for T {}`. A string, an array and an indirect struct
+/// set `PLAIN` to false, and `resolve` replaces their offsets and counts by
+/// references, in place (R17.33).
+pub(crate) trait Resolve {
+    /// False for a type that `resolve` changes. An array of plain elements
+    /// has no loop over them.
+    const PLAIN: bool = true;
+
+    /// # Safety
+    /// `at` is in `payload`, and holds the value as the host wrote it
+    /// (R13.11): it is not resolved yet.
+    unsafe fn resolve(_at: *mut Self, _payload: &mut Payload) {}
+}
+
+/// `plain!(A, B);` is `impl Resolve for A {}` and `impl Resolve for B {}`:
+/// the types are plain. The glue has one for the enums and the plain structs
+/// of its interface.
+macro_rules! plain {
+    ($($t:ty),* $(,)?) => {
+        $(impl $crate::payload::Resolve for $t {})*
+    };
+}
+// The interfaces of a build need not have an enum or a plain struct.
+#[allow(unused_imports)]
+pub(crate) use plain;
+
+plain!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64, bool);
+
+/// A fixed-size array: its elements are plain (R6.21).
+impl<T: Resolve, const N: usize> Resolve for [T; N] {
+    const PLAIN: bool = {
+        assert!(T::PLAIN);
+        true
+    };
+}
+
+/// A string: the text where it is in the payload. It is not checked for
+/// UTF-8 (R17.34).
+impl Resolve for &str {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at: *mut Self, payload: &mut Payload) {
+        // SAFETY: the caller's condition, and the host sends valid UTF-8
+        // (R6.27).
+        unsafe {
+            let bytes = payload.elements::<u8>(at as *const Pair);
+            at.write(core::str::from_utf8_unchecked(&*bytes));
+        }
+    }
+}
+
+/// An array: first each element, if the elements are not plain, then the
+/// array itself, which is the elements where they are in the payload.
+impl<T: Resolve> Resolve for &[T] {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at: *mut Self, payload: &mut Payload) {
+        // SAFETY: the caller's condition. No other string or array of the
+        // payload uses the elements (R13.11).
+        unsafe {
+            let elements = payload.elements::<T>(at as *const Pair);
+            if !T::PLAIN {
+                for i in 0..elements.len() {
+                    T::resolve((elements as *mut T).add(i), payload);
+                }
+            }
+            // After the elements: they do not change once there is a
+            // reference to them.
+            at.write(&*elements);
+        }
     }
 }
 

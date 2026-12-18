@@ -21,22 +21,18 @@
 
 use crate::buffer_store::{CobaltBufferStoreBuffer, CobaltBufferStoreBufferId};
 use crate::buffer_store_raw;
-use crate::payload::Payload;
+use crate::payload::{Payload, Resolve};
 use crate::runtime::CobaltRuntimeHandle;
 
 // ---- Indirect structs: resolved in a payload ----
 
-impl CobaltBufferStoreBuffer<'_> {
-    /// Resolves the struct at `at_`, in place.
-    ///
-    /// # Safety
-    /// `at_` is in `payload_`, and holds the struct as the host wrote it
-    /// (R13.11): it is not resolved yet.
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltBufferStoreBuffer<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_slice(&raw mut (*at_).data);
+            payload_.resolve_field(&raw mut (*at_).data);
         }
     }
 }

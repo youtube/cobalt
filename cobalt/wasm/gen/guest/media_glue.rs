@@ -19,42 +19,56 @@
 //! cobalt/wasm/tools/regen.py.
 
 use crate::media::{
-    CobaltMediaAudioConfiguration, CobaltMediaAudioStreamInfo, CobaltMediaVideoCodec,
-    CobaltMediaVideoStreamInfo,
+    CobaltMediaAudioCodec, CobaltMediaAudioCodingType, CobaltMediaAudioConfiguration,
+    CobaltMediaAudioConnector, CobaltMediaAudioFrameStorageType, CobaltMediaAudioSampleType,
+    CobaltMediaAudioStreamInfo, CobaltMediaColorMetadata, CobaltMediaMasteringMetadata,
+    CobaltMediaMatrixId, CobaltMediaPrimaryId, CobaltMediaRangeId, CobaltMediaTransferId,
+    CobaltMediaType, CobaltMediaVideoCodec, CobaltMediaVideoStreamInfo,
 };
 use crate::media_raw;
-use crate::payload::Payload;
+use crate::payload::{plain, Payload, Resolve};
+
+// ---- Plain types: nothing to resolve in a payload ----
+
+plain!(
+    CobaltMediaType,
+    CobaltMediaVideoCodec,
+    CobaltMediaAudioCodec,
+    CobaltMediaAudioConnector,
+    CobaltMediaAudioCodingType,
+    CobaltMediaAudioSampleType,
+    CobaltMediaAudioFrameStorageType,
+    CobaltMediaMasteringMetadata,
+    CobaltMediaPrimaryId,
+    CobaltMediaTransferId,
+    CobaltMediaMatrixId,
+    CobaltMediaRangeId,
+    CobaltMediaColorMetadata,
+    CobaltMediaAudioConfiguration,
+);
 
 // ---- Indirect structs: resolved in a payload ----
 
-impl CobaltMediaVideoStreamInfo<'_> {
-    /// Resolves the struct at `at_`, in place.
-    ///
-    /// # Safety
-    /// `at_` is in `payload_`, and holds the struct as the host wrote it
-    /// (R13.11): it is not resolved yet.
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltMediaVideoStreamInfo<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_str(&raw mut (*at_).mime);
-            payload_.resolve_str(&raw mut (*at_).max_video_capabilities);
+            payload_.resolve_field(&raw mut (*at_).mime);
+            payload_.resolve_field(&raw mut (*at_).max_video_capabilities);
         }
     }
 }
 
-impl CobaltMediaAudioStreamInfo<'_> {
-    /// Resolves the struct at `at_`, in place.
-    ///
-    /// # Safety
-    /// `at_` is in `payload_`, and holds the struct as the host wrote it
-    /// (R13.11): it is not resolved yet.
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltMediaAudioStreamInfo<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_str(&raw mut (*at_).mime);
-            payload_.resolve_slice(&raw mut (*at_).audio_specific_config);
+            payload_.resolve_field(&raw mut (*at_).mime);
+            payload_.resolve_field(&raw mut (*at_).audio_specific_config);
         }
     }
 }
