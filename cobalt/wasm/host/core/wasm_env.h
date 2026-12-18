@@ -60,7 +60,7 @@ class WasmEnv {
   // The env of the current thread whose instance is alive, or null: the
   // thread has no env, or the instance of its env is dead (chapter 15). A
   // thread has one such env at a time. An env is the env of its thread from
-  // when it is created until MarkDead(), or until it is destroyed.
+  // when it is created until a fault is reported, or until it is destroyed.
   static WasmEnv* Current() { return current_; }
 
   // For the engine's import binding, when an import starts: the env of the
@@ -135,13 +135,19 @@ class WasmEnv {
                  : std::string_view();
   }
 
-  // Whether the instance is dead (chapter 15): a fault was reported, or the
-  // engine has collected the instance. Inside an import it says that the
-  // import reported a fault: an import does not start on a dead instance.
+  // Whether the instance is dead (chapter 15): a fault was reported. Inside
+  // an import it says that the import reported a fault: an import does not
+  // start on a dead instance.
   bool is_dead() const { return is_dead_; }
 
-  // Reports a fault (chapter 15): a bug of the guest. It makes the instance
-  // dead, with MarkDead().
+  // Reports a fault (chapter 15): a bug of the guest. It is the first step of
+  // the end of an instance (R15.7), on the instance's thread: the instance is
+  // dead from now on. Every WasmEnvPtr to it is null, and the payload of a
+  // call in progress is dropped. The resources of the instance are told and
+  // destroyed later, from a task. Does nothing on a dead instance.
+  //
+  // It calls nothing of the engine, and runs no code of a resource, so it
+  // can be called inside an import, and inside a call from host to guest.
   void Fault();
 
   // Takes `resource`, and gives its handle, which is not 0 (16.10). A handle
@@ -216,19 +222,6 @@ class WasmEnv {
   // a script.
   virtual GuestMemory GetGuestMemory() = 0;
 
-  // The first step of the end of an instance (R15.7), on the instance's
-  // thread: the instance is dead from now on. Every WasmEnvPtr to it is
-  // null, and the payload of a call in progress is dropped. The resources of
-  // the instance are told and destroyed later, from a task. Does nothing on
-  // a dead instance.
-  //
-  // Fault() calls it for a bug of the guest. The engine layer calls it when
-  // the instance ends with no fault: when the engine has collected it. It
-  // calls nothing of the engine, and runs no code of a resource, so it can
-  // be called inside an import, inside a call from host to guest, and inside
-  // a garbage collection of the engine.
-  void MarkDead();
-
  private:
   // One slot of the table of resources.
   struct ResourceSlot {
@@ -242,7 +235,7 @@ class WasmEnv {
   };
 
   // The second step of the end of an instance (R15.7): tells the resources,
-  // and destroys them. It runs once: from the task of MarkDead(), or from
+  // and destroys them. It runs once: from the task of Fault(), or from
   // the destructor.
   void Shutdown();
 
@@ -277,7 +270,7 @@ class WasmEnv {
   // that has DCHECKs enabled.
   bool is_import_running_ = false;
   bool is_export_running_ = false;
-  // MarkDead() sets it. `weak_this_` is null from then on.
+  // Fault() sets it. `weak_this_` is null from then on.
   bool is_dead_ = false;
   bool is_shut_down_ = false;
   Payload export_payload_;
@@ -285,9 +278,9 @@ class WasmEnv {
   // The indexes of the slots that are free.
   std::vector<uint16_t> free_resource_slots_;
   WasmEnvPtr weak_this_;
-  // For WasmEnvPtr. MarkDead() makes its pointers null.
+  // For WasmEnvPtr. Fault() makes its pointers null.
   base::WeakPtrFactory<WasmEnv> weak_factory_{this};
-  // For the env's own use: the task of MarkDead(). Its pointers are null
+  // For the env's own use: the task of Fault(). Its pointers are null
   // when the env is destroyed, and not before. No WasmEnvPtr of host code
   // comes from it.
   base::WeakPtrFactory<WasmEnv> lifetime_weak_factory_{this};

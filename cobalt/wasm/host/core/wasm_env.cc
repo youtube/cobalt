@@ -38,27 +38,23 @@ WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
 
 WasmEnv::~WasmEnv() {
   DCHECK(IsOnInstanceThread());
-  // Unless MarkDead() has done it already: from now on, an import's
+  // Unless Fault() has done it already: from now on, an import's
   // function of this instance finds no env.
   if (current_ == this) {
     current_ = nullptr;
   }
   weak_factory_.InvalidateWeakPtrs();
-  // This does nothing if the task of MarkDead() has run. A task of
-  // MarkDead() that has not run yet never will. The class that is derived
+  // This does nothing if the task of Fault() has run. A task of Fault()
+  // that has not run yet never will. The class that is derived
   // from this one is gone already: a resource can't reach the env, because
   // every WasmEnvPtr is null.
   Shutdown();
 }
 
 void WasmEnv::Fault() {
-  MarkDead();
-}
-
-void WasmEnv::MarkDead() {
   DCHECK(IsOnInstanceThread());
   if (is_dead_) {
-    return;  // Dead already: an engine can collect an instance after a fault.
+    return;  // Dead already: a fault was reported before.
   }
   is_dead_ = true;
   // No import of the instance runs any more (R15.5): its functions find no
@@ -70,8 +66,8 @@ void WasmEnv::MarkDead() {
   // If a call from host to guest is in progress, its payload is not taken
   // any more.
   export_payload_.Clear();
-  // The resources are not told now: this can run inside an import, inside a
-  // call from host to guest, or inside a garbage collection of the engine.
+  // The resources are not told now: this can run inside an import, or inside
+  // a call from host to guest.
   task_runner_->PostTask(
       FROM_HERE,
       base::BindOnce(&WasmEnv::Shutdown, lifetime_weak_factory_.GetWeakPtr()));
