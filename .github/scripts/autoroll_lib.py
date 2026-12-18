@@ -114,7 +114,7 @@ def get_rolled_source_items(rev_range):
   """Returns (rolled_shas, rolled_pr_nums) cherry-picked in rev_range."""
   output = get_out(['git', 'log', rev_range, '--format=%B'])
   shas = set(_CHERRY_PICK_SHA_RE.findall(output))
-  prs = {int(m.group(1)) for m in _ORIGINAL_PR_RE.finditer(output)}
+  prs = {int(match.group(1)) for match in _ORIGINAL_PR_RE.finditer(output)}
   for block in re.findall(
       r'^Original pull requests:\r?\n'
       r'((?:- (?:#\d+|[0-9a-fA-F]{7,40})(?:\r?\n|\Z))+)', output, re.MULTILINE):
@@ -138,10 +138,11 @@ def get_rolled_commit_links(rev_range):
     commit_sha, _, msg = entry.partition('\n')
     subject, _, body = msg.partition('\n')
     subject = subject.strip()
-    if m := _AUTOROLL_SUBJECT_RE.match(subject):
-      item = f'#{m.group(1)}' if m.group(1) else m.group(2)
-    elif m := (_SUBJECT_PR_RE.search(subject) or _ORIGINAL_PR_RE.search(body)):
-      item = f'#{m.group(1)}'
+    if match := _AUTOROLL_SUBJECT_RE.match(subject):
+      item = f'#{match.group(1)}' if match.group(1) else match.group(2)
+    elif match := (_SUBJECT_PR_RE.search(subject) or
+                   _ORIGINAL_PR_RE.search(body)):
+      item = f'#{match.group(1)}'
     elif shas := _CHERRY_PICK_SHA_RE.findall(body):
       item = shas[-1]
     else:
