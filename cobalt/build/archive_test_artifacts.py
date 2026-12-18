@@ -91,6 +91,19 @@ def _copy_or_strip(deps: set[str], src_dir: str, dest_dir: str,
       shutil.copy2(src, dest)
 
 
+def _list_directories(file_list: list[str], base_dir: str):
+  """Lists every directory in file_list before tar archives it.
+
+  CI runs on fuse-overlayfs, which can update a directory's metadata the first
+  time the directory is listed. If tar is the first to list it, tar sees the
+  change and fails with 'file changed as we read it'.
+  """
+  for path in file_list:
+    full_path = os.path.join(base_dir, path)
+    if os.path.isdir(full_path):
+      os.listdir(full_path)
+
+
 def _make_tar(archive_path: str, compression: str, compression_level: int,
               file_lists: list[tuple[str, str]]):
   """Creates the tar file. Uses tar command instead of tarfile for performance.
@@ -121,6 +134,7 @@ def _make_tar(archive_path: str, compression: str, compression_level: int,
     # Change the tar working directory and add the file list.
     # Use absolute path for base_dir to avoid issues with cumulative -C flags.
     tar_cmd += ['-C', os.path.abspath(base_dir), '-T', tmp_file.name]
+    _list_directories(file_list, base_dir)
 
   print(f'Running `{" ".join(tar_cmd)}`')  # pylint: disable=inconsistent-quotes
   subprocess.check_call(tar_cmd)
