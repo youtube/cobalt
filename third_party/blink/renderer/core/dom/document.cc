@@ -5664,7 +5664,7 @@ bool Document::SetFocusedElement(Element* new_focused_element,
       return false;
     }
     SetShouldUpdateSelectionAfterLayout(false);
-#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
     // When focus options specify preventScroll and the focused element is
     // neither editable nor a text control, Element::UpdateSelectionOnFocus
     // performs neither text selection nor scrolling. Checking the
@@ -5687,7 +5687,7 @@ bool Document::SetFocusedElement(Element* new_focused_element,
 #else
     EnsurePaintLocationDataValidForNode(focused_element_,
                                         DocumentUpdateReason::kFocus);
-#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
     focused_element_->UpdateSelectionOnFocus(params.selection_behavior,
                                              params.options);
 
