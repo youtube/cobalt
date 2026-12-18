@@ -15,19 +15,21 @@ through delegation so the Main Agent's context stays minimal.
 - **Main Agent** (you): Spawns the Watch Coordinator and handles final user
   reporting or escalations (including draft review comment replies).
 - **Watch Coordinator** (`pr-shepherd-watcher`): Runs `shepherd_pr.py --watch`,
-  maintains `shepherding_report.md`, and dispatches **Issue Workers**
-  (`pr-shepherd-fixer`) in isolated workspaces for any required CI failure,
-  unaddressed review thread code change, or merge conflict.
+  maintains `shepherding_report.md` (under `/tmp/pr-shepherd/...`), and
+  dispatches **Issue Workers** (`pr-shepherd-fixer`) in isolated `git worktree`
+  workspaces for any required CI failure, unaddressed review thread code
+  change, or merge conflict.
 
 ---
 
 ## Main Agent Rules
 
 ### 1. Delegate Everything (Conserve Context)
-- **MUST** spawn a **Watch Coordinator** subagent
-  (`Role: "pr-shepherd-watcher"`) to monitor the PR(s).
-- **MUST NOT** read [resources/watcher_agent.md][watcher-agent-ref] or
-  [resources/fixer_agent.md][fixer-agent-ref] directly.
+- **MUST** spawn a **Watch Coordinator** subagent (`pr-shepherd-watcher`) to
+  monitor the PR(s).
+- **MUST NOT** read
+  [watcher_agent.md][watcher-agent-ref] or
+  [fixer_agent.md][fixer-agent-ref] directly.
 - **MUST NOT** run `shepherd_pr.py --watch`, inspect CI logs, download
   artifacts, perform failure triage, or edit PR code yourself.
 - Only read `shepherding_report.md` when summarizing progress for the user or
@@ -36,10 +38,11 @@ through delegation so the Main Agent's context stays minimal.
 ### 2. Spawning the Watch Coordinator
 When launching `pr-shepherd-watcher`, provide:
 1. Target repository (`<owner>/<repo>`), PR number(s), and base branch.
-2. Instruction to read [resources/watcher_agent.md][watcher-agent-ref] **first**
-   and follow its watch loop, active interruption dispatch (spawning
-   `pr-shepherd-fixer` with [resources/fixer_agent.md][fixer-agent-ref]),
-   context-limit handoff, and `shepherding_report.md` Action Ledger rules.
+2. Instruction to read `.agents/cobalt/skills/pr-shepherd/resources/watcher_agent.md`
+   **first** and follow its watch loop, active interruption dispatch (spawning
+   `pr-shepherd-fixer` with
+   `.agents/cobalt/skills/pr-shepherd/resources/fixer_agent.md`), context-limit
+   handoff, and `shepherding_report.md` Action Ledger rules.
 3. Explicit GitHub comment, review, and thread-resolution policy: autonomously
    posting GitHub comments (`gh pr comment`), in-thread replies
    (`gh api .../replies`), PR reviews (`gh pr review`), or resolving/unresolving
@@ -51,7 +54,9 @@ When launching `pr-shepherd-watcher`, provide:
 ### 3. Completion & Escalation
 - Wait for the Watch Coordinator to report one of:
   - `SUPER GREEN! Multipass authorized.` (exit `0` — all required CI checks
-    green, mergeable, zero unresolved review threads, no `CHANGES_REQUESTED`),
+    green, mergeable, zero unresolved review threads, and
+    `reviewDecision != "CHANGES_REQUESTED"`; note exit `0` does not guarantee
+    `reviewDecision == "APPROVED"`, since `REVIEW_REQUIRED` still returns `0`),
   - `CI GREEN. Awaiting human on review threads/decision (agents: escalate only, never reply or resolve).`
     (exit `3` — all required CI checks green and mergeable, with only
     unresolved review threads / drafted replies or `CHANGES_REQUESTED` awaiting
@@ -79,5 +84,5 @@ When launching `pr-shepherd-watcher`, provide:
   conflicts, and clear requested code fixes (while any comment responses or
   thread resolutions MUST be escalated to the user).
 
-[watcher-agent-ref]: resources/watcher_agent.md
-[fixer-agent-ref]: resources/fixer_agent.md
+[watcher-agent-ref]: .agents/cobalt/skills/pr-shepherd/resources/watcher_agent.md
+[fixer-agent-ref]: .agents/cobalt/skills/pr-shepherd/resources/fixer_agent.md
