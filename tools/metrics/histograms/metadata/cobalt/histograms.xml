@@ -604,6 +604,60 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmCloseSession"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM session close latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmCloseSession() Starboard call that
+    StarboardCdm makes for MediaKeySession.close(), once per closed EME session.
+    Only the synchronous call is timed, on the CDM sequence. On Android it
+    crosses JNI into MediaDrm.closeSession() and runs the session closed
+    callback inside the call; Widevine-based ports close the CDM session inside
+    the call. Not recorded when the session is unknown to StarboardCdm, since no
+    Starboard call is made then.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmCreateSystem{Occurrence}"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM system creation latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmCreateSystem() Starboard call that Cobalt
+    makes when StarboardCdm is constructed, i.e. once per MediaKeys. Runs
+    synchronously and crosses JNI into MediaDrm (Android) or the platform DRM
+    stack. Recorded only for calls that return a valid SbDrmSystem; failed
+    creates, usually unsupported key systems, are not recorded. Recorded for
+    {Occurrence}.
+  </summary>
+  <token key="Occurrence">
+    <variant name="" summary="only the first successful create in the process"/>
+    <variant name=".Subsequent"
+        summary="every successful create after the first"/>
+  </token>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmGenerateSessionUpdateRequest"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM license request latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmGenerateSessionUpdateRequest() Starboard
+    call that StarboardCdm makes for MediaKeySession.generateRequest(), once per
+    EME session. Only the synchronous call is timed, on the CDM sequence. On
+    Android and Widevine-based ports the license request is normally generated,
+    and its callback run, inside the call. On Android, a call that needs device
+    provisioning returns after creating the provisioning request instead.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbDrmGetMetrics"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard DRM metrics query latency. -->
@@ -618,6 +672,22 @@ Always run the pretty print utility on this file after editing:
     when the underlying SbDrmSystem is valid, including calls that return null
     or empty. It is usually called after DRM sessions have populated the
     metrics, so the payload can be larger than for a newly created DRM system.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmUpdateSession"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM license update latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmUpdateSession() Starboard call that
+    StarboardCdm makes for MediaKeySession.update(), e.g. once per license and
+    renewal. Only the synchronous call is timed, on the CDM sequence. On Android
+    and Widevine-based ports the response is normally applied, and its callback
+    run, inside the call. On Android, a provisioning response also generates any
+    license requests that were waiting for provisioning inside the call.
   </summary>
 </histogram>
 

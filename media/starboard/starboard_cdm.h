@@ -119,6 +119,11 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
     std::string ToString() const;
   };
 
+  // Creates the SbDrmSystem for |key_system| and records the latency of
+  // SbDrmCreateSystem(). Called from the constructor's initializer list, so it
+  // must only use members declared before |sb_drm_|.
+  SbDrmSystem CreateSbDrmSystem(const std::string& key_system);
+
   // Called on the constructor thread, parameters are copied and owned by these
   // methods.
   void OnSessionUpdateRequestGenerated(

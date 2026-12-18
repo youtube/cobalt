@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 
+#include <atomic>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -39,13 +40,14 @@ namespace {
 
 constexpr int kMaxMetricsSize = 1024 * 1024;
 
-// Records the latency of the SbDrm call |function_name| to |histogram_name|.
+// Records the latency of the SbDrm call |function_name| to |histogram_name|,
+// which has buckets from |min| to |max|.
 void RecordSbDrmLatency(std::string_view histogram_name,
                         std::string_view function_name,
-                        base::TimeDelta elapsed) {
-  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
-                                            /*min=*/base::Microseconds(10),
-                                            /*max=*/base::Seconds(1),
+                        base::TimeDelta elapsed,
+                        base::TimeDelta min,
+                        base::TimeDelta max) {
+  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed, min, max,
                                             /*buckets=*/50);
   LOG(INFO) << function_name << " took " << elapsed.InMicroseconds() << "us";
 }
@@ -128,14 +130,7 @@ StarboardCdm::StarboardCdm(
                       ? std::nullopt
                       : std::make_optional(cdm_config.key_system)),
       starboard_drm_api_(CHECK_DEREF(starboard_drm_api)),
-      sb_drm_(
-          starboard_drm_api_->CreateSystem(cdm_config.key_system.c_str(),
-                                           this,
-                                           OnSessionUpdateRequestGeneratedFunc,
-                                           OnSessionUpdatedFunc,
-                                           OnSessionKeyStatusesChangedFunc,
-                                           OnServerCertificateUpdatedFunc,
-                                           OnSessionClosedFunc)),
+      sb_drm_(CreateSbDrmSystem(cdm_config.key_system)),
       message_cb_{message_cb},
       closed_cb_{closed_cb},
       keys_change_cb_{keys_change_cb},
@@ -219,9 +214,14 @@ void StarboardCdm::CreateSessionAndGenerateRequest(
             << ", init data size: " << init_data.size()
             << ", ticket: " << ticket;
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->GenerateSessionUpdateRequest(
       sb_drm_, ticket, GetInitDataTypeName(init_data_type), init_data.data(),
       init_data.size());
+  RecordSbDrmLatency(kSbDrmGenerateSessionUpdateRequestHistogram,
+                     "SbDrmGenerateSessionUpdateRequest()", timer.Elapsed(),
+                     /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 }
 
 void StarboardCdm::LoadSession(CdmSessionType session_type,
@@ -268,9 +268,13 @@ void StarboardCdm::UpdateSession(const std::string& session_id,
             << "), response length: " << response.size()
             << ", ticket: " << ticket << ", session id: " << session_id;
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->UpdateSession(sb_drm_, ticket, response.data(),
                                     response.size(), session_id.c_str(),
                                     session_id.size());
+  RecordSbDrmLatency(kSbDrmUpdateSessionHistogram, "SbDrmUpdateSession()",
+                     timer.Elapsed(), /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 }
 
 // Runs the parallel steps from https://w3c.github.io/encrypted-media/#close.
@@ -287,8 +291,12 @@ void StarboardCdm::CloseSession(const std::string& session_id,
     return;
   }
 
+  const base::ElapsedTimer timer;
   starboard_drm_api_->CloseSession(sb_drm_, session_id.c_str(),
                                    session_id.size());
+  RecordSbDrmLatency(kSbDrmCloseSessionHistogram, "SbDrmCloseSession()",
+                     timer.Elapsed(), /*min=*/base::Microseconds(100),
+                     /*max=*/base::Seconds(10));
 
   session_list_.erase(it);
   closed_cb_.Run(session_id, media::CdmSessionClosedReason::kClose);
@@ -335,7 +343,8 @@ std::optional<std::string> StarboardCdm::GetDrmMetrics() {
   const void* metrics_data =
       starboard_drm_api_->GetMetrics(sb_drm_, &metrics_size);
   RecordSbDrmLatency(kSbDrmGetMetricsHistogram, "SbDrmGetMetrics()",
-                     timer.Elapsed());
+                     timer.Elapsed(), /*min=*/base::Microseconds(10),
+                     /*max=*/base::Seconds(1));
 
   if (!metrics_data || metrics_size <= 0 || metrics_size >= kMaxMetricsSize) {
     DLOG(ERROR) << "Failed to get metrics from SbDrmSystem.";
@@ -348,6 +357,33 @@ std::optional<std::string> StarboardCdm::GetDrmMetrics() {
 std::unique_ptr<CallbackRegistration> StarboardCdm::RegisterEventCB(
     EventCB event_cb) {
   return event_callbacks_.Register(std::move(event_cb));
+}
+
+SbDrmSystem StarboardCdm::CreateSbDrmSystem(const std::string& key_system) {
+  // Whether no SbDrmSystem has been created successfully in this process yet.
+  // The first successful create pays one-time platform DRM setup, so it is
+  // recorded separately. Atomic because CDMs can be created on different
+  // sequences.
+  static std::atomic<bool> first_create_pending{true};
+
+  const base::ElapsedTimer timer;
+  SbDrmSystem sb_drm = starboard_drm_api_->CreateSystem(
+      key_system.c_str(), this, OnSessionUpdateRequestGeneratedFunc,
+      OnSessionUpdatedFunc, OnSessionKeyStatusesChangedFunc,
+      OnServerCertificateUpdatedFunc, OnSessionClosedFunc);
+  const base::TimeDelta elapsed = timer.Elapsed();
+
+  // Failed creates are usually unsupported key systems that are rejected
+  // immediately; recording them would hide the cost of real creates.
+  if (SbDrmSystemIsValid(sb_drm)) {
+    const bool is_first = first_create_pending.exchange(false);
+    RecordSbDrmLatency(
+        is_first ? kSbDrmCreateSystemHistogram
+                 : kSbDrmCreateSystemSubsequentHistogram,
+        is_first ? "First SbDrmCreateSystem()" : "SbDrmCreateSystem()", elapsed,
+        /*min=*/base::Milliseconds(1), /*max=*/base::Seconds(10));
+  }
+  return sb_drm;
 }
 
 void StarboardCdm::OnSessionUpdateRequestGenerated(
