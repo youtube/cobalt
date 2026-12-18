@@ -47,8 +47,10 @@
 #include "services/viz/privileged/mojom/gl/gpu_host.mojom.h"
 #include "services/viz/privileged/mojom/gl/gpu_service.mojom.h"
 #include "services/viz/privileged/mojom/viz_main.mojom.h"
-#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"
-#include "services/webnn/public/mojom/webnn_service_introspection.mojom.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"  // nogncheck
+#include "services/webnn/public/mojom/webnn_service_introspection.mojom.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "skia/buildflags.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "ui/gfx/gpu_extra_info.h"
@@ -76,9 +78,11 @@ namespace media {
 class MediaGpuChannelManager;
 }  // namespace media
 
+#if !BUILDFLAG(IS_COBALT)
 namespace webnn {
 class WebNNContextProviderImpl;
 }  // namespace webnn
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace viz {
 
@@ -200,6 +204,7 @@ class VIZ_SERVICE_EXPORT GpuServiceImpl
       mojo::PendingReceiver<media::mojom::VideoEncodeAcceleratorProvider>
           vea_provider_receiver) override;
 
+#if !BUILDFLAG(IS_COBALT)
   void BindWebNNContextProvider(
       mojo::PendingReceiver<webnn::mojom::WebNNContextProvider>
           pending_receiver,
@@ -210,6 +215,7 @@ class VIZ_SERVICE_EXPORT GpuServiceImpl
   void BindWebNNServiceIntrospection(
       mojo::PendingReceiver<webnn::mojom::WebNNServiceIntrospection>
           pending_receiver) override;
+#endif  // !BUILDFLAG(IS_COBALT)
 
   void GetVideoMemoryUsageStats(
       GetVideoMemoryUsageStatsCallback callback) override;
@@ -448,7 +454,9 @@ class VIZ_SERVICE_EXPORT GpuServiceImpl
   bool IsGMBNV12Supported();
 #endif
 
+#if !BUILDFLAG(IS_COBALT)
   void CreateWebNNContextProviderIfNeeded();
+#endif  // !BUILDFLAG(IS_COBALT)
 
   scoped_refptr<base::SingleThreadTaskRunner> main_runner_;
   scoped_refptr<base::SingleThreadTaskRunner> io_runner_;
@@ -523,7 +531,9 @@ class VIZ_SERVICE_EXPORT GpuServiceImpl
   std::unique_ptr<gpu::DawnContextProvider> dawn_context_provider_;
 #endif
 
+#if !BUILDFLAG(IS_COBALT)
   std::unique_ptr<webnn::WebNNContextProviderImpl> webnn_context_provider_;
+#endif  // !BUILDFLAG(IS_COBALT)
 
   gpu::GpuPersistentCacheCollection persistent_caches_;
 

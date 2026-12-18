@@ -5,11 +5,16 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_ML_ML_H_
 #define THIRD_PARTY_BLINK_RENDERER_MODULES_ML_ML_H_
 
+#include "build/build_config.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "services/webnn/public/mojom/webnn_context_provider.mojom-blink.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/ml/ml_context.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
@@ -19,8 +24,10 @@
 
 namespace blink {
 
+#if !BUILDFLAG(IS_COBALT)
 class MLContextOptions;
 class ScriptState;
+#endif  // !BUILDFLAG(IS_COBALT)
 
 // This class represents the "Machine Learning" object "navigator.ml" used by
 // the WebNN API. See https://www.w3.org/TR/webnn/#api-ml.
@@ -36,10 +43,12 @@ class MODULES_EXPORT ML final : public ScriptWrappable,
 
   void Trace(blink::Visitor*) const override;
 
+#if !BUILDFLAG(IS_COBALT)
   // IDL interface:
   ScriptPromise<MLContext> createContext(ScriptState* state,
                                          MLContextOptions* option,
                                          ExceptionState& exception_state);
+
  private:
   // Reset the remote of `WebNNContextProvider` if the remote is cut off from
   // its receiver.
@@ -90,6 +99,7 @@ class MODULES_EXPORT ML final : public ScriptWrappable,
   // Resolvers for requests currently in-flight on the GPU-process
   // WebNN backend. Rejected when that Mojo pipe disconnects.
   HeapHashSet<Member<ScriptPromiseResolver<MLContext>>> pending_resolvers_;
+#endif  // !BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace blink

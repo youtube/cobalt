@@ -126,5 +126,6 @@ interface GpuHost {
   //
   // TODO(crbug.com/364445586): Once the LiteRT MLDrift delegate moves from GPU
   // to the renderer process, this interface can be removed entirely.
+  [EnableIfNot=is_cobalt]
   CreateWebNNWeightsFile() => (mojo_base.mojom.File? file);
 };

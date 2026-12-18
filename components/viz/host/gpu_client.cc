@@ -11,6 +11,7 @@
 #include "base/numerics/checked_math.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "components/viz/host/gpu_host_impl.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/ipc/client/gpu_channel_host.h"
@@ -150,6 +151,7 @@ base::WeakPtr<GpuClient> GpuClient::GetWeakPtr() {
   return weak_factory_.GetWeakPtr();
 }
 
+#if !BUILDFLAG(IS_COBALT)
 void GpuClient::BindWebNNContextProvider(
     mojo::PendingReceiver<webnn::mojom::WebNNContextProvider> receiver,
     bool is_incognito) {
@@ -158,6 +160,7 @@ void GpuClient::BindWebNNContextProvider(
         std::move(receiver), client_id_, client_tracing_id_, is_incognito);
   }
 }
+#endif  // !BUILDFLAG(IS_COBALT)
 
 void GpuClient::OnEstablishGpuChannel(
     EstablishChannelReason reason,

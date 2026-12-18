@@ -577,6 +577,10 @@ source_set("browser_sources") {
       "media_player_utils.cc",
       "media_player_utils.h",
     ]
+    sources -= [
+      "webnn_introspection_manager.cc",
+      "webnn_introspection_manager.h",
+    ]
   }
 
   if (rtc_use_pipewire) {
@@ -636,6 +640,8 @@ source_set("browser_sources") {
     public_deps -= [
       "//services/on_device_model/public/cpp",
       "//services/on_device_model/public/mojom",
+      "//services/webnn/public/cpp",
+      "//services/webnn/public/mojom:webnn_service_introspection",
     ]
   }
 
