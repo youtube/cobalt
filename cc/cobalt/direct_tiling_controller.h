@@ -75,6 +75,7 @@ class CC_EXPORT DirectTilingController {
   bool ShouldHoldDirectPictureTilesInTexture(const LayerTreeImpl* tree) const;
 
   void RefreshHoldoff(bool schedule_prepare_tiles);
+  void ExtendActiveHoldoff();
   void CancelHoldoff(bool mark_tiles_dirty,
                      bool cancel_checker_deferral = false);
   void OnHoldoffTimerFired();
@@ -113,6 +114,7 @@ class CC_EXPORT DirectTilingController {
   raw_ptr<const base::TickClock> tick_clock_ =
       base::DefaultTickClock::GetInstance();
   base::TimeTicks holdoff_until_;
+  base::TimeTicks max_holdoff_until_;
   bool timer_armed_ = false;
   base::CancelableOnceClosure holdoff_closure_;
   bool checker_invalidation_timer_armed_ = false;
