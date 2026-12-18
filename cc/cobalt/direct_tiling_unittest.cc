@@ -25,6 +25,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/null_task_runner.h"
 #include "base/test/test_mock_time_task_runner.h"
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
@@ -741,6 +742,16 @@ class CobaltDirectPictureQuadCheckerTest
           entry_type == TransferCacheEntryType::kImage) {
         if (auto* entry = static_cast<ServiceImageTransferCacheEntry*>(
                 helper_->GetEntryInternal(entry_type, id))) {
+          std::optional<base::SingleThreadTaskRunner::CurrentDefaultHandle>
+              task_runner_handle;
+          if (!base::SingleThreadTaskRunner::HasCurrentDefault()) {
+            // TestTaskGraphRunner has no default task runner; entries created
+            // by TransferCacheTestHelper are software-backed, and
+            // NullTaskRunner returns true for BelongsToCurrentThread() so
+            // release runs inline.
+            task_runner_handle.emplace(
+                base::MakeRefCounted<base::NullTaskRunner>());
+          }
           entry->RegisterInProcessImageIfApplicable(id);
         }
       }
