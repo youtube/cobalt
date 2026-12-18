@@ -282,6 +282,16 @@ class CC_EXPORT PictureLayerTiling {
 
   void Reset();
 
+#if BUILDFLAG(IS_COBALT)
+  void ComputeTilePriorityRects(
+      const gfx::Rect& visible_rect_in_layer_space,
+      const gfx::Rect& skewport_rect_in_layer_space,
+      const gfx::Rect& soon_border_rect_in_layer_space,
+      const gfx::Rect& eventually_rect_in_layer_space,
+      float ideal_contents_scale,
+      const Occlusion& occlusion_in_layer_space,
+      bool update_caching_in_texture = true);
+#else
   void ComputeTilePriorityRects(
       const gfx::Rect& visible_rect_in_layer_space,
       const gfx::Rect& skewport_rect_in_layer_space,
@@ -289,6 +299,7 @@ class CC_EXPORT PictureLayerTiling {
       const gfx::Rect& eventually_rect_in_layer_space,
       float ideal_contents_scale,
       const Occlusion& occlusion_in_layer_space);
+#endif  // BUILDFLAG(IS_COBALT)
 
   void GetAllPrioritizedTilesForTracing(
       std::vector<PrioritizedTile>* prioritized_tiles) const;

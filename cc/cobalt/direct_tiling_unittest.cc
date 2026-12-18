@@ -3282,6 +3282,178 @@ TEST_F(CobaltDirectPictureQuadHoldoffTest,
             host_impl()->resource_pool()->memory_usage_bytes());
 }
 
+// Verifies the user experience when a transition finishes on a TV home screen
+// and commits a newly created visible static banner layer while direct-mode
+// holdoff is still active (alongside a newly created offscreen banner):
+// activating the pending tree before active-tree draw properties are
+// recomputed keeps the visible banner's freshly rasterized texture instead of
+// flipping it back to PictureDrawQuad, evicting it during
+// CheckIfMoreTilesNeedToBePrepared(), and triggering a duplicate raster pass
+// and trailing redraw, while keeping the offscreen banner uncached.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       ActivatingNewVisibleLayerPreservesTextureCacheBeforeDrawProperties) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+  const gfx::Size kBannerSize(1920, 288);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+  auto banner_raster = CreateNonSolidRasterSource(kBannerSize);
+
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  pending_layer()->SetBounds(kShelfSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+
+  auto* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  CopyProperties(pending_layer(), pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* active_tree = host_impl()->active_tree();
+  active_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  auto* focus_layer =
+      static_cast<FakePictureLayerImpl*>(active_tree->LayerById(focus_id));
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(active_tree);
+
+  ManagedMemoryPolicy policy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // Arm the 400 ms holdoff with a brief animation on focus_layer, then stop it.
+  TransformTree& active_transforms =
+      active_tree->property_trees()->transform_tree_mutable();
+  TransformNode* focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = true;
+  focus_transform->is_currently_animating = true;
+  active_transforms.set_needs_update(true);
+  active_tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(active_tree);
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+
+  focus_transform = GetTransformNode(focus_layer);
+  focus_transform->has_potential_animation = false;
+  focus_transform->is_currently_animating = false;
+  active_transforms.set_needs_update(true);
+  active_tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(active_tree);
+  host_impl()->PrepareTiles();
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+
+  // Commit a brand-new visible banner and a brand-new offscreen banner while
+  // holdoff is active, and rasterize the pending tree before activating.
+  SetupPendingTree(shelf_raster);
+  pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+
+  auto* pending_banner =
+      AddLayer<FakePictureLayerImpl>(pending_tree, banner_raster);
+  pending_banner->SetBounds(kBannerSize);
+  pending_banner->SetDrawsContent(true);
+  pending_banner->set_gpu_raster_max_texture_size(kViewportSize);
+  const int banner_id = pending_banner->id();
+
+  auto* pending_offscreen =
+      AddLayer<FakePictureLayerImpl>(pending_tree, banner_raster);
+  pending_offscreen->SetBounds(kBannerSize);
+  pending_offscreen->SetDrawsContent(true);
+  pending_offscreen->set_gpu_raster_max_texture_size(kViewportSize);
+  const int offscreen_id = pending_offscreen->id();
+
+  CopyProperties(pending_layer(), pending_banner);
+  CreateTransformNode(pending_banner);
+  CreateEffectNode(pending_banner);
+
+  CopyProperties(pending_layer(), pending_offscreen);
+  TransformNode& offscreen_transform = CreateTransformNode(pending_offscreen);
+  offscreen_transform.local.Translate(0.f, 1400.f);
+  offscreen_transform.needs_local_transform_update = true;
+  CreateEffectNode(pending_offscreen);
+
+  pending_tree->set_needs_full_tree_sync(true);
+  pending_tree->set_needs_update_draw_properties();
+  UpdateDrawProperties(pending_tree);
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+
+  ASSERT_NE(nullptr, pending_banner->HighResTiling());
+  ASSERT_TRUE(pending_banner->HighResTiling()->is_caching_in_texture());
+  Tile* pending_tile = pending_banner->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, pending_tile);
+  ASSERT_TRUE(pending_tile->draw_info().has_resource());
+  ASSERT_EQ(TileDrawInfo::RESOURCE_MODE, pending_tile->draw_info().mode());
+  const Tile::Id pending_tile_id = pending_tile->id();
+  const size_t vram_before_activate =
+      host_impl()->resource_pool()->memory_usage_bytes();
+
+  // Activate without running UpdateDrawProperties(active_tree) so the newly
+  // created active layer keeps its empty default visible_layer_rect().
+  host_impl()->ActivateSyncTree();
+
+  auto* active_banner =
+      static_cast<FakePictureLayerImpl*>(active_tree->LayerById(banner_id));
+  auto* active_offscreen =
+      static_cast<FakePictureLayerImpl*>(active_tree->LayerById(offscreen_id));
+  ASSERT_NE(nullptr, active_banner);
+  ASSERT_NE(nullptr, active_offscreen);
+  active_banner->set_gpu_raster_max_texture_size(kViewportSize);
+  active_offscreen->set_gpu_raster_max_texture_size(kViewportSize);
+
+  ASSERT_TRUE(active_banner->visible_layer_rect().IsEmpty());
+  ASSERT_NE(nullptr, active_banner->HighResTiling());
+  EXPECT_TRUE(active_banner->HighResTiling()->is_caching_in_texture());
+  if (active_offscreen->HighResTiling()) {
+    EXPECT_FALSE(active_offscreen->HighResTiling()->is_caching_in_texture());
+  }
+
+  host_impl()->tile_manager()->CheckIfMoreTilesNeedToBePreparedForTesting();
+  Tile* active_tile = active_banner->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, active_tile);
+  EXPECT_EQ(pending_tile_id, active_tile->id());
+  EXPECT_TRUE(active_tile->draw_info().has_resource());
+  EXPECT_EQ(TileDrawInfo::RESOURCE_MODE, active_tile->draw_info().mode());
+  EXPECT_EQ(vram_before_activate,
+            host_impl()->resource_pool()->memory_usage_bytes());
+
+  // Updating draw properties and preparing tiles keeps the same ready tile
+  // resource without scheduling a duplicate raster task.
+  UpdateDrawProperties(active_tree);
+  host_impl()->PrepareTiles();
+  active_tile = active_banner->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, active_tile);
+  EXPECT_EQ(pending_tile_id, active_tile->id());
+  EXPECT_TRUE(active_tile->draw_info().has_resource());
+  EXPECT_TRUE(active_tile->draw_info().IsReadyToDraw());
+  EXPECT_EQ(TileDrawInfo::RESOURCE_MODE, active_tile->draw_info().mode());
+  EXPECT_FALSE(active_tile->HasRasterTask());
+  EXPECT_FALSE(active_offscreen->ShouldCacheTileInTexture());
+}
+
 // Verifies the user experience on a steady-state direct-mode home screen: once
 // a static shelf tile has already switched to PICTURE_QUAD_MODE with no
 // remaining texture handoff, subsequent PrepareTiles() passes skip
