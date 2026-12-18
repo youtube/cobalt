@@ -165,11 +165,14 @@ source_set("cobalt_process_state_summary_jni") {
 
 android_library("cobalt_browser_java") {
   sources = [
+    "apk/app/src/main/java/dev/cobalt/browser/BackgroundFreezeController.java",
     "apk/app/src/main/java/dev/cobalt/browser/CobaltContentBrowserClient.java",
   ]
   srcjar_deps = [ ":browser_jni_headers" ]
   deps = [
+    "//base:base_java",
     "//content/public/android:content_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/jni_zero:jni_zero_java",
   ]
 }
@@ -449,6 +452,7 @@ android_apk("cobalt_apk") {
 
 robolectric_binary("cobalt_coat_junit_tests") {
   sources = [
+    "apk/app/src/test/java/dev/cobalt/browser/BackgroundFreezeControllerTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/ArtworkDownloaderDefaultTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/ArtworkLoaderTest.java",
     "apk/app/src/test/java/dev/cobalt/coat/BaseStarboardBridgeTest.java",
