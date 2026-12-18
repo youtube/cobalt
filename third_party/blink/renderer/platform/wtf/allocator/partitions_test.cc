@@ -10,6 +10,14 @@
 #include "partition_alloc/memory_reclaimer.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/allocator/partition_alloc_features.h"
+#include "base/feature_list.h"
+#include "base/test/scoped_feature_list.h"
+#include "partition_alloc/buildflags.h"
+#include "partition_alloc/partition_root.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace WTF {
 
 // Otherwise, PartitionAlloc doesn't allocate any memory, and the tests are
@@ -73,6 +81,64 @@ TEST_F(PartitionsTest, Decommit) {
   ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
   EXPECT_LT(Partitions::TotalSizeOfCommittedPages(), committed_after);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Covers Cobalt video streaming and browsing sessions where Blink's buffer and
+// array_buffer partitions allocate non-PartitionPage-aligned chunks (for
+// example under QUIC or low-latency Live) and must honor
+// CobaltBlinkFewerMemoryRegions independently of malloc so 2 MiB superpages
+// are not split by interior PROT_NONE tail-guard VMAs.
+TEST_F(PartitionsTest, FewerMemoryRegionsMatchesFeatureForBlinkPartitions) {
+  const bool expected = base::FeatureList::IsEnabled(
+      base::features::kCobaltBlinkFewerMemoryRegions);
+  EXPECT_EQ(expected,
+            Partitions::BufferPartition()->settings.fewer_memory_regions);
+
+  if (!Partitions::ArrayBufferPartitionInitialized()) {
+    Partitions::InitializeArrayBufferPartition();
+  }
+  EXPECT_EQ(expected,
+            Partitions::ArrayBufferPartition()->settings.fewer_memory_regions);
+}
+
+// Covers Cobalt Kimono experiment rollouts where CobaltBlinkFewerMemoryRegions
+// is toggled independently of PartitionAllocFewerMemoryRegions; Blink's buffer
+// and array_buffer partition options must follow only the Blink feature flag so
+// experiments can isolate or roll back Blink without altering malloc.
+TEST_F(PartitionsTest, FewerMemoryRegionsOptionsFollowBlinkFeatureOnly) {
+  for (const bool blink_enabled : {false, true}) {
+    for (const bool malloc_enabled : {false, true}) {
+      SCOPED_TRACE(testing::Message()
+                   << "blink_enabled=" << blink_enabled
+                   << " malloc_enabled=" << malloc_enabled);
+      base::test::ScopedFeatureList scoped_features;
+      std::vector<base::test::FeatureRef> enabled;
+      std::vector<base::test::FeatureRef> disabled;
+      (blink_enabled ? enabled : disabled)
+          .push_back(base::features::kCobaltBlinkFewerMemoryRegions);
+#if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+      (malloc_enabled ? enabled : disabled)
+          .push_back(base::features::kPartitionAllocFewerMemoryRegions);
+#else
+      if (malloc_enabled) {
+        continue;
+      }
+#endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+      scoped_features.InitWithFeatures(enabled, disabled);
+
+      const auto expected = blink_enabled
+                                ? partition_alloc::PartitionOptions::kEnabled
+                                : partition_alloc::PartitionOptions::kDisabled;
+      EXPECT_EQ(expected,
+                Partitions::BufferPartitionOptionsForTesting()
+                    .fewer_memory_regions);
+      EXPECT_EQ(expected,
+                Partitions::ArrayBufferPartitionOptionsForTesting()
+                    .fewer_memory_regions);
+    }
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 #endif  // !defined(MEMORY_TOOL_REPLACES_ALLOCATOR)
 

@@ -171,6 +171,12 @@ BASE_FEATURE(kPartitionAllocFewerMemoryRegions,
 #endif
 #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 
+#if BUILDFLAG(IS_COBALT)
+BASE_FEATURE(kCobaltBlinkFewerMemoryRegions,
+             "CobaltBlinkFewerMemoryRegions",
+             FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_COBALT)
+
 BASE_FEATURE(kPartitionAllocBackupRefPtr,
              "PartitionAllocBackupRefPtr",
 #if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_FEATURE_FLAG)

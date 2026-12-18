@@ -34,12 +34,23 @@
 #include "base/check.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/numerics/checked_math.h"
+#include "build/build_config.h"
 #include "partition_alloc/partition_alloc_forward.h"
 #include "third_party/blink/renderer/platform/wtf/wtf_export.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/gtest_prod_util.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace base {
 class SequencedTaskRunner;
 }
+
+#if BUILDFLAG(IS_COBALT)
+namespace partition_alloc {
+struct PartitionOptions;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace WTF {
 
@@ -108,6 +119,14 @@ class WTF_EXPORT Partitions {
   }
 
   static bool InitializeOnce();
+
+#if BUILDFLAG(IS_COBALT)
+  FRIEND_TEST_ALL_PREFIXES(PartitionsTest,
+                           FewerMemoryRegionsOptionsFollowBlinkFeatureOnly);
+  static partition_alloc::PartitionOptions BufferPartitionOptionsForTesting();
+  static partition_alloc::PartitionOptions
+  ArrayBufferPartitionOptionsForTesting();
+#endif  // BUILDFLAG(IS_COBALT)
 
   static bool initialized_;
   // See Allocator.md for a description of these partitions.
