@@ -6,7 +6,17 @@ name: CI Shepherd
 
 on: # zizmor: ignore[dangerous-triggers]
   workflow_run:
-    workflows: [android, aosp, evergreen, linux, tvos]
+    workflows:
+      - android
+      - aosp
+      - evergreen
+      - linux
+      - tvos
+      - android_staging
+      - aosp_staging
+      - evergreen_staging
+      - linux_staging
+      - tvos_staging
     types:
       - in_progress
       - completed
@@ -16,7 +26,17 @@ on: # zizmor: ignore[dangerous-triggers]
         description: 'Workflow name'
         required: true
         type: choice
-        options: [android, aosp, evergreen, linux, tvos]
+        options:
+          - android
+          - aosp
+          - evergreen
+          - linux
+          - tvos
+          - android_staging
+          - aosp_staging
+          - evergreen_staging
+          - linux_staging
+          - tvos_staging
       pr_number:
         description: 'Pull request number'
         required: false
@@ -32,6 +52,7 @@ permissions:
 
 env:
   DEFAULT_MAX_DEFLAKE_ATTEMPTS: 3
+  DEFAULT_STAGING_MAX_CONCURRENT_RERUNS: 2
 
 jobs:
   status-and-deflake:
@@ -130,19 +151,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           WORKFLOW: ${{ github.event.workflow_run.id }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name || inputs.workflow_name }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ steps.resolve.outputs.head_sha }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name || github.repository }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || 1 }}
           DEFAULT_MAX_ATTEMPTS: ${{ env.DEFAULT_MAX_DEFLAKE_ATTEMPTS }}
+          DEFAULT_STAGING_MAX_CONCURRENT: ${{ env.DEFAULT_STAGING_MAX_CONCURRENT_RERUNS }}
         shell: bash
         run: |
           set -euo pipefail
 
+          is_staging=false
+          if [[ "${WORKFLOW_NAME}" == *_staging ]]; then
+            is_staging=true
+          fi
+
           if [[ -f .github/config/infra/deflake.json ]]; then
             max_attempts=$(jq -r '.deflake_runs | tonumber? // empty' .github/config/infra/deflake.json)
+            if [[ "${is_staging}" == "true" ]]; then
+              staging_max_attempts=$(jq -r '.staging_deflake_runs | tonumber? // empty' .github/config/infra/deflake.json)
+              max_attempts="${staging_max_attempts:-${max_attempts}}"
+              max_concurrent_staging=$(jq -r '.staging_max_concurrent_reruns | tonumber? // empty' .github/config/infra/deflake.json)
+            fi
           fi
           max_attempts="${max_attempts:-${DEFAULT_MAX_ATTEMPTS}}"
+          max_concurrent_staging="${max_concurrent_staging:-${DEFAULT_STAGING_MAX_CONCURRENT}}"
 
           if [[ "${RUN_ATTEMPT}" -ge "${max_attempts}" ]]; then
             echo "Max attempts reached (${RUN_ATTEMPT}/${max_attempts}). Skipping rerun."
@@ -155,10 +189,42 @@ jobs:
             exit 0
           fi
 
-          failed_tests=$(gh run view --repo "${REPO}" "${WORKFLOW}" --json jobs --jq '[.jobs[] | select(.conclusion=="failure" and (.name | contains("_tests")))] | length')
-          if [[ "${failed_tests}" -eq 0 ]]; then
-            echo "No failing '_tests' jobs found to rerun."
-            exit 0
+          if [[ "${is_staging}" == "true" ]]; then
+            active_staging_reruns=0
+            for run_status in in_progress queued; do
+              status_count=$(gh api "repos/${REPO}/actions/runs?status=${run_status}&per_page=100" \
+                --jq '[.workflow_runs[]? | select((.name | endswith("_staging")) and (.run_attempt > 1))] | length' 2>/dev/null || echo 0)
+              active_staging_reruns=$((active_staging_reruns + status_count))
+            done
+            if [[ "${active_staging_reruns}" -ge "${max_concurrent_staging}" ]]; then
+              echo "Staging deflake rate limit reached (${active_staging_reruns}/${max_concurrent_staging} active reruns). Skipping rerun."
+              exit 0
+            fi
+
+            jobs_json=$(gh api --paginate --slurp "repos/${REPO}/actions/runs/${WORKFLOW}/jobs?per_page=100" 2>/dev/null || echo "")
+            if [[ -z "${jobs_json}" ]]; then
+              echo "Failed to query jobs for staging run ${WORKFLOW}. Skipping rerun."
+              exit 0
+            fi
+            eligible=$(echo "${jobs_json}" | jq -r '
+              [.[].jobs[]? | select(.conclusion == "failure")
+                | {name, steps: [.steps[]? | select(.conclusion == "failure") | .name]}
+                | select(.steps != ["Validate Results"])] as $failed
+              | ($failed | length) > 0 and all($failed[];
+                  (.name | contains("_tests")) or
+                  ((.steps | length) > 0 and all(.steps[]; . == "Set Up Depot Tools" or . == "Checkout" or . == "Restore CI Essentials"))
+                )
+            ')
+            if [[ "${eligible}" != "true" ]]; then
+              echo "Staging run ${WORKFLOW} has non-flake/non-test failures; skipping rerun."
+              exit 0
+            fi
+          else
+            failed_tests=$(gh run view --repo "${REPO}" "${WORKFLOW}" --json jobs --jq '[.jobs[] | select(.conclusion=="failure" and (.name | contains("_tests")))] | length')
+            if [[ "${failed_tests}" -eq 0 ]]; then
+              echo "No failing '_tests' jobs found to rerun."
+              exit 0
+            fi
           fi
 
           echo "Rerunning failed jobs under https://github.com/${REPO}/actions/runs/${WORKFLOW}"
@@ -310,6 +376,7 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       (github.event.action || inputs.action) == 'completed' &&
+      !endsWith(github.event.workflow_run.name || inputs.workflow_name || '', '_staging') &&
       (github.event.workflow_run.event == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.event.workflow_run.head_branch == 'main' || github.ref == 'refs/heads/main' || github.repository == 'youtube/cobalt' || github.repository == 'youtube/cobalt_sandbox')
     permissions:

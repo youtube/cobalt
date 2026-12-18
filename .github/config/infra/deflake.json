@@ -1,3 +1,5 @@
 {
-  "deflake_runs": 3
+  "deflake_runs": 3,
+  "staging_deflake_runs": 3,
+  "staging_max_concurrent_reruns": 2
 }
