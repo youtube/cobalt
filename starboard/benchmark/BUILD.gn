@@ -176,14 +176,15 @@ test("drm_benchmarks") {
 test("media_benchmarks") {
   testonly = true
 
-  sources = [ "media/media_can_play_mime_and_key_system_benchmark.cc" ]
+  sources = [
+    "media/media_can_play_mime_and_key_system_benchmark.cc",
+    "media/media_get_audio_configuration_benchmark.cc",
+  ]
 
   deps = cobalt_platform_dependencies + [
            ":gtest_wrapper",
            "//starboard:starboard_group",
            "//starboard:starboard_test_main",
-           "//starboard/common",
-           "//testing/gtest",
            "//third_party/google_benchmark",
          ]
 
