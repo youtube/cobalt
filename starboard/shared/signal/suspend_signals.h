@@ -19,6 +19,9 @@
 
 namespace starboard {
 
+// Blocks suspend signals (SIGUSR1, SIGUSR2, SIGCONT, SIGTSTP, SIGPWR,
+// SIGWINCH) and graceful stop signals (SIGHUP, SIGINT, SIGTERM) on the calling
+// thread and starts SignalHandlTh to dispatch them synchronously via signalfd.
 void InstallSuspendSignalHandlers();
 void UninstallSuspendSignalHandlers();
 

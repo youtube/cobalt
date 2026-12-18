@@ -1031,7 +1031,7 @@ TEST_F(SuspendSignalsFreezeRaceTest,
   EXPECT_EQ(exited.exit_code, 0);
 }
 
-// SIGTERM handled by crash_signals while kSbEventTypeFreeze is still executing
+// SIGTERM handled synchronously while kSbEventTypeFreeze is still executing
 // must allow the process to exit cleanly instead of stopping in SIGSTOP.
 TEST_F(SuspendSignalsFreezeRaceTest,
        SigTermDuringFreezeExitsInsteadOfStopping) {
@@ -1058,6 +1058,34 @@ TEST_F(SuspendSignalsFreezeRaceTest,
       << "Child did not exit cleanly after SIGTERM (timed_out="
       << exited.timed_out << ", bytes=" << exited.observed_bytes << ")";
   EXPECT_EQ(exited.exit_code, 0);
+}
+
+// SIGHUP, SIGINT, and SIGTERM must be blocked on the main and worker threads
+// and dispatched synchronously on SignalHandlTh even without
+// InstallCrashSignalHandlers().
+TEST_F(SuspendSignalsFreezeRaceTest,
+       StopSignalsBlockedAndDispatchedOnSignalThread) {
+  for (int sig : {SIGHUP, SIGINT, SIGTERM}) {
+    SCOPED_TRACE(sig);
+    SpawnHelper("verify_stop_thread", /*install_crash_signals=*/false);
+    ASSERT_TRUE(WaitForByteOrStateChange('M').got_byte)
+        << "Stop signals were not blocked on main and worker threads";
+    ASSERT_TRUE(WaitForByteOrStateChange('S').got_byte);
+
+    ASSERT_EQ(::kill(child_->pid(), sig), 0);
+    auto on_signal_thread = WaitForByteOrStateChange('t');
+    EXPECT_TRUE(on_signal_thread.got_byte)
+        << "Stop signal " << sig
+        << " was not dispatched on SignalHandlTh (bytes="
+        << on_signal_thread.observed_bytes << ")";
+
+    auto exited = WaitForByteOrStateChange('\0');
+    EXPECT_FALSE(exited.stopped);
+    ASSERT_TRUE(exited.exited) << "Child did not exit cleanly after signal "
+                               << sig << " (timed_out=" << exited.timed_out
+                               << ", bytes=" << exited.observed_bytes << ")";
+    EXPECT_EQ(exited.exit_code, 0);
+  }
 }
 
 }  // namespace

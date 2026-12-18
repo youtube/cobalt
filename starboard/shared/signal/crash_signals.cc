@@ -19,7 +19,6 @@
 #include "starboard/common/log.h"
 #include "starboard/configuration.h"
 #include "starboard/shared/signal/signal_internal.h"
-#include "starboard/shared/starboard/application.h"
 #include "starboard/system.h"
 
 namespace starboard {
@@ -28,12 +27,6 @@ namespace {
 
 const int kCrashSignalsToTrap[] = {
     SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGSYS,
-};
-
-const int kStopSignalsToTrap[] = {
-    SIGHUP,
-    SIGINT,
-    SIGTERM,
 };
 
 void Crash(int signal_id) {
@@ -48,28 +41,11 @@ void Quit(int signal_id) {
   ::raise(SIGQUIT);
 }
 
-// Note: SIGHUP/SIGINT/SIGTERM stay unblocked on threads other than
-// SignalHandlTh to keep ownership separate from suspend_signals.cc. Delivery
-// to a thread already holding Application::lifecycle_inject_mutex_ (or
-// QueueApplication's event_queue_ mutex) therefore remains a pre-existing
-// async-signal-safety hazard.
-void Stop(int signal_id) {
-  auto* app = Application::GetIfExists();
-  Application::ScopedWakeOrStopSignal guard(app);
-  LogSignalCaught(signal_id);
-  if (app) {
-    SbSystemRequestStop(0);
-  }
-}
-
 }  // namespace
 
 void InstallCrashSignalHandlers() {
   for (int i = 0; i < SB_ARRAY_SIZE_INT(kCrashSignalsToTrap); ++i) {
     ::signal(kCrashSignalsToTrap[i], &Crash);
-  }
-  for (int i = 0; i < SB_ARRAY_SIZE_INT(kStopSignalsToTrap); ++i) {
-    ::signal(kStopSignalsToTrap[i], &Stop);
   }
   ::signal(SIGQUIT, &Quit);
 }
@@ -77,9 +53,6 @@ void InstallCrashSignalHandlers() {
 void UninstallCrashSignalHandlers() {
   for (int i = 0; i < SB_ARRAY_SIZE_INT(kCrashSignalsToTrap); ++i) {
     ::signal(kCrashSignalsToTrap[i], SIG_DFL);
-  }
-  for (int i = 0; i < SB_ARRAY_SIZE_INT(kStopSignalsToTrap); ++i) {
-    ::signal(kStopSignalsToTrap[i], SIG_DFL);
   }
   ::signal(SIGQUIT, SIG_DFL);
 }
