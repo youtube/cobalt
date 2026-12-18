@@ -92,12 +92,13 @@ void SplashCacheReader::Read(const std::string& name,
                      base::UTF16ToUTF8(cache_name)));
 }
 
-void SplashCacheReader::OnCacheMatched(const std::string& cache_name,
-                                       blink::mojom::MatchResultPtr result) {
+void SplashCacheReader::OnCacheMatched(
+    const std::string& cache_name,
+    blink::mojom::CacheStorage::MatchResult result) {
   // The match answered; reading its blob reports its own errors.
   cache_storage_remote_.set_disconnect_handler(base::OnceClosure());
-  if (!result->is_response()) {
-    const auto status = result->get_status();
+  if (!result.has_value()) {
+    const auto status = result.error();
     SplashScreenFetchedState state =
         SplashScreenFetchedState::kErrorOnReadCache;
     // If the cache entry is not found, or the splash cache is not found in
@@ -113,7 +114,7 @@ void SplashCacheReader::OnCacheMatched(const std::string& cache_name,
                 state);
   }
   LOG(INFO) << "Found splash video in cache: " << cache_name;
-  auto& response = result->get_response();
+  auto& response = result.value()->get_response();
   if (!response->blob || response->blob->size == 0) {
     return Fail(base::StringPrintf(
                     "Splash video from %s is empty. Fallback to builtin.",

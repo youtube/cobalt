@@ -97,7 +97,7 @@ class SplashCacheReader {
 
  private:
   void OnCacheMatched(const std::string& cache_name,
-                      blink::mojom::MatchResultPtr result);
+                      blink::mojom::CacheStorage::MatchResult result);
   void OnBlobRead(uint64_t expected_size, std::vector<uint8_t> content);
   void Fail(const std::string& message, SplashScreenFetchedState state);
   void Finish(SplashScreenFetchedState state, std::string content);
