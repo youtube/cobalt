@@ -2539,7 +2539,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 - **R17.32** When an export or a callback has a payload, the binding finds it in memory of the guest whose address is a multiple of 8 (13.4): in the buffer that the host has, if the payload fits it, and else with one call to `take`. That memory lives until the export or callback returns.
 
-*Informative.* The support code has one buffer for payloads, from the heap (`payload.rs`). It has no block until the first payload. When a payload does not fit, the support code allocates a block of 8 KB, or of twice the size of the block before, or more, calls `take` with it and its size, and frees the block before: the host has the new one from then on (R13.14). The buffer has at most 128 KB, and never gets smaller. A payload of more than 128 KB is taken into a block of its own, with a capacity of 0, which is freed when the call ends. At most one call from host to guest is in progress (R7.15), so one buffer is enough.
+*Informative.* The support code has one buffer for payloads, from the heap (`payload.rs`). It has no block until the first payload. When a payload does not fit, the support code frees the block that the buffer has, allocates one of 8 KB, doubled until the payload fits, and calls `take` with it and its size: the host has the new one from then on (R13.14). The host writes nothing between the two, so the block before can go first. The buffer has at most 128 KB, and never gets smaller. A payload of more than 128 KB is taken into a block of its own, with a capacity of 0, which is freed when the call ends. At most one call from host to guest is in progress (R7.15), so one buffer is enough, and one payload at a time is in it. The support code does not check that: it finds a payload that fits with one compare of its size with the size of the buffer. A host that called the guest while a call with a payload is in progress would write over that payload; the host checks R7.15 itself, in a build that has DCHECKs (R16.37).
 
 - **R17.33** Before the glue calls the app's function or a callback's closure, it *resolves* the payload. The host writes a string or a variable-length array into a payload as an offset and a count (R13.11). The glue replaces them, where they are in the payload, by the `&str` or the `&[T]` that they stand for: the text or the elements where they are in the same payload.
   - It does that for every string and array of the payload, once: in the header, in a struct, and in the elements of an array, at any depth. It resolves the elements of an array before the array itself.
@@ -2771,7 +2771,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; a second payload while one is in the support code's buffer, which does not happen when the host keeps R7.15; more callbacks in use at once than R17.39 allows; and callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more.
+- **R17.43** The binding panics in these cases: a `take` that returns 0; more callbacks in use at once than R17.39 allows; and callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more.
 
 ---
 
