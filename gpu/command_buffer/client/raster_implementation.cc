@@ -231,19 +231,27 @@ bool InProcRasterPreProcess(
     const cc::PaintOpBuffer& buffer,
     const std::vector<size_t>* offsets,
     cc::ImageProvider* provider,
-    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id);
+    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id,
+    bool is_raw_draw);
 
 // Handles a single PaintOp to extract and process images. Returns false if any
 // operation contains an unsupported feature (e.g. gainmap image).
 bool InProcRasterPreProcessOp(
     const cc::PaintOp& op,
     cc::ImageProvider* provider,
-    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id) {
+    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id,
+    bool is_raw_draw) {
   DCHECK(provider);
 
   switch (op.GetType()) {
     case cc::PaintOpType::kDrawImage: {
       const auto& draw_image_op = static_cast<const cc::DrawImageOp&>(op);
+      // Only the op's own image is pre-processed here, so with RawDraw an
+      // image filter or shader in its flags needs the serialized path.
+      if (is_raw_draw && (draw_image_op.flags.getImageFilter() ||
+                          draw_image_op.flags.HasShader())) {
+        return false;
+      }
       return ProcessPaintImage(draw_image_op.image,
                                SkIRect::MakeWH(draw_image_op.image.width(),
                                                draw_image_op.image.height()),
@@ -253,6 +261,10 @@ bool InProcRasterPreProcessOp(
     case cc::PaintOpType::kDrawImageRect: {
       const auto& draw_image_rect_op =
           static_cast<const cc::DrawImageRectOp&>(op);
+      if (is_raw_draw && (draw_image_rect_op.flags.getImageFilter() ||
+                          draw_image_rect_op.flags.HasShader())) {
+        return false;
+      }
       SkIRect int_src_rect;
       draw_image_rect_op.src.roundOut(&int_src_rect);
       return ProcessPaintImage(draw_image_rect_op.image, int_src_rect,
@@ -263,7 +275,8 @@ bool InProcRasterPreProcessOp(
     case cc::PaintOpType::kDrawRecord: {
       const auto& draw_record_op = static_cast<const cc::DrawRecordOp&>(op);
       return InProcRasterPreProcess(draw_record_op.record.buffer(), nullptr,
-                                    provider, image_to_transfer_cache_id);
+                                    provider, image_to_transfer_cache_id,
+                                    is_raw_draw);
     }
     // Recursively process all ops in the scrolling DisplayItemList buffer.
     case cc::PaintOpType::kDrawScrollingContents: {
@@ -272,20 +285,39 @@ bool InProcRasterPreProcessOp(
       if (scrolling_op.display_item_list) {
         return InProcRasterPreProcess(
             scrolling_op.display_item_list->paint_op_buffer(), nullptr,
-            provider, image_to_transfer_cache_id);
+            provider, image_to_transfer_cache_id, is_raw_draw);
       }
       return true;
     }
+    case cc::PaintOpType::kDrawSkottie:
+      if (is_raw_draw) {
+        return false;
+      }
+      break;
+    case cc::PaintOpType::kSaveLayerFilters:
+      // Like an image filter in the flags below: RawDraw replays filters
+      // without an image provider.
+      if (is_raw_draw &&
+          !static_cast<const cc::SaveLayerFiltersOp&>(op).filters.empty()) {
+        return false;
+      }
+      [[fallthrough]];
     // All other drawing ops with PaintFlags serialize their flags via
     // PaintOpWriter::Write(const PaintFlags&, ...), which checks for image
     // shaders or nested PaintRecords. Ops without flags do nothing.
     default:
       if (op.IsPaintOpWithFlags()) {
         const auto& flags_op = static_cast<const cc::PaintOpWithFlags&>(op);
+        if (is_raw_draw && flags_op.flags.getImageFilter()) {
+          return false;
+        }
         if (flags_op.flags.HasShader()) {
           const cc::PaintShader* shader = flags_op.flags.getShader();
           if (shader) {
             if (shader->shader_type() == cc::PaintShader::Type::kImage) {
+              if (is_raw_draw && shader->paint_image().IsPaintWorklet()) {
+                return false;
+              }
               return ProcessPaintImage(
                   shader->paint_image(),
                   SkIRect::MakeWH(shader->paint_image().width(),
@@ -295,9 +327,14 @@ bool InProcRasterPreProcessOp(
             } else if (shader->shader_type() ==
                        cc::PaintShader::Type::kPaintRecord) {
               if (shader->paint_record()) {
+                if (is_raw_draw &&
+                    shader->paint_record()->has_discardable_images()) {
+                  return false;
+                }
                 return InProcRasterPreProcess(shader->paint_record()->buffer(),
                                               nullptr, provider,
-                                              image_to_transfer_cache_id);
+                                              image_to_transfer_cache_id,
+                                              is_raw_draw);
               }
             }
           }
@@ -318,21 +355,24 @@ bool InProcRasterPreProcess(
     const cc::PaintOpBuffer& buffer,
     const std::vector<size_t>* offsets,
     cc::ImageProvider* provider,
-    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id) {
+    base::flat_map<cc::PaintImage::Id, uint32_t>* image_to_transfer_cache_id,
+    bool is_raw_draw) {
   if (!provider) {
-    return true;
+    return !is_raw_draw;
   }
 
   if (offsets) {
     for (const cc::PaintOp& op :
          cc::PaintOpBuffer::OffsetIterator(buffer, *offsets)) {
-      if (!InProcRasterPreProcessOp(op, provider, image_to_transfer_cache_id)) {
+      if (!InProcRasterPreProcessOp(op, provider, image_to_transfer_cache_id,
+                                    is_raw_draw)) {
         return false;
       }
     }
   } else {
     for (const cc::PaintOp& op : buffer) {
-      if (!InProcRasterPreProcessOp(op, provider, image_to_transfer_cache_id)) {
+      if (!InProcRasterPreProcessOp(op, provider, image_to_transfer_cache_id,
+                                    is_raw_draw)) {
         return false;
       }
     }
@@ -1427,9 +1467,18 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
     const gfx::Vector2dF& post_scale,
     bool requires_clear,
     const ScrollOffsetMap* raster_inducing_scroll_offsets) {
+  const bool is_raw_draw = raster_properties_->is_raw_draw;
+  // With RawDraw, keep decoded transfer-cache entries locked until
+  // UnmapRasterCHROMIUM queues the RasterCHROMIUM command referencing them.
+  std::optional<cc::DecodeStashingImageProvider> stashing_provider;
+  if (provider && is_raw_draw) {
+    stashing_provider.emplace(provider);
+  }
   base::flat_map<cc::PaintImage::Id, uint32_t> image_to_transfer_cache_id;
-  if (!InProcRasterPreProcess(list->paint_op_buffer(), &temp_raster_offsets_,
-                              provider, &image_to_transfer_cache_id)) {
+  if (!InProcRasterPreProcess(
+          list->paint_op_buffer(), &temp_raster_offsets_,
+          stashing_provider ? &*stashing_provider : provider,
+          &image_to_transfer_cache_id, is_raw_draw)) {
     return false;
   }
 
@@ -1450,6 +1499,9 @@ bool RasterImplementation::RasterCHROMIUMInProcess(
       payload->raster_inducing_scroll_offsets = *raster_inducing_scroll_offsets;
     }
     payload->image_to_transfer_cache_id = std::move(image_to_transfer_cache_id);
+    if (is_raw_draw) {
+      payload->raster_offsets = temp_raster_offsets_;
+    }
 
     InProcessRasterPayloadRegistry::GetInstance().Register(
         payload, InProcessPayloadOwner());
@@ -1603,6 +1655,12 @@ void RasterImplementation::WritePixelsYUV(const gpu::Mailbox& dest_mailbox,
       plane_offsets[1], plane_offsets[2], plane_offsets[3], dest_mailbox.name);
 }
 
+#if BUILDFLAG(IS_COBALT)
+void RasterImplementation::SetNextRasterIsRawDraw(bool is_raw_draw) {
+  next_raster_is_raw_draw_ = is_raw_draw;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 void RasterImplementation::BeginRasterCHROMIUM(
     SkColor4f sk_color_4f,
     GLboolean needs_clear,
@@ -1622,6 +1680,10 @@ void RasterImplementation::BeginRasterCHROMIUM(
 
   raster_properties_.emplace(sk_color_4f, can_use_lcd_text,
                              color_space.ToSkColorSpace());
+#if BUILDFLAG(IS_COBALT)
+  raster_properties_->is_raw_draw = std::exchange(next_raster_is_raw_draw_,
+                                                  false);
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void RasterImplementation::RasterCHROMIUM(
@@ -1651,7 +1713,12 @@ void RasterImplementation::RasterCHROMIUM(
   // that if there is nothing to draw, but a clear is required, then those
   // commands would be serialized in the preamble and it's important to play
   // those back.
-  if (temp_raster_offsets_.empty() && !requires_clear) {
+  if (temp_raster_offsets_.empty() &&
+      (!requires_clear
+#if BUILDFLAG(IS_COBALT)
+       || raster_properties_->is_raw_draw
+#endif  // BUILDFLAG(IS_COBALT)
+       )) {
     return;
   }
 
@@ -1679,6 +1746,9 @@ void RasterImplementation::RasterCHROMIUM(
   preamble.post_scale = post_scale;
   preamble.requires_clear = requires_clear;
   preamble.background_color = raster_properties_->background_color;
+#if BUILDFLAG(IS_COBALT)
+  preamble.skip_transparent_clear = raster_properties_->is_raw_draw;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Wrap the provided provider in a stashing provider so that we can delay
   // unrefing images until we have serialized dependent commands.

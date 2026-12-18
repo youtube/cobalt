@@ -1029,10 +1029,21 @@ RasterImageRepresentation::ScopedReadAccess::ScopedReadAccess(
     base::PassKey<RasterImageRepresentation> pass_key,
     RasterImageRepresentation* representation,
     const cc::PaintOpBuffer* paint_op_buffer,
-    const std::optional<SkColor4f>& clear_color)
+    const std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+    ,
+    bool needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+    )
     : ScopedAccessBase(representation, AccessMode::kRead),
       paint_op_buffer_(paint_op_buffer),
-      clear_color_(clear_color) {}
+      clear_color_(clear_color)
+#if BUILDFLAG(IS_COBALT)
+      ,
+      needs_backdrop_isolation_(needs_backdrop_isolation)
+#endif  // BUILDFLAG(IS_COBALT)
+{
+}
 
 RasterImageRepresentation::ScopedReadAccess::~ScopedReadAccess() {
   representation()->EndReadAccess();
@@ -1052,6 +1063,17 @@ RasterImageRepresentation::ScopedWriteAccess::~ScopedWriteAccess() {
 std::unique_ptr<RasterImageRepresentation::ScopedReadAccess>
 RasterImageRepresentation::BeginScopedReadAccess() {
   std::optional<SkColor4f> clear_color;
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation = false;
+  auto* paint_op_buffer =
+      BeginReadAccess(clear_color, &needs_backdrop_isolation);
+  if (!paint_op_buffer) {
+    return nullptr;
+  }
+  return std::make_unique<ScopedReadAccess>(
+      base::PassKey<RasterImageRepresentation>(), this, paint_op_buffer,
+      clear_color, needs_backdrop_isolation);
+#else
   auto* paint_op_buffer = BeginReadAccess(clear_color);
   if (!paint_op_buffer) {
     return nullptr;
@@ -1059,6 +1081,7 @@ RasterImageRepresentation::BeginScopedReadAccess() {
   return std::make_unique<ScopedReadAccess>(
       base::PassKey<RasterImageRepresentation>(), this, paint_op_buffer,
       clear_color);
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 std::unique_ptr<RasterImageRepresentation::ScopedWriteAccess>
@@ -1068,10 +1091,14 @@ RasterImageRepresentation::BeginScopedWriteAccess(
     const SkSurfaceProps& surface_props,
     const std::optional<SkColor4f>& clear_color,
     bool visible) {
-  return std::make_unique<ScopedWriteAccess>(
-      base::PassKey<RasterImageRepresentation>(), this,
+  auto* paint_op_buffer =
       BeginWriteAccess(std::move(context_state), final_msaa_count,
-                       surface_props, clear_color, visible));
+                       surface_props, clear_color, visible);
+  if (!paint_op_buffer) {
+    return nullptr;
+  }
+  return std::make_unique<ScopedWriteAccess>(
+      base::PassKey<RasterImageRepresentation>(), this, paint_op_buffer);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

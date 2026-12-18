@@ -45,8 +45,12 @@
 #include "gpu/command_buffer/common/in_process_raster_payload.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "cc/paint/paint_cache.h"
+#include "cc/paint/paint_image_builder.h"
 #include "cc/paint/paint_op.h"
 #include "cc/paint/paint_op_buffer.h"
+#include "cc/paint/paint_op_buffer_iterator.h"
+#include "cc/paint/paint_shader.h"
+#include "third_party/skia/include/private/chromium/Slug.h"
 #include "cc/paint/transfer_cache_deserialize_helper.h"
 #include "cc/paint/transfer_cache_entry.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
@@ -197,6 +201,294 @@ class GpuTransferCacheImageProvider : public cc::ImageProvider {
   raw_ptr<ServiceTransferCache> transfer_cache_;
   const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map_;
 };
+cc::PaintImage ResolveRawDrawPaintImage(
+    const cc::PaintImage& image,
+    cc::PaintFlags::FilterQuality quality,
+    int raster_decoder_id,
+    ServiceTransferCache* transfer_cache,
+    const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map) {
+  if (!image || image.IsTextureBacked()) {
+    return image;
+  }
+  auto it = image_map.find(image.stable_id());
+  if (it != image_map.end() && transfer_cache) {
+    auto* entry = transfer_cache->GetEntry(ServiceTransferCache::EntryKey(
+        raster_decoder_id, cc::TransferCacheEntryType::kImage, it->second));
+    if (entry && entry->Type() == cc::TransferCacheEntryType::kImage) {
+      auto* image_entry =
+          static_cast<cc::ServiceImageTransferCacheEntry*>(entry);
+      if (quality == cc::PaintFlags::FilterQuality::kMedium) {
+        image_entry->EnsureMips();
+      }
+      if (image_entry->image()) {
+        return cc::PaintImageBuilder::WrapTextureImage(image_entry->image());
+      }
+    }
+  }
+  return cc::PaintImage();
+}
+
+cc::PaintFlags ResolveRawDrawFlags(
+    const cc::PaintFlags& flags,
+    int raster_decoder_id,
+    ServiceTransferCache* transfer_cache,
+    const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map) {
+  if (!flags.HasShader()) {
+    return flags;
+  }
+  const cc::PaintShader* shader = flags.getShader();
+  if (!shader || shader->shader_type() != cc::PaintShader::Type::kImage) {
+    return flags;
+  }
+  cc::PaintFlags resolved = flags;
+  cc::PaintImage resolved_image = ResolveRawDrawPaintImage(
+      shader->paint_image(), flags.getFilterQuality(), raster_decoder_id,
+      transfer_cache, image_map);
+  if (resolved_image) {
+    SkMatrix local_matrix = shader->GetLocalMatrix();
+    resolved.setShader(cc::PaintShader::MakeImage(
+        resolved_image, shader->tx(), shader->ty(), &local_matrix));
+  } else {
+    resolved.setShader(cc::PaintShader::MakeEmpty());
+  }
+  return resolved;
+}
+
+void AppendResolvedPaintOps(
+    const cc::PaintOpBuffer& src,
+    const std::vector<size_t>* offsets,
+    int raster_decoder_id,
+    ServiceTransferCache* transfer_cache,
+    const base::flat_map<cc::PaintImage::Id, uint32_t>& image_map,
+    const cc::ScrollOffsetMap* scroll_offsets,
+    cc::PaintOpBuffer* dst) {
+  const bool has_scroll_offsets = scroll_offsets && !scroll_offsets->empty();
+  auto append_op = [&](const cc::PaintOp& op) {
+    switch (op.GetType()) {
+      case cc::PaintOpType::kAnnotate: {
+        const auto& o = static_cast<const cc::AnnotateOp&>(op);
+        dst->push<cc::AnnotateOp>(o.annotation_type, o.rect, o.data);
+      } break;
+      case cc::PaintOpType::kClipPath: {
+        const auto& o = static_cast<const cc::ClipPathOp&>(op);
+        dst->push<cc::ClipPathOp>(o.path, o.op, o.antialias, o.use_cache);
+      } break;
+      case cc::PaintOpType::kClipRect: {
+        const auto& o = static_cast<const cc::ClipRectOp&>(op);
+        dst->push<cc::ClipRectOp>(o.rect, o.op, o.antialias);
+      } break;
+      case cc::PaintOpType::kClipRRect: {
+        const auto& o = static_cast<const cc::ClipRRectOp&>(op);
+        dst->push<cc::ClipRRectOp>(o.rrect, o.op, o.antialias);
+      } break;
+      case cc::PaintOpType::kConcat: {
+        const auto& o = static_cast<const cc::ConcatOp&>(op);
+        dst->push<cc::ConcatOp>(o.matrix);
+      } break;
+      case cc::PaintOpType::kCustomData: {
+        const auto& o = static_cast<const cc::CustomDataOp&>(op);
+        dst->push<cc::CustomDataOp>(o.id);
+      } break;
+      case cc::PaintOpType::kDrawArc: {
+        const auto& o = static_cast<const cc::DrawArcOp&>(op);
+        dst->push<cc::DrawArcOp>(
+            o.oval, o.start_angle_degrees, o.sweep_angle_degrees,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kDrawArcLite: {
+        const auto& o = static_cast<const cc::DrawArcLiteOp&>(op);
+        dst->push<cc::DrawArcLiteOp>(o.oval, o.start_angle_degrees,
+                                     o.sweep_angle_degrees, o.core_paint_flags);
+      } break;
+      case cc::PaintOpType::kDrawColor: {
+        const auto& o = static_cast<const cc::DrawColorOp&>(op);
+        dst->push<cc::DrawColorOp>(o.color, o.mode);
+      } break;
+      case cc::PaintOpType::kDrawDRRect: {
+        const auto& o = static_cast<const cc::DrawDRRectOp&>(op);
+        dst->push<cc::DrawDRRectOp>(
+            o.outer, o.inner,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kDrawImage: {
+        const auto& o = static_cast<const cc::DrawImageOp&>(op);
+        cc::PaintImage resolved = ResolveRawDrawPaintImage(
+            o.image, o.GetImageQuality(), raster_decoder_id, transfer_cache,
+            image_map);
+        if (resolved) {
+          cc::PaintFlags flags = ResolveRawDrawFlags(
+              o.flags, raster_decoder_id, transfer_cache, image_map);
+          dst->push<cc::DrawImageOp>(resolved, o.left, o.top, o.sampling,
+                                     &flags);
+        }
+      } break;
+      case cc::PaintOpType::kDrawImageRect: {
+        const auto& o = static_cast<const cc::DrawImageRectOp&>(op);
+        cc::PaintImage resolved = ResolveRawDrawPaintImage(
+            o.image, o.GetImageQuality(), raster_decoder_id, transfer_cache,
+            image_map);
+        if (resolved) {
+          cc::PaintFlags flags = ResolveRawDrawFlags(
+              o.flags, raster_decoder_id, transfer_cache, image_map);
+          dst->push<cc::DrawImageRectOp>(resolved, o.src, o.dst, o.sampling,
+                                         &flags, o.constraint);
+        }
+      } break;
+      case cc::PaintOpType::kDrawIRect: {
+        const auto& o = static_cast<const cc::DrawIRectOp&>(op);
+        dst->push<cc::DrawIRectOp>(
+            o.rect, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                        transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kDrawLine: {
+        const auto& o = static_cast<const cc::DrawLineOp&>(op);
+        dst->push<cc::DrawLineOp>(
+            o.x0, o.y0, o.x1, o.y1,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kDrawLineLite: {
+        const auto& o = static_cast<const cc::DrawLineLiteOp&>(op);
+        dst->push<cc::DrawLineLiteOp>(o.x0, o.y0, o.x1, o.y1,
+                                      o.core_paint_flags);
+      } break;
+      case cc::PaintOpType::kDrawOval: {
+        const auto& o = static_cast<const cc::DrawOvalOp&>(op);
+        dst->push<cc::DrawOvalOp>(
+            o.oval, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                        transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kDrawPath: {
+        const auto& o = static_cast<const cc::DrawPathOp&>(op);
+        dst->push<cc::DrawPathOp>(
+            o.path,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map),
+            o.use_cache);
+      } break;
+      case cc::PaintOpType::kDrawRecord: {
+        const auto& o = static_cast<const cc::DrawRecordOp&>(op);
+        if (!o.record.has_discardable_images() && !has_scroll_offsets) {
+          dst->push<cc::DrawRecordOp>(o.record, o.local_ctm);
+        } else {
+          cc::PaintOpBuffer nested;
+          AppendResolvedPaintOps(o.record.buffer(), nullptr, raster_decoder_id,
+                                 transfer_cache, image_map, scroll_offsets,
+                                 &nested);
+          dst->push<cc::DrawRecordOp>(nested.ReleaseAsRecord(), o.local_ctm);
+        }
+      } break;
+      case cc::PaintOpType::kDrawRect: {
+        const auto& o = static_cast<const cc::DrawRectOp&>(op);
+        dst->push<cc::DrawRectOp>(
+            o.rect, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                        transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kDrawRRect: {
+        const auto& o = static_cast<const cc::DrawRRectOp&>(op);
+        dst->push<cc::DrawRRectOp>(
+            o.rrect, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                         transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kDrawScrollingContents: {
+        const auto& o = static_cast<const cc::DrawScrollingContentsOp&>(op);
+        if (o.display_item_list && scroll_offsets) {
+          auto it = scroll_offsets->find(o.scroll_element_id);
+          if (it != scroll_offsets->end()) {
+            dst->push<cc::SaveOp>();
+            dst->push<cc::TranslateOp>(-it->second.x(), -it->second.y());
+            AppendResolvedPaintOps(o.display_item_list->paint_op_buffer(),
+                                   nullptr, raster_decoder_id, transfer_cache,
+                                   image_map, scroll_offsets, dst);
+            dst->push<cc::RestoreOp>();
+          }
+        }
+      } break;
+      case cc::PaintOpType::kDrawSkottie:
+        NOTREACHED();
+      case cc::PaintOpType::kDrawSlug: {
+        const auto& o = static_cast<const cc::DrawSlugOp&>(op);
+        dst->push<cc::DrawSlugOp>(
+            o.slug, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                        transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kDrawTextBlob: {
+        const auto& o = static_cast<const cc::DrawTextBlobOp&>(op);
+        dst->push<cc::DrawTextBlobOp>(
+            o.blob, o.x, o.y, o.node_id,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kDrawVertices: {
+        const auto& o = static_cast<const cc::DrawVerticesOp&>(op);
+        dst->push<cc::DrawVerticesOp>(
+            o.vertices, o.uvs, o.indices,
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kNoop:
+        break;
+      case cc::PaintOpType::kRestore:
+        dst->push<cc::RestoreOp>();
+        break;
+      case cc::PaintOpType::kRotate: {
+        const auto& o = static_cast<const cc::RotateOp&>(op);
+        dst->push<cc::RotateOp>(o.degrees);
+      } break;
+      case cc::PaintOpType::kSave:
+        dst->push<cc::SaveOp>();
+        break;
+      case cc::PaintOpType::kSaveLayer: {
+        const auto& o = static_cast<const cc::SaveLayerOp&>(op);
+        dst->push<cc::SaveLayerOp>(
+            o.bounds, ResolveRawDrawFlags(o.flags, raster_decoder_id,
+                                          transfer_cache, image_map));
+      } break;
+      case cc::PaintOpType::kSaveLayerAlpha: {
+        const auto& o = static_cast<const cc::SaveLayerAlphaOp&>(op);
+        dst->push<cc::SaveLayerAlphaOp>(o.bounds, o.alpha);
+      } break;
+      case cc::PaintOpType::kSaveLayerFilters: {
+        const auto& o = static_cast<const cc::SaveLayerFiltersOp&>(op);
+        auto filters = o.filters;
+        dst->push<cc::SaveLayerFiltersOp>(
+            std::move(filters),
+            ResolveRawDrawFlags(o.flags, raster_decoder_id, transfer_cache,
+                                image_map));
+      } break;
+      case cc::PaintOpType::kScale: {
+        const auto& o = static_cast<const cc::ScaleOp&>(op);
+        dst->push<cc::ScaleOp>(o.sx, o.sy);
+      } break;
+      case cc::PaintOpType::kSetMatrix: {
+        const auto& o = static_cast<const cc::SetMatrixOp&>(op);
+        dst->push<cc::SetMatrixOp>(o.matrix);
+      } break;
+      case cc::PaintOpType::kSetNodeId: {
+        const auto& o = static_cast<const cc::SetNodeIdOp&>(op);
+        dst->push<cc::SetNodeIdOp>(o.node_id);
+      } break;
+      case cc::PaintOpType::kTranslate: {
+        const auto& o = static_cast<const cc::TranslateOp&>(op);
+        dst->push<cc::TranslateOp>(o.dx, o.dy);
+      } break;
+    }
+  };
+
+  if (offsets) {
+    for (const cc::PaintOp& op :
+         cc::PaintOpBuffer::OffsetIterator(src, *offsets)) {
+      append_op(op);
+    }
+  } else {
+    for (const cc::PaintOp& op : src) {
+      append_op(op);
+    }
+  }
+}
+
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Controls whether we may yield during rasterization.
@@ -3176,15 +3468,8 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 
   TRACE_EVENT0("gpu", "RasterDecoderImpl::DoRasterCHROMIUM::Deserializing");
 
-  if (scoped_shared_image_raster_write_) {
-    DCHECK(!deferred_raster_paint_buffer_offset_.has_value());
-    auto* paint_op_buffer =
-        scoped_shared_image_raster_write_->paint_op_buffer();
-    paint_op_buffer->Deserialize(paint_buffer_memory, raster_shm_size, options);
-    return error::kNoError;
-  }
-
   if (deferred_raster_paint_buffer_offset_.has_value()) {
+    DCHECK(!scoped_shared_image_raster_write_);
     paint_buffer_size -= *deferred_raster_paint_buffer_offset_;
     paint_buffer_memory += *deferred_raster_paint_buffer_offset_;
     deferred_raster_paint_buffer_offset_.reset();
@@ -3209,6 +3494,17 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
       locked_handles_.insert(locked_handles_.end(), new_locked_handles.begin(),
                              new_locked_handles.end());
     }
+  }
+
+  if (scoped_shared_image_raster_write_) {
+    auto* paint_op_buffer =
+        scoped_shared_image_raster_write_->paint_op_buffer();
+    if (!paint_op_buffer->Deserialize(paint_buffer_memory, raster_shm_size,
+                                      options)) {
+      LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glRasterCHROMIUM",
+                         "RasterCHROMIUM: serialization failure");
+    }
+    return error::kNoError;
   }
 
   size_t processed_commands = 0;
@@ -3248,9 +3544,63 @@ error::Error RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
 #if BUILDFLAG(IS_COBALT)
 error::Error RasterDecoderImpl::DoRasterCHROMIUMInProcess(
     std::unique_ptr<InProcessRasterPayload> payload) {
-  // |scoped_shared_image_raster_write_| is only used by RawDraw, which is not
-  // used in Cobalt. Skip the handling for it in DoRasterCHROMIUMInProcess.
-  DCHECK(!scoped_shared_image_raster_write_);
+  if (scoped_shared_image_raster_write_) {
+    SkIRect raster_bounds = gfx::RectToSkIRect(payload->full_raster_rect);
+    if (!payload->playback_rect.IsEmpty() &&
+        !raster_bounds.intersect(
+            gfx::RectToSkIRect(payload->playback_rect))) {
+      return error::kNoError;
+    }
+    cc::PaintOpBuffer* paint_op_buffer =
+        scoped_shared_image_raster_write_->paint_op_buffer();
+    paint_op_buffer->push<cc::SaveOp>();
+    if (!payload->requires_clear) {
+      gfx::Rect outer_rect;
+      gfx::Rect inner_rect;
+      if (cc::CalculateClearForOpaqueRasterRects(
+              payload->post_translate, payload->post_scale,
+              payload->content_size, payload->full_raster_rect,
+              payload->playback_rect, outer_rect, inner_rect)) {
+        paint_op_buffer->push<cc::SaveOp>();
+        paint_op_buffer->push<cc::ClipRectOp>(gfx::RectToSkRect(outer_rect),
+                                              SkClipOp::kIntersect, false);
+        if (!inner_rect.IsEmpty()) {
+          paint_op_buffer->push<cc::ClipRectOp>(gfx::RectToSkRect(inner_rect),
+                                                SkClipOp::kDifference, false);
+        }
+        paint_op_buffer->push<cc::DrawColorOp>(payload->background_color,
+                                               SkBlendMode::kSrc);
+        paint_op_buffer->push<cc::RestoreOp>();
+      }
+    }
+    if (!payload->full_raster_rect.OffsetFromOrigin().IsZero()) {
+      paint_op_buffer->push<cc::TranslateOp>(
+          static_cast<SkScalar>(-payload->full_raster_rect.x()),
+          static_cast<SkScalar>(-payload->full_raster_rect.y()));
+    }
+    paint_op_buffer->push<cc::ClipRectOp>(SkRect::Make(raster_bounds),
+                                          SkClipOp::kIntersect, false);
+    if (!payload->post_translate.IsZero()) {
+      paint_op_buffer->push<cc::TranslateOp>(payload->post_translate.x(),
+                                             payload->post_translate.y());
+    }
+    if (payload->post_scale.x() != 1.f || payload->post_scale.y() != 1.f) {
+      paint_op_buffer->push<cc::ScaleOp>(payload->post_scale.x(),
+                                         payload->post_scale.y());
+    }
+    if (payload->display_item_list && !payload->raster_offsets.empty()) {
+      const cc::ScrollOffsetMap* scroll_offsets =
+          payload->raster_inducing_scroll_offsets.has_value()
+              ? &payload->raster_inducing_scroll_offsets.value()
+              : nullptr;
+      AppendResolvedPaintOps(
+          payload->display_item_list->paint_op_buffer(),
+          &payload->raster_offsets, raster_decoder_id_, transfer_cache(),
+          payload->image_to_transfer_cache_id, scroll_offsets, paint_op_buffer);
+    }
+    paint_op_buffer->push<cc::RestoreOp>();
+    return error::kNoError;
+  }
 
   if (raster_canvas_) {
     SkIRect raster_bounds = gfx::RectToSkIRect(payload->full_raster_rect);
@@ -3352,12 +3702,14 @@ void RasterDecoderImpl::DoEndRasterCHROMIUM() {
   }
 
   if (scoped_shared_image_raster_write_) {
-    scoped_shared_image_raster_write_->set_callback(base::BindOnce(
-        [](scoped_refptr<ServiceFontManager> font_manager,
-           std::vector<SkDiscardableHandleId> handles) {
-          font_manager->Unlock(handles);
-        },
-        font_manager_, std::move(locked_handles_)));
+    if (!locked_handles_.empty()) {
+      scoped_shared_image_raster_write_->set_callback(base::BindOnce(
+          [](scoped_refptr<ServiceFontManager> font_manager,
+             std::vector<SkDiscardableHandleId> handles) {
+            font_manager->Unlock(handles);
+          },
+          font_manager_, std::move(locked_handles_)));
+    }
     scoped_shared_image_raster_write_.reset();
     shared_image_raster_.reset();
     locked_handles_.clear();
