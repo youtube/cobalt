@@ -47,15 +47,16 @@ namespace {
 
 namespace fast {
 
-// cobalt_runtime.take: [i32 i32] -> [i32]
+// cobalt_runtime.take: [i32 i32 i32] -> [i32]
 uint32_t cobalt_runtime_take(v8::Local<v8::Object> receiver_,
                              uint32_t dst,
-                             uint32_t size) {
+                             uint32_t size,
+                             uint32_t capacity) {
   WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
-  return raw::cobalt_runtime_take(*env_, dst, size);
+  return raw::cobalt_runtime_take(*env_, dst, size, capacity);
 }
 
 // cobalt_buffer_store.create: [i32] -> [i32]
@@ -549,13 +550,15 @@ void cobalt_system_cancel_timer(v8::Local<v8::Object> receiver_,
 
 namespace slow {
 
-// cobalt_runtime.take: [i32 i32] -> [i32]
+// cobalt_runtime.take: [i32 i32 i32] -> [i32]
 void cobalt_runtime_take(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   v8::Local<v8::Context> context_ = info_.GetIsolate()->GetCurrentContext();
   uint32_t dst;
   uint32_t size;
+  uint32_t capacity;
   if (!ArgFromV8(context_, info_[0], &dst) ||
-      !ArgFromV8(context_, info_[1], &size)) {
+      !ArgFromV8(context_, info_[1], &size) ||
+      !ArgFromV8(context_, info_[2], &capacity)) {
     return;  // The conversion has thrown.
   }
   // After the conversions: they can run a script, which can shut the
@@ -565,7 +568,7 @@ void cobalt_runtime_take(const v8::FunctionCallbackInfo<v8::Value>& info_) {
     SetResult(info_, uint32_t{0});
     return;
   }
-  SetResult(info_, raw::cobalt_runtime_take(*env_, dst, size));
+  SetResult(info_, raw::cobalt_runtime_take(*env_, dst, size, capacity));
 }
 
 // cobalt_buffer_store.create: [i32] -> [i32]

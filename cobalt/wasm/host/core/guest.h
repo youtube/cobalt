@@ -22,20 +22,24 @@
 #include <type_traits>
 
 #include "base/containers/span.h"
-#include "cobalt/wasm/host/core/guest_pair.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 // The types of a string and of a variable-length array as they are stored in
-// the guest's memory (11.3), for host code to read in place. They are the
-// types of the fields of a generated `guest::` struct, and of the elements of
-// an array (R16.10).
+// the guest's memory and in a payload (11.3): an address and a count, 8 bytes
+// that are aligned to 4. They are the types of the fields of a generated
+// `guest::` struct, and of the elements of an array (R16.10).
 //
-// Host code gets them only inside an import, and reads through them only
-// until that import returns: the guest's memory can grow, and move, whenever
-// guest code runs. Each get() finds the env of the thread, and checks the
-// address at that moment: if it is not valid (R11.3), that is a bug of the
-// guest, and get() reports a fault (chapter 15) and gives nothing. Nothing
-// is remembered, so host code calls get() once and keeps what it gives.
+// In a payload the address is an offset from the start of the payload
+// (R13.11): the glue of an export or a callback sets the two members. Host
+// code does not read a payload.
+//
+// Host code reads the data that an import receives, in place. It gets these
+// types only inside an import, and reads through them only until that import
+// returns: the guest's memory can grow, and move, whenever guest code runs.
+// Each get() finds the env of the thread, and checks the address at that
+// moment: if it is not valid (R11.3), that is a bug of the guest, and get()
+// reports a fault (chapter 15) and gives nothing. Nothing is remembered, so
+// host code calls get() once and keeps what it gives.
 
 namespace cobalt::wasm::guest {
 
@@ -45,8 +49,9 @@ namespace cobalt::wasm::guest {
 // It has no operator[], begin() or end(): each would check the address again
 // on every use. Host code works on the base::span of get().
 template <typename T>
-struct span : Pair {
-  using Pair::operator=;
+struct span {
+  uint32_t address;
+  uint32_t count;
 
   // How many elements the guest says there are. Nothing is read or checked.
   size_t size() const { return count; }
@@ -60,9 +65,10 @@ struct span : Pair {
   }
 };
 
-// A `string`. `count` is its length in bytes.
-struct string_view : Pair {
-  using Pair::operator=;
+// A `string`.
+struct string_view {
+  uint32_t address;
+  uint32_t count;  // The length in bytes.
 
   // The length that the guest says it has. Nothing is read or checked.
   size_t size() const { return count; }
@@ -77,16 +83,17 @@ struct string_view : Pair {
   }
 };
 
-// Both have the layout of a Pair, so that they can be members of a struct
-// that has the layout of Part III, and so that the glue of an export can
-// store what a Payload gives.
+// Both have the layout of the pair of 11.3, so that they can be members of a
+// struct that has the layout of Part III.
 static_assert(sizeof(span<const uint8_t>) == 8);
 static_assert(alignof(span<const uint8_t>) == 4);
-static_assert(std::is_standard_layout_v<span<const uint8_t>>);
+static_assert(offsetof(span<const uint8_t>, address) == 0);
+static_assert(offsetof(span<const uint8_t>, count) == 4);
 static_assert(std::is_trivially_copyable_v<span<const uint8_t>>);
 static_assert(sizeof(string_view) == 8);
 static_assert(alignof(string_view) == 4);
-static_assert(std::is_standard_layout_v<string_view>);
+static_assert(offsetof(string_view, address) == 0);
+static_assert(offsetof(string_view, count) == 4);
 static_assert(std::is_trivially_copyable_v<string_view>);
 
 }  // namespace cobalt::wasm::guest

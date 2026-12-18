@@ -1,11 +1,6 @@
 #include "runtime.widl"
-// expect: 7: error: [R5.18]
-// expect: 8: error: [R5.18]
-// expect: 9: error: [R5.18]
-// expect: 10: error: [R5.18]
+// R5.18: PayloadWrite for the parameters of a callback type fills `header_`.
+// expect: 5: error: [R5.18]
 interface r5_18_callback_fixed_locals {
-typedef void Cb1(ARRAY(string) instance);
-typedef void Cb2(ARRAY(string) payload);
-typedef void Cb3(ARRAY(string) header);
-typedef void Cb4(ARRAY(string) id);
+typedef void Cb(ARRAY(string) header);
 }

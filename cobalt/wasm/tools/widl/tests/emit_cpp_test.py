@@ -64,10 +64,10 @@ def _extract_struct_fields(text, header_line, occurrence=0):
   return fields
 
 
-def _extract_header_fields_in_function(glue_text, fn_marker):
-  start_fn = glue_text.index(fn_marker)
-  end_fn = glue_text.index('\n}\n', start_fn)
-  return _extract_struct_fields(glue_text[start_fn:end_fn], 'struct Header_ {')
+def _extract_header_fields(glue_text, header_name):
+  """The members of the header of a payload: of the struct `header_name`,
+    which the glue declares for an export or a callback type (R16.37)."""
+  return _extract_struct_fields(glue_text, 'struct %s {' % header_name)
 
 
 class CppFilesIncludesAndOrderTest(unittest.TestCase):
@@ -187,17 +187,17 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
             '"base/functional/callback.h"',
             '"cobalt/wasm/host/core/guest.h"',
         ])
-    # `_glue.cc` includes `<string.h>` (memset in ToGuest), `check.h` (the
-    # DCHECKs of BeginImport() and the others), `bind.h` (BindRepeating),
-    # `guest.h` (`guest::string_view` for `ARRAY(string)`), `payload.h`
-    # (`Payload` in `ToGuest` and export payload), `wasm_env.h` (`WasmEnv`,
-    # with its checks of the guest's memory), and `runtime_raw.h` (runs
-    # callback), while omitting `_NOT_IN_GLUE` headers. The `guest::`
-    # struct of `other` comes with `demo_host.h`: no raw header of `other`.
-    # No header of a payload has a string or an array: no `guest_pair.h`.
+    # `_glue.cc` includes `<stddef.h>` (`size_t` of PayloadSize, and
+    # `offsetof` for a struct in a header), `check.h` (the DCHECKs of
+    # BeginImport() and the others), `bind.h` (BindRepeating), `guest.h`
+    # (`guest::string_view` for `ARRAY(string)`), `payload.h`
+    # (`PayloadWriter` and `PayloadAlign`), `wasm_env.h` (`WasmEnv`, with its
+    # checks of the guest's memory), and `runtime_raw.h` (runs callback),
+    # while omitting `_NOT_IN_GLUE` headers. The `guest::` struct of `other`
+    # comes with `demo_host.h`: no raw header of `other`.
     self.assertEqual(
         _extract_includes(cpp['demo_glue.cc']), [
-            '<string.h>',
+            '<stddef.h>',
             '"base/check.h"',
             '"base/functional/bind.h"',
             '"cobalt/wasm/gen/host/demo_host.h"',
@@ -207,9 +207,12 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
             '"cobalt/wasm/host/core/payload.h"',
             '"cobalt/wasm/host/core/wasm_env.h"',
         ])
-    # The glue of an import allocates nothing.
+    # The glue allocates nothing, and keeps nothing: no arena, and no
+    # `Payload` that collects what is sent.
     for text in cpp.values():
       self.assertNotIn('arena', text)
+      self.assertNotIn('Payload&', text)
+      self.assertNotIn('memset', text)
     custom_glue = emit_cpp.CppEmitter(mod, 'g/dir',
                                       'c/dir').files()['demo_glue.cc']
     self.assertIn('"c/dir/payload.h"', _extract_includes(custom_glue))
@@ -220,7 +223,8 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
           'const uint32_t ABI_VERSION_MINOR = 0;\n'
           'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
           'typedef void TickCb(uint32_t step);\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
           '}\n')
     idl = ('#include "runtime.widl"\n'
@@ -307,15 +311,45 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         raw_h.index('void cobalt_demo_exp_first('))
 
     glue_cc = cpp['demo_glue.cc']
-    idx_tg = glue_cc.index(
-        'guest::CobaltDemoStructOut ToGuest(Payload& payload, '
-        'const CobaltDemoStructOut& value)')
+    # In the unnamed namespace: PayloadSize and PayloadWrite of each struct
+    # that is sent, then the functions that callbacks run, then what the
+    # exports with a payload need. Then the raw functions of the imports,
+    # and the functions of the exports.
+    idx_size = glue_cc.index(
+        'size_t PayloadSize(const CobaltDemoStructOut& value) {')
+    idx_write = glue_cc.index(
+        'void PayloadWrite(PayloadWriter& writer, size_t at, '
+        'const CobaltDemoStructOut& value) {')
     idx_cb = glue_cc.index('void RunCobaltRuntimeTickCb(')
+    idx_params = glue_cc.index('struct cobalt_demo_exp_first_params_ {')
+    idx_unnamed_end = glue_cc.index('}  // namespace\n')
     idx_raw = glue_cc.index('namespace raw {')
     idx_exp = glue_cc.index('void cobalt_demo_exp_first(const WasmEnvPtr& env,')
-    self.assertTrue(idx_tg < idx_cb < idx_raw < idx_exp)
-    self.assertIn('UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));',
-                  glue_cc)
+    self.assertTrue(idx_size < idx_write < idx_cb < idx_params < idx_unnamed_end
+                    < idx_raw < idx_exp)
+    # A struct is written with no memset: padding is not written (R6.35).
+    self.assertIn(
+        'void PayloadWrite(PayloadWriter& writer, size_t at, '
+        'const CobaltDemoStructOut& value) {\n'
+        'guest::CobaltDemoStructOut guest_;\n'
+        'guest_.b = {writer.AppendString(value.b), '
+        'static_cast<uint32_t>(value.b.size())};\n'
+        'writer.Write(at, guest_);\n'
+        '}\n', glue_cc)
+    # A parameter that is an indirect struct is a reference in the struct
+    # of the parameters, and is written in the header, in place, after the
+    # header.
+    self.assertIn(
+        'struct cobalt_demo_exp_first_params_ {\n'
+        'const CobaltDemoStructOut& x;\n'
+        '};\n', glue_cc)
+    self.assertIn(
+        'cobalt_demo_exp_first_header_ header_;\n'
+        'writer.Reserve(sizeof(header_));\n'
+        'writer.Write(0, header_);\n'
+        'PayloadWrite(writer, offsetof(cobalt_demo_exp_first_header_, x), '
+        'value.x);\n'
+        '}\n', glue_cc)
     # The glue has no function that reads a struct: host code reads it in
     # place.
     self.assertNotIn('StructIn* out', glue_cc)
@@ -568,12 +602,37 @@ class CppConstantsNestedArraysAndCommentsTest(unittest.TestCase):
         'void cobalt_demo_exp(const WasmEnvPtr& env, std::string_view header, '
         'uint32_t instance, '
         'base::span<const base::span<const std::string_view>> g);', host)
-    # Depth 0 and depth 1 locals for `grid g` in export:
+    # The size of `grid g` in an export: the elements at each depth, as
+    # they are in memory, and the text of each string.
     self.assertIn(
-        'auto* g_ = static_cast<guest::span<const guest::string_view>*>(', glue)
-    self.assertIn('auto* g1_ = static_cast<guest::string_view*>(', glue)
-    self.assertIn('UNSAFE_BUFFERS(&g_[i0_])', glue)
-    self.assertIn('UNSAFE_BUFFERS(g1_[i1_]) = payload_.AppendString(', glue)
+        'size_ += PayloadAlign(value.g.size() * '
+        'sizeof(guest::span<const guest::string_view>));\n'
+        'for (const auto& e0_ : value.g) {\n'
+        'size_ += PayloadAlign(e0_.size() * sizeof(guest::string_view));\n'
+        'for (const auto& e1_ : e0_) {\n'
+        'size_ += PayloadAlign(e1_.size());\n'
+        '}\n'
+        '}\n', glue)
+    # And how it is written: `g_` and `g1_` are the offsets of the elements
+    # at depth 0 and 1. No element is kept: each is one value, which is
+    # written where the array has it.
+    self.assertIn(
+        'const uint32_t g_ = writer.Reserve(value.g.size() * '
+        'sizeof(guest::span<const guest::string_view>));\n'
+        'for (size_t i0_ = 0; i0_ < value.g.size(); ++i0_) {\n'
+        'const uint32_t g1_ = writer.Reserve(value.g[i0_].size() * '
+        'sizeof(guest::string_view));\n'
+        'for (size_t i1_ = 0; i1_ < value.g[i0_].size(); ++i1_) {\n'
+        'writer.Write(g1_ + i1_ * sizeof(guest::string_view), '
+        'guest::string_view{writer.AppendString(value.g[i0_][i1_]), '
+        'static_cast<uint32_t>(value.g[i0_][i1_].size())});\n'
+        '}\n'
+        'writer.Write('
+        'g_ + i0_ * sizeof(guest::span<const guest::string_view>), '
+        'guest::span<const guest::string_view>{g1_, '
+        'static_cast<uint32_t>(value.g[i0_].size())});\n'
+        '}\n'
+        'header_.g = {g_, static_cast<uint32_t>(value.g.size())};\n', glue)
 
   def test_comments_and_wrapped_echoes_g6_6_and_g6_7(self):
     idl = ('#include "runtime.widl"\n'
@@ -1013,25 +1072,88 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         # A dead instance: the zero value (R16.26).
         'if (!instance_) { return static_cast<CobaltDemoState>(0); }\n'
         'DCHECK(instance_->BeginExport());\n'
-        'struct Header_ {\n'
-        'guest::Pair name;\n'
-        'CobaltDemoState s;\n'
-        'guest::Pair infos;\n'
-        '};\n'
-        'static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);\n'
-        'Payload& payload_ = instance_->export_payload();\n'
-        'auto* header_ = static_cast<Header_*>('
-        'payload_.AllocateHeader(sizeof(Header_)));\n'
-        'header_->name = payload_.AppendString(name);\n'
-        'header_->s = s;\n'
-        'header_->infos = payload_.AppendArray(infos.data(), infos.size(), '
-        'sizeof(CobaltDemoInfo));\n'
-        'const uint32_t result_ = '
-        'raw::cobalt_demo_on_event(*instance_, payload_.size());\n'
+        # The size of the payload is worked out first.
+        'const cobalt_demo_on_event_params_ params_{name, s, infos};\n'
+        'const size_t size_ = PayloadSize(params_);\n'
+        # The fast path: the payload fits the buffer that the guest gave.
+        # It is written there, and the guest calls no take.
+        'const base::span<uint8_t> buffer_ = '
+        'instance_->PayloadBuffer(size_);\n'
+        'if (!buffer_.empty()) {\n'
+        'PayloadWriter writer_(buffer_);\n'
+        'PayloadWrite(writer_, params_);\n'
+        'DCHECK(writer_.end() == size_);\n'
+        'const uint32_t result_ = raw::cobalt_demo_on_event(*instance_, '
+        'static_cast<uint32_t>(size_));\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return static_cast<CobaltDemoState>(result_);\n'
+        '}\n'
+        # The slow path: the env is told where the parameters are, and
+        # which function writes them. The lambda captures nothing.
+        "// The payload does not fit the guest's buffer: take writes it, "
+        'during the\n'
+        '// call.\n'
+        'instance_->KeepPayloadForTake(size_, &params_, '
+        '[](PayloadWriter& writer_, const void* value_) {\n'
+        'PayloadWrite(writer_, '
+        '*static_cast<const cobalt_demo_on_event_params_*>(value_));\n'
+        '});\n'
+        'const uint32_t result_ = raw::cobalt_demo_on_event(*instance_, '
+        'static_cast<uint32_t>(size_));\n'
         'DCHECK(!env || instance_->EndExport());\n'
         'return static_cast<CobaltDemoState>(result_);\n'
         '}\n',
         self.glue)
+
+  def test_structs_and_functions_of_the_payload_of_an_export(self):
+    # In the unnamed namespace: the parameters as host code passes them,
+    # the header of the payload, and PayloadSize and PayloadWrite for the
+    # parameters. Their names are those of the export's function.
+    self.assertIn(
+        '// The parameters of cobalt_demo_on_event(), as host code passes '
+        'them.\n'
+        'struct cobalt_demo_on_event_params_ {\n'
+        'std::string_view name;\n'
+        'CobaltDemoState s;\n'
+        'base::span<const CobaltDemoInfo> infos;\n'
+        '};\n'
+        '// The header of its payload: the parameters, as they are in the '
+        'guest\'s\n'
+        '// memory.\n'
+        'struct cobalt_demo_on_event_header_ {\n'
+        'guest::string_view name;\n'
+        'CobaltDemoState s;\n'
+        'guest::span<const CobaltDemoInfo> infos;\n'
+        '};\n'
+        'static_assert(sizeof(cobalt_demo_on_event_header_) == 20 && '
+        'alignof(cobalt_demo_on_event_header_) == 4);\n'
+        '\n'
+        '// The size of the payload: the header, and the data.\n'
+        'size_t PayloadSize(const cobalt_demo_on_event_params_& value) {\n'
+        'size_t size_ = PayloadAlign(sizeof(cobalt_demo_on_event_header_));\n'
+        'size_ += PayloadAlign(value.name.size());\n'
+        'size_ += PayloadAlign(value.infos.size_bytes());\n'
+        'return size_;\n'
+        '}\n'
+        '\n'
+        '// Writes the payload: the header at its start, and the data after '
+        'it.\n'
+        'void PayloadWrite(PayloadWriter& writer, '
+        'const cobalt_demo_on_event_params_& value) {\n'
+        'cobalt_demo_on_event_header_ header_;\n'
+        'writer.Reserve(sizeof(header_));\n'
+        'header_.name = {writer.AppendString(value.name), '
+        'static_cast<uint32_t>(value.name.size())};\n'
+        'header_.s = value.s;\n'
+        'header_.infos = {writer.Append(value.infos.data(), '
+        'value.infos.size_bytes()), '
+        'static_cast<uint32_t>(value.infos.size())};\n'
+        'writer.Write(0, header_);\n'
+        '}\n', self.glue)
+    # An export with no payload, and a callback type with none, have no
+    # such struct.
+    self.assertNotIn('cobalt_demo_on_tick_params_', self.glue)
+    self.assertNotIn('CobaltDemoReadyCallbackParams_', self.glue)
 
   def test_export_with_scalars_and_the_zero_value_of_a_bool(self):
     self.assertIn(
@@ -1047,6 +1169,169 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
   def test_float_constant_with_a_whole_value(self):
     self.assertIn('inline constexpr float COBALT_DEMO_WHOLE = 4.0f;',
                   self.files['demo_host.h'])
+
+
+class CppPayloadTest(unittest.TestCase):
+  """R16.37 to R16.41: the size of a payload, and how it is written, for
+      structs inside structs and arrays, and for a callback."""
+
+  @classmethod
+  def setUpClass(cls):
+    idl = (
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'struct Inner { string s; int64_t t; };\n'
+        'struct Outer { uint32_t n; Inner inner; ARRAY(Inner) items; '
+        'ARRAY(Bytes) chunks; };\n'
+        'typedef void NoteCallback(uint32_t n, string note);\n'
+        'MODULE_IMPORT void listen(NoteCallback on_note);\n'
+        'MODULE_EXPORT uint32_t send(Outer one, ARRAY(Outer) many, bool b);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.glue = emit_cpp.CppEmitter(mod).files()['demo_glue.cc']
+
+  def test_size_of_a_struct_with_structs_and_arrays(self):
+    # A plain field adds nothing. An indirect struct adds what its own
+    # PayloadSize says. An array whose elements are not plain adds its
+    # elements as they are in memory, and the data of each.
+    self.assertIn(
+        '// The bytes that `value` needs in the data of a payload.\n'
+        'size_t PayloadSize(const CobaltDemoOuter& value) {\n'
+        'size_t size_ = 0;\n'
+        'size_ += PayloadSize(value.inner);\n'
+        'size_ += PayloadAlign(value.items.size() * '
+        'sizeof(guest::CobaltDemoInner));\n'
+        'for (const auto& e0_ : value.items) {\n'
+        'size_ += PayloadSize(e0_);\n'
+        '}\n'
+        'size_ += PayloadAlign(value.chunks.size() * '
+        'sizeof(guest::span<const uint8_t>));\n'
+        'for (const auto& e0_ : value.chunks) {\n'
+        'size_ += PayloadAlign(e0_.size_bytes());\n'
+        '}\n'
+        'return size_;\n'
+        '}\n', self.glue)
+
+  def test_write_of_a_struct_with_structs_and_arrays(self):
+    # The struct is filled in a local, and written at `at`. A field that is
+    # an indirect struct is written after that, in place: at its offset in
+    # the struct. An element of an array is written at its place in the
+    # array: an indirect struct with its PayloadWrite, and an array of
+    # plain elements as its offset and its count.
+    self.assertIn(
+        'void PayloadWrite(PayloadWriter& writer, size_t at, '
+        'const CobaltDemoOuter& value) {\n'
+        'guest::CobaltDemoOuter guest_;\n'
+        'guest_.n = value.n;\n'
+        'const uint32_t items_ = writer.Reserve(value.items.size() * '
+        'sizeof(guest::CobaltDemoInner));\n'
+        'for (size_t i0_ = 0; i0_ < value.items.size(); ++i0_) {\n'
+        'PayloadWrite(writer, items_ + i0_ * sizeof(guest::CobaltDemoInner), '
+        'value.items[i0_]);\n'
+        '}\n'
+        'guest_.items = {items_, '
+        'static_cast<uint32_t>(value.items.size())};\n'
+        'const uint32_t chunks_ = writer.Reserve(value.chunks.size() * '
+        'sizeof(guest::span<const uint8_t>));\n'
+        'for (size_t i0_ = 0; i0_ < value.chunks.size(); ++i0_) {\n'
+        'writer.Write(chunks_ + i0_ * sizeof(guest::span<const uint8_t>), '
+        'guest::span<const uint8_t>{'
+        'writer.Append(value.chunks[i0_].data(), '
+        'value.chunks[i0_].size_bytes()), '
+        'static_cast<uint32_t>(value.chunks[i0_].size())});\n'
+        '}\n'
+        'guest_.chunks = {chunks_, '
+        'static_cast<uint32_t>(value.chunks.size())};\n'
+        'writer.Write(at, guest_);\n'
+        'PayloadWrite(writer, at + offsetof(guest::CobaltDemoOuter, inner), '
+        'value.inner);\n'
+        '}\n', self.glue)
+
+  def test_header_with_a_struct_and_an_array_of_structs(self):
+    # The struct parameter is a reference in the params struct, and the
+    # `guest::` struct in the header, where 64-bit members keep their
+    # alignment (R16.11).
+    self.assertIn(
+        'struct cobalt_demo_send_params_ {\n'
+        'const CobaltDemoOuter& one;\n'
+        'base::span<const CobaltDemoOuter> many;\n'
+        'bool b;\n'
+        '};\n', self.glue)
+    self.assertIn(
+        'struct cobalt_demo_send_header_ {\n'
+        'guest::CobaltDemoOuter one;\n'
+        'guest::span<const guest::CobaltDemoOuter> many;\n'
+        'bool b;\n'
+        '};\n'
+        'static_assert(sizeof(cobalt_demo_send_header_) == 56 && '
+        'alignof(cobalt_demo_send_header_) == 8);\n', self.glue)
+    self.assertIn(
+        'size_t size_ = PayloadAlign(sizeof(cobalt_demo_send_header_));\n'
+        'size_ += PayloadSize(value.one);\n'
+        'size_ += PayloadAlign(value.many.size() * '
+        'sizeof(guest::CobaltDemoOuter));\n'
+        'for (const auto& e0_ : value.many) {\n'
+        'size_ += PayloadSize(e0_);\n'
+        '}\n'
+        'return size_;\n', self.glue)
+    self.assertIn(
+        'cobalt_demo_send_header_ header_;\n'
+        'writer.Reserve(sizeof(header_));\n'
+        'const uint32_t many_ = writer.Reserve(value.many.size() * '
+        'sizeof(guest::CobaltDemoOuter));\n'
+        'for (size_t i0_ = 0; i0_ < value.many.size(); ++i0_) {\n'
+        'PayloadWrite(writer, many_ + i0_ * sizeof(guest::CobaltDemoOuter), '
+        'value.many[i0_]);\n'
+        '}\n'
+        'header_.many = {many_, static_cast<uint32_t>(value.many.size())};\n'
+        'header_.b = value.b;\n'
+        'writer.Write(0, header_);\n'
+        'PayloadWrite(writer, offsetof(cobalt_demo_send_header_, one), '
+        'value.one);\n'
+        '}\n', self.glue)
+
+  def test_function_that_a_callback_with_a_payload_runs(self):
+    # The structs of a callback type have the name of the type. With no
+    # result, the fast path ends with a plain `return;`.
+    self.assertIn(
+        '// The parameters of RunCobaltDemoNoteCallback(), as host code '
+        'passes them.\n'
+        'struct CobaltDemoNoteCallbackParams_ {\n'
+        'uint32_t n;\n'
+        'std::string_view note;\n'
+        '};\n', self.glue)
+    self.assertIn(
+        'void RunCobaltDemoNoteCallback(const WasmEnvPtr& env_, uint32_t id_, '
+        'uint32_t n, std::string_view note) {\n'
+        'WasmEnv* instance_ = env_.get();\n'
+        'if (!instance_) { return; }\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const CobaltDemoNoteCallbackParams_ params_{n, note};\n'
+        'const size_t size_ = PayloadSize(params_);\n'
+        'const base::span<uint8_t> buffer_ = '
+        'instance_->PayloadBuffer(size_);\n'
+        'if (!buffer_.empty()) {\n'
+        'PayloadWriter writer_(buffer_);\n'
+        'PayloadWrite(writer_, params_);\n'
+        'DCHECK(writer_.end() == size_);\n'
+        'raw::cobalt_runtime_run_vi(*instance_, id_, '
+        'static_cast<uint32_t>(size_));\n'
+        'DCHECK(!env_ || instance_->EndExport());\n'
+        'return;\n'
+        '}\n'
+        "// The payload does not fit the guest's buffer: take writes it, "
+        'during the\n'
+        '// call.\n'
+        'instance_->KeepPayloadForTake(size_, &params_, '
+        '[](PayloadWriter& writer_, const void* value_) {\n'
+        'PayloadWrite(writer_, '
+        '*static_cast<const CobaltDemoNoteCallbackParams_*>(value_));\n'
+        '});\n'
+        'raw::cobalt_runtime_run_vi(*instance_, id_, '
+        'static_cast<uint32_t>(size_));\n'
+        'DCHECK(!env_ || instance_->EndExport());\n'
+        '}\n', self.glue)
 
 
 class CppEnumChecksTest(unittest.TestCase):
@@ -1357,15 +1642,13 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     # The raw header has no struct.
     self.assertNotIn('struct', raw_h)
 
-    exp_hdr = _extract_header_fields_in_function(
-        glue_cc, 'void cobalt_demo_exp_payload(')
+    exp_hdr = _extract_header_fields(glue_cc, 'cobalt_demo_exp_payload_header_')
     self.assertEqual(len(exp_hdr), 18)
     self._assert_w_vs_m_rule(exp_hdr)
-    cb_hdr = _extract_header_fields_in_function(glue_cc,
-                                                'void RunCobaltDemoPayloadCb(')
+    cb_hdr = _extract_header_fields(glue_cc, 'CobaltDemoPayloadCbHeader_')
     self.assertEqual(cb_hdr, exp_hdr)
-    scalar_cb_hdr = _extract_header_fields_in_function(
-        glue_cc, 'int64_t RunCobaltDemoScalarPayloadCb(')
+    scalar_cb_hdr = _extract_header_fields(glue_cc,
+                                           'CobaltDemoScalarPayloadCbHeader_')
     self.assertEqual(len(scalar_cb_hdr), 6)
     self._assert_w_vs_m_rule(scalar_cb_hdr)
 
@@ -1430,15 +1713,13 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
                 'alignas(8) std::array<std::array<double, 2>, 2> weights;',
         })
     self.assertEqual(
-        _extract_header_fields_in_function(cpp['demo_glue.cc'],
-                                           'void RunCobaltDemoMatCb('),
-        {
+        _extract_header_fields(cpp['demo_glue.cc'], 'CobaltDemoMatCbHeader_'), {
             'flag': 'bool flag;',
             'grid': 'alignas(8) std::array<std::array<uint64_t, 2>, 2> grid;',
         })
     self.assertEqual(
-        _extract_header_fields_in_function(cpp['demo_glue.cc'],
-                                           'void cobalt_demo_send_mat('),
+        _extract_header_fields(cpp['demo_glue.cc'],
+                               'cobalt_demo_send_mat_header_'),
         {
             'flag': 'bool flag;',
             'grid': 'alignas(8) std::array<std::array<double, 3>, 2> grid;',
@@ -1468,8 +1749,9 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertIn(
         'base::span<const guest::span<const guest::span<'
         'const guest::string_view>>> cube);', zoo_cpp['zoo_host.h'])
-    self.assertIn('auto* cube2_ = static_cast<guest::string_view*>(',
-                  zoo_cpp['zoo_glue.cc'])
+    self.assertIn(
+        'const uint32_t cube2_ = writer.Reserve(value.cube[i0_][i1_].size() * '
+        'sizeof(guest::string_view));', zoo_cpp['zoo_glue.cc'])
     self.assertIn('for (size_t i2_ = 0;', zoo_cpp['zoo_glue.cc'])
     self.assertIn('RunCobaltShapesSeekCallback', zoo_cpp['zoo_glue.cc'])
     # `Herd` is received by an import and sent by an export: it has both

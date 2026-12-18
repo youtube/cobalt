@@ -26,11 +26,7 @@ import("//media/media_options.gni")
 # files of every interface.
 source_set("host") {
   sources = [
-    "host/core/arena.cc",
-    "host/core/arena.h",
     "host/core/guest.h",
-    "host/core/guest_pair.h",
-    "host/core/payload.cc",
     "host/core/payload.h",
     "host/core/runtime_take.cc",
     "host/core/wasm_env.cc",

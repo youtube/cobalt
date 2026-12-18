@@ -18,4 +18,9 @@ MODULE_IMPORT void ok_imp_arrays(ARRAY(string) p, uint32_t* p_wire, string p_dat
 MODULE_IMPORT void ok_imp_enums(ARRAY(Mode)* modes, string e0);
 MODULE_IMPORT void ok_imp_structs(ARRAY(OkStruct) boxes, Mode* e0);
 MODULE_EXPORT void ok_exp(string header, uint32_t instance, Bytes payload, Size export_scope, string i0, ARRAY(string) a, ARRAY(string) b);
+// The function of an export, and the function that a callback runs, have no
+// variable that is named after a parameter: PayloadWrite has them, with
+// `header_` as its own.
+typedef void OkCb2(ARRAY(string) instance, ARRAY(string) payload, ARRAY(string) id, ARRAY(string) result);
+MODULE_EXPORT void ok_exp_names(ARRAY(string) instance, ARRAY(string) result, ARRAY(string) payload, ARRAY(string) params, ARRAY(string) size, ARRAY(string) buffer, ARRAY(string) writer, ARRAY(string) value, ARRAY(string) at, ARRAY(string) guest);
 }

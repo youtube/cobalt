@@ -142,9 +142,9 @@ class WasmEnv {
 
   // Reports a fault (chapter 15): a bug of the guest. It is the first step of
   // the end of an instance (R15.7), on the instance's thread: the instance is
-  // dead from now on. Every WasmEnvPtr to it is null, and the payload of a
-  // call in progress is dropped. The resources of the instance are told and
-  // destroyed later, from a task. Does nothing on a dead instance.
+  // dead from now on. Every WasmEnvPtr to it is null. The resources of the
+  // instance are told and destroyed later, from a task. Does nothing on a
+  // dead instance.
   //
   // It calls nothing of the engine, and runs no code of a resource, so it
   // can be called inside an import, and inside a call from host to guest.
@@ -180,13 +180,41 @@ class WasmEnv {
   // that passes it on copies nothing.
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
-  // For the glue of an export or a callback, and for the raw function of
-  // take (13.4): the payload of a call from host to guest. At most one such
-  // call is in progress (R7.15), so one payload is enough. It is empty once
-  // the guest has taken it, and on a dead instance. Nothing clears it when
-  // the call ends yet: a payload that the guest did not take stays, with
-  // its pointers to the data of the host.
-  Payload& export_payload() { return export_payload_; }
+  // The three functions below are for the payload of a call from host to
+  // guest (13.3). At most one such call is in progress (R7.15). The glue has
+  // worked out the size of the payload.
+
+  // For the glue of an export or a callback: the guest's bytes for a payload
+  // of `size` bytes, if it fits in the buffer that the guest gave with take
+  // (13.4). The glue writes the payload there, and the guest calls no take.
+  // Empty if the payload does not fit, or if the guest has given no buffer.
+  // A payload has a header, so `size` is not 0. If the guest's memory can
+  // grow, this asks the engine layer where the memory is now.
+  base::span<uint8_t> PayloadBuffer(size_t size) {
+    if (size > payload_buffer_capacity_) {
+      return {};
+    }
+    if (!guest_memory_.is_fixed) {
+      guest_memory_ = GetGuestMemory();
+    }
+    return guest_memory_.bytes.subspan(payload_buffer_address_, size);
+  }
+
+  // For the glue, for a payload of `size` bytes that does not fit: take
+  // runs `write(writer, params)`, during the call from host to guest.
+  // `params` stays valid until that call returns. The payload does not fit
+  // the buffer: a DCHECK. A payload is smaller than 4 GB: with more, the
+  // writer of take stops at the end of the guest's memory for it, with a
+  // CHECK.
+  void KeepPayloadForTake(size_t size,
+                          const void* params,
+                          PayloadWriteFunction write);
+
+  // For the raw function of take: what take does (13.4). It writes the
+  // payload that waits to the `size` bytes at `dst`. With a `capacity` above
+  // 0, later payloads of up to `capacity` bytes are written at `dst`. False
+  // after a fault (R13.16).
+  bool TakePayload(uint32_t dst, uint32_t size, uint32_t capacity);
 
   // The four functions below find bugs of the host (R7.14, R7.15), in a
   // build that has DCHECKs enabled. The glue calls each inside a DCHECK:
@@ -273,7 +301,16 @@ class WasmEnv {
   // Fault() sets it. `weak_this_` is null from then on.
   bool is_dead_ = false;
   bool is_shut_down_ = false;
-  Payload export_payload_;
+  // The buffer that the guest gave with take, for the payloads that fit in
+  // it. A capacity of 0: the guest has given none. take has checked that the
+  // buffer is inside the guest's memory, which does not shrink.
+  uint32_t payload_buffer_address_ = 0;
+  uint32_t payload_buffer_capacity_ = 0;
+  // The payload that waits for take: what KeepPayloadForTake() was given.
+  // `pending_payload_write_` is null if none waits.
+  const void* pending_payload_params_ = nullptr;
+  PayloadWriteFunction pending_payload_write_ = nullptr;
+  uint32_t pending_payload_size_ = 0;
   std::vector<ResourceSlot> resource_slots_;
   // The indexes of the slots that are free.
   std::vector<uint16_t> free_resource_slots_;

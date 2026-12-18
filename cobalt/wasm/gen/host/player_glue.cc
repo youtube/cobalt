@@ -19,12 +19,14 @@
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
 
+#include <stddef.h>
+
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "cobalt/wasm/gen/host/player_host.h"
 #include "cobalt/wasm/gen/host/player_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
-#include "cobalt/wasm/host/core/guest_pair.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
@@ -65,6 +67,41 @@ void RunCobaltPlayerStatusCallback(const WasmEnvPtr& env_,
   DCHECK(!env_ || instance_->EndExport());
 }
 
+// The parameters of RunCobaltPlayerErrorCallback(), as host code passes them.
+struct CobaltPlayerErrorCallbackParams_ {
+  CobaltRuntimeHandle player;
+  CobaltPlayerError error;
+  std::string_view message;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltPlayerErrorCallbackHeader_ {
+  CobaltRuntimeHandle player;
+  CobaltPlayerError error;
+  guest::string_view message;
+};
+static_assert(sizeof(CobaltPlayerErrorCallbackHeader_) == 16 &&
+              alignof(CobaltPlayerErrorCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(const CobaltPlayerErrorCallbackParams_& value) {
+  size_t size_ = PayloadAlign(sizeof(CobaltPlayerErrorCallbackHeader_));
+  size_ += PayloadAlign(value.message.size());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(PayloadWriter& writer,
+                  const CobaltPlayerErrorCallbackParams_& value) {
+  CobaltPlayerErrorCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.player = value.player;
+  header_.error = value.error;
+  header_.message = {writer.AppendString(value.message),
+                     static_cast<uint32_t>(value.message.size())};
+  writer.Write(0, header_);
+}
+
 // typedef void ErrorCallback(Handle player, Error error, string message);
 void RunCobaltPlayerErrorCallback(const WasmEnvPtr& env_,
                                   uint32_t id_,
@@ -76,19 +113,26 @@ void RunCobaltPlayerErrorCallback(const WasmEnvPtr& env_,
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle player;
-    CobaltPlayerError error;
-    guest::Pair message;
-  };
-  static_assert(sizeof(Header_) == 16 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->player = player;
-  header_->error = error;
-  header_->message = payload_.AppendString(message);
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  const CobaltPlayerErrorCallbackParams_ params_{player, error, message};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<const CobaltPlayerErrorCallbackParams_*>(value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
 

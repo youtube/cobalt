@@ -17,93 +17,96 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <string_view>
-#include <vector>
+#include <type_traits>
 
+#include "base/check.h"
+#include "base/compiler_specific.h"
 #include "base/containers/span.h"
-#include "cobalt/wasm/host/core/arena.h"
-#include "cobalt/wasm/host/core/guest_pair.h"
+#include "base/strings/string_util.h"
+
+// The payload of a call from host to guest (R13.11), as the host writes it:
+// straight into the guest's memory, in the guest's layout. The glue works out
+// the size of a payload first, with the PayloadSize() functions that it has,
+// and then writes it with a PayloadWriter: the header at the start, and the
+// data after it.
+//
+// Nothing is kept: a string or an array is copied when it is appended. So
+// what the glue appends has to be valid only while it is appended.
 
 namespace cobalt::wasm {
 
-// Builds the payload of a call from host to guest (R13.11): the header at the
-// start, and the data after it. A WasmEnv has one, for the call that is in
-// progress.
-//
-// The payload owns what the glue builds: the header, and the arrays whose
-// elements the glue makes (AllocateArray). The glue fills both in place.
-// The payload borrows what comes from the host: strings and arrays of plain
-// elements (AppendString, AppendArray). It keeps a pointer to them and copies
-// nothing until CopyTo(). So what an Append function is given must stay
-// valid, and unchanged, until Clear(): until the guest has taken the payload,
-// or the call from host to guest has ended.
-class Payload {
+// What a piece of data takes in a payload. Every piece starts at a multiple
+// of 8, which suits every type (6.12). So the sizes of the pieces add up,
+// wherever a piece is. The bytes between two pieces are padding (R6.35):
+// nothing writes them.
+inline constexpr size_t PayloadAlign(size_t size) {
+  return (size + 7) & ~size_t{7};
+}
+
+// Writes one payload. `dst` is where the payload goes, in the guest's memory,
+// and has the size of the payload. A place that is not inside `dst` is a bug
+// of the glue: a CHECK.
+class PayloadWriter {
  public:
-  Payload();
-  Payload(const Payload&) = delete;
-  Payload& operator=(const Payload&) = delete;
-  ~Payload();
+  explicit PayloadWriter(base::span<uint8_t> dst) : dst_(dst) {}
+  PayloadWriter(const PayloadWriter&) = delete;
+  PayloadWriter& operator=(const PayloadWriter&) = delete;
 
-  // Starts a payload, and returns its header: `header_size` zero bytes,
-  // aligned to 8, for the glue to fill. The header stays where it is until
-  // Clear(). The payload must be empty: the one before it was taken, or was
-  // cleared when its call ended.
-  void* AllocateHeader(uint32_t header_size);
+  // Places `size` bytes, for the caller to fill with Write(). Returns their
+  // offset in the payload. With a size of 0 it places nothing: the offset
+  // then carries no information (R11.7).
+  uint32_t Reserve(size_t size) {
+    const size_t at = end_;
+    end_ += PayloadAlign(size);
+    return static_cast<uint32_t>(at);
+  }
 
-  // Adds an array that the glue builds: `count` elements of `element_size`
-  // bytes each, at the next offset that is a multiple of 8. Sets `*pair` to
-  // refer to it, and returns its elements, zeroed and aligned to 8, for the
-  // glue to fill. They stay where they are until Clear(). With a count of 0,
-  // returns null.
-  void* AllocateArray(size_t count, size_t element_size, guest::Pair* pair);
+  // Places a copy of the `size` bytes at `data`. Returns their offset.
+  uint32_t Append(const void* data, size_t size) {
+    const size_t at = end_;
+    end_ += PayloadAlign(size);
+    if (size != 0) {
+      // SAFETY: subspan() CHECKs that the bytes are inside `dst_`, and the
+      // caller gives `size` bytes at `data`.
+      UNSAFE_BUFFERS(memcpy(dst_.subspan(at, size).data(), data, size));
+    }
+    return static_cast<uint32_t>(at);
+  }
 
-  // Adds the bytes of `text` to the data, as they are. Borrows them. `text`
-  // must be valid UTF-8 (R6.27): the host's code guarantees that, and only a
-  // DCHECK looks.
-  guest::Pair AppendString(std::string_view text);
+  // The same for the bytes of a string. `text` must be valid UTF-8 (R6.27):
+  // the host's code guarantees that, and only a DCHECK looks. Noncharacters
+  // are valid.
+  uint32_t AppendString(std::string_view text) {
+    DCHECK(base::IsStringUTF8AllowingNoncharacters(text));
+    return Append(text.data(), text.size());
+  }
 
-  // Adds `count` elements of `element_size` bytes each to the data, at the
-  // next offset that is a multiple of 8. Borrows them. No type is aligned to
-  // more than 8 (6.12), so that suits every element type.
-  guest::Pair AppendArray(const void* elements,
-                          size_t count,
-                          size_t element_size);
+  // Fills bytes that were reserved: `value` goes to `offset`.
+  template <typename T>
+  void Write(size_t offset, const T& value) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    // SAFETY: subspan() CHECKs that the bytes are inside `dst_`.
+    UNSAFE_BUFFERS(
+        memcpy(dst_.subspan(offset, sizeof(T)).data(), &value, sizeof(T)));
+  }
 
-  // The payload size. It is 0 if there is no payload: none was started, or
-  // it has been cleared.
-  uint32_t size() const { return size_; }
-
-  // Copies the whole payload to `dst`, whose size must be the payload size:
-  // the header, and then each segment of data from where it is.
-  void CopyTo(base::span<uint8_t> dst) const;
-
-  // Makes the payload empty. After it the payload holds no pointer to the
-  // host's data.
-  void Clear();
+  // How many bytes are placed. When the payload is written, it is the size
+  // of the payload.
+  size_t end() const { return end_; }
 
  private:
-  // `size` bytes of the payload at `offset`. They are at `bytes`: in the
-  // host's data, or in `arena_`.
-  struct Segment {
-    uint32_t offset;
-    uint32_t size;
-    const void* bytes;
-  };
-
-  // Adds a segment of `size` bytes at the next offset that is a multiple of
-  // `alignment`. The caller sets its `bytes`.
-  Segment& AddSegment(uint64_t size, size_t alignment);
-
-  // The header is kept in 8-byte units, so that it is aligned for every type.
-  // `header_size_` is its size in bytes.
-  std::vector<uint64_t> header_;
-  uint32_t header_size_ = 0;
-  std::vector<Segment> segments_;
-  // Holds the arrays of AllocateArray().
-  Arena arena_;
-  uint32_t size_ = 0;
+  const base::span<uint8_t> dst_;
+  size_t end_ = 0;
 };
+
+// A function that writes the payload of one call from host to guest.
+// `params` is the struct of the parameters of that call, which the glue
+// declares: the function knows its type.
+using PayloadWriteFunction = void (*)(PayloadWriter& writer,
+                                      const void* params);
 
 }  // namespace cobalt::wasm
 

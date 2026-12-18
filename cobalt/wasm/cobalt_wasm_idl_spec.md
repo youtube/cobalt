@@ -144,7 +144,7 @@ Only the first and the last layer are written by hand for an interface. Only the
 
 ### 3.3 No re-entry
 While an import is running, the host calls no export and runs no callback. It does so later, from a task on the instance's thread (R7.15). Three things follow:
-- At most one call from host to guest is in progress, so `take` has one payload to serve (R13.15).
+- At most one call from host to guest is in progress, so the host has one payload to write, and the guest needs one buffer for it (R13.15).
 - The guest's memory does not change while an import runs, so host code can use the guest's data in place for the whole call (R16.16, R16.17).
 - In a build that has DCHECKs enabled, a function of host code that breaks the rule is a fatal error of the host (R16.23, R16.25). Another build does not check it.
 
@@ -154,7 +154,7 @@ Arguments are borrowed. The receiver of a string, an array or a struct uses it u
 | Call | Who keeps the data, and how long |
 |---|---|
 | an import | The guest leaves its data in place and unchanged until the import returns (R12.5). Host code sees it there. |
-| an export or a callback | Host code keeps its arguments valid and unchanged until the call returns (R16.25). The guest gets one copy, with `take` (13.4), which lives until the export or callback returns (R17.32). |
+| an export or a callback | Host code keeps its arguments valid and unchanged until the call returns (R16.25). The guest gets one copy, which the host writes into the guest's memory (13.4), and which lives until the export or callback returns (R17.32). |
 
 A callback itself is not an argument of this kind: host code keeps it after the import has returned (R16.22), and the guest decides how long its id stays in use (R13.4).
 
@@ -275,8 +275,10 @@ typedef uint32_t Handle;
 // Not the handle of anything.
 const Handle INVALID_HANDLE = 0;
 
-// Copies the payload of the call in progress into the guest's memory.
-MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+// Writes the payload of the call in progress into the guest's memory.
+// `capacity` is the size of the buffer at `dst`, if the host may write later
+// payloads there, and 0 if the buffer is for this payload only.
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size, uint32_t capacity);
 
 // One run function for each callback signature in use.
 MODULE_EXPORT void run_v(uint32_t id);
@@ -382,13 +384,12 @@ Part III defines this.
   | Generated function | Variables that it always has | Variables for a parameter or a field `p` |
   |---|---|---|
   | the raw function of an import | `result_`, if the import has a result | `p_`, unless `p` is a callback or a scalar without `*` other than an enum (R16.34) |
-  | the function of an export | `instance_`, `payload_`, `header_`, and `result_` if the export has a result | for an array whose elements are not plain: `p_`, and at depth *n* `p<n>_` (R16.38) |
-  | the function that a callback runs | those of an export, and `env_`, `id_` | as for an export |
-  | `ToGuest` of an indirect struct | `guest_` | for a field that is an array whose elements are not plain: as for an export |
+  | `PayloadWrite` for the parameters of an export or of a callback type (R16.37) | `header_` | for an array whose elements are not plain: `p_`, and at depth *n* `p<n>_` (R16.38) |
+  | `PayloadWrite` of an indirect struct (R16.41) | `guest_` | for a field that is such an array: the same |
 
-  A function that builds a payload and has an array whose elements are not plain also has the loop indexes `i0_`, `i1_` and so on, one for each depth. The raw function of an import has no such loop: it gives an array to host code as it is in memory (R16.35). It has the loop variables `e0_`, `e1_` and so on, one for each depth of arrays, if it `DCHECK`s an argument that is an array holding an enum (R16.43): a fixed-size array, or an array of plain elements. They count as loop indexes.
+  A `PayloadWrite` that has an array whose elements are not plain also has the loop indexes `i0_`, `i1_` and so on, one for each depth. The raw function of an import has no such loop: it gives an array to host code as it is in memory (R16.35). It has the loop variables `e0_`, `e1_` and so on, one for each depth of arrays, if it `DCHECK`s an argument that is an array holding an enum (R16.43): a fixed-size array, or an array of plain elements. They count as loop indexes. The other generated functions have no variable that is named after a parameter or a field, so the rule says nothing about them: the function of an export, the function that a callback runs, and `PayloadSize` (R16.37, R16.41).
 
-  *Examples of what this forbids.* `MODULE_IMPORT bool f(string result);` has two variables `result_`, and so has `MODULE_IMPORT bool f(Mode result);`, where `Mode` is an enum. `MODULE_EXPORT void g(ARRAY(string) payload);` has two variables `payload_`. `MODULE_EXPORT void g(ARRAY(string) i0);` has a variable and a loop index `i0_`. `MODULE_IMPORT void f(ARRAY(Box) boxes, string e0);`, where `Box` is a plain struct that holds an enum, has a variable and a loop variable `e0_`. `struct S { ARRAY(string) guest; };` has two variables `guest_` in its `ToGuest`. An export `g(string header, uint32_t instance)` is allowed: neither parameter gets a variable. An import `f(ARRAY(string) tags, ARRAY(uint8_t) tags_wire, string i0)` is allowed too: each parameter has one variable, and the function has no loop.
+  *Examples of what this forbids.* `MODULE_IMPORT bool f(string result);` has two variables `result_`, and so has `MODULE_IMPORT bool f(Mode result);`, where `Mode` is an enum. `MODULE_EXPORT void g(ARRAY(string) header);` has two variables `header_`. `MODULE_EXPORT void g(ARRAY(string) i0);` has a variable and a loop index `i0_`. `MODULE_IMPORT void f(ARRAY(Box) boxes, string e0);`, where `Box` is a plain struct that holds an enum, has a variable and a loop variable `e0_`. `struct S { ARRAY(string) guest; };` has two variables `guest_` in its `PayloadWrite`. An export `g(string header, ARRAY(string) instance, ARRAY(string) result)` is allowed: `header` gets no variable, and `instance_` and `result_` are variables of the function of the export, not of its `PayloadWrite`. An import `f(ARRAY(string) tags, ARRAY(uint8_t) tags_wire, string i0)` is allowed too: each parameter has one variable, and the function has no loop.
 - **R5.19** An interface `x` has the Rust modules `x`, `x_raw` and `x_glue` in the binding crate (R17.2). The name of an interface MUST NOT be a Rust keyword. Each of its three modules MUST NOT have the name `lib`, `alloc`, `core` or `std`, or the name of a module of the support code (17.2). Two interfaces MUST NOT have a module of the same name: `foo` and `foo_raw` can't both be interfaces.
 - **R5.20** A declared name MUST NOT be a built-in name (4.6). This holds for the name of an interface, a constant, an enum, an enumerator, a struct, a typedef, a callback type, an import and an export; R5.15 says it for fields and parameters.
 
@@ -1081,7 +1082,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 
   A callback type that has only scalar parameters, and more than `MAX_CALLBACK_PARAMS` of them (R4.22), passes them the second way too. An export with only scalar parameters always passes them the first way.
 
-  A payload is a block of bytes that the host prepares, and that the guest copies into its own memory with `take` (13.4).
+  A payload is a block of bytes that the host writes into the guest's memory: into a buffer that the guest has given, or into memory that the guest gives with `take` during the call (13.4).
 - **R13.10** The result follows R11.9.
 - **R13.11** A payload is one block of bytes. Its length is the payload size. It has two parts: the *header* at the start, and the *data* after it.
 
@@ -1103,22 +1104,23 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 
   *Informative.* The elements of such an array hold offsets. After `take`, a guest binding may replace each offset by an address, in place. If two arrays shared elements, the second replacement would start from an address instead of an offset. Text and plain elements hold no offsets and are never changed, so sharing them does no harm. An array with a count of 0 has no elements, so the rule says nothing about it.
 
-  After `take` has copied the payload to `dst` (13.4), the guest finds a string's or array's data at `dst` + offset: an offset counts from the start of the payload. If the count is 0, the offset carries no information (R11.7). Otherwise the bytes or elements MUST lie inside the payload, and the offset MUST be a multiple of the element type's alignment.
+  When the payload is in the guest's memory, at an address `dst` (13.4), the guest finds a string's or array's data at `dst` + offset: an offset counts from the start of the payload. If the count is 0, the offset carries no information (R11.7). Otherwise the bytes or elements MUST lie inside the payload, and the offset MUST be a multiple of the element type's alignment.
 
-  *Example.* `drm.widl` declares the callback type `void SessionUpdatedCallback(Handle drm_system, int32_t ticket, Status status, string error_message, ARRAY(uint8_t) session_id)`. Its header is laid out as a struct with these five fields would be, though no IDL file declares that struct. The generated host glue declares it, with a `guest::Pair` for the two words of a pair (11.3), and checks its size. From `cobalt/wasm/gen/host/drm_glue.cc`:
+  *Example.* `drm.widl` declares the callback type `void SessionUpdatedCallback(Handle drm_system, int32_t ticket, Status status, string error_message, ARRAY(uint8_t) session_id)`. Its header is laid out as a struct with these five fields would be, though no IDL file declares that struct. The generated host glue declares it, with a `guest::string_view` or a `guest::span` for the two words of a pair (11.3), and checks its size. From `cobalt/wasm/gen/host/drm_glue.cc`:
   ```cpp
-    struct Header_ {
-      CobaltRuntimeHandle drm_system;
-      int32_t ticket;
-      CobaltDrmStatus status;
-      guest::Pair error_message;
-      guest::Pair session_id;
-    };
-    static_assert(sizeof(Header_) == 28 && alignof(Header_) == 4);
+  struct CobaltDrmSessionUpdatedCallbackHeader_ {
+    CobaltRuntimeHandle drm_system;
+    int32_t ticket;
+    CobaltDrmStatus status;
+    guest::string_view error_message;
+    guest::span<const uint8_t> session_id;
+  };
+  static_assert(sizeof(CobaltDrmSessionUpdatedCallbackHeader_) == 28 &&
+                alignof(CobaltDrmSessionUpdatedCallbackHeader_) == 4);
   ```
   The five parameters are at the offsets 0, 4, 8, 12 and 20, and the header is 28 bytes. The only Wasm parameter of the callback type is the payload size.
 
-*Example 1.* A callback of the type `void ErrorCallback(Handle player, Error error, string message)`, which `player.widl` declares, is run with the message `decode failed`. Its Wasm parameters are the callback id and the payload size, 29. The header holds the three parameters:
+*Example 1.* A callback of the type `void ErrorCallback(Handle player, Error error, string message)`, which `player.widl` declares, is run with the message `decode failed`. Its Wasm parameters are the callback id and the payload size, 32. The header holds the three parameters:
 
 | Part | Offset | Size | Content |
 |---|---|---|---|
@@ -1127,8 +1129,9 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 | header | 8 | 4 | `message`: offset = 16 |
 | header | 12 | 4 | `message`: count = 13 |
 | data | 16 | 13 | the bytes of `decode failed` |
+| padding | 29 | 3 | unused |
 
-If the guest calls `take` with `dst` = 0x20000, it finds `player` at 0x20000, `error` at 0x20004 and the message's bytes at 0x20010.
+If the payload is at 0x20000 in the guest's memory, the guest finds `player` at 0x20000, `error` at 0x20004 and the message's bytes at 0x20010. The 3 bytes after the message are unused: the support code of the host binding gives every piece of data a multiple of 8 bytes (`PayloadAlign`, in `cobalt/wasm/host/core/payload.h`). No rule asks for that: a host could also send 29 bytes.
 
 *Example 2: an array of indirect structs, and padding.* A callback of the type `void SessionKeyStatusesChangedCallback(Handle drm_system, ARRAY(uint8_t) session_id, ARRAY(KeyInfo) keys)`, which `drm.widl` declares, is run with a session id of 6 bytes and with two keys, whose key ids have 16 bytes each. A `KeyInfo` is an indirect struct of 12 bytes: its `key_id`, which is a pair, and its `status`. The two `KeyInfo` are in the data part, in place, and the bytes of their key ids are elsewhere in the data part. The host puts the session id first, then the array of the two `KeyInfo`, and the key ids after the array. The payload is 88 bytes:
 
@@ -1151,15 +1154,16 @@ If the guest calls `take` with `dst` = 0x20000, it finds `player` at 0x20000, `e
 | data | 56 | 16 | the bytes of the key id of `keys[0]` |
 | data | 72 | 16 | the bytes of the key id of `keys[1]` |
 
-A `KeyInfo` has an alignment of 4, so the array can't start at offset 30, where the session id ends: the 2 bytes after the session id are padding. The 4 bytes after the header are unused for another reason: the support code of the host binding starts every array at a multiple of 8 (`Payload`, in `cobalt/wasm/host/core/payload.h`). No rule asks for that. A host could also put the two `KeyInfo` first, at offset 20, the key ids after them, at 44 and 60, and the session id last, at 76. That payload has no padding and is 82 bytes. Both are valid, because the host decides the order.
+A `KeyInfo` has an alignment of 4, so the array can't start at offset 30, where the session id ends: the 2 bytes after the session id are padding. The 4 bytes after the header are unused for another reason: the support code of the host binding starts every piece of data at a multiple of 8, as in Example 1. No rule asks for that. A host could also put the two `KeyInfo` first, at offset 20, the key ids after them, at 44 and 60, and the session id last, at 76. That payload has no padding and is 82 bytes. Both are valid, because the host decides the order.
 
-*Example 3: an export.* The export `bool on_deep_link(string url)` of the example interface `app` (10.2) is called with the URL `https://example.com/watch?v=42`, which has 30 bytes. Its only Wasm parameter is the payload size, 38, and its Wasm result is the `bool`, as an `i32`. The header is the pair of `url`:
+*Example 3: an export.* The export `bool on_deep_link(string url)` of the example interface `app` (10.2) is called with the URL `https://example.com/watch?v=42`, which has 30 bytes. Its only Wasm parameter is the payload size, 40, and its Wasm result is the `bool`, as an `i32`. The header is the pair of `url`:
 
 | Part | Offset | Size | Content |
 |---|---|---|---|
 | header | 0 | 4 | `url`: offset = 8 |
 | header | 4 | 4 | `url`: count = 30 |
 | data | 8 | 30 | the bytes of the URL |
+| padding | 38 | 2 | unused |
 
 *Example 4: a callback type with many scalar parameters.* `MAX_CALLBACK_PARAMS` is 5 in `runtime.widl` (4.7). No callback type of the source tree has more scalar parameters than that, so the callback type of this example is declared nowhere: `void StatsCallback(uint32_t frames, uint32_t dropped, int64_t position, double rate, bool stalled, uint32_t bitrate)` has six parameters, all scalar. That is more than five, so they are passed in the payload (R13.9). The header is laid out as this struct would be, though no IDL file declares it:
 ```c
@@ -1185,11 +1189,19 @@ Its Wasm parameters are the callback id and the payload size, 32, so its signatu
 | header | 28 | 4 | `bitrate` |
 
 ### 13.4 `take`
-- **R13.12** `take` is the import that the `runtime` interface declares (R4.24): `bool take(uint32_t dst, uint32_t size)`. In the guest module it is the import `cobalt_runtime.take` (R12.1), with the Wasm type `[i32 i32] -> [i32]`. `dst` is an address, and `size` is a number of bytes.
-- **R13.13** The guest calls `take` while it handles a call that has a payload. `dst` MUST be a multiple of 8 and valid for `size` bytes, and `size` MUST be the payload size that the call passed.
-- **R13.14** The host then copies the payload to `dst`, unchanged, and returns 1.
-- **R13.15** `take` acts on the call from host to guest that is in progress. There is at most one (R7.15). The guest MUST NOT call `take` more than once during that call.
-- **R13.16** A call to `take` is a fault (chapter 15) if no call from host to guest is in progress, if that call has no payload, if the payload of that call has already been taken, if `size` is not its payload size, or if the `size` bytes at `dst` do not lie inside the guest's memory. The host then copies nothing and returns 0. A `dst` that is not a multiple of 8 (R13.13) is no fault: the host only copies bytes there, and checks the alignment as R12.9 says, with a `DCHECK`.
+- **R13.12** `take` is the import that the `runtime` interface declares (R4.24): `bool take(uint32_t dst, uint32_t size, uint32_t capacity)`. In the guest module it is the import `cobalt_runtime.take` (R12.1), with the Wasm type `[i32 i32 i32] -> [i32]`. `dst` is an address, and `size` and `capacity` are numbers of bytes. With `take` the guest gives the host memory for a payload: for the payload of the call in progress and, if `capacity` is not 0, for later ones too. The *buffer* of the guest is the `capacity` bytes at the `dst` of its last `take` whose `capacity` was not 0. Until the first such `take` the guest has no buffer, and the capacity of its buffer counts as 0.
+- **R13.13** Where the host writes the payload of a call depends on the payload size, which the call passes (R13.9):
+  - *The payload fits the buffer:* its size is not more than the capacity of the guest's buffer. The host writes the payload at the start of the buffer, before it calls the guest. The guest MUST NOT call `take` during that call.
+  - *It does not fit.* The guest MUST call `take` once while it handles the call, with the payload size as `size`. `dst` MUST be a multiple of 8. `capacity` MUST be 0, or not less than `size`. The `size` bytes at `dst` MUST be valid (R11.3), and the `capacity` bytes too.
+
+  So the guest knows from the payload size alone whether it has to call `take`, and both sides use the same rule.
+- **R13.14** In `take` the host writes the payload at `dst`, and returns 1. If `capacity` is not 0, the memory at `dst` is the guest's buffer from then on, in place of the one before. If `capacity` is 0, the memory is for this payload only, and the guest's buffer is what it was. The host need not write the padding of a payload (R6.35), there or in the buffer: those bytes keep what the memory held.
+- **R13.15** The guest MUST keep its buffer valid, and where it is, until a `take` has given the host another one: the host writes to the buffer whenever it makes a call whose payload fits. Outside a call from host to guest the guest MUST NOT rely on what the buffer holds. During a call that has a payload, the guest MAY change the bytes of the payload, wherever it is. There is at most one call from host to guest in progress (R7.15), so one buffer serves every call, and `take` acts on the call in progress.
+- **R13.16** A call to `take` is a fault (chapter 15) if no payload waits for it, if `size` is not the size of that payload, if `capacity` is neither 0 nor at least `size`, or if the bytes at `dst` that R13.13 names do not lie inside the guest's memory. The host then writes nothing and returns 0. No payload waits if no call from host to guest is in progress, if that call has no payload, if the host wrote its payload to the buffer, or if the payload was taken already. A `dst` that is not a multiple of 8 is no fault: the host only writes bytes there, and checks the alignment as R12.9 says, with a `DCHECK`.
+
+  The host knows that no payload waits only if the guest has taken every payload that did. If the guest returns from a call without the `take` that R13.13 asks for, and calls `take` later, the behaviour of the host is undefined (15.3).
+
+*Example.* The guest binding of 17.2 starts with no buffer. A callback is run with a payload of 32 bytes, as in Example 1 of 13.3. The capacity counts as 0, so the payload does not fit: the guest allocates 8,192 bytes at 0x20000 and calls `take(0x20000, 32, 8192)`. The host writes the 32 bytes at 0x20000, keeps the buffer, and returns 1. The next callback has a payload of 96 bytes, which fits: the host writes it at 0x20000 and then runs the callback, and the guest calls no `take`. A later payload of 20,000 bytes does not fit: the guest allocates 32,768 bytes at 0x30000, calls `take(0x30000, 20000, 32768)`, and frees the 8,192 bytes at 0x20000 when `take` has returned.
 
 ## 14. The guest module
 - **R14.1** A guest is one WebAssembly module. It MUST define exactly one linear memory, with 32-bit addresses and not shared, and MUST export it under the name `memory`. The memory can grow whenever guest code runs. It MUST stay smaller than 2 GiB: at most 32,767 pages. So every address in it, and the size of everything in it, fits a signed 32-bit integer: host code gives such a size to the platform as an `int`. The host binding does not check this.
@@ -1224,7 +1236,7 @@ An instance is *dead* once the host has shut it down, after a fault or for any o
 - **R15.5** On a dead instance, every import, `take` included, does nothing: the host's function is not called, and nothing is written to the guest's memory. If the call returns, it returns the zero value.
 - **R15.6** The host MUST NOT call an export or run a callback of a dead instance. Host code that tries to gets the zero value.
 - **R15.7** An instance ends when a fault is reported, or when its env is destroyed. The host ends it in two steps:
-  1. *At once.* The instance is dead: every `WasmEnvPtr` to it is null (R16.6), and the payload of a call in progress is dropped.
+  1. *At once.* The instance is dead: every `WasmEnvPtr` to it is null (R16.6).
   2. *Later.* The host tells every resource of the instance that the instance has ended, and then destroys the resources (R16.48). It does this once, on the instance's thread, in a task of its own. The first step can happen inside an import, or inside a call from host to guest, and this step does not run there. If the env is destroyed first, with or without the first step before it, the env does this step when it is destroyed.
 
   Between the two steps the resources still exist, and the instance is dead: a callback that a resource runs does nothing (R16.21).
@@ -1234,6 +1246,7 @@ The host does not detect these, and they do not end the instance:
 - a callback id that is 0, or that the guest never registered (R13.2, R6.47): running it later does nothing (R13.8);
 - an enum value that the enum does not declare: in a build with `DCHECK`s on, the `DCHECK` of R12.10 fails, and in another build it is undefined behaviour of the host;
 - an address that is not a multiple of the alignment of its type (R11.3), or a `dst` of `take` that is not a multiple of 8 (R13.13): in a build with `DCHECK`s on, the `DCHECK` of R12.9 fails, and in another build it is undefined behaviour of the host, unless the type is aligned to 1;
+- a call with a payload that does not fit the guest's buffer, during which the guest calls no `take` (R13.13): the guest then reads memory that holds no payload. If the guest calls `take` after that call has returned, the behaviour of the host is undefined: the host keeps what it needs to write the payload only until the call returns;
 - a `bool` other than 0 and 1;
 - a `string` that is not valid UTF-8;
 - `*` arguments that overlap other arguments.
@@ -1259,7 +1272,7 @@ Part IV defines the C++ code that the IDL generator writes for the host, and wha
 |---|---|---|
 | `<interface>_host.h` | the interface's constants, types and callback types (16.3, 16.6), with the `guest::` struct of each indirect struct (R16.31); a declaration of the function of each import, which host code implements (16.4); a declaration of the function of each export, which host code calls (16.7) | host code, the glue |
 | `<interface>_raw.h` | a declaration of the raw function of each import and export (16.8) | the glue, the engine binding |
-| `<interface>_glue.cc` | the glue (16.9): the definition of the raw function of each import and of the function of each export, and what these need: the function that a callback runs, and the conversion of each indirect struct that is sent (R16.41) | nothing includes it: it is compiled into the host |
+| `<interface>_glue.cc` | the glue (16.9): the definition of the raw function of each import and of the function of each export, and what these need: the function that a callback runs, and the functions that work out the size of a payload and write it (R16.37, R16.41) | nothing includes it: it is compiled into the host |
 
   `<interface>_host.h` is the file that people read, so the comments of the IDL file are carried into it, with their text unchanged. The comment above `interface` goes into the first comment of the file. The comment of a constant, a type, an enumerator, a field, an import or an export goes with what is generated for it: above it, or after it on the same line, as in the IDL file. Above the code for an import, an export or a callback type, `<interface>_host.h` and `<interface>_glue.cc` also have the declaration itself as a comment. `<interface>_raw.h` has none of these comments. G6.6 and G6.7 of the generators document have the details.
 
@@ -1272,7 +1285,7 @@ Part IV defines the C++ code that the IDL generator writes for the host, and wha
 | an import | the function that host code implements | its raw function, which the engine's import binding calls | the raw function: it checks the arguments and calls the host's function |
 | an export | the function that host code calls | its raw function, which the engine's export binding defines | the export's function: it builds the payload and calls the raw function |
 | a callback type | the callback type's alias | nothing: a callback runs through a run function of `runtime` (R13.7) | the function that a callback of the type runs |
-| an indirect struct | its `guest::` struct, which host code of an import reads in the guest's memory; and, if the struct is sent, the struct that host code fills (R16.9) | nothing | for a struct that is sent, `ToGuest`: the conversion from the struct that host code fills to the `guest::` struct, in the payload |
+| an indirect struct | its `guest::` struct, which host code of an import reads in the guest's memory; and, if the struct is sent, the struct that host code fills (R16.9) | nothing | for a struct that is sent, `PayloadSize` and `PayloadWrite`: what the struct takes in a payload, and how the struct that host code fills is written there as the `guest::` struct |
 
 - **R16.2** The IDL generator also writes the *binding description*, the file `binding_description.json`: a list of every import and export, with its Wasm name (R12.1, R13.1), its Wasm types, and the name of its raw function (16.8). It is the same for every engine. Each engine has an *engine generator*, which reads the description and writes the *engine binding* of that engine, in full: the *import binding*, which calls the raw function of each import (R16.29), and the *export binding*, which defines the raw function of each export (R16.30). The engine binding document defines the binding description and the engine binding.
 - **R16.3** Every generated name follows 5.5. Everything generated is in the C++ namespace `cobalt::wasm`, and the raw functions are in `cobalt::wasm::raw`. The types of data as it is stored in the guest's memory are in `cobalt::wasm::guest` (R16.10, R16.31).
@@ -1283,11 +1296,9 @@ The generated code builds on a small amount of hand-written code, which is the s
 
 | File | What it is for |
 |---|---|
-| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), and `is_dead()`, which says whether a check has failed (R16.34), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), and the payload of a call to the guest. For the engine binding, it has `ForImport()`, which gives the env of the current thread when an import starts (E5.2 of the engine binding document). `Current()` gives that env to the types of `guest.h`. |
-| `arena.h`, `arena.cc` | `Arena`: the memory for the arrays that the glue builds in a payload |
-| `payload.h`, `payload.cc` | `Payload`: the builder of a payload (R13.11) |
-| `guest_pair.h` | `guest::Pair`: a string or a variable-length array, as it is stored in memory (11.3), with no type for what it refers to. A payload is built with it. |
-| `guest.h` | `guest::string_view` and `guest::span<const T>`: a string and a variable-length array, as they are stored in the guest's memory, for host code to read in place (R16.10, R16.36) |
+| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), and `is_dead()`, which says whether a check has failed (R16.34), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), and, for the payload of a call to the guest, `PayloadBuffer()`, `KeepPayloadForTake()` and `TakePayload()` (R16.37, 13.4). For the engine binding, it has `ForImport()`, which gives the env of the current thread when an import starts (E5.2 of the engine binding document). `Current()` gives that env to the types of `guest.h`. |
+| `payload.h` | `PayloadWriter`, which writes a payload into the guest's memory, and `PayloadAlign()`, which says what a piece of data takes in one (R16.38) |
+| `guest.h` | `guest::string_view` and `guest::span<const T>`: a string and a variable-length array, as they are stored in the guest's memory and in a payload (11.3). Host code reads through them in place (R16.10, R16.36), and the glue of an export sets them (R16.38). |
 | `wasm_resource.h`, `wasm_resource.cc` | `WasmResource`: what host code keeps for an instance, and the guest names by a handle (16.10) |
 | `runtime_take.cc` | the raw function of `take` (R16.8) |
 
@@ -1531,10 +1542,10 @@ void PlayerErrors::OnPipelineError(const std::string& message) {
 | a struct `S`, plain or indirect | `const S&` |
 
   A typedef is written as its generated alias, where it has one (R16.9): a parameter of the type `Handle` is a `CobaltRuntimeHandle`. The result is `void`, or the C++ type of the IDL result.
-- **R16.25** The function calls the guest's export and returns its result. It builds the payload (R13.11). Every string that host code passes MUST be valid UTF-8 (R6.27): the function sends its bytes as they are. In a build that has DCHECKs enabled, the support code treats a string that is not valid UTF-8 as a fatal error of the host. The data that the arguments refer to MUST stay valid and unchanged until the function returns: the binding does not copy it until the guest takes the payload. The function MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). In a build that has DCHECKs enabled, the support code treats a call that breaks this as a fatal error of the host. Another build does not check it.
+- **R16.25** The function calls the guest's export and returns its result. It builds the payload (R13.11). Every string that host code passes MUST be valid UTF-8 (R6.27): the function sends its bytes as they are. In a build that has DCHECKs enabled, the support code treats a string that is not valid UTF-8 as a fatal error of the host. The data that the arguments refer to MUST stay valid and unchanged until the function returns: the binding reads it when it writes the payload, which is before the call to the guest, or during it, when the guest calls `take` (13.4). The function MUST be called on the instance's thread. It MUST NOT be called while an import of the same instance is running, or while another call from host to guest of that instance is in progress (R7.15). In a build that has DCHECKs enabled, the support code treats a call that breaks this as a fatal error of the host. Another build does not check it.
 - **R16.26** The function does nothing, and returns the zero value, if `env` is null: the instance is dead (R15.6) or gone. Host code needs no check of its own before the call. The function also returns the zero value if the instance dies during the call (R15.3).
 
-*Informative.* The support code gives every string and every array that is not empty its own place in the data part of the payload (`Payload`, in `payload.h`), so no two pieces of data overlap, which is more than R13.11 asks.
+*Informative.* The support code gives every string and every array that is not empty its own place in the data part of the payload (`PayloadWriter`, in `payload.h`), so no two pieces of data overlap, which is more than R13.11 asks.
 
 *Example.* No interface of the source tree has an export, other than the run functions of `runtime`. The exports here are `on_suspend` and `on_deep_link` of `app` (10.2). From `app_host.h`, the generated header of `app`:
 ```cpp
@@ -1630,7 +1641,7 @@ The glue is the generated code between the raw functions (16.8) and the function
 | engine layer: instantiation, the env class | hand, once per engine | yes |
 
 - **R16.32** `<interface>_glue.cc` defines the raw function of each import of the interface, the function of each of its exports (16.7), and, in an unnamed namespace, the function that a callback runs (R16.39), for each callback type that an import of the interface takes, and the conversion functions that these need (R16.41). No glue file is generated for `runtime` (R16.8).
-- **R16.33** Every local variable of the glue, and every parameter that the glue adds to a function, has a name that ends in an underscore. No IDL name can end in one (R5.1), so none of them clashes with an IDL parameter.
+- **R16.33** Every local variable of the glue, and every parameter that the glue adds to a function, has a name that ends in an underscore. No IDL name can end in one (R5.1), so none of them clashes with an IDL parameter. `PayloadSize` and `PayloadWrite` (R16.37, R16.41) are the exception: their parameters are `writer`, `at` and `value`. No IDL name stands alone in them: each is a member of `value`, of `header_` or of `guest_`.
 
 **Imports**
 
@@ -1667,7 +1678,7 @@ The glue is the generated code between the raw functions (16.8) and the function
 
   Host code MUST call `get()` only while the import that received the value runs (R16.16): the env knows where the guest's memory is only then. In a build that has DCHECKs enabled, the support code treats another call as a fatal error of the host. Another build does not check it.
 
-  Both types derive from `guest::Pair` and add no member to it, so that the glue of an export stores what the `Payload` gives in them (R16.38).
+  Both types are plain structs of two members, `uint32_t address` and `uint32_t count`, with the layout of the pair of 11.3. In a payload the address is an offset from the start of the payload (R13.11), and the glue of an export or a callback sets the two members (R16.38). Host code does not read a payload.
 
 *Example.* Host code that reads an array of indirect structs in place, written for this document. It is a function for `add_buffers` of `buffer_store` (16.4). `buffers` is the guest's memory, which the glue has checked. `data` of each element is a `guest::span<const uint8_t>`:
 ```cpp
@@ -1692,51 +1703,57 @@ uint32_t cobalt_buffer_store_add_buffers(
 
 **Exports and callbacks**
 
-- **R16.37** The function of an export does these steps, in this order:
+- **R16.37** For an export whose parameters are passed in the payload (R13.9), the glue has two structs and two functions, in its unnamed namespace. `f` is the generated name of the export's function:
+  - `struct f_params_`: the parameters, as host code passes them. It has one member for each parameter, in order, with the parameter's name and the type that the export's function has for it (R16.24). So a struct and a fixed-size array are `const` references, and nothing is copied.
+  - `struct f_header_`: the header of the payload (R13.11). It has one member for each parameter, in order, with the parameter's name and the type that R16.10 gives for the guest's memory, with `alignas(8)` where R16.11 has it for a member of a plain struct. After it comes `static_assert(sizeof(f_header_) == <size> && alignof(f_header_) == <alignment>);`, with the numbers that the IDL generator works out from R13.11.
+  - `size_t PayloadSize(const f_params_& value)`: the payload size. It starts with `size_t size_ = PayloadAlign(sizeof(f_header_));`, adds what the data of each parameter takes (R16.38), and returns `size_`.
+  - `void PayloadWrite(PayloadWriter& writer, const f_params_& value)`: writes the payload. It declares `f_header_ header_;`, places the header with `writer.Reserve(sizeof(header_));`, which gives it the offset 0, sets each member and appends its data (R16.38), and writes the header: `writer.Write(0, header_);`. A parameter `p` that is an indirect struct is written after that, in its place in the header: `PayloadWrite(writer, offsetof(f_header_, p), value.p);` (R16.41).
+
+  A callback type `C` whose parameters are passed in the payload has the same, before its `RunC` (R16.39), with the names `CParams_` and `CHeader_`: `C` is the generated name of the type. The name of an export's function starts with a lower-case letter, and that of a type with an upper-case one, so no two of these structs have the same name.
+
+  The function of an export does these steps, in this order:
   1. It gets the instance: `WasmEnv* instance_ = env.get();`. If that is null, the instance is dead or gone, and it returns the zero value (R16.26): `if (!instance_) { return <zero value>; }`
   2. `DCHECK(instance_->BeginExport());`. In a build that has DCHECKs enabled, this is a fatal error of the host unless the caller is on the instance's thread, and neither an import of the instance nor another call from host to guest is running (R7.15, R16.23, R16.25). In another build it does nothing.
-  3. If the parameters are passed in the payload (R13.9), it builds the payload:
-     - It declares the header as a local struct, `struct Header_ { … };`, with one member for each parameter, in order. A member has the parameter's name and the type of the table below, with `alignas(8)` where R16.11 has it for a member of a plain struct.
-     - `static_assert(sizeof(Header_) == <size> && alignof(Header_) == <alignment>);`, with the numbers that the IDL generator works out from R13.11.
-     - `Payload& payload_ = instance_->export_payload();`
-     - `auto* header_ = static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));`. This starts the payload. `header_` points at its header, which is zeroed, padding included, and does not move while data is appended.
-     - For each parameter `p`, in order: `header_->p = <value>;`, with the value that R16.38 gives.
-  4. It calls the export's raw function, which the engine's export binding defines (R16.30), with `*instance_` and then `payload_.size()`. If there is no payload, the arguments after `*instance_` are the parameters: `p ? 1 : 0` for `bool`, `static_cast<uint32_t>(p)` for an enum, and `p` itself for a number. If the export has a result, it keeps it: `const W result_ = …;`, where `W` is the C++ type of the Wasm result (R16.27).
+  3. If the parameters are passed in the payload, it works out the payload size, and writes the payload if it can:
+     - `const f_params_ params_{<the parameters, in order>};` and `const size_t size_ = PayloadSize(params_);`
+     - `const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);`. This is the start of the guest's buffer, `size_` bytes of it, if the payload fits the buffer (R13.13). It is empty if not.
+     - *The fast path:* `if (!buffer_.empty()) { … }`. Inside it: `PayloadWriter writer_(buffer_);`, `PayloadWrite(writer_, params_);` and `DCHECK(writer_.end() == size_);`. The payload is in the guest's memory, and the guest calls no `take`. Then the steps 4 to 6, which return from the function: with no result, a plain `return;` ends them.
+     - *The slow path*, after that `if`: `instance_->KeepPayloadForTake(size_, &params_, [](PayloadWriter& writer_, const void* value_) { PayloadWrite(writer_, *static_cast<const f_params_*>(value_)); });`. The env keeps the address of `params_`, and the function: the lambda captures nothing, so it is a plain function. `take` runs it during the call of step 4, with a writer for the memory that the guest gives (R13.14), and the env then forgets both. `KeepPayloadForTake()` has a `DCHECK` that the payload does not fit the buffer. A payload is smaller than 4 GB: with more, the guest gets a size that is too small, and the writer stops at the end of the memory that the guest gives, with a `CHECK`. Then the steps 4 to 6.
+  4. It calls the export's raw function, which the engine's export binding defines (R16.30), with `*instance_` and then `static_cast<uint32_t>(size_)`. If there is no payload, the arguments after `*instance_` are the parameters: `p ? 1 : 0` for `bool`, `static_cast<uint32_t>(p)` for an enum, and `p` itself for a number. If the export has a result, it keeps it: `const W result_ = …;`, where `W` is the C++ type of the Wasm result (R16.27).
   5. `DCHECK(!env || instance_->EndExport());`, the counterpart of step 2. The instance can be dead or gone when the guest has run: `env` is null then, and `instance_` is not used.
   6. It returns the result: `result_ != 0` for `bool`, `static_cast<E>(result_)` for an enum `E`, and `result_` itself for a number.
 
-  | Parameter | Member of `Header_` |
-  |---|---|
-  | a scalar type | the C++ type of the parameter (R16.10) |
-  | `string`, `ARRAY(T)` | `guest::Pair` |
-  | `ARRAY(T, N)` | `std::array<T, N>` |
-  | a plain struct `S` | `S` |
-  | an indirect struct `S` | `guest::S` |
+  So a function with a payload has the steps 4 to 6 twice: at the end of the fast path, and after the slow path. The fast path has no part of the slow path in it: it calls `PayloadWrite` where it is, and the address of `params_` is given away only after it.
 
-- **R16.38** A value `v` is put in the payload as the table says. The table gives the expression that is stored in the place of `v`: a member of the header, a member of a `guest::` struct (R16.41), or an element of an array that the glue builds.
+- **R16.38** The table says, for a value `v` that is a parameter, a field of an indirect struct or an element of an array, what its data adds to `size_`, and what is stored in its place. Its place is a member of the header, a member of a `guest::` struct (R16.41), or an element of an array.
 
-  | Type of `v` | Expression |
-  |---|---|
-  | a scalar, a plain struct, `ARRAY(T, N)` | `v` |
-  | `string` | `payload_.AppendString(v)` |
-  | `ARRAY(T)`, `T` plain | `payload_.AppendArray(v.data(), v.size(), sizeof(T))` |
-  | an indirect struct | `ToGuest(payload_, v)` (R16.41) |
-  | `ARRAY(T)`, `T` not plain | none: the code below sets the place of `v` |
+  | Type of `v` | Added to `size_` | Stored in its place |
+  |---|---|---|
+  | a scalar, a plain struct, `ARRAY(T, N)` | nothing | `v` |
+  | `string` | `PayloadAlign(v.size())` | `{writer.AppendString(v), static_cast<uint32_t>(v.size())}` |
+  | `ARRAY(T)`, `T` plain | `PayloadAlign(v.size_bytes())` | `{writer.Append(v.data(), v.size_bytes()), static_cast<uint32_t>(v.size())}` |
+  | an indirect struct | `PayloadSize(v)` (R16.41) | nothing is stored: `PayloadWrite(writer, <the offset of its place>, v);` writes it there (R16.41) |
+  | `ARRAY(T)`, `T` not plain | `PayloadAlign(v.size() * sizeof(G))`, and then what each element adds, in `for (const auto& e0_ : v) { … }` | `{v_, static_cast<uint32_t>(v.size())}`, after the code below |
 
-  For an array whose elements are not plain, the glue builds the array of the elements as they are in memory, in the payload. `G` is the type of such an element in the guest's memory (R16.10): `guest::string_view`, `guest::span<const U>`, or `guest::S` for an indirect struct `S`. `AllocateArray` sets the place of `v`, which is a `guest::Pair` or a type that derives from it (R16.36), and returns the elements for the loop to fill:
+  `G` is the type of an element of such an array in the guest's memory (R16.10): `guest::string_view`, `guest::span<const U>`, or `guest::S` for an indirect struct `S`. The glue places the elements, as they are in memory, and then writes each of them where the array has it, with its data:
   ```cpp
-  auto* v_ = static_cast<G*>(
-      payload_.AllocateArray(v.size(), sizeof(G), &<the place of v>));
+  const uint32_t v_ = writer.Reserve(v.size() * sizeof(G));
   for (size_t i0_ = 0; i0_ < v.size(); ++i0_) {
-    UNSAFE_BUFFERS(v_[i0_]) = <the expression for v[i0_], by this table>;
+    // Writes v[i0_] at the offset v_ + i0_ * sizeof(G).
   }
   ```
-  So the array itself comes before the data of its elements in the payload, as in Example 2 of 13.3. A nested array at depth *n* uses `v<n>_` and `i<n>_`, where the `v` of these names is the name of the parameter or of the field that the outermost array is, and its place is an element of the outer array.
+  An element that is a string or an array of plain elements is one statement: `writer.Write(<its offset>, G{<what the table stores>});`. An element that is an indirect struct is `PayloadWrite(writer, <its offset>, v[i0_]);`. An element that is again an array whose elements are not plain has the same code once more, and then `writer.Write(<its offset>, G{v1_, static_cast<uint32_t>(v[i0_].size())});`. At depth *n* the variables are `v<n>_`, `i<n>_` and `e<n>_`, where the `v` of `v<n>_` is the name of the parameter or of the field that the outermost array is. So the elements of an array come before their data in the payload, as in Example 2 of 13.3.
 
-- **R16.39** For each callback type `C` that an import of the interface takes, also one that another interface declares, the glue defines a function `RunC`: `Run`, then the type's generated name. A callback type that imports of two interfaces take has a `RunC` in each of the two glue files; each is in an unnamed namespace, and the two are the same code. A callback type that no import takes has none. Its parameters are `const WasmEnvPtr& env_` and `uint32_t id_`, then those of the callback type (R16.19), and its result is the callback type's result. The raw function of an import binds the first two when it makes the callback (R16.34), so `Run` of the callback calls `RunC` with the rest. `RunC` does the steps of R16.37, with `env_` where R16.37 has `env`. In step 4 it calls the raw run function of the type's signature (R13.7), with `id_` as the first argument after `*instance_`.
-- **R16.40** The generated code has no layout number of its own. Sizes and alignments are written with `sizeof` and `alignof`. The numbers that the IDL generator works out appear only in `static_assert`s (R16.11, R16.31, R16.37), which stop the build if the compiler's layout is not the layout of Part III.
-- **R16.41** For each indirect struct `S` that is passed, directly or inside another type, by an export of the interface or by a callback type that an import of the interface takes, the glue defines `guest::S ToGuest(Payload& payload, const S& value)`: the conversion from the struct that host code fills (R16.9) to the struct as it is in memory (R16.31). These callback types are the ones that have a `RunC` in the glue file (R16.39): one that another interface declares counts, and one that no import of the interface takes does not. `ToGuest` declares `guest::S guest_;`, clears it with `UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));`, sets each field `f` with `guest_.f = <value>;` by R16.38, and returns it. An import needs no counterpart: host code reads the `guest::` struct itself (R16.35).
-- **R16.42** What the glue passes to `AppendString` and `AppendArray` MUST stay valid, and unchanged, until the payload is cleared: until the guest has taken it, or the call from host to guest has ended. The payload keeps a pointer to it, and copies it only in `CopyTo`. The glue passes nothing but the parameters of its function and the data that they refer to. An export's function and a callback's `Run` return after the call to the guest, so that data is valid for long enough; a callback that is run from a posted task gets its arguments from the task, which owns them until `Run` returns (16.6). The glue MUST NOT pass a temporary that it made itself: what the glue builds goes in the payload's own storage, with `AllocateHeader` and `AllocateArray`.
+  `PayloadWriter` places each piece of data, with `Append()`, `AppendString()` and `Reserve()`, at the next multiple of 8, which suits every type (6.12), and `PayloadAlign(n)` is `n` rounded up to a multiple of 8: what a piece of `n` bytes takes. So the sizes of the pieces add up, wherever a piece is, and `PayloadSize` needs no offset. Nothing writes the bytes between two pieces, or the padding inside a header or a struct (R6.35): the glue has no `memset`. `Append()` and `AppendString()` copy the bytes into the guest's memory at once. In a build that has DCHECKs enabled, `AppendString()` treats a string that is not valid UTF-8 as a fatal error of the host (R16.25). A place that is not inside the payload is a bug of the glue, and a `CHECK` of `PayloadWriter`.
+
+- **R16.39** For each callback type `C` that an import of the interface takes, also one that another interface declares, the glue defines a function `RunC`: `Run`, then the type's generated name. A callback type that imports of two interfaces take has a `RunC` in each of the two glue files; each is in an unnamed namespace, and the two are the same code. A callback type that no import takes has none. Its parameters are `const WasmEnvPtr& env_` and `uint32_t id_`, then those of the callback type (R16.19), and its result is the callback type's result. The raw function of an import binds the first two when it makes the callback (R16.34), so `Run` of the callback calls `RunC` with the rest. `RunC` does the steps of R16.37, with `env_` where R16.37 has `env`, and with `CParams_` for the struct of its parameters. In step 4 it calls the raw run function of the type's signature (R13.7), with `id_` as the first argument after `*instance_`.
+- **R16.40** The generated code has no layout number of its own. Sizes and alignments are written with `sizeof` and `alignof`, and the place of a struct inside a header or inside another struct with `offsetof` (R16.37, R16.41). The numbers that the IDL generator works out appear only in `static_assert`s (R16.11, R16.31, R16.37), which stop the build if the compiler's layout is not the layout of Part III.
+- **R16.41** For each indirect struct `S` that is passed, directly or inside another type, by an export of the interface or by a callback type that an import of the interface takes, the glue defines two functions. These callback types are the ones that have a `RunC` in the glue file (R16.39): one that another interface declares counts, and one that no import of the interface takes does not.
+  - `size_t PayloadSize(const S& value)`: the bytes that the struct needs in the data of a payload. It starts with `size_t size_ = 0;`, adds what the data of each field takes (R16.38), and returns `size_`. The struct itself is not counted: it lies in the header, or in an array, which is counted there.
+  - `void PayloadWrite(PayloadWriter& writer, size_t at, const S& value)`: writes the struct at the offset `at` of the payload, as it is in memory (R16.31), from the struct that host code fills (R16.9). It declares `guest::S guest_;`, sets each field `f` and appends its data (R16.38), and writes the struct: `writer.Write(at, guest_);`. A field that is an indirect struct is written after that, in its place: `PayloadWrite(writer, at + offsetof(guest::S, f), value.f);`.
+
+  An import needs no counterpart: host code reads the `guest::` struct itself (R16.35).
+- **R16.42** The glue keeps nothing of what host code passes: no pointer to it outlives the function of the export, or the `Run` of the callback. `PayloadWrite` reads the parameters, and the data that they refer to, when it writes the payload: on the fast path before the call to the guest, and on the slow path during it, when the guest calls `take`. So that data MUST stay valid, and unchanged, until the function returns (R16.25). An export's function and a callback's `Run` return after the call to the guest; a callback that is run from a posted task gets its arguments from the task, which owns them until `Run` returns (16.6). On the slow path the env has the address of `params_`, a local of the function, until `take` has run. If the guest does not call `take` (R13.13), the env has it after the function has returned: the host trusts the guest not to call `take` then (15.3).
 - **R16.43** The glue of an import `DCHECK`s each enum value that the guest passes to it (R12.10), with the `IsValid` of R16.9:
   - For a scalar enum argument `p` of the type `E`, it writes `const auto p_ = static_cast<E>(p);` and `DCHECK(IsValid(p_));` before it calls the host's function, and passes `p_` (R16.34).
   - For a plain struct argument that holds an enum, it writes `DCHECK(IsValid(*p_));`.
@@ -1874,19 +1891,79 @@ void cobalt_player_write_audio_samples(WasmEnv& env,
   DCHECK(env.EndImport());
 }
 ```
-`ToGuest` for an indirect struct (R16.41), and the function of a callback type that passes an array of that struct in a payload (R16.38, R16.39), from `cobalt/wasm/gen/host/drm_glue.cc`:
+`PayloadSize` and `PayloadWrite` for an indirect struct (R16.41), and what the glue has for a callback type that passes an array of that struct in a payload (R16.37 to R16.39), from `cobalt/wasm/gen/host/drm_glue.cc`:
 ```cpp
-guest::CobaltDrmKeyInfo ToGuest(Payload& payload,
-                                const CobaltDrmKeyInfo& value) {
+// The bytes that `value` needs in the data of a payload.
+size_t PayloadSize(const CobaltDrmKeyInfo& value) {
+  size_t size_ = 0;
+  size_ += PayloadAlign(value.key_id.size_bytes());
+  return size_;
+}
+
+// Writes `value` at the offset `at` of a payload, and its data after
+// what the payload has.
+void PayloadWrite(PayloadWriter& writer,
+                  size_t at,
+                  const CobaltDrmKeyInfo& value) {
   guest::CobaltDrmKeyInfo guest_;
-  UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));
-  guest_.key_id = payload.AppendArray(value.key_id.data(), value.key_id.size(),
-                                      sizeof(uint8_t));
+  guest_.key_id = {
+      writer.Append(value.key_id.data(), value.key_id.size_bytes()),
+      static_cast<uint32_t>(value.key_id.size())};
   guest_.status = value.status;
-  return guest_;
+  writer.Write(at, guest_);
 }
 
 // ...
+
+// The parameters of RunCobaltDrmSessionKeyStatusesChangedCallback(), as host
+// code passes them.
+struct CobaltDrmSessionKeyStatusesChangedCallbackParams_ {
+  CobaltRuntimeHandle drm_system;
+  base::span<const uint8_t> session_id;
+  base::span<const CobaltDrmKeyInfo> keys;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct CobaltDrmSessionKeyStatusesChangedCallbackHeader_ {
+  CobaltRuntimeHandle drm_system;
+  guest::span<const uint8_t> session_id;
+  guest::span<const guest::CobaltDrmKeyInfo> keys;
+};
+static_assert(sizeof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_) == 20 &&
+              alignof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(
+    const CobaltDrmSessionKeyStatusesChangedCallbackParams_& value) {
+  size_t size_ =
+      PayloadAlign(sizeof(CobaltDrmSessionKeyStatusesChangedCallbackHeader_));
+  size_ += PayloadAlign(value.session_id.size_bytes());
+  size_ += PayloadAlign(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
+  for (const auto& e0_ : value.keys) {
+    size_ += PayloadSize(e0_);
+  }
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(
+    PayloadWriter& writer,
+    const CobaltDrmSessionKeyStatusesChangedCallbackParams_& value) {
+  CobaltDrmSessionKeyStatusesChangedCallbackHeader_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.drm_system = value.drm_system;
+  header_.session_id = {
+      writer.Append(value.session_id.data(), value.session_id.size_bytes()),
+      static_cast<uint32_t>(value.session_id.size())};
+  const uint32_t keys_ =
+      writer.Reserve(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
+  for (size_t i0_ = 0; i0_ < value.keys.size(); ++i0_) {
+    PayloadWrite(writer, keys_ + i0_ * sizeof(guest::CobaltDrmKeyInfo),
+                 value.keys[i0_]);
+  }
+  header_.keys = {keys_, static_cast<uint32_t>(value.keys.size())};
+  writer.Write(0, header_);
+}
 
 // typedef void SessionKeyStatusesChangedCallback(Handle drm_system,
 //                                                ARRAY(uint8_t) session_id,
@@ -1902,28 +1979,33 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
     return;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    CobaltRuntimeHandle drm_system;
-    guest::Pair session_id;
-    guest::Pair keys;
-  };
-  static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->drm_system = drm_system;
-  header_->session_id = payload_.AppendArray(
-      session_id.data(), session_id.size(), sizeof(uint8_t));
-  auto* keys_ = static_cast<guest::CobaltDrmKeyInfo*>(payload_.AllocateArray(
-      keys.size(), sizeof(guest::CobaltDrmKeyInfo), &header_->keys));
-  for (size_t i0_ = 0; i0_ < keys.size(); ++i0_) {
-    UNSAFE_BUFFERS(keys_[i0_]) = ToGuest(payload_, keys[i0_]);
+  const CobaltDrmSessionKeyStatusesChangedCallbackParams_ params_{
+      drm_system, session_id, keys};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
-  raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<
+                const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
+                value_));
+      });
+  raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
 ```
-The function that a callback with a result runs, and the functions of two exports (R16.37), from `app_glue.cc`, the generated glue of `app` (10.2). A `ReadyCallback` runs through `run_i`, which the `runtime` of 10.2 declares and the `runtime` of the source tree does not. `on_suspend` has no payload, and `on_deep_link` has one:
+The function that a callback with a result runs, the functions of two exports, and what the glue has for the payload of the second (R16.37), from `app_glue.cc`, the generated glue of `app` (10.2). A `ReadyCallback` runs through `run_i`, which the `runtime` of 10.2 declares and the `runtime` of the source tree does not. `on_suspend` has no payload, and `on_deep_link` has one:
 ```cpp
 // typedef bool ReadyCallback();
 bool RunCobaltAppReadyCallback(const WasmEnvPtr& env_, uint32_t id_) {
@@ -1935,6 +2017,35 @@ bool RunCobaltAppReadyCallback(const WasmEnvPtr& env_, uint32_t id_) {
   const uint32_t result_ = raw::cobalt_runtime_run_i(*instance_, id_);
   DCHECK(!env_ || instance_->EndExport());
   return result_ != 0;
+}
+
+// The parameters of cobalt_app_on_deep_link(), as host code passes them.
+struct cobalt_app_on_deep_link_params_ {
+  std::string_view url;
+};
+// The header of its payload: the parameters, as they are in the guest's
+// memory.
+struct cobalt_app_on_deep_link_header_ {
+  guest::string_view url;
+};
+static_assert(sizeof(cobalt_app_on_deep_link_header_) == 8 &&
+              alignof(cobalt_app_on_deep_link_header_) == 4);
+
+// The size of the payload: the header, and the data.
+size_t PayloadSize(const cobalt_app_on_deep_link_params_& value) {
+  size_t size_ = PayloadAlign(sizeof(cobalt_app_on_deep_link_header_));
+  size_ += PayloadAlign(value.url.size());
+  return size_;
+}
+
+// Writes the payload: the header at its start, and the data after it.
+void PayloadWrite(PayloadWriter& writer,
+                  const cobalt_app_on_deep_link_params_& value) {
+  cobalt_app_on_deep_link_header_ header_;
+  writer.Reserve(sizeof(header_));
+  header_.url = {writer.AppendString(value.url),
+                 static_cast<uint32_t>(value.url.size())};
+  writer.Write(0, header_);
 }
 
 // ...
@@ -1957,16 +2068,28 @@ bool cobalt_app_on_deep_link(const WasmEnvPtr& env, std::string_view url) {
     return false;
   }
   DCHECK(instance_->BeginExport());
-  struct Header_ {
-    guest::Pair url;
-  };
-  static_assert(sizeof(Header_) == 8 && alignof(Header_) == 4);
-  Payload& payload_ = instance_->export_payload();
-  auto* header_ =
-      static_cast<Header_*>(payload_.AllocateHeader(sizeof(Header_)));
-  header_->url = payload_.AppendString(url);
+  const cobalt_app_on_deep_link_params_ params_{url};
+  const size_t size_ = PayloadSize(params_);
+  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
+  if (!buffer_.empty()) {
+    PayloadWriter writer_(buffer_);
+    PayloadWrite(writer_, params_);
+    DCHECK(writer_.end() == size_);
+    const uint32_t result_ =
+        raw::cobalt_app_on_deep_link(*instance_, static_cast<uint32_t>(size_));
+    DCHECK(!env || instance_->EndExport());
+    return result_ != 0;
+  }
+  // The payload does not fit the guest's buffer: take writes it, during the
+  // call.
+  instance_->KeepPayloadForTake(
+      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+        PayloadWrite(
+            writer_,
+            *static_cast<const cobalt_app_on_deep_link_params_*>(value_));
+      });
   const uint32_t result_ =
-      raw::cobalt_app_on_deep_link(*instance_, payload_.size());
+      raw::cobalt_app_on_deep_link(*instance_, static_cast<uint32_t>(size_));
   DCHECK(!env || instance_->EndExport());
   return result_ != 0;
 }
@@ -2156,7 +2279,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 |---|---|
 | `wire.rs` | `Pair`: a string or a variable-length array as it is in a payload (11.3, R13.11). And the compile-time checks that a `&str` and a `&[T]` are an address and then a count in memory (R17.31). |
 | `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and knows which registry each belongs to. |
-| `payload.rs` | `Payload`: takes the payload of a call from the host (13.4), and resolves its strings and arrays in place (R17.33) |
+| `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and resolves its strings and arrays in place (R17.33) |
 
 - **R17.6** The support code provides the callback registry, the handling of payloads, and the layout check of R17.31. App code uses none of it. It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
 - **R17.7** The binding compiles only for 32-bit WebAssembly without threads (R11.1, R14.1). It writes an address as a `u32`, and the support code keeps its state in cells that are correct for one thread only. It is written in the Rust 2021 edition.
@@ -2412,9 +2535,9 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 > **Warning: R17.30 relies on something that Rust does not promise.** The address first, then the count, is what the Rust compiler does today, and, as far as is known, always has; the language does not define it. The check of R17.31 turns a compiler that differs into a build error, so the binding never passes wrong data. There is no fallback: if the check ever fails, the glue has to build the pairs in the guest, in memory of its own, before it calls an import. Only an import relies on the order of the two words. Resolving a payload (R17.33) writes a `&str` as a Rust value, and relies only on its size and alignment.
 
-- **R17.32** When an export or a callback has a payload, the binding gets it with one call to `take` (13.4), into memory of the guest whose address is a multiple of 8 (R13.13). That memory lives until the export or callback returns.
+- **R17.32** When an export or a callback has a payload, the binding finds it in memory of the guest whose address is a multiple of 8 (13.4): in the buffer that the host has, if the payload fits it, and else with one call to `take`. That memory lives until the export or callback returns.
 
-*Informative.* The support code takes a payload of up to 8 KB into a static buffer, and a larger one into a block from the heap, which it frees when the call ends (`payload.rs`). At most one call from host to guest is in progress (R7.15), so one static buffer is enough.
+*Informative.* The support code has one buffer for payloads, from the heap (`payload.rs`). It has no block until the first payload. When a payload does not fit, the support code allocates a block of 8 KB, or of twice the size of the block before, or more, calls `take` with it and its size, and frees the block before: the host has the new one from then on (R13.14). The buffer has at most 128 KB, and never gets smaller. A payload of more than 128 KB is taken into a block of its own, with a capacity of 0, which is freed when the call ends. At most one call from host to guest is in progress (R7.15), so one buffer is enough.
 
 - **R17.33** Before the glue calls the app's function or a callback's closure, it *resolves* the payload. The host writes a string or a variable-length array into a payload as an offset and a count (R13.11). The glue replaces them, where they are in the payload, by the `&str` or the `&[T]` that they stand for: the text or the elements where they are in the same payload.
   - It does that for every string and array of the payload, once: in the header, in a struct, and in the elements of an array, at any depth. It resolves the elements of an array before the array itself.
@@ -2461,7 +2584,7 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
 - **R17.36** The glue function of an export does these steps:
   1. If the export has a payload (R13.9):
      - it declares the header as a local `#[repr(C)] struct Header_`, with one member for each parameter, and checks its size and alignment at compile time. The struct has a lifetime parameter, `Header_<'a>`, if a member is a string, a variable-length array or an indirect struct;
-     - `let mut payload_ = Payload::take(payload_size);`, without `mut` if no parameter has anything to resolve. This is the one call to `take` (R17.32);
+     - `let mut payload_ = Payload::take(payload_size);`, without `mut` if no parameter has anything to resolve. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`;
      - it resolves the header (R17.33), in one `unsafe` block: `let at_ = payload_.header_ptr::<Header_<'_>>();`, then the code of the table for each parameter, in order, and then `payload_.header::<Header_<'_>>()`, which is the block's value: `header_`. If no parameter has anything to resolve, this is only `let header_ = unsafe { payload_.header::<Header_>() };`.
   2. It calls the app's function, `__<name>(…)` (R17.37), with the arguments of the table.
   3. It returns the result: `result_ as u32` for `bool` and for an `i32`, `result_.0` for an enum, `result_ as u64` for an `i64`, and the number itself otherwise.
@@ -2626,7 +2749,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; a second payload while one is in the support code's static buffer, which does not happen when the host keeps R7.15; more callbacks in use at once than R17.39 allows; and callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more.
+- **R17.43** The binding panics in these cases: a `take` that returns 0; a second payload while one is in the support code's buffer, which does not happen when the host keeps R7.15; more callbacks in use at once than R17.39 allows; and callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more.
 
 ---
 

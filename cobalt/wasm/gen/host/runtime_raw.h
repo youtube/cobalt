@@ -28,7 +28,10 @@
 namespace cobalt::wasm::raw {
 
 // Imports: the support code defines this.
-uint32_t cobalt_runtime_take(WasmEnv& env, uint32_t dst, uint32_t size);
+uint32_t cobalt_runtime_take(WasmEnv& env,
+                             uint32_t dst,
+                             uint32_t size,
+                             uint32_t capacity);
 
 // Exports: the engine's export binding defines these.
 void cobalt_runtime_run_v(WasmEnv& env, uint32_t id);
