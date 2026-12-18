@@ -209,6 +209,19 @@ BASE_DECLARE_FEATURE(kCobaltProcessStateSummary);
 // flushes to ActivityManager (default: 15s).
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kProcessStateSummaryMinFlushIntervalParam);
+
+// Android-only: Keeps the Android MediaSession published by CobaltMediaSession
+// active for a grace period after the web MediaSession stops being
+// controllable, instead of releasing it immediately. Chromium removes a player
+// from the web MediaSession once it reaches the end of stream, so this keeps
+// the Android MediaSession continuous between back-to-back ads, or between an
+// ad and the content, for media controllers and voice assistants.
+BASE_DECLARE_FEATURE(kCobaltDelayMediaSessionDeactivation);
+
+// Android-only: Grace period in milliseconds before the Android MediaSession is
+// released when kCobaltDelayMediaSessionDeactivation is enabled (default:
+// 3000). 0 releases it immediately.
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltMediaSessionDeactivationDelayMs);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Deduplicates prior-session BrowserStabilityMetrics .pma files (single
