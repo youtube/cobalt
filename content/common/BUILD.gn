@@ -422,6 +422,10 @@ source_set("common") {
     sources = []
     sources = _filtered_sources
   }
+
+  if (is_cobalt) {
+    deps -= [ "//device/bluetooth" ]
+  }
 }
 
 # This is used by content/shell as well, which we don't want to depend on the
