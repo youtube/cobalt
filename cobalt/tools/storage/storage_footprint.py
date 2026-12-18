@@ -36,7 +36,7 @@ import os
 import re
 import stat
 import sys
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 JSONL_VERSION = 1
 
@@ -210,6 +210,8 @@ COBALT_STORAGE_PATH(AppData, ".cache/cobalt/wvcdm.dat", Widevine)
 COBALT_STORAGE_PATH(AppData, ".cache/cobalt/upnp_udn", DialUdn)
 COBALT_STORAGE_PATH(AppData, ".cobalt_storage/cobalt_updater", EvergreenUpdater)
 COBALT_STORAGE_PATH(AppData, ".cobalt_storage/installation_1", EvergreenSlots)
+COBALT_STORAGE_PATH(AppData, ".cobalt_storage/installation_2", EvergreenSlots)
+COBALT_STORAGE_PATH(AppData, ".cobalt_storage/installation_3", EvergreenSlots)
 COBALT_STORAGE_PATH(AppData, ".cobalt_storage", EvergreenStore)
 COBALT_STORAGE_PATH(AppData, ".starboard.storage", LegacyStorageRecord)
 COBALT_STORAGE_PATH(AppData, ".cache/cobalt", OtherCacheRoot)
@@ -377,7 +379,7 @@ def parse_stat_entries(output: str) -> List[StatEntry]:
 def scan_local_entries(dirs: Sequence[str]) -> List[StatEntry]:
   """Walks local dirs via os.scandir/lstat (skipping symlinks)."""
   entries: List[StatEntry] = []
-  seen_paths: set[str] = set()
+  seen_paths: Set[str] = set()
 
   def _record(path: str, st: os.stat_result) -> bool:
     is_dir = stat.S_ISDIR(st.st_mode)
@@ -462,7 +464,7 @@ def evergreen_roots(
   if user_data_dir:
     ud_path = os.path.normpath(user_data_dir)
     if ud_path == home:
-      ud_rel = ""
+      raise ValueError("user_data_dir must not equal home_dir")
     elif ud_path.startswith(home + "/"):
       ud_rel = ud_path[len(home) + 1:]
     else:
@@ -1084,6 +1086,7 @@ def find_issues(analysis: Analysis) -> List[Finding]:
       folder = {
           "OtherUserData": ud_rel,
           "OtherCache": cache_rel,
+          "OtherCacheRoot": ".cache/cobalt",
           "OtherAppData": root_rels.get("AppData", ""),
       }.get(row.name)
       top = []

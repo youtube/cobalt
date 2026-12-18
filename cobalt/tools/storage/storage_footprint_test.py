@@ -501,6 +501,10 @@ class EvergreenFootprintTest(unittest.TestCase):
          "EvergreenUpdater"),
         ("AppData", ".cobalt_storage/installation_1/manifest.json",
          "EvergreenSlots"),
+        ("AppData", ".cobalt_storage/installation_2/manifest.json",
+         "EvergreenSlots"),
+        ("AppData", ".cobalt_storage/installation_3/manifest.json",
+         "EvergreenSlots"),
         ("AppData", ".cobalt_storage/installation_store_abc.pb",
          "EvergreenStore"),
         ("AppData", f".starboard.{app_key}.storage", "LegacyStorageRecord"),
@@ -669,6 +673,40 @@ class EvergreenFootprintTest(unittest.TestCase):
       by_path = {e.path: e for e in entries}
       self.assertEqual(by_path[root].allocated, 0)
       self.assertEqual(by_path[file_path].allocated, 1024)
+
+  def test_evergreen_roots_rejects_user_data_equal_to_home(self):
+    with self.assertRaises(ValueError):
+      sf.evergreen_roots("/tmp/home", "app", user_data_dir="/tmp/home")
+    with self.assertRaises(ValueError):
+      sf.evergreen_roots("/tmp/home", "app", user_data_dir="/tmp/home/")
+
+  def test_other_cache_root_finding_lists_largest_entry(self):
+    app_key = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY="
+    with tempfile.TemporaryDirectory() as temp_dir:
+      home = os.path.join(temp_dir, "home")
+      cache_root = os.path.join(home, ".cache", "cobalt")
+      os.makedirs(cache_root, exist_ok=True)
+      with open(os.path.join(cache_root, "unknown.bin"), "wb") as f:
+        f.write(b"z" * (300 << 10))
+      jsonl = os.path.join(temp_dir, "other_cache_root.jsonl")
+      tl = sf.FootprintTimeline(
+          jsonl,
+          package="evergreen-x64_qa",
+          platform="evergreen-x64",
+          cuj="mixed",
+          interval_sec=1.0,
+          extra_args="",
+          roots=sf.evergreen_roots(home, app_key),
+          table=sf.evergreen_bucket_table(app_key))
+      tl.sample(0.0, sf.scan_local_entries([home]))
+      tl.close()
+      analysis = sf.analyze(sf.load_timeline(jsonl))
+      findings = [
+          f for f in analysis.findings if f.title.startswith("OtherCacheRoot:")
+      ]
+      self.assertEqual(len(findings), 1)
+      self.assertIn("Largest:", findings[0].details[0])
+      self.assertIn(".cache/cobalt/unknown.bin", findings[0].details[0])
 
 
 if __name__ == "__main__":
