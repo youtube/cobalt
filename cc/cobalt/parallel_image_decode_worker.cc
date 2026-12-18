@@ -74,6 +74,12 @@ size_t ParallelImageDecodeWorker::max_concurrent_tasks_for_testing() const {
   return dispatch_state_->max_concurrent_tasks;
 }
 
+void ParallelImageDecodeWorker::SetOnStopWaitingForTesting(
+    base::OnceClosure callback) {
+  base::AutoLock hold(worker_state_->lock);
+  dispatch_state_->on_stop_waiting_for_testing = std::move(callback);
+}
+
 // static
 bool ParallelImageDecodeWorker::IsRequestReadyToRun(
     const ImageController::ImageDecodeRequest& request) {
@@ -115,6 +121,11 @@ void ParallelImageDecodeWorker::ScheduleIfNeeded(
                dispatch_state_->max_concurrent_tasks &&
            dispatch_state_->queued_worker_tasks < ready_count) {
       ++dispatch_state_->queued_worker_tasks;
+      // Mirror params.image_worker_task_runner in LayerTreeView::Initialize()
+      // (third_party/blink/renderer/platform/widget/compositing/
+      // layer_tree_view.cc): WithBaseSyncPrimitives() is required in production
+      // because discardable shared memory allocations make synchronous waits on
+      // the IO thread.
       if (!base::ThreadPool::PostTask(
               FROM_HERE,
               {base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
@@ -145,8 +156,13 @@ void ParallelImageDecodeWorker::WaitUntilIdleForStop() {
     CompletionEvent completion_event;
     DCHECK(!dispatch_state_->idle_completion_event);
     dispatch_state_->idle_completion_event = &completion_event;
+    base::OnceClosure on_waiting =
+        std::move(dispatch_state_->on_stop_waiting_for_testing);
     {
       base::AutoUnlock release(worker_state_->lock);
+      if (on_waiting) {
+        std::move(on_waiting).Run();
+      }
       completion_event.Wait();
     }
     DCHECK(!dispatch_state_->idle_completion_event);
@@ -227,6 +243,12 @@ void ParallelImageDecodeWorker::WorkerEntry(
   }
 }
 
+// Mirrors ImageController::ProcessNextImageDecodeWithLock() in
+// cc/tiles/image_controller.cc, except IsRequestReadyToRun() also skips shared
+// TileTasks currently scheduled/running on another worker (upstream's single
+// worker only checks `!has_external_dependency`) and tracks
+// `running_worker_tasks` across the unlocked RunOnWorkerThread() call. Keep in
+// sync when rebasing image_controller.cc.
 // static
 bool ParallelImageDecodeWorker::ProcessNextImageDecodeWithLock(
     ImageController::WorkerState* worker_state,

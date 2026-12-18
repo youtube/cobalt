@@ -19,8 +19,10 @@
 #include "third_party/skia/include/core/SkImage.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include "base/time/tick_clock.h"
 #include "base/time/time.h"
-#endif
+#include "cc/tiles/tile_manager_settings.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 
@@ -66,7 +68,8 @@ class CC_EXPORT CheckerImageTracker {
   };
 
 #if BUILDFLAG(IS_COBALT)
-  static constexpr size_t kMaxConcurrentCobaltImageDecodes = 4;
+  static constexpr size_t kMaxConcurrentCobaltImageDecodes =
+      cc::kMaxConcurrentCobaltImageDecodes;
 
   CheckerImageTracker(
       ImageController* image_controller,
@@ -109,6 +112,8 @@ class CC_EXPORT CheckerImageTracker {
   void DidActivateSyncTree();
 
 #if BUILDFLAG(IS_COBALT)
+  // Direct-picture settlement hooks for layers rendered without tile invalidation
+  // (consumed by DirectTilingController).
   bool HasPendingInvalidations() const {
     return !images_pending_invalidation_.empty();
   }
@@ -119,14 +124,24 @@ class CC_EXPORT CheckerImageTracker {
   bool HasImagesOnCurrentSyncTreePendingActivation() const {
     return !invalidated_images_on_current_sync_tree_.empty();
   }
+  // Drains `images_pending_invalidation_` for direct-picture layers only,
+  // bypassing `invalidated_images_on_current_sync_tree_` (so tiled layers will
+  // not receive those invalidations). Callers must pass every returned image ID
+  // to `ReleaseDirectPictureSettledDecodes()` once the direct-picture frame
+  // settles; otherwise their `ScopedDecodeHolder` locks remain held in
+  // `image_id_to_decode_` until `ClearTracker()`.
   PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture();
+  // Releases `ScopedDecodeHolder` locks for IDs previously returned by
+  // `TakePendingInvalidationsForDirectPicture()`, skipping any ID that has
+  // since re-entered pending or sync-tree invalidation tracking.
   void ReleaseDirectPictureSettledDecodes(
       const PaintImageIdFlatSet& settled_images);
   size_t max_concurrent_image_decodes_for_testing() const;
+  void SetTickClockForTesting(const base::TickClock* tick_clock);
   const cobalt::AsyncCheckerImagePolicy* async_policy_for_testing() const {
     return async_policy_.get();
   }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Called to reset the tracker state on navigation. This will release all
   // cached images. Setting |can_clear_decode_policy_tracking| will also result

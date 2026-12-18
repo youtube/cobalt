@@ -24,6 +24,10 @@
 #include "cc/raster/tile_task.h"
 #include "cc/tiles/image_decode_cache.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
 #if BUILDFLAG(IS_COBALT)
@@ -86,11 +90,14 @@ class CC_EXPORT ImageController {
                                                 bool speculative);
 #if BUILDFLAG(IS_COBALT)
   virtual bool HasCachedImageForDraw(const DrawImage& draw_image) const;
+  virtual uint64_t GetCacheEvictionGeneration() const;
+  // Must be called before queuing any image decodes on the stock single-worker
+  // path (`worker_state_->task_state == WorkerTaskState::kNoTask`).
   void EnableParallelDecodeWorkers(size_t max_concurrent_decodes);
-  const cobalt::ParallelImageDecodeWorker* parallel_worker_for_testing() const {
+  cobalt::ParallelImageDecodeWorker* parallel_worker_for_testing() {
     return parallel_worker_.get();
   }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Signals that an external dependency of `task` has completed.
   void ExternalDependencyCompletedForTask(scoped_refptr<TileTask> task);

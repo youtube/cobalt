@@ -43,8 +43,12 @@ ImageDecodeCache::ClientId ImageDecodeCache::GenerateClientId() {
 
 #if BUILDFLAG(IS_COBALT)
 bool ImageDecodeCache::HasCachedImageForDraw(const DrawImage& image) const {
-  return false;
+  return true;
 }
-#endif
+
+uint64_t ImageDecodeCache::GetCacheEvictionGeneration() const {
+  return 0;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace cc

@@ -205,7 +205,7 @@ CheckerImageTracker::TakeImagesToInvalidateOnSyncTree() {
   if (async_policy_) {
     async_policy_->ResetPendingInvalidationStart();
   }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
   return invalidated_images_on_current_sync_tree_;
 }
 
@@ -246,7 +246,14 @@ void CheckerImageTracker::ReleaseDirectPictureSettledDecodes(
 size_t CheckerImageTracker::max_concurrent_image_decodes_for_testing() const {
   return async_policy_ ? async_policy_->max_concurrent_image_decodes() : 1u;
 }
-#endif
+
+void CheckerImageTracker::SetTickClockForTesting(
+    const base::TickClock* tick_clock) {
+  if (async_policy_) {
+    async_policy_->SetTickClockForTesting(tick_clock);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
   // Unlock all images and tracking for images pending invalidation. The
@@ -286,8 +293,11 @@ void CheckerImageTracker::ClearTracker(bool can_clear_decode_policy_tracking) {
 #if BUILDFLAG(IS_COBALT)
   if (async_policy_) {
     async_policy_->ResetPendingInvalidationStart();
+    if (!can_clear_decode_policy_tracking) {
+      async_policy_->InvalidateVerifiedResidentCache();
+    }
   }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void CheckerImageTracker::DisallowCheckeringForImage(const PaintImage& image) {
@@ -309,23 +319,40 @@ void CheckerImageTracker::DidFinishImageDecode(
   if (async_policy_) {
     async_policy_->MarkDecodeFinished(image_id);
 
+    // `ClearTracker()` drops `ScopedDecodeHolder`s while decodes are still in
+    // flight, before `ImageController::CompleteTaskForRequest()` inserts
+    // `request_id` into `requested_locked_images_`, making the earlier unlock a
+    // no-op. Unlock here on early return or adopt a fresh holder when queuing
+    // invalidation so completed refs cannot leak.
     auto it = image_async_decode_state_.find(image_id);
     if (it == image_async_decode_state_.end()) {
       DCHECK_EQ(image_id_to_decode_.count(image_id), 0u);
+      if (result == ImageController::ImageDecodeResult::SUCCESS) {
+        image_controller_->UnlockImageDecode(request_id);
+      }
       ScheduleNextImageDecode();
       return;
     }
 
     if (it->second.policy == DecodePolicy::SYNC) {
+      if (result == ImageController::ImageDecodeResult::SUCCESS &&
+          !image_id_to_decode_.contains(image_id)) {
+        image_controller_->UnlockImageDecode(request_id);
+      }
       ScheduleNextImageDecode();
       return;
     }
 
     if (result == ImageController::ImageDecodeResult::FAILURE) {
       async_policy_->SetRecheckerableOnEviction(image_id, false);
+    } else if (result == ImageController::ImageDecodeResult::SUCCESS &&
+               !image_id_to_decode_.contains(image_id)) {
+      image_id_to_decode_.emplace(
+          image_id,
+          std::make_unique<ScopedDecodeHolder>(image_controller_, request_id));
     }
     if (images_pending_invalidation_.empty()) {
-      async_policy_->RecordPendingInvalidationStart(base::TimeTicks::Now());
+      async_policy_->RecordPendingInvalidationStart(async_policy_->NowTicks());
     }
     it->second.policy = DecodePolicy::SYNC;
     images_pending_invalidation_.insert(image_id);
@@ -456,11 +483,14 @@ bool CheckerImageTracker::ShouldCheckerImage(const DrawImage& draw_image,
   else if (async_policy_ && it->second.policy == DecodePolicy::SYNC &&
            async_policy_->ShouldRecheckerOnEviction(
                image_id, force_disabled_,
-               image_id_to_decode_.contains(image_id), image_controller_,
-               draw_image)) {
+               image_id_to_decode_.contains(image_id) ||
+                   invalidated_images_on_current_sync_tree_.contains(image_id),
+               image_controller_, draw_image)) {
     it->second.policy = DecodePolicy::ASYNC;
+    it->second.scale = SkSize::MakeEmpty();
+    it->second.filter_quality = PaintFlags::FilterQuality::kNone;
   }
-#endif
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Update the decode state from the latest image we have seen. Note that it
   // is not necessary to perform this in the early out cases above since in
@@ -485,12 +515,16 @@ void CheckerImageTracker::UpdateDecodeState(const DrawImage& draw_image,
     if (async_policy_->IsDecodeInFlight(paint_image_id)) {
       return;
     }
-  } else
-#endif
+  } else if (outstanding_image_decode_.has_value() &&
+             outstanding_image_decode_.value().stable_id() == paint_image_id) {
+    return;
+  }
+#else
   if (outstanding_image_decode_.has_value() &&
       outstanding_image_decode_.value().stable_id() == paint_image_id) {
     return;
   }
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Choose the max scale and filter quality. This keeps the memory usage to the
   // minimum possible while still increasing the possibility of getting a cache

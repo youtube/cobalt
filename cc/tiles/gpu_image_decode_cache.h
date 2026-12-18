@@ -35,6 +35,12 @@
 #include "third_party/skia/include/core/SkYUVAInfo.h"
 #include "third_party/skia/include/gpu/ganesh/gl/GrGLTypes.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+
+#include <atomic>
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace viz {
 class RasterContextProvider;
 }
@@ -190,7 +196,8 @@ class CC_EXPORT GpuImageDecodeCache
   void RecordStats() override;
 #if BUILDFLAG(IS_COBALT)
   bool HasCachedImageForDraw(const DrawImage& draw_image) const override;
-#endif
+  uint64_t GetCacheEvictionGeneration() const override;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // MemoryDumpProvider overrides.
   bool OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
@@ -971,6 +978,12 @@ class CC_EXPORT GpuImageDecodeCache
   const bool enable_clipped_image_scaling_;
 
   scoped_refptr<base::SequencedTaskRunner> task_runner_ = nullptr;
+
+#if BUILDFLAG(IS_COBALT)
+  // Bumped whenever a client-side removal, deletion, or unlock may flip
+  // `HasCachedImageForDraw()` from true to false in transfer-cache mode.
+  std::atomic<uint64_t> eviction_generation_{1};
+#endif  // BUILDFLAG(IS_COBALT)
 
   // All members below this point must only be accessed while holding |lock_|.
   // The exception are const members like |normal_max_cache_bytes_| that can
