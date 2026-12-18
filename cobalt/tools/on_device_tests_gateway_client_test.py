@@ -146,98 +146,53 @@ class ProcessTestRequestsTest(unittest.TestCase):
     self.assertEqual(requests[2]['test_args'].count('test_attempts=2'), 1)
     self.assertIn('gcs_delete_before_upload=true', requests[2]['params'])
 
-  def test_sharded_android_and_rdk_unit_tests(self):
+  def test_sharded_targets_emit_gtest_flags(self):
     self._write_filter('cobalt_unittests_filter.json',
                        {'failing_tests': ['Suite.KnownBad']})
-    android_args = self._make_args([{
-        'target': 'cobalt:cobalt_unittests',
-        'shards': 2,
-    }])
-    android_reqs = process_test_requests(android_args)
-    self.assertEqual(len(android_reqs), 2)
-    for idx, req in enumerate(android_reqs):
-      self.assertEqual(req['test_type'], 'unit_test')
-      self.assertEqual(req['test_target'],
-                       f'cobalt:cobalt_unittests (shard {idx} of 2)')
-      self.assertIn(
-          'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1/'
-          f'shard_{idx}',
-          req['params'],
-      )
-      cmd_line = req['test_cmd_args'][0]
-      self.assertIn('--gtest_filter=-Suite.KnownBad', cmd_line)
-      self.assertIn('--gtest_total_shards=2', cmd_line)
-      self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
-
-    rdk_args = self._make_args(
-        [{
-            'target': 'starboard/nplb:nplb_loader',
-            'shards': 2,
-        }],
-        device_family='rdk',
-    )
-    rdk_reqs = process_test_requests(rdk_args)
-    self.assertEqual(len(rdk_reqs), 2)
-    for idx, req in enumerate(rdk_reqs):
-      self.assertEqual(req['test_type'], 'unit_test')
-      self.assertEqual(req['test_target'],
-                       f'starboard/nplb:nplb_loader (shard {idx} of 2)')
-      self.assertIn(
-          'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1/'
-          f'shard_{idx}',
-          req['params'],
-      )
-      cmd_line = req['test_cmd_args'][0]
-      self.assertIn('--gtest_total_shards=2', cmd_line)
-      self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
-
-  def test_sharded_browser_tests_and_max_shards(self):
     self._write_filter(
         'cobalt_browsertests_filter.json',
         {'failing_tests': ['DisabledSuite.TestA', 'DisabledSuite.TestB']},
     )
-    args = self._make_args([{
-        'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-        'shards': 4,
-    }])
-    requests = process_test_requests(args)
-    self.assertEqual(len(requests), 4)
-    for idx, req in enumerate(requests):
-      self.assertEqual(req['test_type'], 'browser_test')
-      self.assertEqual(
-          req['test_target'],
-          'cobalt/testing/browser_tests:cobalt_browsertests '
-          f'(shard {idx} of 4)',
-      )
-      self.assertEqual(
-          req['test_target'].split('/')[-1],
-          f'browser_tests:cobalt_browsertests (shard {idx} of 4)',
-      )
-      self.assertIn(
-          'host_deps=/bigstore/test-artifacts/android-arm/'
-          'cobalt_browsertests_host_deps.tar.gz',
-          req['files'],
-      )
-      self.assertIn(
-          'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1/'
-          f'shard_{idx}',
-          req['params'],
-      )
-      cmd_line = req['test_cmd_args'][0]
-      self.assertIn('--gtest_filter=-DisabledSuite.TestA:DisabledSuite.TestB',
-                    cmd_line)
-      self.assertIn('--gtest_total_shards=4', cmd_line)
-      self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
-      self.assertNotIn('--test-launcher-shard-index', cmd_line)
-
-    max_args = self._make_args([{
-        'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-        'shards': 10,
-    }])
-    max_reqs = process_test_requests(max_args)
-    self.assertEqual(len(max_reqs), 10)
-    self.assertIn('--gtest_total_shards=10', max_reqs[9]['test_cmd_args'][0])
-    self.assertIn('--gtest_shard_index=9', max_reqs[9]['test_cmd_args'][0])
+    base_result = 'gs://cobalt-unittest-storage/results/arm/123/1'
+    cases = [
+        ('cobalt:cobalt_unittests', 2, 'android', 'unit_test',
+         '--gtest_filter=-Suite.KnownBad', None),
+        ('starboard/nplb:nplb_loader', 2, 'rdk', 'unit_test', None, None),
+        ('cobalt/testing/browser_tests:cobalt_browsertests', 4, 'android',
+         'browser_test',
+         '--gtest_filter=-DisabledSuite.TestA:DisabledSuite.TestB',
+         'host_deps=/bigstore/test-artifacts/android-arm/'
+         'cobalt_browsertests_host_deps.tar.gz'),
+        ('cobalt/testing/browser_tests:cobalt_browsertests', 10, 'android',
+         'browser_test', None, None),
+    ]
+    for (target, shards, family, expected_type, expected_filter,
+         extra_file) in cases:
+      with self.subTest(target=target, shards=shards, family=family):
+        reqs = process_test_requests(
+            self._make_args([{
+                'target': target,
+                'shards': shards
+            }],
+                            device_family=family))
+        self.assertEqual(len(reqs), shards)
+        leaf = target.rsplit('/', maxsplit=1)[-1]
+        for idx, req in enumerate(reqs):
+          self.assertEqual(req['test_type'], expected_type)
+          self.assertEqual(req['test_target'],
+                           f'{target} (shard {idx} of {shards})')
+          self.assertEqual(req['test_target'].split('/')[-1],
+                           f'{leaf} (shard {idx} of {shards})')
+          self.assertIn(f'gcs_result_path={base_result}/shard_{idx}',
+                        req['params'])
+          if extra_file:
+            self.assertIn(extra_file, req['files'])
+          cmd_line = req['test_cmd_args'][0]
+          if expected_filter:
+            self.assertIn(expected_filter, cmd_line)
+          self.assertIn(f'--gtest_total_shards={shards}', cmd_line)
+          self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
+          self.assertNotIn('--test-launcher-shard-index', cmd_line)
 
   def test_sharded_target_skipped_when_global_filter_skips_all(self):
     self._write_filter('cobalt_browsertests_filter.json',

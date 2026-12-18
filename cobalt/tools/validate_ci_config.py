@@ -146,15 +146,10 @@ class TestCIConfigConsistency(unittest.TestCase):
     base = {
         'target': 'cobalt:cobalt_unittests',
         'runs_on': 'device',
-        'test_type': 'gtest'
+        'test_type': 'gtest',
     }
-    player_target = (
+    player = (
         'starboard/shared/starboard/player/filter/testing:player_filter_tests')
-    player_base = {
-        'target': player_target,
-        'runs_on': 'device',
-        'test_type': 'gtest'
-    }
     self._validate_test_target_shards(
         [
             {
@@ -167,47 +162,50 @@ class TestCIConfigConsistency(unittest.TestCase):
                 **base, 'shards': 10
             },
             {
-                **player_base, 'shards': 1
+                **base, 'target': player,
+                'shards': 1
             },
         ],
         'valid_sample',
     )
-    invalid = [
+    invalid_overrides = [
         {
-            **base, 'shards': True
+            'shards': True
         },
         {
-            **base, 'shards': 1.5
+            'shards': 1.5
         },
         {
-            **base, 'shards': 2.0
+            'shards': 2.0
         },
         {
-            **base, 'shards': '4'
+            'shards': '4'
         },
         {
-            **base, 'shards': 0
+            'shards': 0
         },
         {
-            **base, 'shards': 11
+            'shards': 11
         },
         {
-            **base, 'runs_on': 'host',
+            'runs_on': 'host',
             'shards': 2
         },
         {
-            **base, 'test_type': 'e2e_test',
+            'test_type': 'e2e_test',
             'shards': 2
         },
         {
-            **base, 'test_type': 'browsertest',
+            'test_type': 'browsertest',
             'shards': 2
         },
         {
-            **player_base, 'shards': 2
+            'target': player,
+            'shards': 2
         },
     ]
-    for bad in invalid:
+    for override in invalid_overrides:
+      bad = {**base, **override}
       with self.subTest(entry=bad), self.assertRaises(AssertionError):
         self._validate_test_target_shards([bad], 'invalid_sample')
 
