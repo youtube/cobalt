@@ -169,43 +169,15 @@ class TestCIConfigConsistency(unittest.TestCase):
         'valid_sample',
     )
     invalid_overrides = [
-        {
-            'shards': True
-        },
-        {
-            'shards': 1.5
-        },
-        {
-            'shards': 2.0
-        },
-        {
-            'shards': '4'
-        },
-        {
-            'shards': 0
-        },
-        {
-            'shards': 11
-        },
-        {
-            'runs_on': 'host',
-            'shards': 2
-        },
-        {
-            'test_type': 'e2e_test',
-            'shards': 2
-        },
-        {
-            'test_type': 'browsertest',
-            'shards': 2
-        },
-        {
-            'target': player,
-            'shards': 2
-        },
+        ('shards', bad_shards) for bad_shards in (True, 1.5, 2.0, '4', 0, 11)
+    ] + [
+        ('runs_on', 'host'),
+        ('test_type', 'e2e_test'),
+        ('test_type', 'browsertest'),
+        ('target', player),
     ]
-    for override in invalid_overrides:
-      bad = {**base, **override}
+    for key, value in invalid_overrides:
+      bad = {**base, 'shards': 2, key: value}
       with self.subTest(entry=bad), self.assertRaises(AssertionError):
         self._validate_test_target_shards([bad], 'invalid_sample')
 

@@ -225,8 +225,11 @@ def _with_target_test_attempts(base_test_args: List[str],
   """Returns base_test_args with optional per-target test_attempts override."""
   if not target_test_attempts:
     return list(base_test_args)
-  return [a for a in base_test_args if not a.startswith('test_attempts=')
-         ] + [f'test_attempts={target_test_attempts}']
+  filtered_args = [
+      arg for arg in base_test_args if not arg.startswith('test_attempts=')
+  ]
+  filtered_args.append(f'test_attempts={target_test_attempts}')
+  return filtered_args
 
 
 def _parse_num_shards(target_data: Dict[str, Any], test_target: str) -> int:
@@ -269,9 +272,10 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
   for target_data in targets:
     test_type = args.test_type
     if isinstance(target_data, dict):
-      test_target = target_data.get(
-          'target', '') if test_type in ('e2e_test',
-                                         'yts_test') else target_data['target']
+      if test_type in ('e2e_test', 'yts_test'):
+        test_target = target_data.get('target', '')
+      else:
+        test_target = target_data['target']
       target_test_attempts = str(target_data.get('test_attempts', '') or '')
       target_gtest_filter = target_data.get('gtest_filter', '')
       num_shards = _parse_num_shards(target_data, test_target)
