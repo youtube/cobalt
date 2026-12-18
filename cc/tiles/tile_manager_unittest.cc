@@ -3011,13 +3011,13 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesAreDroppedWhenIdle) {
   EXPECT_TRUE(task_runner->HasPendingTask());
 
   // Too soon.
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   prepaint_tiles =
       count_prepaint_tiles(host_impl()->tile_manager()->AllTilesForTesting());
   EXPECT_GT(prepaint_tiles, 0);
   EXPECT_TRUE(task_runner->HasPendingTask());
 
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
 
   // Prepaint tiles are dropped.
   prepaint_tiles =
@@ -3107,9 +3107,9 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesContinuousIdleTime) {
 
   EXPECT_TRUE(task_runner->HasPendingTask());
   // Not enough continuous idle time.
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   prepare_tiles();
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   // A task has been re-posted.
   EXPECT_TRUE(task_runner->HasPendingTask());
 
@@ -3117,7 +3117,7 @@ TEST_F(TileManagerReadyToDrawTest, PrepaintTilesContinuousIdleTime) {
       count_prepaint_tiles(host_impl()->tile_manager()->AllTilesForTesting());
   EXPECT_EQ(after_prepaint_tiles, before_prepaint_tiles);
 
-  task_runner->FastForwardBy(TileManager::kDelayBeforeTimeReclaim / 2);
+  task_runner->FastForwardBy(TileManager::GetDelayBeforeTimeReclaim() / 2);
   EXPECT_EQ(0, count_prepaint_tiles(
                    host_impl()->tile_manager()->AllTilesForTesting()));
   // No task is posted when there is nothing to do.
@@ -4724,7 +4724,7 @@ TEST_F(TileManagerTileReclaimTest,
   EXPECT_EQ(
       base::Seconds(1),
       host_impl()->resource_pool()->resource_expiration_delay_for_testing());
-  EXPECT_EQ(base::Seconds(3), TileManager::kDelayBeforeTimeReclaim);
+  EXPECT_EQ(base::Seconds(3), TileManager::GetDelayBeforeTimeReclaim());
   EXPECT_EQ(base::Seconds(2), TileManager::GetTrimPrepaintTilesDelay());
 
   gfx::Rect viewport{100, 100, 100, 100};
@@ -4782,6 +4782,19 @@ TEST_F(TileManagerLivingRoomTileReclaimDisabledTest,
   EXPECT_EQ(
       ResourcePool::kDefaultExpirationDelay,
       host_impl()->resource_pool()->resource_expiration_delay_for_testing());
+  EXPECT_EQ(TileManager::kDelayBeforeTimeReclaim,
+            TileManager::GetDelayBeforeTimeReclaim());
+  EXPECT_EQ(base::Seconds(30), TileManager::GetTrimPrepaintTilesDelay());
+}
+
+TEST_F(TileManagerTileReclaimTest,
+       ExplicitReclaimDelayParamOverridesLivingRoomDefault) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{features::kCobaltLivingRoomTileReclaim, {}},
+       {features::kSmallerInterestArea, {{"reclaim_delay_s", "15"}}}},
+      {});
+  EXPECT_EQ(base::Seconds(15), TileManager::GetTrimPrepaintTilesDelay());
 }
 #endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
