@@ -100,6 +100,8 @@ AudioRendererSinkAndroid::AudioRendererSinkAndroid(
       enable_video_renderer_vsp_adjustment_(
           options.enable_video_renderer_vsp_adjustment),
       allow_flush_during_seek_(options.allow_flush_during_seek),
+      allow_in_process_flush_during_seek_(
+          options.allow_in_process_flush_during_seek),
       platform_required_format_(
           is_tunnel_mode_enabled_
               ? std::make_optional(GetPlatformRequiredFormat(audio_stream_info))
@@ -182,7 +184,7 @@ void AudioRendererSinkAndroid::Start(int64_t media_start_time,
   // and re-creating the sink.
   const AudioFormat audio_format = {channels, audio_sample_type,
                                     sampling_frequency_hz};
-  if (allow_flush_during_seek_ && audio_sink_ &&
+  if (audio_sink_ && ShouldFlushDuringSeek() &&
       audio_format == current_audio_format_) {
     SB_LOG(INFO) << "Audio sink is already started with the same config, "
                  << "skipping Start().";
@@ -213,7 +215,7 @@ void AudioRendererSinkAndroid::Start(int64_t media_start_time,
 }
 
 void AudioRendererSinkAndroid::Reset() {
-  if (allow_flush_during_seek_ && audio_sink_) {
+  if (audio_sink_ && ShouldFlushDuringSeek()) {
     auto* android_sink = static_cast<AudioSinkAndroid*>(audio_sink_);
     if (android_sink->Flush()) {
       SB_LOG(INFO) << "Flushing audio sink.";
@@ -229,6 +231,19 @@ void AudioRendererSinkAndroid::Reset() {
 void AudioRendererSinkAndroid::Stop() {
   is_flushed_ = false;
   AudioRendererSinkImpl::Stop();
+}
+
+bool AudioRendererSinkAndroid::ShouldFlushDuringSeek() const {
+  SB_DCHECK(audio_sink_);
+  if (allow_flush_during_seek_) {
+    return true;
+  }
+  // Ask the sink itself: when the AAudio sink cannot be created, the sink is
+  // an AudioTrackAudioSink, which must not be flushed without
+  // |allow_flush_during_seek_|.
+  return allow_in_process_flush_during_seek_ &&
+         static_cast<const AudioSinkAndroid*>(audio_sink_)
+             ->SupportsInProcessFlush();
 }
 
 bool AudioRendererSinkAndroid::IsAudioSampleTypeSupported(

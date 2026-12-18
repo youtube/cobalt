@@ -223,6 +223,14 @@ inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableVideoRendererVspAdjustment(
         "Media.EnableVideoRendererVspAdjustment");
 
+// When set, an NDK AAudio pull sink (see |kMediaNdkAudioMode|) is flushed and
+// kept across a seek, with its AAudio stream left open and started, instead of
+// being destroyed and recreated. Unlike |kMediaFlushAudioTrackDuringSeek|, this
+// never flushes a Java AudioTrack: when the AAudio sink cannot be created and
+// the AudioTrack sink is used instead, that sink is still recreated on seek.
+inline constexpr ExperimentalFeatureKey<bool> kMediaFlushAaudioSinkDuringSeek(
+    "Media.FlushAaudioSinkDuringSeek");
+
 inline constexpr ExperimentalFeatureKey<bool> kMediaFlushAudioTrackDuringSeek(
     "Media.FlushAudioTrackDuringSeek");
 

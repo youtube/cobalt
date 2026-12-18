@@ -77,6 +77,9 @@ class AaudioAudioSink final : public AudioSinkAndroid {
   void SetPlaybackRate(double playback_rate) override;
   void SetVolume(double volume) override;
   bool Flush() override;
+  // Flush() only updates in-process state: the AAudio stream stays open and
+  // started.
+  bool SupportsInProcessFlush() const override { return true; }
   void SetStartTime(int64_t start_time_us) override;
 
   aaudio_data_callback_result_t OnAudioData(void* audio_data,

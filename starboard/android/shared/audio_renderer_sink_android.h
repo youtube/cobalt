@@ -48,6 +48,10 @@ class AudioRendererSinkAndroid final : public AudioRendererSinkImpl {
     std::optional<int> tunnel_mode_audio_session_id;
     bool enable_video_renderer_vsp_adjustment = false;
     bool allow_flush_during_seek = false;
+    // See |kMediaFlushAaudioSinkDuringSeek|. Flushes on seek like
+    // |allow_flush_during_seek|, but only an audio sink that reports
+    // AudioSinkAndroid::SupportsInProcessFlush().
+    bool allow_in_process_flush_during_seek = false;
     NdkAudioPullSinkMode ndk_audio_pull_sink_mode =
         NdkAudioPullSinkMode::kDisabled;
     AudioTrackAudioSinkType::Options audio_track_options;
@@ -103,6 +107,10 @@ class AudioRendererSinkAndroid final : public AudioRendererSinkImpl {
   static AudioFormat GetPlatformRequiredFormat(
       const AudioStreamInfo& audio_stream_info);
 
+  // Returns whether |audio_sink_|, which must not be null, is flushed and kept
+  // on seek, instead of being destroyed.
+  bool ShouldFlushDuringSeek() const;
+
   bool IsAudioSampleTypeSupported(
       SbMediaAudioSampleType audio_sample_type) const override;
   int GetNearestSupportedSampleFrequency(
@@ -111,6 +119,7 @@ class AudioRendererSinkAndroid final : public AudioRendererSinkImpl {
   const bool is_tunnel_mode_enabled_;
   const bool enable_video_renderer_vsp_adjustment_;
   const bool allow_flush_during_seek_;
+  const bool allow_in_process_flush_during_seek_;
   // The output format required by the platform. Currently it's only set when
   // tunnel mode is enabled. To avoid duplicated calculations, it's calculated
   // once in the ctor, and then returned by GetOutputNumberOfChannels(),
