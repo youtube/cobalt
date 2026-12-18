@@ -16,6 +16,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unicode/utypes.h>
@@ -26,6 +27,7 @@
 
 #include "starboard/common/log.h"
 #include "starboard/configuration_constants.h"
+#include "starboard/extension/memory_mapped_file.h"
 #include "starboard/system.h"
 #include "unicode/putil.h"
 #include "unicode/udata.h"
@@ -76,6 +78,19 @@ off_t GetIcuDataLength(const std::string& data_path) {
 
 // Memory-maps the ICU data file and returns a pointer to the mapped region.
 void* MmapIcuData(const std::string& data_path, off_t length) {
+  // Map through the platform if it can, e.g. straight from an Android APK,
+  // where open() would copy the whole file out of the APK first.
+  const auto* mmap_api = static_cast<const CobaltExtensionMemoryMappedFileApi*>(
+      SbSystemGetExtension(kCobaltExtensionMemoryMappedFileName));
+  if (mmap_api &&
+      strcmp(mmap_api->name, kCobaltExtensionMemoryMappedFileName) == 0 &&
+      mmap_api->version >= 1) {
+    if (void* icu_data = mmap_api->MemoryMapFile(
+            nullptr, data_path.c_str(), kSbMemoryMapProtectRead, 0, length)) {
+      return icu_data;
+    }
+  }
+
   int fd = open(data_path.c_str(), O_RDONLY);
   if (fd == -1) {
     SB_LOG(ERROR) << "Failed to open ICU data file " << data_path << ", error "

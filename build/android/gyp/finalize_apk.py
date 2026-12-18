@@ -21,7 +21,8 @@ def FinalizeApk(apksigner_path,
                 key_passwd,
                 key_name,
                 min_sdk_version,
-                warnings_as_errors=False):
+                warnings_as_errors=False,
+                alignment_preserved=False):
   # Use a tempfile so that Ctrl-C does not leave the file with a fresh mtime
   # and a corrupted state.
   with tempfile.NamedTemporaryFile() as staging_file:
@@ -55,6 +56,10 @@ def FinalizeApk(apksigner_path,
     ]
     # V3 signing adds security niceties, which are irrelevant for local builds.
     sign_cmd += ['--v3-signing-enabled', 'false']
+    if alignment_preserved:
+      # Keep the alignment set when the APK was built, e.g. page aligned
+      # assets. Otherwise apksigner aligns everything but libraries to 4 bytes.
+      sign_cmd += ['--alignment-preserved', 'true']
 
     if min_sdk_version >= 24:
       # Disable v1 signatures when v2 signing can be used (it's much faster).
