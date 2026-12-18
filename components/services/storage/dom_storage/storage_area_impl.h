@@ -16,12 +16,17 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "components/services/storage/dom_storage/async_dom_storage_database.h"
 #include "components/services/storage/dom_storage/dom_storage_database.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/remote_set.h"
 #include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <cstdint>
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace base {
 namespace trace_event {
@@ -176,7 +181,12 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   // commit already dropped its batch. Commits right away if |immediate|,
   // otherwise on the regular commit timer.
   void ScheduleRewrite(bool immediate);
-#endif
+
+  // Commits any uncommitted data to the database as soon as possible and runs
+  // |callback| once the triggered and any already in-flight commits finish.
+  void ScheduleImmediateCommitWithStatus(
+      base::OnceCallback<void(bool)> callback);
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Clears the in-memory cache if currently no changes are pending. If there
   // are uncommitted changes this method does nothing.
@@ -362,7 +372,26 @@ class StorageAreaImpl : public blink::mojom::StorageArea,
   base::TimeDelta default_commit_delay_;
   RateLimiter data_rate_limiter_;
   RateLimiter commit_rate_limiter_;
+#if BUILDFLAG(IS_COBALT)
+  struct PendingCommitWaiter {
+    PendingCommitWaiter(uint64_t target_seq,
+                        bool ok,
+                        base::OnceCallback<void(bool)> callback);
+    PendingCommitWaiter(PendingCommitWaiter&& other);
+    PendingCommitWaiter& operator=(PendingCommitWaiter&& other);
+    ~PendingCommitWaiter();
+
+    uint64_t target_seq;
+    bool ok;
+    base::OnceCallback<void(bool)> callback;
+  };
+#endif  // BUILDFLAG(IS_COBALT)
+
   int commit_batches_in_flight_ = 0;
+#if BUILDFLAG(IS_COBALT)
+  uint64_t completed_commit_seq_ = 0;
+  std::vector<PendingCommitWaiter> pending_commit_waiters_;
+#endif  // BUILDFLAG(IS_COBALT)
   bool has_committed_data_ = false;
   std::unique_ptr<CommitBatch> commit_batch_;
 
