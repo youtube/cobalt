@@ -425,6 +425,11 @@ shared_library_with_jni("libchrobalt") {
   java_targets = [ ":cobalt_apk" ]
 }
 
+copy("coat_library_proguard_flags") {
+  sources = [ "coat_library.flags" ]
+  outputs = [ "$target_gen_dir/{{source_file_part}}" ]
+}
+
 android_apk("cobalt_apk") {
   apk_name = "Cobalt"
   android_manifest = cobalt_manifest
@@ -436,6 +441,7 @@ android_apk("cobalt_apk") {
     "//components/crash/core/app:chrome_crashpad_handler_named_as_so",
     "//components/metrics:metrics_java",
   ]
+  data_deps = [ ":coat_library_proguard_flags" ]
 
   # This is the packaging strategy used by Chrome on Android L through M. In a
   # production implementation we should consider the N through P or Q+
