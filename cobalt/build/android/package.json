@@ -30,8 +30,11 @@
                 "obj/base/features_java.javac.jar",
                 "obj/base/file_provider_utils_java.javac.jar",
                 "obj/base/file_utils_java.javac.jar",
+                "obj/base/flagged_apis_java.javac.jar",
+                "obj/base/java_exception_reporter_java.javac.jar",
                 "obj/base/java_exception_reporter_jni_java.javac.jar",
                 "obj/base/jni_android_java.javac.jar",
+                "obj/base/jni_callback_java.javac.jar",
                 "obj/base/jni_callback_jni_java.javac.jar",
                 "obj/base/jni_utils_java.javac.jar",
                 "obj/base/library_loader_java.javac.jar",
@@ -55,9 +58,12 @@
                 "obj/base/tasks_jni_java.javac.jar",
                 "obj/base/tasks_minimal_jni_java.javac.jar",
                 "obj/base/time_utils_java.javac.jar",
+                "obj/base/token_java.javac.jar",
                 "obj/base/token_jni_java.javac.jar",
+                "obj/base/ui_java.javac.jar",
                 "obj/base/unowned_user_data_java.javac.jar",
                 "obj/base/version_info/android/channel_enum_java.javac.jar",
+                "obj/base/version_info/android/version_constants_bridge_jni_java.javac.jar",
                 "obj/base/version_info/android/version_constants_java.javac.jar",
                 "obj/base/wrapped_class_loader_java.javac.jar",
                 "obj/build/android/build_java.javac.jar",
@@ -77,6 +83,9 @@
                 "obj/components/input/android/java.javac.jar",
                 "obj/components/location/android/location_java.javac.jar",
                 "obj/components/metrics/metrics_java.javac.jar",
+                "obj/components/origin_matcher/android/java.javac.jar",
+                "obj/components/origin_matcher/android/jni_java.javac.jar",
+                "obj/components/permissions/android/core_java.javac.jar",
                 "obj/components/url_formatter/android/url_formatter_java.javac.jar",
                 "obj/components/variations/android/variations_java.javac.jar",
                 "obj/components/variations/variations_java.javac.jar",
@@ -118,6 +127,7 @@
                 "obj/services/device/vibration/android/vibration_manager_java.javac.jar",
                 "obj/services/device/wake_lock/power_save_blocker/java.javac.jar",
                 "obj/services/media_session/public/cpp/android/media_session_java.javac.jar",
+                "obj/services/media_session/public/mojom/mojom_java.javac.jar",
                 "obj/services/service_manager/public/java/service_manager_java.javac.jar",
                 "obj/services/service_manager/public/mojom/mojom_java.javac.jar",
                 "obj/skia/public/mojom/mojom_java.javac.jar",
@@ -137,6 +147,7 @@
                 "obj/third_party/blink/public/blink_headers_java.javac.jar",
                 "obj/third_party/blink/public/common/common_java.javac.jar",
                 "obj/third_party/blink/public/mojom/android_mojo_bindings_java.javac.jar",
+                "obj/third_party/blink/public/mojom/authenticator_mojo_bindings_java.javac.jar",
                 "obj/third_party/blink/public/mojom/color_scheme_mojo_bindings_java.javac.jar",
                 "obj/third_party/blink/public/mojom/gpu/gpu_java.javac.jar",
                 "obj/third_party/blink/public/mojom/mojom_core_java.javac.jar",
@@ -152,10 +163,12 @@
                 "obj/third_party/blink/public/mojom/tokens/tokens_java.javac.jar",
                 "obj/third_party/blink/public/mojom/web_feature_mojo_bindings_java.javac.jar",
                 "obj/third_party/jni_zero/gendeps_java.javac.jar",
+                "obj/third_party/jni_zero/generate_jni_java.javac.jar",
                 "obj/third_party/jni_zero/jni_zero_java.javac.jar",
                 "obj/ui/accessibility/accessibility_features_java.javac.jar",
                 "obj/ui/accessibility/accessibility_features_native_map_java.javac.jar",
                 "obj/ui/accessibility/ax_base_java.javac.jar",
+                "obj/ui/android/menu_model_bridge_jni_headers_java.javac.jar",
                 "obj/ui/android/ui_android_features_java.javac.jar",
                 "obj/ui/android/ui_no_recycler_view_java.javac.jar",
                 "obj/ui/android/ui_recycler_view_java.javac.jar",
@@ -269,12 +282,24 @@
                     "to_file": "jar/base_file_utils_java.jar"
                 },
                 {
+                    "from_file": "obj/base/flagged_apis_java.javac.jar",
+                    "to_file": "jar/base_flagged_apis_java.jar"
+                },
+                {
+                    "from_file": "obj/base/java_exception_reporter_java.javac.jar",
+                    "to_file": "jar/base_java_exception_reporter_java.jar"
+                },
+                {
                     "from_file": "obj/base/java_exception_reporter_jni_java.javac.jar",
                     "to_file": "jar/java_exception_reporter_jni_java.jar"
                 },
                 {
                     "from_file": "obj/base/jni_android_java.javac.jar",
                     "to_file": "jar/base_jni_android_java.jar"
+                },
+                {
+                    "from_file": "obj/base/jni_callback_java.javac.jar",
+                    "to_file": "jar/base_jni_callback_java.jar"
                 },
                 {
                     "from_file": "obj/base/jni_callback_jni_java.javac.jar",
@@ -369,8 +394,16 @@
                     "to_file": "jar/base_time_utils_java.jar"
                 },
                 {
+                    "from_file": "obj/base/token_java.javac.jar",
+                    "to_file": "jar/base_token_java.jar"
+                },
+                {
                     "from_file": "obj/base/token_jni_java.javac.jar",
                     "to_file": "jar/token_jni_java.jar"
+                },
+                {
+                    "from_file": "obj/base/ui_java.javac.jar",
+                    "to_file": "jar/base_ui_java.jar"
                 },
                 {
                     "from_file": "obj/base/unowned_user_data_java.javac.jar",
@@ -379,6 +412,10 @@
                 {
                     "from_file": "obj/base/version_info/android/channel_enum_java.javac.jar",
                     "to_file": "jar/base_version_info_android_channel_enum_java.jar"
+                },
+                {
+                    "from_file": "obj/base/version_info/android/version_constants_bridge_jni_java.javac.jar",
+                    "to_file": "jar/base_version_info_android_version_constants_bridge_jni_java.jar"
                 },
                 {
                     "from_file": "obj/base/version_info/android/version_constants_java.javac.jar",
@@ -455,6 +492,18 @@
                 {
                     "from_file": "obj/components/metrics/metrics_java.javac.jar",
                     "to_file": "jar/components_metrics_metrics_java.jar"
+                },
+                {
+                    "from_file": "obj/components/origin_matcher/android/java.javac.jar",
+                    "to_file": "jar/components_origin_matcher_android_java.jar"
+                },
+                {
+                    "from_file": "obj/components/origin_matcher/android/jni_java.javac.jar",
+                    "to_file": "jar/components_origin_matcher_android_jni_java.jar"
+                },
+                {
+                    "from_file": "obj/components/permissions/android/core_java.javac.jar",
+                    "to_file": "jar/components_permissions_android_core_java.jar"
                 },
                 {
                     "from_file": "obj/components/url_formatter/android/url_formatter_java.javac.jar",
@@ -621,6 +670,10 @@
                     "to_file": "jar/services_media_session_public_cpp_android_media_session_java.jar"
                 },
                 {
+                    "from_file": "obj/services/media_session/public/mojom/mojom_java.javac.jar",
+                    "to_file": "jar/services_media_session_public_mojom_mojom_java.jar"
+                },
+                {
                     "from_file": "obj/services/service_manager/public/java/service_manager_java.javac.jar",
                     "to_file": "jar/services_service_manager_public_java_service_manager_java.jar"
                 },
@@ -697,6 +750,10 @@
                     "to_file": "jar/third_party_blink_public_mojom_android_mojo_bindings_java.jar"
                 },
                 {
+                    "from_file": "obj/third_party/blink/public/mojom/authenticator_mojo_bindings_java.javac.jar",
+                    "to_file": "jar/third_party_blink_public_mojom_authenticator_mojo_bindings_java.jar"
+                },
+                {
                     "from_file": "obj/third_party/blink/public/mojom/color_scheme_mojo_bindings_java.javac.jar",
                     "to_file": "jar/third_party_blink_public_mojom_color_scheme_mojo_bindings_java.jar"
                 },
@@ -757,6 +814,10 @@
                     "to_file": "jar/third_party_jni_zero_gendeps_java.jar"
                 },
                 {
+                    "from_file": "obj/third_party/jni_zero/generate_jni_java.javac.jar",
+                    "to_file": "jar/third_party_jni_zero_generate_jni_java.jar"
+                },
+                {
                     "from_file": "obj/third_party/jni_zero/jni_zero_java.javac.jar",
                     "to_file": "jar/third_party_jni_zero_jni_zero_java.jar"
                 },
@@ -771,6 +832,10 @@
                 {
                     "from_file": "obj/ui/accessibility/ax_base_java.javac.jar",
                     "to_file": "jar/ui_accessibility_ax_base_java.jar"
+                },
+                {
+                    "from_file": "obj/ui/android/menu_model_bridge_jni_headers_java.javac.jar",
+                    "to_file": "jar/ui_android_menu_model_bridge_jni_headers_java.jar"
                 },
                 {
                     "from_file": "obj/ui/android/ui_android_features_java.javac.jar",
