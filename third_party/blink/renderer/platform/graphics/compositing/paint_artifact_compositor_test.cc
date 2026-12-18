@@ -339,6 +339,36 @@ TEST_P(PaintArtifactCompositorTest, MergeDistanceLimit2) {
   EXPECT_EQ(4u, LayerCount());
 }
 
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// User journey: Browsing dense YouTube TV browse shelves on Cobalt RDK/Linux
+// bounds reverse layer-merge distance to 16 by default, while disabling
+// LimitLayerMergeDistance restores unlimited reverse merge search.
+TEST_P(PaintArtifactCompositorTest, CobaltDefaultMergeDistanceLimit16) {
+  EXPECT_EQ(16u, features::kLayerMergeDistanceLimit.Get());
+
+  // 17 non-overlapping foreign layers separate two mergeable chunks.
+  gfx::Rect bounds(100, 100);
+  gfx::Point foreign_layer_origin(200, 200);
+  TestPaintArtifact ta;
+  ta.Chunk().Bounds(bounds);
+  for (int i = 0; i < 17; ++i) {
+    ta.ForeignLayerChunk(cc::Layer::Create(), foreign_layer_origin);
+  }
+  ta.Chunk().Bounds(bounds);
+  const auto& artifact = ta.Build();
+
+  // With Cobalt's default limit of 16, the two outer chunks stay separate.
+  Update(artifact);
+  EXPECT_EQ(19u, LayerCount());
+
+  // Disabling kLimitLayerMergeDistance restores unlimited reverse merge search.
+  base::test::ScopedFeatureList disabled_feature;
+  disabled_feature.InitAndDisableFeature(features::kLimitLayerMergeDistance);
+  Update(artifact);
+  EXPECT_EQ(18u, LayerCount());
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+
 TEST_P(PaintArtifactCompositorTest, OneTransform) {
   // A 90 degree clockwise rotation about (100, 100).
   auto* transform =
