@@ -3970,6 +3970,12 @@ void LayerTreeHostImpl::ActivateSyncTree() {
             ctx, sync_tree()->trace_id(),
             perfetto::protos::pbzero::MainFramePipeline::Step::ACTIVATE);
       });
+#if BUILDFLAG(IS_COBALT)
+  const bool had_pending_commit =
+      pending_tree_ && active_tree_ &&
+      pending_tree_->source_frame_number() >
+          active_tree_->source_frame_number();
+#endif  // BUILDFLAG(IS_COBALT)
   if (pending_tree_) {
     TRACE_EVENT_NESTABLE_ASYNC_END1(
         "cc", "PendingTree:waiting", TRACE_ID_LOCAL(pending_tree_.get()),
@@ -4087,6 +4093,9 @@ void LayerTreeHostImpl::ActivateSyncTree() {
 
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
+    if (had_pending_commit) {
+      direct_tiling_controller_->ExtendActiveHoldoff();
+    }
     direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
   }
 #endif

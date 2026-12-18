@@ -3454,6 +3454,144 @@ TEST_F(CobaltDirectPictureQuadHoldoffTest,
   EXPECT_FALSE(active_offscreen->ShouldCacheTileInTexture());
 }
 
+// Verifies the user experience when single-frame (non-animated) main-thread
+// commits arrive mid-navigation burst on a TV home screen: impl-side
+// invalidations and commits arriving while idle do not extend or arm holdoff,
+// a real commit activating during an active 400 ms holdoff extends the window
+// so a stale teardown timer does not inject a redraw right after the commit,
+// and repeated non-animated commits still expire at the 2x holdoff (800 ms)
+// cap so static textures return to 0 B.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       MainThreadCommitExtendsActiveHoldoffWithinBoundedCap) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  pending_tree->set_source_frame_number(1);
+  pending_layer()->SetBounds(kShelfSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+
+  auto* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  CopyProperties(pending_layer(), pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* active_tree = host_impl()->active_tree();
+  active_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  auto* focus_layer =
+      static_cast<FakePictureLayerImpl*>(active_tree->LayerById(focus_id));
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(active_tree);
+
+  ManagedMemoryPolicy policy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  auto arm_holdoff = [&]() -> size_t {
+    TransformTree& transforms =
+        active_tree->property_trees()->transform_tree_mutable();
+    TransformNode* node = GetTransformNode(focus_layer);
+    node->has_potential_animation = true;
+    node->is_currently_animating = true;
+    transforms.set_needs_update(true);
+    active_tree->set_needs_update_draw_properties();
+    UpdateDrawProperties(active_tree);
+    host_impl()->PrepareTiles();
+    task_graph_runner()->RunTasksUntilIdleForTest();
+    host_impl()->tile_manager()->PrepareToDraw();
+
+    node = GetTransformNode(focus_layer);
+    node->has_potential_animation = false;
+    node->is_currently_animating = false;
+    transforms.set_needs_update(true);
+    active_tree->set_needs_update_draw_properties();
+    UpdateDrawProperties(active_tree);
+    host_impl()->PrepareTiles();
+    EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+    const size_t bytes = host_impl()->resource_pool()->memory_usage_bytes();
+    EXPECT_GT(bytes, 0u);
+    return bytes;
+  };
+
+  auto commit_static_frame = [&](int source_frame_number) {
+    SetupPendingTree(shelf_raster);
+    host_impl()->pending_tree()->SetDeviceViewportRect(
+        gfx::Rect(kViewportSize));
+    host_impl()->pending_tree()->set_source_frame_number(source_frame_number);
+    ActivateTree();
+    active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+    focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  };
+
+  // 1. Impl-side invalidation (unchanged source_frame_number) does not extend.
+  arm_holdoff();
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(200));
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+  PerformImplSideInvalidation();
+  ASSERT_EQ(active_tree->source_frame_number(),
+            host_impl()->pending_tree()->source_frame_number());
+  ActivateTree();
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(200));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 2. A non-animated commit while idle does not arm holdoff.
+  commit_static_frame(2);
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_timer_armed_for_testing());
+
+  // 3. A non-animated commit at t = 200 ms extends the 400 ms holdoff to 600ms.
+  const size_t burst_vram_bytes = arm_holdoff();
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(200));
+  commit_static_frame(3);
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(250));
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_EQ(burst_vram_bytes,
+            host_impl()->resource_pool()->memory_usage_bytes());
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(150));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 4. Repeated non-animated commits every 150 ms still expire at the 2x
+  // holdoff cap (800 ms after the animation ended).
+  arm_holdoff();
+  for (int i = 0; i < 5; ++i) {
+    holdoff_task_runner_->FastForwardBy(base::Milliseconds(150));
+    EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+    commit_static_frame(4 + i);
+  }
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(50));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+}
+
 // Verifies the user experience on a steady-state direct-mode home screen: once
 // a static shelf tile has already switched to PICTURE_QUAD_MODE with no
 // remaining texture handoff, subsequent PrepareTiles() passes skip

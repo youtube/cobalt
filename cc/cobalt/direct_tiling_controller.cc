@@ -14,6 +14,7 @@
 
 #include "cc/cobalt/direct_tiling_controller.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/check.h"
@@ -255,19 +256,20 @@ void DirectTilingController::OnCheckerInvalidationDeferralTimerFired() {
 
 void DirectTilingController::RefreshHoldoff(bool schedule_prepare_tiles) {
   ScopedTreeScanCache scan_cache(this);
-  if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
-      !host_impl_->visible() || !host_impl_->use_gpu_rasterization() ||
+  const base::TimeDelta holdoff =
+      host_impl_->settings_.direct_picture_quad_cache_holdoff;
+  if (!holdoff.is_positive() || !host_impl_->visible() ||
+      !host_impl_->use_gpu_rasterization() ||
       HasActiveVisibleVideoLayer(host_impl_->active_tree_.get()) ||
       !HasAnyActiveTreeAnimationForDirectMode(host_impl_->active_tree_.get())) {
     return;
   }
   const base::TimeTicks now = tick_clock_->NowTicks();
   const bool was_holding = !holdoff_until_.is_null() && now < holdoff_until_;
-  holdoff_until_ =
-      now + host_impl_->settings_.direct_picture_quad_cache_holdoff;
+  holdoff_until_ = now + holdoff;
+  max_holdoff_until_ = holdoff_until_ + holdoff;
   if (!timer_armed_) {
-    ScheduleHoldoffTimer(
-        host_impl_->settings_.direct_picture_quad_cache_holdoff);
+    ScheduleHoldoffTimer(holdoff);
   }
   if (!was_holding && host_impl_->active_tree_) {
     host_impl_->active_tree_->set_needs_update_tiles();
@@ -279,12 +281,36 @@ void DirectTilingController::RefreshHoldoff(bool schedule_prepare_tiles) {
   }
 }
 
+void DirectTilingController::ExtendActiveHoldoff() {
+  ScopedTreeScanCache scan_cache(this);
+  const base::TimeDelta holdoff =
+      host_impl_->settings_.direct_picture_quad_cache_holdoff;
+  const base::TimeTicks now = tick_clock_->NowTicks();
+  if (!holdoff.is_positive() || holdoff_until_.is_null() ||
+      now >= holdoff_until_ || !host_impl_->visible() ||
+      !host_impl_->use_gpu_rasterization() ||
+      HasActiveVisibleVideoLayer(host_impl_->active_tree_.get())) {
+    return;
+  }
+  // Keep single-frame commits arriving mid-burst from triggering a teardown
+  // redraw via a stale timer, while capping total non-animated extension at
+  // twice the holdoff window so periodic commits cannot pin textures forever.
+  const base::TimeTicks extended = std::min(now + holdoff, max_holdoff_until_);
+  if (extended > holdoff_until_) {
+    holdoff_until_ = extended;
+    if (!timer_armed_) {
+      ScheduleHoldoffTimer(holdoff_until_ - now);
+    }
+  }
+}
+
 void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty,
                                            bool cancel_checker_deferral) {
   const bool had_holdoff = !holdoff_until_.is_null() || timer_armed_;
   holdoff_closure_.Cancel();
   timer_armed_ = false;
   holdoff_until_ = base::TimeTicks();
+  max_holdoff_until_ = base::TimeTicks();
   if (cancel_checker_deferral) {
     CancelCheckerInvalidationDeferralTimer();
   }
@@ -305,10 +331,12 @@ void DirectTilingController::OnHoldoffTimerFired() {
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
       !host_impl_->visible() || !host_impl_->use_gpu_rasterization()) {
     holdoff_until_ = base::TimeTicks();
+    max_holdoff_until_ = base::TimeTicks();
     return;
   }
   if (HasActiveVisibleVideoLayer(host_impl_->active_tree_.get())) {
     holdoff_until_ = base::TimeTicks();
+    max_holdoff_until_ = base::TimeTicks();
   } else if (HasAnyActiveTreeAnimationForDirectMode(
                  host_impl_->active_tree_.get())) {
     RefreshHoldoff(/*schedule_prepare_tiles=*/false);
@@ -320,6 +348,7 @@ void DirectTilingController::OnHoldoffTimerFired() {
       return;
     }
     holdoff_until_ = base::TimeTicks();
+    max_holdoff_until_ = base::TimeTicks();
   }
 
   if (host_impl_->active_tree_) {
