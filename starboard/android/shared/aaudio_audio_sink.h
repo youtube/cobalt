@@ -20,7 +20,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
+#include <string>
 
 #include "starboard/android/shared/audio_sink_android.h"
 #include "starboard/audio_sink.h"
@@ -38,13 +38,23 @@ namespace starboard {
 //
 // Expected lifetime / ownership:
 // Instances are created via AaudioAudioSink::Create() and owned by
-// AudioRendererSinkAndroid on the player worker thread.
+// AudioRendererSinkAndroid on the player worker thread. The underlying AAudio
+// stream is owned by a ref-counted StreamController; all stream operations
+// (open/start/stop/close) across all sinks run serially on a single
+// process-wide "aaudio_worker" thread, so Create() and ~AaudioAudioSink()
+// never block on AAudio and a stream is opened only after streams of
+// previously destroyed sinks are closed. AAudio callbacks hold only a weak
+// reference to the StreamController, so a late callback never touches a
+// destroyed sink or controller.
 //
 // Threading model:
-// - Control methods (SetVolume, SetPlaybackRate, SetStartTime, Flush, etc.)
+// - Control methods (SetVolume, SetPlaybackRate, SetStartTime, Flush, Resume)
 //   are called on the Cobalt player worker thread.
 // - OnAudioData() runs on the AAudio callback thread and never blocks (atomics
-//   and try-locked |flush_mutex_|).
+//   and the try-locked callback mutex of the StreamController).
+// - Errors are reported to |callbacks_.error| from the AAudio error callback
+//   thread or the "aaudio_worker" thread, never after the sink starts being
+//   destroyed.
 class AaudioAudioSink final : public AudioSinkAndroid {
  public:
   struct Callbacks {
@@ -55,6 +65,13 @@ class AaudioAudioSink final : public AudioSinkAndroid {
 
   static bool IsSupported(SbMediaAudioSampleType sample_type);
 
+  // Returns immediately without opening the AAudio stream; the stream is
+  // opened and started asynchronously. Until the stream is running, no frames
+  // are consumed. If the stream can't be opened after retries,
+  // |callbacks.error| is called with |capability_changed| set to true, and for
+  // a while later calls return nullptr for the same |channels|, |sample_rate|,
+  // and |performance_mode|, so the caller falls back to another sink when the
+  // player is recreated.
   static std::unique_ptr<AaudioAudioSink> Create(
       int channels,
       int sample_rate,
@@ -80,18 +97,32 @@ class AaudioAudioSink final : public AudioSinkAndroid {
   void Resume() override;
   void SetStartTime(int64_t start_time_us) override;
 
-  aaudio_data_callback_result_t OnAudioData(void* audio_data,
-                                            int32_t num_frames);
-  void OnAudioError(aaudio_result_t error);
+  // Simulates an AAudio data callback for the current stream on the calling
+  // thread.
+  aaudio_data_callback_result_t SimulateAudioDataForTesting(void* audio_data,
+                                                            int32_t num_frames);
+  // Simulates an AAudio error callback for the current stream on the calling
+  // thread.
+  void SimulateErrorForTesting(aaudio_result_t error);
+  // Returns the number of streams successfully opened and started by this
+  // sink.
+  int GetStreamOpenCountForTesting() const;
+  // Makes the next |count| attempts to open a stream fail.
+  static void SetOpenFailuresForTesting(int count);
+  static void ResetUnsupportedFormatsForTesting();
+  // Waits until stream operations due now on "aaudio_worker" (e.g. closing
+  // streams of destroyed sinks) have finished. Does not wait for delayed
+  // operations such as open retries.
+  static void WaitForPendingStreamOperationsForTesting();
 
  private:
-  struct AAudioStreamDeleter {
-    void operator()(AAudioStream* stream) const;
+  class StreamController;
 
-    // How long to sleep between stopping and closing the stream before
-    // Android 12. See operator().
-    int64_t delay_before_close_us = 0;
-  };
+  // Called by StreamController with its callback mutex held and only while the
+  // sink is attached to it.
+  aaudio_data_callback_result_t OnAudioData(void* audio_data,
+                                            int32_t num_frames);
+  void ReportError(bool capability_changed, const std::string& message);
 
   void CopyFromFrameBuffer(int offset_in_frames,
                            int num_frames,
@@ -99,20 +130,19 @@ class AaudioAudioSink final : public AudioSinkAndroid {
                            float* dest) const;
   void WriteSilence(float* dest, int num_frames) const;
 
-  std::unique_ptr<AAudioStream, AAudioStreamDeleter> stream_;
   const int channels_;
   void* const frame_buffer_;
   const int frames_per_channel_;
   const Callbacks callbacks_;
   void* const context_;
 
-  std::mutex flush_mutex_;
+  std::shared_ptr<StreamController> controller_;
+
   // Latched true by Flush() until Resume() resumes consumption.
-  // Guarded by |flush_mutex_|.
+  // Guarded by |controller_|'s callback mutex.
   bool flushed_ = false;
   std::atomic<float> volume_ = 1.0f;
   std::atomic<float> playback_rate_ = 1.0f;
-  std::atomic_bool quit_ = false;
 };
 
 }  // namespace starboard
