@@ -166,11 +166,17 @@ class TestMergeAutoroll(unittest.TestCase):
     ],
                              check=True)
     mock_run.assert_any_call(['git', 'sparse-checkout', 'init', '--cone'],
-                             check=True)
+                             check=True,
+                             cwd=unittest.mock.ANY)
     mock_run.assert_any_call(['git', 'sparse-checkout', 'set', '.github'],
-                             check=True)
-    mock_run.assert_any_call(['git', 'checkout'], check=True)
-    mock_run.assert_any_call(['git', 'rebase', 'origin/target'], check=True)
+                             check=True,
+                             cwd=unittest.mock.ANY)
+    mock_run.assert_any_call(['git', 'checkout'],
+                             check=True,
+                             cwd=unittest.mock.ANY)
+    mock_run.assert_any_call(['git', 'rebase', 'origin/target'],
+                             check=True,
+                             cwd=unittest.mock.ANY)
 
     # Assert git push was NOT called
     for call in mock_run.call_args_list:
@@ -199,6 +205,7 @@ class TestMergeAutoroll(unittest.TestCase):
         merge_autoroll.REPO_URL, 'HEAD:target'
     ],
                              check=True,
+                             cwd=unittest.mock.ANY,
                              env=unittest.mock.ANY)
 
   @patch('subprocess.run')
@@ -288,6 +295,83 @@ class TestMergeAutoroll(unittest.TestCase):
                                      text=True,
                                      check=True,
                                      env=unittest.mock.ANY)
+
+  # Verifies that running merge_autoroll from a worktree whose os.getcwd()
+  # path is not host-resolvable (such as a mounted ephemeral worktree)
+  # succeeds without calling os.getcwd() or os.chdir(), passing cwd=tmpdir
+  # only to commands executed inside the temporary worktree.
+  @patch('subprocess.run')
+  @patch('builtins.input', return_value='yes')
+  def test_main_avoids_getcwd_and_chdir(self, mock_input, mock_run):
+    test_tmpdir = tempfile.mkdtemp()
+    try:
+      with patch(
+          'merge_autoroll.os.getcwd',
+          side_effect=FileNotFoundError('missing')) as mock_getcwd, patch(
+              'merge_autoroll.os.chdir',
+              side_effect=AssertionError('unexpected')) as mock_chdir, patch(
+                  'merge_autoroll.tempfile.mkdtemp', return_value=test_tmpdir):
+        self._setup_mock_run(mock_run)
+        with patch('sys.stdout'), patch('sys.stderr'):
+          merge_autoroll.main()
+
+      mock_getcwd.assert_not_called()
+      mock_chdir.assert_not_called()
+      mock_run.assert_any_call(['git', 'sparse-checkout', 'init', '--cone'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'sparse-checkout', 'set', '.github'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'checkout'], check=True, cwd=test_tmpdir)
+      mock_run.assert_any_call(['git', 'rebase', 'origin/target'],
+                               check=True,
+                               cwd=test_tmpdir)
+      mock_run.assert_any_call([
+          'git', '-c', 'credential.helper=', '-c',
+          'credential.helper=!gh auth git-credential', 'push',
+          merge_autoroll.REPO_URL, 'HEAD:target'
+      ],
+                               check=True,
+                               cwd=test_tmpdir,
+                               env=unittest.mock.ANY)
+      mock_run.assert_any_call(
+          ['git', 'worktree', 'remove', '--force', test_tmpdir], check=False)
+    finally:
+      shutil.rmtree(test_tmpdir, ignore_errors=True)
+
+  # Verifies that merge_autoroll preserves the caller's environment (such as
+  # PATH and HOME needed by git wrappers in ephemeral worktrees) while
+  # dropping ambient GH_TOKEN and disabling global Git config so personal
+  # tokens or pushInsteadOf rules cannot override the app installation token.
+  @patch.dict(
+      os.environ, {
+          'PATH': '/custom/bin:/usr/bin',
+          'HOME': '/tmp/test-home',
+          'GH_TOKEN': 'personal_token',
+      },
+      clear=False)
+  @patch('subprocess.run')
+  @patch('builtins.input', return_value='yes')
+  def test_main_preserves_env_and_isolates_auth_and_git_config(
+      self, mock_input, mock_run):
+    self._setup_mock_run(mock_run)
+
+    with patch('sys.stdout'), patch('sys.stderr'):
+      merge_autoroll.main()
+
+    env_calls = [
+        call.kwargs['env']
+        for call in mock_run.call_args_list
+        if 'env' in call.kwargs
+    ]
+    self.assertEqual(len(env_calls), 3)
+    for call_env in env_calls:
+      self.assertEqual(call_env['PATH'], '/custom/bin:/usr/bin')
+      self.assertEqual(call_env['HOME'], '/tmp/test-home')
+      self.assertNotIn('GH_TOKEN', call_env)
+      self.assertEqual(call_env['GITHUB_TOKEN'], 'fake_token')
+      self.assertEqual(call_env['GIT_CONFIG_GLOBAL'], os.devnull)
 
   # pylint: enable=unused-argument
 
