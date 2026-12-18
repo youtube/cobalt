@@ -63,7 +63,6 @@ gpu::GpuDiskCacheFactory* GetGpuDiskCacheFactorySingleton() {
   return factory_instance;
 }
 
-<<<<<<< ours
 void SetGpuDiskCacheFactorySingletonForTesting(
     gpu::GpuDiskCacheFactory* factory) {
   g_gpu_disk_cache_factory_for_testing = factory;
@@ -79,7 +78,7 @@ void DestroyGpuDiskCacheFactorySingletonForTesting() {
     factory_instance = nullptr;
   }
 }
-=======
+
 #if BUILDFLAG(IS_COBALT)
 base::FilePath GetCobaltGpuDiskCachePath(gpu::GpuDiskCacheType type) {
   base::FilePath cache_dir;
@@ -90,6 +89,5 @@ base::FilePath GetCobaltGpuDiskCachePath(gpu::GpuDiskCacheType type) {
   return base::FilePath();
 }
 #endif
->>>>>>> theirs
 
 }  // namespace content
