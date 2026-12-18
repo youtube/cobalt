@@ -233,7 +233,13 @@ AudioTrackAudioSink::AudioTrackAudioSink(
 }
 
 AudioTrackAudioSink::~AudioTrackAudioSink() {
-  quit_ = true;
+  {
+    // Set under |mutex_| so that an audio thread waiting for Resume() after
+    // Flush() can't miss the wakeup.
+    std::lock_guard lock(mutex_);
+    quit_ = true;
+  }
+  cv_.notify_all();
 
   audio_out_thread_->Join();
 }
@@ -268,12 +274,44 @@ int AudioTrackAudioSink::GetStartThresholdInFrames() {
 }
 
 bool AudioTrackAudioSink::Flush() {
-  flush_requested_ = true;
-  return true;
+  std::unique_lock lock(mutex_);
+  SB_DCHECK(std::this_thread::get_id() != audio_thread_id_)
+      << "Flush() must not be called from the audio output thread.";
+  if (quit_ || thread_exited_) {
+    return false;
+  }
+  if (!waiting_for_resume_) {
+    // The audio thread checks |flush_requested_| in its loop, flushes, and
+    // then calls NotifyFlushedAndWaitForResume().
+    flush_requested_ = true;
+    cv_.wait(lock, [this] { return waiting_for_resume_ || thread_exited_; });
+  }
+  return waiting_for_resume_;
+}
+
+void AudioTrackAudioSink::Resume() {
+  {
+    std::lock_guard lock(mutex_);
+    waiting_for_resume_ = false;
+  }
+  cv_.notify_all();
+}
+
+void AudioTrackAudioSink::NotifyFlushedAndWaitForResume() {
+  std::unique_lock lock(mutex_);
+  flush_requested_ = false;
+  waiting_for_resume_ = true;
+  cv_.notify_all();
+  cv_.wait(lock, [this] { return quit_ || !waiting_for_resume_; });
 }
 
 // TODO: Break down the function into manageable pieces.
 void AudioTrackAudioSink::AudioThreadFunc() {
+  {
+    std::lock_guard lock(mutex_);
+    audio_thread_id_ = std::this_thread::get_id();
+  }
+
   bool was_playing = false;
   int frames_in_audio_track = 0;
   AudioTrack::PlayState audio_track_play_state =
@@ -309,7 +347,9 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     if (flush_requested_) {
       reset_and_flush();
       accumulated_written_frames = 0;
-      flush_requested_ = false;
+      // Returns on Resume(), or when the sink is destroyed, in which case the
+      // loop exits on |quit_|.
+      NotifyFlushedAndWaitForResume();
       continue;
     }
 
@@ -563,6 +603,11 @@ void AudioTrackAudioSink::AudioThreadFunc() {
   }
 
   audio_track_->PauseAndFlush();
+  {
+    std::lock_guard lock(mutex_);
+    thread_exited_ = true;
+  }
+  cv_.notify_all();
 }
 
 void AudioTrackAudioSink::SpawnThread() {

@@ -48,7 +48,11 @@ class AudioSinkAndroid : public SbAudioSinkImpl {
   ~AudioSinkAndroid() override = default;
 
   virtual void SetStartTime(int64_t start_time_us) = 0;
+  // Synchronously flushes buffered audio and suspends sink callbacks until
+  // Resume() is called. Returns false if the sink cannot be flushed/reused.
   virtual bool Flush() = 0;
+  // Resumes sink callbacks after a successful Flush().
+  virtual void Resume() = 0;
 };
 
 }  // namespace starboard
