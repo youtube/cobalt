@@ -7,11 +7,14 @@
 
 #include "cc/tiles/image_decode_cache_utils.h"
 
+#include <algorithm>
+
 #include "base/byte_size.h"
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_COBALT)
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/features.h"
 #include "base/strings/string_number_conversions.h"
 #include "cc/base/switches.h"
@@ -27,20 +30,22 @@ namespace cc {
 size_t ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(
     bool for_renderer) {
 #if BUILDFLAG(IS_COBALT)
-  static const base::ByteSize cobalt_decoded_image_working_set_budget = []() {
-    base::ByteSize budget = base::MiBU(128);
-    auto* command_line = base::CommandLine::ForCurrentProcess();
-    if (command_line->HasSwitch(switches::kDecodedImageWorkingSetBudgetBytes)) {
-      std::string value = command_line->GetSwitchValueASCII(
-          switches::kDecodedImageWorkingSetBudgetBytes);
-      uint64_t parsed_value;
-      if (base::StringToUint64(value, &parsed_value)) {
-        budget = base::ByteSize(parsed_value);
-      }
+  auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch(switches::kDecodedImageWorkingSetBudgetBytes)) {
+    std::string value = command_line->GetSwitchValueASCII(
+        switches::kDecodedImageWorkingSetBudgetBytes);
+    uint64_t parsed_value;
+    if (base::StringToUint64(value, &parsed_value)) {
+      return base::ByteSize(parsed_value).InBytes();
     }
-    return budget;
-  }();
-  return cobalt_decoded_image_working_set_budget.InBytes();
+  }
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltDecodedImageWorkingSetBudget)) {
+    const int mb = std::clamp(
+        base::features::kCobaltDecodedImageWorkingSetBudgetMb.Get(), 1, 256);
+    return base::MiBU(static_cast<uint64_t>(mb)).InBytes();
+  }
+  return base::MiBU(128).InBytes();
 #else
   base::ByteSize decoded_image_working_set_budget = base::MiBU(128);
 #if !BUILDFLAG(IS_ANDROID)

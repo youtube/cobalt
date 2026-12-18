@@ -273,6 +273,15 @@ BASE_FEATURE(kCobaltReduceStarboardThreadStackSize,
              "CobaltReduceStarboardThreadStackSize",
              FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+BASE_FEATURE(kCobaltDecodedImageWorkingSetBudget,
+             "CobaltDecodedImageWorkingSetBudget",
+             FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(int,
+                   kCobaltDecodedImageWorkingSetBudgetMb,
+                   &kCobaltDecodedImageWorkingSetBudget,
+                   "mb",
+                   16);
 #endif  // BUILDFLAG(IS_COBALT)
 
 // Controls caching within BASE_FEATURE_PARAM(). This is feature-controlled
