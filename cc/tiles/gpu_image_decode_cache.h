@@ -200,7 +200,7 @@ class CC_EXPORT GpuImageDecodeCache
   std::optional<DirectPictureImageBinding>
   GetUploadedImageBindingForDirectPicture(
       const DrawImage& draw_image) const override;
-  bool HasPendingTransferCacheUpload(
+  std::optional<uint32_t> GetPendingTransferCacheUploadId(
       const DrawImage& draw_image) const override;
 #endif  // BUILDFLAG(IS_COBALT)
 

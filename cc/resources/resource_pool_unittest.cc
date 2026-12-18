@@ -960,26 +960,34 @@ TEST_F(ResourcePoolTest, EvictsSmallerUnusedTextureOnPoolMissAndReusesLarger) {
 }
 
 // Verifies the user experience when a row-to-row scroll animation settles into
-// static direct PictureDrawQuad rendering: calling EvictUnusedResources()
-// immediately reclaims idle tile textures and flushes GPU deletions rather than
-// retaining unused tile VRAM until the 5-second expiration timer fires.
-TEST_F(ResourcePoolTest, EvictUnusedResourcesReclaimsIdleBackingImmediately) {
+// static direct PictureDrawQuad rendering while another layer has a warm unused
+// tile texture in the pool: ReleaseAndEvictResource() plus
+// FlushEvictedResourcesForDirectTiling() immediately reclaims only the targeted
+// shelf backing without evicting unrelated warm unused resources.
+TEST_F(ResourcePoolTest,
+       ReleaseAndEvictResourceReclaimsTargetAndPreservesWarmUnused) {
   const gfx::Size kShelfSize(1792, 584);
+  const gfx::Size kWarmTileSize(256, 256);
   const viz::SharedImageFormat format = viz::SinglePlaneFormat::kRGBA_8888;
   const gfx::ColorSpace color_space = gfx::ColorSpace::CreateSRGB();
+
+  ResourcePool::InUsePoolResource warm_res =
+      resource_pool_->AcquireResource(kWarmTileSize, format, color_space);
+  SetBackingOnResource(warm_res);
+  const size_t warm_bytes = resource_pool_->GetTotalMemoryUsageForTesting();
+  ASSERT_GT(warm_bytes, 0u);
+  resource_pool_->ReleaseResource(std::move(warm_res));
 
   ResourcePool::InUsePoolResource shelf_res =
       resource_pool_->AcquireResource(kShelfSize, format, color_space);
   SetBackingOnResource(shelf_res);
-  EXPECT_GT(resource_pool_->GetTotalMemoryUsageForTesting(), 0u);
-
-  resource_pool_->ReleaseResource(std::move(shelf_res));
-  EXPECT_GT(resource_pool_->GetTotalMemoryUsageForTesting(), 0u);
+  EXPECT_GT(resource_pool_->GetTotalMemoryUsageForTesting(), warm_bytes);
 
   EXPECT_CALL(*context_support_, FlushPendingWork()).Times(1);
-  resource_pool_->EvictUnusedResources();
-  EXPECT_EQ(0u, resource_pool_->GetTotalMemoryUsageForTesting());
-  EXPECT_EQ(0u, resource_pool_->GetTotalResourceCountForTesting());
+  resource_pool_->ReleaseAndEvictResource(std::move(shelf_res));
+  resource_pool_->FlushEvictedResourcesForDirectTiling();
+  EXPECT_EQ(warm_bytes, resource_pool_->GetTotalMemoryUsageForTesting());
+  EXPECT_EQ(1u, resource_pool_->GetTotalResourceCountForTesting());
 }
 
 // Verifies the user experience on Android TV (where exact-size resource reuse

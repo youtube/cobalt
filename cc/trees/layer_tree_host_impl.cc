@@ -50,9 +50,6 @@
 #include "cc/base/math_util.h"
 #include "cc/base/switches.h"
 #include "cc/benchmarks/benchmark_instrumentation.h"
-#if BUILDFLAG(IS_COBALT)
-#include "cc/cobalt/direct_tiling_controller.h"
-#endif
 #include "cc/debug/rendering_stats_instrumentation.h"
 #include "cc/input/browser_controls_offset_manager.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
@@ -152,6 +149,10 @@
 #include "ui/gfx/geometry/vector2d_conversions.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 #include "ui/gfx/skia_span_util.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "cc/cobalt/direct_tiling_controller.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {
@@ -1125,6 +1126,8 @@ bool LayerTreeHostImpl::PrepareTiles() {
   DCHECK(!settings_.trees_in_viz_in_viz_process);
 
 #if BUILDFLAG(IS_COBALT)
+  cobalt::DirectTilingController::ScopedTreeScanCache tree_scan_cache(
+      direct_tiling_controller_.get());
   PaintImageIdFlatSet direct_settled_checker_images;
   if (direct_tiling_controller_) {
     direct_settled_checker_images =
@@ -2255,9 +2258,10 @@ void LayerTreeHostImpl::NotifyWhenWorkerRasterCommandsComplete(
   std::move(callback).Run();
 }
 
-void LayerTreeHostImpl::DidUpdateDirectPictureImages() {
+void LayerTreeHostImpl::DidUpdateDirectPictureImages(
+    const PaintImageIdFlatSet& updated_images) {
   if (direct_tiling_controller_) {
-    direct_tiling_controller_->DidUpdateDirectPictureImages();
+    direct_tiling_controller_->DidUpdateDirectPictureImages(updated_images);
   }
 }
 
@@ -4198,7 +4202,8 @@ void LayerTreeHostImpl::SetVisible(bool visible) {
   } else if (!settings_.trees_in_viz_in_viz_process) {
 #if BUILDFLAG(IS_COBALT)
     if (direct_tiling_controller_) {
-      direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/true);
+      direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/true,
+                                               /*cancel_checker_deferral=*/true);
     }
 #endif
     EvictAllUIResources();
@@ -4248,7 +4253,8 @@ ManagedMemoryPolicy LayerTreeHostImpl::ActualManagedMemoryPolicy() const {
 void LayerTreeHostImpl::ReleaseTreeResources() {
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
-    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false,
+                                             /*cancel_checker_deferral=*/true);
   }
 #endif
   active_tree_->ReleaseResources();
@@ -4266,7 +4272,8 @@ void LayerTreeHostImpl::ReleaseTileResources() {
   }
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
-    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false,
+                                             /*cancel_checker_deferral=*/true);
   }
 #endif
 
@@ -4481,7 +4488,8 @@ void LayerTreeHostImpl::ClearCaches() {
   tile_manager_.ClearCheckerImageTracking(can_clear_decode_policy_tracking);
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
-    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false);
+    direct_tiling_controller_->CancelHoldoff(/*mark_tiles_dirty=*/false,
+                                             /*cancel_checker_deferral=*/true);
   }
   tile_manager_.ClearDirectPictureCaches();
 #endif

@@ -56,6 +56,7 @@ class EvictionTilePriorityQueue;
 class ImageDecodeCache;
 #if BUILDFLAG(IS_COBALT)
 class PictureLayerTilingClient;
+class PictureLayerTilingSet;
 namespace cobalt {
 class DirectPictureTileCoordinator;
 }  // namespace cobalt
@@ -162,6 +163,7 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 #if BUILDFLAG(IS_COBALT)
   bool HasTileTaskManager() const { return tile_task_manager_ != nullptr; }
   void ClearDirectPictureCaches();
+  void TrackDirectPictureTiles(const PictureLayerTilingSet* tiling_set);
   bool HasPendingCheckerInvalidations() const {
     return checker_image_tracker_.HasPendingInvalidations();
   }
@@ -505,9 +507,13 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
   base::CancelableOnceClosure check_pending_tile_queries_callback_;
 
 #if BUILDFLAG(IS_COBALT)
+  void FreeAndEvictResourcesForTile(Tile* tile);
+  void FlushDirectPictureEvictedResources();
+
   friend class cobalt::DirectPictureTileCoordinator;
   std::unique_ptr<cobalt::DirectPictureTileCoordinator>
       direct_picture_coordinator_;
+  bool needs_direct_picture_resource_flush_ = false;
 #endif
 
   // We need two WeakPtrFactory objects as the invalidation pattern of each is

@@ -763,6 +763,13 @@ bool PictureLayerImpl::UpdateTiles() {
   // Pass |occlusion_in_content_space| for |occlusion_in_layer_space| since
   // they are the same space in picture layer, as contents scale is always 1.
 #if BUILDFLAG(IS_COBALT)
+  const bool is_direct_mode = IsDirectPictureQuadModeEnabled();
+  if (is_direct_mode && !was_direct_picture_quad_mode_) {
+    if (TileManager* tile_manager = layer_tree_impl()->tile_manager()) {
+      tile_manager->TrackDirectPictureTiles(tilings_.get());
+    }
+  }
+  was_direct_picture_quad_mode_ = is_direct_mode;
   // Delegate velocity tracking and layer-space lookahead extrapolation to
   // upstream `PictureLayerTilingSet::ComputeSkewport()`, gated on an active 2D
   // translation animation with no visible video layer.
@@ -1126,6 +1133,10 @@ void PictureLayerImpl::DidBeginTracing() {
 void PictureLayerImpl::ReleaseResources() {
   tilings_->ReleaseAllResources();
   ResetRasterScale();
+#if BUILDFLAG(IS_COBALT)
+  tile_size_calculator_.ClearCobaltStripMergeCache();
+  was_direct_picture_quad_mode_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void PictureLayerImpl::ReleaseTileResources() {
@@ -1281,10 +1292,11 @@ bool PictureLayerImpl::ShouldCacheTileInTexture() const {
       layer_tree_impl());
 }
 
-bool PictureLayerImpl::DidUpdateDirectPictureImages() {
-  if (!IsDirectPictureQuadModeEnabled() || ShouldCacheTileInTexture() ||
-      !draws_content() || !discardable_image_map_ ||
-      discardable_image_map_->empty()) {
+bool PictureLayerImpl::DidUpdateDirectPictureImages(
+    const PaintImageIdFlatSet& updated_images) {
+  if (updated_images.empty() || !IsDirectPictureQuadModeEnabled() ||
+      ShouldCacheTileInTexture() || !draws_content() ||
+      !ReferencesAnyDiscardableImage(updated_images)) {
     return false;
   }
   gfx::Rect damage = visible_layer_rect();

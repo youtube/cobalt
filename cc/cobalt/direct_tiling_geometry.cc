@@ -66,6 +66,49 @@ gfx::Rect SafeIntersectRects(const gfx::Rect& one, const gfx::Rect& two) {
 
 }  // namespace
 
+bool HasAnimatingPropertyTreeAncestor(const LayerImpl* layer,
+                                      const LayerTreeImpl* tree,
+                                      const MutatorHost* finite_filter_host) {
+  const PropertyTrees* property_trees = tree->property_trees();
+  const TransformTree& transform_tree = property_trees->transform_tree();
+  const EffectTree& effect_tree = property_trees->effect_tree();
+  const int transform_tree_size = static_cast<int>(transform_tree.size());
+  const int effect_tree_size = static_cast<int>(effect_tree.size());
+  const ElementListType list_type =
+      tree->IsActiveTree() ? ElementListType::ACTIVE : ElementListType::PENDING;
+  for (int node_id = layer->transform_tree_index();
+       node_id > kRootPropertyNodeId && node_id < transform_tree_size;) {
+    const TransformNode* node = transform_tree.Node(node_id);
+    if (!node) {
+      break;
+    }
+    if ((node->has_potential_animation || node->is_currently_animating) &&
+        (!finite_filter_host || !node->element_id ||
+         !finite_filter_host->HasOnlyInfiniteActiveAnimations(node->element_id,
+                                                              list_type))) {
+      return true;
+    }
+    node_id = node->parent_id;
+  }
+  for (int node_id = layer->effect_tree_index();
+       node_id > kRootPropertyNodeId && node_id < effect_tree_size;) {
+    const EffectNode* node = effect_tree.Node(node_id);
+    if (!node) {
+      break;
+    }
+    if ((node->has_potential_opacity_animation ||
+         node->has_potential_filter_animation ||
+         node->has_potential_backdrop_filter_animation) &&
+        (!finite_filter_host || !node->element_id ||
+         !finite_filter_host->HasOnlyInfiniteActiveAnimations(node->element_id,
+                                                              list_type))) {
+      return true;
+    }
+    node_id = node->parent_id;
+  }
+  return false;
+}
+
 bool IsLayerImplAnimated(const LayerImpl* layer) {
   if (layer->screen_space_transform_is_animating()) {
     return true;
@@ -330,19 +373,24 @@ bool CanMergeSubViewportStrips(const PictureLayerImpl* layer,
   }
   const int recorded_content_height =
       base::saturated_cast<int>(std::ceil(recorded_bounds.height() * scale_y));
-  return recorded_content_height <= non_solid_strips * gpu_tile_size.height();
+  return static_cast<int64_t>(recorded_content_height) <=
+         static_cast<int64_t>(non_solid_strips) * gpu_tile_size.height();
 }
 
 gfx::Size CalculateDirectMergedTileSize(const gfx::Size& content_bounds,
                                         int alignment,
                                         int max_texture_size,
                                         const gfx::Size& max_tile_size) {
+  if (max_texture_size <= 0 || alignment <= 0) {
+    return gfx::Size();
+  }
+  const int min_size = std::min(alignment, max_texture_size);
   int tw =
       std::clamp(MathUtil::UncheckedRoundUp(content_bounds.width(), alignment),
-                 alignment, max_texture_size);
+                 min_size, max_texture_size);
   int th =
       std::clamp(MathUtil::UncheckedRoundUp(content_bounds.height(), alignment),
-                 alignment, max_texture_size);
+                 min_size, max_texture_size);
   if (!max_tile_size.IsEmpty()) {
     tw = std::min(tw, max_tile_size.width());
     th = std::min(th, max_tile_size.height());
@@ -411,13 +459,14 @@ bool DirectPictureQuadAppender::AppendQuad(const gfx::Rect& tile_geometry_rect,
       cached_direct_picture_payload_ =
           base::MakeRefCounted<viz::CobaltDirectPictureImagePayload>();
       if (discardable_image_map_) {
-        const auto* controller =
-            layer_->layer_tree_impl()->image_animation_controller();
-        for (const auto& image_data :
-             discardable_image_map_->animated_images_metadata()) {
-          cached_direct_image_animation_map_[image_data.paint_image_id] =
-              controller->GetFrameIndexForImage(image_data.paint_image_id,
-                                                tree);
+        if (const auto* controller =
+                layer_->layer_tree_impl()->image_animation_controller()) {
+          for (const auto& image_data :
+               discardable_image_map_->animated_images_metadata()) {
+            cached_direct_image_animation_map_[image_data.paint_image_id] =
+                controller->GetFrameIndexForImage(image_data.paint_image_id,
+                                                  tree);
+          }
         }
       }
     }

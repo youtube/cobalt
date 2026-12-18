@@ -33,9 +33,20 @@ namespace cc {
 
 class DiscardableImageMap;
 class LayerImpl;
+class LayerTreeImpl;
+class MutatorHost;
 class PictureLayerImpl;
 
 namespace cobalt {
+
+// Returns true if any non-root transform or effect ancestor of |layer| in
+// |tree| has an active or potential animation (excluding will-change hints and
+// twin-node deltas). When |finite_filter_host| is non-null, property nodes
+// whose active keyframe models are exclusively infinite-iteration are skipped.
+CC_EXPORT bool HasAnimatingPropertyTreeAncestor(
+    const LayerImpl* layer,
+    const LayerTreeImpl* tree,
+    const MutatorHost* finite_filter_host = nullptr);
 
 // Returns true if |layer| has an active or potential transform/effect
 // animation, will-change transform hint, or an uninvalidated twin whose
