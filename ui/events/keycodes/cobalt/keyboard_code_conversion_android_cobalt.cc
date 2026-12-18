@@ -8,12 +8,27 @@
 
 #define KeyboardCodeFromAndroidKeyCode \
   KeyboardCodeFromAndroidKeyCode_ChromiumImpl
+#define GetDomKeyFromAndroidEvent GetDomKeyFromAndroidEvent_ChromiumImpl
 #include "ui/events/keycodes/keyboard_code_conversion_android.cc"
+#undef GetDomKeyFromAndroidEvent
 #undef KeyboardCodeFromAndroidKeyCode
 
 #include <android/keycodes.h>
 
 namespace ui {
+
+DomKey GetDomKeyFromAndroidEvent(int keycode, int unicode_character) {
+  // Android TV and Google TV certification require the remote's YouTube
+  // button to be a global key that launches the app, so it normally never
+  // reaches us. Operator devices may instead send KEYCODE_VIDEO_APP_1 to the
+  // focused YouTube window. Deliver it the same way Starboard platforms deliver
+  // kSbKeyLaunchThisApplication, so the web app sees one "YouTube key" on
+  // every platform.
+  if (keycode == AKEYCODE_VIDEO_APP_1 && unicode_character == 0) {
+    return DomKey::LAUNCH_THIS_APPLICATION;
+  }
+  return GetDomKeyFromAndroidEvent_ChromiumImpl(keycode, unicode_character);
+}
 
 KeyboardCode KeyboardCodeFromAndroidKeyCode(int keycode) {
   switch (keycode) {
