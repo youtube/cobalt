@@ -132,7 +132,7 @@ Only the first and the last layer are written by hand for an interface. Only the
 ### 3.1 Instances and threads
 - An *instance* is one guest module that the host has instantiated (chapter 14). It has one memory (R14.1).
 - An instance runs on one thread, the *instance's thread*: imports, exports and callbacks all run on it (R7.14). Host code on another thread posts a task to the instance's thread (R16.7, R16.23).
-- *Informative.* In Cobalt, script in a dedicated worker asks for an instance, with `CobaltWebAssembly.instantiate()`, and a thread has one instance at a time. Script keeps the instance alive: the instance is dead once script has let go of it and the engine has collected it, and it is gone when the worker ends. Part IV of the engine binding document describes this.
+- *Informative.* In Cobalt, script in a dedicated worker asks for an instance, with `CobaltWebAssembly.instantiate()`, and a thread has one instance at a time. Cobalt keeps the instance alive, whether or not script holds it: the instance is gone when the worker ends. Part IV of the engine binding document describes this.
 
 ### 3.2 When each function may be called
 
@@ -1214,7 +1214,7 @@ A *fault* is a guest bug that the host detects. There are four:
 
 Host code can also report a guest bug that it finds in its own function, with `Fault()` of `WasmEnv`. The instance then ends as it does for one of the four.
 
-- **R15.1** A fault is unrecoverable. The host shuts the instance down: the instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault, and `MarkDead()` does the first step of R15.7 for an instance that ends with no fault (E4.5 of the engine binding document). Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
+- **R15.1** A fault is unrecoverable. The host shuts the instance down: the instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault: it does the first step of R15.7 (E4.5 of the engine binding document). Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
 - **R15.2** The call that causes a fault is itself handled as a call on a dead instance (R15.5), if the host binding finds the fault before it calls the host's function: the address of an argument (R12.9), or one of the cases of `take`. A fault inside the host's function comes after that: an address that is stored in memory, when host code reads what it refers to (R12.9), `AddResource()` on an instance that has 65,536 resources (R16.45), or a call of `Fault()`. The instance is dead from the moment of the fault (R15.1), but R15.5 can't hold for the call that is running: the host's function was called, it runs to its end, and the import returns what the function returns. What the function wrote to the guest's memory stays there. From the fault on, every string and every array that the function reads in the guest's memory through a `guest::` type is empty (R16.36).
 - **R15.3** If the instance dies during a call from host to guest, because the guest traps or because a call it makes is a fault, the host code that made the call receives the zero value, whatever the guest returns.
 - **R15.4** The *zero value* is 0 for an integer type, 0.0 for a float type, false for `bool`, and the value 0 for an enum. A function whose result is `void` just returns. For an enum this is the one exception to R6.10: the value 0 is sent whether or not the enum declares it.
@@ -1223,9 +1223,9 @@ Host code can also report a guest bug that it finds in its own function, with `F
 An instance is *dead* once the host has shut it down, after a fault or for any other reason.
 - **R15.5** On a dead instance, every import, `take` included, does nothing: the host's function is not called, and nothing is written to the guest's memory. If the call returns, it returns the zero value.
 - **R15.6** The host MUST NOT call an export or run a callback of a dead instance. Host code that tries to gets the zero value.
-- **R15.7** An instance ends when a fault is reported, when the engine has collected the instance, or when its env is destroyed. The host ends it in two steps:
+- **R15.7** An instance ends when a fault is reported, or when its env is destroyed. The host ends it in two steps:
   1. *At once.* The instance is dead: every `WasmEnvPtr` to it is null (R16.6), and the payload of a call in progress is dropped.
-  2. *Later.* The host tells every resource of the instance that the instance has ended, and then destroys the resources (R16.48). It does this once, on the instance's thread, in a task of its own. The first step can happen inside an import, inside a call from host to guest, or while the engine collects garbage, and this step does not run there. If the env is destroyed first, with or without the first step before it, the env does this step when it is destroyed.
+  2. *Later.* The host tells every resource of the instance that the instance has ended, and then destroys the resources (R16.48). It does this once, on the instance's thread, in a task of its own. The first step can happen inside an import, or inside a call from host to guest, and this step does not run there. If the env is destroyed first, with or without the first step before it, the env does this step when it is destroyed.
 
   Between the two steps the resources still exist, and the instance is dead: a callback that a resource runs does nothing (R16.21).
 

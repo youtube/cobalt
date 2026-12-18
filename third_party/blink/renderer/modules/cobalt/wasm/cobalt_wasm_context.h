@@ -37,9 +37,8 @@ class ScriptState;
 //
 // The env is created when script asks for an instance. It is destroyed when
 // the context is destroyed, which is when the worker ends, or when the
-// instantiation fails. Script decides how long the instance lives: when V8
-// has collected the instance, the env is dead, and stays here until the
-// context is destroyed.
+// instantiation fails. The env keeps the instance alive, so the instance
+// lives until then: script does not end it by letting go of it.
 class MODULES_EXPORT CobaltWasmContext final
     : public GarbageCollected<CobaltWasmContext>,
       public Supplement<ExecutionContext>,

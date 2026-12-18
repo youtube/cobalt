@@ -15,7 +15,6 @@
 #include "cobalt/wasm/v8/v8_wasm_env.h"
 
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "base/check.h"
@@ -29,7 +28,6 @@
 #include "v8/include/v8-template.h"
 #include "v8/include/v8-value.h"
 #include "v8/include/v8-wasm.h"
-#include "v8/include/v8-weak-callback-info.h"
 
 namespace cobalt::wasm {
 
@@ -125,26 +123,11 @@ bool V8WasmEnv::Attach(v8::Local<v8::Object> instance, std::string* error) {
   if (!AttachExports(exports.As<v8::Object>(), error)) {
     return false;
   }
+  // The env keeps the instance alive from now on, until it is destroyed.
   instance_.Reset(isolate_, instance);
-  instance_.SetWeak(this, &V8WasmEnv::OnInstanceCollected,
-                    v8::WeakCallbackType::kParameter);
   // The instance is ready: from now on the guest may call its imports
   // (R14.7), and the host can call the exports.
   return true;
-}
-
-// static
-void V8WasmEnv::OnInstanceCollected(
-    const v8::WeakCallbackInfo<V8WasmEnv>& info) {
-  // This runs inside a garbage collection of V8, so it must not call into
-  // V8, except to reset the handle. MarkDead() is support code, and does
-  // not.
-  V8WasmEnv* env = info.GetParameter();
-  env->instance_.Reset();
-  // No guest code can run any more: the instance is dead. This is not a
-  // fault. The handles to the export functions are empty now, and nothing
-  // uses them on a dead instance.
-  env->MarkDead();
 }
 
 V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
@@ -189,8 +172,6 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
       return false;
     }
     exports_[i].Reset(isolate_, function.As<v8::Function>());
-    // Weak: a function keeps its instance alive, and the env must not.
-    exports_[i].SetWeak();
   }
   return true;
 }
@@ -229,7 +210,7 @@ V8WasmEnv::ExportCall::ExportCall(WasmEnv& env, V8Export index)
           static_cast<V8WasmEnv&>(env).exports_[static_cast<size_t>(index)].Get(
               isolate_)) {
   DCHECK(env_);
-  // The function is there as long as the instance is not dead.
+  // The function is there once the exports are attached.
   DCHECK(!function_.IsEmpty());
 }
 
@@ -243,21 +224,23 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
                                     v8::MicrotasksScope::kDoNotRunMicrotasks);
   v8::TryCatch try_catch(isolate_);
   v8::MaybeLocal<v8::Value> result =
-      function_->Call(context_, v8::Undefined(isolate_),
+      function_->Call(isolate_, context_, v8::Undefined(isolate_),
                       static_cast<int>(args.size()), args.data());
-  if (!env_) {
-    // The instance is dead or gone: a call that the guest made was a fault,
-    // or the env was destroyed.
-    return {};
-  }
   if (try_catch.HasCaught()) {
     // The guest trapped, or V8 could not convert an argument to the type
-    // that the guest module has for it. Either is a fault.
-    V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-    env.trap_message_ = ExceptionText(isolate_, try_catch);
-    env.Fault();
+    // that the guest module has for it. Either is a fault. The env is looked
+    // for only here: the instance can be dead or gone already, if a call
+    // that the guest made was a fault, or the env was destroyed.
+    if (env_) {
+      V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
+      env.trap_message_ = ExceptionText(isolate_, try_catch);
+      env.Fault();
+    }
     return {};
   }
+  // The guest returned. The instance can be dead or gone all the same: a
+  // fault in an import does not throw. This function does not look: a caller
+  // that uses the value, or the env, does.
   return result;
 }
 
@@ -269,13 +252,16 @@ void V8WasmEnv::ExportCall::WrongResult() {
 }
 
 void V8WasmEnv::ExportCall::Run(base::span<v8::Local<v8::Value>> args) {
-  std::ignore = Call(args);
+  // An export with no result: what the guest returned is not looked at.
+  Call(args);
 }
 
 uint32_t V8WasmEnv::ExportCall::RunI32(base::span<v8::Local<v8::Value>> args) {
   v8::Local<v8::Value> value;
   uint32_t result = 0;
-  if (Call(args).ToLocal(&value) && !ResultFromV8(value, &result)) {
+  // The zero value if the instance is dead or gone after the call (R15.3):
+  // Call() has not looked.
+  if (Call(args).ToLocal(&value) && env_ && !ResultFromV8(value, &result)) {
     WrongResult();
   }
   return result;
@@ -284,7 +270,8 @@ uint32_t V8WasmEnv::ExportCall::RunI32(base::span<v8::Local<v8::Value>> args) {
 uint64_t V8WasmEnv::ExportCall::RunI64(base::span<v8::Local<v8::Value>> args) {
   v8::Local<v8::Value> value;
   uint64_t result = 0;
-  if (Call(args).ToLocal(&value) && !ResultFromV8(value, &result)) {
+  // As in RunI32().
+  if (Call(args).ToLocal(&value) && env_ && !ResultFromV8(value, &result)) {
     WrongResult();
   }
   return result;
@@ -293,7 +280,8 @@ uint64_t V8WasmEnv::ExportCall::RunI64(base::span<v8::Local<v8::Value>> args) {
 float V8WasmEnv::ExportCall::RunF32(base::span<v8::Local<v8::Value>> args) {
   v8::Local<v8::Value> value;
   float result = 0;
-  if (Call(args).ToLocal(&value) && !ResultFromV8(value, &result)) {
+  // As in RunI32().
+  if (Call(args).ToLocal(&value) && env_ && !ResultFromV8(value, &result)) {
     WrongResult();
   }
   return result;
@@ -302,7 +290,8 @@ float V8WasmEnv::ExportCall::RunF32(base::span<v8::Local<v8::Value>> args) {
 double V8WasmEnv::ExportCall::RunF64(base::span<v8::Local<v8::Value>> args) {
   v8::Local<v8::Value> value;
   double result = 0;
-  if (Call(args).ToLocal(&value) && !ResultFromV8(value, &result)) {
+  // As in RunI32().
+  if (Call(args).ToLocal(&value) && env_ && !ResultFromV8(value, &result)) {
     WrongResult();
   }
   return result;
