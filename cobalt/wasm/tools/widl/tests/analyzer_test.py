@@ -529,7 +529,7 @@ class LayoutAndSignatureTests(unittest.TestCase):
     self.assertTrue(demo.symbols['exp_plain_struct'].has_payload)
     self.assertTrue(demo.symbols['exp_fixed_array'].has_payload)
 
-  def test_usage_collection_received_passed_and_taken(self):
+  def test_usage_collection_taken_passed_and_sent(self):
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
              'enum ImportResult { B = 0 };\n'
@@ -552,10 +552,57 @@ class LayoutAndSignatureTests(unittest.TestCase):
     other_if = mod.interface('other')
     demo_if = mod.interface('demo')
 
-    self.assertEqual([d.name for d in demo_if.received_structs], ['StructIn'])
     self.assertEqual([d.name for d in demo_if.taken_callbacks], ['RemoteCb'])
     # `StructCb` is passed to guest via `RemoteCb`, which `demo::call` takes.
     self.assertEqual([d.name for d in demo_if.passed_structs], ['StructCb'])
+    # A callback type sends `StructCb`. Only an import receives `StructIn`.
+    self.assertTrue(other_if.symbols['StructCb'].is_sent)
+    self.assertFalse(other_if.symbols['StructIn'].is_sent)
+
+  def test_is_sent_of_an_indirect_struct(self):
+    # A struct is sent if an export or a callback type has it in a
+    # parameter, also inside an array or another struct, and also a
+    # callback type that no import takes, or one of another interface.
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'struct Leaf { string s; };\n'
+             'struct InExport { Leaf leaf; };\n'
+             'struct InArray { string s; };\n'
+             'struct InField { string s; };\n'
+             'struct Outer { ARRAY(InField) items; };\n'
+             'struct OnlyReceived { string s; Leaf leaf; };\n'
+             'struct Unused { string s; };\n'
+             'struct Plain { uint32_t n; };\n'
+             '}\n')
+    demo = ('#include "other.widl"\n'
+            'interface demo {\n'
+            'struct InUntakenCb { string s; };\n'
+            'typedef void UntakenCb(InUntakenCb x, other::Plain p);\n'
+            'typedef void TakenCb(other::Outer outer);\n'
+            'MODULE_IMPORT void imp(other::OnlyReceived r, TakenCb cb);\n'
+            'MODULE_EXPORT void exp(other::InExport x,\n'
+            '                       ARRAY(other::InArray) xs);\n'
+            '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    symbols = dict(mod.interface('other').symbols)
+    symbols.update(mod.interface('demo').symbols)
+    self.assertEqual(
+        {
+            name: symbols[name].is_sent
+            for name in symbols
+            if symbols[name].kind == 'struct'
+        }, {
+            'Leaf': True,
+            'InExport': True,
+            'InArray': True,
+            'InField': True,
+            'Outer': True,
+            'OnlyReceived': False,
+            'Unused': False,
+            'Plain': False,
+            'InUntakenCb': True,
+        })
 
 
 class NameResolutionAndRulesTest(unittest.TestCase):
@@ -689,19 +736,39 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     self.assertEqual([d.rule for d in rep2.diagnostics], ['R5.19'])
 
   def test_r5_18_rejects_colliding_cpp_glue_locals(self):
-    bad_idl = (
-        '#include "runtime.widl"\n'
-        'interface demo {\n'
-        'struct BadWire { ARRAY(string) wire; };\n'
-        'typedef void BadCb(ARRAY(string) id);\n'
-        'MODULE_IMPORT bool imp_result(string result);\n'
-        'MODULE_IMPORT void imp_wire(ARRAY(string) p, uint32_t* p_wire);\n'
-        'MODULE_EXPORT void exp_payload(ARRAY(string) payload);\n'
-        'MODULE_IMPORT void imp_idx(ARRAY(string) i0);\n'
-        '}\n')
+    bad_idl = ('#include "runtime.widl"\n'
+               'interface demo {\n'
+               'enum Mode { A = 0 };\n'
+               'struct BadGuest { ARRAY(string) guest; };\n'
+               'typedef void BadCb(ARRAY(string) id);\n'
+               'MODULE_IMPORT bool imp_result(string result);\n'
+               'MODULE_IMPORT void imp_loop(ARRAY(Mode) modes, string e0);\n'
+               'MODULE_EXPORT void exp_payload(ARRAY(string) payload);\n'
+               'MODULE_EXPORT void exp_idx(ARRAY(string) i0);\n'
+               '}\n')
     mod, rep = testing_util.analyze_idl(bad_idl)
     self.assertIsNone(mod)
     self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 6)
+    # The raw function of an import has one variable for a parameter, and
+    # no loop over an array but for the DCHECKs of plain elements. So the
+    # names that the copy of an array had once are free in an import, and
+    # so are those of the function that read a struct.
+    good_idl = (
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'enum Mode { A = 0 };\n'
+        'typedef ARRAY(string) Row;\n'
+        'struct Note { ARRAY(string) wire; string i0; Mode mode; };\n'
+        'MODULE_IMPORT void imp_wire(ARRAY(string) p, uint32_t* p_wire,\n'
+        '                            string p_data);\n'
+        'MODULE_IMPORT void imp_idx(ARRAY(string) i0, ARRAY(Row) q, Size q1,\n'
+        '                           string i1);\n'
+        'MODULE_IMPORT void imp_notes(ARRAY(Note) notes, string e0,\n'
+        '                             Note guest);\n'
+        'MODULE_IMPORT void imp_out(ARRAY(Mode)* modes, string e0);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(good_idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
 
   def test_r5_18_result_local_only_in_a_function_with_a_result(self):
     # A function with a result keeps it in `result_`: a parameter that gets
@@ -785,8 +852,11 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     mod, rep = testing_util.analyze_idl('\n'.join(lines) + '\n')
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     demo = mod.interface('demo')
-    self.assertEqual(len(demo.received_structs), 1050 + 29)
     self.assertEqual(len(demo.passed_structs), 29)
+    # The export sends the structs of `D28`. Only the import has `S1049`.
+    self.assertEqual(
+        sorted(d.name for d in demo.of_kind('struct') if d.is_sent),
+        sorted(f'D{i}' for i in range(29)))
 
 
 class ModelCommentsAndEncodingTests(unittest.TestCase):

@@ -53,7 +53,7 @@ void cobalt_buffer_store_destroy(const WasmEnvPtr& env,
 uint32_t cobalt_buffer_store_add_buffers(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle store_handle,
-    base::span<const CobaltBufferStoreBuffer> buffers,
+    base::span<const guest::CobaltBufferStoreBuffer> buffers,
     base::span<CobaltBufferStoreBufferId> ids) {
   const base::WeakPtr<BufferStore> store =
       BufferStore::GetBufferStore(*env, store_handle);

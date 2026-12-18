@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Generated from buffer_store.widl. The raw ABI of the interface
-// `buffer_store` (Part III): the raw function of each import and export, and
-// the wire struct of each indirect struct. Do not edit.
+// `buffer_store` (Part III): the raw function of each import and export. Do
+// not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
@@ -22,26 +22,11 @@
 #ifndef COBALT_WASM_GEN_HOST_BUFFER_STORE_RAW_H_
 #define COBALT_WASM_GEN_HOST_BUFFER_STORE_RAW_H_
 
-#include <stddef.h>
 #include <stdint.h>
 
 #include "cobalt/wasm/host/core/wasm_env.h"
-#include "cobalt/wasm/host/core/wire.h"
 
-namespace cobalt::wasm {
-
-namespace wire {
-
-struct CobaltBufferStoreBuffer {
-  Pair data;
-};
-static_assert(sizeof(CobaltBufferStoreBuffer) == 8 &&
-              alignof(CobaltBufferStoreBuffer) == 4);
-static_assert(offsetof(CobaltBufferStoreBuffer, data) == 0);
-
-}  // namespace wire
-
-namespace raw {
+namespace cobalt::wasm::raw {
 
 // Imports: the glue defines these.
 uint32_t cobalt_buffer_store_create(WasmEnv& env, uint32_t max_size);
@@ -59,7 +44,6 @@ void cobalt_buffer_store_remove_buffers(WasmEnv& env,
 uint32_t cobalt_buffer_store_get_bytes_in_use(WasmEnv& env,
                                               uint32_t buffer_store);
 
-}  // namespace raw
-}  // namespace cobalt::wasm
+}  // namespace cobalt::wasm::raw
 
 #endif  // COBALT_WASM_GEN_HOST_BUFFER_STORE_RAW_H_

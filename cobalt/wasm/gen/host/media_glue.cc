@@ -36,12 +36,10 @@ uint32_t cobalt_media_can_play_mime_and_key_system(WasmEnv& env,
                                                    uint32_t key_system,
                                                    uint32_t key_system_len) {
   DCHECK(env.BeginImport());
-  std::string_view mime_;
-  if (!env.GuestString(mime, mime_len, &mime_)) {
-    return 0;
-  }
-  std::string_view key_system_;
-  if (!env.GuestString(key_system, key_system_len, &key_system_)) {
+  const std::string_view mime_ = env.GuestString(mime, mime_len);
+  const std::string_view key_system_ =
+      env.GuestString(key_system, key_system_len);
+  if (env.is_dead()) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_can_play_mime_and_key_system(
@@ -57,12 +55,10 @@ uint32_t cobalt_media_can_change_type(WasmEnv& env,
                                       uint32_t new_mime,
                                       uint32_t new_mime_len) {
   DCHECK(env.BeginImport());
-  std::string_view current_mime_;
-  if (!env.GuestString(current_mime, current_mime_len, &current_mime_)) {
-    return 0;
-  }
-  std::string_view new_mime_;
-  if (!env.GuestString(new_mime, new_mime_len, &new_mime_)) {
+  const std::string_view current_mime_ =
+      env.GuestString(current_mime, current_mime_len);
+  const std::string_view new_mime_ = env.GuestString(new_mime, new_mime_len);
+  if (env.is_dead()) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_can_change_type(
@@ -86,8 +82,9 @@ uint32_t cobalt_media_get_audio_configuration(WasmEnv& env,
                                               uint32_t output_index,
                                               uint32_t configuration) {
   DCHECK(env.BeginImport());
-  CobaltMediaAudioConfiguration* configuration_;
-  if (!env.GuestValue(configuration, &configuration_)) {
+  CobaltMediaAudioConfiguration* configuration_ =
+      env.GuestValue<CobaltMediaAudioConfiguration>(configuration);
+  if (env.is_dead()) {
     return 0;
   }
   const bool result_ = cobalt::wasm::cobalt_media_get_audio_configuration(

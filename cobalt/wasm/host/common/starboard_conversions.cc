@@ -27,6 +27,10 @@ std::string ToCString(std::string_view text) {
   return std::string(text);
 }
 
+std::string ToCString(guest::string_view text) {
+  return ToCString(text.get());
+}
+
 std::string FromSbString(const char* text) {
   if (!text || !base::IsStringUTF8AllowingNoncharacters(text)) {
     return std::string();
@@ -92,25 +96,31 @@ void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
   base::span(to->custom_primary_matrix).copy_from(from.custom_primary_matrix);
 }
 
-bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
+bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
                        size_t sample_size,
                        SbDrmSampleInfo* to,
                        std::vector<SbDrmSubSampleMapping>* subsample_mapping) {
+  // Read once: a size of `from` is what the guest says, and what get() gives
+  // is empty after a fault.
+  const base::span<const uint8_t> initialization_vector =
+      from.initialization_vector.get();
+  const base::span<const uint8_t> key_id = from.key_id.get();
   // The Android code of Starboard has the two numbers of the pattern as ints.
   if (!base::IsValueInRangeForNumericType<int32_t>(
           from.encryption_pattern.crypt_byte_block) ||
       !base::IsValueInRangeForNumericType<int32_t>(
           from.encryption_pattern.skip_byte_block) ||
-      from.initialization_vector.empty() ||
-      from.initialization_vector.size() > sizeof(to->initialization_vector) ||
-      from.key_id.empty() || from.key_id.size() > sizeof(to->identifier)) {
+      initialization_vector.empty() ||
+      initialization_vector.size() > sizeof(to->initialization_vector) ||
+      key_id.empty() || key_id.size() > sizeof(to->identifier)) {
     return false;
   }
   // Starboard reads the bytes of the sample as the subsamples say, with no
   // check of its own: together they have to be the bytes of the sample.
   subsample_mapping->clear();
   size_t bytes_left = sample_size;
-  for (const CobaltDrmSubSampleMapping& mapping : from.subsample_mapping) {
+  for (const CobaltDrmSubSampleMapping& mapping :
+       from.subsample_mapping.get()) {
     if (mapping.clear_byte_count < 0 || mapping.encrypted_byte_count < 0) {
       return false;
     }
@@ -142,12 +152,11 @@ bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
   // Starboard takes an initialization vector of 16 bytes, as the MSE path
   // gives it. A shorter one, as of 8 bytes, is filled with zeros: the rest of
   // the array is 0 already.
-  base::span(to->initialization_vector)
-      .copy_prefix_from(from.initialization_vector);
+  base::span(to->initialization_vector).copy_prefix_from(initialization_vector);
   to->initialization_vector_size =
       static_cast<int>(sizeof(to->initialization_vector));
-  base::span(to->identifier).copy_prefix_from(from.key_id);
-  to->identifier_size = static_cast<int>(from.key_id.size());
+  base::span(to->identifier).copy_prefix_from(key_id);
+  to->identifier_size = static_cast<int>(key_id.size());
   to->subsample_count = static_cast<int32_t>(subsample_mapping->size());
   to->subsample_mapping = subsample_mapping->data();
   return true;

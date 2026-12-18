@@ -283,6 +283,10 @@ class StructDecl(Decl):
   size = 0
   align = 1
   is_plain = True
+  # For an indirect struct: whether an export or a callback type of any
+  # interface sends it, in a parameter or inside one. The host binding then
+  # also has the struct that host code fills (R16.9).
+  is_sent = False
 
 
 class TypedefDecl(Decl):
@@ -350,11 +354,9 @@ class Interface:
     self.has_bad_name = False
     self.decls = []  # in the order of the IDL file
     self.symbols = {}  # name -> Decl
-    # For the C++ glue (R16.36, R16.39, R16.41), in the order of `order`:
-    # the indirect structs that an import receives, the callback types
-    # that an import takes, and the indirect structs that an export or
-    # one of these callback types passes.
-    self.received_structs = []
+    # For the C++ glue (R16.39, R16.41), in the order of `order`: the
+    # callback types that an import takes, and the indirect structs that an
+    # export or one of these callback types passes.
     self.taken_callbacks = []
     self.passed_structs = []
 

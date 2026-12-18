@@ -31,7 +31,7 @@
 #include <array>
 #include <string_view>
 
-#include "base/containers/span.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -494,22 +494,35 @@ inline constexpr bool IsValid(const CobaltMediaColorMetadata& value) {
          IsValid(value.matrix) && IsValid(value.range);
 }
 
+namespace guest {
+
 // What the decoder or the player needs to know of a video stream.
 struct CobaltMediaVideoStreamInfo {
   CobaltMediaVideoCodec codec;
   // The mime of the stream. Empty if it is not known, or if `codec` is NONE.
-  std::string_view mime;
+  string_view mime;
   // The most that the app will ask for, in the form of the mime parameters
   // of can_play_mime_and_key_system(): "width=1920; height=1080;
   // framerate=15;". The app gives no stream beyond it, so the platform can
   // set up a cheaper pipeline. Empty if it is not known.
-  std::string_view max_video_capabilities;
+  string_view max_video_capabilities;
   // The size of a frame, in pixels. It changes only on a key frame.
   int32_t frame_width;
   int32_t frame_height;
   // Given on the frames where it can have changed, such as key frames.
   CobaltMediaColorMetadata color_metadata;
 };
+static_assert(sizeof(CobaltMediaVideoStreamInfo) == 168 &&
+              alignof(CobaltMediaVideoStreamInfo) == 4);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, codec) == 0);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, mime) == 4);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, max_video_capabilities) ==
+              12);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, frame_width) == 20);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, frame_height) == 24);
+static_assert(offsetof(CobaltMediaVideoStreamInfo, color_metadata) == 28);
+
+}  // namespace guest
 
 // The audio configuration of one audio output.
 struct CobaltMediaAudioConfiguration {
@@ -537,19 +550,32 @@ inline constexpr bool IsValid(const CobaltMediaAudioConfiguration& value) {
   return IsValid(value.connector) && IsValid(value.coding_type);
 }
 
+namespace guest {
+
 // What the decoder or the player needs to know of an audio stream.
 struct CobaltMediaAudioStreamInfo {
   CobaltMediaAudioCodec codec;
   // The mime of the stream. Empty if it is not known, or if `codec` is NONE.
-  std::string_view mime;
+  string_view mime;
   // 1 for mono, 2 for stereo.
   uint32_t number_of_channels;
   uint32_t samples_per_second;
   // The bit depth, such as 8 or 16.
   uint32_t bits_per_sample;
   // The AudioSpecificConfig of ISO/IEC 14496-3, section 1.6.2.1.
-  base::span<const uint8_t> audio_specific_config;
+  span<const uint8_t> audio_specific_config;
 };
+static_assert(sizeof(CobaltMediaAudioStreamInfo) == 32 &&
+              alignof(CobaltMediaAudioStreamInfo) == 4);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, codec) == 0);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, mime) == 4);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, number_of_channels) == 12);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, samples_per_second) == 16);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, bits_per_sample) == 20);
+static_assert(offsetof(CobaltMediaAudioStreamInfo, audio_specific_config) ==
+              24);
+
+}  // namespace guest
 
 // Imports: the host implements these.
 

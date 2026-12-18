@@ -101,7 +101,7 @@ class BufferStore final : public WasmResource {
 
   // The imports of buffer_store.widl, one for one. An add stops at the first
   // buffer that the store has no room or no slot for, or that is empty.
-  uint32_t AddBuffers(base::span<const CobaltBufferStoreBuffer> buffers,
+  uint32_t AddBuffers(base::span<const guest::CobaltBufferStoreBuffer> buffers,
                       base::span<CobaltBufferStoreBufferId> ids);
   void RemoveBuffers(base::span<const CobaltBufferStoreBufferId> buffers);
   int32_t GetBytesInUse() const;

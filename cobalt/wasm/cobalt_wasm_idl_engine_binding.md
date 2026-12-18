@@ -110,7 +110,7 @@ This document uses the terms of the specification (2.2 of the specification), am
 ### 4.1 The env
 
 - **E4.1** The engine layer defines one class that is derived from `WasmEnv` (16.2 of the specification): the *env class*. There is one object of it, the *env*, for each instance. The `WasmEnv&` of a raw function is that object: the engine layer and the engine binding MAY cast it.
-- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestBytes()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
+- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
 - **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave. Nothing reads the guest's memory outside an import.
 - **E4.5** An instance becomes dead (chapter 15 of the specification) in one of two ways, each a call on the instance's thread:
@@ -148,7 +148,7 @@ This document uses the terms of the specification (2.2 of the specification), am
   1. It finds the env of the instance whose guest code made the call: `WasmEnv::ForImport()` of the support code gives it. That is the env of the current thread whose instance is alive, `WasmEnv::Current()`: a thread has one at a time. If the memory of the instance is not fixed, `ForImport()` also asks where it is now (E4.4).
   2. If there is none, it does not call the raw function, and returns the zero value (R15.4, R15.5). There is none if the thread has no env, and once the instance is dead or the env is destroyed.
   3. Otherwise it calls the import's raw function (R16.29) with the env and the Wasm arguments, and returns its result.
-- **E5.3** A binding function passes each Wasm value as it is, in the C++ type that R16.27 gives. It checks no value. All checks of an import are in its raw function (R12.9).
+- **E5.3** A binding function passes each Wasm value as it is, in the C++ type that R16.27 gives. It checks no value. The checks of the arguments of an import are in its raw function (R12.9).
 - **E5.4** While a binding function runs, the engine is in the middle of a call that the guest made. A binding function, and what it calls, MUST NOT run guest code (R7.15). An engine can limit further what may run then (as V8 does: chapter 10).
 
 *Example.* The binding function that V8 calls from the guest's compiled code for the import `set_timer` of `system`, from `cobalt/wasm/gen/v8/v8_import_binding.cc`, with comments added:
@@ -561,7 +561,7 @@ Cobalt keeps the rules of this document for the imports of the `cobalt_` namespa
 
 If the instantiation fails, the env is destroyed, and the promise is rejected. Script can then call `instantiate()` again on the same thread.
 
-Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` calls `WebAssembly.instantiate` of the context, and reads the `exports` of the instance, and script can replace both. The host stays safe either way: it checks every address that the guest passes (R12.9), and the kind of every result that it reads (E6.2).
+Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` calls `WebAssembly.instantiate` of the context, and reads the `exports` of the instance, and script can replace both. The host stays safe either way: it checks every address of the guest before it reads or writes there (R12.9), and the kind of every result that it reads (E6.2).
 
 ## 14. One instance for each thread
 
@@ -709,7 +709,7 @@ The files of the host side, and who writes each. The paths are those of the `#in
 
 | Path | Content | Written by | Defined in |
 |---|---|---|---|
-| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `Arena`, `Payload`, the checked access to the guest's memory, `wire::Pair`, and the raw function of the import `take` | hand | 16.2 of the specification |
+| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `Arena`, `Payload`, the checked access to the guest's memory, the `guest::` types of a string and an array, and the raw function of the import `take` | hand | 16.2 of the specification |
 | `cobalt/wasm/gen/host/` | the generated host binding: `<interface>_host.h`, `<interface>_raw.h` and `<interface>_glue.cc` of each interface, and `sources.gni`, the list of these files | the IDL generator | 16.1 of the specification |
 | `cobalt/wasm/gen/host/binding_description.json` | the binding description | the IDL generator | chapter 3 |
 | `cobalt/wasm/v8/` | the engine layer for V8: `v8_wasm_env.h`, `v8_wasm_env.cc` and `v8_wasm_values.h` | hand | chapters 8 to 11 |

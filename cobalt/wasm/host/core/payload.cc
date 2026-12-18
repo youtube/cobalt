@@ -40,7 +40,7 @@ void* Payload::AllocateHeader(uint32_t header_size) {
 
 void* Payload::AllocateArray(size_t count,
                              size_t element_size,
-                             wire::Pair* pair) {
+                             guest::Pair* pair) {
   if (count == 0) {
     *pair = {0, 0};
     return nullptr;
@@ -55,7 +55,7 @@ void* Payload::AllocateArray(size_t count,
   return elements;
 }
 
-wire::Pair Payload::AppendString(std::string_view text) {
+guest::Pair Payload::AppendString(std::string_view text) {
   // The caller guarantees valid UTF-8 (R6.27). Noncharacters are valid.
   DCHECK(base::IsStringUTF8AllowingNoncharacters(text));
   if (text.empty()) {
@@ -66,9 +66,9 @@ wire::Pair Payload::AppendString(std::string_view text) {
   return {segment.offset, segment.size};
 }
 
-wire::Pair Payload::AppendArray(const void* elements,
-                                size_t count,
-                                size_t element_size) {
+guest::Pair Payload::AppendArray(const void* elements,
+                                 size_t count,
+                                 size_t element_size) {
   if (count == 0) {
     return {0, 0};
   }

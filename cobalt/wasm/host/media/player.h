@@ -168,8 +168,8 @@ class Player final : public WasmResource,
   // NONE, or if the codec of one is not a codec of the enum.
   static CobaltPlayerOutputMode GetPreferredOutputMode(
       SbDrmSystem sb_drm_system,
-      const CobaltMediaAudioStreamInfo& audio_stream_info,
-      const CobaltMediaVideoStreamInfo& video_stream_info,
+      const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+      const guest::CobaltMediaVideoStreamInfo& video_stream_info,
       CobaltPlayerOutputMode output_mode);
 
   // Asks Starboard for a player. `env` is not null, and `store` is a buffer
@@ -182,18 +182,18 @@ class Player final : public WasmResource,
   // they are the guest's, and are read only in the constructor. If is_valid()
   // is true, the caller gives the object to that env at once, with
   // AddResource().
-  Player(
-      const WasmEnvPtr& env,
-      base::WeakPtr<BufferStore> store,
-      SbDrmSystem sb_drm_system,
-      uint32_t video_surface_id,
-      const CobaltMediaAudioStreamInfo& audio_stream_info,
-      const CobaltMediaVideoStreamInfo& video_stream_info,
-      CobaltPlayerOutputMode output_mode,
-      base::span<const CobaltPlayerExperimentalFeature> experimental_features,
-      CobaltPlayerDecoderStatusCallback decoder_status_callback,
-      CobaltPlayerStatusCallback status_callback,
-      CobaltPlayerErrorCallback error_callback);
+  Player(const WasmEnvPtr& env,
+         base::WeakPtr<BufferStore> store,
+         SbDrmSystem sb_drm_system,
+         uint32_t video_surface_id,
+         const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+         const guest::CobaltMediaVideoStreamInfo& video_stream_info,
+         CobaltPlayerOutputMode output_mode,
+         base::span<const guest::CobaltPlayerExperimentalFeature>
+             experimental_features,
+         CobaltPlayerDecoderStatusCallback decoder_status_callback,
+         CobaltPlayerStatusCallback status_callback,
+         CobaltPlayerErrorCallback error_callback);
   // Destroys the SbPlayer: no callback of Starboard comes after that.
   ~Player() override;
 
@@ -205,12 +205,16 @@ class Player final : public WasmResource,
   // the guest gave, and calls Starboard. One that can't do what it is asked
   // does nothing, and so does each of them if is_valid() is false.
   void Seek(int64_t seek_to_timestamp);
-  void UpdateAudioStreamInfo(const CobaltMediaAudioStreamInfo& stream_info);
-  void UpdateVideoStreamInfo(const CobaltMediaVideoStreamInfo& stream_info);
+  void UpdateAudioStreamInfo(
+      const guest::CobaltMediaAudioStreamInfo& stream_info);
+  void UpdateVideoStreamInfo(
+      const guest::CobaltMediaVideoStreamInfo& stream_info);
   // A sample that can't be written is an error of the player, and the
   // samples after it are not looked at.
-  void WriteAudioSamples(base::span<const CobaltPlayerAudioSample> samples);
-  void WriteVideoSamples(base::span<const CobaltPlayerVideoSample> samples);
+  void WriteAudioSamples(
+      base::span<const guest::CobaltPlayerAudioSample> samples);
+  void WriteVideoSamples(
+      base::span<const guest::CobaltPlayerVideoSample> samples);
   void WriteEndOfStream(CobaltMediaType media_type);
   // Nothing once the web player has said where the video is: it places the
   // player from then on.

@@ -1045,17 +1045,16 @@ class Analyzer:
   # name of a parameter or a field (R16.34 to R16.41).
 
   @staticmethod
-  def _array_locals(name, type_, is_import):
-    """For an array whose elements are not plain: the variables at each
-        depth, and the indexes of the loops."""
+  def _array_locals(name, type_):
+    """For an array whose elements are not plain, in a function that builds
+        a payload: the variables at each depth, and the indexes of the
+        loops."""
     names = []
     indexes = []
     depth = 0
     type_ = m.strip(type_)
     while m.is_var_array(type_) and not m.is_plain(type_.element):
       level = str(depth) if depth else ''
-      if is_import:
-        names += ['%s_wire%s_' % (name, level), '%s_data%s_' % (name, level)]
       names.append('%s%s_' % (name, level))
       indexes.append('i%d_' % depth)
       type_ = m.strip(type_.element)
@@ -1064,8 +1063,9 @@ class Analyzer:
 
   @staticmethod
   def _enum_loop_locals(type_):
-    """For an array that holds an enum: the variables of the loops of its
-        DCHECKs (R16.43), one for each depth of arrays."""
+    """For a fixed-size array, or an array of plain elements, that holds an
+        enum: the variables of the loops of its DCHECKs (R16.43), one for
+        each depth of arrays."""
     names = []
     depth = 0
     type_ = m.strip(type_)
@@ -1075,28 +1075,29 @@ class Analyzer:
       depth += 1
     return names if names and m.holds_enum(type_) else []
 
-  def _check_locals(self, fixed, members, mode, what):
+  def _check_locals(self, fixed, members, is_import, what):
     """R5.18: no two local variables of one function of the C++ glue have
         the same name. `fixed` are the names that the function always has,
-        and `members` its parameters, or the fields of its struct. `mode` is
-        'import' for the raw function of an import, 'guest_value' for the
-        GuestValue overload of a struct, and 'payload' for a function that
-        builds a payload. Returns whether the names are all different."""
+        and `members` its parameters, or the fields of its struct. The
+        function is the raw function of an import, or one that builds a
+        payload."""
     taken = {}
     indexes = set()
     for member in members:
       type_ = member.type
-      if m.is_var_array(type_) and not m.is_plain(m.strip(type_).element):
-        names, loops = self._array_locals(member.name, type_, mode != 'payload')
+      names = []
+      if is_import:
+        if (member.is_star or m.is_enum(type_) or
+            not (m.is_callback(type_) or m.is_scalar(type_))):
+          names = [member.name + '_']
+        # An array is given as it is in memory, with no loop over it,
+        # unless its elements are plain.
+        if not member.is_star and m.is_plain(
+            m.strip(type_).element if m.is_var_array(type_) else type_):
+          indexes.update(self._enum_loop_locals(type_))
+      elif m.is_var_array(type_) and not m.is_plain(m.strip(type_).element):
+        names, loops = self._array_locals(member.name, type_)
         indexes.update(loops)
-      elif mode == 'import' and (
-          member.is_star or m.is_enum(type_) or
-          not (m.is_callback(type_) or m.is_scalar(type_))):
-        names = [member.name + '_']
-      else:
-        names = []
-      if mode == 'guest_value' or (mode == 'import' and not member.is_star):
-        indexes.update(self._enum_loop_locals(type_))
       for name in names:
         if name in fixed or name in taken:
           self.reporter.error(
@@ -1105,7 +1106,7 @@ class Analyzer:
               "'%s': one for '%s', and one %s" %
               (what, name, member.name, 'of its own'
                if name in fixed else "for '%s'" % taken[name].name))
-          return False
+          return
         taken[name] = member
     for name in sorted(indexes):
       if name in taken:
@@ -1114,8 +1115,7 @@ class Analyzer:
             "the C++ glue of %s would have a variable named '%s' "
             "for '%s', and the index of a loop of that name" %
             (what, name, taken[name].name))
-        return False
-    return True
+        return
 
   def _check_glue_locals(self):
     for interface in self.model.interfaces:
@@ -1125,16 +1125,15 @@ class Analyzer:
           # A function with a result keeps it in `result_`.
           fixed = ['result_'] if decl.result is not None else []
           if decl.kind == 'import':
-            self._check_locals(fixed, decl.params, 'import', what)
+            self._check_locals(fixed, decl.params, True, what)
             continue
           fixed += ['instance_', 'payload_', 'header_']
           if decl.kind == 'callback type':
             fixed += ['env_', 'id_']
-          self._check_locals(fixed, decl.params, 'payload', what)
+          self._check_locals(fixed, decl.params, False, what)
         elif decl.kind == 'struct' and not decl.is_plain:
-          # Its GuestValue overload, and its ToWire.
-          if self._check_locals(['in_'], decl.fields, 'guest_value', what):
-            self._check_locals(['wire_'], decl.fields, 'payload', what)
+          # Its ToGuest.
+          self._check_locals(['guest_'], decl.fields, False, what)
 
   def _collect_usage(self):
     """What the glue of each interface needs."""
@@ -1154,20 +1153,25 @@ class Analyzer:
     def in_order(decls):
       return sorted(decls, key=lambda decl: decl.order)
 
+    sent = set()
     for interface in self.model.interfaces:
-      received, taken, passed = set(), set(), set()
+      taken, passed = set(), set()
       for decl in interface.imports:
         for param in decl.params:
           if m.is_callback(param.type):
             taken.add(m.strip(param.type).decl)
-          else:
-            indirect_structs(param.type, received)
       for decl in interface.exports + in_order(taken):
         for param in decl.params:
           indirect_structs(param.type, passed)
-      interface.received_structs = in_order(received)
       interface.taken_callbacks = in_order(taken)
       interface.passed_structs = in_order(passed)
+      # Host code can name every callback type, also one that no import
+      # takes: its type is written with the structs that host code fills.
+      for decl in interface.exports + interface.of_kind('callback type'):
+        for param in decl.params:
+          indirect_structs(param.type, sent)
+    for decl in sent:
+      decl.is_sent = True
 
   def analyze(self, support_modules=DEFAULT_SUPPORT_MODULES):
     for file in self.model.files:

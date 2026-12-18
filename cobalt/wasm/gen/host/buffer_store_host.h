@@ -36,10 +36,12 @@
 #ifndef COBALT_WASM_GEN_HOST_BUFFER_STORE_HOST_H_
 #define COBALT_WASM_GEN_HOST_BUFFER_STORE_HOST_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "base/containers/span.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -53,12 +55,19 @@ using CobaltBufferStoreBufferId = uint32_t;
 // Not the id of a buffer.
 inline constexpr uint32_t COBALT_BUFFER_STORE_INVALID_BUFFER_ID = 0;
 
+namespace guest {
+
 // A buffer that the app adds.
 struct CobaltBufferStoreBuffer {
   // The bytes of the buffer. The store copies them in add_buffers(): the app
   // can free its data when the call returns.
-  base::span<const uint8_t> data;
+  span<const uint8_t> data;
 };
+static_assert(sizeof(CobaltBufferStoreBuffer) == 8 &&
+              alignof(CobaltBufferStoreBuffer) == 4);
+static_assert(offsetof(CobaltBufferStoreBuffer, data) == 0);
+
+}  // namespace guest
 
 // Imports: the host implements these.
 
@@ -90,7 +99,7 @@ void cobalt_buffer_store_destroy(const WasmEnvPtr& env,
 uint32_t cobalt_buffer_store_add_buffers(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle buffer_store,
-    base::span<const CobaltBufferStoreBuffer> buffers,
+    base::span<const guest::CobaltBufferStoreBuffer> buffers,
     base::span<CobaltBufferStoreBufferId> ids);
 
 // Takes buffers out of the store: the app has no more use for them. Their

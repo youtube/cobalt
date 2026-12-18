@@ -37,10 +37,11 @@ CobaltRuntimeHandle cobalt_player_create(
     CobaltRuntimeHandle buffer_store,
     CobaltRuntimeHandle drm_system,
     uint32_t video_surface_id,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode,
-    base::span<const CobaltPlayerExperimentalFeature> experimental_features,
+    base::span<const guest::CobaltPlayerExperimentalFeature>
+        experimental_features,
     CobaltPlayerDecoderStatusCallback decoder_status_callback,
     CobaltPlayerStatusCallback status_callback,
     CobaltPlayerErrorCallback error_callback) {
@@ -51,8 +52,8 @@ CobaltRuntimeHandle cobalt_player_create(
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle drm_system,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode) {
   NOTIMPLEMENTED_LOG_ONCE();
   return COBALT_PLAYER_OUTPUT_MODE_INVALID;
@@ -71,14 +72,14 @@ void cobalt_player_seek(const WasmEnvPtr& env,
 void cobalt_player_update_audio_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    const CobaltMediaAudioStreamInfo& stream_info) {
+    const guest::CobaltMediaAudioStreamInfo& stream_info) {
   NOTIMPLEMENTED_LOG_ONCE();
 }
 
 void cobalt_player_update_video_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    const CobaltMediaVideoStreamInfo& stream_info) {
+    const guest::CobaltMediaVideoStreamInfo& stream_info) {
   NOTIMPLEMENTED_LOG_ONCE();
 }
 
@@ -86,7 +87,7 @@ void cobalt_player_update_video_stream_info(
 void cobalt_player_write_audio_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    base::span<const CobaltPlayerAudioSample> samples) {
+    base::span<const guest::CobaltPlayerAudioSample> samples) {
   NOTIMPLEMENTED_LOG_ONCE();
 }
 
@@ -94,7 +95,7 @@ void cobalt_player_write_audio_samples(
 void cobalt_player_write_video_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    base::span<const CobaltPlayerVideoSample> samples) {
+    base::span<const guest::CobaltPlayerVideoSample> samples) {
   NOTIMPLEMENTED_LOG_ONCE();
 }
 

@@ -26,6 +26,7 @@
 
 #include "base/check.h"
 #include "base/containers/span.h"
+#include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -47,15 +48,15 @@ namespace cobalt::wasm {
 // of a sample in 16 bits: a larger number becomes the largest that it has.
 // The other values are those of the guest.
 struct AudioStreamInfo {
-  explicit AudioStreamInfo(const CobaltMediaAudioStreamInfo& from)
+  explicit AudioStreamInfo(const guest::CobaltMediaAudioStreamInfo& from)
       : codec(static_cast<SbMediaAudioCodec>(from.codec)),
         mime(ToCString(from.mime)),
         number_of_channels(
             base::saturated_cast<uint16_t>(from.number_of_channels)),
         samples_per_second(from.samples_per_second),
         bits_per_sample(base::saturated_cast<uint16_t>(from.bits_per_sample)),
-        audio_specific_config(from.audio_specific_config.begin(),
-                              from.audio_specific_config.end()) {}
+        audio_specific_config(
+            base::ToVector(from.audio_specific_config.get())) {}
 
   SbMediaAudioCodec codec;
   std::string mime;
@@ -67,7 +68,7 @@ struct AudioStreamInfo {
 
 // The same for video.
 struct VideoStreamInfo {
-  explicit VideoStreamInfo(const CobaltMediaVideoStreamInfo& from)
+  explicit VideoStreamInfo(const guest::CobaltMediaVideoStreamInfo& from)
       : codec(static_cast<SbMediaVideoCodec>(from.codec)),
         mime(ToCString(from.mime)),
         max_video_capabilities(ToCString(from.max_video_capabilities)),
@@ -115,7 +116,7 @@ struct PlayerSample {
 // An audio sample: a PlayerSample, and the durations that are discarded.
 // `buffer` is the buffer that the sample of the guest names.
 struct AudioSampleInfo : PlayerSample {
-  AudioSampleInfo(const CobaltPlayerAudioSample& from,
+  AudioSampleInfo(const guest::CobaltPlayerAudioSample& from,
                   scoped_refptr<BufferStore::Buffer> buffer)
       : PlayerSample(std::move(buffer), from.timestamp),
         discarded_duration_from_front(from.discarded_duration_from_front),
@@ -129,13 +130,15 @@ struct AudioSampleInfo : PlayerSample {
 // data. The sample of the guest has at most one side data, of the one type
 // that there is.
 struct VideoSampleInfo : PlayerSample {
-  VideoSampleInfo(const CobaltPlayerVideoSample& from,
+  VideoSampleInfo(const guest::CobaltPlayerVideoSample& from,
                   scoped_refptr<BufferStore::Buffer> buffer)
       : PlayerSample(std::move(buffer), from.timestamp),
         is_key_frame(from.is_key_frame) {
-    if (!from.side_data.empty()) {
-      side_data.assign(from.side_data[0].data.begin(),
-                       from.side_data[0].data.end());
+    const base::span<const guest::CobaltPlayerSampleSideData> all_side_data =
+        from.side_data.get();
+    if (!all_side_data.empty()) {
+      const base::span<const uint8_t> data = all_side_data[0].data.get();
+      side_data.assign(data.begin(), data.end());
       sb_side_data = {kMatroskaBlockAdditional, side_data.data(),
                       side_data.size()};
     }
@@ -171,7 +174,7 @@ namespace {
 // Cobalt has, the settings of h5vcc.settings, are not added. Does nothing on
 // a platform without the extension.
 void SetExperimentalFeaturesForCurrentThread(
-    base::span<const CobaltPlayerExperimentalFeature> features) {
+    base::span<const guest::CobaltPlayerExperimentalFeature> features) {
   const auto* api = static_cast<
       const StarboardExtensionExperimentalFeaturesConfigurationApi*>(
       SbSystemGetExtension(
@@ -188,7 +191,7 @@ void SetExperimentalFeaturesForCurrentThread(
   keys.reserve(features.size());
   std::vector<StarboardExperimentalFeatureEntry> entries;
   entries.reserve(features.size());
-  for (const CobaltPlayerExperimentalFeature& feature : features) {
+  for (const guest::CobaltPlayerExperimentalFeature& feature : features) {
     keys.push_back(ToCString(feature.key));
     entries.push_back({keys.back().c_str(), feature.value});
   }
@@ -200,7 +203,7 @@ void SetExperimentalFeaturesForCurrentThread(
 // Gives `sample` the DRM info of the sample of the guest: `drm_info` has one
 // element if the sample is encrypted, and none if it is not. False if
 // Starboard can't be given it.
-bool SetDrmInfo(base::span<const CobaltDrmSampleInfo> drm_info,
+bool SetDrmInfo(base::span<const guest::CobaltDrmSampleInfo> drm_info,
                 PlayerSample* sample) {
   if (drm_info.empty()) {
     return true;
@@ -377,8 +380,8 @@ bool PlayerStream<StreamInfo, SampleInfo>::DeallocateSample(
 // static
 CobaltPlayerOutputMode Player::GetPreferredOutputMode(
     SbDrmSystem sb_drm_system,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode) {
   // A playback has audio or video.
   const bool has_audio =
@@ -406,18 +409,18 @@ CobaltPlayerOutputMode Player::GetPreferredOutputMode(
       GetSbPlayerInterface()->GetPreferredOutputMode(&param));
 }
 
-Player::Player(
-    const WasmEnvPtr& env,
-    base::WeakPtr<BufferStore> store,
-    SbDrmSystem sb_drm_system,
-    uint32_t video_surface_id,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
-    CobaltPlayerOutputMode output_mode,
-    base::span<const CobaltPlayerExperimentalFeature> experimental_features,
-    CobaltPlayerDecoderStatusCallback decoder_status_callback,
-    CobaltPlayerStatusCallback status_callback,
-    CobaltPlayerErrorCallback error_callback)
+Player::Player(const WasmEnvPtr& env,
+               base::WeakPtr<BufferStore> store,
+               SbDrmSystem sb_drm_system,
+               uint32_t video_surface_id,
+               const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+               const guest::CobaltMediaVideoStreamInfo& video_stream_info,
+               CobaltPlayerOutputMode output_mode,
+               base::span<const guest::CobaltPlayerExperimentalFeature>
+                   experimental_features,
+               CobaltPlayerDecoderStatusCallback decoder_status_callback,
+               CobaltPlayerStatusCallback status_callback,
+               CobaltPlayerErrorCallback error_callback)
     : WasmResource(kType),
       HostPlayerClient(video_surface_id),
       task_runner_(env->task_runner()),
@@ -611,7 +614,7 @@ void Player::Seek(int64_t seek_to_timestamp) {
 }
 
 void Player::UpdateAudioStreamInfo(
-    const CobaltMediaAudioStreamInfo& stream_info) {
+    const guest::CobaltMediaAudioStreamInfo& stream_info) {
   // A stream that the player was made with stays, and no stream comes later:
   // the new stream info has a codec, and the player has the stream. A player
   // that is destroyed has no stream. The platform is not asked whether it
@@ -627,7 +630,7 @@ void Player::UpdateAudioStreamInfo(
 
 // As UpdateAudioStreamInfo().
 void Player::UpdateVideoStreamInfo(
-    const CobaltMediaVideoStreamInfo& stream_info) {
+    const guest::CobaltMediaVideoStreamInfo& stream_info) {
   VideoStreamInfo info(stream_info);
   if (!video_stream_ || info.codec == kSbMediaVideoCodecNone) {
     LOG(ERROR) << "player: the player can't take the video stream info: it "
@@ -643,7 +646,7 @@ void Player::UpdateVideoStreamInfo(
 }
 
 void Player::WriteAudioSamples(
-    base::span<const CobaltPlayerAudioSample> samples) {
+    base::span<const guest::CobaltPlayerAudioSample> samples) {
   if (!is_valid()) {
     return;
   }
@@ -654,7 +657,7 @@ void Player::WriteAudioSamples(
   // A sample that can't be written is an error of the player: it takes no
   // more, and gives Starboard nothing more, also not the samples before that
   // one.
-  for (const CobaltPlayerAudioSample& sample : samples) {
+  for (const guest::CobaltPlayerAudioSample& sample : samples) {
     if (!audio_stream_ || audio_stream_->has_eos()) {
       ReportError(
           "an audio sample is written to a player that has no "
@@ -674,7 +677,7 @@ void Player::WriteAudioSamples(
       return;
     }
     auto written = std::make_unique<AudioSampleInfo>(sample, std::move(buffer));
-    if (!SetDrmInfo(sample.drm_info, written.get())) {
+    if (!SetDrmInfo(sample.drm_info.get(), written.get())) {
       ReportError("the DRM info of an audio sample is not valid.");
       return;
     }
@@ -685,7 +688,7 @@ void Player::WriteAudioSamples(
 }
 
 void Player::WriteVideoSamples(
-    base::span<const CobaltPlayerVideoSample> samples) {
+    base::span<const guest::CobaltPlayerVideoSample> samples) {
   if (!is_valid()) {
     return;
   }
@@ -695,7 +698,7 @@ void Player::WriteVideoSamples(
   }
   // As in WriteAudioSamples(): a sample that can't be written is an error of
   // the player.
-  for (const CobaltPlayerVideoSample& sample : samples) {
+  for (const guest::CobaltPlayerVideoSample& sample : samples) {
     if (!video_stream_ || video_stream_->has_eos()) {
       ReportError(
           "a video sample is written to a player that has no "
@@ -715,15 +718,17 @@ void Player::WriteVideoSamples(
       return;
     }
     // It takes at most one side data, of the one type that there is.
-    if (sample.side_data.size() > 1 ||
-        (!sample.side_data.empty() &&
-         sample.side_data[0].side_data_type !=
+    const base::span<const guest::CobaltPlayerSampleSideData> side_data =
+        sample.side_data.get();
+    if (side_data.size() > 1 ||
+        (!side_data.empty() &&
+         side_data[0].side_data_type !=
              COBALT_PLAYER_SAMPLE_SIDE_DATA_TYPE_MATROSKA_BLOCK_ADDITIONAL)) {
       ReportError("the side data of a video sample is not valid.");
       return;
     }
     auto written = std::make_unique<VideoSampleInfo>(sample, std::move(buffer));
-    if (!SetDrmInfo(sample.drm_info, written.get())) {
+    if (!SetDrmInfo(sample.drm_info.get(), written.get())) {
       ReportError("the DRM info of a video sample is not valid.");
       return;
     }

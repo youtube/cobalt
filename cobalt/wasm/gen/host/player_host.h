@@ -49,6 +49,7 @@
 #include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -189,15 +190,23 @@ static_assert(offsetof(CobaltPlayerInfo, dropped_video_frames) == 52);
 static_assert(offsetof(CobaltPlayerInfo, corrupted_video_frames) == 56);
 static_assert(offsetof(CobaltPlayerInfo, playback_rate) == 64);
 
+namespace guest {
+
 // A setting of the platform that is tried out, for one player: an
 // experimental feature. `key` is its name, such as
 // "Media.EnableFlushDuringSeek": the names are those of the platform, and
 // they come and go with its versions. `value` is 1 to turn on a feature that
 // is on or off, and else the number of the feature.
 struct CobaltPlayerExperimentalFeature {
-  std::string_view key;
-  int64_t value;
+  string_view key;
+  alignas(8) int64_t value;
 };
+static_assert(sizeof(CobaltPlayerExperimentalFeature) == 16 &&
+              alignof(CobaltPlayerExperimentalFeature) == 8);
+static_assert(offsetof(CobaltPlayerExperimentalFeature, key) == 0);
+static_assert(offsetof(CobaltPlayerExperimentalFeature, value) == 8);
+
+}  // namespace guest
 
 // Where the side data of a sample comes from.
 enum CobaltPlayerSampleSideDataType : uint32_t {
@@ -216,11 +225,17 @@ inline constexpr bool IsValid(CobaltPlayerSampleSideDataType value) {
   return false;
 }
 
+namespace guest {
+
 // Side data of a video sample: binary data that comes with it.
 struct CobaltPlayerSampleSideData {
   CobaltPlayerSampleSideDataType side_data_type;
-  base::span<const uint8_t> data;
+  span<const uint8_t> data;
 };
+static_assert(sizeof(CobaltPlayerSampleSideData) == 12 &&
+              alignof(CobaltPlayerSampleSideData) == 4);
+static_assert(offsetof(CobaltPlayerSampleSideData, side_data_type) == 0);
+static_assert(offsetof(CobaltPlayerSampleSideData, data) == 4);
 
 // An audio sample: a whole audio frame.
 struct CobaltPlayerAudioSample {
@@ -228,15 +243,24 @@ struct CobaltPlayerAudioSample {
   // player.
   CobaltBufferStoreBufferId buffer;
   // The timestamp of the sample, in microseconds.
-  int64_t timestamp;
+  alignas(8) int64_t timestamp;
   // How much of the sample is not played, at its start and at its end, in
   // microseconds.
-  int64_t discarded_duration_from_front;
-  int64_t discarded_duration_from_back;
+  alignas(8) int64_t discarded_duration_from_front;
+  alignas(8) int64_t discarded_duration_from_back;
   // What decrypts the sample: one element if the sample is encrypted, and
   // none if it is not.
-  base::span<const CobaltDrmSampleInfo> drm_info;
+  span<const CobaltDrmSampleInfo> drm_info;
 };
+static_assert(sizeof(CobaltPlayerAudioSample) == 40 &&
+              alignof(CobaltPlayerAudioSample) == 8);
+static_assert(offsetof(CobaltPlayerAudioSample, buffer) == 0);
+static_assert(offsetof(CobaltPlayerAudioSample, timestamp) == 8);
+static_assert(offsetof(CobaltPlayerAudioSample,
+                       discarded_duration_from_front) == 16);
+static_assert(offsetof(CobaltPlayerAudioSample, discarded_duration_from_back) ==
+              24);
+static_assert(offsetof(CobaltPlayerAudioSample, drm_info) == 32);
 
 // A video sample: a sequence of whole NAL units.
 struct CobaltPlayerVideoSample {
@@ -244,17 +268,26 @@ struct CobaltPlayerVideoSample {
   // player.
   CobaltBufferStoreBufferId buffer;
   // The timestamp of the sample, in microseconds.
-  int64_t timestamp;
+  alignas(8) int64_t timestamp;
   // Whether the sample is a key frame. An AVC key frame starts with the SPS
   // and PPS NAL units.
   bool is_key_frame;
   // The side data of the sample: one element if the sample has side data,
   // and none if it has not. The player copies it in write_video_samples().
-  base::span<const CobaltPlayerSampleSideData> side_data;
+  span<const CobaltPlayerSampleSideData> side_data;
   // What decrypts the sample: one element if the sample is encrypted, and
   // none if it is not.
-  base::span<const CobaltDrmSampleInfo> drm_info;
+  span<const CobaltDrmSampleInfo> drm_info;
 };
+static_assert(sizeof(CobaltPlayerVideoSample) == 40 &&
+              alignof(CobaltPlayerVideoSample) == 8);
+static_assert(offsetof(CobaltPlayerVideoSample, buffer) == 0);
+static_assert(offsetof(CobaltPlayerVideoSample, timestamp) == 8);
+static_assert(offsetof(CobaltPlayerVideoSample, is_key_frame) == 16);
+static_assert(offsetof(CobaltPlayerVideoSample, side_data) == 20);
+static_assert(offsetof(CobaltPlayerVideoSample, drm_info) == 28);
+
+}  // namespace guest
 
 // Not used right now: the player never runs it. The player takes samples
 // ahead of time, and gives them to its decoders by itself when they ask.
@@ -329,10 +362,11 @@ CobaltRuntimeHandle cobalt_player_create(
     CobaltRuntimeHandle buffer_store,
     CobaltRuntimeHandle drm_system,
     uint32_t video_surface_id,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode,
-    base::span<const CobaltPlayerExperimentalFeature> experimental_features,
+    base::span<const guest::CobaltPlayerExperimentalFeature>
+        experimental_features,
     CobaltPlayerDecoderStatusCallback decoder_status_callback,
     CobaltPlayerStatusCallback status_callback,
     CobaltPlayerErrorCallback error_callback);
@@ -349,8 +383,8 @@ CobaltRuntimeHandle cobalt_player_create(
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle drm_system,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode);
 
 // Destroys a player, with everything that it has. No callback of the player
@@ -384,7 +418,7 @@ void cobalt_player_seek(const WasmEnvPtr& env,
 void cobalt_player_update_audio_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    const CobaltMediaAudioStreamInfo& stream_info);
+    const guest::CobaltMediaAudioStreamInfo& stream_info);
 
 // Tells the player the stream of the video samples that are written from now
 // on, as update_audio_stream_info() does for audio.
@@ -393,7 +427,7 @@ void cobalt_player_update_audio_stream_info(
 void cobalt_player_update_video_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    const CobaltMediaVideoStreamInfo& stream_info);
+    const guest::CobaltMediaVideoStreamInfo& stream_info);
 
 // Writes audio samples to the player. The player puts them after the audio
 // samples that it has still to play, in the order of `samples`. Each sample
@@ -411,7 +445,7 @@ void cobalt_player_update_video_stream_info(
 void cobalt_player_write_audio_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    base::span<const CobaltPlayerAudioSample> samples);
+    base::span<const guest::CobaltPlayerAudioSample> samples);
 
 // Writes video samples to the player, as write_audio_samples() does for
 // audio. The player also has an error if the `side_data` of a sample has
@@ -421,7 +455,7 @@ void cobalt_player_write_audio_samples(
 void cobalt_player_write_video_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
-    base::span<const CobaltPlayerVideoSample> samples);
+    base::span<const guest::CobaltPlayerVideoSample> samples);
 
 // Tells the player that the stream of `media_type` has no more samples
 // after those that were written: the player takes no more of them. A call

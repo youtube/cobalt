@@ -6,6 +6,6 @@
 interface r5_18_import_enum_local {
 enum Mode { A = 0 };
 struct Box { Mode mode; };
-MODULE_IMPORT void f(ARRAY(string) a, Mode a_wire);
+MODULE_IMPORT bool f(Mode result);
 MODULE_IMPORT void g(ARRAY(Box) boxes, string e0);
 }

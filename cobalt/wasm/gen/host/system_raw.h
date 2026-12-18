@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // Generated from system.widl. The raw ABI of the interface `system`
-// (Part III): the raw function of each import and export, and the wire struct
-// of each indirect struct. Do not edit.
+// (Part III): the raw function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.

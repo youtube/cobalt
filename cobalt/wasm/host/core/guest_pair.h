@@ -12,20 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef COBALT_WASM_HOST_CORE_WIRE_H_
-#define COBALT_WASM_HOST_CORE_WIRE_H_
+#ifndef COBALT_WASM_HOST_CORE_GUEST_PAIR_H_
+#define COBALT_WASM_HOST_CORE_GUEST_PAIR_H_
 
 #include <stddef.h>
 #include <stdint.h>
 
-// The types of the namespace `wire` are data as it is stored in the guest's
-// memory and in a payload (chapter 11). This file has the one that every
-// interface shares. The wire structs of an interface are generated, in its
-// `<interface>_raw.h` (R16.31).
+// The types of the namespace `guest` are data as it is stored in the guest's
+// memory and in a payload (chapter 11). This file has the one that needs
+// nothing else: a payload is built with it. `guest.h` has the typed ones,
+// which host code reads. The structs of an interface are generated, in its
+// `<interface>_host.h` (R16.31).
 
-namespace cobalt::wasm::wire {
+namespace cobalt::wasm::guest {
 
-// A string or a variable-length array, as it is stored in memory (11.3).
+// A string or a variable-length array, as it is stored in memory (11.3),
+// with no type for what it refers to.
 struct Pair {
   uint32_t address;  // In a payload: an offset from the start of the payload.
   uint32_t count;
@@ -36,6 +38,6 @@ static_assert(alignof(Pair) == 4);
 static_assert(offsetof(Pair, address) == 0);
 static_assert(offsetof(Pair, count) == 4);
 
-}  // namespace cobalt::wasm::wire
+}  // namespace cobalt::wasm::guest
 
-#endif  // COBALT_WASM_HOST_CORE_WIRE_H_
+#endif  // COBALT_WASM_HOST_CORE_GUEST_PAIR_H_
