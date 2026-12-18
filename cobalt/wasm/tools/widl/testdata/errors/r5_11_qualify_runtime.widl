@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.11]
+#include "runtime.widl"
+interface r5_11_qualify_runtime {
+MODULE_IMPORT void resize(runtime::Size s);
+}

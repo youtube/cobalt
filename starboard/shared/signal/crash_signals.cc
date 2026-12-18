@@ -19,6 +19,7 @@
 #include "starboard/common/log.h"
 #include "starboard/configuration.h"
 #include "starboard/shared/signal/signal_internal.h"
+#include "starboard/shared/starboard/application.h"
 #include "starboard/system.h"
 
 namespace starboard {
@@ -47,9 +48,18 @@ void Quit(int signal_id) {
   ::raise(SIGQUIT);
 }
 
+// Note: SIGHUP/SIGINT/SIGTERM stay unblocked on threads other than
+// SignalHandlTh to keep ownership separate from suspend_signals.cc. Delivery
+// to a thread already holding Application::lifecycle_inject_mutex_ (or
+// QueueApplication's event_queue_ mutex) therefore remains a pre-existing
+// async-signal-safety hazard.
 void Stop(int signal_id) {
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
   LogSignalCaught(signal_id);
-  SbSystemRequestStop(0);
+  if (app) {
+    SbSystemRequestStop(0);
+  }
 }
 
 }  // namespace

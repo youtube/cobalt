@@ -306,11 +306,6 @@ int32_t PopulateOptions(int32_t initial_options,
                mojom::kURLLoadOptionSendSSLInfoForCertificateError;
   }
 
-#if BUILDFLAG(IS_COBALT)
-  options |= mojom::kURLLoadOptionUseHeaderClient;
-  options |= mojom::kURLLoadOptionAsCorsPreflight;
-#endif
-
   return options;
 }
 

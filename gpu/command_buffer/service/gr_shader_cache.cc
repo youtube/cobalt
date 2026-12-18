@@ -46,10 +46,11 @@ GrShaderCache::GrShaderCache(size_t max_cache_size_bytes, Client* client)
     : cache_size_limit_(max_cache_size_bytes),
       store_(Store::NO_AUTO_EVICT),
       client_(client),
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
       defer_disk_writes_(
           base::FeatureList::IsEnabled(features::kCobaltGpuShaderDiskCache)),
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
       enable_vk_pipeline_cache_(
           base::FeatureList::IsEnabled(features::kEnableVkPipelineCache)) {
   if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
@@ -96,11 +97,12 @@ sk_sp<SkData> GrShaderCache::load(const SkData& key) {
     // creation.
     need_store_pipeline_cache_ = true;
   }
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   if (defer_disk_writes_ && !it->second.pending_disk_write) {
     it->second.pending_disk_touch = true;
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
   WriteToDisk(it->first, &it->second);
   return it->second.data;
 }
@@ -194,13 +196,14 @@ void GrShaderCache::PurgeMemory(
 
   cache_size_limit_ = gpu::UpdateShaderCacheSizeOnMemoryPressure(
       cache_size_limit_, memory_pressure_level);
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Deferred disk writes would be lost with the evicted entries, so write the
   // pending entries first.
   if (defer_disk_writes_ && curr_size_bytes_ > cache_size_limit_) {
     FlushPendingDiskWritesLocked();
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
   EnforceLimits(0u);
 
   cache_size_limit_ = original_limit;
@@ -241,12 +244,12 @@ void GrShaderCache::WriteToDisk(const CacheKey& key, CacheData* data) {
 
   // Only cache the shader on disk if this client id is permitted.
 #if BUILDFLAG(IS_COBALT)
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
   // Keep the entry pending; FlushPendingDiskWrites() writes it later.
   if (defer_disk_writes_) {
     return;
   }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
   // In Cobalt, we bypass this restriction and allow caching unless
   // the process explicitly specifies the 'incognito' flag.
   if (base::CommandLine::ForCurrentProcess()->HasSwitch("incognito")) {
@@ -263,7 +266,7 @@ void GrShaderCache::WriteToDisk(const CacheKey& key, CacheData* data) {
   client_->StoreShader(encoded_key, MakeString(data->data.get()));
 }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 void GrShaderCache::FlushPendingDiskWrites() {
   // |defer_disk_writes_| is const, so checking it before taking the lock keeps
   // the feature-off path (the control arm) from doing anything on the idle and
@@ -299,7 +302,8 @@ void GrShaderCache::FlushPendingDiskWritesLocked() {
                          MakeString(data.data.get()));
   }
 }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
 void GrShaderCache::EnforceLimits(size_t size_needed) {
   lock_.AssertAcquired();

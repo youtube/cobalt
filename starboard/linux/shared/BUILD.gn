@@ -161,6 +161,7 @@ static_library("starboard_platform_sources") {
     "//starboard/shared/signal/suspend_signals.h",
     "//starboard/shared/signal/system_request_conceal.cc",
     "//starboard/shared/signal/system_request_freeze.cc",
+    "//starboard/shared/signal/system_request_freeze.h",
     "//starboard/shared/starboard/application.cc",
     "//starboard/shared/starboard/audio_sink/audio_sink_create.cc",
     "//starboard/shared/starboard/audio_sink/audio_sink_destroy.cc",
@@ -250,7 +251,6 @@ static_library("starboard_platform_sources") {
 
   configs += [
     "//starboard/build/config:starboard_implementation",
-    "//third_party/dav1d:public_dav1d_config",
     "//third_party/de265_includes",
     "//third_party/pulseaudio_includes",
   ]
@@ -260,7 +260,13 @@ static_library("starboard_platform_sources") {
     "//starboard/shared/starboard/media:media_util",
     "//starboard/shared/starboard/player/filter:filter_based_player_sources",
   ]
-  deps = []
+  deps = [
+    "//starboard/egl_and_gles",
+    "//starboard/shared/starboard/player:video_dmp",
+    "//third_party/dav1d",
+    "//third_party/libvpx",
+  ]
+
   if (is_internal_build) {
     sources += [
       "//internal/starboard/linux/shared/internal/oemcrypto_engine_device_properties_linux.cc",
@@ -309,21 +315,37 @@ static_library("starboard_platform_sources") {
   }
 }
 
+executable("suspend_signals_test_helper") {
+  testonly = true
+
+  sources = [ "//starboard/shared/signal/suspend_signals_test_helper.cc" ]
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+
+  deps = [
+    ":starboard_platform",
+    "//starboard:starboard_group",
+  ]
+}
+
 source_set("starboard_platform_tests") {
   testonly = true
 
   sources = media_tests_sources + player_tests_sources + [
               "//starboard/linux/shared/low_memory_kill_test.cc",
               "//starboard/shared/ffmpeg/ffmpeg_audio_decoder_test.cc",
+              "//starboard/shared/signal/system_request_freeze_test.cc",
             ]
 
   configs += [ "//starboard/build/config:starboard_implementation" ]
 
   deps = [
     ":starboard_platform",
-    "//starboard:starboard_with_main",
+    "//starboard:starboard_group",
     "//starboard/shared/starboard/player/filter/testing:test_util",
     "//testing/gmock",
     "//testing/gtest",
   ]
+
+  data_deps = [ ":suspend_signals_test_helper" ]
 }

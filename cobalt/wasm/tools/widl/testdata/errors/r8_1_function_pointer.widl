@@ -1,0 +1,4 @@
+// expect: 3: error: [R8.1]
+interface r8_1_function_pointer {
+typedef void (*cb)(uint32_t x);
+}

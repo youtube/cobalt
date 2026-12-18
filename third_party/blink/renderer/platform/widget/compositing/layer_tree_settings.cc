@@ -164,11 +164,12 @@ size_t GetDefaultMemoryMB() {
 size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
                                         float device_scale_factor,
                                         int physical_memory_mb) {
-  // 64 MB was chosen for a 1080p UI (b/424591313). Larger UIs need
-  // proportionally more tile memory (b/585308137), so step the budget up by
-  // UI resolution: 64 MB up to 1080p, 128 MB up to 1440p, 256 MB above that
-  // (matching the budget used for 4K UI Android TV devices).
-  constexpr size_t kMemoryMB1080p = 64;
+  // Step the budget up by UI resolution; larger UIs need proportionally more
+  // tile memory (b/585308137). The 4K budget matches the one used for 4K UI
+  // Android TV devices. The 1080p budget leaves room for re-rastering the UI
+  // during transitions such as squeezeback, which ran out of tile memory and
+  // flickered at 64 MB (b/568684747).
+  constexpr size_t kMemoryMB1080p = 96;
   constexpr size_t kMemoryMB1440p = 128;
   constexpr size_t kMemoryMB4K = 256;
   constexpr double kPixels1080p = 1920.0 * 1080.0;
@@ -201,6 +202,37 @@ size_t GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
   }
   return std::max(limit_mb, kMemoryMB1080p);
 }
+
+namespace {
+
+// Whether Cobalt caps the GPU tile memory with
+// GetCobaltDefaultGpuMemoryLimitMB() when neither the command line nor the
+// CobaltForceGpuMemAvailable feature sets a limit.
+constexpr bool kCobaltCapsGpuMemoryByDefault =
+#if BUILDFLAG(IS_ANDROIDTV)
+    // Android TV, 32- and 64-bit. Without the cap, Cobalt's low-end device
+    // mode gets Chromium's 96 MB Android budget at every UI resolution, which
+    // is too small for a 4K UI until a server config raises it (b/586564688).
+    true;
+#elif defined(ARCH_CPU_32_BITS)
+    // Other 32-bit platforms, where the address space is constrained.
+    true;
+#else
+    // Other 64-bit platforms keep Chromium's defaults, so that high-end
+    // devices are not capped.
+    false;
+#endif
+
+// Returns the prepaint memory budget set by kCobaltMaxMemoryForPrepaint, as a
+// percentage of the tile memory budget clamped to [0, 100]. Clamped because
+// the setting is a size_t; a negative Finch parameter would otherwise wrap
+// around and remove the soft memory limit entirely.
+size_t GetCobaltMaxMemoryForPrepaintPercentage() {
+  return static_cast<size_t>(std::clamp(
+      base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(), 0, 100));
+}
+
+}  // namespace
 #endif  // BUILDFLAG(IS_COBALT)
 
 // static
@@ -210,10 +242,24 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
     float initial_device_scale_factor) {
   cc::ManagedMemoryPolicy actual = default_policy;
   actual.bytes_limit_when_visible = 0;
-  actual.priority_cutoff_when_visible =
 #if BUILDFLAG(IS_COBALT)
-      gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY;
+  // Prepaint raster needs both a prepaint budget (see
+  // kCobaltMaxMemoryForPrepaint in GenerateLayerTreeSettings()) and a cutoff
+  // that admits prepaint tiles, so the cutoff follows the budget. With a 0%
+  // budget (the default), Cobalt only rasters tiles required for the current
+  // draw (CUTOFF_ALLOW_REQUIRED_ONLY). With a non-zero budget, or when the
+  // feature is disabled and the upstream budget applies, it uses the upstream
+  // CUTOFF_ALLOW_NICE_TO_HAVE.
+  const bool cobalt_disables_prepaint =
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltMaxMemoryForPrepaint) &&
+      GetCobaltMaxMemoryForPrepaintPercentage() == 0;
+  actual.priority_cutoff_when_visible =
+      cobalt_disables_prepaint
+          ? gpu::MemoryAllocation::CUTOFF_ALLOW_REQUIRED_ONLY
+          : gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #else
+  actual.priority_cutoff_when_visible =
       gpu::MemoryAllocation::CUTOFF_ALLOW_NICE_TO_HAVE;
 #endif
 
@@ -235,19 +281,10 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltForceGpuMemAvailable)) {
     force_gpu_mem_mb = base::features::kCobaltForceGpuMemAvailableMb.Get();
-#if defined(ARCH_CPU_32_BITS)
-  } else {
-    // On 32-bit devices (e.g. arm), where the address space is constrained,
-    // cap the GPU tile memory by default. The cap steps up with the UI
-    // resolution and is bounded by device memory: 64 MB up to 1080p, 128 MB up
-    // to 1440p, 256 MB above.
-    // 64-bit devices are excluded to avoid capping high-end devices that
-    // require higher memory budgets for 4K UI rendering. The
-    // CobaltForceGpuMemAvailable Finch feature above overrides this default.
+  } else if (kCobaltCapsGpuMemoryByDefault) {
     force_gpu_mem_mb = base::checked_cast<int>(GetCobaltDefaultGpuMemoryLimitMB(
         initial_screen_size, initial_device_scale_factor,
         base::SysInfo::AmountOfActualPhysicalMemoryMB()));
-#endif  // defined(ARCH_CPU_32_BITS)
   }
   if (force_gpu_mem_mb > 0) {
     actual.bytes_limit_when_visible =
@@ -607,15 +644,16 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // prepaint tiles: it sets the tile manager's soft memory limit (see
   // LayerTreeHostImpl::UpdateTileManagerMemoryPolicy), while tiles required for
   // the current draw (TilePriority::NOW) always use the hard limit. The default
-  // of 0 disables prepaint raster entirely to minimize GPU/tile memory.
-  // Disabling the feature restores the upstream per-platform defaults.
+  // of 0 releases unused tile resources from the resource pool as soon as
+  // possible; together with the CUTOFF_ALLOW_REQUIRED_ONLY cutoff that
+  // GetGpuMemoryPolicy() selects for a 0% budget, it disables prepaint raster
+  // entirely to minimize GPU/tile memory. A non-zero budget also switches the
+  // cutoff to CUTOFF_ALLOW_NICE_TO_HAVE, turning prepaint raster on. Disabling
+  // the feature restores the upstream per-platform defaults.
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltMaxMemoryForPrepaint)) {
-    // Clamp because the setting is a size_t; a negative Finch parameter would
-    // otherwise wrap around and remove the soft memory limit entirely.
-    settings.max_memory_for_prepaint_percentage = static_cast<size_t>(
-        std::clamp(base::features::kCobaltMaxMemoryForPrepaintPercentage.Get(),
-                   0, 100));
+    settings.max_memory_for_prepaint_percentage =
+        GetCobaltMaxMemoryForPrepaintPercentage();
   }
 #endif  // BUILDFLAG(IS_COBALT)
 

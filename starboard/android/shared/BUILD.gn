@@ -29,6 +29,7 @@ assert(is_starboard_toolchain)
 config("starboard_platform_libs") {
   libs = [
     "EGL",
+    "GLESv2",
     "OpenSLES",
     "mediandk",
   ]
@@ -355,6 +356,8 @@ static_library("starboard_platform") {
       "asset_manager.cc",
       "asset_manager.h",
       "elf_loader_file_open.cc",
+      "memory_mapped_file.cc",
+      "memory_mapped_file.h",
       "posix_emu/access.cc",
       "posix_emu/alarm.cc",
       "posix_emu/dirent.cc",
@@ -449,7 +452,7 @@ static_library("test_support") {
     "//starboard/shared/starboard:features_test_util",
     "//testing/gmock",
     "//testing/gtest",
-    "//third_party/jni_zero:jni_zero",
+    "//third_party/jni_zero",
   ]
 
   sources = [
@@ -472,6 +475,8 @@ test("starboard_platform_tests") {
               "audio_renderer_sink_android_test.cc",
               "audio_track_audio_sink_type_test.cc",
               "drm_session_id_mapper_test.cc",
+              "drm_system_test.cc",
+              "file_internal_test.cc",
               "media_capabilities_cache_test.cc",
               "media_codec_decoder_test.cc",
               "media_codec_video_decoder_helpers_test.cc",

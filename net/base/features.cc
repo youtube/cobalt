@@ -814,6 +814,13 @@ const base::FeatureParam<int> kCobaltQuicBrokenMaxDelaySeconds{
     &kCobaltEnableQuic, "CobaltEnableQuic_broken_max_delay_s", 1800};
 const base::FeatureParam<bool> kCobaltQuicMarkBrokenOnBlackhole{
     &kCobaltEnableQuic, "CobaltEnableQuic_mark_broken_on_blackhole", true};
+
+BASE_FEATURE(kCobaltSimpleCacheIndexBound,
+             "CobaltSimpleCacheIndexBound",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+const base::FeatureParam<base::TimeDelta> kCobaltSimpleCacheIndexMaxWriteDelay{
+    &kCobaltSimpleCacheIndexBound,
+    "CobaltSimpleCacheIndexBound_max_write_delay", base::Seconds(30)};
 #endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace net::features

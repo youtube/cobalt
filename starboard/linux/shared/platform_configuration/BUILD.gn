@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/sanitizers/sanitizers.gni")
 import("//starboard/build/config/sanitizers.gni")
 
 config("compiler_flags") {
@@ -104,7 +105,7 @@ config("compiler_flags") {
   ]
   cflags_c += [ "-std=c11" ]
 
-  if (use_asan) {
+  if (is_asan) {
     cflags += [
       "-fsanitize=address",
       "-fno-omit-frame-pointer",
@@ -120,7 +121,7 @@ config("compiler_flags") {
       defines += [ "ASAN_SYMBOLIZER_PATH=\"" +
                    rebase_path(asan_symbolizer_path, "") + "\"" ]
     }
-  } else if (use_tsan) {
+  } else if (is_tsan) {
     cflags += [
       "-fsanitize=thread",
       "-fno-omit-frame-pointer",

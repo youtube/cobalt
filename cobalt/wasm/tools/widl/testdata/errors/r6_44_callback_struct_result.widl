@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.44]
+#include "runtime.widl"
+interface r6_44_callback_struct_result {
+typedef Size Cb();
+}

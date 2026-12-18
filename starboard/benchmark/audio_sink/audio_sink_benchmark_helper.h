@@ -19,31 +19,12 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 #include "starboard/audio_sink.h"
 #include "starboard/media.h"
-
-// Applies |X| to every SbAudioSink configuration measured by the audio sink
-// benchmarks, as X(name, channels, sample_type, frequency). Each benchmark file
-// defines its own registration macro and expands this list once, so that all
-// SbAudioSink benchmarks cover the same configurations.
-//
-// The configurations cover the channel layouts (mono, stereo and 5.1), sample
-// types and sample rates that platforms commonly support.
-#define AUDIO_SINK_BENCHMARK_CONFIGS(X)                                     \
-  X(Mono_Int16_44100, 1, kSbMediaAudioSampleTypeInt16Deprecated, 44'100)    \
-  X(Mono_Int16_48000, 1, kSbMediaAudioSampleTypeInt16Deprecated, 48'000)    \
-  X(Mono_Float32_44100, 1, kSbMediaAudioSampleTypeFloat32, 44'100)          \
-  X(Mono_Float32_48000, 1, kSbMediaAudioSampleTypeFloat32, 48'000)          \
-  X(Stereo_Int16_44100, 2, kSbMediaAudioSampleTypeInt16Deprecated, 44'100)  \
-  X(Stereo_Int16_48000, 2, kSbMediaAudioSampleTypeInt16Deprecated, 48'000)  \
-  X(Stereo_Float32_44100, 2, kSbMediaAudioSampleTypeFloat32, 44'100)        \
-  X(Stereo_Float32_48000, 2, kSbMediaAudioSampleTypeFloat32, 48'000)        \
-  X(FiveOne_Int16_44100, 6, kSbMediaAudioSampleTypeInt16Deprecated, 44'100) \
-  X(FiveOne_Int16_48000, 6, kSbMediaAudioSampleTypeInt16Deprecated, 48'000) \
-  X(FiveOne_Float32_44100, 6, kSbMediaAudioSampleTypeFloat32, 44'100)       \
-  X(FiveOne_Float32_48000, 6, kSbMediaAudioSampleTypeFloat32, 48'000)
+#include "third_party/google_benchmark/src/include/benchmark/benchmark.h"
 
 namespace starboard {
 
@@ -54,6 +35,53 @@ struct AudioSinkBenchmarkConfig {
   SbMediaAudioSampleType sample_type;
   int sampling_frequency_hz;
 };
+
+// An AudioSinkBenchmarkConfig measured by the audio sink benchmarks. |name| is
+// the suffix of the benchmark names, e.g.
+// "BM_AudioSinkCreate/Mono_Int16_44100".
+struct NamedAudioSinkBenchmarkConfig {
+  std::string_view name;
+  AudioSinkBenchmarkConfig config;
+};
+
+// Every SbAudioSink configuration measured by the audio sink benchmarks,
+// registered in this order by RegisterAudioSinkBenchmarks(), so that all
+// SbAudioSink benchmarks cover the same configurations.
+//
+// The configurations cover the channel layouts (mono, stereo and 5.1), sample
+// types and sample rates that platforms commonly support.
+inline constexpr NamedAudioSinkBenchmarkConfig kAudioSinkBenchmarkConfigs[] = {
+    {"Mono_Int16_44100", {1, kSbMediaAudioSampleTypeInt16Deprecated, 44'100}},
+    {"Mono_Int16_48000", {1, kSbMediaAudioSampleTypeInt16Deprecated, 48'000}},
+    {"Mono_Float32_44100", {1, kSbMediaAudioSampleTypeFloat32, 44'100}},
+    {"Mono_Float32_48000", {1, kSbMediaAudioSampleTypeFloat32, 48'000}},
+    {"Stereo_Int16_44100", {2, kSbMediaAudioSampleTypeInt16Deprecated, 44'100}},
+    {"Stereo_Int16_48000", {2, kSbMediaAudioSampleTypeInt16Deprecated, 48'000}},
+    {"Stereo_Float32_44100", {2, kSbMediaAudioSampleTypeFloat32, 44'100}},
+    {"Stereo_Float32_48000", {2, kSbMediaAudioSampleTypeFloat32, 48'000}},
+    {"FiveOne_Int16_44100",
+     {6, kSbMediaAudioSampleTypeInt16Deprecated, 44'100}},
+    {"FiveOne_Int16_48000",
+     {6, kSbMediaAudioSampleTypeInt16Deprecated, 48'000}},
+    {"FiveOne_Float32_44100", {6, kSbMediaAudioSampleTypeFloat32, 44'100}},
+    {"FiveOne_Float32_48000", {6, kSbMediaAudioSampleTypeFloat32, 48'000}},
+};
+
+// An audio sink benchmark, which measures |config|.
+using AudioSinkBenchmarkFunction = void (*)(::benchmark::State& state,
+                                            AudioSinkBenchmarkConfig config);
+
+// Configures a registered benchmark: its timing mode, unit and iteration count.
+using ConfigureBenchmarkFunction = void (*)(::benchmark::internal::Benchmark*);
+
+// Registers |function| as "<name>/<config name>" for each configuration in
+// kAudioSinkBenchmarkConfigs, in order, and calls |configure| on each
+// registered benchmark to set its timing mode, unit and iteration count. Always
+// returns true, so that it can initialize a namespace-scope constant and
+// register at static initialization, like BENCHMARK_CAPTURE().
+bool RegisterAudioSinkBenchmarks(std::string_view name,
+                                 AudioSinkBenchmarkFunction function,
+                                 ConfigureBenchmarkFunction configure);
 
 // Whether the platform supports an AudioSinkBenchmarkConfig, and if not, the
 // first reason found why it does not.

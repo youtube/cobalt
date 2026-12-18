@@ -28,7 +28,6 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/thread_annotations.h"
 #include "base/timer/timer.h"
-#include "cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client.h"
 #include "cobalt/common/cobalt_thread_checker.h"
 #include "cobalt/media/service/mojom/platform_window_provider.mojom.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
@@ -74,9 +73,10 @@ namespace cobalt {
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
-#if BUILDFLAG(IS_STARBOARD)
+class StabilityPmaFlushController;
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 class MediaSessionExtensionBridge;
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 
 void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
                                           GlobalFeatures* global_features);
@@ -115,7 +115,8 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // Only Skia's GrShaderCache is persisted (see kCobaltGpuShaderDiskCache),
   // and only under base::DIR_CACHE. Android: empty unless
   // kCobaltGpuShaderDiskCache is enabled. Starboard: always set; the cache
-  // itself is only opened for preload launches.
+  // itself is opened for preload launches and when kCobaltGpuShaderDiskCache
+  // is enabled.
   base::FilePath GetGrShaderDiskCacheDirectory() override;
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
@@ -190,24 +191,6 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // params for Cobalt experiments.
   void SetUpCobaltFeaturesAndParams(base::FeatureList* feature_list);
 
-  void WillCreateURLLoaderFactory(
-      content::BrowserContext* browser_context,
-      content::RenderFrameHost* frame,
-      int render_process_id,
-      URLLoaderFactoryType type,
-      const url::Origin& request_initiator,
-      const net::IsolationInfo& isolation_info,
-      std::optional<int64_t> navigation_id,
-      ukm::SourceIdObj ukm_source_id,
-      network::URLLoaderFactoryBuilder& factory_builder,
-      mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
-          header_client,
-      bool* bypass_redirect_checks,
-      bool* disable_secure_dns,
-      network::mojom::URLLoaderFactoryOverridePtr* factory_override,
-      scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner)
-      override;
-
   // Returns the StoragePartition of the primary main frame, or nullptr if there
   // is no WebContents yet.
   content::StoragePartition* GetPrimaryStoragePartition();
@@ -251,6 +234,10 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // callbacks and Chromium's `BrowserTaskExecutor` / `ThreadPool`
   // `BEST_EFFORT` startup gates.
   void OnBrowserStartupComplete() override;
+  StabilityPmaFlushController* InitStabilityPmaFlushController();
+  void DestroyStabilityPmaFlushController();
+  StabilityPmaFlushController* stability_pma_flush_controller();
+  void ResumeStabilityPmaFlushTimer();
 
   // Discards any unexecuted `PostAfterStartupTask` callbacks during browser
   // shutdown without running them, destroying cross-sequence closures on their
@@ -260,7 +247,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   void AddPendingWindowReceiver(
       mojo::PendingReceiver<cobalt::media::mojom::PlatformWindowProvider>
           receiver);
-  uint64_t GetSbWindowHandle() const { return cached_sb_window_; }
+  uint64_t GetSbWindowHandle() const override;
 
   // Outcome of additive DIR_CACHE quota validation on non-Android platforms.
   // These values are persisted to logs. Entries should not be renumbered and
@@ -313,8 +300,7 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
       network::mojom::NetworkContextParams* network_context_params);
 
   // Populates `network_context_params->cobalt_extra_request_headers` from
-  // `CobaltHeaderValueProvider` when `kCobaltSkipTrustedHeaderClient` is
-  // enabled.
+  // `CobaltHeaderValueProvider`.
   static void PopulateCobaltExtraRequestHeaders(
       network::mojom::NetworkContextParams* network_context_params);
 
@@ -350,14 +336,16 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   const std::optional<int64_t> startup_timestamp_;
   const std::string deep_link_;
   bool is_visible_;
+  bool stability_pma_paused_;
   std::optional<CacheQuotas> startup_cache_quotas_;
 
+  std::unique_ptr<StabilityPmaFlushController> stability_pma_flush_controller_;
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
   // Connects the main WebContents' MediaSession to the platform's Starboard
   // MediaSession extension, if the platform provides one.
   std::unique_ptr<MediaSessionExtensionBridge> media_session_bridge_;
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 
   uint64_t cached_sb_window_ = 0;
   std::vector<

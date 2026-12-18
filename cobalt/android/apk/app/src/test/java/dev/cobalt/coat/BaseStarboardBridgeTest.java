@@ -36,14 +36,20 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.view.Surface;
 import android.view.WindowManager;
 import dev.cobalt.coat.CobaltService.ResponseToClient;
 import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.media.VideoSurfaceViewJni;
+import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.ProcessExitReasonHelper;
+import dev.cobalt.util.SystemPropertiesHelper;
+import java.lang.reflect.Method;
 import java.util.Collections;
+import java.util.SimpleTimeZone;
+import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
@@ -59,6 +65,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.util.ReflectionHelpers;
 
 /** Unit tests for BaseStarboardBridge. */
 @RunWith(RobolectricTestRunner.class)
@@ -781,6 +788,90 @@ public class BaseStarboardBridgeTest {
       serviceThread1.join(5000);
       serviceThread2.quitSafely();
       serviceThread2.join(5000);
+    }
+  }
+
+  // Verifies that when an Android device (API < 36) is configured with a legacy
+  // timezone alias, a renamed modern IANA zone, or an unmapped/custom timezone,
+  // Cobalt reports a standard IANA identifier without downgrading modern zone
+  // names or dropping unmapped fallback IDs.
+  @Test
+  @Config(sdk = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+  public void getTimeZoneId_mapsLegacyAliasesAndPreservesModernIanaIds() {
+    TimeZone originalTimeZone = TimeZone.getDefault();
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("US/Pacific"));
+      assertEquals("America/Los_Angeles", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+      assertEquals("Etc/UTC", bridge.getTimeZoneId());
+
+      // Modern IANA IDs must not be downgraded to older CLDR canonical IDs.
+      TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+      assertEquals("Asia/Kolkata", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(TimeZone.getTimeZone("Europe/Kyiv"));
+      assertEquals("Europe/Kyiv", bridge.getTimeZoneId());
+
+      // Custom offset and unrecognized IDs fall back to the original ID rather than null.
+      TimeZone.setDefault(TimeZone.getTimeZone("GMT+05:30"));
+      assertEquals("GMT+05:30", bridge.getTimeZoneId());
+
+      TimeZone.setDefault(new SimpleTimeZone(0, "Bogus"));
+      assertEquals("Bogus", bridge.getTimeZoneId());
+    } finally {
+      TimeZone.setDefault(originalTimeZone);
+    }
+  }
+
+  public static String fakeSysDisplaySizeProperty(String property) {
+    return "sys.display-size".equals(property) ? "3840x2160" : null;
+  }
+
+  @Test
+  public void getScreenDiagonal_usesDisplayMetricsSizeEvenWhenSysDisplaySizeIsSet()
+      throws Exception {
+    DisplayMetrics originalMetrics =
+        ReflectionHelpers.getStaticField(DisplayUtil.class, "sCachedDisplayMetrics");
+    Method originalGetStringMethod =
+        ReflectionHelpers.getStaticField(SystemPropertiesHelper.class, "sGetStringMethod");
+    DisplayMetrics metrics = new DisplayMetrics();
+    metrics.widthPixels = 1920;
+    metrics.heightPixels = 1080;
+    metrics.xdpi = 40.34f;
+    metrics.ydpi = 40.34f;
+    try {
+      ReflectionHelpers.setStaticField(DisplayUtil.class, "sCachedDisplayMetrics", metrics);
+      ReflectionHelpers.setStaticField(
+          SystemPropertiesHelper.class,
+          "sGetStringMethod",
+          BaseStarboardBridgeTest.class.getMethod("fakeSysDisplaySizeProperty", String.class));
+
+      assertEquals(new android.util.Size(3840, 2160), DisplayUtil.getSystemDisplaySize());
+      double expectedDiagonal =
+          Math.hypot(1920.0 / (double) metrics.xdpi, 1080.0 / (double) metrics.ydpi);
+      assertEquals(expectedDiagonal, bridge.getScreenDiagonal(), 0.01);
+    } finally {
+      ReflectionHelpers.setStaticField(
+          SystemPropertiesHelper.class, "sGetStringMethod", originalGetStringMethod);
+      ReflectionHelpers.setStaticField(DisplayUtil.class, "sCachedDisplayMetrics", originalMetrics);
+    }
+  }
+
+  @Test
+  public void getScreenDiagonal_invalidDpiReturnsZero() {
+    DisplayMetrics originalMetrics =
+        ReflectionHelpers.getStaticField(DisplayUtil.class, "sCachedDisplayMetrics");
+    DisplayMetrics metrics = new DisplayMetrics();
+    metrics.widthPixels = 1920;
+    metrics.heightPixels = 1080;
+    metrics.xdpi = 0.0f;
+    metrics.ydpi = 40.34f;
+    try {
+      ReflectionHelpers.setStaticField(DisplayUtil.class, "sCachedDisplayMetrics", metrics);
+      assertEquals(0.0, bridge.getScreenDiagonal(), 0.0);
+    } finally {
+      ReflectionHelpers.setStaticField(DisplayUtil.class, "sCachedDisplayMetrics", originalMetrics);
     }
   }
 

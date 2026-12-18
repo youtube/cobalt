@@ -21,11 +21,12 @@ import json
 import logging
 import os
 import sys
+from typing import Dict, List
 import xml.etree.ElementTree
 
 
 def find_failing_tests(
-    junit_xml_files: list[str]) -> dict[str, list[dict[str, str]]]:
+    junit_xml_files: List[str]) -> Dict[str, List[Dict[str, str]]]:
   """Parses a list of JUnit XML files to find failing test cases.
 
   Args:
@@ -57,7 +58,7 @@ def find_failing_tests(
   return failing_tests
 
 
-def main(xml_files: list[str]) -> int:
+def main(xml_files: List[str]) -> int:
   """Main entry point.
 
   Args:

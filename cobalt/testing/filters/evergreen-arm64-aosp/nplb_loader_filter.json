@@ -1,16 +1,21 @@
 {
   "comment": "AOSP nplb exclusions.",
   "failing_tests": [
-    "*SbPlayerWriteSampleTest.SecondaryPlayerTest/*_dmp_output_*widevine*",
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*_137_avc_*",
-    "*SbPlayerWriteSampleTest.WriteSingleBatch/*sintel_329_ec3*",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
     "MultiplePlayerTest.SunnyDay",
-    "PosixAuxvGetauxvalRequiredTests/PosixAuxvGetauxvalRequiredTest.RequiredValuesAreValid/1",
     "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*",
-    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport",
-    "SbTimeZoneGetNameTest.IsIANAFormat"
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone",
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport"
   ],
   "_reasons": {
-    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL."
+    "PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*": "Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.",
+    "SbMediaCanPlayMimeAndKeySystem.MinimumSupport": "The CI device, an NVIDIA Shield, has no AV1 decoder."
   }
 }

@@ -1,4 +1,6 @@
 # Copyright 2023 The Cobalt Authors. All rights reserved.
+
+import("//build/config/sanitizers/sanitizers.gni")
 import("//starboard/contrib/cast/cast.gni")
 
 assert(build_with_separate_cobalt_toolchain && use_contrib_cast)
@@ -14,7 +16,7 @@ config("default") {
         rebase_path("./cast_starboard_api.lds", root_build_dir),
   ]
 
-  if (!use_asan) {
+  if (!is_asan) {
     ldflags += [
       # Prevent unresolved symbols, which would require the consumer of
       # `cast_starboard_api` to be aware of transitive dependences at runtime.

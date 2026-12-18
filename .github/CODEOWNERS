@@ -22,6 +22,7 @@
 
 /cobalt/android  @youtube/cobalt-androidtv
 /cobalt/android/apk/app/src/main/java/dev/cobalt/media/ @youtube/cobalt-androidtv @youtube/cobalt-media
+/cobalt/android/apk/app/src/test/java/dev/cobalt/media/ @youtube/cobalt-androidtv @youtube/cobalt-media
 
 /starboard/  # no default owners
 /starboard/*.h                             @youtube/cobalt-starboard-owners

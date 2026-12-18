@@ -22,7 +22,12 @@ permissions:
 
 jobs:
   dispatch:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test' || github.event.label.name == 'kokoro:run' || github.event.label.name == 'kokoro:force-run'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck')) &&
+        (github.event.label.name == 'runtest' || github.event.label.name == 'yts_playback_test' || github.event.label.name == 'kokoro:run' || github.event.label.name == 'kokoro:force-run')
+      )
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -96,14 +101,14 @@ jobs:
                   repo: context.repo.repo,
                   workflow_id: workflow,
                   head_sha: pr.head.sha,
-                  event: 'pull_request'
+                  event: 'pull_request',
+                  per_page: 100
                 });
 
-                if (runs.data.workflow_runs.length === 0) {
+                const latestRun = runs.data.workflow_runs.find(r => r.conclusion !== 'skipped');
+                if (!latestRun) {
                   return;
                 }
-
-                const latestRun = runs.data.workflow_runs[0];
 
                 // If the workflow is currently running or queued, cancel it first so it can be re-run
                 if (latestRun.status !== 'completed') {

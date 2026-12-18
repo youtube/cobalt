@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.16]
+interface r6_16_uint32_negative {
+const uint32_t X = -1;
+}

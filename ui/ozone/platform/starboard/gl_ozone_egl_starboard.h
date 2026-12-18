@@ -48,11 +48,19 @@ class GLOzoneEGLStarboard : public GLOzoneEGL {
  private:
   FRIEND_TEST_ALL_PREFIXES(GLOzoneEGLStarboardTest,
                            DetectsAngleClientExtension);
+  FRIEND_TEST_ALL_PREFIXES(GLOzoneEGLStarboardTest, DetectsAngleEglVersion);
+  FRIEND_TEST_ALL_PREFIXES(GLOzoneEGLStarboardTest,
+                           DistinguishesAngleFromAndroidMetaEgl);
   FRIEND_TEST_ALL_PREFIXES(GLOzoneEGLStarboardTest, ProcAddressFallbackOrder);
 
   // Returns whether the space-separated EGL |extensions| string contains the
   // EGL_ANGLE_platform_angle extension.
   static bool HasAnglePlatformExtension(const char* extensions);
+
+  // Returns whether an EGL_VERSION string identifies ANGLE (e.g.
+  // "1.5 (ANGLE ...)"), distinguishing ANGLE from loaders like Android 10+
+  // META-EGL that advertise EGL_ANGLE_platform_angle without being ANGLE.
+  static bool IsAngleEglVersion(const char* version);
 
   // Looks up EGL and GLES entry point |name|: from |egl| first, since some EGL
   // functions might be overridden by the Starboard implementation, then from
@@ -67,8 +75,9 @@ class GLOzoneEGLStarboard : public GLOzoneEGL {
   static void* GetStarboardProcAddressForANGLE(const char* name);
 
   // Returns whether Starboard's EGL implementation is itself ANGLE (e.g. on
-  // desktop Linux), based on its client extensions.
+  // desktop Linux), based on its client extensions and client EGL_VERSION.
   static bool IsStarboardEglANGLE();
+  static bool IsStarboardEglANGLE(const SbEglInterface* egl);
 
   void CreateDisplayTypeIfNeeded();
 

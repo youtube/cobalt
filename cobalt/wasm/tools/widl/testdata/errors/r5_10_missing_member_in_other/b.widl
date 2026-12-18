@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.10]
+#include "a.widl"
+interface b {
+MODULE_IMPORT void f(a::Unknown x);
+}

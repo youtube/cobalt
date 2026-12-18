@@ -82,6 +82,16 @@ Application* Application::GetIfExists() {
   return g_instance.load(std::memory_order_acquire);
 }
 
+Application::ScopedInstanceResetForTesting::ScopedInstanceResetForTesting()
+    : saved_instance_(g_instance.exchange(nullptr, std::memory_order_acq_rel)) {
+}
+
+Application::ScopedInstanceResetForTesting::~ScopedInstanceResetForTesting() {
+  Application* expected = nullptr;
+  SB_CHECK(g_instance.compare_exchange_strong(expected, saved_instance_,
+                                              std::memory_order_acq_rel));
+}
+
 int Application::Run(CommandLine command_line, const char* link_data) {
   Initialize();
   command_line_.reset(new CommandLine(command_line));
@@ -130,7 +140,7 @@ void Application::Blur(void* context, EventHandledCallback callback) {
 }
 
 void Application::Focus(void* context, EventHandledCallback callback) {
-  Inject(new Event(kSbEventTypeFocus, context, callback));
+  InjectWakeOrStop(new Event(kSbEventTypeFocus, context, callback));
 }
 
 void Application::Conceal(void* context, EventHandledCallback callback) {
@@ -138,21 +148,81 @@ void Application::Conceal(void* context, EventHandledCallback callback) {
 }
 
 void Application::Reveal(void* context, EventHandledCallback callback) {
-  Inject(new Event(kSbEventTypeReveal, context, callback));
+  InjectWakeOrStop(new Event(kSbEventTypeReveal, context, callback));
 }
 
 void Application::Freeze(void* context, EventHandledCallback callback) {
-  Inject(new Event(kSbEventTypeFreeze, context, callback));
+  Event* event = new Event(kSbEventTypeFreeze, context, callback);
+  std::lock_guard lock(lifecycle_inject_mutex_);
+  event->wake_or_stop_epoch =
+      wake_or_stop_epoch_.load(std::memory_order_seq_cst);
+  Inject(event);
 }
 
 void Application::Unfreeze(void* context, EventHandledCallback callback) {
-  Inject(new Event(kSbEventTypeUnfreeze, context, callback));
+  InjectWakeOrStop(new Event(kSbEventTypeUnfreeze, context, callback));
 }
 
 void Application::Stop(int error_level) {
   Event* event = new Event(kSbEventTypeStop, NULL, NULL);
   event->error_level = error_level;
+  InjectWakeOrStop(event);
+}
+
+bool Application::ShouldSuspendAfterFreeze() const {
+  if (!IsCurrentThread() || state_ != kStateFrozen ||
+      !active_freeze_epoch_.has_value()) {
+    return false;
+  }
+  // Read pending_wake_or_stop_injects_ before wake_or_stop_epoch_ (reverse of
+  // InjectWakeOrStop's write order) under seq_cst so no concurrent
+  // Unfreeze/Reveal/Focus/Stop can slip between the two loads.
+  if (pending_wake_or_stop_injects_.load(std::memory_order_seq_cst) != 0) {
+    return false;
+  }
+  return wake_or_stop_epoch_.load(std::memory_order_seq_cst) ==
+         *active_freeze_epoch_;
+}
+
+Application::ScopedWakeOrStopSignal::ScopedWakeOrStopSignal(Application* app)
+    : app_(app) {
+  if (app_) {
+    app_->pending_wake_or_stop_injects_.fetch_add(1, std::memory_order_seq_cst);
+  }
+}
+
+Application::ScopedWakeOrStopSignal::~ScopedWakeOrStopSignal() {
+  if (app_) {
+    app_->pending_wake_or_stop_injects_.fetch_sub(1, std::memory_order_seq_cst);
+  }
+}
+
+void Application::ScopedWakeOrStopSignal::Focus(void* context,
+                                                EventHandledCallback callback) {
+  if (Application* app = app_) {
+    app_ = nullptr;
+    app->InjectWakeOrStop(new Event(kSbEventTypeFocus, context, callback),
+                          /*adopt_pending_count=*/true);
+  }
+}
+
+void Application::ScopedWakeOrStopSignal::Stop(int error_level) {
+  if (Application* app = app_) {
+    app_ = nullptr;
+    Event* event = new Event(kSbEventTypeStop, NULL, NULL);
+    event->error_level = error_level;
+    app->InjectWakeOrStop(event, /*adopt_pending_count=*/true);
+  }
+}
+
+void Application::InjectWakeOrStop(Event* event, bool adopt_pending_count) {
+  if (!adopt_pending_count) {
+    pending_wake_or_stop_injects_.fetch_add(1, std::memory_order_seq_cst);
+  }
+  std::lock_guard lock(lifecycle_inject_mutex_);
   Inject(event);
+  wake_or_stop_epoch_.fetch_add(1, std::memory_order_seq_cst);
+  pending_wake_or_stop_injects_.fetch_sub(1, std::memory_order_seq_cst);
 }
 
 void Application::Link(const char* link_data) {
@@ -449,6 +519,13 @@ bool Application::HandleEventAndUpdateState(Application::Event* event) {
     case kSbEventTypeFreeze:
       SB_DCHECK_EQ(state(), kStateConcealed);
       state_ = kStateFrozen;
+      active_freeze_epoch_ = scoped_event->wake_or_stop_epoch;
+      // Run ~Event() (including any EventHandledCallback such as FreezeDone)
+      // while active_freeze_epoch_ identifies this Freeze transition, then
+      // clear it immediately so non-transitioning or later events cannot
+      // observe it.
+      scoped_event.reset();
+      active_freeze_epoch_.reset();
       break;
     case kSbEventTypeUnfreeze:
       SB_DCHECK_EQ(state(), kStateFrozen);

@@ -828,13 +828,13 @@ void GpuChannelManager::OnBackgroundCleanup() {
 void GpuChannelManager::OnBackgroundCleanup() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
   // Write the shader cache entries whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
   if (gr_shader_cache_) {
     gr_shader_cache_->FlushPendingDiskWrites();
   }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
   // With kCobaltKeepWebGLContextsOnBackground, keep all GL state while a
   // stateful (WebGL/WebGPU) context is alive. The page owns that GPU state and
@@ -904,13 +904,14 @@ bool GpuChannelManager::ShouldKeepGLStateOnBackground() const {
 void GpuChannelManager::OnApplicationBackgrounded() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Write the shader cache entries whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache); the app may be killed while in the background.
   if (gr_shader_cache_) {
     gr_shader_cache_->FlushPendingDiskWrites();
   }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
   if (shared_context_state_) {
     shared_context_state_->PurgeMemory(
@@ -1223,14 +1224,15 @@ void GpuChannelManager::StoreShader(const std::string& key,
   delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, shader);
 }
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 void GpuChannelManager::TouchShaderOnDisk(const std::string& key) {
   // Reuse `StoreBlobToDisk` with an empty blob so `GpuDiskCache::Cache()`
   // refreshes the entry's LRU timestamp via `backend_->OnExternalCacheHit(key)`
   // without rewriting shader bytes or adding a separate `GpuHost` Mojo IPC.
   delegate_->StoreBlobToDisk(kGrShaderGpuDiskCacheHandle, key, std::string());
 }
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) &&
+        // (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
 
 void GpuChannelManager::SetImageDecodeAcceleratorWorkerForTesting(
     ImageDecodeAcceleratorWorker* worker) {
