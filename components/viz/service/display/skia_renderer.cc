@@ -112,6 +112,10 @@
 #include "gpu/command_buffer/service/scheduler_sequence.h"
 #endif  // BUILDFLAG(IS_ANDROID) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/common/quads/cobalt_direct_picture_renderer.h"
+#endif
+
 namespace viz {
 
 namespace {
@@ -2689,6 +2693,17 @@ void SkiaRenderer::DrawPictureQuad(const PictureDrawQuad* quad,
   raster_canvas->translate(-quad->content_rect.x(), -quad->content_rect.y());
   raster_canvas->clipRect(gfx::RectToSkRect(quad->content_rect));
   raster_canvas->scale(quad->contents_scale, quad->contents_scale);
+#if BUILDFLAG(IS_COBALT)
+  if (quad->direct_picture_images) {
+    CobaltDirectPictureRetainedImages retained_images;
+    DrawCobaltDirectPictureQuad(quad, raster_canvas, &retained_images);
+    if (!retained_images.empty()) {
+      skia_output_surface_->RetainCobaltDirectPictureImagesForCurrentPaint(
+          std::move(retained_images));
+    }
+    return;
+  }
+#endif
   quad->display_item_list->Raster(raster_canvas, /*image_provider=*/nullptr,
                                   &quad->raster_inducing_scroll_offsets);
 }

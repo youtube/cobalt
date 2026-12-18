@@ -65,6 +65,12 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
 </enum>
 
+<enum name="CobaltPictureQuadConsumeResult">
+  <int value="0" label="Consumed"/>
+  <int value="1" label="Invalid process nonce"/>
+  <int value="2" label="Missing or evicted payload"/>
+</enum>
+
 <enum name="CobaltSplashScreenSwitchTrigger">
   <int value="0" label="Minimum splash screen duration elapsed"/>
   <int value="1" label="Splash screen closed itself"/>

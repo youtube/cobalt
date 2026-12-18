@@ -31,6 +31,10 @@
 #include "components/viz/service/display/ca_layer_overlay.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/common/quads/cobalt_direct_picture_renderer.h"
+#endif
+
 class SkCanvas;
 class SkImage;
 
@@ -221,6 +225,14 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurface : public OutputSurface,
                              bool is_10bit) = 0;
 
   virtual void CleanupImageProcessor() = 0;
+#endif
+
+#if BUILDFLAG(IS_COBALT)
+  // Retains Cobalt direct-picture ScopedInProcessImage handles acquired while
+  // recording the active paint so any deferred display list referencing them is
+  // destroyed before the final GPU image reference drops.
+  virtual void RetainCobaltDirectPictureImagesForCurrentPaint(
+      CobaltDirectPictureRetainedImages images) {}
 #endif
 };
 
