@@ -1,0 +1,7 @@
+// R5.18: a parameter with a `*` has a variable too, which can have the name
+// of the variable of a loop of another parameter.
+// expect: 6: error: [R5.18]
+interface r5_18_import_star_vs_enum_loop {
+enum Mode { A = 0 };
+MODULE_IMPORT void f(ARRAY(Mode) modes, uint32_t* e0);
+}

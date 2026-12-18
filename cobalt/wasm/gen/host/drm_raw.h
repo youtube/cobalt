@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // Generated from drm.widl. The raw ABI of the interface `drm` (Part III): the
-// raw function of each import and export, and the wire struct of each
-// indirect struct. Do not edit.
+// raw function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
@@ -22,43 +21,11 @@
 #ifndef COBALT_WASM_GEN_HOST_DRM_RAW_H_
 #define COBALT_WASM_GEN_HOST_DRM_RAW_H_
 
-#include <stddef.h>
 #include <stdint.h>
 
-#include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
-#include "cobalt/wasm/host/core/wire.h"
 
-namespace cobalt::wasm {
-
-namespace wire {
-
-struct CobaltDrmKeyInfo {
-  Pair key_id;
-  CobaltDrmKeyStatus status;
-};
-static_assert(sizeof(CobaltDrmKeyInfo) == 12 && alignof(CobaltDrmKeyInfo) == 4);
-static_assert(offsetof(CobaltDrmKeyInfo, key_id) == 0);
-static_assert(offsetof(CobaltDrmKeyInfo, status) == 8);
-
-struct CobaltDrmSampleInfo {
-  CobaltDrmEncryptionScheme encryption_scheme;
-  CobaltDrmEncryptionPattern encryption_pattern;
-  Pair initialization_vector;
-  Pair key_id;
-  Pair subsample_mapping;
-};
-static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
-              alignof(CobaltDrmSampleInfo) == 4);
-static_assert(offsetof(CobaltDrmSampleInfo, encryption_scheme) == 0);
-static_assert(offsetof(CobaltDrmSampleInfo, encryption_pattern) == 4);
-static_assert(offsetof(CobaltDrmSampleInfo, initialization_vector) == 12);
-static_assert(offsetof(CobaltDrmSampleInfo, key_id) == 20);
-static_assert(offsetof(CobaltDrmSampleInfo, subsample_mapping) == 28);
-
-}  // namespace wire
-
-namespace raw {
+namespace cobalt::wasm::raw {
 
 // Imports: the glue defines these.
 uint32_t cobalt_drm_create_system(WasmEnv& env,
@@ -98,7 +65,6 @@ uint32_t cobalt_drm_get_metrics(WasmEnv& env,
                                 uint32_t metrics_count);
 void cobalt_drm_destroy_system(WasmEnv& env, uint32_t drm_system);
 
-}  // namespace raw
-}  // namespace cobalt::wasm
+}  // namespace cobalt::wasm::raw
 
 #endif  // COBALT_WASM_GEN_HOST_DRM_RAW_H_

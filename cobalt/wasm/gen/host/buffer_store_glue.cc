@@ -26,21 +26,6 @@
 
 namespace cobalt::wasm {
 
-namespace {
-
-bool GuestValue(WasmEnv& env, uint32_t address, CobaltBufferStoreBuffer* out) {
-  const wire::CobaltBufferStoreBuffer* in_;
-  if (!env.GuestValue(address, &in_)) {
-    return false;
-  }
-  if (!env.GuestArray(in_->data.address, in_->data.count, &out->data)) {
-    return false;
-  }
-  return true;
-}
-
-}  // namespace
-
 namespace raw {
 
 // MODULE_IMPORT Handle create(int32_t max_size);
@@ -69,23 +54,12 @@ uint32_t cobalt_buffer_store_add_buffers(WasmEnv& env,
                                          uint32_t ids,
                                          uint32_t ids_count) {
   DCHECK(env.BeginImport());
-  base::span<const wire::CobaltBufferStoreBuffer> buffers_wire_;
-  if (!env.GuestArray(buffers, buffers_count, &buffers_wire_)) {
-    return 0;
-  }
-  auto* buffers_data_ =
-      static_cast<CobaltBufferStoreBuffer*>(env.import_arena().Allocate(
-          buffers_wire_.size() * sizeof(CobaltBufferStoreBuffer)));
-  base::span<CobaltBufferStoreBuffer> buffers_ = UNSAFE_BUFFERS(
-      base::span<CobaltBufferStoreBuffer>(buffers_data_, buffers_wire_.size()));
-  for (uint32_t i0_ = 0; i0_ < buffers_wire_.size(); ++i0_) {
-    if (!GuestValue(env, buffers + i0_ * sizeof(wire::CobaltBufferStoreBuffer),
-                    &buffers_[i0_])) {
-      return 0;
-    }
-  }
-  base::span<CobaltBufferStoreBufferId> ids_;
-  if (!env.GuestArray(ids, ids_count, &ids_)) {
+  const base::span<const guest::CobaltBufferStoreBuffer> buffers_ =
+      env.GuestArray<const guest::CobaltBufferStoreBuffer>(buffers,
+                                                           buffers_count);
+  const base::span<CobaltBufferStoreBufferId> ids_ =
+      env.GuestArray<CobaltBufferStoreBufferId>(ids, ids_count);
+  if (env.is_dead()) {
     return 0;
   }
   const uint32_t result_ = cobalt::wasm::cobalt_buffer_store_add_buffers(
@@ -101,8 +75,9 @@ void cobalt_buffer_store_remove_buffers(WasmEnv& env,
                                         uint32_t buffers,
                                         uint32_t buffers_count) {
   DCHECK(env.BeginImport());
-  base::span<const CobaltBufferStoreBufferId> buffers_;
-  if (!env.GuestArray(buffers, buffers_count, &buffers_)) {
+  const base::span<const CobaltBufferStoreBufferId> buffers_ =
+      env.GuestArray<const CobaltBufferStoreBufferId>(buffers, buffers_count);
+  if (env.is_dead()) {
     return;
   }
   cobalt::wasm::cobalt_buffer_store_remove_buffers(env.GetWeakPtr(),

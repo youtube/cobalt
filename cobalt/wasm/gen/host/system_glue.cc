@@ -48,8 +48,8 @@ namespace raw {
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
 void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
-  CobaltSystemTimestamp* time_;
-  if (!env.GuestValue(time, &time_)) {
+  CobaltSystemTimestamp* time_ = env.GuestValue<CobaltSystemTimestamp>(time);
+  if (env.is_dead()) {
     return;
   }
   cobalt::wasm::cobalt_system_monotonic_time(env.GetWeakPtr(), time_);
@@ -59,8 +59,8 @@ void cobalt_system_monotonic_time(WasmEnv& env, uint32_t time) {
 // MODULE_IMPORT void wall_time(Timestamp* time);
 void cobalt_system_wall_time(WasmEnv& env, uint32_t time) {
   DCHECK(env.BeginImport());
-  CobaltSystemTimestamp* time_;
-  if (!env.GuestValue(time, &time_)) {
+  CobaltSystemTimestamp* time_ = env.GuestValue<CobaltSystemTimestamp>(time);
+  if (env.is_dead()) {
     return;
   }
   cobalt::wasm::cobalt_system_wall_time(env.GetWeakPtr(), time_);

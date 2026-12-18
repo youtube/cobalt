@@ -185,22 +185,25 @@ BufferStore::~BufferStore() {
 }
 
 uint32_t BufferStore::AddBuffers(
-    base::span<const CobaltBufferStoreBuffer> buffers,
+    base::span<const guest::CobaltBufferStoreBuffer> buffers,
     base::span<CobaltBufferStoreBufferId> ids) {
   uint32_t added = 0;
-  for (const CobaltBufferStoreBuffer& buffer : buffers) {
+  for (const guest::CobaltBufferStoreBuffer& buffer : buffers) {
     if (added == ids.size()) {
       break;  // No place for the id.
     }
+    // Read once, and here: a write to `ids` can change an entry of `buffers`
+    // that comes later, if the guest makes the two overlap.
+    const base::span<const uint8_t> data = buffer.data.get();
     // Starboard takes no sample that is empty.
-    if (buffer.data.empty()) {
+    if (data.empty()) {
       break;
     }
     // Before the bytes are copied.
-    if (!HasRoomFor(buffer.data.size())) {
+    if (!HasRoomFor(data.size())) {
       break;
     }
-    scoped_refptr<Buffer> stored = base::MakeRefCounted<Buffer>(buffer.data);
+    scoped_refptr<Buffer> stored = base::MakeRefCounted<Buffer>(data);
     if (!stored->is_valid()) {
       break;
     }

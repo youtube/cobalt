@@ -28,6 +28,8 @@ source_set("host") {
   sources = [
     "host/core/arena.cc",
     "host/core/arena.h",
+    "host/core/guest.h",
+    "host/core/guest_pair.h",
     "host/core/payload.cc",
     "host/core/payload.h",
     "host/core/runtime_take.cc",
@@ -35,7 +37,6 @@ source_set("host") {
     "host/core/wasm_env.h",
     "host/core/wasm_resource.cc",
     "host/core/wasm_resource.h",
-    "host/core/wire.h",
     "host/system/system_host.cc",
     "host/system/timer.cc",
     "host/system/timer.h",

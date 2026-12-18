@@ -58,10 +58,11 @@ CobaltRuntimeHandle cobalt_player_create(
     CobaltRuntimeHandle store_handle,
     CobaltRuntimeHandle drm_system_handle,
     uint32_t video_surface_id,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode,
-    base::span<const CobaltPlayerExperimentalFeature> experimental_features,
+    base::span<const guest::CobaltPlayerExperimentalFeature>
+        experimental_features,
     CobaltPlayerDecoderStatusCallback decoder_status_callback,
     CobaltPlayerStatusCallback status_callback,
     CobaltPlayerErrorCallback error_callback) {
@@ -100,8 +101,8 @@ CobaltRuntimeHandle cobalt_player_create(
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle drm_system_handle,
-    const CobaltMediaAudioStreamInfo& audio_stream_info,
-    const CobaltMediaVideoStreamInfo& video_stream_info,
+    const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
+    const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode) {
   // 0 is no DRM system. Another handle has to be one of a DRM system.
   SbDrmSystem sb_drm_system = kSbDrmSystemInvalid;
@@ -135,7 +136,7 @@ void cobalt_player_seek(const WasmEnvPtr& env,
 void cobalt_player_update_audio_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
-    const CobaltMediaAudioStreamInfo& stream_info) {
+    const guest::CobaltMediaAudioStreamInfo& stream_info) {
   Player* player = GetPlayer(env, player_handle);
   if (player) {
     player->UpdateAudioStreamInfo(stream_info);
@@ -145,7 +146,7 @@ void cobalt_player_update_audio_stream_info(
 void cobalt_player_update_video_stream_info(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
-    const CobaltMediaVideoStreamInfo& stream_info) {
+    const guest::CobaltMediaVideoStreamInfo& stream_info) {
   Player* player = GetPlayer(env, player_handle);
   if (player) {
     player->UpdateVideoStreamInfo(stream_info);
@@ -155,7 +156,7 @@ void cobalt_player_update_video_stream_info(
 void cobalt_player_write_audio_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
-    base::span<const CobaltPlayerAudioSample> samples) {
+    base::span<const guest::CobaltPlayerAudioSample> samples) {
   Player* player = GetPlayer(env, player_handle);
   if (player) {
     player->WriteAudioSamples(samples);
@@ -165,7 +166,7 @@ void cobalt_player_write_audio_samples(
 void cobalt_player_write_video_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
-    base::span<const CobaltPlayerVideoSample> samples) {
+    base::span<const guest::CobaltPlayerVideoSample> samples) {
   Player* player = GetPlayer(env, player_handle);
   if (player) {
     player->WriteVideoSamples(samples);

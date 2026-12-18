@@ -25,6 +25,7 @@
 #include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/player_host.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "starboard/drm.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
@@ -43,6 +44,10 @@ namespace cobalt::wasm {
 // `text`, whose c_str() is given to Starboard. If `text` has a 0 inside,
 // Starboard sees the part before it.
 std::string ToCString(std::string_view text);
+
+// The same for a string in the guest's memory. Its address is checked here:
+// after a fault the copy is empty.
+std::string ToCString(guest::string_view text);
 
 // A string of Starboard, for the guest: a copy of `text`. Empty if `text` is
 // null, or is not valid UTF-8, which a string for the guest has to be.
@@ -74,7 +79,7 @@ void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
 // key id is empty or has more than 16 bytes, a subsample has a negative
 // count, or its subsamples together are not the `sample_size` bytes of the
 // sample, which are more than 0.
-bool ToSbDrmSampleInfo(const CobaltDrmSampleInfo& from,
+bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
                        size_t sample_size,
                        SbDrmSampleInfo* to,
                        std::vector<SbDrmSubSampleMapping>* subsample_mapping);

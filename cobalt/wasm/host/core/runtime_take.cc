@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 
+#include "base/check.h"
 #include "base/containers/span.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/host/core/payload.h"
@@ -23,19 +24,27 @@ namespace cobalt::wasm::raw {
 
 // The raw function of the import `take` (13.4). `runtime_raw.h` declares it.
 uint32_t cobalt_runtime_take(WasmEnv& env, uint32_t dst, uint32_t size) {
+  // As the glue of every import does. After a fault this returns with no
+  // EndImport(): the instance is dead.
+  DCHECK(env.BeginImport());
+  // The guest reads the payload through references to its types, so it
+  // gives a place that is aligned for all of them. The host only copies
+  // bytes there.
+  DCHECK(dst % 8 == 0);
   // Its size is 0 if no call from host to guest is in progress, if that call
   // has no payload, or if its payload has already been taken (R13.16).
   Payload& payload = env.export_payload();
-  if (payload.size() == 0 || size != payload.size() || dst % 8 != 0) {
+  if (payload.size() == 0 || size != payload.size()) {
     env.Fault();
     return 0;
   }
-  base::span<uint8_t> to;
-  if (!env.GuestArray(dst, size, &to)) {
+  const base::span<uint8_t> to = env.GuestArray<uint8_t>(dst, size);
+  if (to.empty()) {
     return 0;  // `dst` is not valid: GuestArray() has reported the fault.
   }
   payload.CopyTo(to);
   payload.Clear();
+  DCHECK(env.EndImport());
   return 1;
 }
 

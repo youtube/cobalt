@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // Generated from player.widl. The raw ABI of the interface `player`
-// (Part III): the raw function of each import and export, and the wire struct
-// of each indirect struct. Do not edit.
+// (Part III): the raw function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
@@ -22,71 +21,11 @@
 #ifndef COBALT_WASM_GEN_HOST_PLAYER_RAW_H_
 #define COBALT_WASM_GEN_HOST_PLAYER_RAW_H_
 
-#include <stddef.h>
 #include <stdint.h>
 
-#include "cobalt/wasm/gen/host/buffer_store_host.h"
-#include "cobalt/wasm/gen/host/player_host.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
-#include "cobalt/wasm/host/core/wire.h"
 
-namespace cobalt::wasm {
-
-namespace wire {
-
-struct CobaltPlayerExperimentalFeature {
-  Pair key;
-  alignas(8) int64_t value;
-};
-static_assert(sizeof(CobaltPlayerExperimentalFeature) == 16 &&
-              alignof(CobaltPlayerExperimentalFeature) == 8);
-static_assert(offsetof(CobaltPlayerExperimentalFeature, key) == 0);
-static_assert(offsetof(CobaltPlayerExperimentalFeature, value) == 8);
-
-struct CobaltPlayerSampleSideData {
-  CobaltPlayerSampleSideDataType side_data_type;
-  Pair data;
-};
-static_assert(sizeof(CobaltPlayerSampleSideData) == 12 &&
-              alignof(CobaltPlayerSampleSideData) == 4);
-static_assert(offsetof(CobaltPlayerSampleSideData, side_data_type) == 0);
-static_assert(offsetof(CobaltPlayerSampleSideData, data) == 4);
-
-struct CobaltPlayerAudioSample {
-  CobaltBufferStoreBufferId buffer;
-  alignas(8) int64_t timestamp;
-  alignas(8) int64_t discarded_duration_from_front;
-  alignas(8) int64_t discarded_duration_from_back;
-  Pair drm_info;
-};
-static_assert(sizeof(CobaltPlayerAudioSample) == 40 &&
-              alignof(CobaltPlayerAudioSample) == 8);
-static_assert(offsetof(CobaltPlayerAudioSample, buffer) == 0);
-static_assert(offsetof(CobaltPlayerAudioSample, timestamp) == 8);
-static_assert(offsetof(CobaltPlayerAudioSample,
-                       discarded_duration_from_front) == 16);
-static_assert(offsetof(CobaltPlayerAudioSample, discarded_duration_from_back) ==
-              24);
-static_assert(offsetof(CobaltPlayerAudioSample, drm_info) == 32);
-
-struct CobaltPlayerVideoSample {
-  CobaltBufferStoreBufferId buffer;
-  alignas(8) int64_t timestamp;
-  bool is_key_frame;
-  Pair side_data;
-  Pair drm_info;
-};
-static_assert(sizeof(CobaltPlayerVideoSample) == 40 &&
-              alignof(CobaltPlayerVideoSample) == 8);
-static_assert(offsetof(CobaltPlayerVideoSample, buffer) == 0);
-static_assert(offsetof(CobaltPlayerVideoSample, timestamp) == 8);
-static_assert(offsetof(CobaltPlayerVideoSample, is_key_frame) == 16);
-static_assert(offsetof(CobaltPlayerVideoSample, side_data) == 20);
-static_assert(offsetof(CobaltPlayerVideoSample, drm_info) == 28);
-
-}  // namespace wire
-
-namespace raw {
+namespace cobalt::wasm::raw {
 
 // Imports: the glue defines these.
 uint32_t cobalt_player_create(WasmEnv& env,
@@ -140,7 +79,6 @@ uint32_t cobalt_player_set_playback_rate(WasmEnv& env,
 void cobalt_player_set_volume(WasmEnv& env, uint32_t player, double volume);
 void cobalt_player_get_info(WasmEnv& env, uint32_t player, uint32_t info);
 
-}  // namespace raw
-}  // namespace cobalt::wasm
+}  // namespace cobalt::wasm::raw
 
 #endif  // COBALT_WASM_GEN_HOST_PLAYER_RAW_H_

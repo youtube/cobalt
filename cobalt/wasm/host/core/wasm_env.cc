@@ -57,9 +57,10 @@ void WasmEnv::Fault() {
 
 void WasmEnv::MarkDead() {
   DCHECK(IsOnInstanceThread());
-  if (!weak_this_) {
+  if (is_dead_) {
     return;  // Dead already: an engine can collect an instance after a fault.
   }
+  is_dead_ = true;
   // No import of the instance runs any more (R15.5): its functions find no
   // env.
   DCHECK(current_ == this);
@@ -98,7 +99,7 @@ uint32_t WasmEnv::AddResource(std::unique_ptr<WasmResource> resource) {
   DCHECK(IsOnInstanceThread());
   CHECK(resource);
   CHECK(resource->handle_ == 0);
-  if (!weak_this_) {
+  if (is_dead_) {
     return 0;  // Dead: `resource` is destroyed here.
   }
   uint16_t index;
@@ -153,7 +154,7 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
 
 bool WasmEnv::BeginImport() {
   DCHECK(IsOnInstanceThread());
-  // Imports of one instance do not nest: the arena holds one import's arrays.
+  // Imports of one instance do not nest.
   DCHECK(!is_import_running_);
   is_import_running_ = true;
   return true;

@@ -42,6 +42,7 @@
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/host/core/guest.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 namespace cobalt::wasm {
@@ -149,6 +150,19 @@ struct CobaltDrmKeyInfo {
   CobaltDrmKeyStatus status;
 };
 
+namespace guest {
+
+// `CobaltDrmKeyInfo` as it is in the guest's memory and in a payload.
+struct CobaltDrmKeyInfo {
+  span<const uint8_t> key_id;
+  CobaltDrmKeyStatus status;
+};
+static_assert(sizeof(CobaltDrmKeyInfo) == 12 && alignof(CobaltDrmKeyInfo) == 4);
+static_assert(offsetof(CobaltDrmKeyInfo, key_id) == 0);
+static_assert(offsetof(CobaltDrmKeyInfo, status) == 8);
+
+}  // namespace guest
+
 // The encryption scheme of a sample, as ISO/IEC 23001 part 7 defines it.
 enum CobaltDrmEncryptionScheme : uint32_t {
   COBALT_DRM_ENCRYPTION_SCHEME_AES_CTR = 0,
@@ -176,19 +190,30 @@ static_assert(sizeof(CobaltDrmEncryptionPattern) == 8 &&
 static_assert(offsetof(CobaltDrmEncryptionPattern, crypt_byte_block) == 0);
 static_assert(offsetof(CobaltDrmEncryptionPattern, skip_byte_block) == 4);
 
+namespace guest {
+
 // What the player needs to know to decrypt one sample.
 struct CobaltDrmSampleInfo {
   CobaltDrmEncryptionScheme encryption_scheme;
   CobaltDrmEncryptionPattern encryption_pattern;
   // At most INITIALIZATION_VECTOR_MAX_SIZE bytes, and not empty. A shorter
   // one, as of 8 bytes, is filled with zeros to that size.
-  base::span<const uint8_t> initialization_vector;
+  span<const uint8_t> initialization_vector;
   // The key that decrypts the sample. It is not empty.
-  base::span<const uint8_t> key_id;
+  span<const uint8_t> key_id;
   // The subsamples of the sample: at least one. Together they are all the
   // bytes of the sample.
-  base::span<const CobaltDrmSubSampleMapping> subsample_mapping;
+  span<const CobaltDrmSubSampleMapping> subsample_mapping;
 };
+static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
+              alignof(CobaltDrmSampleInfo) == 4);
+static_assert(offsetof(CobaltDrmSampleInfo, encryption_scheme) == 0);
+static_assert(offsetof(CobaltDrmSampleInfo, encryption_pattern) == 4);
+static_assert(offsetof(CobaltDrmSampleInfo, initialization_vector) == 12);
+static_assert(offsetof(CobaltDrmSampleInfo, key_id) == 20);
+static_assert(offsetof(CobaltDrmSampleInfo, subsample_mapping) == 28);
+
+}  // namespace guest
 
 // Gives a session update request that the DRM system has made.
 // `ticket` is that of the call of generate_session_update_request() that

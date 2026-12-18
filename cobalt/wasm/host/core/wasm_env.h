@@ -18,18 +18,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <array>
 #include <memory>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
-#include "cobalt/wasm/host/core/arena.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_resource.h"
 
@@ -41,20 +40,6 @@ class WasmEnv;
 // is dead (chapter 15) or gone. It may be copied, kept and destroyed on any
 // thread, and is dereferenced only on the instance's thread.
 using WasmEnvPtr = base::WeakPtr<WasmEnv>;
-
-// The alignment of the plain type T in the guest's memory (6.12). It is
-// alignof(T), but for a 64-bit number and for an array of them: Part III
-// aligns these to 8, and a compiler for 32-bit x86 aligns them to 4. A
-// generated struct has the alignment of Part III on every target (R16.11).
-template <typename T>
-struct GuestAlign {
-  static constexpr size_t value =
-      std::is_arithmetic_v<T> && sizeof(T) == 8 ? size_t{8} : alignof(T);
-};
-template <typename T, size_t N>
-struct GuestAlign<std::array<T, N>> : GuestAlign<T> {};
-template <typename T>
-inline constexpr size_t kGuestAlignOf = GuestAlign<std::remove_cv_t<T>>::value;
 
 // One instance of a guest module. Only the members that the glue and its
 // support code use are shown.
@@ -97,87 +82,63 @@ class WasmEnv {
     return env;
   }
 
-  // The four functions below give a view of data in the guest's memory, in
-  // place, for the glue of an import. A view is valid until the import
-  // returns: the memory can grow, and move, whenever guest code runs. If an
-  // address is not valid (R11.3), that is a bug of the guest: the function
-  // reports a fault (chapter 15), and gives nothing. Nothing else is checked
-  // (R12.11).
+  // The three functions below give a view of data in the guest's memory, in
+  // place, for the glue of an import and for the types of `guest.h`. A view
+  // is valid until the import returns: the memory can grow, and move,
+  // whenever guest code runs.
+  //
+  // If the data is not all inside the guest's memory, that is a bug of the
+  // guest: the function reports a fault (chapter 15), and gives null or an
+  // empty view. A count of 0 gives an empty view too, so the caller asks
+  // is_dead() to know that a check failed. That the address is aligned for
+  // T (R11.3) is a DCHECK only: a guest that is built with the generated
+  // binding aligns what it passes. Nothing else is checked (R12.11).
 
-  // The guest's `size` bytes at `address`, or an empty span after a fault:
-  // they are not all inside the guest's memory. `size` is not 0. The
-  // alignment of the address is not checked here: that depends on the type
-  // of the data, and GuestValue() and GuestArray() check it.
-  base::span<uint8_t> GuestBytes(uint32_t address, uint64_t size) {
-    const base::span<uint8_t> memory = guest_memory_.bytes;
-    // Written so that no sum wraps around.
-    if (size > memory.size() || address > memory.size() - size) {
-      Fault();
-      return {};
-    }
-    // SAFETY: the bytes are inside `memory`.
-    return UNSAFE_BUFFERS(base::span<uint8_t>(memory.data() + address,
-                                              static_cast<size_t>(size)));
-  }
-
-  // One value of the plain type T. Returns false after a fault.
+  // One value of the plain type T. Null after a fault.
   template <typename T>
-  bool GuestValue(uint32_t address, T** out) {
+  T* GuestValue(uint32_t address) {
     static_assert(std::is_trivially_copyable_v<T>);
-    if (address % kGuestAlignOf<T> != 0) {
-      Fault();
-      return false;
-    }
-    base::span<uint8_t> bytes = GuestBytes(address, sizeof(T));
-    if (bytes.empty()) {
-      return false;
-    }
-    *out = reinterpret_cast<T*>(bytes.data());
-    return true;
+    // What the host needs to read a T. For a 64-bit number, a compiler for
+    // 32-bit x86 says 4, where Part III says 8 (6.12).
+    DCHECK(address % alignof(T) == 0);
+    return reinterpret_cast<T*>(GuestBytes(address, sizeof(T)));
   }
 
   // `count` values of the plain type T. With a count of 0 the result is
-  // empty, and the address is not looked at (R11.7). Returns false after a
-  // fault.
+  // empty, and the address is not looked at (R11.7). Empty after a fault.
   template <typename T>
-  bool GuestArray(uint32_t address, uint32_t count, base::span<T>* out) {
+  base::span<T> GuestArray(uint32_t address, uint32_t count) {
     static_assert(std::is_trivially_copyable_v<T>);
     if (count == 0) {
-      *out = base::span<T>();
-      return true;
+      return {};
     }
-    if (address % kGuestAlignOf<T> != 0) {
-      Fault();
-      return false;
-    }
+    DCHECK(address % alignof(T) == 0);
     // 64 bits, so that a large count cannot wrap around.
-    base::span<uint8_t> bytes =
-        GuestBytes(address, uint64_t{count} * sizeof(T));
-    if (bytes.empty()) {
-      return false;
+    uint8_t* bytes = GuestBytes(address, uint64_t{count} * sizeof(T));
+    if (!bytes) {
+      return {};
     }
     // SAFETY: `bytes` holds `count` values of T.
-    *out = UNSAFE_BUFFERS(
-        base::span<T>(reinterpret_cast<T*>(bytes.data()), size_t{count}));
-    return true;
+    return UNSAFE_BUFFERS(
+        base::span<T>(reinterpret_cast<T*>(bytes), size_t{count}));
   }
 
   // The `len` bytes of a string. With a length of 0 the result is empty,
   // and the address is not looked at. The bytes are not checked for UTF-8
-  // (R12.11). Returns false after a fault.
-  bool GuestString(uint32_t address, uint32_t len, std::string_view* out) {
+  // (R12.11). Empty after a fault.
+  std::string_view GuestString(uint32_t address, uint32_t len) {
     if (len == 0) {
-      *out = std::string_view();
-      return true;
+      return {};
     }
-    base::span<uint8_t> bytes = GuestBytes(address, len);
-    if (bytes.empty()) {
-      return false;
-    }
-    *out = std::string_view(reinterpret_cast<const char*>(bytes.data()),
-                            bytes.size());
-    return true;
+    const uint8_t* bytes = GuestBytes(address, len);
+    return bytes ? std::string_view(reinterpret_cast<const char*>(bytes), len)
+                 : std::string_view();
   }
+
+  // Whether the instance is dead (chapter 15): a fault was reported, or the
+  // engine has collected the instance. Inside an import it says that the
+  // import reported a fault: an import does not start on a dead instance.
+  bool is_dead() const { return is_dead_; }
 
   // Reports a fault (chapter 15): a bug of the guest. It makes the instance
   // dead, with MarkDead().
@@ -213,12 +174,6 @@ class WasmEnv {
   // that passes it on copies nothing.
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
-  // For the glue of an import: the arena for the temporary arrays of an
-  // import. Imports of one instance never nest (R7.15), so one arena is
-  // enough. Nothing clears it yet: it keeps the arrays of every import until
-  // the env is destroyed.
-  Arena& import_arena() { return import_arena_; }
-
   // For the glue of an export or a callback, and for the raw function of
   // take (13.4): the payload of a call from host to guest. At most one such
   // call is in progress (R7.15), so one payload is enough. It is empty once
@@ -235,9 +190,10 @@ class WasmEnv {
 
   // For the glue of an import: the import starts, and ends. The caller is
   // on the instance's thread, and no import of the instance is running
-  // already: imports do not nest. An import whose glue finds a fault returns
-  // with no EndImport(): the instance is dead, and no import or call to the
-  // guest of it starts again.
+  // already: imports do not nest. The guest's memory is read only between
+  // the two. An import whose glue finds a fault returns with no EndImport():
+  // the instance is dead, and no import or call to the guest of it starts
+  // again.
   [[nodiscard]] bool BeginImport();
   [[nodiscard]] bool EndImport();
 
@@ -290,6 +246,24 @@ class WasmEnv {
   // the destructor.
   void Shutdown();
 
+  // Where the guest's `size` bytes at `address` are, or null after a fault:
+  // they are not all inside the guest's memory. `size` is not 0. The
+  // alignment of the address depends on the type of the data: the callers
+  // look at it.
+  uint8_t* GuestBytes(uint32_t address, uint64_t size) {
+    // The memory is where ForImport() last found it. So it is read only
+    // while an import runs: host code keeps no `guest::` value for later.
+    DCHECK(is_import_running_);
+    const base::span<uint8_t> memory = guest_memory_.bytes;
+    // Written so that no sum wraps around.
+    if (size > memory.size() || address > memory.size() - size) {
+      Fault();
+      return nullptr;
+    }
+    // SAFETY: the bytes are inside `memory`.
+    return UNSAFE_BUFFERS(memory.data() + address);
+  }
+
   // Current(). Not a member of an object: it is the same for every env of
   // the thread.
   static constinit thread_local WasmEnv* current_;
@@ -303,8 +277,9 @@ class WasmEnv {
   // that has DCHECKs enabled.
   bool is_import_running_ = false;
   bool is_export_running_ = false;
+  // MarkDead() sets it. `weak_this_` is null from then on.
+  bool is_dead_ = false;
   bool is_shut_down_ = false;
-  Arena import_arena_;
   Payload export_payload_;
   std::vector<ResourceSlot> resource_slots_;
   // The indexes of the slots that are free.

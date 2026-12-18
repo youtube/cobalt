@@ -27,21 +27,22 @@
 #include "cobalt/wasm/gen/host/drm_host.h"
 #include "cobalt/wasm/gen/host/drm_raw.h"
 #include "cobalt/wasm/gen/host/runtime_raw.h"
+#include "cobalt/wasm/host/core/guest_pair.h"
 #include "cobalt/wasm/host/core/payload.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
-#include "cobalt/wasm/host/core/wire.h"
 
 namespace cobalt::wasm {
 
 namespace {
 
-wire::CobaltDrmKeyInfo ToWire(Payload& payload, const CobaltDrmKeyInfo& value) {
-  wire::CobaltDrmKeyInfo wire_;
-  UNSAFE_BUFFERS(memset(&wire_, 0, sizeof(wire_)));
-  wire_.key_id = payload.AppendArray(value.key_id.data(), value.key_id.size(),
-                                     sizeof(uint8_t));
-  wire_.status = value.status;
-  return wire_;
+guest::CobaltDrmKeyInfo ToGuest(Payload& payload,
+                                const CobaltDrmKeyInfo& value) {
+  guest::CobaltDrmKeyInfo guest_;
+  UNSAFE_BUFFERS(memset(&guest_, 0, sizeof(guest_)));
+  guest_.key_id = payload.AppendArray(value.key_id.data(), value.key_id.size(),
+                                      sizeof(uint8_t));
+  guest_.status = value.status;
+  return guest_;
 }
 
 // typedef void SessionUpdateRequestCallback(Handle drm_system, int32_t ticket,
@@ -72,10 +73,10 @@ void RunCobaltDrmSessionUpdateRequestCallback(
     int32_t ticket;
     CobaltDrmStatus status;
     CobaltDrmSessionRequestType request_type;
-    wire::Pair error_message;
-    wire::Pair session_id;
-    wire::Pair content;
-    wire::Pair url;
+    guest::Pair error_message;
+    guest::Pair session_id;
+    guest::Pair content;
+    guest::Pair url;
   };
   static_assert(sizeof(Header_) == 48 && alignof(Header_) == 4);
   Payload& payload_ = instance_->export_payload();
@@ -114,8 +115,8 @@ void RunCobaltDrmSessionUpdatedCallback(const WasmEnvPtr& env_,
     CobaltRuntimeHandle drm_system;
     int32_t ticket;
     CobaltDrmStatus status;
-    wire::Pair error_message;
-    wire::Pair session_id;
+    guest::Pair error_message;
+    guest::Pair session_id;
   };
   static_assert(sizeof(Header_) == 28 && alignof(Header_) == 4);
   Payload& payload_ = instance_->export_payload();
@@ -147,8 +148,8 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
   DCHECK(instance_->BeginExport());
   struct Header_ {
     CobaltRuntimeHandle drm_system;
-    wire::Pair session_id;
-    wire::Pair keys;
+    guest::Pair session_id;
+    guest::Pair keys;
   };
   static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);
   Payload& payload_ = instance_->export_payload();
@@ -157,10 +158,10 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
   header_->drm_system = drm_system;
   header_->session_id = payload_.AppendArray(
       session_id.data(), session_id.size(), sizeof(uint8_t));
-  auto* keys_ = static_cast<wire::CobaltDrmKeyInfo*>(payload_.AllocateArray(
-      keys.size(), sizeof(wire::CobaltDrmKeyInfo), &header_->keys));
+  auto* keys_ = static_cast<guest::CobaltDrmKeyInfo*>(payload_.AllocateArray(
+      keys.size(), sizeof(guest::CobaltDrmKeyInfo), &header_->keys));
   for (size_t i0_ = 0; i0_ < keys.size(); ++i0_) {
-    UNSAFE_BUFFERS(keys_[i0_]) = ToWire(payload_, keys[i0_]);
+    UNSAFE_BUFFERS(keys_[i0_]) = ToGuest(payload_, keys[i0_]);
   }
   raw::cobalt_runtime_run_vi(*instance_, id_, payload_.size());
   DCHECK(!env_ || instance_->EndExport());
@@ -185,7 +186,7 @@ void RunCobaltDrmServerCertificateUpdatedCallback(
     CobaltRuntimeHandle drm_system;
     int32_t ticket;
     CobaltDrmStatus status;
-    wire::Pair error_message;
+    guest::Pair error_message;
   };
   static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);
   Payload& payload_ = instance_->export_payload();
@@ -212,7 +213,7 @@ void RunCobaltDrmSessionClosedCallback(const WasmEnvPtr& env_,
   DCHECK(instance_->BeginExport());
   struct Header_ {
     CobaltRuntimeHandle drm_system;
-    wire::Pair session_id;
+    guest::Pair session_id;
   };
   static_assert(sizeof(Header_) == 12 && alignof(Header_) == 4);
   Payload& payload_ = instance_->export_payload();
@@ -244,8 +245,9 @@ uint32_t cobalt_drm_create_system(WasmEnv& env,
                                   uint32_t server_certificate_updated_callback,
                                   uint32_t session_closed_callback) {
   DCHECK(env.BeginImport());
-  std::string_view key_system_;
-  if (!env.GuestString(key_system, key_system_len, &key_system_)) {
+  const std::string_view key_system_ =
+      env.GuestString(key_system, key_system_len);
+  if (env.is_dead()) {
     return 0;
   }
   const CobaltRuntimeHandle result_ = cobalt::wasm::cobalt_drm_create_system(
@@ -276,13 +278,12 @@ uint32_t cobalt_drm_generate_session_update_request(
     uint32_t initialization_data,
     uint32_t initialization_data_count) {
   DCHECK(env.BeginImport());
-  std::string_view init_data_type_;
-  if (!env.GuestString(init_data_type, init_data_type_len, &init_data_type_)) {
-    return 0;
-  }
-  base::span<const uint8_t> initialization_data_;
-  if (!env.GuestArray(initialization_data, initialization_data_count,
-                      &initialization_data_)) {
+  const std::string_view init_data_type_ =
+      env.GuestString(init_data_type, init_data_type_len);
+  const base::span<const uint8_t> initialization_data_ =
+      env.GuestArray<const uint8_t>(initialization_data,
+                                    initialization_data_count);
+  if (env.is_dead()) {
     return 0;
   }
   const int32_t result_ =
@@ -301,12 +302,11 @@ uint32_t cobalt_drm_update_session(WasmEnv& env,
                                    uint32_t session_id,
                                    uint32_t session_id_count) {
   DCHECK(env.BeginImport());
-  base::span<const uint8_t> key_;
-  if (!env.GuestArray(key, key_count, &key_)) {
-    return 0;
-  }
-  base::span<const uint8_t> session_id_;
-  if (!env.GuestArray(session_id, session_id_count, &session_id_)) {
+  const base::span<const uint8_t> key_ =
+      env.GuestArray<const uint8_t>(key, key_count);
+  const base::span<const uint8_t> session_id_ =
+      env.GuestArray<const uint8_t>(session_id, session_id_count);
+  if (env.is_dead()) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_update_session(
@@ -322,8 +322,9 @@ void cobalt_drm_close_session(WasmEnv& env,
                               uint32_t session_id,
                               uint32_t session_id_count) {
   DCHECK(env.BeginImport());
-  base::span<const uint8_t> session_id_;
-  if (!env.GuestArray(session_id, session_id_count, &session_id_)) {
+  const base::span<const uint8_t> session_id_ =
+      env.GuestArray<const uint8_t>(session_id, session_id_count);
+  if (env.is_dead()) {
     return;
   }
   cobalt::wasm::cobalt_drm_close_session(env.GetWeakPtr(), drm_system,
@@ -348,8 +349,9 @@ uint32_t cobalt_drm_update_server_certificate(WasmEnv& env,
                                               uint32_t certificate,
                                               uint32_t certificate_count) {
   DCHECK(env.BeginImport());
-  base::span<const uint8_t> certificate_;
-  if (!env.GuestArray(certificate, certificate_count, &certificate_)) {
+  const base::span<const uint8_t> certificate_ =
+      env.GuestArray<const uint8_t>(certificate, certificate_count);
+  if (env.is_dead()) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_update_server_certificate(
@@ -365,8 +367,9 @@ uint32_t cobalt_drm_get_metrics(WasmEnv& env,
                                 uint32_t metrics,
                                 uint32_t metrics_count) {
   DCHECK(env.BeginImport());
-  base::span<uint8_t> metrics_;
-  if (!env.GuestArray(metrics, metrics_count, &metrics_)) {
+  const base::span<uint8_t> metrics_ =
+      env.GuestArray<uint8_t>(metrics, metrics_count);
+  if (env.is_dead()) {
     return 0;
   }
   const int32_t result_ = cobalt::wasm::cobalt_drm_get_metrics(

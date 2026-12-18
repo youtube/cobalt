@@ -23,7 +23,7 @@
 
 #include "base/containers/span.h"
 #include "cobalt/wasm/host/core/arena.h"
-#include "cobalt/wasm/host/core/wire.h"
+#include "cobalt/wasm/host/core/guest_pair.h"
 
 namespace cobalt::wasm {
 
@@ -56,19 +56,19 @@ class Payload {
   // refer to it, and returns its elements, zeroed and aligned to 8, for the
   // glue to fill. They stay where they are until Clear(). With a count of 0,
   // returns null.
-  void* AllocateArray(size_t count, size_t element_size, wire::Pair* pair);
+  void* AllocateArray(size_t count, size_t element_size, guest::Pair* pair);
 
   // Adds the bytes of `text` to the data, as they are. Borrows them. `text`
   // must be valid UTF-8 (R6.27): the host's code guarantees that, and only a
   // DCHECK looks.
-  wire::Pair AppendString(std::string_view text);
+  guest::Pair AppendString(std::string_view text);
 
   // Adds `count` elements of `element_size` bytes each to the data, at the
   // next offset that is a multiple of 8. Borrows them. No type is aligned to
   // more than 8 (6.12), so that suits every element type.
-  wire::Pair AppendArray(const void* elements,
-                         size_t count,
-                         size_t element_size);
+  guest::Pair AppendArray(const void* elements,
+                          size_t count,
+                          size_t element_size);
 
   // The payload size. It is 0 if there is no payload: none was started, or
   // it has been cleared.

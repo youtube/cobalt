@@ -46,7 +46,7 @@ void cobalt_buffer_store_destroy(const WasmEnvPtr& env,
 uint32_t cobalt_buffer_store_add_buffers(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle buffer_store,
-    base::span<const CobaltBufferStoreBuffer> buffers,
+    base::span<const guest::CobaltBufferStoreBuffer> buffers,
     base::span<CobaltBufferStoreBufferId> ids) {
   NOTIMPLEMENTED_LOG_ONCE();
   return 0;
