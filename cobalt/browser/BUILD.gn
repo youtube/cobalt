@@ -51,6 +51,8 @@ source_set("browser") {
     sources += [
       "android/overlay/cobalt_video_overlay_window.cc",
       "android/overlay/cobalt_video_overlay_window.h",
+      "freeze_storage_flush_observer.cc",
+      "freeze_storage_flush_observer.h",
     ]
   }
 
