@@ -6,7 +6,6 @@
 #define CC_TILES_IMAGE_DECODE_CACHE_H_
 
 #include <atomic>
-#include <optional>
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
@@ -21,6 +20,8 @@
 
 #if BUILDFLAG(IS_COBALT)
 #include <stdint.h>
+
+#include <optional>
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
@@ -218,7 +219,10 @@ class CC_EXPORT ImageDecodeCache {
 
   virtual std::optional<DirectPictureImageBinding>
   GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
-  virtual bool HasPendingTransferCacheUpload(const DrawImage& image) const;
+  // Returns the transfer-cache entry ID if |image| has a completed upload that
+  // is not yet present in an active CobaltInProcessImageRegistry.
+  virtual std::optional<uint32_t> GetPendingTransferCacheUploadId(
+      const DrawImage& image) const;
 #endif  // BUILDFLAG(IS_COBALT)
 
  protected:

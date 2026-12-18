@@ -16,15 +16,18 @@
 #define CC_COBALT_DIRECT_PICTURE_TILE_COORDINATOR_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <unordered_set>
 #include <vector>
 
+#include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "cc/cc_export.h"
 #include "cc/paint/draw_image.h"
+#include "cc/paint/image_id.h"
 #include "cc/paint/target_color_params.h"
 #include "cc/raster/task_graph_runner.h"
 #include "cc/raster/tile_task.h"
@@ -37,7 +40,9 @@
 
 namespace cc {
 
+class PictureLayerTiling;
 class PictureLayerTilingClient;
+class PictureLayerTilingSet;
 class TileManager;
 
 namespace cobalt {
@@ -82,8 +87,12 @@ class CC_EXPORT DirectPictureTileCoordinator {
       TileTask* all_done_task);
 
   void OnDidFinishRunningAllTileTasks();
-  void OnDirectPictureImageUploadsCommitted();
+  void OnDirectPictureImageUploadsCommitted(
+      std::vector<uint32_t> awaited_upload_ids,
+      bool waited_on_sync_token);
+  void OnTileCreated(const Tile* tile);
   void OnTileReleased(Tile::Id tile_id);
+  void TrackDirectPictureTilingSet(const PictureLayerTilingSet* tiling_set);
 
   // Releases locked direct-picture images and pending handoff/SyncToken state
   // while leaving any in-flight decode/upload TileTasks alive until the next
@@ -102,12 +111,41 @@ class CC_EXPORT DirectPictureTileCoordinator {
   bool HasLockedImages() const {
     return !direct_picture_locked_images_.empty();
   }
+  size_t tracked_direct_tile_count_for_testing() const {
+    return direct_mode_tiles_.size();
+  }
+  size_t failed_upload_id_count_for_testing() const {
+    return failed_direct_upload_ids_.size();
+  }
 
  private:
+  struct ResidentImageKey {
+    PaintImage::Id image_id = PaintImage::kInvalidId;
+    uint32_t frame_index = 0;
+    uint32_t scale_x_bits = 0;
+    uint32_t scale_y_bits = 0;
+    uint8_t filter_quality = 0;
+
+    auto operator<=>(const ResidentImageKey&) const = default;
+  };
+
+  bool IsUploadPending(const ImageDecodeCache* cache,
+                       const DrawImage& draw_image,
+                       uint32_t* out_upload_id = nullptr) const;
+  bool IsImageCachedForAnimatingTile(const ImageDecodeCache* cache,
+                                     const DrawImage& draw_image,
+                                     uint64_t eviction_generation,
+                                     size_t frame_index);
+
   raw_ptr<TileManager> tile_manager_;
+  std::unordered_set<Tile::Id> direct_mode_tiles_;
   std::vector<DrawImage> direct_picture_locked_images_;
   std::vector<scoped_refptr<TileTask>> direct_picture_image_tasks_;
   std::unordered_set<Tile::Id> tiles_pending_direct_picture_handoff_;
+  base::flat_set<uint32_t> failed_direct_upload_ids_;
+  PaintImageIdFlatSet pending_updated_direct_images_;
+  uint64_t verified_resident_generation_ = 0;
+  base::flat_set<ResidentImageKey> verified_resident_images_;
   bool has_pending_direct_picture_image_updates_ = false;
   base::WeakPtrFactory<DirectPictureTileCoordinator> weak_factory_{this};
 };

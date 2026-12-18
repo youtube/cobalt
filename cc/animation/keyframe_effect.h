@@ -134,6 +134,10 @@ class CC_ANIMATION_EXPORT KeyframeEffect : public gfx::KeyframeEffect {
   bool GetTransformAnimationTarget(ElementId element_id,
                                    ElementListType list_type,
                                    gfx::Transform* out_target_transform) const;
+  void ClassifyActiveAnimations(ElementId element_id,
+                                ElementListType list_type,
+                                bool* has_finite,
+                                bool* has_infinite) const;
 #endif
 
   // Returns true if there is a keyframe_model that is either currently

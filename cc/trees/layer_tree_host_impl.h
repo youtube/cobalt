@@ -543,10 +543,14 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
 #if BUILDFLAG(IS_COBALT)
   void NotifyWhenWorkerRasterCommandsComplete(
       base::OnceClosure callback) override;
-  void DidUpdateDirectPictureImages() override;
+  void DidUpdateDirectPictureImages(
+      const PaintImageIdFlatSet& updated_images) override;
   bool ShouldHoldDirectPictureTilesInTexture(const LayerTreeImpl* tree) const;
   void SetDirectTileCacheHoldoffTickClockForTesting(
       const base::TickClock* tick_clock);
+  cobalt::DirectTilingController* direct_tiling_controller() const {
+    return direct_tiling_controller_.get();
+  }
   const cobalt::DirectTilingController* direct_tiling_controller_for_testing()
       const {
     return direct_tiling_controller_.get();

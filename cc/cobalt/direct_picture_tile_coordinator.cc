@@ -15,17 +15,21 @@
 #include "cc/cobalt/direct_picture_tile_coordinator.h"
 
 #include <algorithm>
+#include <bit>
 #include <optional>
 #include <utility>
 
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/numerics/safe_conversions.h"
+#include "cc/paint/cobalt_in_process_image_registry.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/raster/raster_source.h"
 #include "cc/raster/task_category.h"
 #include "cc/resources/resource_pool.h"
 #include "cc/tiles/image_decode_cache.h"
 #include "cc/tiles/picture_layer_tiling.h"
+#include "cc/tiles/picture_layer_tiling_set.h"
 #include "cc/tiles/tile_draw_info.h"
 #include "cc/tiles/tile_manager.h"
 #include "cc/tiles/tile_manager_client.h"
@@ -64,6 +68,10 @@ void DirectPictureTileCoordinator::ClearLockedImagesAndPendingHandoffs() {
     direct_picture_locked_images_.clear();
   }
   tiles_pending_direct_picture_handoff_.clear();
+  failed_direct_upload_ids_.clear();
+  pending_updated_direct_images_.clear();
+  verified_resident_generation_ = 0;
+  verified_resident_images_.clear();
   has_pending_direct_picture_image_updates_ = false;
   weak_factory_.InvalidateWeakPtrs();
 }
@@ -73,8 +81,84 @@ void DirectPictureTileCoordinator::CleanUp() {
   direct_picture_image_tasks_.clear();
 }
 
+void DirectPictureTileCoordinator::OnTileCreated(const Tile* tile) {
+  if (!tile || !tile->tiling() || !tile->tiling()->client() ||
+      !tile->tiling()->client()->IsDirectPictureQuadModeEnabled()) {
+    return;
+  }
+  direct_mode_tiles_.insert(tile->id());
+}
+
 void DirectPictureTileCoordinator::OnTileReleased(Tile::Id tile_id) {
+  direct_mode_tiles_.erase(tile_id);
   tiles_pending_direct_picture_handoff_.erase(tile_id);
+}
+
+void DirectPictureTileCoordinator::TrackDirectPictureTilingSet(
+    const PictureLayerTilingSet* tiling_set) {
+  if (!tiling_set) {
+    return;
+  }
+  for (size_t i = 0; i < tiling_set->num_tilings(); ++i) {
+    const PictureLayerTiling* tiling = tiling_set->tiling_at(i);
+    if (!tiling || !tiling->client() ||
+        !tiling->client()->IsDirectPictureQuadModeEnabled()) {
+      continue;
+    }
+    tiling->ForEachTile([&](const Tile* tile) {
+      if (tile) {
+        direct_mode_tiles_.insert(tile->id());
+      }
+    });
+  }
+}
+
+bool DirectPictureTileCoordinator::IsUploadPending(
+    const ImageDecodeCache* cache,
+    const DrawImage& draw_image,
+    uint32_t* out_upload_id) const {
+  if (!cache) {
+    return false;
+  }
+  std::optional<uint32_t> upload_id =
+      cache->GetPendingTransferCacheUploadId(draw_image);
+  if (!upload_id.has_value() ||
+      failed_direct_upload_ids_.contains(*upload_id)) {
+    return false;
+  }
+  if (out_upload_id) {
+    *out_upload_id = *upload_id;
+  }
+  return true;
+}
+
+bool DirectPictureTileCoordinator::IsImageCachedForAnimatingTile(
+    const ImageDecodeCache* cache,
+    const DrawImage& draw_image,
+    uint64_t eviction_generation,
+    size_t frame_index) {
+  const ResidentImageKey key{
+      draw_image.paint_image().stable_id(),
+      base::saturated_cast<uint32_t>(frame_index),
+      std::bit_cast<uint32_t>(draw_image.scale().width()),
+      std::bit_cast<uint32_t>(draw_image.scale().height()),
+      static_cast<uint8_t>(draw_image.filter_quality()),
+  };
+  if (eviction_generation != 0) {
+    if (eviction_generation != verified_resident_generation_) {
+      verified_resident_images_.clear();
+      verified_resident_generation_ = eviction_generation;
+    } else if (verified_resident_images_.contains(key)) {
+      return true;
+    }
+  }
+  if (!cache->HasCachedImageForDraw(draw_image)) {
+    return false;
+  }
+  if (eviction_generation != 0) {
+    verified_resident_images_.insert(key);
+  }
+  return true;
 }
 
 scoped_refptr<const viz::CobaltDirectPictureImagePayload>
@@ -148,19 +232,31 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
   tiles_pending_direct_picture_handoff_.clear();
   bool freed_any_resource = false;
   ImageDecodeCache* cache = tile_manager_->image_controller_.cache();
+  const uint64_t eviction_generation =
+      cache ? cache->GetCacheEvictionGeneration() : 0;
+  if (eviction_generation == 0 && !verified_resident_images_.empty()) {
+    verified_resident_images_.clear();
+    verified_resident_generation_ = 0;
+  }
   const bool allow_nothing = tile_manager_->global_state_.memory_limit_policy ==
                              TileMemoryLimitPolicy::ALLOW_NOTHING;
 
-  for (auto& [tile_id, tile_ptr] : tile_manager_->tiles_) {
-    Tile* tile = tile_ptr.get();
+  for (auto tile_it = direct_mode_tiles_.begin();
+       tile_it != direct_mode_tiles_.end();) {
+    auto found_tile = tile_manager_->tiles_.find(*tile_it);
+    if (found_tile == tile_manager_->tiles_.end()) {
+      tile_it = direct_mode_tiles_.erase(tile_it);
+      continue;
+    }
+    Tile* tile = found_tile->second.get();
     const PictureLayerTiling* tiling = tile->tiling();
-    if (!tiling) {
+    if (!tiling || !tiling->client() ||
+        !tiling->client()->IsDirectPictureQuadModeEnabled()) {
+      tile_it = direct_mode_tiles_.erase(tile_it);
       continue;
     }
+    ++tile_it;
     const PictureLayerTilingClient* tiling_client = tiling->client();
-    if (!tiling_client || !tiling_client->IsDirectPictureQuadModeEnabled()) {
-      continue;
-    }
 
     if (tiling->is_caching_in_texture()) {
       if (allow_nothing) {
@@ -200,7 +296,8 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
           if (!tile_manager_->checker_image_tracker_.ShouldCheckerImage(
                   draw_image, tree) &&
               cache->UseCacheForDrawImage(draw_image) &&
-              cache->HasCachedImageForDraw(draw_image)) {
+              IsImageCachedForAnimatingTile(cache, draw_image,
+                                            eviction_generation, frame_index)) {
             out_direct_picture_images->push_back(std::move(draw_image));
           }
         }
@@ -237,7 +334,7 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
 
     if (!is_visible_candidate) {
       if (draw_info.has_resource()) {
-        tile_manager_->FreeResourcesForTile(tile);
+        tile_manager_->FreeAndEvictResourcesForTile(tile);
         freed_any_resource = true;
       }
       if (draw_info.mode() != TileDrawInfo::PICTURE_QUAD_MODE) {
@@ -248,6 +345,9 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
       continue;
     }
 
+    const bool needs_handoff_readiness_check =
+        draw_info.mode() != TileDrawInfo::PICTURE_QUAD_MODE &&
+        draw_info.has_resource() && draw_info.IsReadyToDraw();
     bool all_direct_images_ready = true;
     if (tiling->raster_source() &&
         tiling->raster_source()->GetDisplayItemList()) {
@@ -283,7 +383,8 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
                 CheckerImageTracker::DecodeType::kRaster);
           }
         } else {
-          if (cache && cache->UseCacheForDrawImage(draw_image) &&
+          if (needs_handoff_readiness_check && all_direct_images_ready &&
+              cache && cache->UseCacheForDrawImage(draw_image) &&
               !cache->GetUploadedImageBindingForDirectPicture(draw_image)
                    .has_value()) {
             all_direct_images_ready = false;
@@ -294,12 +395,11 @@ bool DirectPictureTileCoordinator::ProcessDirectPictureTiles(
     }
 
     if (draw_info.mode() != TileDrawInfo::PICTURE_QUAD_MODE) {
-      if (draw_info.has_resource() && draw_info.IsReadyToDraw() &&
-          !all_direct_images_ready) {
+      if (needs_handoff_readiness_check && !all_direct_images_ready) {
         tiles_pending_direct_picture_handoff_.insert(tile->id());
       } else {
         if (draw_info.has_resource()) {
-          tile_manager_->FreeResourcesForTile(tile);
+          tile_manager_->FreeAndEvictResourcesForTile(tile);
           freed_any_resource = true;
         }
         draw_info.set_use_picture_quad();
@@ -332,6 +432,15 @@ DirectPictureTileCoordinator::ScheduleDirectPictureTasks(
     tile_manager_->decoded_image_tracker_.OnImagesUsedInDraw(
         new_direct_picture_images);
   }
+  PaintImageIdFlatSet previously_locked_ids;
+  if (!direct_picture_locked_images_.empty()) {
+    std::vector<PaintImage::Id> prev_ids;
+    prev_ids.reserve(direct_picture_locked_images_.size());
+    for (const auto& image : direct_picture_locked_images_) {
+      prev_ids.push_back(image.paint_image().stable_id());
+    }
+    previously_locked_ids = PaintImageIdFlatSet(std::move(prev_ids));
+  }
   tile_manager_->image_controller_.UnrefImages(direct_picture_locked_images_);
   direct_picture_locked_images_ = std::move(new_direct_picture_images);
 
@@ -356,14 +465,37 @@ DirectPictureTileCoordinator::ScheduleDirectPictureTasks(
   bool any_pending_direct_upload =
       !new_direct_image_tasks.empty() ||
       !tiles_pending_direct_picture_handoff_.empty();
-  if (!any_pending_direct_upload && tile_manager_->image_controller_.cache()) {
-    for (const auto& draw_image : direct_picture_locked_images_) {
-      if (tile_manager_->image_controller_.cache()
-              ->HasPendingTransferCacheUpload(draw_image)) {
-        any_pending_direct_upload = true;
-        break;
+  ImageDecodeCache* cache = tile_manager_->image_controller_.cache();
+  if (!failed_direct_upload_ids_.empty()) {
+    std::vector<uint32_t> active_failed_ids;
+    if (cache) {
+      for (const auto& draw_image : direct_picture_locked_images_) {
+        std::optional<uint32_t> upload_id =
+            cache->GetPendingTransferCacheUploadId(draw_image);
+        if (upload_id.has_value() &&
+            failed_direct_upload_ids_.contains(*upload_id)) {
+          active_failed_ids.push_back(*upload_id);
+        }
       }
     }
+    failed_direct_upload_ids_ =
+        base::flat_set<uint32_t>(std::move(active_failed_ids));
+  }
+  if (cache) {
+    for (const auto& draw_image : direct_picture_locked_images_) {
+      const bool pending_upload = IsUploadPending(cache, draw_image);
+      if (pending_upload) {
+        any_pending_direct_upload = true;
+      }
+      if (pending_upload || !previously_locked_ids.contains(
+                                draw_image.paint_image().stable_id())) {
+        pending_updated_direct_images_.insert(
+            draw_image.paint_image().stable_id());
+      }
+    }
+  }
+  if (!any_pending_direct_upload) {
+    pending_updated_direct_images_.clear();
   }
   has_pending_direct_picture_image_updates_ = any_pending_direct_upload;
   direct_picture_image_tasks_.swap(new_direct_image_tasks);
@@ -375,28 +507,42 @@ void DirectPictureTileCoordinator::OnDidFinishRunningAllTileTasks() {
     return;
   }
   has_pending_direct_picture_image_updates_ = false;
-  bool waiting_on_worker_gpu_commands = false;
+  std::vector<uint32_t> pending_upload_ids;
   if (ImageDecodeCache* cache = tile_manager_->image_controller_.cache()) {
     for (const auto& draw_image : direct_picture_locked_images_) {
-      if (cache->HasPendingTransferCacheUpload(draw_image)) {
-        waiting_on_worker_gpu_commands = true;
-        break;
+      uint32_t upload_id = 0;
+      if (IsUploadPending(cache, draw_image, &upload_id)) {
+        pending_upload_ids.push_back(upload_id);
       }
     }
   }
-  if (waiting_on_worker_gpu_commands) {
+  if (!pending_upload_ids.empty()) {
     tile_manager_->client_->NotifyWhenWorkerRasterCommandsComplete(
         base::BindOnce(
             &DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted,
-            weak_factory_.GetWeakPtr()));
+            weak_factory_.GetWeakPtr(), std::move(pending_upload_ids),
+            /*waited_on_sync_token=*/true));
   } else {
-    OnDirectPictureImageUploadsCommitted();
+    OnDirectPictureImageUploadsCommitted(/*awaited_upload_ids=*/{},
+                                         /*waited_on_sync_token=*/false);
   }
 }
 
-void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted() {
+void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted(
+    std::vector<uint32_t> awaited_upload_ids,
+    bool waited_on_sync_token) {
   if (!tile_manager_->tile_task_manager_ || !tile_manager_->resource_pool_) {
     return;
+  }
+  if (waited_on_sync_token && !awaited_upload_ids.empty()) {
+    const auto& registry = CobaltInProcessImageRegistry::GetInstance();
+    if (registry.IsActive()) {
+      for (uint32_t upload_id : awaited_upload_ids) {
+        if (!registry.Contains(upload_id)) {
+          failed_direct_upload_ids_.insert(upload_id);
+        }
+      }
+    }
   }
   bool transitioned_any_tile = false;
   bool freed_any_resource = false;
@@ -442,7 +588,7 @@ void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted() {
             waiting_on_rechecker_or_upload = true;
             break;
           }
-        } else if (cache && cache->HasPendingTransferCacheUpload(draw_image)) {
+        } else if (IsUploadPending(cache, draw_image)) {
           waiting_on_rechecker_or_upload = true;
           break;
         }
@@ -455,7 +601,7 @@ void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted() {
     }
 
     if (tile->draw_info().has_resource()) {
-      tile_manager_->FreeResourcesForTile(tile);
+      tile_manager_->FreeAndEvictResourcesForTile(tile);
       freed_any_resource = true;
     }
     if (tile->draw_info().mode() != TileDrawInfo::PICTURE_QUAD_MODE &&
@@ -468,10 +614,13 @@ void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted() {
   }
 
   if (freed_any_resource) {
-    tile_manager_->resource_pool_->EvictUnusedResources();
+    tile_manager_->FlushDirectPictureEvictedResources();
   }
-  if (transitioned_any_tile || !direct_picture_locked_images_.empty()) {
-    tile_manager_->client_->DidUpdateDirectPictureImages();
+  PaintImageIdFlatSet updated_images =
+      std::move(pending_updated_direct_images_);
+  pending_updated_direct_images_.clear();
+  if (transitioned_any_tile || !updated_images.empty()) {
+    tile_manager_->client_->DidUpdateDirectPictureImages(updated_images);
   }
 }
 

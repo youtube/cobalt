@@ -105,6 +105,10 @@ class CC_ANIMATION_EXPORT ElementAnimations
   bool GetTransformAnimationTarget(ElementId element_id,
                                    ElementListType list_type,
                                    gfx::Transform* out_target_transform) const;
+  void ClassifyActiveAnimations(ElementId element_id,
+                                ElementListType list_type,
+                                bool* has_finite,
+                                bool* has_infinite) const;
 #endif
 
   bool ScrollOffsetAnimationWasInterrupted() const;

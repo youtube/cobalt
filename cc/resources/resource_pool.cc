@@ -303,36 +303,36 @@ ResourcePool::InUsePoolResource ResourcePool::AcquireResource(
   PoolResource* resource = ReuseResource(size, format, color_space);
 #endif
 
-  if (!resource) {
 #if BUILDFLAG(IS_COBALT)
-    if (evict_unused_on_miss && !unused_resources_.empty()) {
-      for (size_t i = unused_resources_.size(); i > 0; --i) {
-        auto it = unused_resources_.begin() + (i - 1);
-        PoolResource* candidate = it->get();
-        if (candidate->format() != format ||
-            candidate->color_space() != color_space) {
-          continue;
-        }
-        // This branch deletes a superseded smaller unused texture rather than
-        // reusing a mismatched backing for drawing, so allow non-exact size
-        // comparison even when non-exact reuse is disallowed (e.g., Android).
-        if (!ResourceMeetsSizeRequirements(candidate->size(), size,
-                                           /*disallow_non_exact_reuse=*/false)) {
-          continue;
-        }
-        const size_t resource_bytes = candidate->memory_usage();
-        DCHECK_GE(unused_memory_usage_bytes_, resource_bytes);
-        unused_memory_usage_bytes_ -= resource_bytes;
-        std::unique_ptr<PoolResource> to_delete = std::move(*it);
-        unused_resources_.erase(it);
-        DeleteResource(std::move(to_delete));
-        FlushEvictedResources();
-        break;
+  if (!resource && evict_unused_on_miss && !unused_resources_.empty()) {
+    for (size_t i = unused_resources_.size(); i > 0; --i) {
+      auto it = unused_resources_.begin() + (i - 1);
+      PoolResource* candidate = it->get();
+      if (candidate->format() != format ||
+          candidate->color_space() != color_space) {
+        continue;
       }
+      // This branch deletes a superseded smaller unused texture rather than
+      // reusing a mismatched backing for drawing, so allow non-exact size
+      // comparison even when non-exact reuse is disallowed (e.g., Android).
+      if (!ResourceMeetsSizeRequirements(candidate->size(), size,
+                                         /*disallow_non_exact_reuse=*/false)) {
+        continue;
+      }
+      const size_t resource_bytes = candidate->memory_usage();
+      DCHECK_GE(unused_memory_usage_bytes_, resource_bytes);
+      unused_memory_usage_bytes_ -= resource_bytes;
+      std::unique_ptr<PoolResource> to_delete = std::move(*it);
+      unused_resources_.erase(it);
+      DeleteResource(std::move(to_delete));
+      FlushEvictedResources();
+      break;
     }
-#endif
-    resource = CreateResource(size, format, color_space);
   }
+#endif  // BUILDFLAG(IS_COBALT)
+
+  if (!resource)
+    resource = CreateResource(size, format, color_space);
 
 #if BUILDFLAG(IS_COBALT)
   if (avoid_cc_reuse_resource) {
@@ -792,11 +792,14 @@ void ResourcePool::OnMemoryPressure(
 }
 
 #if BUILDFLAG(IS_COBALT)
-void ResourcePool::EvictUnusedResources() {
-  if (unused_resources_.empty()) {
-    return;
+void ResourcePool::ReleaseAndEvictResource(InUsePoolResource in_use_resource) {
+  if (in_use_resource.resource_) {
+    in_use_resource.resource_->mark_avoid_reuse();
   }
-  EvictResourcesNotUsedSince(base::TimeTicks() + base::TimeDelta::Max());
+  ReleaseResource(std::move(in_use_resource));
+}
+
+void ResourcePool::FlushEvictedResourcesForDirectTiling() {
   FlushEvictedResources();
 }
 

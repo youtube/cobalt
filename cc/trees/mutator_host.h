@@ -116,6 +116,14 @@ class MutatorHost {
       ElementId element_id,
       ElementListType list_type,
       gfx::Transform* out_target_transform) const = 0;
+
+  // Returns true if |element_id| on |list_type| has at least one active
+  // infinite-iteration KeyframeModel and no active finite KeyframeModel.
+  virtual bool HasOnlyInfiniteActiveAnimations(
+      ElementId element_id,
+      ElementListType list_type) const {
+    return false;
+  }
 #endif
 
   virtual bool IsElementAnimating(ElementId element_id) const = 0;

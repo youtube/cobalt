@@ -10,8 +10,18 @@
 #include "cc/cc_export.h"
 #include "ui/gfx/geometry/size.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <stddef.h>
+
+#include "base/memory/scoped_refptr.h"
+#include "ui/gfx/geometry/rect.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
+#if BUILDFLAG(IS_COBALT)
+class DisplayItemList;
+#endif  // BUILDFLAG(IS_COBALT)
 class PictureLayerImpl;
 
 // This class calculates the tile size only when the |affecting_params_|
@@ -19,17 +29,18 @@ class PictureLayerImpl;
 class CC_EXPORT TileSizeCalculator {
  public:
   explicit TileSizeCalculator(PictureLayerImpl* layer_impl);
+#if BUILDFLAG(IS_COBALT)
+  ~TileSizeCalculator();
+  void ClearCobaltStripMergeCache();
+  size_t strip_merge_eval_count_for_testing() const {
+    return strip_merge_eval_count_for_testing_;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   gfx::Size CalculateTileSize(gfx::Size content_bounds);
 
  private:
   struct AffectingParams {
-#if BUILDFLAG(IS_COBALT)
-    AffectingParams();
-    AffectingParams(const AffectingParams&);
-    AffectingParams& operator=(const AffectingParams&);
-    ~AffectingParams();
-#endif
     int max_texture_size = 0;
     bool use_gpu_rasterization = false;
     float device_scale_factor = 0.0f;
@@ -39,9 +50,6 @@ class CC_EXPORT TileSizeCalculator {
     gfx::Size max_untiled_layer_size;
     gfx::Size default_tile_size;
     gfx::Size content_bounds;
-#if BUILDFLAG(IS_COBALT)
-    bool can_merge_sub_viewport_strips = false;
-#endif
 
     bool operator==(const AffectingParams& other) const;
   };
@@ -58,6 +66,14 @@ class CC_EXPORT TileSizeCalculator {
   AffectingParams affecting_params_;
 
   gfx::Size tile_size_;
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<const DisplayItemList> cached_strip_merge_display_list_;
+  gfx::Rect cached_strip_merge_recorded_bounds_;
+  float cached_strip_merge_scale_y_ = 0.0f;
+  bool cached_strip_merge_valid_ = false;
+  bool cached_can_merge_sub_viewport_strips_ = false;
+  size_t strip_merge_eval_count_for_testing_ = 0;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace cc

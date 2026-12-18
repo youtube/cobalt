@@ -607,6 +607,40 @@ bool KeyframeEffect::GetTransformAnimationTarget(
   }
   return false;
 }
+
+void KeyframeEffect::ClassifyActiveAnimations(ElementId element_id,
+                                              ElementListType list_type,
+                                              bool* has_finite,
+                                              bool* has_infinite) const {
+  for (const auto& keyframe_model : keyframe_models()) {
+    const auto run_state = keyframe_model->run_state();
+    if (run_state != gfx::KeyframeModel::WAITING_FOR_TARGET_AVAILABILITY &&
+        run_state != gfx::KeyframeModel::STARTING &&
+        run_state != gfx::KeyframeModel::RUNNING) {
+      continue;
+    }
+    const auto* cc_keyframe_model =
+        KeyframeModel::ToCcKeyframeModel(keyframe_model.get());
+    ElementId model_element_id = cc_keyframe_model->element_id();
+    if (!model_element_id) {
+      model_element_id = element_id_;
+    }
+    if (model_element_id != element_id) {
+      continue;
+    }
+    if ((list_type == ElementListType::ACTIVE &&
+         !cc_keyframe_model->affects_active_elements()) ||
+        (list_type == ElementListType::PENDING &&
+         !cc_keyframe_model->affects_pending_elements())) {
+      continue;
+    }
+    if (std::isfinite(keyframe_model->iterations())) {
+      *has_finite = true;
+      return;
+    }
+    *has_infinite = true;
+  }
+}
 #endif
 
 bool KeyframeEffect::IsPotentiallyAnimatingProperty(

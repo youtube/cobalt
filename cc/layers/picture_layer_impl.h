@@ -34,12 +34,6 @@
 
 namespace cc {
 
-#if BUILDFLAG(IS_COBALT)
-namespace cobalt {
-class DirectPictureQuadAppender;
-}  // namespace cobalt
-#endif
-
 class AppendQuadsData;
 class MicroBenchmarkImpl;
 class Tile;
@@ -108,7 +102,7 @@ class CC_EXPORT PictureLayerImpl
   bool IsDirectPictureQuadModeEnabled() const override;
   bool ShouldCacheTileInTexture() const override;
   gfx::Rect GetAnimatedTargetVisibleRectInLayerSpace() const override;
-  bool DidUpdateDirectPictureImages();
+  bool DidUpdateDirectPictureImages(const PaintImageIdFlatSet& updated_images);
   bool ReferencesAnyDiscardableImage(
       const PaintImageIdFlatSet& image_ids) const;
   gfx::Vector2dF raster_contents_scale() const {
@@ -356,6 +350,9 @@ class CC_EXPORT PictureLayerImpl
   // reasons.
   bool has_animated_image_update_rect_ : 1 = false;
   bool has_non_animated_image_update_rect_ : 1 = false;
+#if BUILDFLAG(IS_COBALT)
+  bool was_direct_picture_quad_mode_ : 1 = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   LCDTextDisallowedReason lcd_text_disallowed_reason_ =
       LCDTextDisallowedReason::kNoText;
@@ -396,9 +393,6 @@ class CC_EXPORT PictureLayerImpl
   // Denotes an area that is damaged and needs redraw. This is in the layer's
   // space.
   gfx::Rect damage_rect_;
-#if BUILDFLAG(IS_COBALT)
-  friend class cobalt::DirectPictureQuadAppender;
-#endif
 };
 
 }  // namespace cc

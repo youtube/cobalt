@@ -431,9 +431,16 @@ float PictureLayerTilingSet::GetMaximumContentsScale() const {
   return tilings_[0]->contents_scale_key();
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool PictureLayerTilingSet::TilingsNeedUpdate(
+    const gfx::Rect& visible_rect_in_layer_space,
+    double current_frame_time_in_seconds,
+    const gfx::Rect* animated_target_rect) {
+#else
 bool PictureLayerTilingSet::TilingsNeedUpdate(
     const gfx::Rect& visible_rect_in_layer_space,
     double current_frame_time_in_seconds) {
+#endif  // BUILDFLAG(IS_COBALT)
   // If we don't have any tilings, we don't need an update.
   if (num_tilings() == 0)
     return false;
@@ -463,7 +470,9 @@ bool PictureLayerTilingSet::TilingsNeedUpdate(
 
 #if BUILDFLAG(IS_COBALT)
   if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
-      client_->GetAnimatedTargetVisibleRectInLayerSpace() !=
+      (animated_target_rect
+           ? *animated_target_rect
+           : client_->GetAnimatedTargetVisibleRectInLayerSpace()) !=
           last_animated_target_rect_in_layer_space_) {
     return true;
   }
@@ -558,15 +567,18 @@ gfx::Rect PictureLayerTilingSet::ComputeSoonBorderRect(
   return soon_border_rect;
 }
 
+#if BUILDFLAG(IS_COBALT)
 void PictureLayerTilingSet::UpdatePriorityRects(
     const gfx::Rect& visible_rect_in_layer_space,
     double current_frame_time_in_seconds,
-    float ideal_contents_scale) {
-#if BUILDFLAG(IS_COBALT)
+    float ideal_contents_scale,
+    const gfx::Rect* animated_target_rect) {
   bool has_visible_rects = false;
   if (client_->IsSingleTileVisibleInterestAreaEnabled()) {
     last_animated_target_rect_in_layer_space_ =
-        client_->GetAnimatedTargetVisibleRectInLayerSpace();
+        animated_target_rect
+            ? *animated_target_rect
+            : client_->GetAnimatedTargetVisibleRectInLayerSpace();
     gfx::Rect base_interest_rect =
         visible_rect_in_layer_space.IsEmpty()
             ? last_animated_target_rect_in_layer_space_
@@ -598,6 +610,10 @@ void PictureLayerTilingSet::UpdatePriorityRects(
     }
   }
 #else
+void PictureLayerTilingSet::UpdatePriorityRects(
+    const gfx::Rect& visible_rect_in_layer_space,
+    double current_frame_time_in_seconds,
+    float ideal_contents_scale) {
   bool has_visible_rects = false;
   if (!visible_rect_in_layer_space.IsEmpty()) {
     gfx::RectF eventually_rectf(visible_rect_in_layer_space);
@@ -625,12 +641,19 @@ void PictureLayerTilingSet::UpdatePriorityRects(
 #if BUILDFLAG(IS_COBALT)
   if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
       visible_rect_in_layer_space_.IsEmpty()) {
-    skewport_rect_in_layer_space_ = gfx::Rect();
+    skewport_rect_in_layer_space_ = last_animated_target_rect_in_layer_space_;
+    DCHECK(eventually_rect_in_layer_space_.Contains(
+        skewport_rect_in_layer_space_));
     soon_border_rect_in_layer_space_ = gfx::Rect();
   } else {
     skewport_rect_in_layer_space_ =
         ComputeSkewport(visible_rect_in_layer_space_,
                         current_frame_time_in_seconds, ideal_contents_scale);
+    if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
+        !last_animated_target_rect_in_layer_space_.IsEmpty()) {
+      skewport_rect_in_layer_space_.Union(
+          last_animated_target_rect_in_layer_space_);
+    }
     DCHECK(
         skewport_rect_in_layer_space_.Contains(visible_rect_in_layer_space_));
     DCHECK(eventually_rect_in_layer_space_.Contains(
@@ -682,6 +705,25 @@ bool PictureLayerTilingSet::UpdateTilePriorities(
   StateSinceLastTilePriorityUpdate::AutoClear auto_clear_state(
       &state_since_last_tile_priority_update_);
 
+#if BUILDFLAG(IS_COBALT)
+  const bool single_tile_interest_area =
+      client_->IsSingleTileVisibleInterestAreaEnabled();
+  gfx::Rect animated_target_rect;
+  const gfx::Rect* animated_target_rect_ptr = nullptr;
+  if (single_tile_interest_area) {
+    animated_target_rect = client_->GetAnimatedTargetVisibleRectInLayerSpace();
+    animated_target_rect_ptr = &animated_target_rect;
+  }
+  if (!TilingsNeedUpdate(visible_rect_in_layer_space,
+                         current_frame_time_in_seconds,
+                         animated_target_rect_ptr)) {
+    return state_since_last_tile_priority_update_.invalidated;
+  }
+
+  UpdatePriorityRects(visible_rect_in_layer_space,
+                      current_frame_time_in_seconds, ideal_contents_scale,
+                      animated_target_rect_ptr);
+#else
   if (!TilingsNeedUpdate(visible_rect_in_layer_space,
                          current_frame_time_in_seconds)) {
     return state_since_last_tile_priority_update_.invalidated;
@@ -689,6 +731,7 @@ bool PictureLayerTilingSet::UpdateTilePriorities(
 
   UpdatePriorityRects(visible_rect_in_layer_space,
                       current_frame_time_in_seconds, ideal_contents_scale);
+#endif  // BUILDFLAG(IS_COBALT)
 
   all_tiles_done_ = true;
   for (const auto& tiling : tilings_) {
@@ -696,6 +739,10 @@ bool PictureLayerTilingSet::UpdateTilePriorities(
         can_require_tiles_for_activation);
 #if BUILDFLAG(IS_COBALT)
     tiling->set_skewport_lookahead_allowed(skewport_lookahead_allowed_);
+    if (single_tile_interest_area) {
+      tiling->set_animated_target_rect_in_layer_space(
+          last_animated_target_rect_in_layer_space_);
+    }
 #endif  // BUILDFLAG(IS_COBALT)
     tiling->ComputeTilePriorityRects(
         visible_rect_in_layer_space_, skewport_rect_in_layer_space_,

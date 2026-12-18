@@ -319,7 +319,11 @@ class CC_EXPORT ResourcePool : public base::trace_event::MemoryDumpProvider {
   int tracing_id() const { return tracing_id_; }
 
 #if BUILDFLAG(IS_COBALT)
-  void EvictUnusedResources();
+  // Releases |in_use_resource| and marks it non-reusable so it is deleted
+  // immediately (or upon return from the display compositor if exported)
+  // without evicting unrelated warm resources in |unused_resources_|.
+  void ReleaseAndEvictResource(InUsePoolResource in_use_resource);
+  void FlushEvictedResourcesForDirectTiling();
   size_t GetPeakMemoryUsageForTesting() const {
     return peak_memory_usage_bytes_;
   }
