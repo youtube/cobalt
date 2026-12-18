@@ -11,14 +11,19 @@
 #include "base/check_is_test.h"
 #include "base/functional/bind.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "components/metrics/dwa/dwa_recorder.h"
 #include "components/metrics/dwa/dwa_service.h"
+#endif
 #include "components/metrics/enabled_state_provider.h"
 #include "components/metrics/metrics_service.h"
 #include "components/metrics/metrics_service_client.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/metrics_switches.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "components/metrics/private_metrics/puma_service.h"
+#endif
 #include "components/metrics/reporting_service.h"
 #include "components/metrics/structured/structured_metrics_service.h"  // nogncheck
 #include "components/metrics_services_manager/metrics_services_manager_client.h"
@@ -69,13 +74,21 @@ MetricsServicesManager::GetStructuredMetricsService() {
 
 metrics::dwa::DwaService* MetricsServicesManager::GetDwaService() {
   DCHECK(thread_checker_.CalledOnValidThread());
+#if BUILDFLAG(IS_COBALT)
+  return nullptr;
+#else
   return GetMetricsServiceClient()->GetDwaService();
+#endif
 }
 
 metrics::private_metrics::PumaService*
 MetricsServicesManager::GetPumaService() {
   DCHECK(thread_checker_.CalledOnValidThread());
+#if BUILDFLAG(IS_COBALT)
+  return nullptr;
+#else
   return GetMetricsServiceClient()->GetPumaService();
+#endif
 }
 
 metrics::ReportingService* MetricsServicesManager::GetReportingService(
@@ -90,12 +103,20 @@ metrics::ReportingService* MetricsServicesManager::GetReportingService(
       return service ? service->reporting_service() : nullptr;
     }
     case metrics::MetricsLogUploader::MetricServiceType::DWA: {
+#if BUILDFLAG(IS_COBALT)
+      return nullptr;
+#else
       auto* service = GetDwaService();
       return service ? service->reporting_service() : nullptr;
+#endif
     }
     case metrics::MetricsLogUploader::MetricServiceType::PRIVATE_METRICS: {
+#if BUILDFLAG(IS_COBALT)
+      return nullptr;
+#else
       auto* service = GetPumaService();
       return service ? service->reporting_service() : nullptr;
+#endif
     }
     case metrics::MetricsLogUploader::MetricServiceType::STRUCTURED_METRICS: {
       auto* service = GetStructuredMetricsService();
@@ -183,10 +204,12 @@ void MetricsServicesManager::UpdatePermissions(bool current_may_record,
       ukm->Purge();
       ukm->ResetClientState(ukm::ResetReason::kUpdatePermissions);
     }
+#if !BUILDFLAG(IS_COBALT)
     metrics::dwa::DwaService* dwa_service = GetDwaService();
     if (dwa_service) {
       dwa_service->Purge();
     }
+#endif
   }
 
   // If the user has opted out of metrics, purge Structured Metrics if consent
@@ -325,6 +348,7 @@ void MetricsServicesManager::UpdateStructuredMetricsService() {
 }
 
 void MetricsServicesManager::UpdateDwaService() {
+#if !BUILDFLAG(IS_COBALT)
   metrics::dwa::DwaService* dwa = GetDwaService();
   if (!dwa) {
     return;
@@ -352,9 +376,11 @@ void MetricsServicesManager::UpdateDwaService() {
       metrics::dwa::DwaRecorder::Get()->Purge();
     }
   }
+#endif
 }
 
 void MetricsServicesManager::UpdatePumaService() {
+#if !BUILDFLAG(IS_COBALT)
   metrics::private_metrics::PumaService* puma_service = GetPumaService();
   if (!puma_service) {
     return;
@@ -366,6 +392,7 @@ void MetricsServicesManager::UpdatePumaService() {
   } else {
     puma_service->DisableReporting();
   }
+#endif
 }
 
 void MetricsServicesManager::UpdateUploadPermissions(bool may_upload) {
