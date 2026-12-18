@@ -121,7 +121,7 @@ uint64_t CobaltSystemMemoryPressureEvaluator::ResolveProcessMemoryBudget(
       total_physical_memory_bytes = static_cast<uint64_t>(total_cpu_memory);
     } else {
       total_physical_memory_bytes =
-          base::SysInfo::AmountOfPhysicalMemory().InBytesUnsigned();
+          base::SysInfo::AmountOfTotalPhysicalMemory().InBytes();
     }
     LOG(INFO) << "CobaltSystemMemoryPressureEvaluator: Resolved total physical "
               << "RAM: " << (total_physical_memory_bytes / (1024 * 1024))
