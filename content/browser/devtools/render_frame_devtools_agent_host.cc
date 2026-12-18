@@ -93,7 +93,9 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "services/device/public/mojom/wake_lock_context.mojom.h"
 #else
+#if !BUILDFLAG(IS_COBALT)
 #include "content/browser/devtools/protocol/webauthn_handler.h"
+#endif
 #endif
 
 #ifdef ENABLE_SMART_CARD
@@ -488,9 +490,11 @@ bool RenderFrameDevToolsAgentHost::AttachSession(DevToolsSession* session) {
   session->CreateAndAddHandler<protocol::FedCmHandler>();
   session->CreateAndAddHandler<protocol::DigitalCredentialsHandler>();
 #endif  // BUILDFLAG(ENABLE_PRIVACY_SANDBOX_APIS)
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   session->CreateAndAddHandler<protocol::WebAuthnHandler>();
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT)
 
   if (sessions().empty()) {
     UpdateRawHeadersAccess(frame_host_, this);

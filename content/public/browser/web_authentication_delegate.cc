@@ -19,9 +19,11 @@
 #include "content/public/browser/web_contents.h"
 #include "url/origin.h"
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
 #include "content/browser/webauth/authenticator_environment.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace content {
 
@@ -60,6 +62,7 @@ bool WebAuthenticationDelegate::ShouldPermitIndividualAttestation(
 
 bool WebAuthenticationDelegate::SupportsResidentKeys(
     RenderFrameHost* render_frame_host) {
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   // The testing API supports resident keys, but for real requests //content
   // doesn't by default.
@@ -70,6 +73,7 @@ bool WebAuthenticationDelegate::SupportsResidentKeys(
     return true;
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT)
   return false;
 }
 
@@ -81,6 +85,7 @@ void WebAuthenticationDelegate::
     IsUserVerifyingPlatformAuthenticatorAvailableOverride(
         RenderFrameHost* render_frame_host,
         base::OnceCallback<void(std::optional<bool>)> callback) {
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   FrameTreeNode* frame_tree_node =
       static_cast<RenderFrameHostImpl*>(render_frame_host)->frame_tree_node();
@@ -92,6 +97,7 @@ void WebAuthenticationDelegate::
     return;
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT)
   std::move(callback).Run(std::nullopt);
 }
 

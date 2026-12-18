@@ -2586,13 +2586,13 @@ source_set("browser") {
       "//ui/linux:linux_ui",
     ]
   } else {
-  if (is_linux) {
-    sources += [ "speech/tts_linux.cc" ]
-    deps += [
-      "//third_party/speech-dispatcher",
-      "//ui/linux:linux_ui",
-    ]
-  }
+    if (is_linux) {
+      sources += [ "speech/tts_linux.cc" ]
+      deps += [
+        "//third_party/speech-dispatcher",
+        "//ui/linux:linux_ui",
+      ]
+    }
   }
 
   # ChromeOS also defines linux but their memory-monitors conflict.
@@ -3129,7 +3129,7 @@ source_set("browser") {
     }
   }
 
-  if ((is_linux && !is_cobalt_hermetic_build || is_chromeos) && use_aura) {
+  if (((is_linux && !is_cobalt_hermetic_build) || is_chromeos) && use_aura) {
     deps += [ "//third_party/fontconfig" ]
   }
 
@@ -3677,7 +3677,8 @@ source_set("browser") {
     public_deps += [ "//components/vrp_flags:mojom" ]
   }
 
-  # If in the future privacy sandbox components are removed from the code base, ignore this if block.
+  # If in the future privacy sandbox components are removed from the code base,
+  # ignore this if block.
   if (!enable_privacy_sandbox_apis) {
     _filtered_sources =
         filter_exclude(sources,
@@ -3732,10 +3733,8 @@ source_set("browser") {
       "bluetooth/web_bluetooth_pairing_manager_impl.h",
       "bluetooth/web_bluetooth_service_impl.cc",
       "bluetooth/web_bluetooth_service_impl.h",
-
       "serial/serial_service.cc",
       "serial/serial_service.h",
-
       "usb/web_usb_service_impl.cc",
       "usb/web_usb_service_impl.h",
 
@@ -3749,13 +3748,39 @@ source_set("browser") {
     ]
 
     if (!is_android) {
+      deps -= [
+        "//components/webauthn/json",
+        "//device/fido",
+      ]
       sources -= [
+        "$target_gen_dir/devtools/protocol/web_authn.cc",
+        "$target_gen_dir/devtools/protocol/web_authn.h",
+        "devtools/protocol/webauthn_handler.cc",
+        "devtools/protocol/webauthn_handler.h",
         "hid/hid_service.cc",
         "hid/hid_service.h",
         "service_worker/service_worker_hid_delegate_observer.cc",
         "service_worker/service_worker_hid_delegate_observer.h",
         "service_worker/service_worker_usb_delegate_observer.cc",
         "service_worker/service_worker_usb_delegate_observer.h",
+        "webauth/authenticator_common_impl.cc",
+        "webauth/authenticator_common_impl.h",
+        "webauth/authenticator_environment.cc",
+        "webauth/authenticator_environment.h",
+        "webauth/authenticator_impl.cc",
+        "webauth/authenticator_impl.h",
+        "webauth/default_authenticator_request_client_delegate.cc",
+        "webauth/default_authenticator_request_client_delegate.h",
+        "webauth/is_uvpaa.cc",
+        "webauth/is_uvpaa.h",
+        "webauth/virtual_authenticator.cc",
+        "webauth/virtual_authenticator.h",
+        "webauth/virtual_authenticator_manager_impl.cc",
+        "webauth/virtual_authenticator_manager_impl.h",
+        "webauth/virtual_discovery.cc",
+        "webauth/virtual_discovery.h",
+        "webauth/virtual_fido_discovery_factory.cc",
+        "webauth/virtual_fido_discovery_factory.h",
       ]
       if (!is_fuchsia) {
         sources -= [
@@ -3767,21 +3792,22 @@ source_set("browser") {
   }
   if (!enable_devtools_backend) {
     _filtered_sources = []
-    _filtered_sources = filter_exclude(sources, [
-      "devtools/*",
-      "devtools/protocol/*",
-      "$target_gen_dir/devtools/protocol/*",
-    ])
+    _filtered_sources = filter_exclude(sources,
+                                       [
+                                         "devtools/*",
+                                         "devtools/protocol/*",
+                                         "$target_gen_dir/devtools/protocol/*",
+                                       ])
     sources = []
     sources = _filtered_sources
     sources += [
-      "devtools/cobalt/devtools_background_services_context_impl_stub.cc",
-      "devtools/cobalt/devtools_instrumentation_stub.cc",
       "devtools/cobalt/dedicated_worker_devtools_agent_host_stub.cc",
       "devtools/cobalt/dedicated_worker_devtools_agent_host_stub.h",
       "devtools/cobalt/devtools_agent_host_impl_stub.cc",
       "devtools/cobalt/devtools_agent_host_impl_stub.h",
+      "devtools/cobalt/devtools_background_services_context_impl_stub.cc",
       "devtools/cobalt/devtools_background_services_context_impl_stub.h",
+      "devtools/cobalt/devtools_instrumentation_stub.cc",
       "devtools/cobalt/devtools_preload_storage_stub.h",
       "devtools/cobalt/devtools_throttle_handle_stub.h",
       "devtools/cobalt/devtools_url_loader_interceptor_stub.h",
@@ -3828,9 +3854,9 @@ group("for_content_tests") {
   ]
   if (is_cobalt) {
     visibility += [
+      "//cobalt:cobalt_unittests",
       "//cobalt/testing:*",
       "//cobalt/testing/browser_tests:*",
-      "//cobalt:cobalt_unittests",
     ]
 
     if (is_android) {

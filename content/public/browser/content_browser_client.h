@@ -295,7 +295,9 @@ struct ServiceWorkerVersionBaseInfo;
 #if BUILDFLAG(IS_ANDROID)
 class TtsEnvironmentAndroid;
 #else
+#if !BUILDFLAG(IS_COBALT)
 class AuthenticatorRequestClientDelegate;
+#endif  // !BUILDFLAG(IS_COBALT)
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -2334,6 +2336,7 @@ class CONTENT_EXPORT ContentBrowserClient {
   // Authentication API.
   virtual WebAuthenticationDelegate* GetWebAuthenticationDelegate();
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   // Returns an AuthenticatorRequestClientDelegate subclass instance to provide
   // embedder-specific configuration for a single Web Authentication API request
@@ -2344,6 +2347,7 @@ class CONTENT_EXPORT ContentBrowserClient {
   virtual std::unique_ptr<AuthenticatorRequestClientDelegate>
   GetWebAuthenticationRequestDelegate(RenderFrameHost* render_frame_host);
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
   // Get platform ClientCertStore. May return nullptr. Called on the UI thread.
   virtual std::unique_ptr<net::ClientCertStore> CreateClientCertStore(
