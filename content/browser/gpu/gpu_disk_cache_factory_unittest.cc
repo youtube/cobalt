@@ -26,6 +26,8 @@
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
+#include "base/test/test_future.h"
+#include "base/types/expected.h"
 #include "build/build_config.h"
 #include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/network_service_util.h"
@@ -33,10 +35,11 @@
 #include "content/public/common/content_client.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_browser_context.h"
-#include "content/test/test_content_browser_client.h"
-#include "content/test/test_content_client.h"
+#include "content/public/test/test_content_browser_client.h"
+#include "content/public/test/test_content_client.h"
 #include "gpu/ipc/common/gpu_disk_cache_type.h"
 #include "gpu/ipc/host/gpu_disk_cache.h"
+#include "net/base/net_errors.h"
 #include "net/base/test_completion_callback.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
@@ -127,6 +130,17 @@ class GpuDiskCacheFactoryCobaltClearTest : public testing::Test {
     }
   }
 
+  int32_t GetCacheSize(gpu::GpuDiskCache* cache) {
+    base::test::TestFuture<int32_t> future;
+    base::expected<int32_t, net::Error> result =
+        cache->Size(future.GetCallback());
+    if (result.has_value()) {
+      return result.value();
+    }
+    CHECK_EQ(result.error(), net::ERR_IO_PENDING);
+    return future.Get();
+  }
+
   // Declared before `task_environment_` so the temporary cache directory
   // outlives any asynchronous cache backend cleanup tasks on the ThreadPool.
   base::ScopedPathOverride cache_override_{base::DIR_CACHE};
@@ -169,7 +183,7 @@ TEST_F(GpuDiskCacheFactoryCobaltClearTest,
     net::TestCompletionCallback complete_cb;
     rv = cache->SetCacheCompleteCallback(complete_cb.callback());
     ASSERT_EQ(net::OK, complete_cb.GetResult(rv));
-    EXPECT_EQ(1, cache->Size());
+    EXPECT_EQ(1, GetCacheSize(cache.get()));
     dir_cache_caches_.push_back(std::move(cache));
   }
 
@@ -187,12 +201,11 @@ TEST_F(GpuDiskCacheFactoryCobaltClearTest,
     net::TestCompletionCallback complete_cb;
     rv = user_data_cache_->SetCacheCompleteCallback(complete_cb.callback());
     ASSERT_EQ(net::OK, complete_cb.GetResult(rv));
-    EXPECT_EQ(1, user_data_cache_->Size());
+    EXPECT_EQ(1, GetCacheSize(user_data_cache_.get()));
   }
 
   base::RunLoop run_loop;
   partition->ClearData(StoragePartition::REMOVE_DATA_MASK_SHADER_CACHE,
-                       StoragePartition::QUOTA_MANAGED_STORAGE_MASK_ALL,
                        blink::StorageKey(), base::Time(), base::Time::Max(),
                        run_loop.QuitClosure());
   run_loop.Run();
@@ -201,12 +214,12 @@ TEST_F(GpuDiskCacheFactoryCobaltClearTest,
   // REMOVE_DATA_MASK_SHADER_CACHE because Cobalt resolves them via
   // GetCobaltGpuDiskCachePath().
   for (const auto& cache : dir_cache_caches_) {
-    EXPECT_EQ(0, cache->Size());
+    EXPECT_EQ(0, GetCacheSize(cache.get()));
   }
   // The sentinel cache under the StoragePartition path should remain intact,
   // confirming ClearData() targeted base::DIR_CACHE rather than the upstream
   // user-data path.
-  EXPECT_EQ(1, user_data_cache_->Size());
+  EXPECT_EQ(1, GetCacheSize(user_data_cache_.get()));
 }
 
 #endif  // BUILDFLAG(IS_COBALT)

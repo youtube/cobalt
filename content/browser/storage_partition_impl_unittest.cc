@@ -678,17 +678,10 @@ INSTANTIATE_TEST_SUITE_P(
 
 class StoragePartitionShaderClearTest : public testing::Test {
  public:
-<<<<<<< ours
   StoragePartitionShaderClearTest() {
-    InitGpuDiskCacheFactorySingleton();
-=======
-  StoragePartitionShaderClearTest()
-      : task_environment_(content::BrowserTaskEnvironment::IO_MAINLOOP),
-        browser_context_(new TestBrowserContext()) {
     if (!GetGpuDiskCacheFactorySingleton()) {
       InitGpuDiskCacheFactorySingleton();
     }
->>>>>>> theirs
 
     gpu::GpuDiskCacheType type = gpu::GpuDiskCacheType::kGlShaders;
 #if BUILDFLAG(IS_COBALT)
@@ -705,15 +698,11 @@ class StoragePartitionShaderClearTest : public testing::Test {
   }
 
   ~StoragePartitionShaderClearTest() override {
-<<<<<<< ours
-    cache_ = nullptr;
-    DestroyGpuDiskCacheFactorySingletonForTesting();
-=======
     if (cache_ && GetGpuDiskCacheFactorySingleton()) {
       GetGpuDiskCacheFactorySingleton()->ReleaseCacheHandle(cache_.get());
     }
     cache_ = nullptr;
->>>>>>> theirs
+    DestroyGpuDiskCacheFactorySingletonForTesting();
   }
 
   void InitCache() {
