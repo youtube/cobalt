@@ -19,6 +19,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/memory_pressure_listener.h"
+#include "base/memory/memory_pressure_listener_registry.h"
 #include "base/run_loop.h"
 #include "base/test/gtest_util.h"
 #include "base/test/task_environment.h"
@@ -117,6 +118,7 @@ class CobaltSystemMemoryPressureEvaluatorTest : public testing::Test {
   }
 
  protected:
+  base::MemoryPressureListenerRegistry memory_pressure_listener_registry_;
   base::test::TaskEnvironment task_environment_;
   base::ProcessMemoryInfo proc_info_;
   uint64_t media_allowance_bytes_ = 0;
