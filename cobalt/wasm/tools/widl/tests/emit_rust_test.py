@@ -32,6 +32,7 @@ for _p in (_TOOLS_DIR, _TESTS_DIR):
 # pylint: disable=wrong-import-position
 import testing_util
 from widl import emit_rust
+from widl import model as m
 # pylint: enable=wrong-import-position
 
 
@@ -236,11 +237,14 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
     # In `demo_glue.rs`, the declaration of the app's function and the header
     # of the payload use both names, so both are in the `use` line. The macro
     # is expanded in the app's crate, so it writes `$crate::other::...`.
+    # `Item` is a plain struct of `demo`: `plain!` names it. `Resolve` is for
+    # the header.
     glue = rs['demo_glue.rs']
     self.assertEqual(
         _use_lines(glue), [
+            'use crate::demo::CobaltDemoItem;',
             'use crate::other::{CobaltOtherMeta, CobaltOtherTag};',
-            'use crate::payload::Payload;'
+            'use crate::payload::{plain, Payload, Resolve};'
         ])
     self.assertIn(
         'safe fn __cobalt_demo_on_item(m: &CobaltOtherMeta, '
@@ -357,13 +361,24 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         "infos: &'a [CobaltDemoInfo],\n"
         '}\n',
         self.glue)
+    # The header resolves itself, as an indirect struct does: one statement
+    # for a string or an array, and none for the enum.
     self.assertIn(
-        'let header_ = unsafe {\n'
-        "let at_ = payload_.header_ptr::<Header_<'_>>();\n"
-        'payload_.resolve_str(&raw mut (*at_).name);\n'
-        'payload_.resolve_slice(&raw mut (*at_).infos);\n'
-        "payload_.header::<Header_<'_>>()\n"
-        '};\n'
+        "impl Resolve for Header_<'_> {\n"
+        'const PLAIN: bool = false;\n'
+        '\n'
+        'unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {\n'
+        "// SAFETY: the caller's condition: each field is in the payload.\n"
+        'unsafe {\n'
+        'payload_.resolve_field(&raw mut (*at_).name);\n'
+        'payload_.resolve_field(&raw mut (*at_).infos);\n'
+        '}\n'
+        '}\n'
+        '}\n'
+        'let mut payload_ = Payload::take(payload_size);\n'
+        '// SAFETY: `Header_` is the header of this export (R13.11). It is\n'
+        '// resolved, once, before it is used.\n'
+        "let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };\n"
         'let result_ = __cobalt_demo_on_event(header_.name, '
         'header_.s, header_.infos);\n'
         'result_.0\n'
@@ -406,6 +421,125 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
   def test_float_constant_with_a_whole_value(self):
     self.assertIn('pub const COBALT_DEMO_WHOLE: f32 = 4.0;',
                   self.files['demo.rs'])
+
+
+class RustResolveTest(unittest.TestCase):
+  """What the glue has so that a payload is resolved (R17.33, R17.36,
+    R17.40): `Resolve` for each type that a payload can hold."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.model, _ = testing_util.analyze_zoo()
+    cls.files = emit_rust.RustEmitter(cls.model,
+                                      ('callbacks', 'payload', 'wire')).files()
+
+  def _plain_names(self, glue):
+    """The names in the `plain!` of a glue file."""
+    found = re.findall(r'^plain!\(([\w,\s]+)\);\n', glue, re.M)
+    self.assertLessEqual(len(found), 1)
+    return found[0].replace(',', ' ').split() if found else []
+
+  def test_every_type_of_an_interface_has_one_resolve(self):
+    # A plain type that had no `Resolve` would not compile. An indirect
+    # struct in a `plain!` would compile, and would not be resolved: so each
+    # type is looked at.
+    seen = 0
+    for interface in self.model.interfaces:
+      glue = self.files[interface.name + '_glue.rs']
+      plain = self._plain_names(glue)
+      self.assertEqual(len(plain), len(set(plain)))
+      for decl in interface.decls:
+        name = m.type_name(decl)
+        resolve = ("impl Resolve for %s<'_> {\n"
+                   'const PLAIN: bool = false;\n' % name)
+        if decl.kind == 'enum' or (decl.kind == 'struct' and decl.is_plain):
+          self.assertIn(name, plain)
+          self.assertNotIn('impl Resolve for ' + name, glue)
+        elif decl.kind == 'struct':
+          self.assertNotIn(name, plain)
+          self.assertEqual(glue.count(resolve), 1, name)
+        else:
+          continue
+        seen += 1
+        # In the glue of its own interface only: a type has one `Resolve`.
+        for other in self.model.interfaces:
+          if other is not interface:
+            text = self.files[other.name + '_glue.rs']
+            self.assertNotIn('impl Resolve for ' + name, text)
+            self.assertNotIn(name, self._plain_names(text))
+    # The test interfaces have each kind: 2 enums, 3 plain structs and 2
+    # indirect structs.
+    self.assertEqual(seen, 7)
+
+  def test_plain_types_are_in_the_order_of_the_idl(self):
+    self.assertIn(
+        '// ---- Plain types: nothing to resolve in a payload ----\n'
+        '\n'
+        'plain!(CobaltZooMood, CobaltZooCage);\n'
+        '\n'
+        '// ---- Indirect structs: resolved in a payload ----\n',
+        self.files['zoo_glue.rs'])
+
+  def test_plain_types_that_do_not_fit_a_line_have_a_line_each(self):
+    names = [f'LongEnoughNameOfAnEnumNumber{i}' for i in range(4)]
+    idl = ('interface demo {\n' +
+           ''.join(f'enum {name} {{ A = 0 }};\n' for name in names) + '}\n')
+    model, report = testing_util.analyze_idl(idl)
+    self.assertIsNotNone(model, [d.format() for d in report.diagnostics])
+    glue = emit_rust.RustEmitter(model).files()['demo_glue.rs']
+    self.assertIn(
+        'plain!(\n' + ''.join(f'CobaltDemo{name},\n' for name in names) +
+        ');\n', glue)
+    self.assertEqual(
+        self._plain_names(glue), ['CobaltDemo' + name for name in names])
+
+  def test_a_field_has_one_statement_whatever_its_type(self):
+    # A string, arrays of one to three levels, arrays of indirect structs
+    # and an array of plain structs. The plain struct `home` has none.
+    self.assertIn(
+        "impl Resolve for CobaltZooHerd<'_> {\n"
+        'const PLAIN: bool = false;\n'
+        '\n'
+        'unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {\n'
+        "// SAFETY: the caller's condition: each field is in the payload.\n"
+        'unsafe {\n'
+        'payload_.resolve_field(&raw mut (*at_).members);\n'
+        'payload_.resolve_field(&raw mut (*at_).groups);\n'
+        'payload_.resolve_field(&raw mut (*at_).tracks);\n'
+        'payload_.resolve_field(&raw mut (*at_).layers);\n'
+        'payload_.resolve_field(&raw mut (*at_).cube);\n'
+        'payload_.resolve_field(&raw mut (*at_).cages);\n'
+        '}\n'
+        '}\n'
+        '}\n', self.files['zoo_glue.rs'])
+
+  def test_header_of_plain_parameters_is_a_plain_type(self):
+    self.assertIn(
+        'impl Resolve for Header_ {}\n'
+        'let mut payload_ = Payload::take(payload_size);\n'
+        '// SAFETY: `Header_` is the header of this export (R13.11).\n'
+        'let header_ = unsafe { payload_.resolve_header::<Header_>() };\n'
+        '__cobalt_zoo_on_matrix(', self.files['zoo_glue.rs'])
+
+  def test_every_payload_is_taken_and_resolved_in_the_same_way(self):
+    takes = 0
+    for name, text in self.files.items():
+      takes += text.count('Payload::take(')
+      self.assertEqual(
+          text.count('Payload::take('), text.count('.resolve_header::<'), name)
+      self.assertEqual(
+          text.count('Payload::take('), text.count('impl Resolve for Header_'),
+          name)
+      # What `Resolve` replaced.
+      for gone in ('resolve_str', 'resolve_slice', 'header_ptr', '.header::<',
+                   '::resolve('):
+        self.assertNotIn(gone, text, name)
+    self.assertGreater(takes, 5)
+
+  def test_glue_does_not_name_the_element_types_of_other_interfaces(self):
+    # `zoo` has arrays of `shapes::Outline` in a struct and in headers. Its
+    # glue names the type for the headers, and not for `Resolve`.
+    self.assertNotIn('CobaltShapesOutline::', self.files['zoo_glue.rs'])
 
 
 class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
@@ -525,7 +659,8 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     self.assertNotIn('runtime_glue::CALLBACKS_', rt_glue)
     self.assertIn('pub struct CobaltRuntimeStatus(pub u32);', rt_rs)
     self.assertNotIn('from_raw', rt_glue)
-    self.assertIn("impl CobaltRuntimePacket<'_> {", rt_glue)
+    self.assertIn("impl Resolve for CobaltRuntimePacket<'_> {", rt_glue)
+    self.assertIn('plain!(CobaltRuntimeStatus);\n', rt_glue)
     self.assertIn('CobaltRuntimeTickCb { id: CALLBACKS_VI.register(run_) }',
                   rt_glue)
     self.assertIn('CALLBACKS_VI.unregister(self.id);', rt_glue)
@@ -587,7 +722,8 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     zoo_rs = emit_rust.RustEmitter(zoo_mod,
                                    ('callbacks', 'payload', 'wire')).files()
     self.assertEqual(len(zoo_rs), 10)  # lib.rs + 3 * (runtime, shapes, zoo)
-    self.assertIn('resolve_slice_with', zoo_rs['zoo_glue.rs'])
+    self.assertIn('payload_.resolve_field(&raw mut (*at_).cube);',
+                  zoo_rs['zoo_glue.rs'])
 
     wide_mod, _ = testing_util.analyze_wide()
     wide_rs = emit_rust.RustEmitter(wide_mod,

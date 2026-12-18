@@ -19,46 +19,50 @@
 //! cobalt/wasm/tools/regen.py.
 
 use crate::drm::{
-    CobaltDrmKeyInfo, CobaltDrmSampleInfo, CobaltDrmServerCertificateUpdatedCallback,
-    CobaltDrmSessionClosedCallback, CobaltDrmSessionKeyStatusesChangedCallback,
-    CobaltDrmSessionRequestType, CobaltDrmSessionUpdateRequestCallback,
-    CobaltDrmSessionUpdatedCallback, CobaltDrmStatus,
+    CobaltDrmEncryptionPattern, CobaltDrmEncryptionScheme, CobaltDrmKeyInfo, CobaltDrmKeyStatus,
+    CobaltDrmSampleInfo, CobaltDrmServerCertificateUpdatedCallback, CobaltDrmSessionClosedCallback,
+    CobaltDrmSessionKeyStatusesChangedCallback, CobaltDrmSessionRequestType,
+    CobaltDrmSessionUpdateRequestCallback, CobaltDrmSessionUpdatedCallback, CobaltDrmStatus,
+    CobaltDrmSubSampleMapping,
 };
 use crate::drm_raw;
-use crate::payload::Payload;
+use crate::payload::{plain, Payload, Resolve};
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
 
+// ---- Plain types: nothing to resolve in a payload ----
+
+plain!(
+    CobaltDrmSessionRequestType,
+    CobaltDrmStatus,
+    CobaltDrmKeyStatus,
+    CobaltDrmSubSampleMapping,
+    CobaltDrmEncryptionScheme,
+    CobaltDrmEncryptionPattern,
+);
+
 // ---- Indirect structs: resolved in a payload ----
 
-impl CobaltDrmKeyInfo<'_> {
-    /// Resolves the struct at `at_`, in place.
-    ///
-    /// # Safety
-    /// `at_` is in `payload_`, and holds the struct as the host wrote it
-    /// (R13.11): it is not resolved yet.
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltDrmKeyInfo<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_slice(&raw mut (*at_).key_id);
+            payload_.resolve_field(&raw mut (*at_).key_id);
         }
     }
 }
 
-impl CobaltDrmSampleInfo<'_> {
-    /// Resolves the struct at `at_`, in place.
-    ///
-    /// # Safety
-    /// `at_` is in `payload_`, and holds the struct as the host wrote it
-    /// (R13.11): it is not resolved yet.
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltDrmSampleInfo<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_slice(&raw mut (*at_).initialization_vector);
-            payload_.resolve_slice(&raw mut (*at_).key_id);
-            payload_.resolve_slice(&raw mut (*at_).subsample_mapping);
+            payload_.resolve_field(&raw mut (*at_).initialization_vector);
+            payload_.resolve_field(&raw mut (*at_).key_id);
+            payload_.resolve_field(&raw mut (*at_).subsample_mapping);
         }
     }
 }
@@ -97,17 +101,23 @@ pub(crate) fn new_cobalt_drm_session_update_request_callback(
             url: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 48 && align_of::<Header_<'_>>() == 4);
+        impl Resolve for Header_<'_> {
+            const PLAIN: bool = false;
+
+            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+                // SAFETY: the caller's condition: each field is in the payload.
+                unsafe {
+                    payload_.resolve_field(&raw mut (*at_).error_message);
+                    payload_.resolve_field(&raw mut (*at_).session_id);
+                    payload_.resolve_field(&raw mut (*at_).content);
+                    payload_.resolve_field(&raw mut (*at_).url);
+                }
+            }
+        }
         let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). Each string
-        // and array of it is resolved, once, before it is used.
-        let header_ = unsafe {
-            let at_ = payload_.header_ptr::<Header_<'_>>();
-            payload_.resolve_str(&raw mut (*at_).error_message);
-            payload_.resolve_slice(&raw mut (*at_).session_id);
-            payload_.resolve_slice(&raw mut (*at_).content);
-            payload_.resolve_str(&raw mut (*at_).url);
-            payload_.header::<Header_<'_>>()
-        };
+        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
+        // resolved, once, before it is used.
+        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
         f_(
             header_.drm_system,
             header_.ticket,
@@ -144,15 +154,21 @@ pub(crate) fn new_cobalt_drm_session_updated_callback(
             session_id: &'a [u8],
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 28 && align_of::<Header_<'_>>() == 4);
+        impl Resolve for Header_<'_> {
+            const PLAIN: bool = false;
+
+            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+                // SAFETY: the caller's condition: each field is in the payload.
+                unsafe {
+                    payload_.resolve_field(&raw mut (*at_).error_message);
+                    payload_.resolve_field(&raw mut (*at_).session_id);
+                }
+            }
+        }
         let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). Each string
-        // and array of it is resolved, once, before it is used.
-        let header_ = unsafe {
-            let at_ = payload_.header_ptr::<Header_<'_>>();
-            payload_.resolve_str(&raw mut (*at_).error_message);
-            payload_.resolve_slice(&raw mut (*at_).session_id);
-            payload_.header::<Header_<'_>>()
-        };
+        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
+        // resolved, once, before it is used.
+        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
         f_(
             header_.drm_system,
             header_.ticket,
@@ -184,17 +200,21 @@ pub(crate) fn new_cobalt_drm_session_key_statuses_changed_callback(
             keys: &'a [CobaltDrmKeyInfo<'a>],
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
+        impl Resolve for Header_<'_> {
+            const PLAIN: bool = false;
+
+            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+                // SAFETY: the caller's condition: each field is in the payload.
+                unsafe {
+                    payload_.resolve_field(&raw mut (*at_).session_id);
+                    payload_.resolve_field(&raw mut (*at_).keys);
+                }
+            }
+        }
         let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). Each string
-        // and array of it is resolved, once, before it is used.
-        let header_ = unsafe {
-            let at_ = payload_.header_ptr::<Header_<'_>>();
-            payload_.resolve_slice(&raw mut (*at_).session_id);
-            payload_.resolve_slice_with(&raw mut (*at_).keys, |payload_, element_| {
-                CobaltDrmKeyInfo::resolve(element_, payload_)
-            });
-            payload_.header::<Header_<'_>>()
-        };
+        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
+        // resolved, once, before it is used.
+        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
         f_(header_.drm_system, header_.session_id, header_.keys)
     };
     CobaltDrmSessionKeyStatusesChangedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
@@ -221,14 +241,20 @@ pub(crate) fn new_cobalt_drm_server_certificate_updated_callback(
             error_message: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 20 && align_of::<Header_<'_>>() == 4);
+        impl Resolve for Header_<'_> {
+            const PLAIN: bool = false;
+
+            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+                // SAFETY: the caller's condition: each field is in the payload.
+                unsafe {
+                    payload_.resolve_field(&raw mut (*at_).error_message);
+                }
+            }
+        }
         let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). Each string
-        // and array of it is resolved, once, before it is used.
-        let header_ = unsafe {
-            let at_ = payload_.header_ptr::<Header_<'_>>();
-            payload_.resolve_str(&raw mut (*at_).error_message);
-            payload_.header::<Header_<'_>>()
-        };
+        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
+        // resolved, once, before it is used.
+        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
         f_(header_.drm_system, header_.ticket, header_.status, header_.error_message)
     };
     CobaltDrmServerCertificateUpdatedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
@@ -252,14 +278,20 @@ pub(crate) fn new_cobalt_drm_session_closed_callback(
             session_id: &'a [u8],
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 12 && align_of::<Header_<'_>>() == 4);
+        impl Resolve for Header_<'_> {
+            const PLAIN: bool = false;
+
+            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+                // SAFETY: the caller's condition: each field is in the payload.
+                unsafe {
+                    payload_.resolve_field(&raw mut (*at_).session_id);
+                }
+            }
+        }
         let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). Each string
-        // and array of it is resolved, once, before it is used.
-        let header_ = unsafe {
-            let at_ = payload_.header_ptr::<Header_<'_>>();
-            payload_.resolve_slice(&raw mut (*at_).session_id);
-            payload_.header::<Header_<'_>>()
-        };
+        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
+        // resolved, once, before it is used.
+        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
         f_(header_.drm_system, header_.session_id)
     };
     CobaltDrmSessionClosedCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }

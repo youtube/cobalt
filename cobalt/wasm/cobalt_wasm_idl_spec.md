@@ -2239,7 +2239,8 @@ Part V defines the Rust code that the IDL generator writes for the guest. The na
 | an import | the function that app code calls | the declaration of the Wasm import | the function that turns the arguments into Wasm values and calls the Wasm import |
 | an export | the function of the trait, which the app implements | the Wasm export, which the host calls | the function that takes the payload, resolves it and calls the app's function; the macro that connects the app's implementation |
 | a callback type | the struct, and its function `new` | nothing: a callback runs through a run function of `runtime` (R13.7) | what `new` does, what dropping the struct does, and what the callback does when the host runs it |
-| a struct | the struct | its layout checks | for an indirect struct, the function that resolves one in a payload |
+| a struct | the struct | its layout checks | `Resolve` for it (R17.40): for an indirect struct, the function that resolves one in a payload |
+| an enum | the struct of the enum, and its constants | its layout check | `Resolve` for it (R17.40) |
 
 A function has the same name in all three files. They are three modules, so the names do not clash: `system::cobalt_system_set_timer`, `system_glue::cobalt_system_set_timer` and `system_raw::cobalt_system_set_timer`.
 
@@ -2279,7 +2280,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 |---|---|
 | `wire.rs` | `Pair`: a string or a variable-length array as it is in a payload (11.3, R13.11). And the compile-time checks that a `&str` and a `&[T]` are an address and then a count in memory (R17.31). |
 | `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and knows which registry each belongs to. |
-| `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and resolves its strings and arrays in place (R17.33) |
+| `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and resolves its header in place (R17.33). The trait `Resolve`, which says how a type that a payload holds is resolved, with what it is for numbers, strings and arrays; and the macro `plain!` (R17.40) |
 
 - **R17.6** The support code provides the callback registry, the handling of payloads, and the layout check of R17.31. App code uses none of it. It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
 - **R17.7** The binding compiles only for 32-bit WebAssembly without threads (R11.1, R14.1). It writes an address as a `u32`, and the support code keeps its state in cells that are correct for one thread only. It is written in the Rust 2021 edition.
@@ -2522,7 +2523,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 | 3. The glue calls the app's function. It is a link symbol, which the glue declares and the macro defines. | `app_glue.rs` | `__cobalt_app_on_suspend(will_resume: bool)` |
 | 4. That calls the app's implementation of the trait. | app code | `CobaltAppExports::cobalt_app_on_suspend(will_resume: bool)` |
 
-- **R17.28** `<interface>_glue.rs` has: the glue function of each import (R17.35) and of each export (R17.36); for each callback type, the function that makes a callback, and what dropping one does (R17.38); for each indirect struct, its function `resolve` (R17.40); and the declarations of the app's functions, with the macro that defines them (R17.37).
+- **R17.28** `<interface>_glue.rs` has: the glue function of each import (R17.35) and of each export (R17.36); for each callback type, the function that makes a callback, and what dropping one does (R17.38); `Resolve` for each enum and each struct of the interface (R17.40); and the declarations of the app's functions, with the macro that defines them (R17.37).
 - **R17.29** The glue uses these names:
   - Everything that the glue adds inside a function has a name that ends in an underscore: `payload_`, `header_`, `at_`, `element_`, `result_`, and `f_` for the closure of a callback (R17.38). No IDL name ends in one (R5.1), so none clashes with a parameter. This is the rule of the C++ glue (R16.33). The size of a payload is a Wasm parameter, not a name that the glue adds: it is `payload_size`, as in the raw function (R16.28).
   - The glue function of an import or an export has the generated name of the import or export (5.5), as the API function and the raw function have.
@@ -2542,6 +2543,7 @@ An export, `cobalt_app_on_suspend` of `app` (10.2), where the host calls the gue
 
 - **R17.33** Before the glue calls the app's function or a callback's closure, it *resolves* the payload. The host writes a string or a variable-length array into a payload as an offset and a count (R13.11). The glue replaces them, where they are in the payload, by the `&str` or the `&[T]` that they stand for: the text or the elements where they are in the same payload.
   - It does that for every string and array of the payload, once: in the header, in a struct, and in the elements of an array, at any depth. It resolves the elements of an array before the array itself.
+  - What is done for a type is in its `Resolve` (R17.40). The glue resolves a payload with one call, for its header: the header resolves its members, and each of them what it holds.
   - With a count of 0, the result is an empty string or array, and the offset is not used (R11.7).
   - After that, the header is a struct of the Rust types that the app's function takes, and an indirect struct in the payload is the struct of the API (R17.10). Every argument is a view into the payload, also a scalar one: a function with a payload has all of its parameters there (R13.9). Nothing is copied or allocated, whatever the payload holds.
 
@@ -2586,22 +2588,22 @@ In the same file, `cobalt_system_monotonic_time` passes its `T*` value as `time 
 - **R17.36** The glue function of an export does these steps:
   1. If the export has a payload (R13.9):
      - it declares the header as a local `#[repr(C)] struct Header_`, with one member for each parameter, and checks its size and alignment at compile time. The struct has a lifetime parameter, `Header_<'a>`, if a member is a string, a variable-length array or an indirect struct;
-     - `let mut payload_ = Payload::take(payload_size);`, without `mut` if no parameter has anything to resolve. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`;
-     - it resolves the header (R17.33), in one `unsafe` block: `let at_ = payload_.header_ptr::<Header_<'_>>();`, then the code of the table for each parameter, in order, and then `payload_.header::<Header_<'_>>()`, which is the block's value: `header_`. If no parameter has anything to resolve, this is only `let header_ = unsafe { payload_.header::<Header_>() };`.
+     - it gives the header `Resolve` (R17.40), as an indirect struct has it: `impl Resolve for Header_<'_>`, with the statement of the table for each parameter that has one, in order. A header with no such parameter is a plain type: `impl Resolve for Header_ {}`;
+     - `let mut payload_ = Payload::take(payload_size);`. This gets the payload (R17.32): it is in the buffer already, or `Payload::take()` calls `take`;
+     - `let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };`, which resolves the header where it is, at the start of the payload (R17.33), and gives a reference to it.
   2. It calls the app's function, `__<name>(…)` (R17.37), with the arguments of the table.
   3. It returns the result: `result_ as u32` for `bool` and for an `i32`, `result_.0` for an enum, `result_ as u64` for an `i64`, and the number itself otherwise.
 
-  | Parameter `p` | Member of `Header_` | Code that resolves it | Argument |
+  | Parameter `p` | Member of `Header_` | Statement in `resolve` | Argument |
   |---|---|---|---|
   | a number type, `bool`, an enum | the Rust type | none | `header_.p` |
-  | `string` | `&'a str` | `payload_.resolve_str(&raw mut (*at_).p);` | `header_.p` |
-  | `ARRAY(T)`, `T` plain | `&'a [T]` | `payload_.resolve_slice(&raw mut (*at_).p);` | `header_.p` |
-  | `ARRAY(T)`, `T` not plain | `&'a [U]`, where `U` is the Rust type of `T` (R17.9) | `payload_.resolve_slice_with(&raw mut (*at_).p, \|payload_, element_\| <code for one element>);` | `header_.p` |
+  | `string` | `&'a str` | `payload_.resolve_field(&raw mut (*at_).p);` | `header_.p` |
+  | `ARRAY(T)` | `&'a [U]`, where `U` is the Rust type of `T` (R17.9) | the same | `header_.p` |
   | `ARRAY(T, N)` | `[T; N]` | none | `&header_.p` |
   | a plain struct `S` | `S` | none | `&header_.p` |
-  | an indirect struct `S` | `S<'a>` | `S::resolve(&raw mut (*at_).p, &mut payload_);` | `&header_.p` |
+  | an indirect struct `S` | `S<'a>` | the same | `&header_.p` |
 
-  The *code for one element*, whose address is `element_`, follows the element's type: `payload_.resolve_str(element_)` for a string, `payload_.resolve_slice(element_)` for an array of plain elements, `payload_.resolve_slice_with(element_, …)` for an array whose elements are again not plain, and `S::resolve(element_, payload_)` for an indirect struct.
+  The statement is the same for a string, for an array of any element type and any depth, and for an indirect struct: `Resolve` of the member's type says what is done.
 
   Without a payload, the arguments come from the raw parameters: `p != 0` for `bool`, `E(p)` for an enum, `p as i32` or `p as i64` for a signed number, and `p` itself for any other number.
 - **R17.37** For each export, `<interface>_glue.rs` declares the app's function: `safe fn __<name>(…)`, in an `unsafe extern "Rust"` block, where `<name>` is the export's generated name. It has the parameters and the result of the trait's function (R17.21). The macro `cobalt_<interface>_exports!` (R17.22) defines each of them, with `#[unsafe(no_mangle)]`, as a call of the trait's function of the app's type. It defines them in an unnamed `const` block, with the IDL parameter names and an underscore added. It writes a built-in type by its plain name, such as `u32`, `bool` and `&str`, and a generated type and the trait by their path from the binding crate: `$crate::<interface>::<name>`. The linker then connects the glue to the app's implementation.
@@ -2636,14 +2638,20 @@ pub(crate) fn cobalt_app_on_deep_link(payload_size: u32) -> u32 {
         url: &'a str,
     }
     const _: () = assert!(size_of::<Header_<'_>>() == 8 && align_of::<Header_<'_>>() == 4);
+    impl Resolve for Header_<'_> {
+        const PLAIN: bool = false;
+
+        unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+            // SAFETY: the caller's condition: each field is in the payload.
+            unsafe {
+                payload_.resolve_field(&raw mut (*at_).url);
+            }
+        }
+    }
     let mut payload_ = Payload::take(payload_size);
-    // SAFETY: `Header_` is the header of this export (R13.11). Each string and
-    // array of it is resolved, once, before it is used.
-    let header_ = unsafe {
-        let at_ = payload_.header_ptr::<Header_<'_>>();
-        payload_.resolve_str(&raw mut (*at_).url);
-        payload_.header::<Header_<'_>>()
-    };
+    // SAFETY: `Header_` is the header of this export (R13.11). It is
+    // resolved, once, before it is used.
+    let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
     let result_ = __cobalt_app_on_deep_link(header_.url);
     result_ as u32
 }
@@ -2694,29 +2702,41 @@ In the same file, `new_cobalt_player_error_callback` is the glue of `ErrorCallba
 
 **Indirect structs**
 
-- **R17.40** For each indirect struct `S`, `<interface>_glue.rs` gives the struct a function that is visible in the binding crate only: `unsafe fn resolve(at_: *mut Self, payload_: &mut Payload)`. It resolves a struct that is in a payload, in place (R17.33). In one `unsafe` block, it has one statement for each field that is a string, a variable-length array or an indirect struct, with the code of the table of R17.36, with `(*at_).<field>` in the place of `(*at_).p`, and `payload_` in the place of `&mut payload_`. After it, the bytes at `at_` are an `S`. It is generated for every indirect struct, also when no export uses it, with `#[allow(dead_code)]`, and the glue of another interface can call it.
+- **R17.40** The support code has a trait for the types that a payload can hold, `Resolve`, which is visible in the binding crate only. It has a constant, `const PLAIN: bool = true;`, and a function, `unsafe fn resolve(at: *mut Self, payload: &mut Payload) {}`. `resolve` resolves a value that is in a payload, at the address `at`, in place (R17.33). `PLAIN` is false for a type whose `resolve` does something. With the two defaults, a type is plain: it is right as the host wrote it.
+  - The support code has `Resolve` for the number types and `bool`, which are plain; for `[T; N]`, which is plain, as its elements are (R6.21); for `&str`; and for `&[T]`, which resolves each element first, if `T::PLAIN` is false, and then the array. An array of plain elements has no loop over them.
+  - For the enums and the plain structs of an interface, `<interface>_glue.rs` has one `plain!(…);` with their names, in the order of the IDL file. `plain!` is a macro of the support code: `plain!(A, B);` is `impl Resolve for A {}` and `impl Resolve for B {}`.
+  - For each indirect struct `S`, `<interface>_glue.rs` has `impl Resolve for S<'_>`, with `const PLAIN: bool = false;` and `unsafe fn resolve(at_: *mut Self, payload_: &mut Payload)`. In one `unsafe` block, `resolve` has one statement for each field that is a string, a variable-length array or an indirect struct, in the order of the fields: `payload_.resolve_field(&raw mut (*at_).<field>);`. After it, the bytes at `at_` are an `S`.
+  - A type has its `Resolve` in the glue of the interface that declares it, also when no payload holds it, so that the glue of any interface can have the type in a header, in a struct or in an array.
 
 *Informative.* One struct serves in both directions: an import passes the app's struct at its own address (R17.30), and an export or a callback gets the struct in the payload, where the host wrote it. The C++ side has a second struct for a struct that the host sends (R16.9), because the host can't fill the guest's bytes with views of its own data: a host pointer has 64 bits, and an address of the guest 32.
 
-*Example.* `VideoSample` of `player` has an array of `SampleSideData`, and an array of `SampleInfo` of `drm`, so its `resolve` has a statement for each of the two, and calls the `resolve` of another interface. From `cobalt/wasm/gen/guest/player_glue.rs`:
+*Example.* `VideoSample` of `player` has an array of `SampleSideData`, and an array of `SampleInfo` of `drm`, so its `resolve` has a statement for each of the two. It does not name the types of the elements: `Resolve` of `&[T]` calls the `resolve` of each element, which for `SampleInfo` is in the glue of `drm`. From `cobalt/wasm/gen/guest/player_glue.rs`:
 ```rust
-impl CobaltPlayerVideoSample<'_> {
-    // ...
-    #[allow(dead_code)]
-    pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
+impl Resolve for CobaltPlayerVideoSample<'_> {
+    const PLAIN: bool = false;
+
+    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
         // SAFETY: the caller's condition: each field is in the payload.
         unsafe {
-            payload_.resolve_slice_with(&raw mut (*at_).side_data, |payload_, element_| {
-                CobaltPlayerSampleSideData::resolve(element_, payload_)
-            });
-            payload_.resolve_slice_with(&raw mut (*at_).drm_info, |payload_, element_| {
-                CobaltDrmSampleInfo::resolve(element_, payload_)
-            });
+            payload_.resolve_field(&raw mut (*at_).side_data);
+            payload_.resolve_field(&raw mut (*at_).drm_info);
         }
     }
 }
 ```
-An array of bytes has the statement `payload_.resolve_slice(&raw mut (*at_).data);`, as in the `resolve` of `CobaltPlayerSampleSideData` in the same file. No struct of the source tree has a field that is an indirect struct. For such a field `info`, of the type `S`, the statement is `S::resolve(&raw mut (*at_).info, payload_);`. The struct itself is in `player.rs`, and its layout check in `player_raw.rs`. In `drm_glue.rs`, the glue of `SessionKeyStatusesChangedCallback`, which has a parameter `ARRAY(KeyInfo) keys`, calls `CobaltDrmKeyInfo::resolve` for each element in the same way.
+An array of bytes has the same statement, `payload_.resolve_field(&raw mut (*at_).data);`, as in the `resolve` of `CobaltPlayerSampleSideData` in the same file: `u8` is plain, so nothing is done for the bytes. No struct of the source tree has a field that is an indirect struct; such a field has the same statement too. The struct itself is in `player.rs`, and its layout check in `player_raw.rs`. In `drm_glue.rs`, the header of `SessionKeyStatusesChangedCallback`, which has a parameter `ARRAY(KeyInfo) keys`, has `payload_.resolve_field(&raw mut (*at_).keys);`.
+
+The plain types of `drm`, from `cobalt/wasm/gen/guest/drm_glue.rs`:
+```rust
+plain!(
+    CobaltDrmSessionRequestType,
+    CobaltDrmStatus,
+    CobaltDrmKeyStatus,
+    CobaltDrmSubSampleMapping,
+    CobaltDrmEncryptionScheme,
+    CobaltDrmEncryptionPattern,
+);
+```
 
 **`runtime`**
 

@@ -38,6 +38,9 @@ _NUMBER = {
 # The Rust type of a Wasm value in a raw item (R17.25).
 _RAW_TYPE = {'i32': 'u32', 'i64': 'u64', 'f32': 'f32', 'f64': 'f64'}
 
+# The width of a line of rustfmt.
+_MAX_WIDTH = 100
+
 
 class _File:
   """The text of one generated file, and what it uses of other files."""
@@ -120,7 +123,7 @@ class _File:
     core = []
     crate = []
     for path in sorted(modules):
-      names = sorted(name for name in modules[path] if name)
+      names = sorted((name for name in modules[path] if name), key=_use_order)
       out = core if path.startswith('core::') else crate
       if None in modules[path]:
         out.append('use %s;' % path)
@@ -132,6 +135,14 @@ class _File:
       if group:
         lines += [''] + group
     return '\n'.join(lines + body) + '\n'
+
+
+def _use_order(name):
+  """The order of the names of one `use` line, which is the one of rustfmt:
+    a function or a macro, then a type, then a constant."""
+  if name[0].islower():
+    return (0, name)
+  return (2 if name.isupper() else 1, name)
 
 
 def _raw_params(decl, first=()):
@@ -428,6 +439,24 @@ class RustEmitter:
   def _glue(self, interface):
     file = _File(self, interface, interface.name + '_glue')
     body = []
+    # A payload can hold an enum or a plain struct as it is.
+    plain = [
+        decl for decl in interface.decls
+        if decl.kind == 'enum' or (decl.kind == 'struct' and decl.is_plain)
+    ]
+    if plain:
+      file.use('crate::payload', 'plain')
+      body += [
+          '', '// ---- Plain types: nothing to resolve in a payload ----', ''
+      ]
+      names = [file.name(decl) for decl in plain]
+      line = 'plain!(%s);' % ', '.join(names)
+      # As rustfmt has it: in one line if that fits, and else a name in each
+      # line.
+      if len(line) <= _MAX_WIDTH:
+        body += [line]
+      else:
+        body += ['plain!('] + [name + ',' for name in names] + [');']
     structs = [
         decl for decl in interface.of_kind('struct') if not decl.is_plain
     ]
@@ -435,7 +464,9 @@ class RustEmitter:
       body += ['', '// ---- Indirect structs: resolved in a payload '
                '----']
     for decl in structs:
-      body += [''] + self._resolve(file, decl)
+      body += [''] + self._resolve(file, "%s<'_>" % file.name(decl), [
+          (field.name, field.type) for field in decl.fields
+      ])
     if interface.is_runtime:
       body += self._registries(file, interface)
     callbacks = interface.of_kind('callback type')
@@ -461,43 +492,32 @@ class RustEmitter:
                                      interface.name, interface.name))
     return file.text(comment, body)
 
-  def _resolve_code(self, file, place, t, payload):
-    """The code that resolves a value in a payload, where it is: `place`
-        is its address (the table of R17.36)."""
-    if m.is_string(t):
-      return 'payload_.resolve_str(%s)' % place
-    if m.is_indirect_struct(t):
-      return '%s::resolve(%s, %s)' % (file.name(
-          m.strip(t).decl), place, payload)
-    element = m.strip(t).element
-    if m.is_plain(element):
-      return 'payload_.resolve_slice(%s)' % place
-    return 'payload_.resolve_slice_with(%s, |payload_, element_| %s)' % (
-        place, self._resolve_code(file, 'element_', element, 'payload_'))
-
-  def _resolve(self, file, decl):
-    """`resolve` of an indirect struct (R17.40)."""
+  @staticmethod
+  def _resolve(file, name, fields):
+    """`impl Resolve` for the type `name`: an indirect struct (R17.40), or
+        the header of an export or a callback (R17.36). `fields` are the
+        names and the types of its fields."""
+    file.use('crate::payload', 'Resolve')
+    places = [field for field, t in fields if _needs_resolving(t)]
+    if not places:
+      # A header that has only plain parameters is a plain type.
+      return ['impl Resolve for %s {}' % name]
     file.use('crate::payload', 'Payload')
     lines = [
-        "impl %s<'_> {" % file.name(decl),
-        '/// Resolves the struct at `at_`, in place.',
-        '///',
-        '/// # Safety',
-        '/// `at_` is in `payload_`, and holds the struct as the host '
-        'wrote it',
-        '/// (R13.11): it is not resolved yet.',
-        '#[allow(dead_code)]',
-        'pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut '
-        'Payload) {',
+        'impl Resolve for %s {' % name,
+        'const PLAIN: bool = false;',
+        '',
+        'unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {',
         "// SAFETY: the caller's condition: each field is in the "
         'payload.',
         'unsafe {',
     ]
-    for field in decl.fields:
-      if _needs_resolving(field.type):
-        lines.append(
-            self._resolve_code(file, '&raw mut (*at_).%s' %
-                               field.name, field.type, 'payload_') + ';')
+    # One statement for a field, whatever its type: `Resolve` of the type
+    # knows what to do.
+    lines += [
+        'payload_.resolve_field(&raw mut (*at_).%s);' % field
+        for field in places
+    ]
     return lines + ['}', '}', '}']
 
   def _take(self, file, decl, what):
@@ -506,7 +526,6 @@ class RustEmitter:
         app's function or the closure."""
     file.use('crate::payload', 'Payload')
     members = []
-    resolves = []
     arguments = []
     for param in decl.params:
       t = param.type
@@ -518,10 +537,6 @@ class RustEmitter:
         member = file.type(t, "'a ")
         arguments.append('&' + at)
       members.append('%s: %s,' % (param.name, member))
-      if _needs_resolving(t):
-        resolves.append(
-            self._resolve_code(file, '&raw mut (*at_).%s' %
-                               param.name, t, '&mut payload_') + ';')
     has_lifetime = any(_needs_resolving(param.type) for param in decl.params)
     header = "Header_<'_>" if has_lifetime else 'Header_'
     lines = [
@@ -532,23 +547,20 @@ class RustEmitter:
     lines.append('const _: () = assert!(size_of::<%s>() == %d && '
                  'align_of::<%s>() == %d);' %
                  (header, decl.header_size, header, decl.header_align))
-    if resolves:
+    lines += self._resolve(file, header,
+                           [(param.name, param.type) for param in decl.params])
+    lines.append('let mut payload_ = Payload::take(payload_size);')
+    if has_lifetime:
       lines += [
-          'let mut payload_ = Payload::take(payload_size);',
-          '// SAFETY: `Header_` is the header of this %s (R13.11). '
-          'Each string and' % what,
-          '// array of it is resolved, once, before it is used.',
-          'let header_ = unsafe {',
-          'let at_ = payload_.header_ptr::<%s>();' % header,
+          '// SAFETY: `Header_` is the header of this %s (R13.11). It is' %
+          what,
+          '// resolved, once, before it is used.',
       ]
-      lines += resolves
-      lines += ['payload_.header::<%s>()' % header, '};']
     else:
-      lines += [
-          'let payload_ = Payload::take(payload_size);',
-          '// SAFETY: `Header_` is the header of this %s (R13.11).' % what,
-          'let header_ = unsafe { payload_.header::<%s>() };' % header,
-      ]
+      lines.append('// SAFETY: `Header_` is the header of this %s (R13.11).' %
+                   what)
+    lines.append('let header_ = unsafe { payload_.resolve_header::<%s>() };' %
+                 header)
     return lines, arguments
 
   def _host_call(self, file, decl, function, what):
