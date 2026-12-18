@@ -64,6 +64,13 @@ class CC_EXPORT PictureLayerTilingClient {
   virtual ScrollOffsetMap GetRasterInducingScrollOffsets() const = 0;
   virtual const GlobalStateThatImpactsTilePriority& global_tile_state()
       const = 0;
+#if BUILDFLAG(IS_COBALT)
+  virtual bool IsSingleTileVisibleInterestAreaEnabled() const;
+  virtual bool IsSingleTileVisibleOnlyEnabled() const;
+  virtual bool IsDirectPictureQuadModeEnabled() const;
+  virtual bool ShouldCacheTileInTexture() const;
+  virtual gfx::Rect GetAnimatedTargetVisibleRectInLayerSpace() const;
+#endif
 
  protected:
   virtual ~PictureLayerTilingClient() {}
@@ -185,6 +192,26 @@ class CC_EXPORT PictureLayerTiling {
   }
 
   bool can_use_lcd_text() const { return can_use_lcd_text_; }
+
+#if BUILDFLAG(IS_COBALT)
+  bool is_caching_in_texture() const { return is_caching_in_texture_; }
+  void SetIsCachingInTexture(bool caching_in_texture);
+  void set_animated_target_rect_in_layer_space(const gfx::Rect& rect) {
+    animated_target_rect_in_layer_space_ = rect;
+    has_cached_animated_target_rect_in_layer_space_ = true;
+  }
+  template <typename Callback>
+  void ForEachTile(Callback callback) const {
+    for (const auto& [index, tile] : tiles_) {
+      callback(tile.get());
+    }
+  }
+  bool UsesDirectAnimatedTargetLookahead() const;
+  bool IsTileInVisibleOrPendingVisibleRect(const Tile* tile) const;
+  bool IsTileUnoccludedOnCurrentTree(const Tile* tile) const {
+    return !IsTileOccludedOnCurrentTree(tile);
+  }
+#endif
 
   WhichTree tree() const { return tree_; }
 
@@ -338,6 +365,13 @@ class CC_EXPORT PictureLayerTiling {
 
       if (active_twin->current_visible_rect_ != current_visible_rect_)
         return true;
+
+#if BUILDFLAG(IS_COBALT)
+      if (client_->IsDirectPictureQuadModeEnabled() && is_caching_in_texture_ &&
+          !active_twin->is_caching_in_texture_) {
+        return true;
+      }
+#endif
 
       Tile* twin_tile =
           active_twin->TileAt(tile->tiling_i_index(), tile->tiling_j_index());
@@ -504,6 +538,13 @@ class CC_EXPORT PictureLayerTiling {
   bool has_eventually_rect_tiles_ : 1 = false;
   bool all_tiles_done_ : 1 = true;
   bool can_use_lcd_text_ : 1;
+#if BUILDFLAG(IS_COBALT)
+  gfx::Rect animated_target_rect_in_layer_space_;
+  gfx::Rect current_animated_target_rect_;
+  bool is_caching_in_texture_ : 1 = true;
+  bool single_tile_visible_interest_area_ : 1 = false;
+  bool has_cached_animated_target_rect_in_layer_space_ : 1 = false;
+#endif
 };
 
 class PictureLayerTilingCoverageIterator

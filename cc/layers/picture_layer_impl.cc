@@ -48,8 +48,12 @@
 #include "ui/gfx/geometry/size_conversions.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <optional>
+
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "cc/cobalt/direct_tiling_geometry.h"
+#include "cc/trees/layer_tree_host_impl.h"
 #include "cc/trees/property_tree.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -489,6 +493,15 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
   only_used_low_res_last_append_quads_ = true;
   gfx::Rect scaled_recorded_bounds = gfx::ScaleToEnclosingRect(
       raster_source_->recorded_bounds(), max_contents_scale);
+#if BUILDFLAG(IS_COBALT)
+  std::optional<cobalt::DirectPictureQuadAppender> direct_quad_appender;
+  if (IsDirectPictureQuadModeEnabled()) {
+    direct_quad_appender.emplace(
+        this, discardable_image_map_.get(), bool{nearest_neighbor_},
+        max_contents_scale, scaled_recorded_bounds, shared_quad_state,
+        quad_offset, render_pass);
+  }
+#endif
   for (auto iter =
            tilings_->Cover(shared_quad_state->visible_quad_layer_rect,
                            max_contents_scale, ideal_contents_scale_key());
@@ -569,10 +582,34 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
           has_draw_quad = true;
           break;
         }
+#if BUILDFLAG(IS_COBALT)
+        case TileDrawInfo::PICTURE_QUAD_MODE: {
+          if (direct_quad_appender) {
+            has_draw_quad = direct_quad_appender->AppendQuad(
+                geometry_rect, visible_geometry_rect, needs_blending,
+                iter->contents_scale_key());
+          }
+          break;
+        }
+#endif
         case TileDrawInfo::OOM_MODE:
           break;  // Checkerboard.
       }
     }
+
+#if BUILDFLAG(IS_COBALT)
+    if (!has_draw_quad && direct_quad_appender &&
+        (!*iter || iter->draw_info().mode() != TileDrawInfo::OOM_MODE)) {
+      const float fallback_scale_key =
+          *iter ? iter->contents_scale_key()
+                : (raster_contents_scale_key() > 0.f
+                       ? raster_contents_scale_key()
+                       : max_contents_scale);
+      has_draw_quad = direct_quad_appender->AppendQuad(
+          geometry_rect, visible_geometry_rect, needs_blending,
+          fallback_scale_key);
+    }
+#endif
 
     if (!append_quads_data->checkerboarded_needs_record && scaled_cull_rect &&
         !scaled_cull_rect->Contains(visible_geometry_rect)) {
@@ -606,6 +643,13 @@ void PictureLayerImpl::AppendQuads(const AppendQuadsContext& context,
 
       continue;
     }
+
+#if BUILDFLAG(IS_COBALT)
+    if (direct_quad_appender.has_value() && !iter.CurrentTiling()) {
+      only_used_low_res_last_append_quads_ = false;
+      continue;
+    }
+#endif
 
     if (iter.resolution() != HIGH_RESOLUTION) {
       append_quads_data->approximated_visible_content_area +=
@@ -719,10 +763,18 @@ bool PictureLayerImpl::UpdateTiles() {
   // Pass |occlusion_in_content_space| for |occlusion_in_layer_space| since
   // they are the same space in picture layer, as contents scale is always 1.
 #if BUILDFLAG(IS_COBALT)
+  const bool is_direct_mode = IsDirectPictureQuadModeEnabled();
+  if (is_direct_mode && !was_direct_picture_quad_mode_) {
+    if (TileManager* tile_manager = layer_tree_impl()->tile_manager()) {
+      tile_manager->TrackDirectPictureTiles(tilings_.get());
+    }
+  }
+  was_direct_picture_quad_mode_ = is_direct_mode;
   // Delegate velocity tracking and layer-space lookahead extrapolation to
   // upstream `PictureLayerTilingSet::ComputeSkewport()`, gated on an active 2D
   // translation animation with no visible video layer.
   const bool allow_skewport_lookahead =
+      !IsSingleTileVisibleInterestAreaEnabled() &&
       base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead) &&
       !layer_tree_impl()->has_visible_video_layer() &&
@@ -777,7 +829,8 @@ void PictureLayerImpl::UpdateViewportRectForTilePriorityInContentSpace() {
           layer_tree_impl()
               ->settings()
               .skewport_extrapolation_limit_in_screen_pixels;
-      if (visible_layer_rect().IsEmpty() &&
+      if (!IsSingleTileVisibleInterestAreaEnabled() &&
+          visible_layer_rect().IsEmpty() &&
           base::FeatureList::IsEnabled(
               base::features::kCobaltAnimationTileLookahead)) {
         padding_screen_pixels = std::max(
@@ -796,6 +849,11 @@ void PictureLayerImpl::UpdateViewportRectForTilePriorityInContentSpace() {
           SafeIntersectRects(visible_rect_in_content_space, padded_bounds);
     }
   }
+#if BUILDFLAG(IS_COBALT)
+  if (IsSingleTileVisibleOnlyEnabled()) {
+    visible_rect_in_content_space.Intersect(GetInitialVisibleLayerRect());
+  }
+#endif
   viewport_rect_for_tile_priority_in_content_space_ =
       visible_rect_in_content_space;
 }
@@ -1075,6 +1133,10 @@ void PictureLayerImpl::DidBeginTracing() {
 void PictureLayerImpl::ReleaseResources() {
   tilings_->ReleaseAllResources();
   ResetRasterScale();
+#if BUILDFLAG(IS_COBALT)
+  tile_size_calculator_.ClearCobaltStripMergeCache();
+  was_direct_picture_quad_mode_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void PictureLayerImpl::ReleaseTileResources() {
@@ -1193,6 +1255,84 @@ const GlobalStateThatImpactsTilePriority& PictureLayerImpl::global_tile_state()
     const {
   return layer_tree_impl()->global_tile_state();
 }
+
+#if BUILDFLAG(IS_COBALT)
+bool PictureLayerImpl::IsSingleTileVisibleInterestAreaEnabled() const {
+  return layer_tree_impl()->settings().single_tile_visible_interest_area;
+}
+
+bool PictureLayerImpl::IsSingleTileVisibleOnlyEnabled() const {
+  return layer_tree_impl()->settings().single_tile_visible_only;
+}
+
+gfx::Rect PictureLayerImpl::GetInitialVisibleLayerRect() const {
+  return cobalt::GetInitialVisibleLayerRect(this);
+}
+
+bool PictureLayerImpl::IsDirectPictureQuadModeEnabled() const {
+  return layer_tree_impl()->settings().use_direct_picture_quads_when_static &&
+         layer_tree_impl()->use_gpu_rasterization() &&
+         !is_backdrop_filter_mask_ && paint_worklet_records_.empty();
+}
+
+bool PictureLayerImpl::ShouldCacheTileInTexture() const {
+  if (!IsDirectPictureQuadModeEnabled()) {
+    return true;
+  }
+  if (!IsOnActiveOrPendingTree()) {
+    return false;
+  }
+  if (cobalt::IsLayerImplAnimated(this)) {
+    return true;
+  }
+  if (!draws_content() || visible_layer_rect().IsEmpty()) {
+    return false;
+  }
+  return layer_tree_impl()->host_impl()->ShouldHoldDirectPictureTilesInTexture(
+      layer_tree_impl());
+}
+
+bool PictureLayerImpl::DidUpdateDirectPictureImages(
+    const PaintImageIdFlatSet& updated_images) {
+  if (updated_images.empty() || !IsDirectPictureQuadModeEnabled() ||
+      ShouldCacheTileInTexture() || !draws_content() ||
+      !ReferencesAnyDiscardableImage(updated_images)) {
+    return false;
+  }
+  gfx::Rect damage = visible_layer_rect();
+  if (damage.IsEmpty()) {
+    damage = gfx::Rect(bounds());
+  }
+  if (raster_source_) {
+    damage.Intersect(raster_source_->recorded_bounds());
+  }
+  if (damage.IsEmpty()) {
+    return false;
+  }
+  damage_rect_.Union(damage);
+  return true;
+}
+
+bool PictureLayerImpl::ReferencesAnyDiscardableImage(
+    const PaintImageIdFlatSet& image_ids) const {
+  if (!discardable_image_map_ || discardable_image_map_->empty()) {
+    return false;
+  }
+  for (PaintImage::Id image_id : image_ids) {
+    if (!discardable_image_map_->GetRectsForImage(image_id).empty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+gfx::Rect PictureLayerImpl::GetAnimatedTargetVisibleRectInLayerSpace() const {
+  if (!IsSingleTileVisibleInterestAreaEnabled()) {
+    return gfx::Rect();
+  }
+  return cobalt::GetAnimatedTargetVisibleRectInLayerSpace(this);
+}
+#endif
 
 gfx::Rect PictureLayerImpl::GetEnclosingVisibleRectInTargetSpace() const {
   return GetScaledEnclosingVisibleRectInTargetSpace(
@@ -2164,8 +2304,23 @@ bool PictureLayerImpl::IsOnActiveOrPendingTree() const {
 }
 
 bool PictureLayerImpl::HasValidTilePriorities() const {
+#if BUILDFLAG(IS_COBALT)
+  if (!IsOnActiveOrPendingTree()) {
+    return false;
+  }
+  if (contributes_to_drawn_render_surface() || raster_even_if_not_drawn()) {
+    return true;
+  }
+  if (!IsSingleTileVisibleInterestAreaEnabled()) {
+    return false;
+  }
+  const EffectNode* effect_node = GetEffectTree().Node(effect_tree_index());
+  return effect_node && effect_node->is_drawn &&
+         !GetAnimatedTargetVisibleRectInLayerSpace().IsEmpty();
+#else
   return IsOnActiveOrPendingTree() &&
          (contributes_to_drawn_render_surface() || raster_even_if_not_drawn());
+#endif
 }
 
 PictureLayerImpl::ImageInvalidationResult

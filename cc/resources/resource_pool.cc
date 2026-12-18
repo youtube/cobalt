@@ -281,21 +281,55 @@ ResourcePool::PoolResource* ResourcePool::CreateResource(
   return resource;
 }
 
+#if BUILDFLAG(IS_COBALT)
+ResourcePool::InUsePoolResource ResourcePool::AcquireResource(
+    const gfx::Size& size,
+    viz::SharedImageFormat format,
+    const gfx::ColorSpace& color_space,
+    const std::string& debug_name,
+    bool evict_unused_on_miss) {
+  static bool avoid_cc_reuse_resource =
+      base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kAvoidCCReuseResource);
+  PoolResource* resource =
+      avoid_cc_reuse_resource ? nullptr
+                              : ReuseResource(size, format, color_space);
+#else
 ResourcePool::InUsePoolResource ResourcePool::AcquireResource(
     const gfx::Size& size,
     viz::SharedImageFormat format,
     const gfx::ColorSpace& color_space,
     const std::string& debug_name) {
-#if BUILDFLAG(IS_COBALT)
-  static bool avoid_cc_reuse_resource =
-      base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kAvoidCCReuseResource);
-  PoolResource* resource = avoid_cc_reuse_resource
-                               ? nullptr
-                               : ReuseResource(size, format, color_space);
-#else
   PoolResource* resource = ReuseResource(size, format, color_space);
 #endif
+
+#if BUILDFLAG(IS_COBALT)
+  if (!resource && evict_unused_on_miss && !unused_resources_.empty()) {
+    for (size_t i = unused_resources_.size(); i > 0; --i) {
+      auto it = unused_resources_.begin() + (i - 1);
+      PoolResource* candidate = it->get();
+      if (candidate->format() != format ||
+          candidate->color_space() != color_space) {
+        continue;
+      }
+      // This branch deletes a superseded smaller unused texture rather than
+      // reusing a mismatched backing for drawing, so allow non-exact size
+      // comparison even when non-exact reuse is disallowed (e.g., Android).
+      if (!ResourceMeetsSizeRequirements(candidate->size(), size,
+                                         /*disallow_non_exact_reuse=*/false)) {
+        continue;
+      }
+      const size_t resource_bytes = candidate->memory_usage();
+      DCHECK_GE(unused_memory_usage_bytes_, resource_bytes);
+      unused_memory_usage_bytes_ -= resource_bytes;
+      std::unique_ptr<PoolResource> to_delete = std::move(*it);
+      unused_resources_.erase(it);
+      DeleteResource(std::move(to_delete));
+      FlushEvictedResources();
+      break;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   if (!resource)
     resource = CreateResource(size, format, color_space);
@@ -758,6 +792,17 @@ void ResourcePool::OnMemoryPressure(
 }
 
 #if BUILDFLAG(IS_COBALT)
+void ResourcePool::ReleaseAndEvictResource(InUsePoolResource in_use_resource) {
+  if (in_use_resource.resource_) {
+    in_use_resource.resource_->mark_avoid_reuse();
+  }
+  ReleaseResource(std::move(in_use_resource));
+}
+
+void ResourcePool::FlushEvictedResourcesForDirectTiling() {
+  FlushEvictedResources();
+}
+
 void ResourcePool::ScheduleRecordTileMemoryMetrics() {
   CHECK(task_runner_);
   if (!base::FeatureList::IsEnabled(features::kCobaltTileMemoryMetrics)) {

@@ -9,12 +9,20 @@
 
 #include <memory>
 
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 #include "cc/paint/target_color_params.h"
 #include "cc/tiles/raster_tile_priority_queue.h"
 #include "cc/tiles/tile_priority.h"
 #include "components/viz/common/resources/shared_image_format.h"
 #include "ui/gfx/display_color_spaces.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <utility>
+
+#include "base/functional/callback.h"
+#include "cc/paint/image_id.h"
+#endif
 
 namespace cc {
 
@@ -88,6 +96,15 @@ class CC_EXPORT TileManagerClient {
 
   // True if there is a pending tree.
   virtual bool HasPendingTree() = 0;
+
+#if BUILDFLAG(IS_COBALT)
+  virtual void NotifyWhenWorkerRasterCommandsComplete(
+      base::OnceClosure callback) {
+    std::move(callback).Run();
+  }
+  virtual void DidUpdateDirectPictureImages(
+      const PaintImageIdFlatSet& updated_images) {}
+#endif
 
  protected:
   virtual ~TileManagerClient() {}
