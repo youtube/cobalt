@@ -163,6 +163,10 @@ component("config") {
     "//ui/gl/init",
   ]
 
+  if (is_cobalt) {
+    deps -= [ "//services/webnn/public/mojom:features" ]
+  }
+
   if (enable_vulkan) {
     deps += [ "//gpu/ipc/common:vulkan_interface" ]
   }

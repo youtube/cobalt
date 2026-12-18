@@ -39,8 +39,8 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "services/viz/privileged/mojom/gl/info_collection_gpu_service.mojom.h"
-#include "services/webnn/public/cpp/context_properties.h"
-#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"
+#include "services/webnn/public/cpp/context_properties.h"  // nogncheck
+#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"  // nogncheck
 #endif
 
 namespace base {

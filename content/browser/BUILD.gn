@@ -394,6 +394,12 @@ source_set("browser") {
     deps -= [
       "//components/language_detection/content/common",
       "//components/optimization_guide/core",
+      "//services/webnn:buildflags",
+      "//services/webnn:webnn_service",
+      "//services/webnn:webnn_switches",
+      "//services/webnn/host",
+      "//services/webnn/public/mojom",
+      "//third_party/blink/public/mojom/webnn",
     ]
   }
 
@@ -3732,6 +3738,9 @@ source_set("browser") {
 
       "usb/web_usb_service_impl.cc",
       "usb/web_usb_service_impl.h",
+
+      "webnn/webnn_introspection_manager_impl.cc",
+      "webnn/webnn_introspection_manager_impl.h",
     ]
 
     deps -= [

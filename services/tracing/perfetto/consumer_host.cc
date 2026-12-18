@@ -28,15 +28,18 @@
 #include "services/tracing/perfetto/perfetto_service.h"
 #include "services/tracing/perfetto/privacy_filtering_check.h"
 #include "services/tracing/public/cpp/perfetto/perfetto_session.h"
-#include "third_party/perfetto/include/perfetto/ext/trace_processor/export_json.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/observable_events.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/slice.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/trace_packet.h"
 #include "third_party/perfetto/include/perfetto/ext/tracing/core/trace_stats.h"
-#include "third_party/perfetto/include/perfetto/trace_processor/basic_types.h"
-#include "third_party/perfetto/include/perfetto/trace_processor/trace_processor_storage.h"
 #include "third_party/perfetto/include/perfetto/tracing/core/trace_config.h"
 #include "third_party/perfetto/protos/perfetto/config/trace_config.pb.h"
+
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
+#include "third_party/perfetto/include/perfetto/ext/trace_processor/export_json.h"
+#include "third_party/perfetto/include/perfetto/trace_processor/basic_types.h"
+#include "third_party/perfetto/include/perfetto/trace_processor/trace_processor_storage.h"
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
 namespace tracing {
 
@@ -44,6 +47,7 @@ namespace {
 
 const int32_t kEnableTracingTimeoutSeconds = 10;
 
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 class JsonStringOutputWriter
     : public perfetto::trace_processor::json::OutputWriter {
  public:
@@ -81,6 +85,7 @@ class JsonStringOutputWriter
   FlushCallback flush_callback_;
   std::string buffer_;
 };
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
 }  // namespace
 
@@ -364,9 +369,11 @@ void ConsumerHost::TracingSession::OnTracingDisabled(const std::string& error) {
   tracing_session_client_->OnTracingDisabled(
       /*tracing_succeeded=*/error.empty());
 
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
   if (trace_processor_) {
     host_->consumer_endpoint()->ReadBuffers();
   }
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
   tracing_enabled_ = false;
 
@@ -408,6 +415,7 @@ void ConsumerHost::TracingSession::DisableTracingAndEmitJson(
     const std::string& agent_label_filter,
     mojo::ScopedDataPipeProducerHandle stream,
     DisableTracingAndEmitJsonCallback callback) {
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
   DCHECK(!read_buffers_stream_writer_);
 
   read_buffers_stream_writer_ = base::SequenceBound<StreamWriter>(
@@ -428,8 +436,16 @@ void ConsumerHost::TracingSession::DisableTracingAndEmitJson(
   } else {
     host_->consumer_endpoint()->ReadBuffers();
   }
+#else
+  LOG(WARNING) << "Perfetto JSON trace export is disabled in this build.";
+  if (tracing_enabled_) {
+    DisableTracing();
+  }
+  std::move(callback).Run();
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 }
 
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 void ConsumerHost::TracingSession::ExportJson() {
   perfetto::trace_processor::json::LabelFilterPredicate label_filter;
 
@@ -455,6 +471,7 @@ void ConsumerHost::TracingSession::OnJSONTraceData(std::string json,
     read_buffers_stream_writer_.Reset();
   }
 }
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
 void ConsumerHost::TracingSession::OnTraceData(
     std::vector<perfetto::TracePacket> packets,
@@ -485,6 +502,7 @@ void ConsumerHost::TracingSession::OnTraceData(
     tracing::PrivacyFilteringCheck::RemoveBlockedFields(chunk);
   }
 
+#if BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
   // If |trace_processor_| was initialized, then export trace as JSON.
   if (trace_processor_) {
     auto status =
@@ -503,6 +521,7 @@ void ConsumerHost::TracingSession::OnTraceData(
     }
     return;
   }
+#endif  // BUILDFLAG(USE_PERFETTO_TRACE_PROCESSOR)
 
   read_buffers_stream_writer_.AsyncCall(&StreamWriter::WriteToStream)
       .WithArgs(std::move(chunk), has_more);

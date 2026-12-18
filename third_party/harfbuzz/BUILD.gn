@@ -63,6 +63,14 @@ if (use_system_harfbuzz) {
       "//third_party/rust/skrifa/v0_44:lib",
       "//third_party/rust/smallvec/v1:lib",
     ]
+
+    # Cobalt: Exclude experimental HarfRust shaper (off by default via
+    # HarfRustShaping) to save binary size (b/597403151).
+    if (is_cobalt) {
+      sources -= [ "src/src/rust/shape.rs" ]
+      features -= [ "shape" ]
+      deps -= [ "//third_party/rust/harfrust/v0_12:lib" ]
+    }
   }
 
   config("harfbuzz_config") {
@@ -559,6 +567,14 @@ if (use_system_harfbuzz) {
       "//third_party/icu:icuuc",
       "//third_party/rust/harfrust/v0_12:lib",
     ]
+
+    # Cobalt: Exclude experimental HarfRust shaper (off by default via
+    # HarfRustShaping) to save binary size (b/597403151).
+    if (is_cobalt) {
+      sources -= [ "src/src/hb-harfrust.cc" ]
+      defines -= [ "HAVE_HARFRUST" ]
+      deps -= [ "//third_party/rust/harfrust/v0_12:lib" ]
+    }
 
     if (use_glib) {
       configs += [ "//build/config/linux:glib" ]

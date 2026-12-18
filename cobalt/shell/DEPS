@@ -27,12 +27,10 @@ include_rules = [
   #   1) it's an example browser
   #   2) it's not linked into the content library
   "+components/crash",
-  "+components/custom_handlers",
   "+components/download",
   "+components/embedder_support",
   "+components/keyed_service/core",
   "+components/network_session_configurator/browser",
-  "+components/performance_manager",
   "+components/permissions",
   "+components/url_formatter",
   "+components/viz/common/resources",

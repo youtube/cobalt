@@ -29,6 +29,10 @@ mojom("gl") {
     "//ui/gl/mojom",
     "//url/mojom:url_mojom_gurl",
   ]
+  if (is_cobalt) {
+    public_deps -= [ "//services/webnn/public/mojom" ]
+  }
+
   if (is_chromeos) {
     public_deps += [
       "//chromeos/ash/experiences/arc/mojom:media",

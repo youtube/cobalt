@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build/config/sanitizers/sanitizers.gni")
 import("//cobalt/build/configs/hacks.gni")
 import("//starboard/build/config/starboard_executable.gni")
 
@@ -93,7 +94,7 @@ if (current_toolchain == starboard_toolchain) {
       sources += [ "file_open_stub.cc" ]
     }
 
-    if (use_asan) {
+    if (is_asan) {
       sources += [ "dl_iterate_phdr_override.cc" ]
     }
   }
@@ -158,7 +159,8 @@ if (current_toolchain == starboard_toolchain) {
         "relocations_test.cc",
         "zstd_file_impl_test.cc",
       ]
-      if (use_asan) {
+
+      if (is_asan) {
         sources += [ "dl_iterate_phdr_override_test.cc" ]
       }
       deps += [

@@ -173,7 +173,8 @@ component("modules") {
     "//third_party/blink/renderer/modules/xr",
   ]
 
-  # If in the future privacy sandbox components are removed from the code base, ignore this if block.
+  # If in the future privacy sandbox components are removed from the code base,
+  # ignore this if block.
   if (!enable_privacy_sandbox_apis) {
     sub_modules -= [
       "//third_party/blink/renderer/modules/browsing_topics",
@@ -234,7 +235,10 @@ component("modules") {
   }
 
   if (is_cobalt) {
-    sub_modules -= [ "//third_party/blink/renderer/modules/ai" ]
+    sub_modules -= [
+      "//third_party/blink/renderer/modules/ai",
+      "//third_party/blink/renderer/modules/content_extraction",
+    ]
   }
 
   # This uses target_os rather than current_os (which is what is_android is set
@@ -245,14 +249,14 @@ component("modules") {
   # current_os="android".
   if (target_os_is_android) {
     sub_modules += [ "//third_party/blink/renderer/modules/remote_objects" ]
-  } else {
+  } else if (!is_cobalt) {
     sub_modules += [
       "//third_party/blink/renderer/modules/direct_sockets",
       "//third_party/blink/renderer/modules/printing",
       "//third_party/blink/renderer/modules/smart_card",
     ]
   }
-  if (!is_ios && !target_os_is_android) {
+  if (!is_ios && !target_os_is_android && !is_cobalt) {
     sub_modules += [ "//third_party/blink/renderer/modules/awc" ]
   }
 
@@ -340,7 +344,8 @@ source_set("modules_testing") {
     "webaudio/testing/internals_web_audio.h",
   ]
 
-  # If in the future privacy sandbox components are removed from the code base, ignore this if block.
+  # If in the future privacy sandbox components are removed from the code base,
+  # ignore this if block.
   if (!enable_privacy_sandbox_apis) {
     _ad_auction_testing_filtered_sources =
         filter_exclude(sources,
@@ -350,6 +355,13 @@ source_set("modules_testing") {
                        ])
     sources = []
     sources = _ad_auction_testing_filtered_sources
+  }
+
+  if (is_cobalt) {
+    sources -= [
+      "content_extraction/testing/internals_content_extraction.cc",
+      "content_extraction/testing/internals_content_extraction.h",
+    ]
   }
 
   if (enable_compute_pressure) {
@@ -414,6 +426,7 @@ group("make_modules_generated") {
 
   if (is_cobalt) {
     public_deps += [ "//cobalt/browser/h5vcc_platform_service/public/mojom:mojom_blink_headers" ]
+    public_deps -= [ "//services/webnn/public/mojom:mojom_blink_headers" ]
   }
 }
 
@@ -772,6 +785,10 @@ source_set("unit_tests") {
       "ai/model_execution_responder_test.cc",
       "ai/proofreader_test.cc",
       "ai/semantic_embedder_test.cc",
+      "content_extraction/ai_page_content_agent_unittest.cc",
+      "content_extraction/frame_metadata_observer_registry_unittest.cc",
+      "content_extraction/inner_html_builder_unittest.cc",
+      "content_extraction/inner_text_builder_unittest.cc",
     ]
   }
 
@@ -809,6 +826,9 @@ source_set("unit_tests") {
 
   if (is_cobalt) {
     sources -= filter_include(sources, [ "mediarecorder/*" ])
+    if (!is_android && !is_ios) {
+      sources -= [ "awc/additional_windowing_controls_unittest.cc" ]
+    }
     sources += [
       "cobalt/h5vcc_accessibility/h_5_vcc_accessibility_test.cc",
       "cobalt/h5vcc_experiments/experiments_utils_test.cc",
@@ -892,7 +912,8 @@ source_set("unit_tests") {
     "//v8",
   ]
 
-  # If in the future privacy sandbox components are removed from the code base, ignore this if block.
+  # If in the future privacy sandbox components are removed from the code base,
+  # ignore this if block.
   if (!enable_privacy_sandbox_apis) {
     sources -= [
       "credentialmanagement/authentication_credentials_container_test.cc",
@@ -905,9 +926,7 @@ source_set("unit_tests") {
       "payments/payment_request_secure_payment_confirmation_availability_test.cc",
       "payments/secure_payment_confirmation_helper_test.cc",
     ]
-    deps -= [
-      "//third_party/blink/renderer/modules/storage_access:unit_tests",
-    ]
+    deps -= [ "//third_party/blink/renderer/modules/storage_access:unit_tests" ]
   }
 
   if (is_cobalt) {
@@ -941,14 +960,12 @@ source_set("unit_tests") {
   # current_os="linux" and target_os="android". Using target_os is necessary as
   # we need to compile in the same way as would happen when
   # current_os="android".
-  if (!target_os_is_android) {
+  if (!target_os_is_android && !is_cobalt) {
     deps += [
       "//third_party/blink/renderer/modules/direct_sockets:unit_tests",
+      "//third_party/blink/renderer/modules/serial:unit_tests",
       "//third_party/blink/renderer/modules/smart_card:unit_tests",
     ]
-    if (!is_cobalt) {
-      deps += [ "//third_party/blink/renderer/modules/serial:unit_tests" ]
-    }
   }
 
   data_deps = [

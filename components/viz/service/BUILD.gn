@@ -435,6 +435,11 @@ viz_component("service") {
   }
 
   if (is_cobalt) {
+    deps -= [
+      "//services/webnn:webnn_service",
+      "//services/webnn/public/mojom",
+    ]
+    public_deps -= [ "//services/webnn/public/mojom" ]
     if (use_starboard_media) {
       sources += [
         "display/starboard/video_geometry_setter.cc",
