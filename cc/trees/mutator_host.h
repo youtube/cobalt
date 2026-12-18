@@ -121,9 +121,7 @@ class MutatorHost {
   // infinite-iteration KeyframeModel and no active finite KeyframeModel.
   virtual bool HasOnlyInfiniteActiveAnimations(
       ElementId element_id,
-      ElementListType list_type) const {
-    return false;
-  }
+      ElementListType list_type) const = 0;
 #endif
 
   virtual bool IsElementAnimating(ElementId element_id) const = 0;

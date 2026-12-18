@@ -18,8 +18,6 @@
 #include "ui/gfx/display_color_spaces.h"
 
 #if BUILDFLAG(IS_COBALT)
-#include <utility>
-
 #include "base/functional/callback.h"
 #include "cc/paint/image_id.h"
 #endif
@@ -99,9 +97,7 @@ class CC_EXPORT TileManagerClient {
 
 #if BUILDFLAG(IS_COBALT)
   virtual void NotifyWhenWorkerRasterCommandsComplete(
-      base::OnceClosure callback) {
-    std::move(callback).Run();
-  }
+      base::OnceClosure callback) = 0;
   virtual void DidUpdateDirectPictureImages(
       const PaintImageIdFlatSet& updated_images) {}
 #endif

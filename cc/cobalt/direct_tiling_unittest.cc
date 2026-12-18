@@ -3082,10 +3082,9 @@ class CobaltDirectPictureQuadDeferredTimerTest
     : public CobaltDirectPictureQuadCheckerTest {
  protected:
   void TearDown() override {
-    ClearLayersAndHost();
+    CobaltDirectPictureQuadCheckerTest::TearDown();
     mock_task_runner_provider_.reset();
     mock_task_runner_.reset();
-    CobaltDirectPictureQuadCheckerTest::TearDown();
   }
 
   std::unique_ptr<FakeLayerTreeHostImpl> CreateHostImpl(
