@@ -295,7 +295,6 @@ def create_archive(
           for l in raw_lines
           if l.endswith('.so') and not _is_staged_evergreen_app_so(l)
       }
-      has_uncompressed_so = bool(root_so_names)
 
       for line in raw_lines:
         if any(line.startswith(path) for path in exclude_dirs):
