@@ -57,7 +57,10 @@
 #endif
 
 #if BUILDFLAG(IS_COBALT)
+#include <cstdint>
+
 #include "base/feature_list.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/numerics/safe_conversions.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/libyuv/include/libyuv/convert.h"
@@ -118,11 +121,15 @@ bool PNGImageDecoder::CanAllowYUVDecodingForPNG() {
       Size().width() < 2 || Size().height() < 2) {
     return false;
   }
+  static const base::FeatureParam<int> kMinArea{
+      &features::kCobaltOpaquePngDecodeToYuv, "min_area", 64 * 64};
+  if (static_cast<int64_t>(Size().width()) * Size().height() < kMinArea.Get()) {
+    return false;
+  }
   if (sk_sp<SkColorSpace> color_space = ColorSpaceForSkImages()) {
     skcms_TransferFunction tf;
     color_space->transferFn(&tf);
-    if (skcms_TransferFunction_isPQish(&tf) ||
-        skcms_TransferFunction_isHLGish(&tf)) {
+    if (!skcms_TransferFunction_isSRGBish(&tf)) {
       return false;
     }
   }
@@ -886,6 +893,9 @@ void PNGImageDecoder::RowAvailable(unsigned char* row_buffer,
               rows_to_convert) != 0) {
         longjmp(JMPBUF(reader_->PngPtr()), 1);
       }
+    }
+    if (yuv_rows_decoded_ == height) {
+      image_planes_->SetHasCompleteScan();
     }
     return;
   }

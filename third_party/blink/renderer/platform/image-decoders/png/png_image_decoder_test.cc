@@ -2178,8 +2178,9 @@ void VerifyPngDecodeToYuvMatchesRgba(scoped_refptr<SharedBuffer> data,
 // static opaque PNG artwork continues using the standard RGBA decode path and
 // keeps baseline kUnknown YUV subsampling metadata.
 TEST(PNGImageDecoderYuvTest, DisabledByDefault) {
+  Vector<uint8_t> rgb(64 * 64 * 3, 128);
   scoped_refptr<SharedBuffer> data =
-      ReadFileToSharedBuffer("/images/resources/png-simple.png");
+      EncodeTestRgbPng(64, 64, /*interlaced=*/false, rgb);
   ASSERT_TRUE(data);
   auto decoder = std::make_unique<PNGImageDecoder>(
       ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
@@ -2197,8 +2198,9 @@ TEST(PNGImageDecoderYuvTest, DisabledByDefault) {
 // YUV 4:2:0 matching RGBA pixels without full-frame RGBA allocation.
 TEST(PNGImageDecoderYuvTest, OpaquePngDecodesToFullRangeYuvEvenAndOdd) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({features::kCobaltOpaquePngDecodeToYuv},
-                                {skia::kRustyPngFeature});
+  feature_list.InitWithFeaturesAndParameters(
+      {{features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}}}},
+      {skia::kRustyPngFeature});
   base::test::TaskEnvironment task_environment;
 
   // 1) Synthetic even (16x10) and odd (15x9) 2x2-aligned solid color blocks
@@ -2361,7 +2363,8 @@ TEST(PNGImageDecoderYuvTest, OpaquePngDecodesToFullRangeYuvEvenAndOdd) {
 // fidelity are preserved; truncated opaque PNGs must fail YUV decode cleanly.
 TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}});
 
   auto check_cannot_yuv = [](scoped_refptr<SharedBuffer> data,
                              ColorBehavior color_behavior,
@@ -2464,6 +2467,7 @@ TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
     skcms_TransferFunction tf;
     cs->transferFn(&tf);
     EXPECT_TRUE(skcms_TransferFunction_isPQish(&tf));
+    EXPECT_FALSE(skcms_TransferFunction_isSRGBish(&tf));
 
     // Patch cICP transfer characteristics from PQ (16) to HLG (18).
     // CRC-32 of "cICP" + {9, 18, 0, 1} = 0x4ea7f790.
@@ -2481,6 +2485,7 @@ TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
     skcms_TransferFunction hlg_tf;
     hlg_cs->transferFn(&hlg_tf);
     EXPECT_TRUE(skcms_TransferFunction_isHLGish(&hlg_tf));
+    EXPECT_FALSE(skcms_TransferFunction_isSRGBish(&hlg_tf));
 
     // Stripping cICP as well confirms cICP alone drove the rejection above.
     scoped_refptr<SharedBuffer> sdr_control =
@@ -2510,7 +2515,7 @@ TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
                    ColorBehavior::kTag, ImageDecoder::kDefaultBitDepth);
 
   // Truncated opaque PNG: header parses, DecodeToYUV must detect missing
-  // scanlines/IEND and call SetFailed() rather than exposing partial planes.
+  // scanlines and call SetFailed() rather than exposing partial planes.
   scoped_refptr<SharedBuffer> full_png =
       ReadFileToSharedBuffer("/images/resources/png-simple.png");
   ASSERT_TRUE(full_png);
@@ -2550,7 +2555,8 @@ TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
 // crash, and corrupt trailing APNG frames must still report IsSizeAvailable().
 TEST(PNGImageDecoderYuvTest, LifecycleSafetyAndApngHeaderSemantics) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}});
 
   scoped_refptr<SharedBuffer> simple_png =
       ReadFileToSharedBuffer("/images/resources/png-simple.png");
@@ -2679,6 +2685,176 @@ TEST(PNGImageDecoderYuvTest, LifecycleSafetyAndApngHeaderSemantics) {
   check_invalid_planes(simple_planes, tiny_strides, kGray_8_SkColorType);
   void* null_u_planes[3] = {simple_planes[0], nullptr, simple_planes[2]};
   check_invalid_planes(null_u_planes, simple_strides, kGray_8_SkColorType);
+}
+
+// User journey: Small opaque PNG UI icons remain on the lossless RGBA path to
+// avoid 4:2:0 chroma subsampling artifacts for negligible memory savings, while
+// larger artwork (at or above min_area, default 64x64) decodes to YUV and can
+// be tuned via the min_area feature parameter.
+TEST(PNGImageDecoderYuvTest, MinAreaThresholdAndParamOverride) {
+  auto can_decode_size = [](int width, int height) {
+    Vector<uint8_t> rgb(width * height * 3, 128);
+    scoped_refptr<SharedBuffer> png =
+        EncodeTestRgbPng(width, height, /*interlaced=*/false, rgb);
+    EXPECT_TRUE(png);
+    auto decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    decoder->SetData(png.get(), /*all_data_received=*/true);
+    EXPECT_TRUE(decoder->IsSizeAvailable());
+    EXPECT_FALSE(decoder->Failed());
+    return decoder->CanDecodeToYUV();
+  };
+
+  // Default min_area is 64x64 (4096 pixels).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
+    EXPECT_FALSE(can_decode_size(63, 64));
+    EXPECT_FALSE(can_decode_size(64, 63));
+    EXPECT_TRUE(can_decode_size(64, 64));
+    EXPECT_TRUE(can_decode_size(128, 32));
+
+    // png-simple.png is 111x29 (3219 pixels), below the default threshold.
+    scoped_refptr<SharedBuffer> simple_png =
+        ReadFileToSharedBuffer("/images/resources/png-simple.png");
+    ASSERT_TRUE(simple_png);
+    auto decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    decoder->SetData(simple_png.get(), /*all_data_received=*/true);
+    ASSERT_TRUE(decoder->IsSizeAvailable());
+    EXPECT_FALSE(decoder->CanDecodeToYUV());
+  }
+
+  // Finch min_area override lowers the eligibility threshold.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "256"}});
+    EXPECT_FALSE(can_decode_size(15, 16));
+    EXPECT_TRUE(can_decode_size(16, 16));
+  }
+
+  // Negative/zero min_area still respects the 2x2 minimum dimension guard.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "-1"}});
+    EXPECT_FALSE(can_decode_size(1, 8));
+    EXPECT_TRUE(can_decode_size(2, 2));
+  }
+}
+
+// User journey: Static opaque PNGs whose trailing IEND chunk is omitted still
+// render via the YUV path once all image rows are decoded (matching the RGBA
+// path), while corrupt IDAT CRCs after the final row still fail cleanly.
+TEST(PNGImageDecoderYuvTest, MissingIendStillDecodesToYuv) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}}}},
+      {skia::kRustyPngFeature});
+  base::test::TaskEnvironment task_environment;
+
+  constexpr uint8_t kIendChunk[12] = {0x00, 0x00, 0x00, 0x00, 'I',  'E',
+                                      'N',  'D',  0xAE, 0x42, 0x60, 0x82};
+
+  for (const gfx::Size& dim : {gfx::Size(16, 10), gfx::Size(15, 9)}) {
+    Vector<uint8_t> rgb(dim.width() * dim.height() * 3);
+    for (int y = 0; y < dim.height(); ++y) {
+      for (int x = 0; x < dim.width(); ++x) {
+        const bool red = ((x / 4) + (y / 4)) % 2 == 0;
+        const size_t idx = (y * dim.width() + x) * 3;
+        rgb[idx + 0] = red ? 220 : 30;
+        rgb[idx + 1] = 80;
+        rgb[idx + 2] = red ? 30 : 220;
+      }
+    }
+    scoped_refptr<SharedBuffer> full_png =
+        EncodeTestRgbPng(dim.width(), dim.height(), /*interlaced=*/false, rgb);
+    ASSERT_TRUE(full_png);
+    Vector<char> raw = full_png->CopyAs<Vector<char>>();
+    ASSERT_GT(raw.size(), sizeof(kIendChunk) + 4u);
+    ASSERT_EQ(0, memcmp(raw.data() + raw.size() - sizeof(kIendChunk),
+                        kIendChunk, sizeof(kIendChunk)));
+
+    Vector<char> stripped_bytes;
+    stripped_bytes.AppendSpan(
+        base::span(raw).first(raw.size() - sizeof(kIendChunk)));
+    scoped_refptr<SharedBuffer> stripped_png =
+        SharedBuffer::Create(base::span(stripped_bytes));
+
+    auto decoder = std::make_unique<PNGImageDecoder>(
+        ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+        ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+    decoder->SetData(stripped_png.get(), /*all_data_received=*/true);
+    ASSERT_TRUE(decoder->CanDecodeToYUV());
+    wtf_size_t row_bytes[3] = {
+        decoder->DecodedYUVWidthBytes(cc::YUVIndex::kY),
+        decoder->DecodedYUVWidthBytes(cc::YUVIndex::kU),
+        decoder->DecodedYUVWidthBytes(cc::YUVIndex::kV),
+    };
+    const size_t y_bytes = static_cast<size_t>(row_bytes[0]) *
+                           decoder->DecodedYUVSize(cc::YUVIndex::kY).height();
+    const size_t u_bytes = static_cast<size_t>(row_bytes[1]) *
+                           decoder->DecodedYUVSize(cc::YUVIndex::kU).height();
+    const size_t v_bytes = static_cast<size_t>(row_bytes[2]) *
+                           decoder->DecodedYUVSize(cc::YUVIndex::kV).height();
+    auto storage = std::make_unique<uint8_t[]>(y_bytes + u_bytes + v_bytes);
+    void* planes[3] = {storage.get(), storage.get() + y_bytes,
+                       storage.get() + y_bytes + u_bytes};
+    decoder->SetImagePlanes(
+        std::make_unique<ImagePlanes>(planes, row_bytes, kGray_8_SkColorType));
+    decoder->DecodeToYUV();
+    ASSERT_FALSE(decoder->Failed());
+    ASSERT_TRUE(decoder->HasDisplayableYUVData());
+    auto expected_color = [&rgb, width = dim.width()](int x, int y) {
+      const size_t idx = (static_cast<size_t>(y) * width + x) * 3u;
+      return SkColorSetRGB(rgb[idx + 0], rgb[idx + 1], rgb[idx + 2]);
+    };
+    VerifyFullRangeYuvMatchesRgb(
+        static_cast<const uint8_t*>(planes[0]), row_bytes[0],
+        static_cast<const uint8_t*>(planes[1]), row_bytes[1],
+        static_cast<const uint8_t*>(planes[2]), row_bytes[2], dim,
+        expected_color, /*max_channel_diff=*/4);
+
+    // End-to-end DeferredImageDecoder -> ImageFrameGenerator::DecodeToYUV.
+    auto deferred = DeferredImageDecoder::Create(
+        stripped_png, /*data_complete=*/true, ImageDecoder::kAlphaPremultiplied,
+        ColorBehavior::kTag);
+    ASSERT_TRUE(deferred);
+    sk_sp<PaintImageGenerator> generator = deferred->CreateGenerator();
+    ASSERT_TRUE(generator);
+    SkYUVAPixmapInfo yuva_info;
+    ASSERT_TRUE(generator->QueryYUVA(
+        SkYUVAPixmapInfo::SupportedDataTypes::All(), &yuva_info));
+    SkYUVAPixmaps pixmaps = SkYUVAPixmaps::Allocate(yuva_info);
+    ASSERT_TRUE(generator->GetYUVAPlanes(
+        pixmaps, 0u, 0u, PaintImage::kDefaultGeneratorClientId));
+    VerifyFullRangeYuvMatchesRgb(
+        pixmaps.plane(0).addr8(), pixmaps.plane(0).rowBytes(),
+        pixmaps.plane(1).addr8(), pixmaps.plane(1).rowBytes(),
+        pixmaps.plane(2).addr8(), pixmaps.plane(2).rowBytes(), dim,
+        expected_color, /*max_channel_diff=*/4);
+
+    // Corrupting the trailing IDAT CRC byte after all rows still fails cleanly.
+    if (dim.width() == 16) {
+      Vector<char> bad_crc_bytes = stripped_bytes;
+      bad_crc_bytes.back() ^= 0x01;
+      scoped_refptr<SharedBuffer> bad_crc_png =
+          SharedBuffer::Create(base::span(bad_crc_bytes));
+      auto bad_decoder = std::make_unique<PNGImageDecoder>(
+          ImageDecoder::kAlphaPremultiplied, ImageDecoder::kDefaultBitDepth,
+          ColorBehavior::kTag, ImageDecoder::kNoDecodedImageByteLimit);
+      bad_decoder->SetData(bad_crc_png.get(), /*all_data_received=*/true);
+      ASSERT_TRUE(bad_decoder->CanDecodeToYUV());
+      bad_decoder->SetImagePlanes(std::make_unique<ImagePlanes>(
+          planes, row_bytes, kGray_8_SkColorType));
+      bad_decoder->DecodeToYUV();
+      EXPECT_TRUE(bad_decoder->Failed());
+      EXPECT_FALSE(bad_decoder->HasDisplayableYUVData());
+    }
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
