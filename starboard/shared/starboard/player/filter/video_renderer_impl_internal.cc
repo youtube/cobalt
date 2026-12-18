@@ -35,6 +35,13 @@ using std::placeholders::_2;
 
 const int64_t kSeekTimeoutRetryInterval = 25'000;  // 25ms
 
+// Preroll timeout used when |kMediaVideoRendererMinDecodedFrames| asks for more
+// frames than VideoDecoder::GetPrerollFrameCount() and the decoder has no
+// preroll deadline. The decoder may not be able to output that many frames
+// before playback starts, e.g. when the frames held by the renderer use up all
+// of its output buffers.
+const int64_t kMinDecodedFramesPrerollTimeout = 250'000;  // 250ms
+
 }  // namespace
 
 VideoRendererImpl::VideoRendererImpl(
@@ -250,7 +257,16 @@ void VideoRendererImpl::Seek(int64_t seek_to_time) {
   pending_input_buffers_.clear();
   pending_end_of_stream_ = false;
 
-  if (auto preroll_deadline_us = decoder_->GetPrerollDeadlineUs()) {
+  std::optional<int64_t> preroll_deadline_us = decoder_->GetPrerollDeadlineUs();
+  if (!preroll_deadline_us && min_input_buffers_ && min_decoded_frames_ &&
+      *min_decoded_frames_ >
+          static_cast<int>(decoder_->GetPrerollFrameCount())) {
+    // The decoder only guarantees that GetPrerollFrameCount() frames can be
+    // decoded without a timeout, so don't wait for more frames forever.
+    preroll_deadline_us =
+        CurrentMonotonicTime() + kMinDecodedFramesPrerollTimeout;
+  }
+  if (preroll_deadline_us) {
     const int64_t delay_us =
         std::max<int64_t>(0, *preroll_deadline_us - CurrentMonotonicTime());
     Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this), delay_us);
