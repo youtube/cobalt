@@ -32,6 +32,10 @@ jinja_template("cobalt_manifest") {
   } else {
     variables += [ "debuggable=true" ]
   }
+
+  # 3P AOSP apks lack the Java classes behind CoAT's child process services and
+  # PiP activity.
+  variables += [ "include_coat_components=$is_androidtv" ]
 }
 
 java_cpp_features("java_features_srcjar") {
@@ -176,6 +180,7 @@ android_library("cobalt_browser_java") {
 
 android_library("cobalt_main_java") {
   resources_package = "dev.cobalt.coat"
+  proguard_configs = [ "proguard.flags" ]
   deps = [
     "//base:base_java",
     "//build/android:build_java",
@@ -428,6 +433,7 @@ shared_library_with_jni("libchrobalt") {
 android_apk("cobalt_apk") {
   apk_name = "Cobalt"
   android_manifest = cobalt_manifest
+  proguard_enabled = !is_java_debug
   android_manifest_dep = ":cobalt_manifest"
   deps = [
     ":coat_assets",
