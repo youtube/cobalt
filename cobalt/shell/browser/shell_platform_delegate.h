@@ -20,6 +20,7 @@
 #include <string>
 
 #include "base/containers/flat_map.h"
+#include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
 #include "cobalt/browser/lifecycle/cobalt_lifecycle_manager.h"
@@ -66,6 +67,12 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
 
   // Returns true if the application is in a visible state.
   bool IsVisible() const;
+
+  // Returns true if the application is in a frozen state.
+  bool IsFrozen() const;
+
+  // Registers a one-shot callback to run after the next OnUnfreeze().
+  void SetUnfreezeCallback(base::OnceClosure callback);
 
   // Returns true if a Shell has a platform window to draw into. On Starboard
   // that's false when SbWindowCreate() failed. Platforms that manage their
@@ -228,6 +235,7 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
 
   bool is_visible_ = true;
   bool is_frozen_ = false;
+  base::OnceClosure unfreeze_callback_;
   // This flag tracks whether we are waiting for the web app to acknowledge
   // becoming visible (Reveal ACK). We need this local copy because the
   // source of truth in PlatformWindowStarboard is not accessible during
@@ -249,7 +257,6 @@ class ShellPlatformDelegate : public cobalt::CobaltLifecycleManagerObserver {
   std::set<content::WebContents*> pending_conceal_web_contents_;
   std::set<content::WebContents*> pending_reveal_web_contents_;
 
-  void ApplyInitialWebContentsState(WebContents* web_contents);
   void TrackWebContentsToReveal(content::WebContents* web_contents);
   void RemoveWebContentsToReveal(content::WebContents* web_contents);
   friend class WebContentsTracker;

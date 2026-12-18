@@ -123,10 +123,6 @@ class LifecycleTest : public ShellTestBase {
 
   void CreateTestShell(bool is_visible) {
     InitializeShell(is_visible);
-    CreateShellWindow(is_visible);
-  }
-
-  void CreateShellWindow(bool is_visible) {
     WebContents::CreateParams create_params(browser_context());
     create_params.desired_renderer_state =
         WebContents::CreateParams::kNoRendererProcess;
@@ -304,38 +300,6 @@ TEST_F(LifecycleTest, FreezeUnfreeze) {
   EXPECT_FALSE(test_web_contents->IsPageFrozen());
   // HangWatcher must NOT be prematurely resumed while still concealed.
   EXPECT_FALSE(base::HangWatcher::IsEnabled());
-}
-
-// If the platform freezes a preloaded app before deferred initial window
-// creation finishes, the newly attached WebContents must start frozen and stay
-// frozen until unfreeze.
-TEST_F(LifecycleTest, FreezeBeforeInitialWindowFreezesCreatedWebContents) {
-  InitializeShell(/*is_visible=*/false);
-  ASSERT_TRUE(Shell::windows().empty());
-
-  Shell::OnFreeze();
-  CreateShellWindow(/*is_visible=*/false);
-  TestWebContents* test_web_contents =
-      static_cast<TestWebContents*>(shell_->web_contents());
-  EXPECT_TRUE(test_web_contents->IsPageFrozen());
-
-  Shell::OnUnfreeze();
-  EXPECT_FALSE(test_web_contents->IsPageFrozen());
-}
-
-// If a preloaded app freezes and unfreezes before initial window creation
-// finishes, the newly attached WebContents must not be frozen.
-TEST_F(LifecycleTest,
-       UnfreezeBeforeInitialWindowLeavesCreatedWebContentsUnfrozen) {
-  InitializeShell(/*is_visible=*/false);
-  ASSERT_TRUE(Shell::windows().empty());
-
-  Shell::OnFreeze();
-  Shell::OnUnfreeze();
-  CreateShellWindow(/*is_visible=*/false);
-  TestWebContents* test_web_contents =
-      static_cast<TestWebContents*>(shell_->web_contents());
-  EXPECT_FALSE(test_web_contents->IsPageFrozen());
 }
 
 // Verifies HangWatcher suspends on conceal, stays suspended across background

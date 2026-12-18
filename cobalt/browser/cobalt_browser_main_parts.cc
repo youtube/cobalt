@@ -52,7 +52,9 @@
 #include "cobalt/memory/cobalt_memory_attribution_manager.h"
 #include "cobalt/shell/browser/h5vcc_scheme_url_loader_factory.h"
 #include "cobalt/shell/browser/migrate_storage_record/migration_manager.h"
+#include "cobalt/shell/browser/shell.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
+#include "cobalt/shell/browser/shell_platform_delegate.h"
 #include "cobalt/shell/browser/splash_cache.h"
 #include "cobalt/shell/common/shell_paths.h"
 #include "components/metrics/metrics_provider.h"
@@ -772,6 +774,13 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
 
 void CobaltBrowserMainParts::RunInitialWindowCreation() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (auto* platform = content::Shell::GetPlatform();
+      platform && platform->IsFrozen()) {
+    platform->SetUnfreezeCallback(
+        base::BindOnce(&CobaltBrowserMainParts::RunInitialWindowCreation,
+                       weak_ptr_factory_.GetWeakPtr()));
+    return;
+  }
   CreateInitialWindow();
   FinishPendingInitialWindow();
 }

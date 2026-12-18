@@ -14,6 +14,7 @@
 
 #include "cobalt/shell/browser/migrate_storage_record/migration_manager.h"
 
+#include <deque>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -216,10 +217,15 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
   void Flush() override { flush_call_count_++; }
   void FlushWithStatus(FlushWithStatusCallback callback) override {
     flush_call_count_++;
+    bool ok = flush_with_status_result_;
+    if (!flush_with_status_results_.empty()) {
+      ok = flush_with_status_results_.front();
+      flush_with_status_results_.pop_front();
+    }
     if (drop_flush_with_status_on_call_ == flush_call_count_) {
       return;
     }
-    std::move(callback).Run(flush_with_status_result_);
+    std::move(callback).Run(ok);
   }
   void PurgeMemory() override { purge_memory_call_count_++; }
   void ApplyPolicyUpdates(std::vector<::storage::mojom::StoragePolicyUpdatePtr>
@@ -234,6 +240,9 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
 
   void set_should_fail(bool fail) { storage_area_.set_should_fail(fail); }
   void set_flush_with_status_result(bool ok) { flush_with_status_result_ = ok; }
+  void set_flush_with_status_results(std::deque<bool> results) {
+    flush_with_status_results_ = std::move(results);
+  }
   void set_drop_flush_with_status_on_call(int call_index) {
     drop_flush_with_status_on_call_ = call_index;
   }
@@ -242,6 +251,7 @@ class MockLocalStorageControl : public ::storage::mojom::LocalStorageControl {
   int flush_call_count_ = 0;
   int purge_memory_call_count_ = 0;
   bool flush_with_status_result_ = true;
+  std::deque<bool> flush_with_status_results_;
   int drop_flush_with_status_on_call_ = 0;
   MockStorageArea storage_area_;
 };
@@ -1486,11 +1496,16 @@ TEST_F(MigrationManagerTest, PruneFlushFailureReturnsNotOkAndSkipsSentinel) {
   auto& area = partition.local_storage_control().storage_area();
   area.data()[EncodeLocalStorageString(kParentCode)] =
       EncodeLocalStorageString("1234");
-  partition.local_storage_control().set_flush_with_status_result(false);
+  // On Launch #1, migrated localStorage keys flush first, then flushing the
+  // deletion of a stale safety key fails; migration reports not-ok and skips
+  // writing the sentinel so the next boot retries.
+  partition.local_storage_control().set_flush_with_status_results(
+      {true, false});
 
   ReconcileResult result = RunMigrationSync(&partition);
   task_environment().RunUntilIdle();
 
+  EXPECT_EQ(2, partition.local_storage_control().flush_call_count());
   EXPECT_FALSE(result.ok);
   EXPECT_FALSE(
       base::PathExists(user_data_dir().Append(kMigrationSentinelFileName)));

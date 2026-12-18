@@ -134,7 +134,7 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
 #endif  // BUILDFLAG(IS_LINUX)
 
   // Returns true while non-Android initial window creation is waiting for
-  // startup storage migration to finish.
+  // startup storage migration or a subsequent unfreeze to finish.
   bool has_pending_initial_window() const;
 
   // Runs |callback| once deferred initial window creation completes (or is

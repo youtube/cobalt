@@ -1335,10 +1335,9 @@ TEST_F(LegacyStorageWriterTest,
       << "Old refresh tokens remained on disk after ENOSPC sign-out.";
 }
 
-// When digest_path exists
-// (proving Option-B previously managed .storage) and .storage is missing/empty,
-// Reconcile must fail closed and clear C27 credentials rather than resurrecting
-// User A.
+// When digest_path exists (proving rollback mirroring previously managed
+// .storage) and .storage is missing/empty, Reconcile must fail closed and clear
+// C27 credentials rather than resurrecting User A.
 TEST_F(LegacyStorageWriterTest,
        DigestPresentWithMissingRecordFailsClosedAndClearsC27) {
   ASSERT_TRUE(base::CreateDirectory(DigestPath().DirName()));
@@ -1354,9 +1353,8 @@ TEST_F(LegacyStorageWriterTest,
   EXPECT_EQ(std::nullopt, AreaValue(area, kCachedAccessTokensKey));
 }
 
-// Pure in-place upgrade from
-// pre-Option-B C27 (no digest file AND no .storage record) must keep C27's
-// signed-in user intact.
+// Pure in-place upgrade from a prior C27 build (no digest file AND no .storage
+// record) must keep C27's signed-in user intact.
 TEST_F(LegacyStorageWriterTest,
        InPlaceUpgradeWithoutDigestOrRecordKeepsC27User) {
   FakeStorageArea area;

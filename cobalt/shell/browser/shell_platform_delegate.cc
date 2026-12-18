@@ -14,6 +14,8 @@
 
 #include "cobalt/shell/browser/shell_platform_delegate.h"
 
+#include <utility>
+
 #include "base/barrier_closure.h"
 #include "base/logging.h"
 #include "base/threading/hang_watcher.h"
@@ -120,6 +122,14 @@ void ShellPlatformDelegate::AddWebContentsToRevealForTesting(
 
 bool ShellPlatformDelegate::IsVisible() const {
   return is_visible_;
+}
+
+bool ShellPlatformDelegate::IsFrozen() const {
+  return is_frozen_;
+}
+
+void ShellPlatformDelegate::SetUnfreezeCallback(base::OnceClosure callback) {
+  unfreeze_callback_ = std::move(callback);
 }
 
 void ShellPlatformDelegate::OnBlur() {
@@ -275,6 +285,10 @@ void ShellPlatformDelegate::OnUnfreeze() {
 
   for (auto* shell : Shell::windows()) {
     shell->web_contents()->SetPageFrozen(false);
+  }
+
+  if (auto callback = std::move(unfreeze_callback_)) {
+    std::move(callback).Run();
   }
 }
 
@@ -439,16 +453,6 @@ void ShellPlatformDelegate::CompleteConcealAfterMediaBarrier(
       web_contents));
 }
 
-void ShellPlatformDelegate::ApplyInitialWebContentsState(
-    WebContents* web_contents) {
-  if (!is_visible_) {
-    TrackWebContentsToReveal(web_contents);
-  }
-  if (is_frozen_) {
-    web_contents->SetPageFrozen(true);
-  }
-}
-
 #if !defined(USE_AURA) || !BUILDFLAG(IS_STARBOARD)
 bool ShellPlatformDelegate::HasPlatformWindow() const {
   return true;
@@ -457,7 +461,9 @@ bool ShellPlatformDelegate::HasPlatformWindow() const {
 void ShellPlatformDelegate::DidCreateOrAttachWebContents(
     Shell* shell,
     WebContents* web_contents) {
-  ApplyInitialWebContentsState(web_contents);
+  if (!is_visible_) {
+    TrackWebContentsToReveal(web_contents);
+  }
 }
 #endif
 

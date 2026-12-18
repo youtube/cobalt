@@ -14,9 +14,11 @@
 
 #include "cobalt/browser/cobalt_browser_main_parts.h"
 
+#include "base/memory/raw_ptr.h"
 #include "base/test/bind.h"
-#include "base/test/task_environment.h"
 #include "build/build_config.h"
+#include "cobalt/shell/browser/shell.h"
+#include "cobalt/shell/browser/shell_test_support.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace cobalt {
@@ -24,28 +26,36 @@ namespace {
 
 class TestCobaltBrowserMainParts : public CobaltBrowserMainParts {
  public:
-  TestCobaltBrowserMainParts()
-      : CobaltBrowserMainParts(/*deep_link=*/"", /*is_visible=*/true) {}
+  explicit TestCobaltBrowserMainParts(int* external_window_count = nullptr)
+      : CobaltBrowserMainParts(/*deep_link=*/"", /*is_visible=*/true),
+        external_window_count_(external_window_count) {}
 
   void RunInitializeMessageLoopContext() { InitializeMessageLoopContext(); }
   void FinishStorageMigration() { MarkStorageMigrationFinishedForTesting(); }
   int window_created_count() const { return window_created_count_; }
 
  protected:
-  void CreateInitialWindow() override { ++window_created_count_; }
+  void CreateInitialWindow() override {
+    ++window_created_count_;
+    if (external_window_count_) {
+      ++(*external_window_count_);
+    }
+  }
 
  private:
   int window_created_count_ = 0;
+  raw_ptr<int> external_window_count_ = nullptr;
 };
 
 #if BUILDFLAG(IS_STARBOARD)
+using CobaltBrowserMainPartsTest = content::ShellTestBase;
+
 // On Starboard, InitializeMessageLoopContext() must defer initial window /
 // LoadURL creation behind PostOrRunIfStorageMigrationFinished() so the web app
 // cannot race startup migration or reconcile and cache stale localStorage
 // credentials.
-TEST(CobaltBrowserMainPartsTest,
-     DefersInitialWindowCreationUntilStorageMigrationFinishes) {
-  base::test::TaskEnvironment task_environment;
+TEST_F(CobaltBrowserMainPartsTest,
+       DefersInitialWindowCreationUntilStorageMigrationFinishes) {
   TestCobaltBrowserMainParts main_parts;
 
   main_parts.RunInitializeMessageLoopContext();
@@ -77,9 +87,8 @@ TEST(CobaltBrowserMainPartsTest,
   EXPECT_TRUE(immediate_callback_ran);
 }
 
-TEST(CobaltBrowserMainPartsTest,
-     DestroyingWithPendingInitialWindowNotifiesWaiter) {
-  base::test::TaskEnvironment task_environment;
+TEST_F(CobaltBrowserMainPartsTest,
+       DestroyingWithPendingInitialWindowNotifiesWaiter) {
   bool callback_ran = false;
   {
     TestCobaltBrowserMainParts main_parts;
@@ -90,6 +99,77 @@ TEST(CobaltBrowserMainPartsTest,
     EXPECT_FALSE(callback_ran);
   }
   EXPECT_TRUE(callback_ran);
+}
+
+// If the platform freezes a preloaded app before storage migration finishes,
+// initial window creation must wait until OnUnfreeze() so no renderer or
+// navigation starts while frozen.
+TEST_F(CobaltBrowserMainPartsTest,
+       DefersInitialWindowCreationWhileFrozenUntilUnfreeze) {
+  InitializeShell(/*is_visible=*/false);
+  TestCobaltBrowserMainParts main_parts;
+  main_parts.RunInitializeMessageLoopContext();
+
+  content::Shell::OnFreeze();
+  ASSERT_TRUE(platform_->IsFrozen());
+
+  bool callback_ran = false;
+  main_parts.SetInitialWindowCreatedCallback(
+      base::BindLambdaForTesting([&]() { callback_ran = true; }));
+
+  main_parts.FinishStorageMigration();
+  EXPECT_TRUE(main_parts.has_pending_initial_window());
+  EXPECT_EQ(0, main_parts.window_created_count());
+  EXPECT_FALSE(callback_ran);
+
+  content::Shell::OnUnfreeze();
+  EXPECT_FALSE(platform_->IsFrozen());
+  EXPECT_FALSE(main_parts.has_pending_initial_window());
+  EXPECT_EQ(1, main_parts.window_created_count());
+  EXPECT_TRUE(callback_ran);
+}
+
+// If a preloaded app freezes and unfreezes before storage migration finishes,
+// initial window creation runs as soon as migration completes.
+TEST_F(CobaltBrowserMainPartsTest,
+       UnfreezeBeforeMigrationCreatesInitialWindowWhenMigrationFinishes) {
+  InitializeShell(/*is_visible=*/false);
+  TestCobaltBrowserMainParts main_parts;
+  main_parts.RunInitializeMessageLoopContext();
+
+  content::Shell::OnFreeze();
+  content::Shell::OnUnfreeze();
+  EXPECT_FALSE(platform_->IsFrozen());
+  EXPECT_EQ(0, main_parts.window_created_count());
+
+  main_parts.FinishStorageMigration();
+  EXPECT_FALSE(main_parts.has_pending_initial_window());
+  EXPECT_EQ(1, main_parts.window_created_count());
+}
+
+// If a preloaded app stops while frozen after migration finishes, teardown
+// notifies pending waiters and a subsequent OnUnfreeze() does not create a
+// window.
+TEST_F(CobaltBrowserMainPartsTest,
+       DestroyingWhileFrozenBeforeUnfreezeCancelsDeferredWindow) {
+  InitializeShell(/*is_visible=*/false);
+  int window_created_count = 0;
+  bool callback_ran = false;
+  {
+    TestCobaltBrowserMainParts main_parts(&window_created_count);
+    main_parts.RunInitializeMessageLoopContext();
+    content::Shell::OnFreeze();
+    main_parts.FinishStorageMigration();
+    ASSERT_TRUE(main_parts.has_pending_initial_window());
+    ASSERT_EQ(0, window_created_count);
+    main_parts.SetInitialWindowCreatedCallback(
+        base::BindLambdaForTesting([&]() { callback_ran = true; }));
+    EXPECT_FALSE(callback_ran);
+  }
+  EXPECT_TRUE(callback_ran);
+
+  content::Shell::OnUnfreeze();
+  EXPECT_EQ(0, window_created_count);
 }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
