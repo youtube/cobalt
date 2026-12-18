@@ -175,6 +175,7 @@ impl Drop for CobaltPlayerErrorCallback {
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
 //                             ErrorCallback error_callback);
+#[inline]
 pub(crate) fn cobalt_player_create(
     buffer_store: CobaltRuntimeHandle,
     drm_system: CobaltRuntimeHandle,
@@ -208,6 +209,7 @@ pub(crate) fn cobalt_player_create(
 // MODULE_IMPORT OutputMode get_preferred_output_mode(
 //     Handle drm_system, media::AudioStreamInfo audio_stream_info,
 //     media::VideoStreamInfo video_stream_info, OutputMode output_mode);
+#[inline]
 pub(crate) fn cobalt_player_get_preferred_output_mode(
     drm_system: CobaltRuntimeHandle,
     audio_stream_info: &CobaltMediaAudioStreamInfo<'_>,
@@ -227,17 +229,20 @@ pub(crate) fn cobalt_player_get_preferred_output_mode(
 }
 
 // MODULE_IMPORT void destroy(Handle player);
+#[inline]
 pub(crate) fn cobalt_player_destroy(player: CobaltRuntimeHandle) {
     unsafe { player_raw::cobalt_player_destroy(player) }
 }
 
 // MODULE_IMPORT void seek(Handle player, int64_t seek_to_timestamp);
+#[inline]
 pub(crate) fn cobalt_player_seek(player: CobaltRuntimeHandle, seek_to_timestamp: i64) {
     unsafe { player_raw::cobalt_player_seek(player, seek_to_timestamp as u64) }
 }
 
 // MODULE_IMPORT void update_audio_stream_info(
 //     Handle player, media::AudioStreamInfo stream_info);
+#[inline]
 pub(crate) fn cobalt_player_update_audio_stream_info(
     player: CobaltRuntimeHandle,
     stream_info: &CobaltMediaAudioStreamInfo<'_>,
@@ -253,6 +258,7 @@ pub(crate) fn cobalt_player_update_audio_stream_info(
 
 // MODULE_IMPORT void update_video_stream_info(
 //     Handle player, media::VideoStreamInfo stream_info);
+#[inline]
 pub(crate) fn cobalt_player_update_video_stream_info(
     player: CobaltRuntimeHandle,
     stream_info: &CobaltMediaVideoStreamInfo<'_>,
@@ -268,6 +274,7 @@ pub(crate) fn cobalt_player_update_video_stream_info(
 
 // MODULE_IMPORT void write_audio_samples(Handle player,
 //                                        ARRAY(AudioSample) samples);
+#[inline]
 pub(crate) fn cobalt_player_write_audio_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerAudioSample<'_>],
@@ -284,6 +291,7 @@ pub(crate) fn cobalt_player_write_audio_samples(
 
 // MODULE_IMPORT void write_video_samples(Handle player,
 //                                        ARRAY(VideoSample) samples);
+#[inline]
 pub(crate) fn cobalt_player_write_video_samples(
     player: CobaltRuntimeHandle,
     samples: &[CobaltPlayerVideoSample<'_>],
@@ -300,6 +308,7 @@ pub(crate) fn cobalt_player_write_video_samples(
 
 // MODULE_IMPORT void write_end_of_stream(Handle player,
 //                                        media::Type media_type);
+#[inline]
 pub(crate) fn cobalt_player_write_end_of_stream(
     player: CobaltRuntimeHandle,
     media_type: CobaltMediaType,
@@ -309,6 +318,7 @@ pub(crate) fn cobalt_player_write_end_of_stream(
 
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,
 //                               int32_t y, int32_t width, int32_t height);
+#[inline]
 pub(crate) fn cobalt_player_set_bounds(
     player: CobaltRuntimeHandle,
     z_index: i32,
@@ -330,6 +340,7 @@ pub(crate) fn cobalt_player_set_bounds(
 }
 
 // MODULE_IMPORT bool set_playback_rate(Handle player, double playback_rate);
+#[inline]
 pub(crate) fn cobalt_player_set_playback_rate(
     player: CobaltRuntimeHandle,
     playback_rate: f64,
@@ -339,11 +350,13 @@ pub(crate) fn cobalt_player_set_playback_rate(
 }
 
 // MODULE_IMPORT void set_volume(Handle player, double volume);
+#[inline]
 pub(crate) fn cobalt_player_set_volume(player: CobaltRuntimeHandle, volume: f64) {
     unsafe { player_raw::cobalt_player_set_volume(player, volume) }
 }
 
 // MODULE_IMPORT void get_info(Handle player, Info* info);
+#[inline]
 pub(crate) fn cobalt_player_get_info(player: CobaltRuntimeHandle, info: &mut CobaltPlayerInfo) {
     // SAFETY: the addresses are valid for the call (R12.5, R12.6).
     unsafe { player_raw::cobalt_player_get_info(player, info as *mut CobaltPlayerInfo as u32) }

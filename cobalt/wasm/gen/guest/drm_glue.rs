@@ -279,6 +279,7 @@ impl Drop for CobaltDrmSessionClosedCallback {
 //     SessionKeyStatusesChangedCallback key_statuses_changed_callback,
 //     ServerCertificateUpdatedCallback server_certificate_updated_callback,
 //     SessionClosedCallback session_closed_callback);
+#[inline]
 pub(crate) fn cobalt_drm_create_system(
     key_system: &str,
     update_request_callback: &CobaltDrmSessionUpdateRequestCallback,
@@ -304,6 +305,7 @@ pub(crate) fn cobalt_drm_create_system(
 // MODULE_IMPORT int32_t generate_session_update_request(
 //     Handle drm_system, string init_data_type,
 //     ARRAY(uint8_t) initialization_data);
+#[inline]
 pub(crate) fn cobalt_drm_generate_session_update_request(
     drm_system: CobaltRuntimeHandle,
     init_data_type: &str,
@@ -324,6 +326,7 @@ pub(crate) fn cobalt_drm_generate_session_update_request(
 
 // MODULE_IMPORT int32_t update_session(Handle drm_system, ARRAY(uint8_t) key,
 //                                      ARRAY(uint8_t) session_id);
+#[inline]
 pub(crate) fn cobalt_drm_update_session(
     drm_system: CobaltRuntimeHandle,
     key: &[u8],
@@ -344,6 +347,7 @@ pub(crate) fn cobalt_drm_update_session(
 
 // MODULE_IMPORT void close_session(Handle drm_system,
 //                                  ARRAY(uint8_t) session_id);
+#[inline]
 pub(crate) fn cobalt_drm_close_session(drm_system: CobaltRuntimeHandle, session_id: &[u8]) {
     // SAFETY: the addresses are valid for the call (R12.4, R12.5).
     unsafe {
@@ -356,6 +360,7 @@ pub(crate) fn cobalt_drm_close_session(drm_system: CobaltRuntimeHandle, session_
 }
 
 // MODULE_IMPORT bool is_server_certificate_updatable(Handle drm_system);
+#[inline]
 pub(crate) fn cobalt_drm_is_server_certificate_updatable(drm_system: CobaltRuntimeHandle) -> bool {
     let result_ = unsafe { drm_raw::cobalt_drm_is_server_certificate_updatable(drm_system) };
     result_ != 0
@@ -363,6 +368,7 @@ pub(crate) fn cobalt_drm_is_server_certificate_updatable(drm_system: CobaltRunti
 
 // MODULE_IMPORT int32_t update_server_certificate(Handle drm_system,
 //                                                 ARRAY(uint8_t) certificate);
+#[inline]
 pub(crate) fn cobalt_drm_update_server_certificate(
     drm_system: CobaltRuntimeHandle,
     certificate: &[u8],
@@ -380,6 +386,7 @@ pub(crate) fn cobalt_drm_update_server_certificate(
 
 // MODULE_IMPORT int32_t get_metrics(Handle drm_system,
 //                                   ARRAY(uint8_t)* metrics);
+#[inline]
 pub(crate) fn cobalt_drm_get_metrics(drm_system: CobaltRuntimeHandle, metrics: &mut [u8]) -> i32 {
     // SAFETY: the addresses are valid for the call (R12.5, R12.7).
     let result_ = unsafe {
@@ -393,6 +400,7 @@ pub(crate) fn cobalt_drm_get_metrics(drm_system: CobaltRuntimeHandle, metrics: &
 }
 
 // MODULE_IMPORT void destroy_system(Handle drm_system);
+#[inline]
 pub(crate) fn cobalt_drm_destroy_system(drm_system: CobaltRuntimeHandle) {
     unsafe { drm_raw::cobalt_drm_destroy_system(drm_system) }
 }

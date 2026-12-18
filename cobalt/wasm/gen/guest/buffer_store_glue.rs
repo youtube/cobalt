@@ -44,11 +44,13 @@ impl CobaltBufferStoreBuffer<'_> {
 // ---- Imports ----
 
 // MODULE_IMPORT Handle create(int32_t max_size);
+#[inline]
 pub(crate) fn cobalt_buffer_store_create(max_size: i32) -> CobaltRuntimeHandle {
     unsafe { buffer_store_raw::cobalt_buffer_store_create(max_size as u32) }
 }
 
 // MODULE_IMPORT void destroy(Handle buffer_store);
+#[inline]
 pub(crate) fn cobalt_buffer_store_destroy(buffer_store: CobaltRuntimeHandle) {
     unsafe { buffer_store_raw::cobalt_buffer_store_destroy(buffer_store) }
 }
@@ -56,6 +58,7 @@ pub(crate) fn cobalt_buffer_store_destroy(buffer_store: CobaltRuntimeHandle) {
 // MODULE_IMPORT uint32_t add_buffers(Handle buffer_store,
 //                                    ARRAY(Buffer) buffers,
 //                                    ARRAY(BufferId)* ids);
+#[inline]
 pub(crate) fn cobalt_buffer_store_add_buffers(
     buffer_store: CobaltRuntimeHandle,
     buffers: &[CobaltBufferStoreBuffer<'_>],
@@ -75,6 +78,7 @@ pub(crate) fn cobalt_buffer_store_add_buffers(
 
 // MODULE_IMPORT void remove_buffers(Handle buffer_store,
 //                                   ARRAY(BufferId) buffers);
+#[inline]
 pub(crate) fn cobalt_buffer_store_remove_buffers(
     buffer_store: CobaltRuntimeHandle,
     buffers: &[CobaltBufferStoreBufferId],
@@ -90,6 +94,7 @@ pub(crate) fn cobalt_buffer_store_remove_buffers(
 }
 
 // MODULE_IMPORT int32_t get_bytes_in_use(Handle buffer_store);
+#[inline]
 pub(crate) fn cobalt_buffer_store_get_bytes_in_use(buffer_store: CobaltRuntimeHandle) -> i32 {
     let result_ = unsafe { buffer_store_raw::cobalt_buffer_store_get_bytes_in_use(buffer_store) };
     result_ as i32

@@ -43,6 +43,7 @@ impl CobaltSystemTimerCallback {
 // clock of the device is set. Its zero is not defined: use it to measure how
 // long something takes.
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
+#[inline]
 pub fn cobalt_system_monotonic_time(time: &mut CobaltSystemTimestamp) {
     system_glue::cobalt_system_monotonic_time(time)
 }
@@ -50,6 +51,7 @@ pub fn cobalt_system_monotonic_time(time: &mut CobaltSystemTimestamp) {
 // Gives the time of the wall clock: the time since 1970-01-01 00:00:00 UTC.
 // It can jump, in either direction, when the clock of the device is set.
 // MODULE_IMPORT void wall_time(Timestamp* time);
+#[inline]
 pub fn cobalt_system_wall_time(time: &mut CobaltSystemTimestamp) {
     system_glue::cobalt_system_wall_time(time)
 }
@@ -61,6 +63,7 @@ pub fn cobalt_system_wall_time(time: &mut CobaltSystemTimestamp) {
 // the timer is cancelled. The result is the handle of the timer.
 // MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
 //                                TimerCallback callback);
+#[inline]
 pub fn cobalt_system_set_timer(
     delay_ms: u32,
     repeat: bool,
@@ -73,6 +76,7 @@ pub fn cobalt_system_set_timer(
 // can cancel that timer. It does nothing if the timer has run, for a timer
 // that runs once, or is cancelled already.
 // MODULE_IMPORT void cancel_timer(Handle timer);
+#[inline]
 pub fn cobalt_system_cancel_timer(timer: CobaltRuntimeHandle) {
     system_glue::cobalt_system_cancel_timer(timer)
 }

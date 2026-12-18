@@ -332,6 +332,20 @@ class RustGlueOfBasicInterfaceTest(unittest.TestCase):
         'unsafe { demo_raw::cobalt_demo_stop() }\n'
         '}\n', self.glue)
 
+  def test_import_functions_are_inline_r17_35(self):
+    # In the API and in the glue: an app crate that is built without
+    # link-time optimization then calls the Wasm import itself.
+    api = self.files['demo.rs']
+    self.assertIn('#[inline]\npub fn cobalt_demo_stop() {\n', api)
+    self.assertIn('#[inline]\npub(crate) fn cobalt_demo_stop() {\n', self.glue)
+    # The three imports, and nothing else.
+    self.assertEqual(api.count('#[inline]\npub fn cobalt_demo_'), 3)
+    self.assertEqual(api.count('#[inline'), 3)
+    self.assertEqual(
+        self.glue.count('#[inline]\npub(crate) fn cobalt_demo_'), 3)
+    self.assertEqual(self.glue.count('#[inline'), 3)
+    self.assertNotIn('#[inline', self.files['demo_raw.rs'])
+
   def test_export_takes_the_payload_and_passes_the_enum(self):
     self.assertIn(
         'pub(crate) fn cobalt_demo_on_event(payload_size: u32) -> u32 {\n'

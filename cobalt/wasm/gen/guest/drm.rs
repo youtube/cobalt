@@ -255,6 +255,7 @@ impl CobaltDrmSessionClosedCallback {
 //     SessionKeyStatusesChangedCallback key_statuses_changed_callback,
 //     ServerCertificateUpdatedCallback server_certificate_updated_callback,
 //     SessionClosedCallback session_closed_callback);
+#[inline]
 pub fn cobalt_drm_create_system(
     key_system: &str,
     update_request_callback: &CobaltDrmSessionUpdateRequestCallback,
@@ -282,6 +283,7 @@ pub fn cobalt_drm_create_system(
 // MODULE_IMPORT int32_t generate_session_update_request(
 //     Handle drm_system, string init_data_type,
 //     ARRAY(uint8_t) initialization_data);
+#[inline]
 pub fn cobalt_drm_generate_session_update_request(
     drm_system: CobaltRuntimeHandle,
     init_data_type: &str,
@@ -299,6 +301,7 @@ pub fn cobalt_drm_generate_session_update_request(
 // comes with the SessionUpdatedCallback, with that ticket.
 // MODULE_IMPORT int32_t update_session(Handle drm_system, ARRAY(uint8_t) key,
 //                                      ARRAY(uint8_t) session_id);
+#[inline]
 pub fn cobalt_drm_update_session(
     drm_system: CobaltRuntimeHandle,
     key: &[u8],
@@ -310,6 +313,7 @@ pub fn cobalt_drm_update_session(
 // Closes a session: the DRM system frees what it has for it.
 // MODULE_IMPORT void close_session(Handle drm_system,
 //                                  ARRAY(uint8_t) session_id);
+#[inline]
 pub fn cobalt_drm_close_session(drm_system: CobaltRuntimeHandle, session_id: &[u8]) {
     drm_glue::cobalt_drm_close_session(drm_system, session_id)
 }
@@ -317,6 +321,7 @@ pub fn cobalt_drm_close_session(drm_system: CobaltRuntimeHandle, session_id: &[u
 // Says whether update_server_certificate() can be used with the DRM system.
 // The answer is the same for as long as the DRM system exists.
 // MODULE_IMPORT bool is_server_certificate_updatable(Handle drm_system);
+#[inline]
 pub fn cobalt_drm_is_server_certificate_updatable(drm_system: CobaltRuntimeHandle) -> bool {
     drm_glue::cobalt_drm_is_server_certificate_updatable(drm_system)
 }
@@ -328,6 +333,7 @@ pub fn cobalt_drm_is_server_certificate_updatable(drm_system: CobaltRuntimeHandl
 // is TICKET_INVALID.
 // MODULE_IMPORT int32_t update_server_certificate(Handle drm_system,
 //                                                 ARRAY(uint8_t) certificate);
+#[inline]
 pub fn cobalt_drm_update_server_certificate(
     drm_system: CobaltRuntimeHandle,
     certificate: &[u8],
@@ -344,6 +350,7 @@ pub fn cobalt_drm_update_server_certificate(
 // the two calls: the app then calls once more.
 // MODULE_IMPORT int32_t get_metrics(Handle drm_system,
 //                                   ARRAY(uint8_t)* metrics);
+#[inline]
 pub fn cobalt_drm_get_metrics(drm_system: CobaltRuntimeHandle, metrics: &mut [u8]) -> i32 {
     drm_glue::cobalt_drm_get_metrics(drm_system, metrics)
 }
@@ -351,6 +358,7 @@ pub fn cobalt_drm_get_metrics(drm_system: CobaltRuntimeHandle, metrics: &mut [u8
 // Destroys a DRM system, with its keys: its callbacks do not run any more.
 // Destroy the players and the decoders that use it first.
 // MODULE_IMPORT void destroy_system(Handle drm_system);
+#[inline]
 pub fn cobalt_drm_destroy_system(drm_system: CobaltRuntimeHandle) {
     drm_glue::cobalt_drm_destroy_system(drm_system)
 }
