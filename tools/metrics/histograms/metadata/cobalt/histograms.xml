@@ -188,7 +188,8 @@ Always run the pretty print utility on this file after editing:
   <owner>yijiazhang@google.com</owner>
   <summary>
     Records the outcome of variations experiment configuration loading during
-    startup.
+    startup, including when the compiled-in field trial testing config is
+    applied instead of the persisted Finch experiment config.
   </summary>
 </histogram>
 
