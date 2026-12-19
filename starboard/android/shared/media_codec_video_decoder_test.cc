@@ -2310,5 +2310,137 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_FALSE(error_called_);
 }
 
+#if !BUILDFLAG(IS_STARBOARD)
+TEST_F(MediaCodecVideoDecoderTest,
+       NonInitialPrerollAfterSeekKeepsColdStartPreroll) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+  CreateDecoder();
+
+  // VideoRendererImpl::Seek() queries the deadline before writing any input.
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       NonInitialPrerollAfterSeekIgnoresResetBeforeFirstInput) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{},
+                /*enable_flush_during_seek=*/true);
+  InitializeDecoder();
+
+  // Without any input written, the playback hasn't started yet.
+  decoder_->Reset();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+}
+
+TEST_F(MediaCodecVideoDecoderTest, NonInitialPrerollAfterSeekAppliesToFlush) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{},
+                /*enable_flush_during_seek=*/true);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  const int created = fake_factory_->video_codec_create_count();
+
+  decoder_->Reset();
+  // Reset() should flush the codec, not recreate it.
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), created);
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      5'000'000, 1024, /*stream_info=*/nullptr, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), created);
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       NonInitialPrerollAfterSeekAppliesToSeekIntoFirstGop) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{},
+                /*enable_flush_during_seek=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  const int created = fake_factory_->video_codec_create_count();
+
+  decoder_->Reset();
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+
+  // Reset() tore down the codec, so the seek into the first GOP restarts the
+  // stream at timestamp 0 on a new codec.
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, /*stream_info=*/nullptr, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), created + 1);
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+  EXPECT_FALSE(error_called_);
+}
+#endif  // !BUILDFLAG(IS_STARBOARD)
+
+TEST_F(MediaCodecVideoDecoderTest, FlushUsesInitialPrerollByDefault) {
+#if !BUILDFLAG(IS_STARBOARD)
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+#endif
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{},
+                /*enable_flush_during_seek=*/true);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  // The first input timestamp of the playback, 0, is kept across the flush.
+  decoder_->Reset();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      5'000'000, 1024, /*stream_info=*/nullptr, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       SeekIntoFirstGopUsesInitialPrerollByDefault) {
+#if !BUILDFLAG(IS_STARBOARD)
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kUseNonInitialPrerollAfterSeek);
+#endif
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{},
+                /*enable_flush_during_seek=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+
+  decoder_->Reset();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, /*stream_info=*/nullptr, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+}
+
 }  // namespace
 }  // namespace starboard
