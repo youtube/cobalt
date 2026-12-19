@@ -468,6 +468,10 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       SB_LOG_IF(INFO, pause_using_audio_track_state)
           << "pause_using_audio_track_state is set to true.";
 
+      const bool async_audio_track_release =
+          experimental_features.GetBool(kMediaAsyncAudioTrackRelease);
+      SB_LOG_IF(INFO, async_audio_track_release)
+          << "async_audio_track_release is set to true.";
       const bool force_platform_opus_decoder = force_platform_opus_decoder_;
       auto decoder_creator =
           [enable_flush_during_seek, force_platform_opus_decoder, job_queue](
@@ -505,6 +509,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           pause_using_audio_track_state;
       sink_options.audio_track_options.restart_on_audio_threshold_growth =
           restart_on_audio_threshold_growth;
+      sink_options.audio_track_options.async_audio_track_release =
+          async_audio_track_release;
 
       auto renderer_sink = std::make_unique<AudioRendererSinkAndroid>(
           creation_parameters.audio_stream_info(), sink_options);

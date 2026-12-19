@@ -116,7 +116,9 @@ std::ostream& operator<<(std::ostream& os,
             << ", pause_using_audio_track_state="
             << ToString(options.pause_using_audio_track_state)
             << ", restart_on_audio_threshold_growth="
-            << ToString(options.restart_on_audio_threshold_growth) << "}";
+            << ToString(options.restart_on_audio_threshold_growth)
+            << ", async_audio_track_release="
+            << ToString(options.async_audio_track_release) << "}";
 }
 
 class AudioTrackAudioSink::AudioTrackOutThread : public Thread {
@@ -220,6 +222,10 @@ AudioTrackAudioSink::AudioTrackAudioSink(
       pause_using_audio_track_state_(options.pause_using_audio_track_state),
       restart_on_audio_threshold_growth_(
           options.restart_on_audio_threshold_growth),
+      // The AudioTrack of tunnel mode is always released synchronously, to keep
+      // its release order relative to the tunneled video codec unchanged.
+      async_audio_track_release_(options.async_audio_track_release &&
+                                 !tunnel_mode_audio_session_id),
       audio_track_(std::move(audio_track)),
       last_start_threshold_(audio_track_->GetStartThresholdInFrames()),
       audio_out_thread_(std::make_unique<AudioTrackOutThread>(this)) {
@@ -236,6 +242,12 @@ AudioTrackAudioSink::~AudioTrackAudioSink() {
   quit_ = true;
 
   audio_out_thread_->Join();
+
+  // |audio_track_| is no longer used by any thread. |audio_track_| has no
+  // reference to this object, so it can outlive it.
+  if (async_audio_track_release_ && audio_track_audio_sink_type_) {
+    audio_track_audio_sink_type_->ReleaseAudioTrack(std::move(audio_track_));
+  }
 }
 
 void AudioTrackAudioSink::SetPlaybackRate(double playback_rate) {
@@ -730,6 +742,11 @@ SbAudioSink AudioTrackAudioSinkType::Create(
     return kSbAudioSinkInvalid;
   }
   return audio_sink.release();
+}
+
+void AudioTrackAudioSinkType::ReleaseAudioTrack(
+    std::unique_ptr<AudioTrack> audio_track) {
+  audio_track_releaser_.Release(std::move(audio_track));
 }
 
 void AudioTrackAudioSinkType::TestMinRequiredFrames() {
