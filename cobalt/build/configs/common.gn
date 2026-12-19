@@ -130,3 +130,6 @@ use_kerberos = false
 # Disable the crowdsourced V8 compile hints producer (already false on Android;
 # only collects data on Windows in Chromium).
 produce_v8_compile_hints = false
+
+# Disable W3C Reporting API and Network Error Logging (already disabled on iOS).
+enable_reporting = false
