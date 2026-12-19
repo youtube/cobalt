@@ -23,6 +23,7 @@
 #include "starboard/android/shared/exoplayer/exoplayer_player_worker_handler.h"
 #include "starboard/android/shared/video_max_video_input_size.h"
 #include "starboard/android/shared/video_max_video_resolution.h"
+#include "starboard/android/shared/video_surface_registry.h"
 #include "starboard/android/shared/video_surface_view.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/log.h"
@@ -191,6 +192,7 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
     return kSbPlayerInvalid;
   }
 
+  starboard::PunchOutSurfaceRegistry::Reservation punch_out_surface;
   if (creation_param->output_mode != kSbPlayerOutputModeDecodeToTexture &&
       // TODO: This is temporary for supporting background media playback.
       //       Need to be removed with media refactor.
@@ -200,12 +202,22 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
       // SbPlayer will properly handle this by reporting error in VideoDecoder,
       // when it fails to acquire the surface.
       video_codec != kSbMediaVideoCodecNone) {
-    // Check the availability of the video window. As we only support one main
-    // player, and sub players are in decode to texture mode on Android, a
-    // single video window should be enough.
+    // A punch-out player without a surface_view uses the shared video window,
+    // unless another punch-out player has it or it is a sub player: e.g. a
+    // second hardware-protected video, which can't use decode-to-texture. It
+    // then gets its own surface. See video_surface_registry.h.
+    if (!starboard::GetSurfaceViewForCurrentThread()) {
+      punch_out_surface =
+          starboard::PunchOutSurfaceRegistry::GetInstance()->Reserve(
+              /*is_sub_player=*/max_video_capabilities &&
+              max_video_capabilities[0] != '\0');
+    }
     if (!starboard::VideoSurfaceHolder::IsVideoSurfaceAvailable() &&
-        !starboard::GetSurfaceViewForCurrentThread()) {
+        !starboard::GetSurfaceViewForCurrentThread() &&
+        !punch_out_surface.surface) {
       SB_LOG(ERROR) << "Video surface is not available now.";
+      starboard::PunchOutSurfaceRegistry::GetInstance()->Cancel(
+          punch_out_surface);
       player_error_func(kSbPlayerInvalid, context, kSbPlayerErrorDecode,
                         "Video surface is not available now");
       return kSbPlayerInvalid;
@@ -242,11 +254,15 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
       starboard::GetMaxVideoResolutionForCurrentThread());
   handler->SetExperimentalFeatures(
       starboard::GetExperimentalFeaturesForCurrentThread());
-  handler->SetVideoSurfaceView(starboard::GetSurfaceViewForCurrentThread());
+  handler->SetVideoSurfaceView(
+      punch_out_surface.surface ? punch_out_surface.surface
+                                : starboard::GetSurfaceViewForCurrentThread());
 
   auto player = std::make_unique<starboard::SbPlayerPrivateImpl>(
       audio_codec, video_codec, sample_deallocate_func, decoder_status_func,
       player_status_func, player_error_func, context, std::move(handler));
+  starboard::PunchOutSurfaceRegistry::GetInstance()->Attach(punch_out_surface,
+                                                            player.get());
   if (creation_param->output_mode != kSbPlayerOutputModeDecodeToTexture) {
     // TODO: accomplish this through more direct means.
     // Set the bounds to initialize the VideoSurfaceView. The initial values
