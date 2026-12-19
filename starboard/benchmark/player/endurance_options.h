@@ -36,7 +36,7 @@ struct EnduranceOptions {
   std::chrono::milliseconds gap{0};
   // --endurance_hang_timeout_ms: how long a step of an iteration may take
   // before it is reported as hung.
-  std::chrono::milliseconds hang_timeout{30'000};
+  std::chrono::milliseconds hang_timeout = std::chrono::seconds(30);
   // --endurance_video: a comma-separated list of .dmp files. Iteration i uses
   // entry i modulo the length of the list.
   std::vector<std::string> video_files = {"vertical_1080p_24_fps_399_av1.dmp"};

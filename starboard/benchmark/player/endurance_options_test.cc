@@ -125,14 +125,15 @@ TEST(EnduranceOptionsTest, RejectsNumbersOutOfRange) {
        {"0", "-1", "", "abc", "3x", " 3", "1.5", "99999999999999999999"}) {
     EXPECT_THAT(
         ParseError({std::string("--endurance_iterations=") + value, kCsvFlag}),
-        HasSubstr("--endurance_iterations must be a positive integer"))
+        HasSubstr("--endurance_iterations must be an integer of at least 1"))
         << "value '" << value << "'";
   }
   EXPECT_THAT(ParseError({"--endurance_gap_ms=-1", kCsvFlag}),
-              HasSubstr("--endurance_gap_ms must be a non-negative integer"));
+              HasSubstr("--endurance_gap_ms must be an integer of at least 0"));
   EXPECT_THAT(
       ParseError({"--endurance_hang_timeout_ms=0", kCsvFlag}),
-      HasSubstr("--endurance_hang_timeout_ms must be a positive integer"));
+      HasSubstr(
+          "--endurance_hang_timeout_ms must be an integer of at least 1"));
 }
 
 TEST(EnduranceOptionsTest, AcceptsZeroGap) {

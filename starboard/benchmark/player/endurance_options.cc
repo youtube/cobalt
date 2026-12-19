@@ -15,6 +15,7 @@
 #include "starboard/benchmark/player/endurance_options.h"
 
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -75,6 +76,27 @@ std::optional<int> ParseInt(std::string_view value, int min_value) {
   return result;
 }
 
+// An option that is an integer: its flag without the prefix, the least
+// value it takes, and how the value is stored.
+struct IntFlag {
+  const char* name;
+  int min_value;
+  void (*set)(EnduranceOptions* options, int value);
+};
+
+constexpr IntFlag kIntFlags[] = {
+    {"iterations", /*min_value=*/1,
+     [](EnduranceOptions* options, int value) { options->iterations = value; }},
+    {"gap_ms", /*min_value=*/0,
+     [](EnduranceOptions* options, int value) {
+       options->gap = std::chrono::milliseconds(value);
+     }},
+    {"hang_timeout_ms", /*min_value=*/1,
+     [](EnduranceOptions* options, int value) {
+       options->hang_timeout = std::chrono::milliseconds(value);
+     }},
+};
+
 // Splits a comma-separated list of .dmp file names. Fails if the list or an
 // entry is empty, or if an entry contains whitespace.
 Result<std::vector<std::string>> ParseVideoFiles(std::string_view value) {
@@ -118,27 +140,17 @@ Result<EnduranceOptions> ParseEnduranceOptions(
   };
 
   EnduranceOptions options;
-  if (auto value = take_flag("iterations")) {
-    const std::optional<int> iterations = ParseInt(*value, 1);
-    if (!iterations) {
-      return Failure(FlagName("iterations") + " must be a positive integer");
+  for (const IntFlag& flag : kIntFlags) {
+    const std::optional<std::string> value = take_flag(flag.name);
+    if (!value) {
+      continue;
     }
-    options.iterations = *iterations;
-  }
-  if (auto value = take_flag("gap_ms")) {
-    const std::optional<int> gap_ms = ParseInt(*value, 0);
-    if (!gap_ms) {
-      return Failure(FlagName("gap_ms") + " must be a non-negative integer");
+    const std::optional<int> parsed = ParseInt(*value, flag.min_value);
+    if (!parsed) {
+      return Failure(FlagName(flag.name) + " must be an integer of at least " +
+                     std::to_string(flag.min_value));
     }
-    options.gap = std::chrono::milliseconds(*gap_ms);
-  }
-  if (auto value = take_flag("hang_timeout_ms")) {
-    const std::optional<int> hang_timeout_ms = ParseInt(*value, 1);
-    if (!hang_timeout_ms) {
-      return Failure(FlagName("hang_timeout_ms") +
-                     " must be a positive integer");
-    }
-    options.hang_timeout = std::chrono::milliseconds(*hang_timeout_ms);
+    flag.set(&options, *parsed);
   }
   if (auto value = take_flag("video")) {
     Result<std::vector<std::string>> video_files = ParseVideoFiles(*value);
