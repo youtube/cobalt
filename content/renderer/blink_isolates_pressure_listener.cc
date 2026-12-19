@@ -14,6 +14,7 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/command_line.h"
 #include "base/features.h"
+#include "content/common/features.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace content {
@@ -22,12 +23,13 @@ namespace content {
 namespace {
 
 bool IsCriticalAllowedInForeground() {
-  static const bool kAllowCriticalInForeground =
-      base::CommandLine::ForCurrentProcess()->HasSwitch(
-          "allow-critical-memory-pressure-handling-in-foreground") ||
-      base::FeatureList::IsEnabled(
-          base::features::kCobaltV8FlushCodeOnCriticalMemoryPressure);
-  return kAllowCriticalInForeground;
+  return base::FeatureList::IsEnabled(
+             features::
+                 kCobaltAllowCriticalMemoryPressureHandlingInForeground) ||
+         base::CommandLine::ForCurrentProcess()->HasSwitch(
+             "allow-critical-memory-pressure-handling-in-foreground") ||
+         base::FeatureList::IsEnabled(
+             base::features::kCobaltV8FlushCodeOnCriticalMemoryPressure);
 }
 
 }  // namespace
