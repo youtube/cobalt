@@ -587,6 +587,14 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
     self.assertIn('CALLBACKS_VI.unregister(self.id);', rt_glue)
     self.assertIn('CobaltRuntimeMsgCb { id: CALLBACKS_II.register(run_) }',
                   rt_glue)
+    # Each registry has a tag of its own: 1, 2 and so on, in the order of the
+    # run functions (R17.41).
+    self.assertIn(
+        'pub(crate) static CALLBACKS_VI: Registry<(u32,), ()> = '
+        'unsafe { Registry::new(1) };', rt_glue)
+    self.assertIn(
+        'pub(crate) static CALLBACKS_II: Registry<(u32,), u32> = '
+        'unsafe { Registry::new(2) };', rt_glue)
 
   def test_constants_comments_no_alignas_and_testdata(self):
     idl = ('// Interface doc.\n'

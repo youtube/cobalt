@@ -22,10 +22,13 @@ use crate::callbacks::Registry;
 
 // The callbacks in use, by signature (R13.5). The first type is a tuple of
 // the run function's parameters after the id, and the second is its result.
-pub(crate) static CALLBACKS_V: Registry<(), ()> = Registry::new();
-pub(crate) static CALLBACKS_VI: Registry<(u32,), ()> = Registry::new();
-pub(crate) static CALLBACKS_VII: Registry<(u32, u32), ()> = Registry::new();
-pub(crate) static CALLBACKS_VIII: Registry<(u32, u32, u32), ()> = Registry::new();
+// The number is the tag of the signature, which a slot of the table of
+// callbacks holds (callbacks.rs).
+// SAFETY: each registry has a tag of its own.
+pub(crate) static CALLBACKS_V: Registry<(), ()> = unsafe { Registry::new(1) };
+pub(crate) static CALLBACKS_VI: Registry<(u32,), ()> = unsafe { Registry::new(2) };
+pub(crate) static CALLBACKS_VII: Registry<(u32, u32), ()> = unsafe { Registry::new(3) };
+pub(crate) static CALLBACKS_VIII: Registry<(u32, u32, u32), ()> = unsafe { Registry::new(4) };
 
 // The run functions (R13.6). An id that is not in use for the signature does
 // nothing (R13.8).
