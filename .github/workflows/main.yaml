@@ -204,13 +204,6 @@ jobs:
           set -x
           test_chromedriver=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_chromedriver')
           echo "test_chromedriver=${test_chromedriver}" >> "${GITHUB_OUTPUT}"
-      - name: Set root target for unit tests
-        id: set-test-root-target
-        shell: bash
-        run: |
-          set -x
-          test_root_target=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_root_target')
-          echo "test_root_target=${test_root_target}" >> "${GITHUB_OUTPUT}"
       - name: Set E2E test device type
         id: set-test-device-family
         shell: bash
@@ -425,7 +418,6 @@ jobs:
       test_browser: ${{ steps.set-test-browser.outputs.test_browser }}
       web_tests: ${{ steps.set-web-tests.outputs.web_tests }}
       test_chromedriver: ${{ steps.set-test-chromedriver.outputs.test_chromedriver }}
-      test_root_target: ${{ steps.set-test-root-target.outputs.test_root_target }}
       test_device_family: ${{ steps.set-test-device-family.outputs.test_device_family }}
       test_artifact_name: ${{ steps.set-test-artifact-name.outputs.test_artifact_name }}
       browser_test_targets: ${{ steps.set-browser-test-targets.outputs.browser_test_targets }}
@@ -513,6 +505,8 @@ jobs:
     permissions: {}
     runs-on: ${{ fromJSON(needs.initialize.outputs.build_runners) }}
     name: ${{ matrix.name }}_${{ matrix.config }}
+    outputs:
+      skip: ${{ steps.build.outputs.skip }}
     strategy:
       fail-fast: false
       matrix:
@@ -595,18 +589,18 @@ jobs:
         if: ${{ ! (contains(matrix.platform, 'android') && matrix.config == 'debug') }}
         with:
           targets: ${{ needs.initialize.outputs.targets }}
-          test_root_target: ${{ needs.initialize.outputs.test_root_target }}
           test_targets_json_file: out/${{ matrix.platform }}_${{ matrix.config }}/test_targets.json
           enable_sccache: ${{ needs.initialize.outputs.enable_sccache == 'true' }}
           sccache_gcs_key: ${{ secrets.sccache_gcs_key }}
 
       - name: Release Package
-        if:  (matrix.config == 'qa' || matrix.config == 'gold') && (needs.initialize.outputs.test_package == 'true' || needs.initialize.outputs.test_e2e == 'true' || needs.initialize.outputs.test_yts == 'true' || needs.initialize.outputs.test_chromedriver == 'true')
+        if: steps.build.outputs.skip != 'true' && (matrix.config == 'qa' || matrix.config == 'gold') && (needs.initialize.outputs.test_package == 'true' || needs.initialize.outputs.test_e2e == 'true' || needs.initialize.outputs.test_yts == 'true' || needs.initialize.outputs.test_chromedriver == 'true')
         uses: ./.github/actions/package
         with:
           package_dir: out/test-package
 
       - name: Upload Test Artifacts
+        if: steps.build.outputs.skip != 'true'
         uses: ./.github/actions/upload_test_artifacts
         with:
           test_artifacts_key: ${{ env.TEST_ARTIFACTS_KEY }}
@@ -619,7 +613,7 @@ jobs:
           config: ${{ matrix.config }}
 
       - name: Archive Linux E2E Test Artifacts
-        if: (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
+        if: steps.build.outputs.skip != 'true' && (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -640,7 +634,7 @@ jobs:
 
 
       - name: Upload Linux E2E Test Artifacts
-        if: (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
+        if: steps.build.outputs.skip != 'true' && (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: ${{ matrix.platform }}_${{ matrix.name }}_${{ matrix.config }}_e2e_artifacts
@@ -649,16 +643,16 @@ jobs:
 
       - name: Run API Leak Detector
         uses: ./.github/actions/api_leak_detector
-        if: inputs.run_api_leak_detector
+        if: inputs.run_api_leak_detector && steps.build.outputs.skip != 'true'
 
       - name: Run Symbolize Tests
         uses: ./.github/actions/symbolize_test
-        if: matrix.platform == 'linux-x64x11' && matrix.config == 'devel'
+        if: steps.build.outputs.skip != 'true' && matrix.platform == 'linux-x64x11' && matrix.config == 'devel'
 
 
   on-device-test:
     needs: [initialize, build]
-    if: needs.initialize.outputs.run_on_device_test == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.run_on_device_test == 'true'
     runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_on_device_tests
     permissions: {}
@@ -698,7 +692,7 @@ jobs:
 
   internal-test:
     needs: [initialize, build]
-    if: needs.initialize.outputs.internal_test_matrix != '[]'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.internal_test_matrix != '[]'
     runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_${{ matrix.suite }}_tests
     # Non-required suites (such as yts_wpt while productionizing) are driven by manifest required: false.
@@ -749,7 +743,7 @@ jobs:
 
   browser-test-on-host:
     needs: [initialize, build, docker-unittest-image]
-    if: needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true'
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_browser_tests_on_host
     container:
@@ -780,7 +774,7 @@ jobs:
 
   linux-e2e-test:
     needs: [initialize, build, docker-unittest-image]
-    if: needs.initialize.outputs.test_linux_e2e == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.test_linux_e2e == 'true'
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_${{ matrix.config }}_linux_e2e_tests
     container:
@@ -809,7 +803,7 @@ jobs:
 
   on-host-test:
     needs: [initialize, docker-unittest-image, build]
-    if: needs.initialize.outputs.test_on_host == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.test_on_host == 'true'
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_on_host_tests_${{ matrix.shard }}
@@ -869,7 +863,7 @@ jobs:
 
   web-tests:
     needs: [initialize, docker-webtest-image, build]
-    if: needs.initialize.outputs.web_tests == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.web_tests == 'true'
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_web_tests
@@ -938,7 +932,7 @@ jobs:
 
   chromedriver-smoketest:
     needs: [initialize, docker-unittest-image, build]
-    if: needs.initialize.outputs.test_chromedriver == 'true'
+    if: needs.build.outputs.skip != 'true' && needs.initialize.outputs.test_chromedriver == 'true'
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: x64_chromedriver_smoke_tests
@@ -970,7 +964,7 @@ jobs:
       - internal-test
       - browser-test-on-host
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && (
+      ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.skip != 'true' && (
         needs.initialize.outputs.expected_tests_json != '[]' ||
         needs.browser-test-on-host.result == 'success' ||
         needs.browser-test-on-host.result == 'failure'
