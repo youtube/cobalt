@@ -28,7 +28,7 @@ source_set("endurance_watchdog") {
 source_set("endurance_watchdog_test") {
   testonly = true
 
-  sources = [ "endurance_watchdog_unittest.cc" ]
+  sources = [ "endurance_watchdog_test.cc" ]
 
   deps = [
     ":endurance_watchdog",
