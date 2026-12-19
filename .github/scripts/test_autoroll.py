@@ -91,7 +91,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 # Add current directory to path
 sys.path.append(os.path.dirname(__file__))
@@ -1066,6 +1066,25 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertEqual(stdout3.strip(), '- #101\n- #102')
     self.assert_working_tree_clean()
     self.assertEqual(len(self.get_branch_commit_titles('27.lts')), 2)
+
+  def test_chromium_remove_path(self):
+    """Verifies _remove_path deletes files, dirs, and symlinks safely."""
+    with patch.dict('sys.modules', {'gerrit_util': MagicMock()}):
+      import autoroll_chromium  # pylint: disable=import-outside-toplevel
+
+    with open('plain.txt', 'w', encoding='utf-8') as f:
+      f.write('x')
+    os.makedirs('sub/nested')
+    with open('sub/nested/f.txt', 'w', encoding='utf-8') as f:
+      f.write('y')
+    os.makedirs('real_target')
+    os.symlink('real_target', 'dir_link')
+    os.symlink('missing_target', 'broken_link')
+
+    for path in ('plain.txt', 'sub', 'dir_link', 'broken_link', 'absent'):
+      autoroll_chromium._remove_path(path)  # pylint: disable=protected-access
+      self.assertFalse(os.path.lexists(path))
+    self.assertTrue(os.path.isdir('real_target'))
 
   def test_conflict_outside_sparse_cone_missing_from_worktree(self):
     """Conflicted files missing from a sparse worktree are still committed."""
