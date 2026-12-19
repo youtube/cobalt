@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/animation/animation_export.h"
 #include "cc/trees/mutator_host.h"
 #include "ui/gfx/animation/keyframe/animation_curve.h"
@@ -65,6 +66,9 @@ class CC_ANIMATION_EXPORT AnimationEvents : public MutatorEvents {
   // MutatorEvents implementation.
   ~AnimationEvents() override;
   bool IsEmpty() const override;
+#if BUILDFLAG(IS_COBALT)
+  bool NeedsMainThreadCommit() const override;
+#endif  // BUILDFLAG(IS_COBALT)
 
   bool needs_time_updated_events() const { return needs_time_updated_events_; }
   void set_needs_time_updated_events(bool value) {

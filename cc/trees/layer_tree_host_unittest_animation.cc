@@ -2,13 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "cc/trees/layer_tree_host.h"
-
 #include <stdint.h>
+
 #include <climits>
 
 #include "base/functional/bind.h"
 #include "base/metrics/statistics_recorder.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "cc/animation/animation.h"
@@ -28,7 +28,9 @@
 #include "cc/test/fake_content_layer_client.h"
 #include "cc/test/fake_picture_layer.h"
 #include "cc/test/layer_tree_test.h"
+#include "cc/test/property_tree_test_utils.h"
 #include "cc/trees/effect_node.h"
+#include "cc/trees/layer_tree_host.h"
 #include "cc/trees/layer_tree_impl.h"
 #include "cc/trees/target_property.h"
 #include "cc/trees/transform_node.h"
@@ -37,6 +39,10 @@
 #include "ui/gfx/animation/keyframe/timing_function.h"
 #include "ui/gfx/geometry/test/geometry_util.h"
 #include "ui/gfx/geometry/transform_operations.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {
@@ -2360,6 +2366,171 @@ class LayerTreeHostTestPauseRendering : public LayerTreeHostAnimationTest {
 };
 
 MULTI_THREAD_TEST_F(LayerTreeHostTestPauseRendering);
+
+#if BUILDFLAG(IS_COBALT)
+// User journey: When a CSS transform animation starts on the compositor thread
+// in threaded layer-list mode, the impl thread reports kStarted back to the
+// main thread on Frame 1. With CobaltSkipRedundantAnimationStartCommit enabled,
+// Frame 1 aborts cleanly with kFinishedNoUpdates instead of forcing an empty
+// main-thread commit, while a subsequent kFinished event still commits and
+// purges finished models cleanly on both threads.
+class LayerTreeHostAnimationTestSkipRedundantStartCommitBase
+    : public LayerTreeHostAnimationTest {
+ public:
+  explicit LayerTreeHostAnimationTestSkipRedundantStartCommitBase(
+      bool enable_skip)
+      : enable_skip_(enable_skip) {
+    SetUseLayerLists();
+    if (enable_skip_) {
+      feature_list_.InitAndEnableFeature(
+          base::features::kCobaltSkipRedundantAnimationStartCommit);
+    } else {
+      feature_list_.InitAndDisableFeature(
+          base::features::kCobaltSkipRedundantAnimationStartCommit);
+    }
+  }
+
+  void SetupTree() override {
+    SetInitialRootBounds(gfx::Size(100, 100));
+    LayerTreeHostAnimationTest::SetupTree();
+
+    Layer* root = layer_tree_host()->root_layer();
+    animated_layer_ = Layer::Create();
+    animated_layer_->SetBounds(gfx::Size(50, 50));
+    root->AddChild(animated_layer_);
+
+    AttachAnimationsToTimeline();
+    CopyProperties(root, animated_layer_.get());
+    CreateTransformNode(animated_layer_.get());
+    CreateEffectNode(animated_layer_.get());
+
+    animation_->AttachElement(animated_layer_->element_id());
+    animation_child_->AttachElement(animated_layer_->element_id());
+    animation_child_->set_animation_delegate(this);
+  }
+
+  void BeginTest() override { PostSetNeedsCommitToMainThread(); }
+
+  void UpdateLayerTreeHost() override {
+    // Add the animation during UpdateLayerTreeHost (after AnimateLayers runs
+    // for Frame 0), matching Blink's lifecycle where composited animations are
+    // attached during UpdateLayers and first ticked on Frame 1 when impl
+    // delivers kStarted.
+    if (!added_transform_animation_) {
+      added_transform_animation_ = true;
+      // Long duration guarantees Frame 1 only produces kStarted (never
+      // kFinished) regardless of host scheduling latency.
+      AddAnimatedTransformToAnimation(animation_.get(), 10.0, 100, 0);
+    }
+  }
+
+  void NotifyAnimationStarted(base::TimeTicks monotonic_time,
+                              int target_property,
+                              int group) override {
+    if (target_property == TargetProperty::TRANSFORM) {
+      saw_transform_started_ = true;
+    }
+  }
+
+  void NotifyAnimationFinished(base::TimeTicks monotonic_time,
+                               int target_property,
+                               int group) override {
+    if (target_property == TargetProperty::OPACITY) {
+      saw_opacity_finished_ = true;
+    }
+  }
+
+  void BeginMainFrameAbortedOnThread(
+      LayerTreeHostImpl* host_impl,
+      CommitEarlyOutReason reason,
+      bool scroll_and_viewport_changes_synced) override {
+    if (reason == CommitEarlyOutReason::kFinishedNoUpdates &&
+        commit_count_ == 1 && !triggered_finish_check_) {
+      aborted_start_commit_ = true;
+      if (enable_skip_) {
+        triggered_finish_check_ = true;
+        // Phase 2: trigger a zero-duration opacity animation so kFinished fires
+        // and verify it still commits and purges the finished model cleanly.
+        MainThreadTaskRunner()->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                &LayerTreeHostAnimationTestSkipRedundantStartCommitBase::
+                    AddInstantOpacityAnimationOnMain,
+                base::Unretained(this)));
+      }
+    }
+  }
+
+  void CommitCompleteOnThread(LayerTreeHostImpl* host_impl) override {
+    ++commit_count_;
+    if (!enable_skip_) {
+      if (commit_count_ >= 2) {
+        EndTest();
+      }
+      return;
+    }
+
+    if (triggered_finish_check_ && commit_count_ >= 3) {
+      GetImplTimelineAndAnimationByID(*host_impl);
+      impl_child_has_model_after_finish_commit_ =
+          animation_child_impl_->keyframe_effect()->has_any_keyframe_model();
+      EndTest();
+    }
+  }
+
+  void AfterTest() override {
+    EXPECT_TRUE(saw_transform_started_);
+    if (enable_skip_) {
+      EXPECT_TRUE(aborted_start_commit_);
+      EXPECT_TRUE(saw_opacity_finished_);
+      EXPECT_EQ(3, commit_count_);
+      EXPECT_FALSE(impl_child_has_model_after_finish_commit_);
+      EXPECT_FALSE(
+          animation_child_->keyframe_effect()->has_any_keyframe_model());
+    } else {
+      EXPECT_FALSE(aborted_start_commit_);
+      EXPECT_EQ(2, commit_count_);
+    }
+  }
+
+ private:
+  void AddInstantOpacityAnimationOnMain() {
+    AddOpacityTransitionToAnimation(animation_child_.get(), 0.0, 1.0f, 0.5f,
+                                    /*use_timing_function=*/false);
+  }
+
+  const bool enable_skip_;
+  base::test::ScopedFeatureList feature_list_;
+  scoped_refptr<Layer> animated_layer_;
+  bool added_transform_animation_ = false;
+  bool saw_transform_started_ = false;
+  bool saw_opacity_finished_ = false;
+  bool aborted_start_commit_ = false;
+  bool triggered_finish_check_ = false;
+  bool impl_child_has_model_after_finish_commit_ = true;
+  int commit_count_ = 0;
+};
+
+class LayerTreeHostAnimationTestSkipRedundantStartCommit
+    : public LayerTreeHostAnimationTestSkipRedundantStartCommitBase {
+ public:
+  LayerTreeHostAnimationTestSkipRedundantStartCommit()
+      : LayerTreeHostAnimationTestSkipRedundantStartCommitBase(
+            /*enable_skip=*/true) {}
+};
+
+MULTI_THREAD_TEST_F(LayerTreeHostAnimationTestSkipRedundantStartCommit);
+
+class LayerTreeHostAnimationTestSkipRedundantStartCommitDisabled
+    : public LayerTreeHostAnimationTestSkipRedundantStartCommitBase {
+ public:
+  LayerTreeHostAnimationTestSkipRedundantStartCommitDisabled()
+      : LayerTreeHostAnimationTestSkipRedundantStartCommitBase(
+            /*enable_skip=*/false) {}
+};
+
+MULTI_THREAD_TEST_F(LayerTreeHostAnimationTestSkipRedundantStartCommitDisabled);
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc
