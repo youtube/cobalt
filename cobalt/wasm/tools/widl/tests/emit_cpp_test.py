@@ -44,9 +44,14 @@ def _extract_includes(text):
   ]
 
 
-def _extract_struct_fields(text, header_line):
+def _extract_struct_fields(text, header_line, occurrence=0):
+  """The fields of a struct of `text`: name -> declaration. `occurrence` is
+    1 for the second struct that starts with `header_line`: the `guest::`
+    struct of an indirect struct that is sent."""
   lines = text.splitlines()
-  start = lines.index(header_line) + 1
+  start = 0
+  for _ in range(occurrence + 1):
+    start = lines.index(header_line, start) + 1
   end = lines.index('};', start)
   fields = {}
   for line in lines[start:end]:
@@ -59,10 +64,10 @@ def _extract_struct_fields(text, header_line):
   return fields
 
 
-def _extract_header_fields_in_function(glue_text, fn_marker):
-  start_fn = glue_text.index(fn_marker)
-  end_fn = glue_text.index('\n}\n', start_fn)
-  return _extract_struct_fields(glue_text[start_fn:end_fn], 'struct Header_ {')
+def _extract_header_fields(glue_text, header_name):
+  """The members of the header of a payload: of the struct `header_name`,
+    which the glue declares for an export or a callback type (R16.37)."""
+  return _extract_struct_fields(glue_text, 'struct %s {' % header_name)
 
 
 class CppFilesIncludesAndOrderTest(unittest.TestCase):
@@ -90,8 +95,8 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
     self.assertIn('#define MY_GEN_TYPES_HOST_H_', cpp['types_host.h'])
     self.assertIn('#endif  // MY_GEN_TYPES_HOST_H_', cpp['types_host.h'])
 
-    # `types` has no wire structs and no functions, so `types_raw.h` and
-    # `types_glue.cc` contain only their first comment.
+    # `types` has no functions, so `types_raw.h` and `types_glue.cc` contain
+    # only their first comment.
     self.assertNotIn('#ifndef', cpp['types_raw.h'])
     self.assertNotIn('#include', cpp['types_raw.h'])
     self.assertNotIn('#include', cpp['types_glue.cc'])
@@ -107,10 +112,13 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
     mod1, rep1 = testing_util.analyze_idl(idl_no_fn)
     self.assertIsNotNone(mod1, [d.format() for d in rep1.diagnostics])
     cpp1 = emit_cpp.CppEmitter(mod1, 'g/dir', 'c/dir').files()
+    # The `guest::` struct of an indirect struct is in the host header, with
+    # the checks of its layout (`offsetof`) and the types of `guest.h`.
     self.assertEqual(
-        _extract_includes(cpp1['demo_host.h']), ['<stdint.h>', '<string_view>'])
-    self.assertEqual(
-        _extract_includes(cpp1['demo_raw.h']), ['<stddef.h>', '"c/dir/wire.h"'])
+        _extract_includes(cpp1['demo_host.h']),
+        ['<stddef.h>', '<stdint.h>', '<string_view>', '"c/dir/guest.h"'])
+    # With no function the raw header has only its first comment.
+    self.assertEqual(_extract_includes(cpp1['demo_raw.h']), [])
 
     idl_fn = ('interface demo {\n'
               'MODULE_IMPORT void fn_names(bool memset, bool offsetof);\n'
@@ -123,9 +131,13 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
     self.assertEqual(
         _extract_includes(cpp2['demo_raw.h']),
         ['<stdint.h>', '"c/dir/wasm_env.h"'])
+    # The glue of an import has the DCHECKs of BeginImport() and
+    # EndImport(), and so `base/check.h`.
     self.assertEqual(
-        _extract_includes(cpp2['demo_glue.cc']),
-        ['"c/dir/wasm_env.h"', '"g/dir/demo_host.h"', '"g/dir/demo_raw.h"'])
+        _extract_includes(cpp2['demo_glue.cc']), [
+            '"base/check.h"', '"c/dir/wasm_env.h"', '"g/dir/demo_host.h"',
+            '"g/dir/demo_raw.h"'
+        ])
 
   def test_glue_and_header_minimal_includes_and_cross_interface_deps_g7_1(self):
     other = ('#include "runtime.widl"\n'
@@ -147,49 +159,60 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     cpp = emit_cpp.CppEmitter(mod).files()
 
+    # The host header has the structs of `IndDemo`, which is sent and
+    # received: the one that host code fills (`<string_view>`), and the
+    # `guest::` one (`<stddef.h>` for the checks of its layout, `guest.h`).
+    # It takes the types of `other` from the host header of `other`.
     self.assertEqual(
         _extract_includes(cpp['demo_host.h']), [
-            '<string_view>',
+            '<stddef.h>',
             '"base/containers/span.h"',
             '"cobalt/wasm/gen/host/other_host.h"',
+            '"cobalt/wasm/host/core/guest.h"',
             '"cobalt/wasm/host/core/wasm_env.h"',
         ])
+    # A raw header has the raw functions only, and names no type of an
+    # interface.
     self.assertEqual(
         _extract_includes(cpp['demo_raw.h']), [
-            '<stddef.h>',
             '<stdint.h>',
-            '"cobalt/wasm/gen/host/other_host.h"',
-            '"cobalt/wasm/gen/host/other_raw.h"',
             '"cobalt/wasm/host/core/wasm_env.h"',
         ])
+    self.assertEqual(_extract_includes(cpp['other_raw.h']), [])
     self.assertEqual(
-        _extract_includes(cpp['other_raw.h']), [
+        _extract_includes(cpp['other_host.h']), [
             '<stddef.h>',
-            '"cobalt/wasm/host/core/wire.h"',
+            '<stdint.h>',
+            '<string_view>',
+            '"base/functional/callback.h"',
+            '"cobalt/wasm/host/core/guest.h"',
         ])
-    # `_glue.cc` includes `<stddef.h>` (offsetof / size_t), `<string.h>`
-    # (memset in ToWire), `bind.h` (BindRepeating), `guest_memory.h`,
-    # `payload.h` (`Payload` in `ToWire` and export payload), `wasm_env.h`,
-    # `wire.h` (`wire::Pair` for `ARRAY(string)`), `other_raw.h` (wire struct
-    # converted), and `runtime_raw.h` (runs callback), while omitting
-    # `_NOT_IN_GLUE` headers and `arena.h` (only `env.import_arena()` is used).
+    # `_glue.cc` includes `<stddef.h>` (`size_t` of PayloadSize, and
+    # `offsetof` for a struct in a header), `check.h` (the DCHECKs of
+    # BeginImport() and the others), `bind.h` (BindRepeating), `guest.h`
+    # (`guest::string_view` for `ARRAY(string)`), `payload.h`
+    # (`PayloadWriter` and `PayloadAlign`), `wasm_env.h` (`WasmEnv`, with its
+    # checks of the guest's memory), and `runtime_raw.h` (runs callback),
+    # while omitting `_NOT_IN_GLUE` headers. The `guest::` struct of `other`
+    # comes with `demo_host.h`: no raw header of `other`.
     self.assertEqual(
         _extract_includes(cpp['demo_glue.cc']), [
             '<stddef.h>',
-            '<string.h>',
+            '"base/check.h"',
             '"base/functional/bind.h"',
             '"cobalt/wasm/gen/host/demo_host.h"',
             '"cobalt/wasm/gen/host/demo_raw.h"',
-            '"cobalt/wasm/gen/host/other_raw.h"',
             '"cobalt/wasm/gen/host/runtime_raw.h"',
-            '"cobalt/wasm/host/core/guest_memory.h"',
+            '"cobalt/wasm/host/core/guest.h"',
             '"cobalt/wasm/host/core/payload.h"',
             '"cobalt/wasm/host/core/wasm_env.h"',
-            '"cobalt/wasm/host/core/wire.h"',
         ])
-    self.assertIn('env.import_arena()', cpp['demo_glue.cc'])
+    # The glue allocates nothing, and keeps nothing: no arena, and no
+    # `Payload` that collects what is sent.
     for text in cpp.values():
-      self.assertNotIn('arena.h', text)
+      self.assertNotIn('arena', text)
+      self.assertNotIn('Payload&', text)
+      self.assertNotIn('memset', text)
     custom_glue = emit_cpp.CppEmitter(mod, 'g/dir',
                                       'c/dir').files()['demo_glue.cc']
     self.assertIn('"c/dir/payload.h"', _extract_includes(custom_glue))
@@ -200,7 +223,8 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
           'const uint32_t ABI_VERSION_MINOR = 0;\n'
           'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
           'typedef void TickCb(uint32_t step);\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
           '}\n')
     idl = ('#include "runtime.widl"\n'
@@ -239,23 +263,102 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         host_h.index('void cobalt_demo_imp_second('),
         host_h.index('void cobalt_demo_exp_first('))
 
+    # A struct that only imports receive has its `guest::` struct alone. One
+    # that an export sends has the struct that host code fills first. The
+    # two `guest::` structs follow each other, in one namespace block.
+    self.assertIn(
+        'namespace guest {\n'
+        '\n'
+        'struct CobaltDemoStructIn {\n'
+        'string_view a;\n'
+        '};\n'
+        'static_assert(sizeof(CobaltDemoStructIn) == 8 && '
+        'alignof(CobaltDemoStructIn) == 4);\n'
+        'static_assert(offsetof(CobaltDemoStructIn, a) == 0);\n'
+        '\n'
+        '}  // namespace guest\n'
+        '\n'
+        'struct CobaltDemoStructOut {\n'
+        'std::string_view b;\n'
+        '};\n'
+        '\n'
+        'namespace guest {\n'
+        '\n'
+        '// `CobaltDemoStructOut` as it is in the guest\'s memory and in a '
+        'payload.\n'
+        'struct CobaltDemoStructOut {\n'
+        'string_view b;\n'
+        '};\n'
+        'static_assert(sizeof(CobaltDemoStructOut) == 8 && '
+        'alignof(CobaltDemoStructOut) == 4);\n'
+        'static_assert(offsetof(CobaltDemoStructOut, b) == 0);\n'
+        '\n'
+        '}  // namespace guest\n', host_h)
+    self.assertEqual(host_h.count('struct CobaltDemoStructIn {'), 1)
+    self.assertIn(
+        'void cobalt_demo_imp_second(const WasmEnvPtr& env, '
+        'const guest::CobaltDemoStructIn& x, CobaltRuntimeTickCb cb);', host_h)
+    self.assertIn(
+        'void cobalt_demo_exp_first(const WasmEnvPtr& env, '
+        'const CobaltDemoStructOut& x);', host_h)
+
     raw_h = cpp['demo_raw.h']
-    self.assertLess(
-        raw_h.index('namespace wire {'), raw_h.index('namespace raw {'))
+    self.assertIn('namespace cobalt::wasm::raw {', raw_h)
+    self.assertNotIn('struct', raw_h)
+    self.assertNotIn('guest', raw_h)
     self.assertLess(
         raw_h.index('void cobalt_demo_imp_second('),
         raw_h.index('void cobalt_demo_exp_first('))
 
     glue_cc = cpp['demo_glue.cc']
-    idx_gv = glue_cc.index('bool GuestValue(WasmEnv& env, uint32_t address, '
-                           'CobaltDemoStructIn* out)')
-    idx_tw = glue_cc.index('wire::CobaltDemoStructOut ToWire(Payload& payload, '
-                           'const CobaltDemoStructOut& value)')
+    # In the unnamed namespace: DataSize and WriteStruct of each struct
+    # that is sent, then the functions that callbacks run, then what the
+    # exports with a payload need. Then the raw functions of the imports,
+    # and the functions of the exports.
+    idx_size = glue_cc.index(
+        'size_t DataSize(const CobaltDemoStructOut& value) {')
+    idx_write = glue_cc.index(
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltDemoStructOut& value) {')
     idx_cb = glue_cc.index('void RunCobaltRuntimeTickCb(')
+    idx_params = glue_cc.index('struct cobalt_demo_exp_first_params_ {')
+    idx_unnamed_end = glue_cc.index('}  // namespace\n')
     idx_raw = glue_cc.index('namespace raw {')
     idx_exp = glue_cc.index('void cobalt_demo_exp_first(const WasmEnvPtr& env,')
-    self.assertTrue(idx_gv < idx_tw < idx_cb < idx_raw < idx_exp)
-    self.assertIn('UNSAFE_BUFFERS(memset(&wire_, 0, sizeof(wire_)));', glue_cc)
+    self.assertTrue(idx_size < idx_write < idx_cb < idx_params < idx_unnamed_end
+                    < idx_raw < idx_exp)
+    # A struct is written with no memset: padding is not written (R6.35).
+    self.assertIn(
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltDemoStructOut& value) {\n'
+        'guest::CobaltDemoStructOut guest_;\n'
+        'guest_.b = {writer.AppendString(value.b), '
+        'static_cast<uint32_t>(value.b.size())};\n'
+        'writer.Write(address, guest_);\n'
+        '}\n', glue_cc)
+    # A parameter that is an indirect struct is a reference in the struct
+    # of the parameters, and is written in the header, in place, after the
+    # header.
+    self.assertIn(
+        'struct cobalt_demo_exp_first_params_ {\n'
+        'const CobaltDemoStructOut& x;\n'
+        '};\n', glue_cc)
+    self.assertIn(
+        'cobalt_demo_exp_first_header_ header_;\n'
+        'const uint32_t header_address_ = writer.Reserve(sizeof(header_));\n'
+        'writer.Write(header_address_, header_);\n'
+        'WriteStruct(writer, header_address_ + '
+        'uint32_t{offsetof(cobalt_demo_exp_first_header_, x)}, '
+        'value.x);\n'
+        '}\n', glue_cc)
+    # The glue has no function that reads a struct: host code reads it in
+    # place.
+    self.assertNotIn('StructIn* out', glue_cc)
+    self.assertIn(
+        'const guest::CobaltDemoStructIn* x_ = '
+        'env.GuestValue<const guest::CobaltDemoStructIn>(x);\n'
+        'if (env.is_dead()) { return; }\n'
+        'cobalt::wasm::cobalt_demo_imp_second(env.GetWeakPtr(), *x_, ', glue_cc)
 
   def test_license_header_and_regen_paragraph_in_all_cpp_files(self):
     expected_license = (
@@ -450,7 +553,7 @@ class CppConstantsNestedArraysAndCommentsTest(unittest.TestCase):
       cpp_f32 = struct.unpack('<f', struct.pack('<f', float(cpp_lit[:-1])))[0]
       self.assertEqual(cpp_f32, decl.value)
 
-  def test_nested_array_locals_and_clean_non_colliding_locals_r16_35(self):
+  def test_nested_arrays_of_an_import_and_of_an_export_r16_34_r16_38(self):
     idl = (
         '#include "runtime.widl"\n'
         'interface demo {\n'
@@ -464,25 +567,73 @@ class CppConstantsNestedArraysAndCommentsTest(unittest.TestCase):
         '}\n')
     mod, rep = testing_util.analyze_idl(idl)
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
-    glue = emit_cpp.CppEmitter(mod).files()['demo_glue.cc']
+    files = emit_cpp.CppEmitter(mod).files()
+    glue = files['demo_glue.cc']
+    host = files['demo_host.h']
 
     self.assertIn('uint32_t import_scope', glue)
     self.assertIn('std::string_view header, uint32_t instance', glue)
-    # Depth 0 and depth 1 locals for `grid g` in import:
-    self.assertIn('base::span<const wire::Pair> g_wire_;', glue)
-    self.assertIn('auto* g_data_ =', glue)
-    self.assertIn('for (size_t i0_ = 0; i0_ < g_wire_.size(); ++i0_)', glue)
-    self.assertIn('base::span<const wire::Pair> g_wire1_;', glue)
-    self.assertIn('auto* g_data1_ =', glue)
-    self.assertIn('for (size_t i1_ = 0; i1_ < g_wire1_.size(); ++i1_)', glue)
-    self.assertIn('g_[i0_] = g1_;', glue)
-    # Array of indirect structs uses `uint32_t` index for address arithmetic:
-    self.assertIn('for (uint32_t i0_ = 0; i0_ < ns_wire_.size(); ++i0_)', glue)
-    # Depth 0 and depth 1 locals for `grid g` in export:
-    self.assertIn('auto* g_ = static_cast<wire::Pair*>(', glue)
-    self.assertIn('auto* g1_ = static_cast<wire::Pair*>(', glue)
-    self.assertIn('UNSAFE_BUFFERS(&g_[i0_])', glue)
-    self.assertIn('UNSAFE_BUFFERS(g1_[i1_]) = payload_.AppendString(', glue)
+    # An import is given an array whose elements are not plain as it is in
+    # the guest's memory: one check of the outer array, no loop, and no
+    # copy. Host code reads the inner arrays, and they are checked then.
+    self.assertIn(
+        'void cobalt_demo_imp(const WasmEnvPtr& env, uint32_t import_scope, '
+        'CobaltDemoOkCb instance, '
+        'base::span<const guest::span<const guest::string_view>> g, '
+        'base::span<const guest::CobaltDemoNote> ns);', host)
+    self.assertIn(
+        'DCHECK(env.BeginImport());\n'
+        'const base::span<const guest::span<const guest::string_view>> g_ = '
+        'env.GuestArray<const guest::span<const guest::string_view>>('
+        'g, g_count);\n'
+        'const base::span<const guest::CobaltDemoNote> ns_ = '
+        'env.GuestArray<const guest::CobaltDemoNote>(ns, ns_count);\n'
+        'if (env.is_dead()) { return; }\n'
+        'cobalt::wasm::cobalt_demo_imp(env.GetWeakPtr(), import_scope, '
+        'base::BindRepeating(&RunCobaltDemoOkCb, env.GetWeakPtr(), instance), '
+        'g_, ns_);\n'
+        'DCHECK(env.EndImport());\n', glue)
+    raw_import = glue[glue.index('namespace raw {'):glue
+                      .index('}  // namespace raw')]
+    for gone in ('for (', 'i0_', '_wire', '_data', 'import_arena',
+                 'UNSAFE_BUFFERS'):
+      self.assertNotIn(gone, raw_import)
+    # An export is given the host's data, as before.
+    self.assertIn(
+        'void cobalt_demo_exp(const WasmEnvPtr& env, std::string_view header, '
+        'uint32_t instance, '
+        'base::span<const base::span<const std::string_view>> g);', host)
+    # The size of `grid g` in an export: the elements at each depth, as
+    # they are in memory, and the text of each string.
+    self.assertIn(
+        'size_ += PayloadAlign(value.g.size() * '
+        'sizeof(guest::span<const guest::string_view>));\n'
+        'for (const auto& e0_ : value.g) {\n'
+        'size_ += PayloadAlign(e0_.size() * sizeof(guest::string_view));\n'
+        'for (const auto& e1_ : e0_) {\n'
+        'size_ += PayloadAlign(e1_.size());\n'
+        '}\n'
+        '}\n', glue)
+    # And how it is written: `g_` and `g1_` are the addresses of the elements
+    # at depth 0 and 1. No element is kept: each is one value, which is
+    # written where the array has it.
+    self.assertIn(
+        'const uint32_t g_ = writer.Reserve(value.g.size() * '
+        'sizeof(guest::span<const guest::string_view>));\n'
+        'for (uint32_t i0_ = 0; i0_ < value.g.size(); ++i0_) {\n'
+        'const uint32_t g1_ = writer.Reserve(value.g[i0_].size() * '
+        'sizeof(guest::string_view));\n'
+        'for (uint32_t i1_ = 0; i1_ < value.g[i0_].size(); ++i1_) {\n'
+        'writer.Write(g1_ + i1_ * uint32_t{sizeof(guest::string_view)}, '
+        'guest::string_view{writer.AppendString(value.g[i0_][i1_]), '
+        'static_cast<uint32_t>(value.g[i0_][i1_].size())});\n'
+        '}\n'
+        'writer.Write('
+        'g_ + i0_ * uint32_t{sizeof(guest::span<const guest::string_view>)}, '
+        'guest::span<const guest::string_view>{g1_, '
+        'static_cast<uint32_t>(value.g[i0_].size())});\n'
+        '}\n'
+        'header_.g = {g_, static_cast<uint32_t>(value.g.size())};\n', glue)
 
   def test_comments_and_wrapped_echoes_g6_6_and_g6_7(self):
     idl = ('#include "runtime.widl"\n'
@@ -850,40 +1001,68 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'uint32_t cobalt_demo_load(WasmEnv& env, uint32_t url, '
         'uint32_t url_len, uint32_t data, uint32_t data_count, uint32_t out, '
         'uint32_t buffer, uint32_t buffer_count, uint32_t s, uint32_t cb) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
-        # A string: checked, and passed as a view.
-        'std::string_view url_;\n'
-        'if (!GuestString(env, url, url_len, &url_)) { return 0; }\n'
+        # In a build with DCHECKs: the import starts.
+        'DCHECK(env.BeginImport());\n'
+        # A string: checked, and passed as a view. A check gives its
+        # result: empty or null if it fails.
+        'const std::string_view url_ = env.GuestString(url, url_len);\n'
         # An array of plain elements: in place, and const.
-        'base::span<const uint8_t> data_;\n'
-        'if (!GuestArray(env, data, data_count, &data_)) { return 0; }\n'
+        'const base::span<const uint8_t> data_ = '
+        'env.GuestArray<const uint8_t>(data, data_count);\n'
         # `T*`: the guest's value, in place.
-        'CobaltDemoInfo* out_;\n'
-        'if (!GuestValue(env, out, &out_)) { return 0; }\n'
+        'CobaltDemoInfo* out_ = env.GuestValue<CobaltDemoInfo>(out);\n'
         # `ARRAY(T)*`: the guest's buffer, not const.
-        'base::span<uint32_t> buffer_;\n'
-        'if (!GuestArray(env, buffer, buffer_count, &buffer_)) { return 0; }\n'
-        # An enum is cast, a callback is bound to its id, and a bool result
-        # becomes 1 or 0.
-        'return cobalt::wasm::cobalt_demo_load(env.GetWeakPtr(), url_, data_, '
-        'out_, buffer_, static_cast<CobaltDemoState>(s), '
+        'const base::span<uint32_t> buffer_ = '
+        'env.GuestArray<uint32_t>(buffer, buffer_count);\n'
+        # An enum is cast and DCHECKed (R16.43).
+        'const auto s_ = static_cast<CobaltDemoState>(s);\n'
+        'DCHECK(IsValid(s_));\n'
+        # One test for all the checks, after the last parameter: a check
+        # that fails makes the instance dead.
+        'if (env.is_dead()) { return 0; }\n'
+        # A callback is bound to its id. The result is kept, so that the
+        # import can end before it is returned: a bool becomes 1 or 0.
+        'const bool result_ = cobalt::wasm::cobalt_demo_load('
+        'env.GetWeakPtr(), url_, data_, out_, buffer_, s_, '
         'base::BindRepeating(&RunCobaltDemoReadyCallback, env.GetWeakPtr(), '
-        'cb)) ? 1 : 0;\n'
+        'cb));\n'
+        'DCHECK(env.EndImport());\n'
+        'return result_ ? 1 : 0;\n'
         '}\n',
         self.glue)
 
   def test_raw_functions_of_imports_with_an_enum_result_and_with_none(self):
     self.assertIn(
+        # No check of an address: no test of is_dead().
         'uint32_t cobalt_demo_get_state(WasmEnv& env) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
-        'return static_cast<uint32_t>('
-        'cobalt::wasm::cobalt_demo_get_state(env.GetWeakPtr()));\n'
-        '}\n', self.glue)
+        'DCHECK(env.BeginImport());\n'
+        'const CobaltDemoState result_ = '
+        'cobalt::wasm::cobalt_demo_get_state(env.GetWeakPtr());\n'
+        'DCHECK(env.EndImport());\n'
+        'return static_cast<uint32_t>(result_);\n'
+        '}\n',
+        self.glue)
     self.assertIn(
         'void cobalt_demo_stop(WasmEnv& env) {\n'
-        'auto import_scope_ = env.BeginImport();\n'
+        'DCHECK(env.BeginImport());\n'
         'cobalt::wasm::cobalt_demo_stop(env.GetWeakPtr());\n'
+        'DCHECK(env.EndImport());\n'
         '}\n', self.glue)
+
+  def test_function_that_a_callback_with_a_result_runs(self):
+    self.assertIn(
+        'bool RunCobaltDemoReadyCallback(const WasmEnvPtr& env_, '
+        'uint32_t id_) {\n'
+        'WasmEnv* instance_ = env_.get();\n'
+        'if (!instance_) { return false; }\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const uint32_t result_ = '
+        'raw::cobalt_runtime_run_i(*instance_, id_);\n'
+        # The instance can be dead or gone by now: `env_` is null then.
+        'DCHECK(!env_ || instance_->EndExport());\n'
+        'return result_ != 0;\n'
+        '}\n',
+        self.glue)
 
   def test_export_with_a_payload_and_the_zero_value_of_an_enum(self):
     self.assertIn(
@@ -893,37 +1072,402 @@ class CppGlueOfBasicInterfaceTest(unittest.TestCase):
         'WasmEnv* instance_ = env.get();\n'
         # A dead instance: the zero value (R16.26).
         'if (!instance_) { return static_cast<CobaltDemoState>(0); }\n'
-        'auto export_scope_ = instance_->BeginExport();\n'
-        'struct Header_ {\n'
-        'wire::Pair name;\n'
-        'CobaltDemoState s;\n'
-        'wire::Pair infos;\n'
-        '};\n'
-        'static_assert(sizeof(Header_) == 20 && alignof(Header_) == 4);\n'
-        'Payload& payload_ = instance_->export_payload();\n'
-        'auto* header_ = static_cast<Header_*>('
-        'payload_.AllocateHeader(sizeof(Header_)));\n'
-        'header_->name = payload_.AppendString(name);\n'
-        'header_->s = s;\n'
-        'header_->infos = payload_.AppendArray(infos.data(), infos.size(), '
-        'sizeof(CobaltDemoInfo));\n'
-        'return static_cast<CobaltDemoState>('
-        'raw::cobalt_demo_on_event(*instance_, payload_.size()));\n'
+        'DCHECK(instance_->BeginExport());\n'
+        # The size of the payload is worked out first.
+        'const cobalt_demo_on_event_params_ params_{name, s, infos};\n'
+        'const size_t size_ = PayloadSize(params_);\n'
+        # The fast path: the payload fits the buffer that the guest gave.
+        # It is written there, and the guest calls no take.
+        'if (size_ <= instance_->payload_capacity()) {\n'
+        "// The payload fits the guest's buffer: it is written there now, "
+        'and the\n'
+        '// guest calls no take.\n'
+        'PayloadWriter& writer_ = instance_->StartPayloadWrite();\n'
+        'WriteParams(writer_, params_);\n'
+        'DCHECK(writer_.size() == size_);\n'
+        # The slow path: the env is told where the parameters are, and
+        # which function writes them. The lambda captures nothing.
+        '} else {\n'
+        '// It does not fit: take writes it, during the call.\n'
+        'instance_->KeepPayloadForTake(size_, &params_, '
+        '[](PayloadWriter& writer_, const void* value_) {\n'
+        'WriteParams(writer_, '
+        '*static_cast<const cobalt_demo_on_event_params_*>(value_));\n'
+        '});\n'
+        '}\n'
+        'const uint32_t result_ = raw::cobalt_demo_on_event(*instance_, '
+        'static_cast<uint32_t>(size_));\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return static_cast<CobaltDemoState>(result_);\n'
         '}\n',
         self.glue)
+
+  def test_structs_and_functions_of_the_payload_of_an_export(self):
+    # In the unnamed namespace: the parameters as host code passes them,
+    # the header of the payload, and PayloadSize and WriteParams for the
+    # parameters. Their names are those of the export's function.
+    self.assertIn(
+        '// The parameters of cobalt_demo_on_event(), as host code passes '
+        'them.\n'
+        'struct cobalt_demo_on_event_params_ {\n'
+        'std::string_view name;\n'
+        'CobaltDemoState s;\n'
+        'base::span<const CobaltDemoInfo> infos;\n'
+        '};\n'
+        '// The header of its payload: the parameters, as they are in the '
+        'guest\'s\n'
+        '// memory.\n'
+        'struct cobalt_demo_on_event_header_ {\n'
+        'guest::string_view name;\n'
+        'CobaltDemoState s;\n'
+        'guest::span<const CobaltDemoInfo> infos;\n'
+        '};\n'
+        'static_assert(sizeof(cobalt_demo_on_event_header_) == 20 && '
+        'alignof(cobalt_demo_on_event_header_) == 4);\n'
+        '\n'
+        '// The size of the payload: the header, and the data.\n'
+        'size_t PayloadSize(const cobalt_demo_on_event_params_& value) {\n'
+        'size_t size_ = PayloadAlign(sizeof(cobalt_demo_on_event_header_));\n'
+        'size_ += PayloadAlign(value.name.size());\n'
+        'size_ += PayloadAlign(value.infos.size_bytes());\n'
+        'return size_;\n'
+        '}\n'
+        '\n'
+        '// Writes the parameters into a payload. It makes room for the '
+        'header, which\n'
+        '// is the first thing in the payload, and then does what '
+        'WriteStruct() does\n'
+        '// for a struct: it fills the header, with its data after it, and '
+        'writes it.\n'
+        'void WriteParams(PayloadWriter& writer, '
+        'const cobalt_demo_on_event_params_& value) {\n'
+        'cobalt_demo_on_event_header_ header_;\n'
+        'const uint32_t header_address_ = writer.Reserve(sizeof(header_));\n'
+        'header_.name = {writer.AppendString(value.name), '
+        'static_cast<uint32_t>(value.name.size())};\n'
+        'header_.s = value.s;\n'
+        'header_.infos = {writer.Append(value.infos.data(), '
+        'value.infos.size_bytes()), '
+        'static_cast<uint32_t>(value.infos.size())};\n'
+        'writer.Write(header_address_, header_);\n'
+        '}\n', self.glue)
+    # An export with no payload, and a callback type with none, have no
+    # such struct.
+    self.assertNotIn('cobalt_demo_on_tick_params_', self.glue)
+    self.assertNotIn('CobaltDemoReadyCallbackParams_', self.glue)
 
   def test_export_with_scalars_and_the_zero_value_of_a_bool(self):
     self.assertIn(
         'bool cobalt_demo_on_tick(const WasmEnvPtr& env, uint32_t n) {\n'
         'WasmEnv* instance_ = env.get();\n'
         'if (!instance_) { return false; }\n'
-        'auto export_scope_ = instance_->BeginExport();\n'
-        'return raw::cobalt_demo_on_tick(*instance_, n) != 0;\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const uint32_t result_ = raw::cobalt_demo_on_tick(*instance_, n);\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return result_ != 0;\n'
         '}\n', self.glue)
 
   def test_float_constant_with_a_whole_value(self):
     self.assertIn('inline constexpr float COBALT_DEMO_WHOLE = 4.0f;',
                   self.files['demo_host.h'])
+
+
+class CppPayloadTest(unittest.TestCase):
+  """R16.37 to R16.41: the size of a payload, and how it is written, for
+      structs inside structs and arrays, and for a callback."""
+
+  @classmethod
+  def setUpClass(cls):
+    idl = (
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'struct Inner { string s; int64_t t; };\n'
+        'struct Outer { uint32_t n; Inner inner; ARRAY(Inner) items; '
+        'ARRAY(Bytes) chunks; };\n'
+        'typedef void NoteCallback(uint32_t n, string note);\n'
+        'MODULE_IMPORT void listen(NoteCallback on_note);\n'
+        'MODULE_EXPORT uint32_t send(Outer one, ARRAY(Outer) many, bool b);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.glue = emit_cpp.CppEmitter(mod).files()['demo_glue.cc']
+
+  def test_size_of_a_struct_with_structs_and_arrays(self):
+    # A plain field adds nothing. An indirect struct adds what its own
+    # DataSize says. An array whose elements are not plain adds its
+    # elements as they are in memory, and the data of each.
+    self.assertIn(
+        '// The bytes that `value` needs in the data of a payload.\n'
+        'size_t DataSize(const CobaltDemoOuter& value) {\n'
+        'size_t size_ = 0;\n'
+        'size_ += DataSize(value.inner);\n'
+        'size_ += PayloadAlign(value.items.size() * '
+        'sizeof(guest::CobaltDemoInner));\n'
+        'for (const auto& e0_ : value.items) {\n'
+        'size_ += DataSize(e0_);\n'
+        '}\n'
+        'size_ += PayloadAlign(value.chunks.size() * '
+        'sizeof(guest::span<const uint8_t>));\n'
+        'for (const auto& e0_ : value.chunks) {\n'
+        'size_ += PayloadAlign(e0_.size_bytes());\n'
+        '}\n'
+        'return size_;\n'
+        '}\n', self.glue)
+
+  def test_write_of_a_struct_with_structs_and_arrays(self):
+    # The struct is filled in a local, and written at `address`. A field
+    # that is an indirect struct is written after that, in place: at its
+    # address in the struct. An element of an array is written at its place
+    # in the array: an indirect struct with its WriteStruct, and an array of
+    # plain elements as its address and its count.
+    self.assertIn(
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltDemoOuter& value) {\n'
+        'guest::CobaltDemoOuter guest_;\n'
+        'guest_.n = value.n;\n'
+        'const uint32_t items_ = writer.Reserve(value.items.size() * '
+        'sizeof(guest::CobaltDemoInner));\n'
+        'for (uint32_t i0_ = 0; i0_ < value.items.size(); ++i0_) {\n'
+        'WriteStruct(writer, items_ + '
+        'i0_ * uint32_t{sizeof(guest::CobaltDemoInner)}, '
+        'value.items[i0_]);\n'
+        '}\n'
+        'guest_.items = {items_, '
+        'static_cast<uint32_t>(value.items.size())};\n'
+        'const uint32_t chunks_ = writer.Reserve(value.chunks.size() * '
+        'sizeof(guest::span<const uint8_t>));\n'
+        'for (uint32_t i0_ = 0; i0_ < value.chunks.size(); ++i0_) {\n'
+        'writer.Write(chunks_ + '
+        'i0_ * uint32_t{sizeof(guest::span<const uint8_t>)}, '
+        'guest::span<const uint8_t>{'
+        'writer.Append(value.chunks[i0_].data(), '
+        'value.chunks[i0_].size_bytes()), '
+        'static_cast<uint32_t>(value.chunks[i0_].size())});\n'
+        '}\n'
+        'guest_.chunks = {chunks_, '
+        'static_cast<uint32_t>(value.chunks.size())};\n'
+        'writer.Write(address, guest_);\n'
+        'WriteStruct(writer, address + '
+        'uint32_t{offsetof(guest::CobaltDemoOuter, inner)}, '
+        'value.inner);\n'
+        '}\n', self.glue)
+
+  def test_header_with_a_struct_and_an_array_of_structs(self):
+    # The struct parameter is a reference in the params struct, and the
+    # `guest::` struct in the header, where 64-bit members keep their
+    # alignment (R16.11).
+    self.assertIn(
+        'struct cobalt_demo_send_params_ {\n'
+        'const CobaltDemoOuter& one;\n'
+        'base::span<const CobaltDemoOuter> many;\n'
+        'bool b;\n'
+        '};\n', self.glue)
+    self.assertIn(
+        'struct cobalt_demo_send_header_ {\n'
+        'guest::CobaltDemoOuter one;\n'
+        'guest::span<const guest::CobaltDemoOuter> many;\n'
+        'bool b;\n'
+        '};\n'
+        'static_assert(sizeof(cobalt_demo_send_header_) == 56 && '
+        'alignof(cobalt_demo_send_header_) == 8);\n', self.glue)
+    self.assertIn(
+        'size_t size_ = PayloadAlign(sizeof(cobalt_demo_send_header_));\n'
+        'size_ += DataSize(value.one);\n'
+        'size_ += PayloadAlign(value.many.size() * '
+        'sizeof(guest::CobaltDemoOuter));\n'
+        'for (const auto& e0_ : value.many) {\n'
+        'size_ += DataSize(e0_);\n'
+        '}\n'
+        'return size_;\n', self.glue)
+    self.assertIn(
+        'cobalt_demo_send_header_ header_;\n'
+        'const uint32_t header_address_ = writer.Reserve(sizeof(header_));\n'
+        'const uint32_t many_ = writer.Reserve(value.many.size() * '
+        'sizeof(guest::CobaltDemoOuter));\n'
+        'for (uint32_t i0_ = 0; i0_ < value.many.size(); ++i0_) {\n'
+        'WriteStruct(writer, many_ + '
+        'i0_ * uint32_t{sizeof(guest::CobaltDemoOuter)}, '
+        'value.many[i0_]);\n'
+        '}\n'
+        'header_.many = {many_, static_cast<uint32_t>(value.many.size())};\n'
+        'header_.b = value.b;\n'
+        'writer.Write(header_address_, header_);\n'
+        'WriteStruct(writer, header_address_ + '
+        'uint32_t{offsetof(cobalt_demo_send_header_, one)}, '
+        'value.one);\n'
+        '}\n', self.glue)
+
+  def test_function_that_a_callback_with_a_payload_runs(self):
+    # The structs of a callback type have the name of the type. With no
+    # result, the fast path ends with a plain `return;`.
+    self.assertIn(
+        '// The parameters of RunCobaltDemoNoteCallback(), as host code '
+        'passes them.\n'
+        'struct CobaltDemoNoteCallbackParams_ {\n'
+        'uint32_t n;\n'
+        'std::string_view note;\n'
+        '};\n', self.glue)
+    self.assertIn(
+        'void RunCobaltDemoNoteCallback(const WasmEnvPtr& env_, uint32_t id_, '
+        'uint32_t n, std::string_view note) {\n'
+        'WasmEnv* instance_ = env_.get();\n'
+        'if (!instance_) { return; }\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const CobaltDemoNoteCallbackParams_ params_{n, note};\n'
+        'const size_t size_ = PayloadSize(params_);\n'
+        'if (size_ <= instance_->payload_capacity()) {\n'
+        "// The payload fits the guest's buffer: it is written there now, "
+        'and the\n'
+        '// guest calls no take.\n'
+        'PayloadWriter& writer_ = instance_->StartPayloadWrite();\n'
+        'WriteParams(writer_, params_);\n'
+        'DCHECK(writer_.size() == size_);\n'
+        '} else {\n'
+        '// It does not fit: take writes it, during the call.\n'
+        'instance_->KeepPayloadForTake(size_, &params_, '
+        '[](PayloadWriter& writer_, const void* value_) {\n'
+        'WriteParams(writer_, '
+        '*static_cast<const CobaltDemoNoteCallbackParams_*>(value_));\n'
+        '});\n'
+        '}\n'
+        'raw::cobalt_runtime_run_vi(*instance_, id_, '
+        'static_cast<uint32_t>(size_));\n'
+        'DCHECK(!env_ || instance_->EndExport());\n'
+        '}\n', self.glue)
+
+
+class CppEnumChecksTest(unittest.TestCase):
+  """R16.9, R16.43: `IsValid`, and the DCHECKs of enums from the guest at
+      every depth."""
+
+  @classmethod
+  def setUpClass(cls):
+    idl = ('#include "runtime.widl"\n'
+           'interface demo {\n'
+           'enum Mode { OFF = 0, ON = 1, FAR = 1000 };\n'
+           'typedef ARRAY(Mode, 2) Row;\n'
+           'typedef ARRAY(Mode) Modes;\n'
+           'struct Pair2 { Mode a; uint32_t n; Mode b; };\n'
+           'struct Grid { ARRAY(Row, 3) cells; Pair2 pair; };\n'
+           'struct Holder { Mode mode; string tag; Pair2 pair; '
+           'ARRAY(Pair2) pairs; };\n'
+           'MODULE_IMPORT void put(Mode m, Pair2 p, ARRAY(Mode) modes, '
+           'Holder h,\n'
+           '    ARRAY(Modes) nested, Grid grid, Mode* out);\n'
+           'MODULE_EXPORT Mode get();\n'
+           '}\n')
+    mod, rep = testing_util.analyze_idl(idl)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    files = emit_cpp.CppEmitter(mod).files()
+    cls.host = files['demo_host.h']
+    cls.glue = files['demo_glue.cc']
+
+  def test_is_valid_of_an_enum_and_of_plain_structs(self):
+    # A switch with no default, for an enum with gaps too.
+    self.assertIn(
+        '};\n'
+        '\n'
+        '// True for the values that the enum declares.\n'
+        'inline constexpr bool IsValid(CobaltDemoMode value) {\n'
+        'switch (value) {\n'
+        'case COBALT_DEMO_MODE_OFF:\n'
+        'case COBALT_DEMO_MODE_ON:\n'
+        'case COBALT_DEMO_MODE_FAR:\n'
+        'return true;\n'
+        '}\n'
+        'return false;\n'
+        '}\n', self.host)
+    # After the layout checks of a plain struct.
+    self.assertIn(
+        'static_assert(offsetof(CobaltDemoPair2, b) == 8);\n'
+        '\n'
+        '// True if all of its enums are declared.\n'
+        'inline constexpr bool IsValid(const CobaltDemoPair2& value) {\n'
+        'return IsValid(value.a) && IsValid(value.b);\n'
+        '}\n', self.host)
+    # A fixed-size array of enums, and a plain struct inside a plain struct.
+    self.assertIn(
+        'inline constexpr bool IsValid(const CobaltDemoGrid& value) {\n'
+        'for (const auto& e0_ : value.cells) {\n'
+        'for (const auto& e1_ : e0_) {\n'
+        'if (!IsValid(e1_)) { return false; }\n'
+        '}\n'
+        '}\n'
+        'if (!IsValid(value.pair)) { return false; }\n'
+        'return true;\n'
+        '}\n', self.host)
+    # An indirect struct has none.
+    self.assertNotIn('IsValid(const CobaltDemoHolder&', self.host)
+    self.assertNotIn('#include "base/check.h"', self.host)
+
+  def test_dchecks_of_the_arguments_of_an_import(self):
+    # The whole body of the raw function. The DCHECK of an enum argument is
+    # where the argument is cast. The DCHECKs that read what a check gave
+    # (a plain struct, an array of plain elements) come after the test of
+    # the checks: a check that failed gave null. The glue does not look
+    # inside an indirect struct (`h`) or an array of arrays (`nested`):
+    # host code reads them in place, so their enums have no DCHECK. A `*`
+    # value has none either: the host writes it.
+    self.assertIn(
+        'DCHECK(env.BeginImport());\n'
+        'const auto m_ = static_cast<CobaltDemoMode>(m);\n'
+        'DCHECK(IsValid(m_));\n'
+        'const CobaltDemoPair2* p_ = '
+        'env.GuestValue<const CobaltDemoPair2>(p);\n'
+        'const base::span<const CobaltDemoMode> modes_ = '
+        'env.GuestArray<const CobaltDemoMode>(modes, modes_count);\n'
+        'const guest::CobaltDemoHolder* h_ = '
+        'env.GuestValue<const guest::CobaltDemoHolder>(h);\n'
+        'const base::span<const guest::span<const CobaltDemoMode>> nested_ = '
+        'env.GuestArray<const guest::span<const CobaltDemoMode>>('
+        'nested, nested_count);\n'
+        'const CobaltDemoGrid* grid_ = '
+        'env.GuestValue<const CobaltDemoGrid>(grid);\n'
+        'CobaltDemoMode* out_ = env.GuestValue<CobaltDemoMode>(out);\n'
+        'if (env.is_dead()) { return; }\n'
+        'DCHECK(IsValid(*p_));\n'
+        'for (const auto& e0_ : modes_) {\n'
+        'DCHECK(IsValid(e0_));\n'
+        '}\n'
+        'DCHECK(IsValid(*grid_));\n'
+        'cobalt::wasm::cobalt_demo_put(env.GetWeakPtr(), m_, *p_, modes_, '
+        '*h_, nested_, *grid_, out_);\n'
+        'DCHECK(env.EndImport());\n'
+        '}\n', self.glue)
+    self.assertEqual(self.glue.count('DCHECK(IsValid('), 4)
+    self.assertIn('#include "base/check.h"\n', self.glue)
+
+  def test_guest_struct_of_an_indirect_struct_keeps_its_enums(self):
+    # The enums and the plain structs of an indirect struct are fields of
+    # its `guest::` struct, as they are in memory, and an array of them is
+    # a `guest::span`.
+    self.assertIn(
+        'namespace guest {\n'
+        '\n'
+        'struct CobaltDemoHolder {\n'
+        'CobaltDemoMode mode;\n'
+        'string_view tag;\n'
+        'CobaltDemoPair2 pair;\n'
+        'span<const CobaltDemoPair2> pairs;\n'
+        '};\n'
+        'static_assert(sizeof(CobaltDemoHolder) == 32 && '
+        'alignof(CobaltDemoHolder) == 4);\n', self.host)
+    # No import or callback sends it: there is no second struct.
+    self.assertEqual(self.host.count('struct CobaltDemoHolder {'), 1)
+    self.assertIn(
+        'void cobalt_demo_put(const WasmEnvPtr& env, CobaltDemoMode m, '
+        'const CobaltDemoPair2& p, base::span<const CobaltDemoMode> modes, '
+        'const guest::CobaltDemoHolder& h, '
+        'base::span<const guest::span<const CobaltDemoMode>> nested, '
+        'const CobaltDemoGrid& grid, CobaltDemoMode* out);', self.host)
+
+  def test_no_dcheck_of_the_result_of_an_export(self):
+    # A dead instance gives the zero value, which the enum may not declare.
+    # The one DCHECK after the call is that of EndExport().
+    self.assertIn(
+        'const uint32_t result_ = raw::cobalt_demo_get(*instance_);\n'
+        'DCHECK(!env || instance_->EndExport());\n'
+        'return static_cast<CobaltDemoMode>(result_);\n', self.glue)
 
 
 class CppAlignasAndTestdataTest(unittest.TestCase):
@@ -1048,7 +1592,7 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
       else:
         self.fail(f'Unclassified field {name}: {decl}')
 
-  def test_alignas_placement_in_api_structs_wire_structs_and_headers(self):
+  def test_alignas_placement_in_api_structs_guest_structs_and_headers(self):
     mod, rep = testing_util.analyze_idl(self._IDL, runtime_idl=self._RT)
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     self.assertEqual(rep.diagnostics, [])
@@ -1061,40 +1605,57 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertEqual(len(plain_fields), 26)
     self._assert_w_vs_m_rule(plain_fields)
 
+    # Only an import receives `AllIndirect`: it has one struct, the
+    # `guest::` one, which has the layout of Part III.
+    self.assertEqual(host_h.count('struct CobaltDemoAllIndirect {'), 1)
     ind_fields = _extract_struct_fields(host_h,
                                         'struct CobaltDemoAllIndirect {')
     self.assertEqual(len(ind_fields), 24)
-    for name, decl in ind_fields.items():
-      self.assertNotIn('alignas', decl, f'Indirect API field {name}: {decl}')
-    self.assertNotIn('static_assert(sizeof(CobaltDemoAllIndirect)', host_h)
+    self._assert_w_vs_m_rule(ind_fields)
+    self.assertEqual(ind_fields['m_str'], 'string_view m_str;')
+    self.assertEqual(ind_fields['m_var_i64'], 'span<const int64_t> m_var_i64;')
+    self.assertEqual(ind_fields['m_td_var_u64'],
+                     'span<const uint64_t> m_td_var_u64;')
+    self.assertEqual(ind_fields['m_wide_ind'], 'CobaltDemoWideInd m_wide_ind;')
+    self.assertIn('static_assert(sizeof(CobaltDemoAllIndirect) == ', host_h)
+    # A callback and an export send `WideInd`: the struct that host code
+    # fills comes first, and has no layout that matters.
+    self.assertEqual(
+        _extract_struct_fields(host_h, 'struct CobaltDemoWideInd {'), {
+            'label': 'std::string_view label;',
+            'score': 'double score;',
+        })
+    self.assertEqual(
+        _extract_struct_fields(
+            host_h, 'struct CobaltDemoWideInd {', occurrence=1), {
+                'label': 'string_view label;',
+                'score': 'alignas(8) double score;',
+            })
+    self.assertEqual(host_h.count('struct CobaltDemoWideInd {'), 2)
+    self.assertIn(
+        'static_assert(sizeof(CobaltDemoWideInd) == 16 && '
+        'alignof(CobaltDemoWideInd) == 8);', host_h)
     self.assertIn(
         'static_assert(sizeof(CobaltDemoWideBox) == 16 && '
         'alignof(CobaltDemoWideBox) == 8);', host_h)
     self.assertIn('static_assert(offsetof(CobaltDemoWideBox, val) == 8);',
                   host_h)
 
-    wire_fields = _extract_struct_fields(raw_h,
-                                         'struct CobaltDemoAllIndirect {')
-    self.assertEqual(len(wire_fields), 24)
-    self._assert_w_vs_m_rule(wire_fields)
-    self.assertIn(
-        'static_assert(sizeof(CobaltDemoWideInd) == 16 && '
-        'alignof(CobaltDemoWideInd) == 8);', raw_h)
+    # The raw header has no struct.
+    self.assertNotIn('struct', raw_h)
 
-    exp_hdr = _extract_header_fields_in_function(
-        glue_cc, 'void cobalt_demo_exp_payload(')
+    exp_hdr = _extract_header_fields(glue_cc, 'cobalt_demo_exp_payload_header_')
     self.assertEqual(len(exp_hdr), 18)
     self._assert_w_vs_m_rule(exp_hdr)
-    cb_hdr = _extract_header_fields_in_function(glue_cc,
-                                                'void RunCobaltDemoPayloadCb(')
+    cb_hdr = _extract_header_fields(glue_cc, 'CobaltDemoPayloadCbHeader_')
     self.assertEqual(cb_hdr, exp_hdr)
-    scalar_cb_hdr = _extract_header_fields_in_function(
-        glue_cc, 'int64_t RunCobaltDemoScalarPayloadCb(')
+    scalar_cb_hdr = _extract_header_fields(glue_cc,
+                                           'CobaltDemoScalarPayloadCbHeader_')
     self.assertEqual(len(scalar_cb_hdr), 6)
     self._assert_w_vs_m_rule(scalar_cb_hdr)
 
-    self.assertEqual(host_h.count('alignas'), 12)
-    self.assertEqual(raw_h.count('alignas'), 10)
+    self.assertEqual(host_h.count('alignas'), 22)
+    self.assertEqual(raw_h.count('alignas'), 0)
     self.assertEqual(glue_cc.count('alignas'), 19)
 
   def test_non_member_declarations_never_use_alignas(self):
@@ -1146,23 +1707,21 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
             'narrow': 'std::array<std::array<uint32_t, 2>, 3> narrow;',
         })
     self.assertEqual(
-        _extract_struct_fields(cpp['demo_raw.h'], 'struct CobaltDemoMatInd {'),
+        _extract_struct_fields(cpp['demo_host.h'], 'struct CobaltDemoMatInd {'),
         {
             'tag':
-                'Pair tag;',
+                'string_view tag;',
             'weights':
                 'alignas(8) std::array<std::array<double, 2>, 2> weights;',
         })
     self.assertEqual(
-        _extract_header_fields_in_function(cpp['demo_glue.cc'],
-                                           'void RunCobaltDemoMatCb('),
-        {
+        _extract_header_fields(cpp['demo_glue.cc'], 'CobaltDemoMatCbHeader_'), {
             'flag': 'bool flag;',
             'grid': 'alignas(8) std::array<std::array<uint64_t, 2>, 2> grid;',
         })
     self.assertEqual(
-        _extract_header_fields_in_function(cpp['demo_glue.cc'],
-                                           'void cobalt_demo_send_mat('),
+        _extract_header_fields(cpp['demo_glue.cc'],
+                               'cobalt_demo_send_mat_header_'),
         {
             'flag': 'bool flag;',
             'grid': 'alignas(8) std::array<std::array<double, 3>, 2> grid;',
@@ -1186,12 +1745,31 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertIn('(-9223372036854775807 - 1)', zoo_cpp['zoo_host.h'])
     self.assertIn('18446744073709551615u', zoo_cpp['zoo_host.h'])
     self.assertIn('1e+17', zoo_cpp['zoo_host.h'])
-    # 3-level nested array `cube` (`ARRAY(ARRAY(ARRAY(string)))`):
-    self.assertIn('cube_wire2_', zoo_cpp['zoo_glue.cc'])
-    self.assertIn('for (size_t i2_ = 0;', zoo_cpp['zoo_glue.cc'])
+    # 3-level nested array `cube` (`ARRAY(ARRAY(ARRAY(string)))`): an import
+    # is given it as it is in the guest's memory, and an export builds it
+    # in the payload, with a loop for each depth.
+    self.assertIn(
+        'base::span<const guest::span<const guest::span<'
+        'const guest::string_view>>> cube);', zoo_cpp['zoo_host.h'])
+    self.assertIn(
+        'const uint32_t cube2_ = writer.Reserve(value.cube[i0_][i1_].size() * '
+        'sizeof(guest::string_view));', zoo_cpp['zoo_glue.cc'])
+    self.assertIn('for (uint32_t i2_ = 0;', zoo_cpp['zoo_glue.cc'])
     self.assertIn('RunCobaltShapesSeekCallback', zoo_cpp['zoo_glue.cc'])
+    # `Herd` is received by an import and sent by an export: it has both
+    # structs, and each function names its own.
+    self.assertEqual(zoo_cpp['zoo_host.h'].count('struct CobaltZooHerd {'), 2)
+    self.assertIn(
+        'bool cobalt_zoo_set_herd(const WasmEnvPtr& env, '
+        'const guest::CobaltZooHerd& herd, '
+        'base::span<const guest::CobaltZooHerd> herds, ', zoo_cpp['zoo_host.h'])
+    self.assertIn(
+        'bool cobalt_zoo_on_herd(const WasmEnvPtr& env, '
+        'const CobaltZooHerd& herd, base::span<const CobaltZooHerd> herds, ',
+        zoo_cpp['zoo_host.h'])
     for text in zoo_cpp.values():
-      self.assertNotIn('arena.h', text)
+      self.assertNotIn('arena', text)
+      self.assertNotIn('wire', text)
 
     wide_mod, wide_rep = testing_util.analyze_wide()
     self.assertIsNotNone(wide_mod, [d.format() for d in wide_rep.diagnostics])

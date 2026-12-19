@@ -70,7 +70,7 @@ _CPP_TAKEN = {
 _RESERVED_PARAMS = ('env', 'base', 'std', 'host', 'raw', 'cobalt')
 
 # The modules of the Rust support code (17.2 of the specification).
-DEFAULT_SUPPORT_MODULES = ('callbacks', 'panics', 'payload', 'wire')
+DEFAULT_SUPPORT_MODULES = ('callbacks', 'payload', 'wire')
 
 _RUN_FUNCTION = re.compile(r'run_([vijfd][ijfd]*)\Z')
 
@@ -637,7 +637,6 @@ class Analyzer:
       raise DeclFailure(decl.pos, 'R5.14', "a type can't be named 'Exports'")
     scope = {}
     by_value = {}
-    variants = {}
     enumerators = []
     for item in node.enumerators:
       self._check_name(item.name, item.pos, 'upper', 'an enumerator')
@@ -645,16 +644,6 @@ class Analyzer:
         raise DeclFailure(
             item.pos, 'R5.7', "two enumerators of one enum can't have "
             "the same name: '%s'" % item.name)
-      if item.name == 'SELF':
-        raise DeclFailure(
-            item.pos, 'R5.14', "an enumerator can't be named 'SELF': "
-            "its Rust name would be 'Self'")
-      variant = m.camel(item.name)
-      if variant in variants:
-        raise DeclFailure(
-            item.pos, 'R5.14',
-            "the enumerators '%s' and '%s' would have the same "
-            "Rust name, '%s'" % (variants[variant], item.name, variant))
       self._enum_name = node.name
       try:
         value = self._int_expr(item.expr, interface, scope)
@@ -671,7 +660,6 @@ class Analyzer:
             "value: '%s' is %d too" % (by_value[value], value))
       scope[item.name] = value
       by_value[value] = item.name
-      variants[variant] = item.name
       enumerators.append(m.Enumerator(item, value))
     if not enumerators:
       raise DeclFailure()  # The parser has reported it (R6.6).
@@ -874,13 +862,15 @@ class Analyzer:
     if take is None or (
         not take.broken and
         not (take.kind == 'import' and is_type(take.result, 'bool') and
-             [param.name for param in take.params] == ['dst', 'size'] and all(
-                 is_type(param.type, 'uint32_t') and not param.is_star
-                 for param in take.params))):
+             [param.name
+              for param in take.params] == ['dst', 'size', 'capacity'] and all(
+                  is_type(param.type, 'uint32_t') and not param.is_star
+                  for param in take.params))):
       error(
           take.pos if take else runtime.pos, 'R4.24',
           "'runtime' declares the import 'take' exactly as "
-          "'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);'")
+          "'MODULE_IMPORT bool take(uint32_t dst, uint32_t size, "
+          "uint32_t capacity);'")
     for decl in runtime.imports:
       if decl.name != 'take':
         error(decl.pos, 'R4.26',
@@ -1057,42 +1047,60 @@ class Analyzer:
   # name of a parameter or a field (R16.34 to R16.41).
 
   @staticmethod
-  def _array_locals(name, type_, is_import):
-    """For an array whose elements are not plain: the variables at each
-        depth, and the indexes of the loops."""
+  def _array_locals(name, type_):
+    """For an array whose elements are not plain, in a WriteParams or a
+        WriteStruct: the variables at each depth, and the indexes of the
+        loops."""
     names = []
     indexes = []
     depth = 0
     type_ = m.strip(type_)
     while m.is_var_array(type_) and not m.is_plain(type_.element):
       level = str(depth) if depth else ''
-      if is_import:
-        names += ['%s_wire%s_' % (name, level), '%s_data%s_' % (name, level)]
       names.append('%s%s_' % (name, level))
       indexes.append('i%d_' % depth)
       type_ = m.strip(type_.element)
       depth += 1
     return names, indexes
 
-  def _check_locals(self, fixed, members, mode, what):
+  @staticmethod
+  def _enum_loop_locals(type_):
+    """For a fixed-size array, or an array of plain elements, that holds an
+        enum: the variables of the loops of its DCHECKs (R16.43), one for
+        each depth of arrays."""
+    names = []
+    depth = 0
+    type_ = m.strip(type_)
+    while isinstance(type_, (m.FixedArray, m.VarArray)):
+      names.append('e%d_' % depth)
+      type_ = m.strip(type_.element)
+      depth += 1
+    return names if names and m.holds_enum(type_) else []
+
+  def _check_locals(self, fixed, members, is_import, what):
     """R5.18: no two local variables of one function of the C++ glue have
         the same name. `fixed` are the names that the function always has,
-        and `members` its parameters, or the fields of its struct. `mode` is
-        'import' for the raw function of an import, 'guest_value' for the
-        GuestValue overload of a struct, and 'payload' for a function that
-        builds a payload. Returns whether the names are all different."""
+        and `members` its parameters, or the fields of its struct. The
+        function is the raw function of an import, or a WriteParams or a
+        WriteStruct, which writes the parameters or a struct into a
+        payload."""
     taken = {}
     indexes = set()
     for member in members:
       type_ = member.type
-      if m.is_var_array(type_) and not m.is_plain(m.strip(type_).element):
-        names, loops = self._array_locals(member.name, type_, mode != 'payload')
+      names = []
+      if is_import:
+        if (member.is_star or m.is_enum(type_) or
+            not (m.is_callback(type_) or m.is_scalar(type_))):
+          names = [member.name + '_']
+        # An array is given as it is in memory, with no loop over it,
+        # unless its elements are plain.
+        if not member.is_star and m.is_plain(
+            m.strip(type_).element if m.is_var_array(type_) else type_):
+          indexes.update(self._enum_loop_locals(type_))
+      elif m.is_var_array(type_) and not m.is_plain(m.strip(type_).element):
+        names, loops = self._array_locals(member.name, type_)
         indexes.update(loops)
-      elif mode == 'import' and (
-          member.is_star or not (m.is_callback(type_) or m.is_scalar(type_))):
-        names = [member.name + '_']
-      else:
-        names = []
       for name in names:
         if name in fixed or name in taken:
           self.reporter.error(
@@ -1101,7 +1109,7 @@ class Analyzer:
               "'%s': one for '%s', and one %s" %
               (what, name, member.name, 'of its own'
                if name in fixed else "for '%s'" % taken[name].name))
-          return False
+          return
         taken[name] = member
     for name in sorted(indexes):
       if name in taken:
@@ -1110,28 +1118,28 @@ class Analyzer:
             "the C++ glue of %s would have a variable named '%s' "
             "for '%s', and the index of a loop of that name" %
             (what, name, taken[name].name))
-        return False
-    return True
+        return
 
   def _check_glue_locals(self):
     for interface in self.model.interfaces:
       for decl in interface.decls:
         what = "'%s'" % decl.name
         if decl.kind == 'import':
-          self._check_locals(['import_scope_'], decl.params, 'import', what)
+          # Its raw function. With a result, it keeps it in `result_`.
+          fixed = ['result_'] if decl.result is not None else []
+          self._check_locals(fixed, decl.params, True, what)
         elif decl.kind in ('export', 'callback type'):
-          fixed = ['instance_', 'export_scope_', 'payload_', 'header_']
-          if decl.kind == 'callback type':
-            fixed += ['env_', 'id_']
-          self._check_locals(fixed, decl.params, 'payload', what)
+          # WriteParams for its parameters, which fills `header_`, and
+          # keeps its address in `header_address_`. Its own function has no
+          # variable that is named after a parameter.
+          self._check_locals(['header_', 'header_address_'], decl.params, False,
+                             what)
         elif decl.kind == 'struct' and not decl.is_plain:
-          # Its GuestValue overload, and its ToWire.
-          if self._check_locals(['in_'], decl.fields, 'guest_value', what):
-            self._check_locals(['wire_'], decl.fields, 'payload', what)
+          # Its WriteStruct, which fills `guest_`.
+          self._check_locals(['guest_'], decl.fields, False, what)
 
   def _collect_usage(self):
-    """What the glue of each interface needs, and which enums are
-        checked."""
+    """What the glue of each interface needs."""
 
     def indirect_structs(type_, out):
       """Adds the indirect structs of a type, and those inside them."""
@@ -1145,32 +1153,28 @@ class Analyzer:
           out.add(type_.decl)
           todo += [field.type for field in type_.decl.fields]
 
-    def check_scalars(decl):
-      for param in decl.params:
-        if m.is_enum(param.type):
-          m.strip(param.type).decl.is_checked = True
-
     def in_order(decls):
       return sorted(decls, key=lambda decl: decl.order)
 
+    sent = set()
     for interface in self.model.interfaces:
-      received, taken, passed = set(), set(), set()
+      taken, passed = set(), set()
       for decl in interface.imports:
-        if decl.result is not None and m.is_enum(decl.result):
-          m.strip(decl.result).decl.is_checked = True
         for param in decl.params:
           if m.is_callback(param.type):
             taken.add(m.strip(param.type).decl)
-          else:
-            indirect_structs(param.type, received)
       for decl in interface.exports + in_order(taken):
         for param in decl.params:
           indirect_structs(param.type, passed)
-      for decl in interface.exports + interface.of_kind('callback type'):
-        check_scalars(decl)
-      interface.received_structs = in_order(received)
       interface.taken_callbacks = in_order(taken)
       interface.passed_structs = in_order(passed)
+      # Host code can name every callback type, also one that no import
+      # takes: its type is written with the structs that host code fills.
+      for decl in interface.exports + interface.of_kind('callback type'):
+        for param in decl.params:
+          indirect_structs(param.type, sent)
+    for decl in sent:
+      decl.is_sent = True
 
   def analyze(self, support_modules=DEFAULT_SUPPORT_MODULES):
     for file in self.model.files:

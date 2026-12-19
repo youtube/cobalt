@@ -1,0 +1,9 @@
+// R5.14: in Rust an enumerator is an associated constant with its IDL name,
+// so `SELF` is a valid name, and `KEY_4K` and `KEY4K` are two names.
+interface r5_14_enumerators_as_rust_constants {
+enum Mode {
+  SELF = 0,
+  KEY_4K = 1,
+  KEY4K = 2,
+};
+}
