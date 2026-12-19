@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/types/optional_ref.h"
+#include "build/build_config.h"
 #include "cc/base/completion_event.h"
 #include "cc/base/delayed_unique_notifier.h"
 #include "cc/input/browser_controls_state.h"
@@ -179,6 +180,9 @@ class CC_EXPORT ProxyImpl : public LayerTreeHostImplClient,
       const base::flat_set<viz::FrameSinkId>& id) override;
   void SetHasActiveThreadedScroll(bool is_scrolling) override;
   void SetWaitingForScrollEvent(bool waiting_for_scroll_event) override;
+#if BUILDFLAG(IS_COBALT)
+  bool IsCommitPending() const override;
+#endif
 
   // SchedulerClient implementation
   bool WillBeginImplFrame(const viz::BeginFrameArgs& args) override;

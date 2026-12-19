@@ -641,6 +641,11 @@ void LayerTreeHostImpl::BeginMainFrameAborted(
   if (scroll_and_viewport_changes_synced && browser_controls_manager()) {
     browser_controls_manager()->NotifyConstraintSyncedToMainThread();
   }
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_ && !next_bmf) {
+    direct_tiling_controller_->OnBeginMainFrameAborted();
+  }
+#endif
 }
 
 void LayerTreeHostImpl::ReadyToCommit(
@@ -2241,6 +2246,13 @@ void LayerTreeHostImpl::NotifyTileStateChanged(const Tile* tile,
   }
 
   if (!client_->IsInsideDraw() && tile->required_for_draw()) {
+#if BUILDFLAG(IS_COBALT)
+    if (direct_tiling_controller_ &&
+        tile->draw_info().mode() == TileDrawInfo::PICTURE_QUAD_MODE &&
+        direct_tiling_controller_->DeferDirectPictureRedrawIfNeeded()) {
+      return;
+    }
+#endif
     // The LayerImpl::NotifyTileStateChanged() should damage the layer, so this
     // redraw will make those tiles be displayed.
     SetNeedsRedraw();
@@ -4093,10 +4105,7 @@ void LayerTreeHostImpl::ActivateSyncTree() {
 
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
-    if (had_pending_commit) {
-      direct_tiling_controller_->ExtendActiveHoldoff();
-    }
-    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+    direct_tiling_controller_->OnActivateSyncTree(had_pending_commit);
   }
 #endif
 

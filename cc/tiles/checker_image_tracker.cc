@@ -188,6 +188,15 @@ void CheckerImageTracker::ScheduleImageDecodeQueue(
   }
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+  if (async_policy_) {
+    std::erase_if(image_decode_queue, [](const ImageDecodeRequest& request) {
+      return request.paint_image.completion_state() ==
+             PaintImage::CompletionState::kPartiallyDone;
+    });
+  }
+#endif
+
   image_decode_queue_ = std::move(image_decode_queue);
   ScheduleNextImageDecode();
 }
@@ -428,6 +437,15 @@ bool CheckerImageTracker::ShouldCheckerImage(const DrawImage& draw_image,
 #if BUILDFLAG(IS_COBALT)
   if (!async_policy_ && decoding_mode_hint != PaintImage::DecodingMode::kAsync) {
     return false;
+  }
+  if (async_policy_ && !force_disabled_ &&
+      image.completion_state() == PaintImage::CompletionState::kPartiallyDone &&
+      !image_async_decode_state_.contains(image_id) &&
+      GetAnimationDecision(image) == CheckerImagingDecision::kCanChecker &&
+      GetSizeDecision(draw_image.src_rect(), min_image_bytes_to_checker_,
+                      image_controller_->image_cache_max_limit_bytes()) ==
+          CheckerImagingDecision::kCanChecker) {
+    return true;
   }
 #else
   if (decoding_mode_hint != PaintImage::DecodingMode::kAsync)

@@ -37,4 +37,10 @@ size_t FakeLayerTreeHostImplClient::CommitDurationSampleCountForTesting()
   return 0;
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool FakeLayerTreeHostImplClient::IsCommitPending() const {
+  return is_commit_pending_;
+}
+#endif
+
 }  // namespace cc

@@ -648,5 +648,189 @@ TEST_F(AsyncCheckerImagePolicyTest,
   EXPECT_EQ(0, image_controller_.num_of_locked_images());
 }
 
+// Verifies the user experience when a large streaming PNG/JPEG thumbnail first
+// paints while partially downloaded (kPartiallyDone) during TV navigation:
+// with async checkering enabled, the partial image is checkered without
+// queuing a partial decode or crashing on ScheduleImageDecodeQueue(), and when
+// the complete kDone image arrives with the same stable_id it transitions
+// cleanly into ASYNC decoding, invalidates on completion, and remains eligible
+// for eviction re-checkering.
+TEST_F(AsyncCheckerImagePolicyTest,
+       PartiallyDoneLargeStaticImageCheckersWithoutPoisoningSyncPolicy) {
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+
+  const PaintImage::Id id = PaintImage::GetNextId();
+  tracker_->UpdateImageDecodingHints({{id, PaintImage::DecodingMode::kSync}});
+
+  DrawImage partial_thumb(
+      PaintImageBuilder::WithDefault()
+          .set_id(id)
+          .set_paint_image_generator(
+              CreatePaintImageGenerator(gfx::Size(640, 360)))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kPartiallyDone)
+          .set_decoding_mode(PaintImage::DecodingMode::kSync)
+          .TakePaintImage(),
+      false, SkIRect::MakeWH(640, 360), PaintFlags::FilterQuality::kLow,
+      SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+
+  EXPECT_TRUE(
+      tracker_->ShouldCheckerImage(partial_thumb, WhichTree::PENDING_TREE));
+  EXPECT_TRUE(
+      tracker_->ShouldCheckerImage(partial_thumb, WhichTree::ACTIVE_TREE));
+
+  // Scheduling a queue containing the kPartiallyDone image must drop the
+  // partial entry without dispatching a decode or hitting a CHECK.
+  CheckerImageTracker::ImageDecodeQueue partial_queue =
+      BuildImageDecodeQueue({partial_thumb}, WhichTree::PENDING_TREE);
+  ASSERT_EQ(1u, partial_queue.size());
+  tracker_->ScheduleImageDecodeQueue(std::move(partial_queue));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+  EXPECT_FALSE(invalidation_request_pending_);
+
+  // Once the full image finishes downloading with the same stable_id, it must
+  // enter ASYNC decoding rather than being permanently poisoned to SYNC.
+  DrawImage completed_thumb(
+      PaintImageBuilder::WithDefault()
+          .set_id(id)
+          .set_paint_image_generator(
+              CreatePaintImageGenerator(gfx::Size(640, 360)))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .set_decoding_mode(PaintImage::DecodingMode::kSync)
+          .TakePaintImage(),
+      false, SkIRect::MakeWH(640, 360), PaintFlags::FilterQuality::kLow,
+      SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+
+  EXPECT_TRUE(
+      tracker_->ShouldCheckerImage(completed_thumb, WhichTree::PENDING_TREE));
+  CheckerImageTracker::ImageDecodeQueue completed_queue =
+      BuildImageDecodeQueue({completed_thumb}, WhichTree::PENDING_TREE);
+  ASSERT_EQ(1u, completed_queue.size());
+  tracker_->ScheduleImageDecodeQueue(std::move(completed_queue));
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_TRUE(image_controller_.decodes_requested().contains(id));
+  EXPECT_TRUE(invalidation_request_pending_);
+  PaintImageIdFlatSet invalidated =
+      tracker_->TakeImagesToInvalidateOnSyncTree();
+  ASSERT_EQ(1u, invalidated.size());
+  EXPECT_EQ(id, *invalidated.begin());
+  tracker_->DidActivateSyncTree();
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(completed_thumb, WhichTree::ACTIVE_TREE));
+
+  // Evicting the decoded image re-checkers it asynchronously, proving full
+  // async policy registration happened when kDone arrived.
+  image_controller_.set_image_evicted(id, true);
+  EXPECT_TRUE(
+      tracker_->ShouldCheckerImage(completed_thumb, WhichTree::ACTIVE_TREE));
+}
+
+// Verifies that non-poisoning checkering of kPartiallyDone images preserves
+// every safety veto: small icons below the byte threshold, multipart images,
+// animated images, explicitly disallowed images, force-disabled checkering,
+// and default-off async policy all continue to veto partial images and match
+// existing policy rules.
+TEST_F(AsyncCheckerImagePolicyTest,
+       PartiallyDoneVetoesPreservedForSmallMultipartAnimatedAndDisallowed) {
+  auto make_image = [&](PaintImage::Id id, int width, int height,
+                        PaintImage::DecodingMode mode,
+                        PaintImage::CompletionState completion_state,
+                        PaintImage::AnimationType animation_type,
+                        bool is_multipart) {
+    tracker_->UpdateImageDecodingHints({{id, mode}});
+    return DrawImage(
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(
+                CreatePaintImageGenerator(gfx::Size(width, height)))
+            .set_animation_type(animation_type)
+            .set_completion_state(completion_state)
+            .set_is_multipart(is_multipart)
+            .set_decoding_mode(mode)
+            .TakePaintImage(),
+        false, SkIRect::MakeWH(width, height), PaintFlags::FilterQuality::kLow,
+        SkM44(), PaintImage::kDefaultFrameIndex, kDefaultTargetColorParams);
+  };
+
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024);
+
+  // Small icon (< 128 KB) is vetoed even while kPartiallyDone.
+  DrawImage small_partial = make_image(
+      PaintImage::GetNextId(), 88, 88, PaintImage::DecodingMode::kSync,
+      PaintImage::CompletionState::kPartiallyDone,
+      PaintImage::AnimationType::kStatic, /*is_multipart=*/false);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(small_partial, WhichTree::PENDING_TREE));
+
+  // Multipart stream frame is vetoed even while kPartiallyDone.
+  DrawImage multipart_partial = make_image(
+      PaintImage::GetNextId(), 640, 360, PaintImage::DecodingMode::kSync,
+      PaintImage::CompletionState::kPartiallyDone,
+      PaintImage::AnimationType::kStatic, /*is_multipart=*/true);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(multipart_partial, WhichTree::PENDING_TREE));
+
+  // Animated image is vetoed even while kPartiallyDone.
+  DrawImage animated_partial = make_image(
+      PaintImage::GetNextId(), 640, 360, PaintImage::DecodingMode::kSync,
+      PaintImage::CompletionState::kPartiallyDone,
+      PaintImage::AnimationType::kAnimated, /*is_multipart=*/false);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(animated_partial, WhichTree::PENDING_TREE));
+
+  // Explicitly disallowed image stays vetoed both while partial and once done.
+  const PaintImage::Id disallowed_id = PaintImage::GetNextId();
+  DrawImage disallowed_partial =
+      make_image(disallowed_id, 640, 360, PaintImage::DecodingMode::kSync,
+                 PaintImage::CompletionState::kPartiallyDone,
+                 PaintImage::AnimationType::kStatic, /*is_multipart=*/false);
+  tracker_->DisallowCheckeringForImage(disallowed_partial.paint_image());
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(disallowed_partial,
+                                            WhichTree::PENDING_TREE));
+  DrawImage disallowed_done = make_image(
+      disallowed_id, 640, 360, PaintImage::DecodingMode::kSync,
+      PaintImage::CompletionState::kDone, PaintImage::AnimationType::kStatic,
+      /*is_multipart=*/false);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(disallowed_done, WhichTree::PENDING_TREE));
+
+  // Force-disabled tracker vetoes partial images.
+  tracker_->set_force_disabled(true);
+  DrawImage force_disabled_partial = make_image(
+      PaintImage::GetNextId(), 640, 360, PaintImage::DecodingMode::kSync,
+      PaintImage::CompletionState::kPartiallyDone,
+      PaintImage::AnimationType::kStatic, /*is_multipart=*/false);
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(force_disabled_partial,
+                                            WhichTree::PENDING_TREE));
+
+  // Default-off policy (checker_images_without_async_hint=false) retains
+  // upstream behavior: kPartiallyDone is vetoed and permanently marked SYNC.
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/false,
+               /*size_to_checker=*/128 * 1024);
+  const PaintImage::Id default_off_id = PaintImage::GetNextId();
+  DrawImage default_off_partial =
+      make_image(default_off_id, 640, 360, PaintImage::DecodingMode::kAsync,
+                 PaintImage::CompletionState::kPartiallyDone,
+                 PaintImage::AnimationType::kStatic, /*is_multipart=*/false);
+  EXPECT_FALSE(tracker_->ShouldCheckerImage(default_off_partial,
+                                            WhichTree::PENDING_TREE));
+  DrawImage default_off_done = make_image(
+      default_off_id, 640, 360, PaintImage::DecodingMode::kAsync,
+      PaintImage::CompletionState::kDone, PaintImage::AnimationType::kStatic,
+      /*is_multipart=*/false);
+  EXPECT_FALSE(
+      tracker_->ShouldCheckerImage(default_off_done, WhichTree::PENDING_TREE));
+}
+
 }  // namespace
 }  // namespace cc::cobalt
