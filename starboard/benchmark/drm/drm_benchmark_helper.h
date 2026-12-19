@@ -15,6 +15,8 @@
 #ifndef STARBOARD_BENCHMARK_DRM_DRM_BENCHMARK_HELPER_H_
 #define STARBOARD_BENCHMARK_DRM_DRM_BENCHMARK_HELPER_H_
 
+#include <string_view>
+
 #include "starboard/drm.h"
 #include "third_party/google_benchmark/src/include/benchmark/benchmark.h"
 
@@ -23,7 +25,7 @@ namespace starboard {
 // A DRM key system measured by the DRM benchmarks. |name| is the suffix of the
 // benchmark names, e.g. "BM_DrmCreateSystem/Widevine".
 struct DrmBenchmarkKeySystem {
-  const char* name;
+  std::string_view name;
   const char* key_system;
 };
 
@@ -49,14 +51,23 @@ inline constexpr DrmBenchmarkKeySystem kDrmBenchmarkKeySystems[] = {
 using DrmBenchmarkFunction = void (*)(::benchmark::State& state,
                                       const char* key_system);
 
+// Configures a registered benchmark: its timing mode, unit and iteration count.
+using ConfigureBenchmarkFunction = void (*)(::benchmark::internal::Benchmark*);
+
 // Registers |function| as "<name>/<key system name>" for each key system in
 // kDrmBenchmarkKeySystems, in order, and calls |configure| on each registered
 // benchmark to set its timing mode, unit and iteration count. Always returns
 // true, so that it can initialize a namespace-scope constant and register at
 // static initialization, like BENCHMARK_CAPTURE().
+<<<<<<< ours
 bool RegisterDrmBenchmarks(const char* name,
                            DrmBenchmarkFunction function,
                            void (*configure)(::benchmark::Benchmark*));
+=======
+bool RegisterDrmBenchmarks(std::string_view name,
+                           DrmBenchmarkFunction function,
+                           ConfigureBenchmarkFunction configure);
+>>>>>>> theirs
 
 // Creates a DRM system for |key_system| whose callbacks do nothing. If that
 // succeeds, also records that this process has created a DRM system (see
