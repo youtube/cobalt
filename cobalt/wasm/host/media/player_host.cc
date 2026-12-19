@@ -51,8 +51,10 @@ Player* GetPlayer(const WasmEnvPtr& env, CobaltRuntimeHandle player_handle) {
 
 }  // namespace
 
-// The env owns the player. 0 if a handle is not what it has to be, or if the
-// platform can't make the player: the object is destroyed here.
+// The env owns the player. 0 if a handle is not what it has to be, if the
+// platform can't make the player, or if the constructor of the player found
+// that what the guest gave is not in its memory, which is a fault: the object
+// is destroyed here.
 CobaltRuntimeHandle cobalt_player_create(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle store_handle,
@@ -93,6 +95,8 @@ CobaltRuntimeHandle cobalt_player_create(
   if (!player->is_valid()) {
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
+  // `env` is not null here: a player is valid only if the instance was alive
+  // after the last read of the guest's data.
   return env->AddResource(std::move(player));
 }
 
