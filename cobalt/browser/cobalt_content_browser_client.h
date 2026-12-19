@@ -74,9 +74,14 @@ namespace cobalt {
 class GlobalFeatures;
 class CobaltMetricsServicesManagerClient;
 class CobaltWebContentsObserver;
+<<<<<<< ours
 #if BUILDFLAG(IS_STARBOARD)
+=======
+class StabilityPmaFlushController;
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
+>>>>>>> theirs
 class MediaSessionExtensionBridge;
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 
 void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
                                           GlobalFeatures* global_features);
@@ -302,11 +307,11 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   bool is_visible_;
 
   std::unique_ptr<CobaltWebContentsObserver> web_contents_observer_;
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
   // Connects the main WebContents' MediaSession to the platform's Starboard
   // MediaSession extension, if the platform provides one.
   std::unique_ptr<MediaSessionExtensionBridge> media_session_bridge_;
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 
   // Backs the cookie encryption provider handed to every NetworkContext. On
   // Linux it uses PosixKeyProvider, the same v10 key the removed sync OSCrypt
