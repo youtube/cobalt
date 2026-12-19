@@ -223,9 +223,11 @@ BASE_FEATURE_PARAM(double,
                    0.0);
 
 // Enabled by default so that all Cobalt platforms disable prepaint raster.
-// Setting the parameter to a non-zero percentage (e.g. 50 or 67) restores a
-// prepaint budget via Finch without requiring a binary change; disabling the
-// feature falls back to the upstream per-platform defaults.
+// Setting the parameter to a non-zero percentage (e.g. 50 or 67) turns prepaint
+// raster on via Finch without requiring a binary change: it restores a prepaint
+// budget and switches the GPU memory priority cutoff from
+// CUTOFF_ALLOW_REQUIRED_ONLY to CUTOFF_ALLOW_NICE_TO_HAVE. Disabling the
+// feature falls back to the upstream per-platform defaults for both.
 BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
              "CobaltMaxMemoryForPrepaint",
              FEATURE_ENABLED_BY_DEFAULT);
@@ -233,7 +235,7 @@ BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
 BASE_FEATURE_PARAM(int,
                    kCobaltMaxMemoryForPrepaintPercentage,
                    &kCobaltMaxMemoryForPrepaint,
-                   "max_memory_for_prepaint_percentage",
+                   "CobaltMaxMemoryForPrepaint_percentage",
                    0);
 
 BASE_FEATURE(kCobaltStorageCleanup,
