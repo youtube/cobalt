@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <mutex>
+#include <utility>
 
 #include "starboard/android/shared/media_common.h"
 #include "starboard/audio_sink.h"
@@ -203,7 +205,8 @@ MediaCodecDecoder::MediaCodecDecoder(PassKey<MediaCodecDecoder>,
   // only when |audio_codec| == kSbMediaAudioCodecAac.
   if (audio_stream_info.codec != kSbMediaAudioCodecOpus &&
       !audio_stream_info.audio_specific_config.empty()) {
-    pending_inputs_.emplace_back(audio_stream_info.audio_specific_config);
+    audio_specific_config_ = audio_stream_info.audio_specific_config;
+    pending_inputs_.emplace_back(audio_specific_config_);
     ++number_of_pending_inputs_;
   }
 }
@@ -466,14 +469,21 @@ bool MediaCodecDecoder::Flush() {
 
   // 2.2. Clean up pending_inputs and input_buffer/output_buffer indices.
   {
-    std::unique_lock lock(mutex_, std::defer_lock);
-    if (enable_codec_thread_improvements_) {
-      // The MediaCodec callback thread may still touch the shared state, so
-      // hold |mutex_| while resetting it.
-      lock.lock();
-    }
-    number_of_pending_inputs_.store(0);
+    // The MediaCodec callback thread may still touch the shared state, so hold
+    // |mutex_| while resetting it.
+    std::scoped_lock lock(mutex_);
+    // MediaCodec may drop a codec config that was queued as an input buffer
+    // when it is flushed before it has returned an output buffer or an output
+    // format change. Queue the config again unless that has happened; this
+    // also covers a config that was still waiting in |pending_inputs_|.
+    const bool requeue_codec_config =
+        !audio_specific_config_.empty() && !codec_config_retained_.load();
+    number_of_pending_inputs_.store(requeue_codec_config ? 1 : 0);
     pending_inputs_.clear();
+    if (requeue_codec_config) {
+      codec_config_queued_.store(false);
+      pending_inputs_.emplace_back(audio_specific_config_);
+    }
     input_buffer_indices_.clear();
     dequeue_output_results_.clear();
     pending_input_to_retry_ = std::nullopt;
@@ -1101,6 +1111,10 @@ bool MediaCodecDecoder::ProcessOneInputBuffer(
     return false;
   }
 
+  if (pending_input.type == PendingInput::kWriteCodecConfig) {
+    codec_config_queued_.store(true);
+  }
+
   is_output_restricted_ = false;
   return true;
 }
@@ -1237,6 +1251,12 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
     int32_t size) {
   SB_CHECK_GE(buffer_index, 0);
 
+  // Checked before the output can be discarded below: the codec has produced
+  // it either way.
+  if (codec_config_queued_.load()) {
+    codec_config_retained_.store(true);
+  }
+
   // TODO(b/291959069): After the output thread is destroyed, it may still
   // receive output buffer, discard this invalid output buffer.
   if (destroying_.load() || (!decoder_thread_ && !video_output_thread_)) {
@@ -1261,6 +1281,10 @@ void MediaCodecDecoder::OnMediaCodecOutputBufferAvailable(
 }
 
 void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
+  if (codec_config_queued_.load()) {
+    codec_config_retained_.store(true);
+  }
+
   DequeueOutputResult dequeue_output_result = {};
   dequeue_output_result.index = -1;
 
