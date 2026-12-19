@@ -6,6 +6,8 @@
 
 #include <ostream>
 
+#include "build/build_config.h"
+
 namespace media {
 
 std::string PipelineStatusToString(const PipelineStatus& status) {
@@ -67,6 +69,18 @@ bool operator==(const PipelineStatistics& first,
              second.video_keyframe_distance_average &&
          first.video_frame_duration_average ==
              second.video_frame_duration_average &&
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+         first.has_starboard_decoded_video_frames ==
+             second.has_starboard_decoded_video_frames &&
+         first.has_starboard_presented_video_frames ==
+             second.has_starboard_presented_video_frames &&
+         first.starboard_presented_video_frames_accuracy ==
+             second.starboard_presented_video_frames_accuracy &&
+         first.starboard_decoded_video_frames ==
+             second.starboard_decoded_video_frames &&
+         first.starboard_presented_video_frames ==
+             second.starboard_presented_video_frames &&
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
          first.video_pipeline_info == second.video_pipeline_info &&
          first.audio_pipeline_info == second.audio_pipeline_info;
 }

@@ -41,6 +41,12 @@ FakeMediaCodec::~FakeMediaCodec() {
   }
 }
 
+bool FakeMediaCodec::IsFrameRenderedCallbackEnabled() const {
+  is_frame_rendered_callback_enabled_calls_.fetch_add(
+      1, std::memory_order_relaxed);
+  return frame_rendered_callback_enabled_.load(std::memory_order_acquire);
+}
+
 span<uint8_t> FakeMediaCodec::GetInputBufferAddress(jint index) {
   std::lock_guard lock(mutex_);
   if (index < 0 || index >= kNumBuffers) {
@@ -158,6 +164,14 @@ void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
   handler_->OnMediaCodecFirstTunnelFrameReady();
 }
 
+void FakeMediaCodec::SimulateFrameRendered(int64_t presentation_time_us) {
+  handler_->OnMediaCodecFrameRendered(presentation_time_us);
+}
+
+void FakeMediaCodec::SetFrameRenderedCallbackEnabled(bool enabled) {
+  frame_rendered_callback_enabled_.store(enabled, std::memory_order_release);
+}
+
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
   std::unique_lock<std::mutex> lock(mutex_);
   return cv_.wait_for(
@@ -207,10 +221,13 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
     const SbMediaColorMetadata* color_metadata,
     const MediaCodec::VideoPlatformOptions& platform_options) {
   SB_LOG(INFO) << "[FakeMediaCodec] CreateVideoMediaCodec called";
+  std::optional<bool> frame_rendered_override;
   {
     std::lock_guard lock(mutex_);
     last_video_color_metadata_ =
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
+    last_video_platform_options_ = platform_options;
+    frame_rendered_override = frame_rendered_callback_enabled_override_;
   }
   video_codec_create_count_++;
   const int64_t delay_us = video_codec_creation_delay_us_.load();
@@ -224,6 +241,8 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
   }
   auto fake =
       std::make_unique<FakeMediaCodec>(handler, &last_created_video_codec_);
+  fake->SetFrameRenderedCallbackEnabled(frame_rendered_override.value_or(
+      platform_options.enable_frame_renderer_listener));
   last_created_video_codec_ = fake.get();
   return std::move(fake);
 }

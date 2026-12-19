@@ -69,6 +69,10 @@ class NdkMediaCodec : public MediaCodec {
   NdkMediaCodec(const NdkMediaCodec&) = delete;
   void operator=(const NdkMediaCodec&) = delete;
 
+  bool IsFrameRenderedCallbackEnabled() const override {
+    return is_frame_rendered_callback_enabled_;
+  }
+
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,

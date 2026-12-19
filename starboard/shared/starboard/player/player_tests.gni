@@ -19,4 +19,5 @@ player_tests_sources = [
   "//starboard/shared/starboard/player/job_queue_test.cc",
   "//starboard/shared/starboard/player/job_queue_test_util.h",
   "//starboard/shared/starboard/player/job_thread_test.cc",
+  "//starboard/shared/starboard/player/player_internal_test.cc",
 ]

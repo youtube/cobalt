@@ -37,6 +37,8 @@
 
 namespace starboard {
 
+class PlayerMetricsState;
+
 // This class creates a thread that executes events posted to an internally
 // created queue. This guarantees that all such events are processed on the same
 // thread.
@@ -111,6 +113,7 @@ class PlayerWorker {
     virtual void SetVideoSurfaceView(void* surface_view) = 0;
     virtual void SetExperimentalFeatures(
         const ExperimentalFeatures& experimental_features) = 0;
+    virtual void SetPlayerMetricsState(PlayerMetricsState* metrics_state) {}
 
    private:
     Handler(const Handler&) = delete;
