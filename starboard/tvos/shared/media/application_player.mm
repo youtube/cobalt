@@ -665,10 +665,6 @@ static NSTimeInterval kAccessLogTimerInterval = 1;
   });
 }
 
-- (NSTimeInterval)currentDate {
-  return _player.currentItem.currentDate.timeIntervalSince1970;
-}
-
 - (NSInteger)duration {
   if (_errorOccurred || _player.status != AVPlayerStatusReadyToPlay ||
       _player.currentItem.status != AVPlayerItemStatusReadyToPlay) {
