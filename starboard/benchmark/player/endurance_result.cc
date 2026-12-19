@@ -237,7 +237,7 @@ void CsvWriter::WriteLine(std::string_view line) {
   }
 }
 
-bool CsvWriter::write_failed() {
+bool CsvWriter::write_failed() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return write_failed_;
 }

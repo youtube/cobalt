@@ -29,7 +29,7 @@ source_set("endurance_result") {
 source_set("endurance_result_test") {
   testonly = true
 
-  sources = [ "endurance_result_unittest.cc" ]
+  sources = [ "endurance_result_test.cc" ]
 
   deps = [
     ":endurance_result",

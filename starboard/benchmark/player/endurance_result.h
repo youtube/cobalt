@@ -106,14 +106,14 @@ class CsvWriter {
 
   // True if a line could not be written in full, for example because the
   // storage is full. The file then lacks that line and all later ones.
-  bool write_failed();
+  bool write_failed() const;
 
  private:
   struct FileCloser {
     void operator()(FILE* file) const { std::fclose(file); }
   };
 
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   const std::unique_ptr<FILE, FileCloser> file_;
   bool write_failed_ = false;
 };
