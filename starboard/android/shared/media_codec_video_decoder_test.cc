@@ -15,6 +15,7 @@
 #include "starboard/android/shared/media_codec_video_decoder.h"
 
 #include <android/api-level.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -36,6 +37,7 @@
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/ref_counted.h"
+#include "starboard/common/time.h"
 #include "starboard/decode_target.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
@@ -300,6 +302,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     fake_factory_ = factory.get();  // Save raw pointer before moving!
     fake_factory_->set_video_codec_creation_failures_remaining(
         codec_creation_failures);
+    fake_factory_->set_video_codec_creation_delay_us(
+        video_codec_creation_delay_us_);
 
     MediaCodecVideoDecoder::StreamConfig stream_config{
         initial_stream_info ? *initial_stream_info : kDefaultVideoStreamInfo,
@@ -578,6 +582,7 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
   std::function<void()> on_render_cb_;
   JobQueue job_queue_;
   FakeMediaCodecFactory* fake_factory_ = nullptr;
+  int64_t video_codec_creation_delay_us_ = 0;
   int gles_context_runner_count_ = 0;
   // Punch-out decoders pass it to VideoSurface::CleanUp() on destruction.
   SbDecodeTargetGraphicsContextProvider fake_graphics_context_provider_{
@@ -1875,6 +1880,186 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_FALSE(error_called_);
 }
 #endif  // !BUILDFLAG(IS_STARBOARD)
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineUnchangedWhenStartAtCodecCreationDisabled) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineAnchoredBeforeCodecCreation) {
+  video_codec_creation_delay_us_ = 40'000;
+  const int64_t before_us = CurrentMonotonicTime();
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+  const int64_t after_us = CurrentMonotonicTime();
+
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us - 40'000 + 250'000);
+
+  // The anchored deadline stays fixed across calls.
+  usleep(30'000);
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), deadline_us);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineInPastWhenCodecCreationExceedsTimeout) {
+  video_codec_creation_delay_us_ = 260'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_LE(*deadline_us, CurrentMonotonicTime());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineRestoredAfterResetWithoutFlush) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/false);
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->Reset();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineRestoredAfterResetWithFlush) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/true);
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  // Calling Reset() before any WriteInputBuffers() keeps
+  // input_buffer_written_ == 0 on the flush path, exercising the explicit
+  // reset of initial_preroll_deadline_us_.
+  FakeMediaCodec* initial_codec = fake_factory_->last_created_video_codec();
+  ASSERT_NE(initial_codec, nullptr);
+  InitializeDecoder();
+  decoder_->Reset();
+  EXPECT_EQ(fake_factory_->last_created_video_codec(), initial_codec);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineRestoredAfterSurfaceDestroyedBeforeFirstInput) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  DestroyVideoSurface();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineUnchangedForDeferredAv1Creation) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"", &kAv1VideoStreamInfo,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  // Constructor skipped InitializeCodec() while waiting for FPS estimation.
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineIsNulloptInTunnelMode) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/false,
+      /*tunnel_mode_audio_session_id=*/1);
+
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineIsNulloptAfterNonZeroInputBuffer) {
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+}
 
 }  // namespace
 }  // namespace starboard

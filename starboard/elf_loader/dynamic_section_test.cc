@@ -62,7 +62,9 @@ void TestDestructor2() {
 
 TEST_F(DynamicSectionTest, Initialize) {
   Addr addr = 0x1234;
-  Dyn dynamic_table[3];
+  // Zero-initialize so that no entry has a garbage d_tag (e.g. DT_HASH), which
+  // would make InitDynamicSection() dereference a garbage address.
+  Dyn dynamic_table[3] = {};
   Word flags = 0;
 
   DynamicSection d(addr, dynamic_table, 3, flags);

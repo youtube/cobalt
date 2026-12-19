@@ -43,7 +43,7 @@ target(_benchmark_type, "benchmark") {
 
 # Runs every Google Benchmark linked into the same test binary from inside a
 # single gtest. The gtest is what makes the benchmarks below work on Android
-# TV: the player and audio sink there need the Java side of the Starboard
+# TV: the player, audio sink and DRM system need the Java side of the Starboard
 # implementation, and the player an activity with a video surface, which only
 # the test APK and the standard test runner provide. The same binaries work on
 # other platforms where benchmarks are enabled (such as Linux), where they can
@@ -128,6 +128,37 @@ test("audio_sink_benchmarks") {
            "//starboard:starboard_test_main",
            "//starboard/common",
            "//starboard/shared/starboard/media:media_util",
+           "//testing/gtest",
+           "//third_party/google_benchmark",
+         ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
+# The SbDrm benchmarks.
+test("drm_benchmarks") {
+  testonly = true
+
+  sources = [
+    "drm/drm_benchmark_helper.cc",
+    "drm/drm_benchmark_helper.h",
+    "drm/drm_create_system_benchmark.cc",
+    "drm/drm_destroy_system_benchmark.cc",
+    "drm/drm_generate_session_update_request_benchmark.cc",
+  ]
+
+  deps = cobalt_platform_dependencies + [
+           ":gtest_wrapper",
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
+           "//starboard/common",
+           "//starboard/shared/starboard/drm:drm_test_helpers",
            "//testing/gtest",
            "//third_party/google_benchmark",
          ]

@@ -1,0 +1,6 @@
+// expect: 4: error: [R6.32]
+interface r6_32_nested_struct_decl {
+struct Outer {
+  struct Inner { uint32_t x; };
+};
+}

@@ -1,0 +1,10 @@
+#include "runtime.widl"
+interface r6_37_all_valid_star_forms {
+enum State { READY = 0 };
+typedef ARRAY(uint8_t, 8) Tag;
+struct Plain { int32_t x; double y; };
+MODULE_IMPORT void mutate(
+    int32_t* a, uint64_t* b, float* c, double* d, bool* e, State* f,
+    Plain* g, Tag* h, ARRAY(uint8_t)* i, Bytes* j, ARRAY(Plain)* k,
+    ARRAY(Tag)* l);
+}

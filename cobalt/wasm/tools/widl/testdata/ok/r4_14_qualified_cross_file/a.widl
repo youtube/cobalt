@@ -1,0 +1,3 @@
+interface a {
+typedef uint32_t Handle;
+}

@@ -1,0 +1,10 @@
+// expect: 4: error: [R4.10]
+// expect: 4: warning: [R4.12]
+// expect: 5: error: [R5.3]
+interface Bad_Iface {
+const uint32_t bad_const = 1;
+struct Item { uint32_t x; };
+}
+interface bad_iface {
+struct Item { uint32_t x; };
+}

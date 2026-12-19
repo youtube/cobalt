@@ -1,0 +1,5 @@
+// expect: 4: error: [R13.11]
+interface r13_11_export_header_too_large {
+typedef ARRAY(uint8_t, 1 << 31) Half;
+MODULE_EXPORT void too_big(Half a, Half b);
+}

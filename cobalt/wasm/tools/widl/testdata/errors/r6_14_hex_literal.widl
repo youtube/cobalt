@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.14]
+interface r6_14_hex_literal {
+const uint32_t X = 0x10;
+}

@@ -26,6 +26,11 @@ def main():
   p.add_argument(
       '--prs-json',
       help='Path to JSON file containing pre-fetched PRs and labels.')
+  p.add_argument(
+      '--skip-paths',
+      nargs='+',
+      help='Never roll source commits that only change files matching these '
+      'paths or glob patterns.')
   args = p.parse_args()
 
   target_start = lib.get_start_sha(args.target_branch, args.autoroll_file)
@@ -73,6 +78,15 @@ def main():
     had_conflict_branch = (
         conflict_branch in existing_refs or
         f'origin/{conflict_branch}' in existing_refs)
+
+    # Skip commits confined to --skip-paths (e.g. Chromium agent syncs).
+    if args.skip_paths and lib.only_touches(sha, args.skip_paths):
+      lib.log(f'Skipping {sha}: only touches --skip-paths.')
+      if had_conflict_branch:
+        lib.cleanup_conflict_branch(conflict_branch)
+        existing_refs.discard(conflict_branch)
+        existing_refs.discard(f'origin/{conflict_branch}')
+      continue
 
     # Skip if already merged in target branch
     pr_num_int = int(pr_num) if pr_num else None
