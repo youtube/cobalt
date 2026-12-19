@@ -2115,6 +2115,71 @@ TEST_F(TileManagerOcclusionTest, OccludedTileEvictedForVisibleTile) {
   }
 }
 
+// User journey: Under Cobalt's CUTOFF_ALLOW_REQUIRED_ONLY memory policy
+// (ALLOW_ABSOLUTE_MINIMUM), opaque foreground overlays covering a
+// background layer trigger TileManager::FreeResourcesForOccludedTiles()
+// even when overall GPU memory budget is ample.
+TEST_F(TileManagerOcclusionTest,
+       FreeResourcesForOccludedTilesUnderRequiredOnly) {
+  gfx::Size layer_bounds(256, 256);
+  host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(layer_bounds));
+
+  SetupPendingTree(FakeRasterSource::CreateFilledWithText(layer_bounds));
+  const int initial_picture_id = pending_layer()->id();
+  ActivateTree();
+
+  GlobalStateThatImpactsTilePriority global_state =
+      host_impl()->global_tile_state();
+  const LayerTreeSettings settings = CreateSettings();
+  global_state.hard_memory_limit_in_bytes =
+      global_state.soft_memory_limit_in_bytes =
+          settings.default_tile_size.GetArea() * 4 * 10;
+  global_state.memory_limit_policy = ALLOW_ABSOLUTE_MINIMUM;
+
+  PrepareTilesAndWaitUntilDone(global_state);
+  {
+    PictureLayerImpl* initial_layer = static_cast<PictureLayerImpl*>(
+        host_impl()->active_tree()->LayerById(initial_picture_id));
+    ASSERT_NE(initial_layer, nullptr);
+    std::vector<Tile*> initial_tiles =
+        initial_layer->picture_layer_tiling_set()
+            ->tiling_at(0)
+            ->AllTilesForTesting();
+    ASSERT_EQ(1u, initial_tiles.size());
+    EXPECT_TRUE(initial_tiles[0]->draw_info().has_resource());
+  }
+
+  SetupPendingTree(FakeRasterSource::CreateFilledWithText(layer_bounds));
+  host_impl()->AdvanceToNextFrame(base::Seconds(2));
+  auto* top_layer = AddLayer<FakePictureLayerImpl>(
+      host_impl()->pending_tree(),
+      FakeRasterSource::CreateFilledWithText(layer_bounds));
+  const int top_layer_id = top_layer->id();
+  top_layer->SetDrawsContent(true);
+  top_layer->SetContentsOpaque(true);
+  CopyProperties(pending_layer(), top_layer);
+  ActivateTree();
+  PrepareTilesAndWaitUntilDone(global_state);
+
+  PictureLayerImpl* initial_layer = static_cast<PictureLayerImpl*>(
+      host_impl()->active_tree()->LayerById(initial_picture_id));
+  ASSERT_NE(initial_layer, nullptr);
+  std::vector<Tile*> initial_tiles = initial_layer->picture_layer_tiling_set()
+                                         ->tiling_at(0)
+                                         ->AllTilesForTesting();
+  ASSERT_EQ(1u, initial_tiles.size());
+  EXPECT_FALSE(initial_tiles[0]->draw_info().has_resource());
+
+  PictureLayerImpl* active_top = static_cast<PictureLayerImpl*>(
+      host_impl()->active_tree()->LayerById(top_layer_id));
+  ASSERT_NE(active_top, nullptr);
+  std::vector<Tile*> top_tiles = active_top->picture_layer_tiling_set()
+                                     ->tiling_at(0)
+                                     ->AllTilesForTesting();
+  ASSERT_EQ(1u, top_tiles.size());
+  EXPECT_TRUE(top_tiles[0]->draw_info().has_resource());
+}
+
 class PixelInspectTileManagerTest : public TileManagerTest {
  public:
   void SetUp() override {

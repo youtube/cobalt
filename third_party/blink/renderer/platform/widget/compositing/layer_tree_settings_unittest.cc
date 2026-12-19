@@ -323,4 +323,25 @@ TEST(LayerTreeSettings, CobaltMaxMemoryForPrepaintGatesCutoff) {
 }
 #endif
 
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// User journey: Navigating YouTube TV shelves and opaque overlays on
+// non-Android Cobalt enables occlusion-based tile prioritization by
+// default, while disabling CobaltUseOcclusionForTilePrioritization via
+// Finch/CLI restores the upstream default.
+TEST(LayerTreeSettings, CobaltOcclusionForTilePrioritizationFeature) {
+  cc::LayerTreeSettings default_settings = GenerateLayerTreeSettings(
+      /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+      /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+  EXPECT_TRUE(default_settings.use_occlusion_for_tile_prioritization);
+
+  base::test::ScopedFeatureList disabled_feature;
+  disabled_feature.InitAndDisableFeature(
+      base::features::kCobaltUseOcclusionForTilePrioritization);
+  cc::LayerTreeSettings disabled_settings = GenerateLayerTreeSettings(
+      /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+      /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+  EXPECT_FALSE(disabled_settings.use_occlusion_for_tile_prioritization);
+}
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+
 }  // namespace blink
