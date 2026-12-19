@@ -1,0 +1,15 @@
+# AOSP nplb exclusions.
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime
+-Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime
+-Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm
+-MultiplePlayerTest.SunnyDay
+# Bionic's getaddrinfo() rejects AI_V4MAPPED and AI_ALL.
+-PosixSocketHints/PosixSocketResolveTest.SunnyDayFlagsV4Mapped/*
+-PosixTimeImplosionOverflowTest.MktimeHighValueOverflow
+-PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone
+# The CI device, an NVIDIA Shield, has no AV1 decoder.
+-SbMediaCanPlayMimeAndKeySystem.MinimumSupport
