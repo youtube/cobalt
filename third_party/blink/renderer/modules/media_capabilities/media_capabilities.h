@@ -12,6 +12,7 @@
 #include "media/base/video_color_space.h"
 #include "media/mojo/mojom/video_decode_perf_history.mojom-blink.h"
 #include "media/mojo/mojom/webrtc_video_perf.mojom-blink.h"
+#include "third_party/blink/public/common/buildflags.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_video_configuration.h"
@@ -21,8 +22,10 @@
 #include "third_party/blink/renderer/platform/heap/visitor.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_wrapper_mode.h"
-#include "third_party/blink/renderer/platform/peerconnection/webrtc_decoding_info_handler.h"
-#include "third_party/blink/renderer/platform/peerconnection/webrtc_encoding_info_handler.h"
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
+#include "third_party/blink/renderer/platform/peerconnection/webrtc_decoding_info_handler.h"  // nogncheck
+#include "third_party/blink/renderer/platform/peerconnection/webrtc_encoding_info_handler.h"  // nogncheck
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 #include "third_party/blink/renderer/platform/supplementable.h"
 
 namespace blink {
@@ -86,6 +89,7 @@ class MODULES_EXPORT MediaCapabilities final
     base::TimeTicks request_time;
   };
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
   FRIEND_TEST_ALL_PREFIXES(MediaCapabilitiesTests,
                            WebrtcDecodePowerEfficientIsSmooth);
   FRIEND_TEST_ALL_PREFIXES(MediaCapabilitiesTests,
@@ -94,6 +98,7 @@ class MODULES_EXPORT MediaCapabilities final
                            WebrtcEncodePowerEfficientIsSmooth);
   FRIEND_TEST_ALL_PREFIXES(MediaCapabilitiesTests,
                            WebrtcEncodeOverridePowerEfficientIsSmooth);
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
   // Lazily binds to the VideoDecodePerfHistory service. Returns whether it was
   // successful. Returns true if it was already bound.
@@ -158,6 +163,7 @@ class MODULES_EXPORT MediaCapabilities final
   // mapping in |pending_cb_map_|.
   int CreateCallbackId();
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
   void set_webrtc_decoding_info_handler_for_test(
       WebrtcDecodingInfoHandler* handler) {
     webrtc_decoding_info_handler_for_test_ = handler;
@@ -167,6 +173,7 @@ class MODULES_EXPORT MediaCapabilities final
       WebrtcEncodingInfoHandler* handler) {
     webrtc_encoding_info_handler_for_test_ = handler;
   }
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
   HeapMojoRemote<media::mojom::blink::VideoDecodePerfHistory>
       decode_history_service_;
@@ -181,6 +188,7 @@ class MODULES_EXPORT MediaCapabilities final
   // Maps a callback ID to state for pending callbacks.
   HeapHashMap<int, Member<PendingCallbackState>> pending_cb_map_;
 
+#if BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
   // Makes it possible to override the WebrtcDecodingInfoHandler in tests.
   raw_ptr<WebrtcDecodingInfoHandler> webrtc_decoding_info_handler_for_test_ =
       nullptr;
@@ -188,6 +196,7 @@ class MODULES_EXPORT MediaCapabilities final
   // Makes it possible to override the WebrtcEncodingInfoHandler in tests.
   raw_ptr<WebrtcEncodingInfoHandler> webrtc_encoding_info_handler_for_test_ =
       nullptr;
+#endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 };
 
 }  // namespace blink

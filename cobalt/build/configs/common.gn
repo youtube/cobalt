@@ -113,6 +113,9 @@ use_mold = false
 
 # Disable Media Remoting (Casting / Remoter Mojo endpoints) for Cobalt.
 enable_media_remoting = false
+
+# Disable WebRTC P2P socket/mDNS exposure when PeerConnection is disabled.
+is_p2p_enabled = false
 enable_media_remoting_rpc = false
 
 # Disable Skia PDF support on Cobalt (omits Skia PDF and HarfBuzz subsetting).
