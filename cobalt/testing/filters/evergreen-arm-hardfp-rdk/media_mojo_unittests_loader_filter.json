@@ -1,5 +1,6 @@
 {
   "failing_tests": [
+<<<<<<< ours
     "MediaServiceTest.*",
     "MediaTypeConvertersTest.ConvertDecoderBuffer_*",
     "MediaTypeConvertersTest.RejectOOBSubsample",
@@ -8,5 +9,11 @@
     "MojoDecryptorTest.*",
     "MojoDemuxerStreamAdapterTest.*",
     "MojoVideoDecoderIntegrationTest.*"
+=======
+    "MediaServiceTest.Idling",
+    "MediaServiceTest.InitializeRenderer",
+    "MediaServiceTest.MoreIdling",
+    "MojoDecoderBufferConverterTest.WriterSidePipeError"
+>>>>>>> theirs
   ]
 }
