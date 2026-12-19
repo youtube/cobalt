@@ -301,5 +301,9 @@ BASE_FEATURE_PARAM(int,
                    "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
                    0);
 
+BASE_FEATURE(kCobaltDisableFirstPartySets,
+             "CobaltDisableFirstPartySets",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 }  // namespace features
 }  // namespace cobalt

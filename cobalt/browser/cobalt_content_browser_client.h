@@ -153,6 +153,8 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
           cert_verifier_creation_params) override;
   bool AllowCompressionDictionaryTransport(
       content::BrowserContext* context) override;
+  bool IsFirstPartySetsEnabled() override;
+  base::FilePath GetFirstPartySetsDirectory() override;
   void GetCacheQuotaSettings(
       content::BrowserContext* browser_context,
       const base::FilePath& cache_path,

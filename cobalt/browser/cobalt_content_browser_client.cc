@@ -1131,6 +1131,20 @@ bool CobaltContentBrowserClient::AllowCompressionDictionaryTransport(
       AllowCompressionDictionaryTransport(context);
 }
 
+bool CobaltContentBrowserClient::IsFirstPartySetsEnabled() {
+  if (base::FeatureList::IsEnabled(features::kCobaltDisableFirstPartySets)) {
+    return false;
+  }
+  return content::ShellContentBrowserClient::IsFirstPartySetsEnabled();
+}
+
+base::FilePath CobaltContentBrowserClient::GetFirstPartySetsDirectory() {
+  if (base::FeatureList::IsEnabled(features::kCobaltDisableFirstPartySets)) {
+    return base::FilePath();
+  }
+  return content::ShellContentBrowserClient::GetFirstPartySetsDirectory();
+}
+
 // static
 void CobaltContentBrowserClient::ConfigureSSLConfig(
     network::mojom::NetworkContextParams* network_context_params) {

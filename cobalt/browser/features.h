@@ -321,6 +321,11 @@ BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
 
+// Disables Chromium First-Party Sets (Related Website Sets) initialization and
+// on-disk database setup in CobaltContentBrowserClient (b/577218852). Enabled
+// by default; kept as a kill-switch for rollback or holdback measurement.
+BASE_DECLARE_FEATURE(kCobaltDisableFirstPartySets);
+
 }  // namespace features
 }  // namespace cobalt
 

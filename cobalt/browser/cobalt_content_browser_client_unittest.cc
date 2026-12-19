@@ -1039,6 +1039,18 @@ TEST_F(CobaltContentBrowserClientTest,
   EXPECT_FALSE(client.AllowCompressionDictionaryTransport(/*context=*/nullptr));
 }
 
+TEST_F(CobaltContentBrowserClientTest, FirstPartySetsDisabledByDefault) {
+  CobaltContentBrowserClient client(/*startup_timestamp=*/absl::nullopt,
+                                    /*deep_link=*/"",
+                                    /*is_visible=*/true);
+  EXPECT_FALSE(client.IsFirstPartySetsEnabled());
+  EXPECT_TRUE(client.GetFirstPartySetsDirectory().empty());
+
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kCobaltDisableFirstPartySets);
+  EXPECT_TRUE(client.IsFirstPartySetsEnabled());
+}
+
 TEST_F(CobaltContentBrowserClientTest, DeleteUnusedChromiumStoragePaths) {
   // Safe no-op on empty or non-existent directories.
   DeleteUnusedChromiumStoragePaths(base::FilePath());
