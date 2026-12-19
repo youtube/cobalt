@@ -64,10 +64,21 @@ class TestSuite {
   // Disables checks for certain global objects being leaked across tests.
   void DisableCheckForLeakedGlobals();
 
+<<<<<<< ours
   // Resets the ScopedFeatureList instance that is initialized for each test.
   // This may be needed in cases where there's an exit() in the middle of a test
   // that has its own ScopedFeatureList, such as fuzz tests.
   static void ResetScopedFeatureListInstance();
+=======
+#if BUILDFLAG(IS_COBALT)
+  // Skips post-test teardown of process-global FeatureList, FieldTrialList,
+  // and CommandLine state for the remainder of the process when leaked
+  // background browser threads remain active after a single-test browser
+  // process finishes.
+  static void SetSkipGlobalTeardownForLeakedThreads(bool skip);
+  static bool ShouldSkipGlobalTeardownForLeakedThreads();
+#endif  // BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
 
  protected:
   // By default fatal log messages (e.g. from DCHECKs) result in error dialogs
