@@ -216,6 +216,18 @@ source_set("url_constants") {
   sources = [ "common/url_constants.h" ]
 }
 
+source_set("cobalt_shell_paths") {
+  sources = [
+    "common/shell_paths.cc",
+    "common/shell_paths.h",
+  ]
+  deps = [
+    ":cobalt_shell_switches",
+    "//base",
+    "//starboard/common",
+  ]
+}
+
 static_library("cobalt_shell_lib") {
   deps = [
     "//cobalt/browser:features",
@@ -224,6 +236,7 @@ static_library("cobalt_shell_lib") {
 
   public_deps = [
     ":cobalt_shell_lib_deps",
+    ":cobalt_shell_paths",
     ":cobalt_shell_switches",
     ":url_constants",
   ]
@@ -277,8 +290,6 @@ static_library("cobalt_shell_lib") {
     "browser/splash_video_webm_indexer.h",
     "common/shell_content_client.cc",
     "common/shell_content_client.h",
-    "common/shell_paths.cc",
-    "common/shell_paths.h",
     "renderer/shell_content_renderer_client.cc",
     "renderer/shell_content_renderer_client.h",
   ]
