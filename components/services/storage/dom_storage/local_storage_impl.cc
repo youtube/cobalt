@@ -43,6 +43,65 @@
 namespace storage {
 namespace {
 
+<<<<<<< ours
+=======
+// Temporary alias as this code moves incrementally into the storage namespace.
+using StorageAreaImpl = StorageAreaImpl;
+
+static const int kDaysInTenYears = 10 * 365;
+
+constexpr std::string_view kVersionKey = "VERSION";
+const uint8_t kMetaPrefix[] = {'M', 'E', 'T', 'A'};
+const uint8_t kAccessMetaPrefix[] = {'M', 'E', 'T', 'A', 'A', 'C',
+                                     'C', 'E', 'S', 'S', ':'};
+const uint8_t kWriteMetaPrefix[] = {'M', 'E', 'T', 'A', ':'};
+const int64_t kMinSchemaVersion = 1;
+const int64_t kCurrentLocalStorageSchemaVersion = 1;
+
+// After this many consecutive commit errors we'll throw away the entire
+// database.
+const int kCommitErrorThreshold = 8;
+
+#if BUILDFLAG(IS_COBALT)
+// How many times one session may reopen the database after commit errors.
+constexpr int kMaxReopensPerSession = 3;
+
+// Cobalt stores sign-in state in Local Storage, so after commit errors keep
+// the database on any non-corruption error: the in-memory maps still hold
+// every value, and a reopen never deletes data. Open and read errors still
+// wipe as upstream does.
+bool ShouldKeepDatabaseOnCommitError(const leveldb::Status& status) {
+  return base::FeatureList::IsEnabled(
+             base::features::kCobaltLocalStorageErrorRecovery) &&
+         !status.IsCorruption() && !status.IsInvalidArgument() &&
+         !status.IsNotSupportedError();
+}
+
+// Records the OS error behind a failed open, a failed VERSION read, or the
+// first failed commit of a run of failures, so fleet data shows which failures
+// happen. FILE_OK means LevelDB reported no OS error (e.g. corruption).
+void RecordDatabaseFileError(std::string_view stage,
+                             const leveldb::Status& status) {
+  leveldb_env::MethodID method = leveldb_env::kNumEntries;
+  base::File::Error error = base::File::FILE_OK;
+  leveldb_env::ParseMethodAndError(status, &method, &error);
+
+  const int sample = -error;
+  const int boundary = -base::File::FILE_ERROR_MAX;
+  if (stage == "Open") {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Open",
+                                  sample, boundary);
+  } else if (stage == "Read") {
+    base::UmaHistogramExactLinear("Cobalt.LocalStorage.DatabaseFileError.Read",
+                                  sample, boundary);
+  } else if (stage == "Commit") {
+    base::UmaHistogramExactLinear(
+        "Cobalt.LocalStorage.DatabaseFileError.Commit", sample, boundary);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
+>>>>>>> theirs
 // Limits on the cache size and number of areas in memory, over which the areas
 // are purged.
 #if BUILDFLAG(IS_ANDROID)
@@ -80,6 +139,14 @@ StorageAreaImpl::Options createOptions() {
       options.cache_mode = StorageAreaImpl::CacheMode::KEYS_ONLY_WHEN_POSSIBLE;
     }
 #endif
+#if BUILDFLAG(IS_COBALT)
+    // Keep values in memory: after commit errors they are the only copy that a
+    // database reopen can rewrite to disk.
+    if (base::FeatureList::IsEnabled(
+            base::features::kCobaltLocalStorageErrorRecovery)) {
+      options.cache_mode = StorageAreaImpl::CacheMode::KEYS_AND_VALUES;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     return options;
 }
 }  // namespace
@@ -683,6 +750,7 @@ void LocalStorageImpl::OnCommitResult(DbStatus status) {
   CHECK_EQ(connection_state_, CONNECTION_FINISHED);
   CHECK(database_);
   if (status.ok()) {
+<<<<<<< ours
     const DatabaseMetricsType metrics_type = database_->metrics_type();
     if (commit_error_count_ > 0 && tried_to_recover_from_commit_errors_) {
       base::UmaHistogramEnumeration(
@@ -694,12 +762,52 @@ void LocalStorageImpl::OnCommitResult(DbStatus status) {
     }
     RecordCommitErrorCountAtReset("LocalStorage", commit_error_count_,
                                   metrics_type);
+=======
+#if BUILDFLAG(IS_COBALT)
+    if (commit_error_count_ > 0 && !in_memory_) {
+      // Both arms: how many commits failed in a row before one succeeded.
+      base::UmaHistogramCounts100("Cobalt.LocalStorage.CommitErrorStreak",
+                                  commit_error_count_);
+    }
+    if (std::exchange(retries_stopped_, false)) {
+      for (const auto& it : areas_) {
+        it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+      }
+    }
+#endif  // BUILDFLAG(IS_COBALT)
+>>>>>>> theirs
     commit_error_count_ = 0;
     return;
   }
 
   commit_error_count_++;
+<<<<<<< ours
   if (commit_error_count_ > kCommitErrorThreshold) {
+=======
+#if BUILDFLAG(IS_COBALT)
+  if (commit_error_count_ == 1 && !in_memory_) {
+    // Once per run of failures, including runs that end in shutdown or a kill
+    // and so never record CommitErrorStreak.
+    RecordDatabaseFileError("Commit", status);
+  }
+  // The failed commit dropped its batch, so those changes would only reach
+  // disk if the same keys were written again. Retry the full in-memory maps on
+  // the next regular commit, until the reopen budget is spent.
+  if (!in_memory_ && connection_state_ != CONNECTION_SHUTDOWN &&
+      ShouldKeepDatabaseOnCommitError(status)) {
+    if (reopen_count_ < kMaxReopensPerSession ||
+        commit_error_count_ <= kCommitErrorThreshold) {
+      for (const auto& it : areas_) {
+        it.second->storage_area()->ScheduleRewrite(/*immediate=*/false);
+      }
+    } else {
+      retries_stopped_ = true;
+    }
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+  if (commit_error_count_ > kCommitErrorThreshold &&
+      connection_state_ != CONNECTION_SHUTDOWN) {
+>>>>>>> theirs
     if (tried_to_recover_from_commit_errors_) {
       // We already tried to recover from a high commit error rate before, but
       // are still having problems: there isn't really anything left to try, so
@@ -718,14 +826,55 @@ void LocalStorageImpl::OnCommitResult(DbStatus status) {
     // errors), but those commits won't reach OnCommitResult because the area
     // will have been deleted before the commit finishes.
 #if BUILDFLAG(IS_COBALT)
+<<<<<<< ours
     status.Log("Cobalt.LocalStorage.DatabaseCommitError",
                in_memory_ ? DatabaseMetricsType::kInMemory
                           : DatabaseMetricsType::kOnDisk);
+=======
+    if (!in_memory_ && ShouldKeepDatabaseOnCommitError(status)) {
+      // Reopen instead: this clears LevelDB's latched write error while
+      // keeping the data on disk and the StorageAreas bound to the renderer.
+      database_->database()
+          .AsyncCall(&DomStorageDatabase::Reopen)
+          .Then(base::BindOnce(&LocalStorageImpl::OnDatabaseReopened,
+                               weak_ptr_factory_.GetWeakPtr()));
+      return;
+    }
+    base::UmaHistogramEnumeration("Cobalt.LocalStorage.DatabaseCommitError",
+                                  leveldb_env::GetLevelDBStatusUMAValue(status),
+                                  leveldb_env::LEVELDB_STATUS_MAX);
+>>>>>>> theirs
 #endif
     DeleteAndRecreateDatabase(
         DomStorageRecoveryReason::kCommitErrorThresholdExceeded);
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+void LocalStorageImpl::OnDatabaseReopened(leveldb::Status status) {
+  if (connection_state_ != CONNECTION_FINISHED) {
+    return;
+  }
+  base::UmaHistogramEnumeration(
+      "Cobalt.LocalStorage.RecoveryEvent",
+      status.ok() ? LocalStorageRecoveryEvent::kCommitErrorReopenSucceeded
+                  : LocalStorageRecoveryEvent::kCommitErrorReopenFailed);
+  // Allow a few reopens per session, each after another run of errors, so a
+  // reopen during the outage itself doesn't end recovery for the session.
+  commit_error_count_ = 0;
+  if (++reopen_count_ < kMaxReopensPerSession) {
+    tried_to_recover_from_commit_errors_ = false;
+  }
+  if (!status.ok()) {
+    // Like a failed RewriteDB(): the session continues from memory and the
+    // data on disk is left as it was.
+    return;
+  }
+  for (const auto& it : areas_) {
+    it.second->storage_area()->ScheduleRewrite(/*immediate=*/true);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void LocalStorageImpl::DeleteStaleStorageAreas() {
   if (!database_ || connection_state_ != CONNECTION_FINISHED) {
