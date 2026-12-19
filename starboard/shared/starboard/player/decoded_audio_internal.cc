@@ -15,7 +15,6 @@
 #include "starboard/shared/starboard/player/decoded_audio_internal.h"
 
 #include <algorithm>
-#include <cstring>
 #include <utility>
 
 #include "starboard/common/check_op.h"
@@ -194,11 +193,8 @@ DecodedAudio DecodedAudio::SwitchFormatTo(
 
 DecodedAudio DecodedAudio::CloneForTesting() const {
   DecodedAudio copy(channels(), sample_type(), timestamp(), size_in_bytes());
-
-  if (size_in_bytes() > 0) {
-    memcpy(copy.data(), data(), size_in_bytes());
-  }
-
+  auto src = as_span();
+  std::copy(src.begin(), src.end(), copy.as_span().begin());
   return copy;
 }
 
@@ -210,21 +206,23 @@ DecodedAudio DecodedAudio::SwitchSampleTypeTo(
 
   if (sample_type_ == kSbMediaAudioSampleTypeInt16Deprecated &&
       new_sample_type == kSbMediaAudioSampleTypeFloat32) {
-    const int16_t* old_samples = reinterpret_cast<const int16_t*>(this->data());
-    float* new_samples = reinterpret_cast<float*>(new_decoded_audio.data());
-    int total_samples = frames() * channels();
+    auto new_samples = new_decoded_audio.as_span<float>();
+    auto old_samples = as_span<int16_t>();
+    SB_DCHECK_EQ(old_samples.size(), new_samples.size());
+    old_samples = old_samples.first(new_samples.size());
 
-    for (int i = 0; i < total_samples; ++i) {
-      ConvertSample(old_samples + i, new_samples + i);
+    for (size_t i = 0; i < new_samples.size(); ++i) {
+      ConvertSample(&old_samples[i], &new_samples[i]);
     }
   } else if (sample_type_ == kSbMediaAudioSampleTypeFloat32 &&
              new_sample_type == kSbMediaAudioSampleTypeInt16Deprecated) {
-    const float* old_samples = reinterpret_cast<const float*>(this->data());
-    int16_t* new_samples = reinterpret_cast<int16_t*>(new_decoded_audio.data());
-    int total_samples = frames() * channels();
+    auto new_samples = new_decoded_audio.as_span<int16_t>();
+    auto old_samples = as_span<float>();
+    SB_DCHECK_EQ(old_samples.size(), new_samples.size());
+    old_samples = old_samples.first(new_samples.size());
 
-    for (int i = 0; i < total_samples; ++i) {
-      ConvertSample(old_samples + i, new_samples + i);
+    for (size_t i = 0; i < new_samples.size(); ++i) {
+      ConvertSample(&old_samples[i], &new_samples[i]);
     }
   }
 
@@ -239,11 +237,13 @@ bool operator==(const DecodedAudio& left, const DecodedAudio& right) {
     return false;
   }
 
+  auto left_bytes = left.as_span();
+  auto right_bytes = right.as_span();
   return left.timestamp() == right.timestamp() &&
          left.channels() == right.channels() &&
          left.sample_type() == right.sample_type() &&
-         left.size_in_bytes() == right.size_in_bytes() &&
-         memcmp(left.data(), right.data(), right.size_in_bytes()) == 0;
+         std::equal(left_bytes.begin(), left_bytes.end(), right_bytes.begin(),
+                    right_bytes.end());
 }
 
 bool operator!=(const DecodedAudio& left, const DecodedAudio& right) {
