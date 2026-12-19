@@ -84,8 +84,7 @@ void ReuseAllocatorBase::DecommitAllDecommitableBlocks(
     for (auto& fallback_block : fallback_allocations_) {
       if (fallback_block.address != nullptr &&
           fallback_block.state != kActiveInUse &&
-          fallback_block.state != kIdleDecommitted &&
-          fallback_block.state != kReleased) {
+          fallback_block.state != kIdleDecommitted) {
         fallback_allocator_->Decommit(fallback_block.address,
                                       fallback_block.size,
                                       DecommitMode::kAggressive);
@@ -129,7 +128,6 @@ std::pair<void*, intptr_t> ReuseAllocatorBase::AllocateFallbackBlock(
     auto& fallback_block = fallback_allocations_[i];
     if (fallback_block.address == nullptr ||
         fallback_block.state == kActiveInUse ||
-        fallback_block.state == kReleased ||
         fallback_block.size < *size_to_try ||
         !MemoryIsAligned(fallback_block.address, alignment)) {
       continue;
@@ -190,8 +188,7 @@ void ReuseAllocatorBase::ReclaimFallbackBlocks() {
   size_t seen_non_null = 0;
   for (size_t i = 0; i < fallback_allocations_.size(); ++i) {
     auto& fallback_block = fallback_allocations_[i];
-    if (fallback_block.address == nullptr ||
-        fallback_block.state == kReleased) {
+    if (fallback_block.address == nullptr) {
       continue;
     }
     const size_t slot_rank = seen_non_null++;
@@ -249,7 +246,7 @@ void ReuseAllocatorBase::ReleaseFallbackBlock(intptr_t fallback_index) {
     return;
   }
   auto& fb = fallback_allocations_[static_cast<size_t>(fallback_index)];
-  if (fb.address == nullptr || fb.state == kReleased) {
+  if (fb.address == nullptr) {
     return;
   }
   fallback_allocator_->Decommit(fb.address, fb.size, DecommitMode::kAggressive);
@@ -268,7 +265,7 @@ void ReuseAllocatorBase::StageFallbackBlockForRelease(intptr_t fallback_index,
     return;
   }
   auto& fb = fallback_allocations_[static_cast<size_t>(fallback_index)];
-  if (fb.address == nullptr || fb.state == kReleased) {
+  if (fb.address == nullptr) {
     return;
   }
   if (per_block_release_grace_us_ <= 0 || is_suspended_) {
@@ -291,8 +288,7 @@ size_t ReuseAllocatorBase::ReleaseExpiredFallbackBlocks(int64_t now_us) {
     if (fb.address == nullptr || fb.state != kIdlePendingRelease) {
       continue;
     }
-    if (now_us >= fb.idle_since_us &&
-        now_us - fb.idle_since_us >= per_block_release_grace_us_) {
+    if (HasPerBlockReleaseGraceExpired(fb, now_us)) {
       ReleaseFallbackBlock(static_cast<intptr_t>(i - 1));
       ++released;
     } else {
@@ -310,7 +306,7 @@ void ReuseAllocatorBase::ReleaseIdleFallbackBlocks(int64_t now_us) {
   size_t retained = 0;
   for (size_t i = 0; i < fallback_allocations_.size(); ++i) {
     auto& fb = fallback_allocations_[i];
-    if (fb.address == nullptr || fb.state == kReleased) {
+    if (fb.address == nullptr) {
       continue;
     }
     if (retained < retain_blocks_) {
@@ -327,8 +323,7 @@ void ReuseAllocatorBase::ReleaseIdleFallbackBlocks(int64_t now_us) {
     } else if (per_block_release_grace_us_ <= 0 || is_suspended_) {
       ReleaseFallbackBlock(static_cast<intptr_t>(i));
     } else if (fb.state == kIdlePendingRelease) {
-      if (now_us >= fb.idle_since_us &&
-          now_us - fb.idle_since_us >= per_block_release_grace_us_) {
+      if (HasPerBlockReleaseGraceExpired(fb, now_us)) {
         ReleaseFallbackBlock(static_cast<intptr_t>(i));
       } else {
         any_pending_releases = true;

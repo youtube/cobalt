@@ -87,6 +87,13 @@ source_set("filters") {
     deps += [ "//starboard:starboard_headers_only" ]
   }
 
+  if (is_cobalt && use_starboard_media) {
+    sources += [
+      "cobalt_source_buffer_stream.cc",
+      "cobalt_source_buffer_stream.h",
+    ]
+  }
+
   libs = []
 
   if (proprietary_codecs) {
@@ -423,5 +430,9 @@ source_set("unit_tests") {
   if (media_use_ffmpeg) {
     # Direct dependency required to inherit config.
     deps += [ "//third_party/ffmpeg" ]
+  }
+
+  if (is_cobalt && use_starboard_media) {
+    sources += [ "cobalt_source_buffer_stream_unittest.cc" ]
   }
 }

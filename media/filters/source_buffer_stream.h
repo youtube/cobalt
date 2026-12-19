@@ -34,14 +34,7 @@
 #include "media/base/stream_parser_buffer.h"
 #include "media/base/video_decoder_config.h"
 #include "media/filters/source_buffer_range.h"
-
-#if BUILDFLAG(IS_COBALT)
-#include <stdint.h>
-
-#include <optional>
-
-#include "base/functional/callback.h"
-#endif  // BUILDFLAG(IS_COBALT)
+#include "media/media_buildflags.h"
 
 namespace media {
 
@@ -79,7 +72,7 @@ class MEDIA_EXPORT SourceBufferStream {
   SourceBufferStream(const SourceBufferStream&) = delete;
   SourceBufferStream& operator=(const SourceBufferStream&) = delete;
 
-  ~SourceBufferStream();
+  virtual ~SourceBufferStream();
 
   // Signals that the next buffers appended are part of a new coded frame group
   // starting at |coded_frame_group_start_pts|.
@@ -103,7 +96,8 @@ class MEDIA_EXPORT SourceBufferStream {
 
   // Frees up space if the SourceBufferStream is taking up too much memory.
   // |media_time| is current playback position.
-  bool GarbageCollectIfNeeded(base::TimeDelta media_time, size_t newDataSize);
+  virtual bool GarbageCollectIfNeeded(base::TimeDelta media_time,
+                                      size_t newDataSize);
 
   // Gets invoked when the system is experiencing memory pressure, i.e. there's
   // not enough free memory. The |media_time| is the media playback position at
@@ -118,7 +112,7 @@ class MEDIA_EXPORT SourceBufferStream {
 
   // Changes the SourceBufferStream's state so that it will start returning
   // buffers starting from the closest keyframe before |timestamp|.
-  void Seek(base::TimeDelta timestamp);
+  virtual void Seek(base::TimeDelta timestamp);
 
   // Returns true if the SourceBufferStream has seeked to a time without
   // buffered data and is waiting for more data to be appended.
@@ -178,8 +172,8 @@ class MEDIA_EXPORT SourceBufferStream {
   // future Append() calls should be associated with this new config.
   // If the codec is allowed to change, the caller should set
   // |allow_codec_change| to true.
-  bool UpdateVideoConfig(const VideoDecoderConfig& config,
-                         bool allow_codec_change);
+  virtual bool UpdateVideoConfig(const VideoDecoderConfig& config,
+                                 bool allow_codec_change);
 
   // Returns the largest distance between two adjacent buffers in this stream,
   // or an estimate if no two adjacent buffers have been appended to the stream
@@ -201,6 +195,20 @@ class MEDIA_EXPORT SourceBufferStream {
 
  private:
   friend class SourceBufferStreamTest;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  friend class CobaltSourceBufferStream;
+
+  // No-op hooks for CobaltSourceBufferStream. OnRangeCreatedByAppend fires only
+  // for newly appended ranges (not Remove/FreeBuffers splits); merging fires
+  // OnRangeMerged before OnRangeWillBeRemoved. Note that virtual Seek() also
+  // runs when invoked internally from Append() and Remove().
+  virtual void OnRangeCreatedByAppend(SourceBufferRange* range) {}
+  virtual void OnRangeMerged(SourceBufferRange* merged_from,
+                             SourceBufferRange* merged_into) {}
+  virtual void OnRangeWillBeRemoved(SourceBufferRange* range) {}
+  virtual void OnSelectedRangeChanged(SourceBufferRange* range) {}
+  virtual void OnAppendCompleted(const BufferQueue& buffers) {}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Attempts to delete approximately |total_bytes_to_free| amount of data
   // |ranges_|, starting at the front of |ranges_| and moving linearly forward
@@ -534,103 +542,6 @@ class MEDIA_EXPORT SourceBufferStream {
   int num_splice_logs_ = 0;
   int num_track_buffer_gap_warning_logs_ = 0;
   int num_garbage_collect_algorithm_logs_ = 0;
-
-#if BUILDFLAG(IS_COBALT)
-  struct PoolMemoryStats {
-    uint64_t allocated = 0;
-    uint64_t capacity = 0;
-  };
-  using PoolMemoryStatsCB = base::RepeatingCallback<PoolMemoryStats()>;
-
-  struct CobaltEvictionConfig {
-    bool has_proactive_policy = false;
-    size_t back_budget_bytes = 0;                 // 0 = disabled.
-    base::TimeDelta back_horizon = kNoTimestamp;  // kNoTimestamp = unset.
-    base::TimeDelta reach_horizon;                // <= 0 = unset.
-  };
-
-  void SetPoolMemoryStatsCallbackForTesting(PoolMemoryStatsCB cb) {
-    pool_memory_stats_cb_for_testing_ = std::move(cb);
-  }
-
-  // Resolves the CobaltMseEviction feature flag and parameters. Returns an
-  // inactive config unless the SourceBuffer opted in (see
-  // |cobalt_proactive_eviction_allowed_|).
-  CobaltEvictionConfig GetCobaltEvictionConfig() const;
-
-  // Updates |cobalt_proactive_eviction_allowed_| from the MIME type of
-  // |config|.
-  void UpdateCobaltProactiveEvictionAllowed(const VideoDecoderConfig& config);
-
-  // Selects the largest quantized back-horizon rung in {31 s, 21 s, 11 s}
-  // whose estimated byte cost fits within |back_budget_bytes| using the
-  // stream's live bitrate across |ranges_| (defaulting to 31 s while total
-  // buffered duration is under 2 s).
-  base::TimeDelta ComputeQuantizedBackHorizon(size_t back_budget_bytes) const;
-
-  // Returns current Starboard media pool allocated/capacity bytes (or the test
-  // override when installed).
-  PoolMemoryStats GetPoolMemoryStats() const;
-
-  // Drops disjoint buffered ranges that the playhead cannot reach within
-  // |reach_horizon| ahead (or |max(reach_horizon, back_horizon)| behind), and
-  // trims whole GOPs beyond |ahead_anchor + reach_horizon| from the far end of
-  // kept ahead-ranges up to |max_tail_trim_bytes|. Preserves
-  // |cobalt_ahead_preload_range_| within its safety cap so pseudo-gapless
-  // Shorts/DIBS +100 s preloads survive loops and early appends. Returns bytes
-  // freed.
-  size_t EvictUnreachableRanges(base::TimeDelta media_time,
-                                base::TimeDelta reach_horizon,
-                                base::TimeDelta back_horizon,
-                                size_t max_tail_trim_bytes);
-
-  // Runs CobaltMseEviction proactive policies (reachability and back horizon,
-  // with the 12 MiB retention floor and pool-slack gating) for video streams.
-  // Returns total bytes freed proactively.
-  size_t RunCobaltProactiveEviction(const CobaltEvictionConfig& config,
-                                    base::TimeDelta media_time,
-                                    size_t new_data_size,
-                                    size_t ranges_size);
-
-  // Emits Perfetto "media" counters for video streams and the Starboard media
-  // pool. No-op when the "media" trace category is disabled.
-  void RecordVideoTraceCounters(base::TimeDelta media_time,
-                                std::optional<size_t> bytes_evicted) const;
-
-  // Unique per-stream ID for Perfetto counter tracks (0 for audio streams).
-  uint64_t trace_stream_id_ = 0;
-
-  // Last playhead timestamp seen by GarbageCollectIfNeeded() or Seek(), used
-  // for video trace counter emission at the end of Append().
-  base::TimeDelta last_trace_media_time_ = kNoTimestamp;
-
-  // True if the web app allowed CobaltMseEviction's proactive policies on this
-  // video SourceBuffer with the "enableproactiveeviction=true" MIME type
-  // parameter. Proactive eviction removes data the app did not ask to remove
-  // and that fits in the memory limit, so it is only safe when the app can
-  // append that data again (it cannot, for example, while several back-to-back
-  // playbacks share one SourceBuffer). Without the parameter stock Chromium
-  // MSE eviction applies.
-  bool cobalt_proactive_eviction_allowed_ = false;
-
-  // True if Append() completed at least once since the most recent Seek().
-  // Distinguishes prebuffering-before-seek from a stale append range left
-  // behind by a seek.
-  bool appended_since_last_seek_ = false;
-
-  // Largest single video buffer appended to this stream; used to scale
-  // ride-the-slack fragmentation headroom to content bitrate/resolution.
-  size_t max_appended_buffer_bytes_ = 0;
-
-  // Single latest disjoint range newly appended beyond |reach_horizon| ahead of
-  // active playback (e.g. TVHTML5 pseudo-gapless Shorts/DIBS +100 s preload).
-  // Declared after |ranges_| so it is destroyed before the ranges it points to;
-  // always cleared when selected, merged into selected, skipped by Seek(), or
-  // removed/popped from |ranges_|.
-  raw_ptr<SourceBufferRange> cobalt_ahead_preload_range_ = nullptr;
-
-  PoolMemoryStatsCB pool_memory_stats_cb_for_testing_;
-#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace media

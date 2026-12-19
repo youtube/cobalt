@@ -57,10 +57,9 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
             config.memset_on_reclaim,
             config.mark_as_cold_on_reclaim,
             config.enable_decommit_only_on_memory_pressure) {
-    if (config.release_empty_fallback_blocks) {
-      bidirectional_fit_allocator_.SetReleaseEmptyFallbackBlocks(
-          true, config.per_block_release_grace_us);
-    }
+    bidirectional_fit_allocator_.SetReleaseEmptyFallbackBlocks(
+        config.release_empty_fallback_blocks,
+        config.per_block_release_grace_us);
   }
 
   void* Allocate(DemuxerStream::Type type, size_t size) override {

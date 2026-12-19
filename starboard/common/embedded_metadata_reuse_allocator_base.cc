@@ -217,35 +217,7 @@ void EmbeddedMetadataReuseAllocatorBase::Free(void* memory) {
   pending_frees_.push_back(memory);
 
   if (pending_frees_.size() == total_allocated_blocks_) {
-    if (total_allocated_blocks_ > 32) {
-      SB_LOG_IF(INFO, total_allocated_blocks_ > 2048)
-          << "Batched free triggered for " << total_allocated_blocks_
-          << " blocks.";
-      allocated_block_head_ = nullptr;
-      free_blocks_.clear();
-      pending_frees_.clear();
-
-      total_allocated_in_bytes_ = 0;
-      total_allocated_blocks_ = 0;
-
-      if (release_empty_fallback_blocks()) {
-        ReleaseIdleFallbackBlocks(CurrentMonotonicTime());
-      } else if (enable_decommit_on_idle_ ||
-                 enable_decommit_only_on_memory_pressure_) {
-        ReclaimFallbackBlocks();
-      } else {
-        EnumerateFallbackAllocations(
-            [this](intptr_t index, void* address, size_t size) {
-              AddFreeBlock(MemoryBlock(static_cast<int>(index), address, size));
-            });
-      }
-    } else {
-      for (auto address_to_free : pending_frees_) {
-        bool freed = TryFree(address_to_free);
-        SB_DCHECK(freed);
-      }
-      pending_frees_.clear();
-    }
+    FlushPendingFrees(CurrentMonotonicTime());
   }
 }
 
@@ -422,6 +394,9 @@ void EmbeddedMetadataReuseAllocatorBase::FlushPendingFrees(int64_t now_us) {
   }
   if (pending_frees_.size() == total_allocated_blocks_ &&
       total_allocated_blocks_ > 32) {
+    SB_LOG_IF(INFO, total_allocated_blocks_ > 2048)
+        << "Batched free triggered for " << total_allocated_blocks_
+        << " blocks.";
     allocated_block_head_ = nullptr;
     free_blocks_.clear();
     pending_frees_.clear();

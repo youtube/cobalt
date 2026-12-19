@@ -135,7 +135,6 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   static base::expected<void, std::string> SetSetting(const std::string& name,
                                                       int value);
 
-#if BUILDFLAG(IS_COBALT)
   // Overrides the CobaltMediaPoolBlockRelease per-block release grace delay
   // before the strategy is created, allowing deterministic unit tests without
   // sleeping for the production 5 s grace window.
@@ -144,7 +143,6 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
 
   // Whether a periodic decommit task is currently scheduled.
   bool HasPeriodicDecommitLoopForTesting() const LOCKS_EXCLUDED(mutex_);
-#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   // Thread-safe state container for periodic decommit tasks running on
@@ -222,14 +220,14 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   // (e.g. from h5vcc settings) is in use, in which case memory pressure is
   // ignored.
   bool is_decommit_on_pressure_strategy_ GUARDED_BY(mutex_) = false;
+  // Set when the active strategy uses grace-delayed per-block release and
+  // needs the periodic task while |strategy_| is non-null.
   bool periodic_release_loop_needed_ GUARDED_BY(mutex_) = false;
   // Set by EnablePeriodicDecommitLoop() (h5vcc settings). The periodic loop
   // then keeps running while |strategy_| is null.
   bool h5vcc_periodic_decommit_loop_enabled_ GUARDED_BY(mutex_) = false;
-#if BUILDFLAG(IS_COBALT)
   std::optional<int64_t> per_block_release_grace_us_for_testing_
       GUARDED_BY(mutex_);
-#endif  // BUILDFLAG(IS_COBALT)
   bool is_suspended_ GUARDED_BY(mutex_) = false;
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)

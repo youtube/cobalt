@@ -874,4 +874,35 @@ TYPED_TEST(BidirectionalFitReuseAllocatorTest,
   this->allocator_->Free(b0);
 }
 
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           PerBlockReleaseSuspendImmediatelyReleasesStagedBlocks) {
+  constexpr size_t kSlabSize = 256 * 1024;
+  constexpr size_t kAllocSize = 200 * 1024;
+  constexpr int64_t kGraceUs = 60'000'000;
+
+  this->ResetAllocatorWithPerBlockRelease(kSlabSize, /*retain_blocks=*/1,
+                                          kGraceUs);
+
+  void* b0 = this->allocator_->Allocate(kAllocSize);
+  void* b1 = this->allocator_->Allocate(kAllocSize);
+  void* b2 = this->allocator_->Allocate(kAllocSize);
+  ASSERT_NE(b0, nullptr);
+  ASSERT_NE(b1, nullptr);
+  ASSERT_NE(b2, nullptr);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 3 * kSlabSize);
+
+  this->allocator_->Free(b1);
+  this->allocator_->Free(b2);
+  this->allocator_->TryToDecommitOneBlock(CurrentMonotonicTime());
+  // Slab 2 is staged with a 60 s grace delay, so capacity is still 3 slabs.
+  EXPECT_EQ(this->allocator_->GetCapacity(), 3 * kSlabSize);
+
+  // Suspending flushes & releases staged pending-release blocks immediately.
+  this->allocator_->SetSuspended(true);
+  EXPECT_EQ(this->allocator_->GetCapacity(), 2 * kSlabSize);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+
+  this->allocator_->Free(b0);
+}
+
 }  // namespace starboard

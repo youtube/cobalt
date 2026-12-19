@@ -63,7 +63,9 @@ class ReuseAllocatorBase : public Allocator {
   // affected.
   void DecommitAllDecommitableBlocks(bool include_retained_blocks = false);
 
-  // Decommits one pending idle block once the grace delay has elapsed.
+  // Decommits one pending idle block once the grace delay has elapsed. When
+  // per-block release is enabled, also flushes deferred frees and releases all
+  // staged empty blocks whose grace delay has elapsed.
   void TryToDecommitOneBlock(int64_t now_us = CurrentMonotonicTime());
 
   // Enables or disables returning empty fallback blocks to
@@ -208,6 +210,14 @@ class ReuseAllocatorBase : public Allocator {
     FallbackAllocation(void* init_address, size_t init_size)
         : address(init_address), size(init_size) {}
   };
+
+  // Returns true if |fb|'s per-block release grace period has elapsed at
+  // |now_us|.
+  bool HasPerBlockReleaseGraceExpired(const FallbackAllocation& fb,
+                                      int64_t now_us) const {
+    return now_us >= fb.idle_since_us &&
+           now_us - fb.idle_since_us >= per_block_release_grace_us_;
+  }
 
   // Immediately decommits and frees a single fallback block back to
   // |fallback_allocator_| and decrements |capacity_|.

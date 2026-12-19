@@ -298,7 +298,6 @@ TEST(DecoderBufferAllocatorNonParameterizedTest, DisabledViaFeatureFlag) {
   EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
 }
 
-#if BUILDFLAG(IS_COBALT)
 TEST(DecoderBufferAllocatorNonParameterizedTest,
      CobaltMediaPoolBlockReleaseOffAndMseEvictionAloneKeepStockPool) {
   constexpr int kPlatformInitialCapacity = 21 * 1024 * 1024;
@@ -326,11 +325,8 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
                                          {media::kCobaltMediaPoolBlockRelease});
 
     DecoderBufferAllocator allocator(
-        /*is_memory_pool_allocated_on_demand=*/false, kPlatformInitialCapacity,
+        /*is_memory_pool_allocated_on_demand=*/true, kPlatformInitialCapacity,
         kAllocationUnit);
-    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
-              static_cast<size_t>(kPlatformInitialCapacity));
-
     Handle h0 = allocator.Allocate(DemuxerStream::VIDEO, kAllocSize);
     EXPECT_EQ(allocator.GetCurrentMemoryCapacity(),
               static_cast<size_t>(kPlatformInitialCapacity));
@@ -641,7 +637,6 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
     EXPECT_TRUE(allocator.HasPeriodicDecommitLoopForTesting());
   }
 }
-#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace media
