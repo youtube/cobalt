@@ -296,6 +296,23 @@
 #include "content/public/browser/browser_message_filter.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+#include <string_view>
+
+#include "base/strings/string_split.h"
+#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+     BUILDFLAG(IS_ANDROID)) &&                        \
+    !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+#include <linux/magic.h>
+#include <sys/vfs.h>
+
+#include "base/posix/eintr_wrapper.h"
+#elif BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
+#endif  // BUILDFLAG(IS_COBALT)
+
 // VLOG additional statements in Fuchsia release builds.
 #if BUILDFLAG(IS_FUCHSIA)
 #define MAYBEVLOG VLOG
@@ -328,6 +345,101 @@ const void* const kSubframeProcessReuseOverLimitUmaLoggedKey =
 
 RenderProcessHost::AnalyzeHungRendererFunction g_analyze_hung_renderer =
     nullptr;
+
+#if BUILDFLAG(IS_COBALT)
+// Parses Linux /proc/self/mountinfo contents to determine whether the device
+// identified by |dev_major|:|dev_minor| is mounted on a RAM-backed filesystem.
+bool IsDeviceOnRamBackedFilesystemInMountInfo(
+    unsigned int dev_major,
+    unsigned int dev_minor,
+    std::string_view mountinfo_contents) {
+  const std::string target_dev =
+      base::StringPrintf("%u:%u", dev_major, dev_minor);
+  for (std::string_view line :
+       base::SplitStringPiece(mountinfo_contents, "\r\n", base::KEEP_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    const std::vector<std::string_view> fields = base::SplitStringPiece(
+        line, " ", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+    // mountinfo format:
+    //   0:id 1:parent 2:major:minor 3:root 4:mountpoint 5:options
+    //   6..k-1:optional_fields k:"-" k+1:fstype ...
+    if (fields.size() < 8 || fields[2] != target_dev) {
+      continue;
+    }
+    for (size_t i = 6; i + 1 < fields.size(); ++i) {
+      if (fields[i] == "-") {
+        const std::string_view fs_type = fields[i + 1];
+        if (fs_type == "tmpfs" || fs_type == "ramfs" ||
+            fs_type == "hugetlbfs") {
+          return true;
+        }
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+bool IsFileOnRamBackedFilesystem(const base::File& file) {
+  if (!file.IsValid()) {
+    return false;
+  }
+
+#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+     BUILDFLAG(IS_ANDROID)) &&                        \
+    !BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  struct statfs stats = {};
+  if (HANDLE_EINTR(fstatfs(file.GetPlatformFile(), &stats)) != 0) {
+    return false;
+  }
+
+  // Upcast statfs::f_type to unsigned long because libcs disagree on its
+  // signedness and width across architectures.
+  switch (static_cast<unsigned long>(stats.f_type)) {
+    case TMPFS_MAGIC:
+    case RAMFS_MAGIC:
+    case HUGETLBFS_MAGIC:
+      return true;
+    default:
+      return false;
+  }
+#elif BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  struct stat st = {};
+  if (fstat(file.GetPlatformFile(), &st) != 0) {
+    return false;
+  }
+
+  std::string mountinfo;
+  if (!base::ReadFileToString(base::FilePath("/proc/self/mountinfo"),
+                              &mountinfo)) {
+    return false;
+  }
+
+  return IsDeviceOnRamBackedFilesystemInMountInfo(major(st.st_dev),
+                                                  minor(st.st_dev), mountinfo);
+#else
+  return false;
+#endif
+}
+
+base::File CreateSwapFileForRenderer(bool skip_ram_backed) {
+  base::FilePath path;
+  if (!base::CreateTemporaryFile(&path)) {
+    return base::File();
+  }
+
+  int flags = base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_READ |
+              base::File::FLAG_WRITE | base::File::FLAG_DELETE_ON_CLOSE;
+  // This File is being passed to an untrusted renderer process.
+  flags = base::File::AddFlagsForPassingToUntrustedProcess(flags);
+  base::File file(base::FilePath(path), flags);
+  if (skip_ram_backed && file.IsValid() && IsFileOnRamBackedFilesystem(file)) {
+    VLOG(1) << "Skipping RAM-backed swap file for blink::DiskDataAllocator.";
+    return base::File();
+  }
+  return file;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(IS_WIN)
 // This is from extensions/common/switches.cc
@@ -5890,7 +6002,13 @@ void RenderProcessHostImpl::ProvideSwapFileForRenderer() {
   // File creation done on a background thread. The renderer side will behave
   // correctly even if the file is provided later or never.
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock()}, base::BindOnce([]() {
+      FROM_HERE, {base::MayBlock()},
+#if BUILDFLAG(IS_COBALT)
+      base::BindOnce(&CreateSwapFileForRenderer,
+                     base::FeatureList::IsEnabled(
+                         base::features::kCobaltSkipRamBackedSwapFile)),
+#else
+      base::BindOnce([]() {
         base::FilePath path;
         if (!base::CreateTemporaryFile(&path))
           return base::File();
@@ -5901,6 +6019,7 @@ void RenderProcessHostImpl::ProvideSwapFileForRenderer() {
         flags = base::File::AddFlagsForPassingToUntrustedProcess(flags);
         return base::File(base::FilePath(path), flags);
       }),
+#endif  // BUILDFLAG(IS_COBALT)
       base::BindOnce(
           [](mojo::Remote<blink::mojom::DiskAllocator> allocator,
              base::File file) {
@@ -5937,5 +6056,28 @@ void RenderProcessHostImpl::SetHasSpareRendererPriority(
     UpdateProcessPriority();
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+bool RenderProcessHostImpl::IsDeviceOnRamBackedFilesystemInMountInfoForTesting(
+    unsigned int dev_major,
+    unsigned int dev_minor,
+    std::string_view mountinfo_contents) {
+  return IsDeviceOnRamBackedFilesystemInMountInfo(dev_major, dev_minor,
+                                                  mountinfo_contents);
+}
+
+// static
+bool RenderProcessHostImpl::IsFileOnRamBackedFilesystemForTesting(
+    const base::File& file) {
+  return IsFileOnRamBackedFilesystem(file);
+}
+
+// static
+base::File RenderProcessHostImpl::CreateSwapFileForRendererForTesting(
+    bool skip_ram_backed) {
+  return CreateSwapFileForRenderer(skip_ram_backed);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace content
