@@ -18,60 +18,8 @@
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.
 
-use crate::media::{
-    CobaltMediaAudioCodec, CobaltMediaAudioCodingType, CobaltMediaAudioConfiguration,
-    CobaltMediaAudioConnector, CobaltMediaAudioFrameStorageType, CobaltMediaAudioSampleType,
-    CobaltMediaAudioStreamInfo, CobaltMediaColorMetadata, CobaltMediaMasteringMetadata,
-    CobaltMediaMatrixId, CobaltMediaPrimaryId, CobaltMediaRangeId, CobaltMediaTransferId,
-    CobaltMediaType, CobaltMediaVideoCodec, CobaltMediaVideoStreamInfo,
-};
+use crate::media::{CobaltMediaAudioConfiguration, CobaltMediaVideoCodec};
 use crate::media_raw;
-use crate::payload::{plain, Payload, Resolve};
-
-// ---- Plain types: nothing to resolve in a payload ----
-
-plain!(
-    CobaltMediaType,
-    CobaltMediaVideoCodec,
-    CobaltMediaAudioCodec,
-    CobaltMediaAudioConnector,
-    CobaltMediaAudioCodingType,
-    CobaltMediaAudioSampleType,
-    CobaltMediaAudioFrameStorageType,
-    CobaltMediaMasteringMetadata,
-    CobaltMediaPrimaryId,
-    CobaltMediaTransferId,
-    CobaltMediaMatrixId,
-    CobaltMediaRangeId,
-    CobaltMediaColorMetadata,
-    CobaltMediaAudioConfiguration,
-);
-
-// ---- Indirect structs: resolved in a payload ----
-
-impl Resolve for CobaltMediaVideoStreamInfo<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).mime);
-            payload_.resolve_field(&raw mut (*at_).max_video_capabilities);
-        }
-    }
-}
-
-impl Resolve for CobaltMediaAudioStreamInfo<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).mime);
-            payload_.resolve_field(&raw mut (*at_).audio_specific_config);
-        }
-    }
-}
 
 // ---- Imports ----
 

@@ -19,75 +19,16 @@
 //! cobalt/wasm/tools/regen.py.
 
 use crate::media::{CobaltMediaAudioStreamInfo, CobaltMediaType, CobaltMediaVideoStreamInfo};
-use crate::payload::{plain, Payload, Resolve};
+use crate::payload::Payload;
 use crate::player::{
     CobaltPlayerAudioSample, CobaltPlayerDecoderState, CobaltPlayerDecoderStatusCallback,
     CobaltPlayerError, CobaltPlayerErrorCallback, CobaltPlayerExperimentalFeature,
-    CobaltPlayerInfo, CobaltPlayerOutputMode, CobaltPlayerSampleSideData,
-    CobaltPlayerSampleSideDataType, CobaltPlayerState, CobaltPlayerStatusCallback,
+    CobaltPlayerInfo, CobaltPlayerOutputMode, CobaltPlayerState, CobaltPlayerStatusCallback,
     CobaltPlayerVideoSample,
 };
 use crate::player_raw;
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
-
-// ---- Plain types: nothing to resolve in a payload ----
-
-plain!(
-    CobaltPlayerDecoderState,
-    CobaltPlayerState,
-    CobaltPlayerError,
-    CobaltPlayerOutputMode,
-    CobaltPlayerInfo,
-    CobaltPlayerSampleSideDataType,
-);
-
-// ---- Indirect structs: resolved in a payload ----
-
-impl Resolve for CobaltPlayerExperimentalFeature<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).key);
-        }
-    }
-}
-
-impl Resolve for CobaltPlayerSampleSideData<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).data);
-        }
-    }
-}
-
-impl Resolve for CobaltPlayerAudioSample<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).drm_info);
-        }
-    }
-}
-
-impl Resolve for CobaltPlayerVideoSample<'_> {
-    const PLAIN: bool = false;
-
-    unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-        // SAFETY: the caller's condition: each field is in the payload.
-        unsafe {
-            payload_.resolve_field(&raw mut (*at_).side_data);
-            payload_.resolve_field(&raw mut (*at_).drm_info);
-        }
-    }
-}
 
 // ---- Callback types ----
 
@@ -134,20 +75,9 @@ pub(crate) fn new_cobalt_player_error_callback(
             message: &'a str,
         }
         const _: () = assert!(size_of::<Header_<'_>>() == 16 && align_of::<Header_<'_>>() == 4);
-        impl Resolve for Header_<'_> {
-            const PLAIN: bool = false;
-
-            unsafe fn resolve(at_: *mut Self, payload_: &mut Payload) {
-                // SAFETY: the caller's condition: each field is in the payload.
-                unsafe {
-                    payload_.resolve_field(&raw mut (*at_).message);
-                }
-            }
-        }
-        let mut payload_ = Payload::take(payload_size);
-        // SAFETY: `Header_` is the header of this callback type (R13.11). It is
-        // resolved, once, before it is used.
-        let header_ = unsafe { payload_.resolve_header::<Header_<'_>>() };
+        let payload_ = Payload::take(payload_size);
+        // SAFETY: `Header_` is the header of this callback type (R13.11).
+        let header_ = unsafe { payload_.header::<Header_<'_>>() };
         f_(header_.player, header_.error, header_.message)
     };
     CobaltPlayerErrorCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }

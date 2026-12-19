@@ -745,11 +745,13 @@ class NameResolutionAndRulesTest(unittest.TestCase):
                'MODULE_IMPORT bool imp_result(string result);\n'
                'MODULE_IMPORT void imp_loop(ARRAY(Mode) modes, string e0);\n'
                'MODULE_EXPORT void exp_header(ARRAY(string) header);\n'
+               'MODULE_EXPORT void exp_address(\n'
+               '    ARRAY(string) header_address);\n'
                'MODULE_EXPORT void exp_idx(ARRAY(string) i0);\n'
                '}\n')
     mod, rep = testing_util.analyze_idl(bad_idl)
     self.assertIsNone(mod)
-    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 6)
+    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 7)
     # The raw function of an import has one variable for a parameter, and
     # no loop over an array but for the DCHECKs of plain elements. So the
     # names that the copy of an array had once are free in an import, and
@@ -786,7 +788,8 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     # With no result there is no `result_`, and a parameter that gets no
     # variable never clashes. The function of an export, and the function
     # that a callback runs, have no variable that is named after a
-    # parameter: PayloadWrite has them, and its own variable is `header_`.
+    # parameter: WriteParams has them, and its own variables are `header_`
+    # and `header_address_`.
     # So the names of the variables of those functions are free.
     good_idl = ('#include "runtime.widl"\n'
                 'interface demo {\n'

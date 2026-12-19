@@ -65,9 +65,9 @@ class WasmEnv {
 
   // For the engine's import binding, when an import starts: the env of the
   // instance whose import is called, or null if the import must not run
-  // (R15.5). It is Current(). If the guest's memory can grow, this also asks
-  // the engine layer where the memory is now: it can have grown, and moved,
-  // since the last import.
+  // (R15.5). It is Current(). If the guest's memory can grow, this also
+  // finds where the memory is now (RefreshGuestMemory()): it can have grown,
+  // and moved, since the last import.
   //
   // An import's function finds its env through the thread, and gets nothing
   // from the engine that names it. So a function that is left of an
@@ -77,7 +77,7 @@ class WasmEnv {
   static WasmEnv* ForImport() {
     WasmEnv* env = current_;
     if (env && !env->guest_memory_.is_fixed) {
-      env->guest_memory_ = env->GetGuestMemory();
+      env->RefreshGuestMemory();
     }
     return env;
   }
@@ -184,20 +184,22 @@ class WasmEnv {
   // guest (13.3). At most one such call is in progress (R7.15). The glue has
   // worked out the size of the payload.
 
-  // For the glue of an export or a callback: the guest's bytes for a payload
-  // of `size` bytes, if it fits in the buffer that the guest gave with take
-  // (13.4). The glue writes the payload there, and the guest calls no take.
-  // Empty if the payload does not fit, or if the guest has given no buffer.
-  // A payload has a header, so `size` is not 0. If the guest's memory can
-  // grow, this asks the engine layer where the memory is now.
-  base::span<uint8_t> PayloadBuffer(size_t size) {
-    if (size > payload_buffer_capacity_) {
-      return {};
-    }
+  // For the glue of an export or a callback: the size of the buffer that the
+  // guest gave with take (13.4), and 0 if it has given none. A payload of at
+  // most that many bytes is written there, by the glue, and the guest calls
+  // no take: the guest has the same rule.
+  size_t payload_capacity() const { return payload_writer_.capacity(); }
+
+  // For the glue, for a payload that fits the buffer: the writer of it. It
+  // writes into the buffer, from the start. Nothing of the buffer is changed
+  // here. If the guest's memory can grow, the buffer can have moved with it:
+  // RefreshGuestMemory() finds it.
+  PayloadWriter& StartPayloadWrite() {
     if (!guest_memory_.is_fixed) {
-      guest_memory_ = GetGuestMemory();
+      RefreshGuestMemory();
     }
-    return guest_memory_.bytes.subspan(payload_buffer_address_, size);
+    payload_writer_.Restart();
+    return payload_writer_;
   }
 
   // For the glue, for a payload of `size` bytes that does not fit: take
@@ -244,10 +246,9 @@ class WasmEnv {
   explicit WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner);
 
   // The engine layer defines it: where the guest's memory is now, and
-  // whether it can grow. ForImport() calls it when an import starts, until
-  // it has said once that the memory is fixed. It can be called from the
-  // engine's fastest path of an import, so it runs no code of a guest or of
-  // a script.
+  // whether it can grow. RefreshGuestMemory() calls it, until it has said
+  // once that the memory is fixed. It can be called from the engine's fastest
+  // path of an import, so it runs no code of a guest or of a script.
   virtual GuestMemory GetGuestMemory() = 0;
 
  private:
@@ -266,6 +267,15 @@ class WasmEnv {
   // and destroys them. It runs once: from the task of Fault(), or from
   // the destructor.
   void Shutdown();
+
+  // For a memory that can grow, when an import starts and when a payload is
+  // written to the guest's buffer: asks the engine layer where the memory is
+  // now, and tells the writer of payloads, whose buffer moves with the
+  // memory. So the writer is right also when this finds that the memory is
+  // fixed, after which nothing calls it. It is the path of a memory that can
+  // grow only, and is not defined here: the code of every import and of
+  // every export and callback with a payload stays small.
+  void RefreshGuestMemory();
 
   // Where the guest's `size` bytes at `address` are, or null after a fault:
   // they are not all inside the guest's memory. `size` is not 0. The
@@ -301,11 +311,11 @@ class WasmEnv {
   // Fault() sets it. `weak_this_` is null from then on.
   bool is_dead_ = false;
   bool is_shut_down_ = false;
-  // The buffer that the guest gave with take, for the payloads that fit in
-  // it. A capacity of 0: the guest has given none. take has checked that the
-  // buffer is inside the guest's memory, which does not shrink.
-  uint32_t payload_buffer_address_ = 0;
-  uint32_t payload_buffer_capacity_ = 0;
+  // The writer for the buffer that the guest gave with take, for the
+  // payloads that fit in it. It has the address and the capacity of the
+  // buffer: a capacity of 0 if the guest has given none. take has checked
+  // that the buffer is inside the guest's memory, which does not shrink.
+  PayloadWriter payload_writer_;
   // The payload that waits for take: what KeepPayloadForTake() was given.
   // `pending_payload_write_` is null if none waits.
   const void* pending_payload_params_ = nullptr;

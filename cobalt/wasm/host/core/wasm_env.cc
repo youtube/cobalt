@@ -16,7 +16,6 @@
 
 #include <stddef.h>
 
-#include <algorithm>
 #include <utility>
 
 #include "base/check.h"
@@ -143,6 +142,11 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
   free_resource_slots_.push_back(index);
 }
 
+void WasmEnv::RefreshGuestMemory() {
+  guest_memory_ = GetGuestMemory();
+  payload_writer_.MoveTo(guest_memory_.bytes);
+}
+
 void WasmEnv::KeepPayloadForTake(size_t size,
                                  const void* params,
                                  PayloadWriteFunction write) {
@@ -150,7 +154,7 @@ void WasmEnv::KeepPayloadForTake(size_t size,
   DCHECK(params);
   DCHECK(write);
   // The glue comes here only with a payload that does not fit the buffer.
-  DCHECK(size > payload_buffer_capacity_);
+  DCHECK(size > payload_writer_.capacity());
   pending_payload_params_ = params;
   pending_payload_write_ = write;
   // A payload is smaller than 4 GB (R13.11). With more, a bug of the host,
@@ -172,23 +176,30 @@ bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
     Fault();
     return false;
   }
-  // The whole buffer is checked now: later payloads are written there with
-  // no check of their own.
-  const base::span<uint8_t> buffer =
-      GuestArray<uint8_t>(dst, std::max(size, capacity));
-  if (buffer.empty()) {
+  // The guest's memory for the payload: the whole buffer, if it gives one.
+  // That is checked now, once: later payloads are written to the buffer with
+  // no take, and a buffer that is not inside the guest's memory is a fault
+  // of the guest here, and not a CHECK of the host there.
+  const uint32_t bytes = capacity != 0 ? capacity : size;
+  const base::span<uint8_t> place = GuestArray<uint8_t>(dst, bytes);
+  if (place.empty()) {
     return false;  // `dst` is not valid: GuestArray() has reported the fault.
   }
-  PayloadWriter writer(buffer.first(size));
-  pending_payload_write_(writer, pending_payload_params_);
-  DCHECK(writer.end() == size);
+  if (capacity != 0) {
+    // The guest's buffer from now on: the env's writer writes this payload
+    // there, and later ones.
+    payload_writer_ = PayloadWriter(place, dst);
+    pending_payload_write_(payload_writer_, pending_payload_params_);
+    DCHECK(payload_writer_.size() == size);
+  } else {
+    // Memory for this payload only: the buffer is what it was.
+    PayloadWriter writer(place, dst);
+    pending_payload_write_(writer, pending_payload_params_);
+    DCHECK(writer.size() == size);
+  }
   // The payload is taken: a second take for it finds none.
   pending_payload_params_ = nullptr;
   pending_payload_write_ = nullptr;
-  if (capacity != 0) {
-    payload_buffer_address_ = dst;
-    payload_buffer_capacity_ = capacity;
-  }
   return true;
 }
 
