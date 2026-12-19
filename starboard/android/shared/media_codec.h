@@ -48,6 +48,15 @@ enum MediaCodecStatus {
   MEDIA_CODEC_MAX = MEDIA_CODEC_ERROR,
 };
 
+// GENERATED_JAVA_ENUM_PACKAGE: dev.cobalt.media
+enum class FrameRenderedCallbackMode {
+  kDisabled = 0,
+  kFull = 1,
+  kCounterOnly = 2,
+};
+
+std::ostream& operator<<(std::ostream& os, FrameRenderedCallbackMode mode);
+
 struct FrameSize {
   Size display_size;
   bool has_crop_values = false;
@@ -82,7 +91,8 @@ class MediaCodec {
   struct VideoPlatformOptions {
     int max_input_size = 0;
     bool skip_video_frames_over_60_fps = false;
-    bool enable_frame_renderer_listener = false;
+    FrameRenderedCallbackMode frame_rendered_callback_mode =
+        FrameRenderedCallbackMode::kDisabled;
     bool require_secured_decoder = false;
     bool require_software_codec = false;
     std::optional<int> tunnel_mode_audio_session_id;
@@ -108,6 +118,7 @@ class MediaCodec {
                                    bool is_transient,
                                    const std::string& error_message) = 0;
     virtual void OnMediaCodecFrameRendered(int64_t presentation_time_us) = 0;
+    virtual void OnMediaCodecFramesPresented(uint32_t delta) = 0;
     virtual void OnMediaCodecFirstTunnelFrameReady() = 0;
   };
 
@@ -146,9 +157,10 @@ class MediaCodec {
       const SbMediaColorMetadata* color_metadata,
       const VideoPlatformOptions& platform_options);
 
-  static bool IsFrameRenderedCallbackEnabled();
-
   virtual ~MediaCodec() = default;
+
+  virtual bool IsFrameRenderedCallbackEnabled() const = 0;
+  virtual std::string GetCanonicalName() const { return ""; }
 
   virtual span<uint8_t> GetInputBufferAddress(jint index) = 0;
   virtual jint QueueInputBuffer(jint index,

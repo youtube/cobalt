@@ -5,6 +5,7 @@
 #ifndef MEDIA_BASE_PIPELINE_STATUS_H_
 #define MEDIA_BASE_PIPELINE_STATUS_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <iosfwd>
@@ -13,6 +14,7 @@
 
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "media/base/decoder.h"
 #include "media/base/media_export.h"
 #include "media/base/status.h"
@@ -159,6 +161,17 @@ MEDIA_EXPORT inline std::ostream& operator<<(
              << "}";
 }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+// Confidence level for |PipelineStatistics::starboard_presented_video_frames|.
+// Ordered monotonically (kUnknown < kExact < kLowerBound) so a player never
+// upgrades from kLowerBound back to kExact after a codec change or fallback.
+enum class StarboardPresentedFramesAccuracy : uint8_t {
+  kUnknown = 0,
+  kExact = 1,
+  kLowerBound = 2,
+};
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 // Statistics for the media pipeline.
 // Note: Different classes may have different interpretation on the fields.
 // RendererClient.OnStatisticsUpdate() expects *_decoded*, *_dropped and
@@ -175,6 +188,15 @@ struct MEDIA_EXPORT PipelineStatistics {
   uint32_t video_frames_decoded = 0u;
   uint32_t video_frames_dropped = 0u;
   uint32_t video_frames_decoded_power_efficient = 0u;
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Placed before audio_memory_usage to reuse existing struct padding before
+  // the 8-byte aligned fields. This only saves memory: all code accesses these
+  // fields by name, so moving them only changes sizeof(PipelineStatistics).
+  bool has_starboard_decoded_video_frames = false;
+  bool has_starboard_presented_video_frames = false;
+  StarboardPresentedFramesAccuracy starboard_presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kUnknown;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   int64_t audio_memory_usage = 0;
   int64_t video_memory_usage = 0;
@@ -183,6 +205,13 @@ struct MEDIA_EXPORT PipelineStatistics {
 
   // NOTE: frame duration should reflect changes to playback rate.
   base::TimeDelta video_frame_duration_average = kNoTimestamp;
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  // Kept separate from the 1-byte Starboard fields above to avoid extra
+  // alignment padding before 8-byte fields.
+  uint64_t starboard_decoded_video_frames = 0u;
+  uint64_t starboard_presented_video_frames = 0u;
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Note: Keep these fields at the end of the structure, if you move them you
   // need to also update the test ProtoUtilsTest::PipelineStatisticsConversion.
