@@ -1048,8 +1048,9 @@ class Analyzer:
 
   @staticmethod
   def _array_locals(name, type_):
-    """For an array whose elements are not plain, in a PayloadWrite: the
-        variables at each depth, and the indexes of the loops."""
+    """For an array whose elements are not plain, in a WriteParams or a
+        WriteStruct: the variables at each depth, and the indexes of the
+        loops."""
     names = []
     indexes = []
     depth = 0
@@ -1080,8 +1081,9 @@ class Analyzer:
     """R5.18: no two local variables of one function of the C++ glue have
         the same name. `fixed` are the names that the function always has,
         and `members` its parameters, or the fields of its struct. The
-        function is the raw function of an import, or a PayloadWrite, which
-        writes a payload or a struct in one."""
+        function is the raw function of an import, or a WriteParams or a
+        WriteStruct, which writes the parameters or a struct into a
+        payload."""
     taken = {}
     indexes = set()
     for member in members:
@@ -1127,11 +1129,13 @@ class Analyzer:
           fixed = ['result_'] if decl.result is not None else []
           self._check_locals(fixed, decl.params, True, what)
         elif decl.kind in ('export', 'callback type'):
-          # PayloadWrite for its parameters, which fills `header_`. Its own
-          # function has no variable that is named after a parameter.
-          self._check_locals(['header_'], decl.params, False, what)
+          # WriteParams for its parameters, which fills `header_`, and
+          # keeps its address in `header_address_`. Its own function has no
+          # variable that is named after a parameter.
+          self._check_locals(['header_', 'header_address_'], decl.params, False,
+                             what)
         elif decl.kind == 'struct' and not decl.is_plain:
-          # Its PayloadWrite, which fills `guest_`.
+          # Its WriteStruct, which fills `guest_`.
           self._check_locals(['guest_'], decl.fields, False, what)
 
   def _collect_usage(self):

@@ -676,7 +676,7 @@ class CppEmitter:
     if m.is_string(t):
       return ['size_ += PayloadAlign(%s.size());' % value]
     if m.is_indirect_struct(t):
-      return ['size_ += PayloadSize(%s);' % value]
+      return ['size_ += DataSize(%s);' % value]
     if not m.is_var_array(t):
       return []
     element = m.strip(t).element
@@ -692,7 +692,7 @@ class CppEmitter:
 
   def _pair(self, value, t):
     """For a string or an array of plain elements: the expression that
-        appends its bytes to the payload, and gives its offset and count."""
+        appends its bytes to the payload, and gives its address and count."""
     if m.is_string(t):
       return '{writer.AppendString(%s), %s}' % (value, _count(value))
     return '{writer.Append(%s.data(), %s.size_bytes()), %s}' % (value, value,
@@ -701,22 +701,22 @@ class CppEmitter:
   def _write_array(self, value, t, base, depth):
     """Writes an array whose elements are not plain: reserves the elements,
         as they are in memory, and writes each of them, with its data.
-        Returns the statements, and the variable that has the offset of the
+        Returns the statements, and the variable that has the address of the
         elements: `<base>_`, and `<base><n>_` at depth n."""
     element = m.strip(t).element
     array = '%s%s_' % (base, depth if depth else '')
     index = 'i%d_' % depth
     guest_type = _guest_type(element)
-    at = '%s + %s * sizeof(%s)' % (array, index, guest_type)
+    at = '%s + %s * uint32_t{sizeof(%s)}' % (array, index, guest_type)
     item = '%s[%s]' % (value, index)
     lines = [
         'const uint32_t %s = writer.Reserve(%s.size() * sizeof(%s));' %
         (array, value, guest_type),
-        'for (size_t %s = 0; %s < %s.size(); ++%s) {' %
+        'for (uint32_t %s = 0; %s < %s.size(); ++%s) {' %
         (index, index, value, index),
     ]
     if m.is_indirect_struct(element):
-      lines.append('PayloadWrite(writer, %s, %s);' % (at, item))
+      lines.append('WriteStruct(writer, %s, %s);' % (at, item))
     elif m.is_var_array(element) and not m.is_plain(m.strip(element).element):
       inner, inner_array = self._write_array(item, element, base, depth + 1)
       lines += inner
@@ -739,7 +739,7 @@ class CppEmitter:
       place = '%s.%s' % (target, member.name)
       value = 'value.' + member.name
       if m.is_indirect_struct(t):
-        after.append('PayloadWrite(writer, %soffsetof(%s, %s), %s);' %
+        after.append('WriteStruct(writer, %suint32_t{offsetof(%s, %s)}, %s);' %
                      (at, layout, member.name, value))
       elif m.is_string(t) or (m.is_var_array(t) and
                               m.is_plain(m.strip(t).element)):
@@ -753,31 +753,31 @@ class CppEmitter:
     return lines, after
 
   def _struct_payload(self, decl):
-    """PayloadSize and PayloadWrite for an indirect struct that is sent
+    """DataSize and WriteStruct for an indirect struct that is sent
         (R16.41)."""
     name = m.type_name(decl)
     lines = [
         '// The bytes that `value` needs in the data of a payload.',
-        'size_t PayloadSize(const %s& value) {' % name, 'size_t size_ = 0;'
+        'size_t DataSize(const %s& value) {' % name, 'size_t size_ = 0;'
     ]
     for field in decl.fields:
       lines += self._size_lines('value.' + field.name, field.type)
     lines += ['return size_;', '}', '']
-    fill, after = self._write_members('guest_', 'guest::' + name, 'at + ',
+    fill, after = self._write_members('guest_', 'guest::' + name, 'address + ',
                                       decl.fields)
     lines += [
-        '// Writes `value` at the offset `at` of a payload, and its data '
-        'after', '// what the payload has.',
-        'void PayloadWrite(PayloadWriter& writer, size_t at, const %s& value) {'
-        % name,
+        "// Writes `value` at `address`, which is in the guest's memory and "
+        'in a', '// payload, and its data at the end of that payload.',
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const %s& value) {' % name,
         'guest::%s guest_;' % name
     ]
-    return lines + fill + ['writer.Write(at, guest_);'] + after + ['}']
+    return lines + fill + ['writer.Write(address, guest_);'] + after + ['}']
 
   def _params_payload(self, decl):
     """For an export or a callback type with a payload (R16.37): the struct
         of its parameters, the header of its payload, and PayloadSize and
-        PayloadWrite for the parameters."""
+        WriteParams for the parameters."""
     params_name, header_name = _payload_names(decl)
     function = ('Run' + m.type_name(decl)
                 if decl.kind == 'callback type' else m.function_name(decl))
@@ -802,15 +802,22 @@ class CppEmitter:
     for param in decl.params:
       lines += self._size_lines('value.' + param.name, param.type)
     lines += ['return size_;', '}', '']
-    fill, after = self._write_members('header_', header_name, '', decl.params)
+    fill, after = self._write_members('header_', header_name,
+                                      'header_address_ + ', decl.params)
     lines += [
-        '// Writes the payload: the header at its start, and the data after '
-        'it.',
-        'void PayloadWrite(PayloadWriter& writer, const %s& value) {' %
+        '// Writes the parameters into a payload. It makes room for the '
+        'header, which',
+        '// is the first thing in the payload, and then does what '
+        'WriteStruct() does',
+        '// for a struct: it fills the header, with its data after it, and '
+        'writes it.',
+        'void WriteParams(PayloadWriter& writer, const %s& value) {' %
         params_name,
-        '%s header_;' % header_name, 'writer.Reserve(sizeof(header_));'
+        '%s header_;' % header_name,
+        'const uint32_t header_address_ = writer.Reserve(sizeof(header_));'
     ]
-    return lines + fill + ['writer.Write(0, header_);'] + after + ['}']
+    return lines + fill + ['writer.Write(header_address_, header_);'
+                          ] + after + ['}']
 
   def _call_guest(self, decl, env, raw_function, first=()):
     """The body of the function of an export, or of the function that a
@@ -844,24 +851,20 @@ class CppEmitter:
         'const %s params_{%s};' %
         (params_name, ', '.join(param.name for param in decl.params)),
         'const size_t size_ = PayloadSize(params_);',
-        'const base::span<uint8_t> buffer_ = '
-        'instance_->PayloadBuffer(size_);',
-        # The payload fits the buffer that the guest gave: it is written
-        # there now, and the guest calls no take.
-        'if (!buffer_.empty()) {',
-        'PayloadWriter writer_(buffer_);',
-        'PayloadWrite(writer_, params_);',
-        'DCHECK(writer_.end() == size_);',
-    ]
-    lines += tail + ([] if decl.result is not None else ['return;']) + ['}']
-    lines += [
-        "// The payload does not fit the guest's buffer: take writes it, "
-        'during the',
-        '// call.',
+        'if (size_ <= instance_->payload_capacity()) {',
+        "// The payload fits the guest's buffer: it is written there now, "
+        'and the',
+        '// guest calls no take.',
+        'PayloadWriter& writer_ = instance_->StartPayloadWrite();',
+        'WriteParams(writer_, params_);',
+        'DCHECK(writer_.size() == size_);',
+        '} else {',
+        '// It does not fit: take writes it, during the call.',
         'instance_->KeepPayloadForTake(size_, &params_, '
         '[](PayloadWriter& writer_, const void* value_) {',
-        'PayloadWrite(writer_, *static_cast<const %s*>(value_));' % params_name,
+        'WriteParams(writer_, *static_cast<const %s*>(value_));' % params_name,
         '});',
+        '}',
     ]
     return lines + tail
 

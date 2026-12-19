@@ -21,8 +21,8 @@
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 compile_error!("the guest binding is for 32-bit WebAssembly with one thread only");
 
-/// An address and a count, as they are in a payload, where `address` is an
-/// offset from the start of the payload (R13.11).
+/// An address and a count: a string or a variable-length array as it is in
+/// memory (11.3), and so in a payload too (R13.11).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pair {
@@ -31,10 +31,12 @@ pub struct Pair {
 }
 
 // The glue passes a `&str` and a `&[T]` to the host as they are in memory, and
-// the host reads each as an address and then a count (11.3). The Rust language
-// does not promise that layout: it is what the compiler does. So it is checked
-// here, and in the raw files, on values that the compiler lays out. With a
-// compiler that differs, the crate does not compile.
+// the host reads each as an address and then a count (11.3). The host writes
+// them so into a payload too, and the glue reads them there as a `&str` and a
+// `&[T]` (R17.33). The Rust language does not promise that layout: it is what
+// the compiler does. So it is checked here, and in the raw files, on values
+// that the compiler lays out. With a compiler that differs, the crate does
+// not compile.
 #[repr(C)]
 #[allow(dead_code)] // Made by `transmute` only.
 struct Words {

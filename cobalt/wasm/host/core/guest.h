@@ -29,9 +29,9 @@
 // that are aligned to 4. They are the types of the fields of a generated
 // `guest::` struct, and of the elements of an array (R16.10).
 //
-// In a payload the address is an offset from the start of the payload
-// (R13.11): the glue of an export or a callback sets the two members. Host
-// code does not read a payload.
+// In a payload they hold an address of the guest's memory too (R13.11): the
+// glue of an export or a callback sets the two members, with what the
+// PayloadWriter gives. Host code does not read a payload.
 //
 // Host code reads the data that an import receives, in place. It gets these
 // types only inside an import, and reads through them only until that import

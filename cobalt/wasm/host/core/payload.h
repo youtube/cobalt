@@ -29,9 +29,9 @@
 
 // The payload of a call from host to guest (R13.11), as the host writes it:
 // straight into the guest's memory, in the guest's layout. The glue works out
-// the size of a payload first, with the PayloadSize() functions that it has,
-// and then writes it with a PayloadWriter: the header at the start, and the
-// data after it.
+// the size of a payload first, with the PayloadSize() and DataSize()
+// functions that it has, and then writes it with a PayloadWriter: the header
+// at the start, and the data after it.
 //
 // Nothing is kept: a string or an array is copied when it is appended. So
 // what the glue appends has to be valid only while it is appended.
@@ -46,34 +46,70 @@ inline constexpr size_t PayloadAlign(size_t size) {
   return (size + 7) & ~size_t{7};
 }
 
-// Writes one payload. `dst` is where the payload goes, in the guest's memory,
-// and has the size of the payload. A place that is not inside `dst` is a bug
-// of the glue: a CHECK.
+// Writes a payload into the guest's memory.
+//
+// Every place is an address in the guest's memory: what the functions take,
+// what they return, and what a string or an array of the payload holds
+// (R13.11). The guest reads the payload as it is written, and changes nothing
+// in it.
+//
+// The writer has the bytes that the guest has for the payload, where they
+// are on the host now. The memory of a guest can move when it grows: the env
+// tells the writer, with MoveTo(), each time it has asked where the memory
+// is (WasmEnv::RefreshGuestMemory()).
+//
+// The env has one writer for the guest's buffer (13.4), which writes one
+// payload after another there. A payload that does not fit the buffer, and
+// has memory of its own, has a writer of its own.
 class PayloadWriter {
  public:
-  explicit PayloadWriter(base::span<uint8_t> dst) : dst_(dst) {}
-  PayloadWriter(const PayloadWriter&) = delete;
-  PayloadWriter& operator=(const PayloadWriter&) = delete;
+  // A writer with no place to write to: its capacity is 0.
+  PayloadWriter() = default;
+  // A writer for a payload at `address`. `place` is the bytes that the guest
+  // has for it there, as the host has them now.
+  PayloadWriter(base::span<uint8_t> place, uint32_t address)
+      : place_(place), address_(address) {}
+  // The env gives its writer another place with an assignment. A writer is
+  // not copied: the glue passes the one that it is given.
+  PayloadWriter(PayloadWriter&&) = default;
+  PayloadWriter& operator=(PayloadWriter&&) = default;
 
-  // Places `size` bytes, for the caller to fill with Write(). Returns their
-  // offset in the payload. With a size of 0 it places nothing: the offset
-  // then carries no information (R11.7).
-  uint32_t Reserve(size_t size) {
-    const size_t at = end_;
-    end_ += PayloadAlign(size);
-    return static_cast<uint32_t>(at);
+  // Starts another payload in the same place. Nothing of the guest's memory
+  // is changed.
+  void Restart() { size_ = 0; }
+
+  // The guest's memory is at `guest_memory` now: it can have moved, and the
+  // place of the payload with it.
+  void MoveTo(base::span<uint8_t> guest_memory) {
+    place_ = guest_memory.subspan(address_, place_.size());
   }
 
-  // Places a copy of the `size` bytes at `data`. Returns their offset.
+  // How many bytes the guest has for a payload, where the writer writes.
+  size_t capacity() const { return place_.size(); }
+
+  // Places `size` bytes at the end of the payload, for the caller to fill
+  // with Write(). Returns their address. The first bytes that are placed are
+  // the header, so their address is that of the payload. With a size of 0 it
+  // places nothing, and returns the address that the next bytes get: a
+  // multiple of 8, and not 0, which is what an empty string or array has
+  // (R13.11).
+  uint32_t Reserve(size_t size) {
+    const size_t offset = size_;
+    size_ += PayloadAlign(size);
+    return address_ + static_cast<uint32_t>(offset);
+  }
+
+  // Places a copy of the `size` bytes at `data` at the end of the payload.
+  // Returns their address.
   uint32_t Append(const void* data, size_t size) {
-    const size_t at = end_;
-    end_ += PayloadAlign(size);
+    const size_t offset = size_;
+    size_ += PayloadAlign(size);
     if (size != 0) {
-      // SAFETY: subspan() CHECKs that the bytes are inside `dst_`, and the
+      // SAFETY: subspan() CHECKs that the bytes are inside `place_`, and the
       // caller gives `size` bytes at `data`.
-      UNSAFE_BUFFERS(memcpy(dst_.subspan(at, size).data(), data, size));
+      UNSAFE_BUFFERS(memcpy(place_.subspan(offset, size).data(), data, size));
     }
-    return static_cast<uint32_t>(at);
+    return address_ + static_cast<uint32_t>(offset);
   }
 
   // The same for the bytes of a string. `text` must be valid UTF-8 (R6.27):
@@ -84,22 +120,32 @@ class PayloadWriter {
     return Append(text.data(), text.size());
   }
 
-  // Fills bytes that were reserved: `value` goes to `offset`.
+  // Fills bytes that Reserve() placed: `value` goes to `address`, which is
+  // an address that Reserve() gave, or one inside the bytes of it. A payload
+  // that does not fit its place is a bug of the glue: a CHECK, here and in
+  // Append().
   template <typename T>
-  void Write(size_t offset, const T& value) {
+  void Write(uint32_t address, const T& value) {
     static_assert(std::is_trivially_copyable_v<T>);
-    // SAFETY: subspan() CHECKs that the bytes are inside `dst_`.
+    // An address below that of the payload gives an offset that is far too
+    // large.
+    const size_t offset = address - address_;
+    // SAFETY: subspan() CHECKs that the bytes are inside `place_`.
     UNSAFE_BUFFERS(
-        memcpy(dst_.subspan(offset, sizeof(T)).data(), &value, sizeof(T)));
+        memcpy(place_.subspan(offset, sizeof(T)).data(), &value, sizeof(T)));
   }
 
   // How many bytes are placed. When the payload is written, it is the size
   // of the payload.
-  size_t end() const { return end_; }
+  size_t size() const { return size_; }
 
  private:
-  const base::span<uint8_t> dst_;
-  size_t end_ = 0;
+  // The bytes that the guest has for the payload, on the host, and their
+  // address in the guest's memory.
+  base::span<uint8_t> place_;
+  uint32_t address_ = 0;
+  // How many bytes are placed.
+  size_t size_ = 0;
 };
 
 // A function that writes the payload of one call from host to guest.

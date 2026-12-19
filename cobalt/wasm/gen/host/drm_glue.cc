@@ -35,23 +35,23 @@ namespace cobalt::wasm {
 namespace {
 
 // The bytes that `value` needs in the data of a payload.
-size_t PayloadSize(const CobaltDrmKeyInfo& value) {
+size_t DataSize(const CobaltDrmKeyInfo& value) {
   size_t size_ = 0;
   size_ += PayloadAlign(value.key_id.size_bytes());
   return size_;
 }
 
-// Writes `value` at the offset `at` of a payload, and its data after
-// what the payload has.
-void PayloadWrite(PayloadWriter& writer,
-                  size_t at,
-                  const CobaltDrmKeyInfo& value) {
+// Writes `value` at `address`, which is in the guest's memory and in a
+// payload, and its data at the end of that payload.
+void WriteStruct(PayloadWriter& writer,
+                 uint32_t address,
+                 const CobaltDrmKeyInfo& value) {
   guest::CobaltDrmKeyInfo guest_;
   guest_.key_id = {
       writer.Append(value.key_id.data(), value.key_id.size_bytes()),
       static_cast<uint32_t>(value.key_id.size())};
   guest_.status = value.status;
-  writer.Write(at, guest_);
+  writer.Write(address, guest_);
 }
 
 // The parameters of RunCobaltDrmSessionUpdateRequestCallback(), as host code
@@ -92,11 +92,13 @@ size_t PayloadSize(const CobaltDrmSessionUpdateRequestCallbackParams_& value) {
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(PayloadWriter& writer,
-                  const CobaltDrmSessionUpdateRequestCallbackParams_& value) {
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(PayloadWriter& writer,
+                 const CobaltDrmSessionUpdateRequestCallbackParams_& value) {
   CobaltDrmSessionUpdateRequestCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.drm_system = value.drm_system;
   header_.ticket = value.ticket;
   header_.status = value.status;
@@ -111,7 +113,7 @@ void PayloadWrite(PayloadWriter& writer,
       static_cast<uint32_t>(value.content.size())};
   header_.url = {writer.AppendString(value.url),
                  static_cast<uint32_t>(value.url.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void SessionUpdateRequestCallback(Handle drm_system, int32_t ticket,
@@ -141,24 +143,22 @@ void RunCobaltDrmSessionUpdateRequestCallback(
       drm_system,    ticket,     status,  request_type,
       error_message, session_id, content, url};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<const CobaltDrmSessionUpdateRequestCallbackParams_*>(
+                  value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<const CobaltDrmSessionUpdateRequestCallbackParams_*>(
-                value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
@@ -192,11 +192,13 @@ size_t PayloadSize(const CobaltDrmSessionUpdatedCallbackParams_& value) {
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(PayloadWriter& writer,
-                  const CobaltDrmSessionUpdatedCallbackParams_& value) {
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(PayloadWriter& writer,
+                 const CobaltDrmSessionUpdatedCallbackParams_& value) {
   CobaltDrmSessionUpdatedCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.drm_system = value.drm_system;
   header_.ticket = value.ticket;
   header_.status = value.status;
@@ -205,7 +207,7 @@ void PayloadWrite(PayloadWriter& writer,
   header_.session_id = {
       writer.Append(value.session_id.data(), value.session_id.size_bytes()),
       static_cast<uint32_t>(value.session_id.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void SessionUpdatedCallback(Handle drm_system, int32_t ticket,
@@ -226,24 +228,22 @@ void RunCobaltDrmSessionUpdatedCallback(const WasmEnvPtr& env_,
   const CobaltDrmSessionUpdatedCallbackParams_ params_{
       drm_system, ticket, status, error_message, session_id};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<const CobaltDrmSessionUpdatedCallbackParams_*>(
+                  value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<const CobaltDrmSessionUpdatedCallbackParams_*>(
-                value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
@@ -273,29 +273,31 @@ size_t PayloadSize(
   size_ += PayloadAlign(value.session_id.size_bytes());
   size_ += PayloadAlign(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
   for (const auto& e0_ : value.keys) {
-    size_ += PayloadSize(e0_);
+    size_ += DataSize(e0_);
   }
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(
     PayloadWriter& writer,
     const CobaltDrmSessionKeyStatusesChangedCallbackParams_& value) {
   CobaltDrmSessionKeyStatusesChangedCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.drm_system = value.drm_system;
   header_.session_id = {
       writer.Append(value.session_id.data(), value.session_id.size_bytes()),
       static_cast<uint32_t>(value.session_id.size())};
   const uint32_t keys_ =
       writer.Reserve(value.keys.size() * sizeof(guest::CobaltDrmKeyInfo));
-  for (size_t i0_ = 0; i0_ < value.keys.size(); ++i0_) {
-    PayloadWrite(writer, keys_ + i0_ * sizeof(guest::CobaltDrmKeyInfo),
-                 value.keys[i0_]);
+  for (uint32_t i0_ = 0; i0_ < value.keys.size(); ++i0_) {
+    WriteStruct(writer, keys_ + i0_ * uint32_t{sizeof(guest::CobaltDrmKeyInfo)},
+                value.keys[i0_]);
   }
   header_.keys = {keys_, static_cast<uint32_t>(value.keys.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void SessionKeyStatusesChangedCallback(Handle drm_system,
@@ -315,25 +317,23 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
   const CobaltDrmSessionKeyStatusesChangedCallbackParams_ params_{
       drm_system, session_id, keys};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<
+                  const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
+                  value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<
-                const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
-                value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
@@ -366,18 +366,20 @@ size_t PayloadSize(
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(
     PayloadWriter& writer,
     const CobaltDrmServerCertificateUpdatedCallbackParams_& value) {
   CobaltDrmServerCertificateUpdatedCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.drm_system = value.drm_system;
   header_.ticket = value.ticket;
   header_.status = value.status;
   header_.error_message = {writer.AppendString(value.error_message),
                            static_cast<uint32_t>(value.error_message.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void ServerCertificateUpdatedCallback(Handle drm_system,
@@ -398,25 +400,23 @@ void RunCobaltDrmServerCertificateUpdatedCallback(
   const CobaltDrmServerCertificateUpdatedCallbackParams_ params_{
       drm_system, ticket, status, error_message};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<
+                  const CobaltDrmServerCertificateUpdatedCallbackParams_*>(
+                  value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<
-                const CobaltDrmServerCertificateUpdatedCallbackParams_*>(
-                value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
@@ -443,16 +443,18 @@ size_t PayloadSize(const CobaltDrmSessionClosedCallbackParams_& value) {
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(PayloadWriter& writer,
-                  const CobaltDrmSessionClosedCallbackParams_& value) {
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(PayloadWriter& writer,
+                 const CobaltDrmSessionClosedCallbackParams_& value) {
   CobaltDrmSessionClosedCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.drm_system = value.drm_system;
   header_.session_id = {
       writer.Append(value.session_id.data(), value.session_id.size_bytes()),
       static_cast<uint32_t>(value.session_id.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void SessionClosedCallback(Handle drm_system,
@@ -468,23 +470,22 @@ void RunCobaltDrmSessionClosedCallback(const WasmEnvPtr& env_,
   DCHECK(instance_->BeginExport());
   const CobaltDrmSessionClosedCallbackParams_ params_{drm_system, session_id};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<const CobaltDrmSessionClosedCallbackParams_*>(
+                  value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<const CobaltDrmSessionClosedCallbackParams_*>(value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }

@@ -90,16 +90,18 @@ size_t PayloadSize(const CobaltPlayerErrorCallbackParams_& value) {
   return size_;
 }
 
-// Writes the payload: the header at its start, and the data after it.
-void PayloadWrite(PayloadWriter& writer,
-                  const CobaltPlayerErrorCallbackParams_& value) {
+// Writes the parameters into a payload. It makes room for the header, which
+// is the first thing in the payload, and then does what WriteStruct() does
+// for a struct: it fills the header, with its data after it, and writes it.
+void WriteParams(PayloadWriter& writer,
+                 const CobaltPlayerErrorCallbackParams_& value) {
   CobaltPlayerErrorCallbackHeader_ header_;
-  writer.Reserve(sizeof(header_));
+  const uint32_t header_address_ = writer.Reserve(sizeof(header_));
   header_.player = value.player;
   header_.error = value.error;
   header_.message = {writer.AppendString(value.message),
                      static_cast<uint32_t>(value.message.size())};
-  writer.Write(0, header_);
+  writer.Write(header_address_, header_);
 }
 
 // typedef void ErrorCallback(Handle player, Error error, string message);
@@ -115,23 +117,21 @@ void RunCobaltPlayerErrorCallback(const WasmEnvPtr& env_,
   DCHECK(instance_->BeginExport());
   const CobaltPlayerErrorCallbackParams_ params_{player, error, message};
   const size_t size_ = PayloadSize(params_);
-  const base::span<uint8_t> buffer_ = instance_->PayloadBuffer(size_);
-  if (!buffer_.empty()) {
-    PayloadWriter writer_(buffer_);
-    PayloadWrite(writer_, params_);
-    DCHECK(writer_.end() == size_);
-    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
-    DCHECK(!env_ || instance_->EndExport());
-    return;
+  if (size_ <= instance_->payload_capacity()) {
+    // The payload fits the guest's buffer: it is written there now, and the
+    // guest calls no take.
+    PayloadWriter& writer_ = instance_->StartPayloadWrite();
+    WriteParams(writer_, params_);
+    DCHECK(writer_.size() == size_);
+  } else {
+    // It does not fit: take writes it, during the call.
+    instance_->KeepPayloadForTake(
+        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
+          WriteParams(
+              writer_,
+              *static_cast<const CobaltPlayerErrorCallbackParams_*>(value_));
+        });
   }
-  // The payload does not fit the guest's buffer: take writes it, during the
-  // call.
-  instance_->KeepPayloadForTake(
-      size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-        PayloadWrite(
-            writer_,
-            *static_cast<const CobaltPlayerErrorCallbackParams_*>(value_));
-      });
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
   DCHECK(!env_ || instance_->EndExport());
 }
