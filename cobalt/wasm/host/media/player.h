@@ -179,9 +179,12 @@ class Player final : public WasmResource,
   // which is_valid() says. `output_mode` is punch-out, the one that the
   // first version has: the caller has checked it.
   // `experimental_features` are those that Starboard makes the player with:
-  // they are the guest's, and are read only in the constructor. If is_valid()
-  // is true, the caller gives the object to that env at once, with
-  // AddResource().
+  // they are the guest's, and are read only in the constructor. The
+  // constructor reads the strings and the arrays of the guest here. If one
+  // is not in the guest's memory, that is a fault: `env` is null from then
+  // on, no player is made, and is_valid() is false. If is_valid() is true,
+  // `env` is not null, and the caller gives the object to that env at once,
+  // with AddResource().
   Player(const WasmEnvPtr& env,
          base::WeakPtr<BufferStore> store,
          SbDrmSystem sb_drm_system,

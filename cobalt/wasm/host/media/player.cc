@@ -463,6 +463,15 @@ Player::Player(const WasmEnvPtr& env,
   ToSbMediaVideoStreamInfo(video_info, &param.video_stream_info);
   param.output_mode = static_cast<SbPlayerOutputMode>(output_mode);
   SetExperimentalFeaturesForCurrentThread(experimental_features);
+  // What the guest gave is read by now: the strings and the arrays of the
+  // stream infos, and the keys of the features. If one of them is not inside
+  // the guest's memory, that read has reported a fault: the instance is dead,
+  // `env` is null, and Starboard is not asked for a player. The caller then
+  // does not give the object to the env, which it could not reach.
+  if (!env) {
+    LOG(ERROR) << "player: the instance is dead.";
+    return;
+  }
   // No window, and no graphics context provider: only decode-to-texture
   // needs one. Starboard can call back before this returns: a callback only
   // posts a task, which runs after the constructor.
