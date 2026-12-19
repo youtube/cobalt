@@ -35,6 +35,11 @@ using std::placeholders::_2;
 
 const int64_t kSeekTimeoutRetryInterval = 25'000;  // 25ms
 
+// Once the preroll timeout has expired with Media.VideoPrerollTimeoutFrameCount
+// set, the number of polls in a row that find the same number of decoded
+// frames before preroll ends with those frames.
+const int kMaxStalledPolls = 2;
+
 }  // namespace
 
 VideoRendererImpl::VideoRendererImpl(
@@ -56,7 +61,12 @@ VideoRendererImpl::VideoRendererImpl(
       enable_video_renderer_vsp_adjustment_(experimental_features.GetBool(
           kMediaEnableVideoRendererVspAdjustment)),
       enable_trivial_optimizations_(
-          experimental_features.GetBool(kMediaEnableTrivialOptimizations)) {
+          experimental_features.GetBool(kMediaEnableTrivialOptimizations)),
+      preroll_timeout_frame_count_(std::max(
+          0,
+          experimental_features.Get(kMediaVideoPrerollTimeoutFrameCount)
+              .value_or(0))),
+      preroll_timeout_min_frames_(std::max(1, preroll_timeout_frame_count_)) {
   SB_CHECK(decoder_);
   SB_CHECK(algorithm_);
   SB_DCHECK_GT(decoder_->GetMaxNumberOfCachedFrames(), 1U);
@@ -79,6 +89,10 @@ VideoRendererImpl::VideoRendererImpl(
                  << ", min_decoded_frames=" << *min_decoded_frames_ << "}";
   } else {
     SB_LOG(INFO) << "VideoRendererImpl is created: using default preroll logic";
+  }
+  if (preroll_timeout_frame_count_ > 0) {
+    SB_LOG(INFO) << "video_preroll_timeout_frame_count is set to "
+                 << preroll_timeout_frame_count_ << ".";
   }
 }
 
@@ -144,7 +158,8 @@ void VideoRendererImpl::WriteSamples(const InputBuffers& input_buffers) {
   if (!first_input_written_) {
     first_input_written_ = true;
 #if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
-    first_input_written_at_ = CurrentMonotonicTime();
+    first_input_written_at_.store(CurrentMonotonicTime(),
+                                  std::memory_order_relaxed);
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
   }
 
@@ -239,6 +254,10 @@ void VideoRendererImpl::Seek(int64_t seek_to_time) {
   // After decoder_->Reset(), OnDecoderStatus() won't be called before another
   // WriteSample().  So it is safe to modify |seeking_to_time_| here.
   seeking_to_time_ = std::max<int64_t>(seek_to_time, 0);
+  preroll_timeout_expired_.store(false);
+  seek_timeout_calls_ = 0;
+  stalled_polls_ = 0;
+  stalled_polls_frames_ = 0;
   seeking_.store(true);
   input_buffers_sent_.store(0);
   end_of_stream_written_.store(false);
@@ -250,16 +269,26 @@ void VideoRendererImpl::Seek(int64_t seek_to_time) {
   pending_input_buffers_.clear();
   pending_end_of_stream_ = false;
 
+  // -1 if the preroll has no deadline.
+  [[maybe_unused]] int64_t preroll_timeout_ms = -1;
   if (auto preroll_deadline_us = decoder_->GetPrerollDeadlineUs()) {
     const int64_t delay_us =
         std::max<int64_t>(0, *preroll_deadline_us - CurrentMonotonicTime());
+    preroll_timeout_ms = delay_us / 1'000;
     Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this), delay_us);
   }
+#if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
+  seek_started_at_.store(CurrentMonotonicTime(), std::memory_order_relaxed);
+  SB_LOG(INFO) << "Video preroll timer armed at seek: timeout(msec)="
+               << preroll_timeout_ms;
+#endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
 
   std::scoped_lock lock(decoder_frames_mutex_, sink_frames_mutex_);
   decoder_frames_.clear();
   sink_frames_.clear();
   number_of_frames_.store(0);
+  stalled_polls_generation_ =
+      frames_generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
 
 #if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
   buffering_state_ = kWaitForBuffer;
@@ -348,6 +377,7 @@ void VideoRendererImpl::OnDecoderStatus(
     decoder_frames_.clear();
     sink_frames_.clear();
     number_of_frames_.store(0);
+    frames_generation_.fetch_add(1, std::memory_order_release);
     return;
   }
 
@@ -404,14 +434,29 @@ void VideoRendererImpl::OnDecoderStatus(
 
     if (should_call_preroll_cb) {
 #if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
+      const int64_t now = CurrentMonotonicTime();
+      const int64_t first_input_at =
+          first_input_written_at_.load(std::memory_order_relaxed);
+      const int64_t seek_at = seek_started_at_.load(std::memory_order_relaxed);
       SB_LOG(INFO) << "Video preroll complete: elapsed(msec)="
-                   << FormatWithDigitSeparators(
-                          (CurrentMonotonicTime() - first_input_written_at_) /
-                          1'000)
+                   << FormatWithDigitSeparators((now - first_input_at) / 1'000)
+                   << ", elapsed_since_seek(msec)=" << (now - seek_at) / 1'000
                    << ", input_buffers_sent=" << input_buffers_sent_.load()
                    << ", decoded_frames=" << number_of_frames_.load();
 #endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
       Schedule(prerolled_cb_);
+    } else if (preroll_timeout_frame_count_ > 0 &&
+               preroll_timeout_expired_.load() && seeking_.load()) {
+      // The preroll timeout has expired without enough frames.  End preroll
+      // on this frame instead of waiting for the next poll in
+      // OnSeekTimeout().  The poll goes on, and whichever comes first ends
+      // preroll, as both go through |seeking_|.
+      const int decoded_frames = number_of_frames_.load();
+      if (decoded_frames >= preroll_timeout_min_frames_ &&
+          seeking_.exchange(false)) {
+        LogPrerollTimeout("event", decoded_frames);
+        Schedule(prerolled_cb_);
+      }
     }
   }
 
@@ -494,19 +539,83 @@ void VideoRendererImpl::Render(VideoRendererSink::DrawFrameCB draw_frame_cb) {
 
 void VideoRendererImpl::OnSeekTimeout() {
   SB_CHECK(BelongsToCurrentThread());
-  if (number_of_frames_.load() > 0) {
+  // The first call since the seek is made when the timeout expires, the later
+  // ones are polls.
+  const bool is_poll = seek_timeout_calls_ > 0;
+  ++seek_timeout_calls_;
+  const char* path = is_poll ? "poll" : "timer";
+
+  const bool ends_on_decoded_frame = preroll_timeout_frame_count_ > 0;
+  int decoded_frames = number_of_frames_.load();
+  if (ends_on_decoded_frame && decoded_frames < preroll_timeout_min_frames_) {
+    // From now on OnDecoderStatus() ends preroll when enough frames are
+    // decoded.  A frame may have been decoded between the read above and the
+    // store below, and OnDecoderStatus() would not have acted on it, so read
+    // the number of frames again.
+    preroll_timeout_expired_.store(true);
+    decoded_frames = number_of_frames_.load();
+  }
+
+  bool end_preroll = decoded_frames >= preroll_timeout_min_frames_;
+  if (ends_on_decoded_frame && !end_preroll &&
+      ShouldStopWaitingForFrames(is_poll, decoded_frames)) {
+    // No new frame has come for a while.  Don't wait for more any longer.
+    end_preroll = true;
+    path = "fallback";
+  }
+
+  if (end_preroll) {
     if (seeking_.exchange(false)) {
-#if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
-      SB_LOG(INFO) << "Video preroll timeout:"
-                   << " input_buffers_sent=" << input_buffers_sent_.load()
-                   << ", decoded_frames=" << number_of_frames_.load();
-#endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
+      LogPrerollTimeout(path, decoded_frames);
       Schedule(prerolled_cb_);
     }
   } else if (seeking_.load()) {
+    // The poll is always kept, so preroll never depends on OnDecoderStatus()
+    // alone once the timeout has expired.
     Schedule(std::bind(&VideoRendererImpl::OnSeekTimeout, this),
              kSeekTimeoutRetryInterval);
   }
+}
+
+bool VideoRendererImpl::ShouldStopWaitingForFrames(bool is_poll,
+                                                   int decoded_frames) {
+  SB_DCHECK(BelongsToCurrentThread());
+  const uint64_t generation =
+      frames_generation_.load(std::memory_order_acquire);
+  if (generation != stalled_polls_generation_) {
+    stalled_polls_generation_ = generation;
+    stalled_polls_ = 0;
+    stalled_polls_frames_ = 0;
+  }
+  if (decoded_frames != stalled_polls_frames_) {
+    // A frame has come since the last call.
+    stalled_polls_frames_ = decoded_frames;
+    stalled_polls_ = 0;
+  }
+  // Preroll never ends without a frame.
+  if (decoded_frames == 0) {
+    return false;
+  }
+  // True once no new frame has come for |kMaxStalledPolls| polls.
+  return is_poll && ++stalled_polls_ >= kMaxStalledPolls;
+}
+
+void VideoRendererImpl::LogPrerollTimeout(const char* path,
+                                          int decoded_frames) {
+#if SB_PLAYER_FILTER_ENABLE_STATE_CHECK
+  // -1 if no input has been written since the seek.
+  const int64_t now = CurrentMonotonicTime();
+  const int64_t seek_at = seek_started_at_.load(std::memory_order_relaxed);
+  const int64_t first_input_at =
+      first_input_written_at_.load(std::memory_order_relaxed);
+  SB_LOG(INFO) << "Video preroll timeout: elapsed_since_seek(msec)="
+               << (now - seek_at) / 1'000
+               << ", elapsed_since_first_input(msec)="
+               << (first_input_at < seek_at ? -1
+                                            : (now - first_input_at) / 1'000)
+               << ", input_buffers_sent=" << input_buffers_sent_.load()
+               << ", decoded_frames=" << decoded_frames << ", path=" << path;
+#endif  // SB_PLAYER_FILTER_ENABLE_STATE_CHECK
 }
 
 void VideoRendererImpl::WritePendingInputs() {

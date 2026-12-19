@@ -306,6 +306,14 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaVideoDecoderInitialPrerollCount(
         "Media.VideoDecoderInitialPrerollCount");
 
+// The number of decoded frames that ends video preroll once the preroll
+// timeout of the video decoder has expired.  With N >= 1, preroll ends as soon
+// as N frames are decoded, or with fewer if no new frame comes for about
+// 50 ms.  When unset or <= 0, a poll every 25 ms ends preroll when it finds a
+// decoded frame.
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaVideoPrerollTimeoutFrameCount("Media.VideoPrerollTimeoutFrameCount");
+
 inline constexpr ExperimentalFeatureKey<int>
     kMediaVideoRendererMinDecodedFrames("Media.VideoRendererMinDecodedFrames");
 
