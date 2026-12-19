@@ -29,6 +29,7 @@ assert(is_starboard_toolchain)
 config("starboard_platform_libs") {
   libs = [
     "EGL",
+    "GLESv2",
     "OpenSLES",
     "mediandk",
   ]
@@ -467,7 +468,7 @@ static_library("test_support") {
     "//starboard/shared/starboard:features_test_util",
     "//testing/gmock",
     "//testing/gtest",
-    "//third_party/jni_zero:jni_zero",
+    "//third_party/jni_zero",
   ]
 
   sources = [

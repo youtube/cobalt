@@ -186,6 +186,7 @@ extern const base::FeatureParam<int> kCobaltMemoryPressureBudgetMBParam;
 extern const base::FeatureParam<int>
     kCobaltMemoryPressurePollIntervalSecondsParam;
 
+<<<<<<< ours
 // Cooldown period in seconds before re-notifying listeners of sustained
 // pressure.
 extern const base::FeatureParam<int> kCobaltMemoryPressureCooldownSecondsParam;
@@ -195,6 +196,8 @@ extern const base::FeatureParam<int> kCobaltMemoryPressureCooldownSecondsParam;
 // that costs Mojo round trips to the browser UI thread on every request.
 BASE_DECLARE_FEATURE(kCobaltSkipTrustedHeaderClient);
 
+=======
+>>>>>>> theirs
 // Runs H5vccPlatformServiceManager and PlatformService Mojo receivers on a
 // dedicated CobaltPlatformService thread instead of the browser UI thread.
 BASE_DECLARE_FEATURE(kCobaltPlatformServicesOffUiThread);
