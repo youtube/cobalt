@@ -19,10 +19,12 @@
 #include <string_view>
 #include <vector>
 
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/path_service.h"
+#include "base/strings/string_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
@@ -134,7 +136,9 @@ TEST_F(SkFontMgrCobaltTest, FontStylesWeightAndItalic) {
       font_mgr_->matchFamilyStyle("sans-serif", SkFontStyle::Italic()));
   ASSERT_TRUE(italic != nullptr);
   EXPECT_TRUE(italic->isItalic());
+}
 
+TEST_F(SkFontMgrCobaltTest, CursiveBold) {
   // Test Bold for cursive (Dancing Script)
   sk_sp<SkTypeface> cursive_bold(
       font_mgr_->matchFamilyStyle("cursive", SkFontStyle::Bold()));
@@ -301,6 +305,103 @@ TEST_F(SkFontMgrCobaltTest, LimitedFontPackageLastResortFallbackSimulation) {
   SkString resolved_family;
   fallback_typeface->getFamilyName(&resolved_family);
   EXPECT_STREQ(resolved_family.c_str(), "sans-serif");
+}
+
+// Creates a font manager from `fonts_xml`, with every "$FONT" in it replaced
+// by the name of a WOFF2 font installed in the system fonts directory. Returns
+// null if there is none.
+sk_sp<SkFontMgr_Cobalt> CreateFontMgrWithInstalledFont(
+    const base::ScopedTempDir& config_dir,
+    std::string fonts_xml) {
+  base::FilePath font_files_dir;
+  if (!base::PathService::Get(base::DIR_SYSTEM_FONTS, &font_files_dir)) {
+    return nullptr;
+  }
+
+  base::FileEnumerator enumerator(font_files_dir, /*recursive=*/false,
+                                  base::FileEnumerator::FILES,
+                                  FILE_PATH_LITERAL("*.woff2"));
+  base::FilePath font = enumerator.Next();
+  if (font.empty()) {
+    return nullptr;
+  }
+
+  base::ReplaceSubstringsAfterOffset(&fonts_xml, 0, "$FONT",
+                                     font.BaseName().value());
+  EXPECT_TRUE(base::WriteFile(
+      config_dir.GetPath().Append(FILE_PATH_LITERAL("fonts.xml")), fonts_xml));
+
+  skia_private::TArray<SkString, true> default_families;
+  default_families.push_back(SkString("sans-serif"));
+  return sk_make_sp<SkFontMgr_Cobalt>(config_dir.GetPath().value().c_str(),
+                                      font_files_dir.value().c_str(), "", "",
+                                      default_families);
+}
+
+TEST_F(SkFontMgrCobaltTest, AliasesDifferingOnlyInCaseKeepFamily) {
+  // Family names are case-insensitive, so "Sans" and "sans" are the same alias
+  // of "sans-serif". That must not drop the family, which the names refer to.
+  base::ScopedTempDir temp_config_dir;
+  ASSERT_TRUE(temp_config_dir.CreateUniqueTempDir());
+  static constexpr char kFontsXml[] =
+      R"xml(<?xml version="1.0" encoding="utf-8"?>
+<familyset version="1">
+  <family name="sans-serif">
+    <font weight="400" style="normal">$FONT</font>
+  </family>
+  <alias name="sans" to="sans-serif" />
+  <alias name="Sans" to="sans-serif" />
+  <family name="monospace">
+    <font weight="400" style="normal">$FONT</font>
+  </family>
+</familyset>
+)xml";
+  sk_sp<SkFontMgr_Cobalt> font_mgr =
+      CreateFontMgrWithInstalledFont(temp_config_dir, kFontsXml);
+  ASSERT_TRUE(font_mgr) << "No WOFF2 font is installed.";
+
+  for (const char* family : {"sans-serif", "sans", "Sans"}) {
+    sk_sp<SkTypeface> typeface =
+        font_mgr->matchFamilyStyle(family, SkFontStyle());
+    ASSERT_TRUE(typeface != nullptr) << family;
+    SkString family_name;
+    typeface->getFamilyName(&family_name);
+    EXPECT_STREQ(family_name.c_str(), "sans-serif") << family;
+  }
+}
+
+TEST_F(SkFontMgrCobaltTest, FamilyWithDuplicateNameIsSkipped) {
+  // The second family reuses the name "sans-serif" through an alias, so it is
+  // skipped and none of its family or font face names resolve.
+  base::ScopedTempDir temp_config_dir;
+  ASSERT_TRUE(temp_config_dir.CreateUniqueTempDir());
+  static constexpr char kFontsXml[] =
+      R"xml(<?xml version="1.0" encoding="utf-8"?>
+<familyset version="1">
+  <family name="sans-serif">
+    <font weight="400" style="normal">$FONT</font>
+  </family>
+  <family name="serif">
+    <font weight="400" style="normal" font_name="Serif Regular"
+          postscript_name="Serif-Regular">$FONT</font>
+  </family>
+  <alias name="sans-serif" to="serif" />
+</familyset>
+)xml";
+  sk_sp<SkFontMgr_Cobalt> font_mgr =
+      CreateFontMgrWithInstalledFont(temp_config_dir, kFontsXml);
+  ASSERT_TRUE(font_mgr) << "No WOFF2 font is installed.";
+
+  sk_sp<SkTypeface> typeface =
+      font_mgr->matchFamilyStyle("sans-serif", SkFontStyle());
+  ASSERT_TRUE(typeface != nullptr);
+  SkString family_name;
+  typeface->getFamilyName(&family_name);
+  EXPECT_STREQ(family_name.c_str(), "sans-serif");
+
+  EXPECT_EQ(font_mgr->matchFamilyStyle("serif", SkFontStyle()), nullptr);
+  EXPECT_EQ(font_mgr->MatchFaceName("Serif Regular"), nullptr);
+  EXPECT_EQ(font_mgr->MatchFaceName("Serif-Regular"), nullptr);
 }
 
 // Returns the bounds of the glyph for 'A' in |typeface|, with or without
