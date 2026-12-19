@@ -19,7 +19,9 @@
 #include "base/threading/thread_local_storage.h"
 #include "build/build_config.h"
 #include "components/url_formatter/spoof_checks/skeleton_generator.h"
-#include "components/url_formatter/spoof_checks/top_domains/domains-trie.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "components/url_formatter/spoof_checks/top_domains/domains-trie.h"  // nogncheck
+#endif
 #include "net/base/lookup_string_in_fixed_set.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/extras/preload_data/decoder.h"
@@ -161,9 +163,14 @@ constexpr std::u16string_view kAllowedWholeScriptConfusableWords[] = {
     u"укроп", u"сахарок", u"покраска", u"театр", u"астро", u"пхукет"};
 
 IDNSpoofChecker::HuffmanTrieParams& GetTrieParams() {
+#if BUILDFLAG(IS_COBALT)
+  static base::NoDestructor<IDNSpoofChecker::HuffmanTrieParams> params(
+      IDNSpoofChecker::HuffmanTrieParams{{}, {}, 0, 0});
+#else
   static base::NoDestructor<IDNSpoofChecker::HuffmanTrieParams> params{
       kTopDomainsHuffmanTree, kTopDomainsTrie, kTopDomainsTrieBits,
       kTopDomainsRootPosition};
+#endif  // BUILDFLAG(IS_COBALT)
   return *params;
 }
 
@@ -647,6 +654,11 @@ TopDomainEntry IDNSpoofChecker::LookupSkeletonInTopDomains(
   // There are no other guarantees about a skeleton string such as not including
   // a dot. Skeleton of certain characters are dots (e.g. "۰" (U+06F0)).
   IDNSpoofChecker::HuffmanTrieParams& trie_params = GetTrieParams();
+#if BUILDFLAG(IS_COBALT)
+  if (trie_params.trie.empty()) {
+    return TopDomainEntry();
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   TopDomainPreloadDecoder preload_decoder(
       trie_params.huffman_tree, trie_params.trie, trie_params.trie_bits,
       trie_params.trie_root_position);
@@ -837,9 +849,13 @@ void IDNSpoofChecker::SetTrieParamsForTesting(
 
 // static
 void IDNSpoofChecker::RestoreTrieParamsForTesting() {
+#if BUILDFLAG(IS_COBALT)
+  GetTrieParams() = HuffmanTrieParams{{}, {}, 0, 0};
+#else
   GetTrieParams() =
       HuffmanTrieParams{kTopDomainsHuffmanTree, kTopDomainsTrie,
                         kTopDomainsTrieBits, kTopDomainsRootPosition};
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 }  // namespace url_formatter
