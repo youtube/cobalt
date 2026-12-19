@@ -167,7 +167,6 @@ ExoPlayerBridge::ExoPlayerBridge(
     return;
   }
 
-  tunneled_playback_enabled_ = should_enable_tunneled_playback;
   j_exoplayer_bridge_.Reset(j_exoplayer_bridge);
 }
 
@@ -192,13 +191,9 @@ ExoPlayerBridge::~ExoPlayerBridge() {
     return;
   }
 
-  // A non-tunneled playback without a provider, which is not expected in
-  // production, leaves the surface as is.
-  if (tunneled_playback_enabled_) {
-    ResetVideoSurface();
-  } else if (decode_target_graphics_context_provider_) {
-    CleanUpVideoSurface(decode_target_graphics_context_provider_);
-  }
+  // Clean up the surface via GL for both tunneled and non-tunneled playbacks
+  // instead of recreating it (http://b/596131291).
+  CleanUpVideoSurface(decode_target_graphics_context_provider_);
 }
 
 void ExoPlayerBridge::Seek(int64_t timestamp) {
