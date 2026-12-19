@@ -1,0 +1,30 @@
+name: pr-text-hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  check-pr-text:
+    name: Public Text Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout hygiene checker
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: |
+            cobalt/tools/pr_hygiene
+      - name: Scan PR title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ -f cobalt/tools/pr_hygiene/check_public_text.py ]; then
+            python3 cobalt/tools/pr_hygiene/check_public_text.py \
+              --github-warnings \
+              --text "$PR_TITLE" \
+              --text "$PR_BODY"
+          fi

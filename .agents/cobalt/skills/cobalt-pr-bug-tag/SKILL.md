@@ -54,3 +54,4 @@ CONV=77dc1de4-dd7c-479a-9937-22c955c12d6a
 ## Critical Rules
 - **Never place tag lines at the top**: All metadata tags (`Bug:`, `TAG=`, `CONV=`) MUST be on separate lines at the very end of the description block.
 - **Do not invent Bug IDs**: Never hallucinate or guess a numerical ID. If unsure, verify with the user.
+- **Keep descriptions minimal and neutral**: Follow `cobalt-public-pr-hygiene` — put internal context in the bug rather than the PR/commit, and run `cobalt/tools/pr_hygiene/check_public_text.py` before uploading.
