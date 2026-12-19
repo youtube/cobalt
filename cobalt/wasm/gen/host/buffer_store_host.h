@@ -55,12 +55,17 @@ using CobaltBufferStoreBufferId = uint32_t;
 // Not the id of a buffer.
 inline constexpr uint32_t COBALT_BUFFER_STORE_INVALID_BUFFER_ID = 0;
 
-namespace guest {
-
 // A buffer that the app adds.
 struct CobaltBufferStoreBuffer {
   // The bytes of the buffer. The store copies them in add_buffers(): the app
   // can free its data when the call returns.
+  base::span<const uint8_t> data;
+};
+
+namespace guest {
+
+// `CobaltBufferStoreBuffer` as it is in the guest's memory and in a payload.
+struct CobaltBufferStoreBuffer {
   span<const uint8_t> data;
 };
 static_assert(sizeof(CobaltBufferStoreBuffer) == 8 &&

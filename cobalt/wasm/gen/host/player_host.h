@@ -190,13 +190,20 @@ static_assert(offsetof(CobaltPlayerInfo, dropped_video_frames) == 52);
 static_assert(offsetof(CobaltPlayerInfo, corrupted_video_frames) == 56);
 static_assert(offsetof(CobaltPlayerInfo, playback_rate) == 64);
 
-namespace guest {
-
 // A setting of the platform that is tried out, for one player: an
 // experimental feature. `key` is its name, such as
 // "Media.EnableFlushDuringSeek": the names are those of the platform, and
 // they come and go with its versions. `value` is 1 to turn on a feature that
 // is on or off, and else the number of the feature.
+struct CobaltPlayerExperimentalFeature {
+  std::string_view key;
+  int64_t value;
+};
+
+namespace guest {
+
+// `CobaltPlayerExperimentalFeature` as it is in the guest's memory and in a
+// payload.
 struct CobaltPlayerExperimentalFeature {
   string_view key;
   alignas(8) int64_t value;
@@ -225,9 +232,15 @@ inline constexpr bool IsValid(CobaltPlayerSampleSideDataType value) {
   return false;
 }
 
+// Side data of a video sample: binary data that comes with it.
+struct CobaltPlayerSampleSideData {
+  CobaltPlayerSampleSideDataType side_data_type;
+  base::span<const uint8_t> data;
+};
+
 namespace guest {
 
-// Side data of a video sample: binary data that comes with it.
+// `CobaltPlayerSampleSideData` as it is in the guest's memory and in a payload.
 struct CobaltPlayerSampleSideData {
   CobaltPlayerSampleSideDataType side_data_type;
   span<const uint8_t> data;
@@ -237,19 +250,32 @@ static_assert(sizeof(CobaltPlayerSampleSideData) == 12 &&
 static_assert(offsetof(CobaltPlayerSampleSideData, side_data_type) == 0);
 static_assert(offsetof(CobaltPlayerSampleSideData, data) == 4);
 
+}  // namespace guest
+
 // An audio sample: a whole audio frame.
 struct CobaltPlayerAudioSample {
   // The buffer that has the data of the sample, in the buffer store of the
   // player.
   CobaltBufferStoreBufferId buffer;
   // The timestamp of the sample, in microseconds.
-  alignas(8) int64_t timestamp;
+  int64_t timestamp;
   // How much of the sample is not played, at its start and at its end, in
   // microseconds.
-  alignas(8) int64_t discarded_duration_from_front;
-  alignas(8) int64_t discarded_duration_from_back;
+  int64_t discarded_duration_from_front;
+  int64_t discarded_duration_from_back;
   // What decrypts the sample: one element if the sample is encrypted, and
   // none if it is not.
+  base::span<const CobaltDrmSampleInfo> drm_info;
+};
+
+namespace guest {
+
+// `CobaltPlayerAudioSample` as it is in the guest's memory and in a payload.
+struct CobaltPlayerAudioSample {
+  CobaltBufferStoreBufferId buffer;
+  alignas(8) int64_t timestamp;
+  alignas(8) int64_t discarded_duration_from_front;
+  alignas(8) int64_t discarded_duration_from_back;
   span<const CobaltDrmSampleInfo> drm_info;
 };
 static_assert(sizeof(CobaltPlayerAudioSample) == 40 &&
@@ -262,21 +288,34 @@ static_assert(offsetof(CobaltPlayerAudioSample, discarded_duration_from_back) ==
               24);
 static_assert(offsetof(CobaltPlayerAudioSample, drm_info) == 32);
 
+}  // namespace guest
+
 // A video sample: a sequence of whole NAL units.
 struct CobaltPlayerVideoSample {
   // The buffer that has the data of the sample, in the buffer store of the
   // player.
   CobaltBufferStoreBufferId buffer;
   // The timestamp of the sample, in microseconds.
-  alignas(8) int64_t timestamp;
+  int64_t timestamp;
   // Whether the sample is a key frame. An AVC key frame starts with the SPS
   // and PPS NAL units.
   bool is_key_frame;
   // The side data of the sample: one element if the sample has side data,
   // and none if it has not. The player copies it in write_video_samples().
-  span<const CobaltPlayerSampleSideData> side_data;
+  base::span<const CobaltPlayerSampleSideData> side_data;
   // What decrypts the sample: one element if the sample is encrypted, and
   // none if it is not.
+  base::span<const CobaltDrmSampleInfo> drm_info;
+};
+
+namespace guest {
+
+// `CobaltPlayerVideoSample` as it is in the guest's memory and in a payload.
+struct CobaltPlayerVideoSample {
+  CobaltBufferStoreBufferId buffer;
+  alignas(8) int64_t timestamp;
+  bool is_key_frame;
+  span<const CobaltPlayerSampleSideData> side_data;
   span<const CobaltDrmSampleInfo> drm_info;
 };
 static_assert(sizeof(CobaltPlayerVideoSample) == 40 &&

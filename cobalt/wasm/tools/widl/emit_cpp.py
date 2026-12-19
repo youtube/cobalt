@@ -335,11 +335,6 @@ class CppEmitter:
         lines = lines[1:]
       if lines:
         previous = decl.kind
-      # The `guest::` structs of declarations that follow each other share
-      # one namespace block.
-      if body[-1:] == [_GUEST_CLOSE] and lines[:2] == ['', _GUEST_OPEN]:
-        body = body[:-2]
-        lines = lines[2:]
       body += lines
     if not interface.is_runtime:
       for decls, title in ((interface.imports,
@@ -477,11 +472,13 @@ class CppEmitter:
     return lines
 
   def _indirect_struct(self, decl, doc):
-    """An indirect struct (R16.9). Its `guest::` struct has the layout of
-        Part III: host code reads it in the guest's memory, and the glue
-        writes it in a payload. If an export or a callback sends the struct,
-        the struct that host code fills comes first: it has views of the
-        host's data, and no layout that matters."""
+    """An indirect struct (R16.9): two structs. The struct that host code
+        fills comes first: it has views of the host's data, and no layout
+        that matters. The glue writes it in a payload, for an export or a
+        callback, and host code can fill it with what it has read of the
+        guest's struct. Its `guest::` struct has the layout of Part III:
+        host code reads it in the guest's memory, and the glue writes it in
+        a payload."""
     name = m.type_name(decl)
 
     def host_member(field):
@@ -490,16 +487,14 @@ class CppEmitter:
     def guest_member(field):
       return _member(_guest_type(field.type, prefix=''), field.type, field.name)
 
-    lines = []
-    if decl.is_sent:
-      lines = self._struct(decl, doc, host_member)
-      # The comments of the declaration are on the struct above.
-      doc = [
-          '',
-          "// `%s` as it is in the guest's memory and in a payload." % name
-      ]
+    lines = self._struct(decl, doc, host_member)
+    # The comments of the declaration are on the struct above.
+    doc = [
+        '',
+        "// `%s` as it is in the guest's memory and in a payload." % name
+    ]
     lines += ['', _GUEST_OPEN]
-    lines += self._struct(decl, doc, guest_member, with_docs=not decl.is_sent)
+    lines += self._struct(decl, doc, guest_member, with_docs=False)
     lines += self._layout_checks(name, decl)
     return lines + ['', _GUEST_CLOSE]
 

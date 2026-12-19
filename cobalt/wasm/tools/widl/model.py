@@ -283,10 +283,6 @@ class StructDecl(Decl):
   size = 0
   align = 1
   is_plain = True
-  # For an indirect struct: whether an export or a callback type of any
-  # interface sends it, in a parameter or inside one. The host binding then
-  # also has the struct that host code fills (R16.9).
-  is_sent = False
 
 
 class TypedefDecl(Decl):

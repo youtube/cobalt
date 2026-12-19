@@ -47,7 +47,7 @@ def _extract_includes(text):
 def _extract_struct_fields(text, header_line, occurrence=0):
   """The fields of a struct of `text`: name -> declaration. `occurrence` is
     1 for the second struct that starts with `header_line`: the `guest::`
-    struct of an indirect struct that is sent."""
+    struct of an indirect struct."""
   lines = text.splitlines()
   start = 0
   for _ in range(occurrence + 1):
@@ -263,12 +263,18 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         host_h.index('void cobalt_demo_imp_second('),
         host_h.index('void cobalt_demo_exp_first('))
 
-    # A struct that only imports receive has its `guest::` struct alone. One
-    # that an export sends has the struct that host code fills first. The
-    # two `guest::` structs follow each other, in one namespace block.
+    # An indirect struct has the struct that host code fills first, and then
+    # its `guest::` struct, in a namespace block of its own: one that only
+    # imports receive as one that an export sends.
     self.assertIn(
+        'struct CobaltDemoStructIn {\n'
+        'std::string_view a;\n'
+        '};\n'
+        '\n'
         'namespace guest {\n'
         '\n'
+        '// `CobaltDemoStructIn` as it is in the guest\'s memory and in a '
+        'payload.\n'
         'struct CobaltDemoStructIn {\n'
         'string_view a;\n'
         '};\n'
@@ -294,7 +300,7 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         'static_assert(offsetof(CobaltDemoStructOut, b) == 0);\n'
         '\n'
         '}  // namespace guest\n', host_h)
-    self.assertEqual(host_h.count('struct CobaltDemoStructIn {'), 1)
+    self.assertEqual(host_h.count('struct CobaltDemoStructIn {'), 2)
     self.assertIn(
         'void cobalt_demo_imp_second(const WasmEnvPtr& env, '
         'const guest::CobaltDemoStructIn& x, CobaltRuntimeTickCb cb);', host_h)
@@ -1444,6 +1450,8 @@ class CppEnumChecksTest(unittest.TestCase):
     self.assertIn(
         'namespace guest {\n'
         '\n'
+        '// `CobaltDemoHolder` as it is in the guest\'s memory and in a '
+        'payload.\n'
         'struct CobaltDemoHolder {\n'
         'CobaltDemoMode mode;\n'
         'string_view tag;\n'
@@ -1452,8 +1460,19 @@ class CppEnumChecksTest(unittest.TestCase):
         '};\n'
         'static_assert(sizeof(CobaltDemoHolder) == 32 && '
         'alignof(CobaltDemoHolder) == 4);\n', self.host)
-    # No import or callback sends it: there is no second struct.
-    self.assertEqual(self.host.count('struct CobaltDemoHolder {'), 1)
+    # No export or callback sends it. It has the struct that host code
+    # fills all the same, before its `guest::` struct: host code can fill it
+    # with what it has read of the guest's struct.
+    self.assertIn(
+        'struct CobaltDemoHolder {\n'
+        'CobaltDemoMode mode;\n'
+        'std::string_view tag;\n'
+        'CobaltDemoPair2 pair;\n'
+        'base::span<const CobaltDemoPair2> pairs;\n'
+        '};\n'
+        '\n'
+        'namespace guest {\n', self.host)
+    self.assertEqual(self.host.count('struct CobaltDemoHolder {'), 2)
     self.assertIn(
         'void cobalt_demo_put(const WasmEnvPtr& env, CobaltDemoMode m, '
         'const CobaltDemoPair2& p, base::span<const CobaltDemoMode> modes, '
@@ -1605,11 +1624,20 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertEqual(len(plain_fields), 26)
     self._assert_w_vs_m_rule(plain_fields)
 
-    # Only an import receives `AllIndirect`: it has one struct, the
-    # `guest::` one, which has the layout of Part III.
-    self.assertEqual(host_h.count('struct CobaltDemoAllIndirect {'), 1)
-    ind_fields = _extract_struct_fields(host_h,
-                                        'struct CobaltDemoAllIndirect {')
+    # Only an import receives `AllIndirect`. It has two structs all the
+    # same: the one that host code fills, which has no `alignas`, and then
+    # the `guest::` one, which has the layout of Part III.
+    self.assertEqual(host_h.count('struct CobaltDemoAllIndirect {'), 2)
+    filled_fields = _extract_struct_fields(host_h,
+                                           'struct CobaltDemoAllIndirect {')
+    self.assertEqual(len(filled_fields), 24)
+    self.assertFalse(
+        [field for field in filled_fields.values() if 'alignas' in field])
+    self.assertEqual(filled_fields['m_str'], 'std::string_view m_str;')
+    self.assertEqual(filled_fields['m_var_i64'],
+                     'base::span<const int64_t> m_var_i64;')
+    ind_fields = _extract_struct_fields(
+        host_h, 'struct CobaltDemoAllIndirect {', occurrence=1)
     self.assertEqual(len(ind_fields), 24)
     self._assert_w_vs_m_rule(ind_fields)
     self.assertEqual(ind_fields['m_str'], 'string_view m_str;')
@@ -1706,14 +1734,22 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
             'cells': 'alignas(8) std::array<std::array<int64_t, 2>, 3> cells;',
             'narrow': 'std::array<std::array<uint32_t, 2>, 3> narrow;',
         })
+    # The struct that host code fills has no `alignas`: its layout does not
+    # matter. The `guest::` struct, which follows it, has.
     self.assertEqual(
         _extract_struct_fields(cpp['demo_host.h'], 'struct CobaltDemoMatInd {'),
         {
-            'tag':
-                'string_view tag;',
-            'weights':
-                'alignas(8) std::array<std::array<double, 2>, 2> weights;',
+            'tag': 'std::string_view tag;',
+            'weights': 'std::array<std::array<double, 2>, 2> weights;',
         })
+    self.assertEqual(
+        _extract_struct_fields(
+            cpp['demo_host.h'], 'struct CobaltDemoMatInd {', occurrence=1), {
+                'tag':
+                    'string_view tag;',
+                'weights':
+                    'alignas(8) std::array<std::array<double, 2>, 2> weights;',
+            })
     self.assertEqual(
         _extract_header_fields(cpp['demo_glue.cc'], 'CobaltDemoMatCbHeader_'), {
             'flag': 'bool flag;',

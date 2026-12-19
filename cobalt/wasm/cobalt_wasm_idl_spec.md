@@ -1287,7 +1287,7 @@ Part IV defines the C++ code that the IDL generator writes for the host, and wha
 | an import | the function that host code implements | its raw function, which the engine's import binding calls | the raw function: it checks the arguments and calls the host's function |
 | an export | the function that host code calls | its raw function, which the engine's export binding defines | the export's function: it builds the payload and calls the raw function |
 | a callback type | the callback type's alias | nothing: a callback runs through a run function of `runtime` (R13.7) | the function that a callback of the type runs |
-| an indirect struct | its `guest::` struct, which host code of an import reads in the guest's memory; and, if the struct is sent, the struct that host code fills (R16.9) | nothing | for a struct that is sent, `DataSize` and `WriteStruct`: what the struct takes in a payload, and how the struct that host code fills is written there as the `guest::` struct |
+| an indirect struct | the struct that host code fills, and its `guest::` struct, which host code of an import reads in the guest's memory (R16.9) | nothing | for a struct that an export or a callback passes (R16.41), `DataSize` and `WriteStruct`: what the struct takes in a payload, and how the struct that host code fills is written there as the `guest::` struct |
 
 - **R16.2** The IDL generator also writes the *binding description*, the file `binding_description.json`: a list of every import and export, with its Wasm name (R12.1, R13.1), its Wasm types, and the name of its raw function (16.8). It is the same for every engine. Each engine has an *engine generator*, which reads the description and writes the *engine binding* of that engine, in full: the *import binding*, which calls the raw function of each import (R16.29), and the *export binding*, which defines the raw function of each export (R16.30). The engine binding document defines the binding description and the engine binding.
 - **R16.3** Every generated name follows 5.5. Everything generated is in the C++ namespace `cobalt::wasm`, and the raw functions are in `cobalt::wasm::raw`. The types of data as it is stored in the guest's memory are in `cobalt::wasm::guest` (R16.10, R16.31).
@@ -1328,7 +1328,7 @@ Host code uses these names of the support code:
 | typedef of a number type, `bool` or `ARRAY(T, N)`, or of another such typedef | a type alias (`using`) |
 | typedef of `ARRAY(T)`, or of another such typedef | no type of its own: wherever it is used, the generated code writes the type it names |
 | plain struct | a struct with the same fields in the same order. If it holds an enum at any depth, also in a fixed-size array, `<interface>_host.h` also defines `inline constexpr bool IsValid(const S& value)` after the struct's layout checks (R16.11), true if all of its enums are declared. |
-| indirect struct | its `guest::` struct (R16.31): the struct as it is stored in the guest's memory, which host code of an import reads in place. If the struct is *sent*, there is a second struct before it, in `cobalt::wasm`: a struct with the same fields, whose strings and arrays are views of the host's data. Host code fills it, for an export or a callback. A struct is sent if an export or a callback type of any interface has it as the type of a parameter, or inside that type, at any depth. The two structs have the same name, in the two namespaces. |
+| indirect struct | two structs with the same name, in two namespaces. The first, in `cobalt::wasm`, is the struct that host code fills: it has the same fields, and its strings and arrays are views of the host's data. Host code fills it for an export or a callback, and the glue writes it in the payload (R16.41). The second is its `guest::` struct (R16.31): the struct as it is stored in the guest's memory, which host code of an import reads in place. Both are declared for every indirect struct, whether an import receives it or an export or a callback sends it. So host code of an import that wants the data of a `guest::` struct in a struct of the host fills the first one itself, with what it reads (R16.36): the binding has no function that does it, since that takes a place for each array of indirect elements, and reads all of the struct. |
 | callback type | an alias of `base::RepeatingCallback` (16.6) |
 
   The comment above the `IsValid` of an enum is `// True for the values that the enum declares.`. Its body is a `switch` over the enumerators, with no `default:`, in which every enumerator returns true, and then `return false;`. The comment above the `IsValid` of a plain struct is `// True if all of its enums are declared.`. Its body checks each field that is an enum or holds one, in order:
@@ -1348,7 +1348,7 @@ Host code uses these names of the support code:
 
   `guest::string_view` and `guest::span<const T>` are types of the support code (`guest.h`, 16.2). Each is the pair of 11.3, an address and a count: 8 bytes, aligned to 4. So an `ARRAY(ARRAY(string))` is a `guest::span<const guest::span<const guest::string_view>>` in the guest's memory. The `const` says that host code does not write through it, as in `base::span<const T>`. R16.36 says how host code reads through them. Inside the namespace `guest`, the generated code writes these types, and `guest::S`, without the prefix.
 
-- **R16.11** A generated plain struct has exactly the layout of Part III. The header checks this at compile time: the size and alignment of the struct, and the offset of every field. So that this holds on every target, a member whose type is `int64_t`, `uint64_t` or `double`, a typedef of one of them, or a fixed-size array of them, is declared with `alignas(8)`: `alignas(8) int64_t latency;`. Part III aligns these types to 8 (6.12), and a C++ compiler for 32-bit x86 aligns them to 4 inside a struct. `alignas(8)` is not a part of the member's type, which is that of R16.10. A member whose type is a struct needs none: the struct has its alignment from its own members. The `guest::` struct of an indirect struct has the layout of Part III too, and the same checks (R16.31). The struct that host code fills for an indirect struct that is sent (R16.9) does not have that layout, and has no `alignas`.
+- **R16.11** A generated plain struct has exactly the layout of Part III. The header checks this at compile time: the size and alignment of the struct, and the offset of every field. So that this holds on every target, a member whose type is `int64_t`, `uint64_t` or `double`, a typedef of one of them, or a fixed-size array of them, is declared with `alignas(8)`: `alignas(8) int64_t latency;`. Part III aligns these types to 8 (6.12), and a C++ compiler for 32-bit x86 aligns them to 4 inside a struct. `alignas(8)` is not a part of the member's type, which is that of R16.10. A member whose type is a struct needs none: the struct has its alignment from its own members. The `guest::` struct of an indirect struct has the layout of Part III too, and the same checks (R16.31). The struct that host code fills for an indirect struct (R16.9) does not have that layout, and has no `alignas`.
 - **R16.12** An enum value that host code receives from the guest is a declared one if the guest keeps R6.10. The host binding checks this only with the `DCHECK` of R12.10, for the arguments of an import. Host code converts a received value with `static_cast` to a type whose values include the enum's values, such as the Starboard enum of the same name. A value in a `*` value, a value in a `guest::` struct or in an array whose elements are not plain (R16.35), and the result of an export or a callback are not checked, and the zero value of R15.4 can be undeclared: host code checks such a value with `IsValid` before it relies on it.
 
 *Example.* A plain struct with a 64-bit member, which has `alignas(8)`, and its layout checks (R16.11), from `cobalt/wasm/gen/host/media_host.h`:
@@ -1374,7 +1374,7 @@ static_assert(offsetof(CobaltMediaAudioConfiguration, coding_type) == 16);
 static_assert(offsetof(CobaltMediaAudioConfiguration, number_of_channels) ==
               20);
 ```
-An indirect struct that only imports receive, from `cobalt/wasm/gen/host/drm_host.h`. It has its `guest::` struct alone, in the namespace `guest`, with its layout checks (R16.31). `KeyId` is a typedef of `ARRAY(uint8_t)` in `drm.widl`, which has no type of its own: the field `key_id` is written with the type that it names:
+An indirect struct, from `cobalt/wasm/gen/host/drm_host.h`. Only imports receive `SampleInfo`, in a sample of `player`. It has its two structs all the same: the struct that host code fills, with the comments of the IDL file, and then its `guest::` struct, in the namespace `guest`, with its layout checks (R16.31). `KeyId` is a typedef of `ARRAY(uint8_t)` in `drm.widl`, which has no type of its own: the field `key_id` is written with the type that it names:
 ```cpp
 // What the player needs to know to decrypt one sample.
 struct CobaltDrmSampleInfo {
@@ -1382,11 +1382,22 @@ struct CobaltDrmSampleInfo {
   CobaltDrmEncryptionPattern encryption_pattern;
   // At most INITIALIZATION_VECTOR_MAX_SIZE bytes, and not empty. A shorter
   // one, as of 8 bytes, is filled with zeros to that size.
-  span<const uint8_t> initialization_vector;
+  base::span<const uint8_t> initialization_vector;
   // The key that decrypts the sample. It is not empty.
-  span<const uint8_t> key_id;
+  base::span<const uint8_t> key_id;
   // The subsamples of the sample: at least one. Together they are all the
   // bytes of the sample.
+  base::span<const CobaltDrmSubSampleMapping> subsample_mapping;
+};
+
+namespace guest {
+
+// `CobaltDrmSampleInfo` as it is in the guest's memory and in a payload.
+struct CobaltDrmSampleInfo {
+  CobaltDrmEncryptionScheme encryption_scheme;
+  CobaltDrmEncryptionPattern encryption_pattern;
+  span<const uint8_t> initialization_vector;
+  span<const uint8_t> key_id;
   span<const CobaltDrmSubSampleMapping> subsample_mapping;
 };
 static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
@@ -1396,8 +1407,10 @@ static_assert(offsetof(CobaltDrmSampleInfo, encryption_pattern) == 4);
 static_assert(offsetof(CobaltDrmSampleInfo, initialization_vector) == 12);
 static_assert(offsetof(CobaltDrmSampleInfo, key_id) == 20);
 static_assert(offsetof(CobaltDrmSampleInfo, subsample_mapping) == 28);
+
+}  // namespace guest
 ```
-An indirect struct that is sent, from the same header: a callback type passes an array of `KeyInfo`. The struct that host code fills comes first, and then the `guest::` struct:
+An indirect struct that the host sends, from the same header: a callback type passes an array of `KeyInfo`. It has the same two structs:
 ```cpp
 // A key of a session, and its status.
 struct CobaltDrmKeyInfo {
@@ -1597,7 +1610,7 @@ A raw function has the Wasm values of Part III as its parameters. Raw functions 
   The payload size of an export is named `payload_size`.
 - **R16.29** The raw function of an import is what the engine's import binding (R16.2) calls when the guest calls the import, unless the instance is dead (E5.2 of the engine binding document has the steps). The glue defines it (16.9). The raw function of `take` is the exception: the support code defines it (R16.8).
 - **R16.30** The raw function of an export calls the guest's export with the same Wasm values, and returns its result. The engine's export binding defines it (R16.2), so a program is built with the binding of one engine. The engine layer looks the export up when the guest module is instantiated (R14.6), and the raw function uses what it found. The raw function returns the zero value if the instance dies during the call (R15.3). E6.2 of the engine binding document has its steps. Only generated code calls it: the function of the export (16.7), or, for a run function, the glue function that a callback runs (16.9).
-- **R16.31** For each indirect struct, `<interface>_host.h` declares its *`guest::` struct*: a struct with the same name, in the namespace `cobalt::wasm::guest`, with the layout of Part III. It is declared where the IDL file declares the struct: after the struct that host code fills, if the struct is sent (R16.9), and else with the comments of the IDL file. A field has the type that R16.10 gives for the guest's memory, with `alignas(8)` where R16.11 has it. The header checks at compile time the size and the alignment of the struct, and the offset of every field, as R16.11 says for a plain struct. Host code of an import reads the struct in place, in the guest's memory (R16.13), and the glue of an export or a callback writes it in a payload (R16.41). A plain struct needs no `guest::` struct: its generated struct already has the layout of Part III (R16.11). The `guest::` structs of declarations that follow each other are in one `namespace guest { … }`.
+- **R16.31** For each indirect struct, `<interface>_host.h` declares its *`guest::` struct*: a struct with the same name, in the namespace `cobalt::wasm::guest`, with the layout of Part III. It is declared where the IDL file declares the struct, after the struct that host code fills (R16.9), which has the comments of the IDL file. A field has the type that R16.10 gives for the guest's memory, with `alignas(8)` where R16.11 has it. The header checks at compile time the size and the alignment of the struct, and the offset of every field, as R16.11 says for a plain struct. Host code of an import reads the struct in place, in the guest's memory (R16.13), and the glue of an export or a callback writes it in a payload (R16.41). A plain struct needs no `guest::` struct: its generated struct already has the layout of Part III (R16.11). Each `guest::` struct is in a `namespace guest { … }` of its own.
 
 *Informative.* Who defines each raw function, and who calls it:
 

@@ -1156,7 +1156,6 @@ class Analyzer:
     def in_order(decls):
       return sorted(decls, key=lambda decl: decl.order)
 
-    sent = set()
     for interface in self.model.interfaces:
       taken, passed = set(), set()
       for decl in interface.imports:
@@ -1168,13 +1167,6 @@ class Analyzer:
           indirect_structs(param.type, passed)
       interface.taken_callbacks = in_order(taken)
       interface.passed_structs = in_order(passed)
-      # Host code can name every callback type, also one that no import
-      # takes: its type is written with the structs that host code fills.
-      for decl in interface.exports + interface.of_kind('callback type'):
-        for param in decl.params:
-          indirect_structs(param.type, sent)
-    for decl in sent:
-      decl.is_sent = True
 
   def analyze(self, support_modules=DEFAULT_SUPPORT_MODULES):
     for file in self.model.files:

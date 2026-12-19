@@ -549,64 +549,11 @@ class LayoutAndSignatureTests(unittest.TestCase):
             '}\n')
     mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
-    other_if = mod.interface('other')
     demo_if = mod.interface('demo')
 
     self.assertEqual([d.name for d in demo_if.taken_callbacks], ['RemoteCb'])
     # `StructCb` is passed to guest via `RemoteCb`, which `demo::call` takes.
     self.assertEqual([d.name for d in demo_if.passed_structs], ['StructCb'])
-    # A callback type sends `StructCb`. Only an import receives `StructIn`.
-    self.assertTrue(other_if.symbols['StructCb'].is_sent)
-    self.assertFalse(other_if.symbols['StructIn'].is_sent)
-
-  def test_is_sent_of_an_indirect_struct(self):
-    # A struct is sent if an export or a callback type has it in a
-    # parameter, also inside an array or another struct, and also a
-    # callback type that no import takes, or one of another interface.
-    other = ('#include "runtime.widl"\n'
-             'interface other {\n'
-             'struct Leaf { string s; };\n'
-             'struct InExport { Leaf leaf; };\n'
-             'struct InArray { string s; };\n'
-             'struct InField { string s; };\n'
-             'struct Outer { ARRAY(InField) items; };\n'
-             'struct OnlyReceived { string s; Leaf leaf; };\n'
-             'struct Unused { string s; };\n'
-             'struct Plain { uint32_t n; };\n'
-             '}\n')
-    demo = ('#include "other.widl"\n'
-            'interface demo {\n'
-            'struct InUntakenCb { string s; };\n'
-            'typedef void UntakenCb(InUntakenCb x, other::Plain p);\n'
-            'typedef void TakenCb(other::Outer outer);\n'
-            'MODULE_IMPORT void imp(other::OnlyReceived r, TakenCb cb);\n'
-            'MODULE_EXPORT void exp(other::InExport x,\n'
-            '                       ARRAY(other::InArray) xs);\n'
-            '}\n')
-    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
-    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
-    symbols = dict(mod.interface('other').symbols)
-    symbols.update(mod.interface('demo').symbols)
-    self.assertEqual(
-        {
-            name: symbols[name].is_sent
-            for name in symbols
-            if symbols[name].kind == 'struct'
-        }, {
-            'Leaf': True,
-            'InExport': True,
-            'InArray': True,
-            'InField': True,
-            'Outer': True,
-            'OnlyReceived': False,
-            'Unused': False,
-            'Plain': False,
-            'InUntakenCb': True,
-        })
-
-
-class NameResolutionAndRulesTest(unittest.TestCase):
-  """5.4, 5.5, G5.4, R5.18, R5.19: names, local collisions, give-up cascade."""
 
   def test_enum_scope_and_cross_interface_resolution(self):
     rt = ('interface runtime {\n'
@@ -864,10 +811,6 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     demo = mod.interface('demo')
     self.assertEqual(len(demo.passed_structs), 29)
-    # The export sends the structs of `D28`. Only the import has `S1049`.
-    self.assertEqual(
-        sorted(d.name for d in demo.of_kind('struct') if d.is_sent),
-        sorted(f'D{i}' for i in range(29)))
 
 
 class ModelCommentsAndEncodingTests(unittest.TestCase):

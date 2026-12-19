@@ -190,19 +190,28 @@ static_assert(sizeof(CobaltDrmEncryptionPattern) == 8 &&
 static_assert(offsetof(CobaltDrmEncryptionPattern, crypt_byte_block) == 0);
 static_assert(offsetof(CobaltDrmEncryptionPattern, skip_byte_block) == 4);
 
-namespace guest {
-
 // What the player needs to know to decrypt one sample.
 struct CobaltDrmSampleInfo {
   CobaltDrmEncryptionScheme encryption_scheme;
   CobaltDrmEncryptionPattern encryption_pattern;
   // At most INITIALIZATION_VECTOR_MAX_SIZE bytes, and not empty. A shorter
   // one, as of 8 bytes, is filled with zeros to that size.
-  span<const uint8_t> initialization_vector;
+  base::span<const uint8_t> initialization_vector;
   // The key that decrypts the sample. It is not empty.
-  span<const uint8_t> key_id;
+  base::span<const uint8_t> key_id;
   // The subsamples of the sample: at least one. Together they are all the
   // bytes of the sample.
+  base::span<const CobaltDrmSubSampleMapping> subsample_mapping;
+};
+
+namespace guest {
+
+// `CobaltDrmSampleInfo` as it is in the guest's memory and in a payload.
+struct CobaltDrmSampleInfo {
+  CobaltDrmEncryptionScheme encryption_scheme;
+  CobaltDrmEncryptionPattern encryption_pattern;
+  span<const uint8_t> initialization_vector;
+  span<const uint8_t> key_id;
   span<const CobaltDrmSubSampleMapping> subsample_mapping;
 };
 static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
