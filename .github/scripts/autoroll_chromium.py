@@ -182,7 +182,10 @@ def main():
   p.add_argument('--autoroll-file', required=True)
   p.add_argument('--max-commits', type=int, required=True)
   p.add_argument('--existing-pr-sha', required=True)
+  p.add_argument('-v', '--verbose', action='store_true')
   args = p.parse_args()
+
+  lib.VERBOSE = args.verbose
 
   autoroll_start = lib.get_start_sha('HEAD', args.autoroll_file)
 
