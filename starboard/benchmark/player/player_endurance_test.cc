@@ -123,6 +123,8 @@ class EnduranceRunner {
       }
       RunIteration(i);
       if (hung_step_) {
+        // Tools that run this test look for "took longer than <N> ms,
+        // stopping" in its output. Keep the wording.
         ADD_FAILURE() << "Iteration " << i << ": " << *hung_step_
                       << " took longer than " << options_.hang_timeout.count()
                       << " ms, stopping";
@@ -240,6 +242,8 @@ class EnduranceRunner {
       ++failed_iterations_;
     }
     csv_->WriteLine(FormatCsvRow(result_));
+    // Tools that run this test look for "Endurance iteration <N> (" in the
+    // log, one line per row of the results file. Keep the wording.
     SB_LOG(INFO) << "Endurance iteration " << result_.iteration << " ("
                  << result_.video << "): " << result_.status;
   }
@@ -327,6 +331,9 @@ TEST(SbPlayerEnduranceTest, DISABLED_CreateDestroy) {
   ASSERT_FALSE(csv.write_failed()) << "Cannot write to " << options->csv_path;
   runner.Run(&csv);
 
+  // Tools that run this test read the number of failed iterations from the
+  // failure that this prints, which names the expression. Keep the name
+  // failed_iterations.
   EXPECT_EQ(runner.failed_iterations(), 0)
       << runner.failed_iterations() << " of " << options->iterations
       << " iterations failed, see " << options->csv_path;
