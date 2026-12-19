@@ -190,13 +190,26 @@ TEST_F(CobaltSystemMemoryPressureEvaluatorTest, ProcessLifecycleRecovery) {
   EXPECT_EQ(3u, notifications_.size());
   EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_MODERATE, notifications_.back());
 
-  // 4. Recover to 140 MB (70%).
+  // 4. Recover to 140 MB (70%): covers returning from a memory-heavy view back
+  // to normal usage so active caches restore full limits and newly created
+  // components do not start throttled.
   SetProcessPrivateMemoryMB(140);
   evaluator_->CheckMemoryPressure();
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, evaluator_->current_vote());
-  // NONE does not notify listeners.
-  EXPECT_EQ(3u, notifications_.size());
+  ASSERT_EQ(4u, notifications_.size());
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE, notifications_.back());
+
+  // Repeated NONE should not re-notify.
+  evaluator_->CheckMemoryPressure();
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(4u, notifications_.size());
+
+  // Listeners registered after recovery should observe NONE.
+  TestMemoryPressureListener late_listener(
+      base::BindRepeating([](base::MemoryPressureLevel) {}));
+  EXPECT_EQ(base::MEMORY_PRESSURE_LEVEL_NONE,
+            late_listener.memory_pressure_level());
 }
 
 // -----------------------------------------------------------------------------
