@@ -2283,7 +2283,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 | File | What it is for |
 |---|---|
 | `wire.rs` | `Pair`: a string or a variable-length array as it is in memory, and in a payload (11.3, R13.11). And the compile-time checks that a `&str` and a `&[T]` are an address and then a count in memory (R17.31). |
-| `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and knows which registry each belongs to. |
+| `callbacks.rs` | `Registry`: the callbacks of one signature that are in use (13.2). It gives a callback its id, and runs the callback of an id. Behind the registries is one table for the whole guest module, which gives out the ids and holds the functions of the callbacks. A registry has only the tag of its signature (R17.41), by which the table knows which registry a callback belongs to. |
 | `payload.rs` | `Payload`: gets the payload of a call from the host (13.4), from the buffer that the host has or with `take`, and gives its header, as the host wrote it (R17.33) |
 
 - **R17.6** The support code provides the callback registry, the handling of payloads, and the layout check of R17.31. App code uses none of it. It uses the Rust libraries `core` and `alloc` only, so the binding builds with or without the Rust standard library.
@@ -2670,7 +2670,7 @@ macro_rules! cobalt_app_exports {
   Dropping the struct takes the callback out of that registry (R17.17): the glue file implements `Drop` for the struct, as a call of `runtime_glue::CALLBACKS_<SIGNATURE>.unregister(self.id)`.
 - **R17.39** A callback id is not 0 (R13.2), and no two callbacks that are in use have the same id, whatever their types (R13.3). An id that is not in use in the registry of a signature does nothing there (R13.8): that covers an id of another signature, and the id of a callback that was dropped. The binding gives the id of a dropped callback to a later callback only after at least 65,534 other callbacks have been made and dropped in between. At most 65,536 callbacks can be in use at once.
 
-*Informative.* The support code makes an id from the index of a slot in one table, and the slot's generation, 16 bits each (`callbacks.rs`). A slot is used again when its callback is dropped, with the next generation, and after generation 65,535 comes 1 again. So if the host still has the id of a dropped callback, and runs it when the same slot is in its 65,535th use after that one, it runs the later callback. If that one has another callback type of the same signature, its glue reads the payload as the wrong header. A correct app does not let that happen: it keeps a callback for as long as the host may run it (R17.18).
+*Informative.* The support code makes an id from the index of a slot in one table, and the slot's generation, 16 bits each (`callbacks.rs`). The slot holds the callback's function, and the tag of the callback's registry (R17.41): an id finds a callback only in a slot that has the id's generation and the tag of the run function's registry. A slot is used again when its callback is dropped, with the next generation, and after generation 65,535 comes 1 again. So if the host still has the id of a dropped callback, and runs it when the same slot is in its 65,535th use after that one, it runs the later callback. If that one has another callback type of the same signature, its glue reads the payload as the wrong header. A correct app does not let that happen: it keeps a callback for as long as the host may run it (R17.18).
 
 *Example.* `StatusCallback` of `player` has scalar parameters only and the signature `vii`, so `run_` binds them by their IDL names. From `cobalt/wasm/gen/guest/player_glue.rs`:
 ```rust
@@ -2723,16 +2723,19 @@ The struct itself is in `drm.rs`, and its layout check in `drm_raw.rs`.
 - **R17.41** `runtime` has the same three files:
   - `runtime.rs` has the constants and types of the interface, and no function (R17.24).
   - `runtime_raw.rs` has the declaration of the Wasm import `take`, which only the support code calls, and the definition of each run function that `runtime` declares (R4.25), as a Wasm export (R17.26). For a struct or an enum that `runtime` declares (R4.26), it also has the layout checks that the raw file of any interface has (R17.27).
-  - `runtime_glue.rs` has, for each run function `run_<signature>`, a registry of the callbacks of that signature, `pub(crate) static CALLBACKS_<SIGNATURE>: Registry<A, R>`, and the glue function of the run function. `A` is a tuple of the run function's parameters after the id, and `R` is its result, with the Rust types of R17.25; `R` is `()` if it has none. The glue function is one call of the registry's `run`, with the id and a tuple of the other parameters. If the id is not in use for that signature, `run` does nothing and returns the zero value (R13.8, R17.39). For a callback type that `runtime` declares (R4.26), it also has what the glue file of any interface has (R17.28): the glue of the callback type.
+  - `runtime_glue.rs` has, for each run function `run_<signature>`, a registry of the callbacks of that signature, `pub(crate) static CALLBACKS_<SIGNATURE>: Registry<A, R>`, and the glue function of the run function. `A` is a tuple of the run function's parameters after the id, and `R` is its result, with the Rust types of R17.25; `R` is `()` if it has none. The registry is made with `unsafe { Registry::new(<tag>) }`. The tag is a number that no other registry has: 1 for the first run function that `runtime` declares, 2 for the second, and so on. The support code tells by the tag which signature a callback has, and so which type its closure has. The glue function is one call of the registry's `run`, with the id and a tuple of the other parameters. If the id is not in use for that signature, `run` does nothing and returns the zero value (R13.8, R17.39). For a callback type that `runtime` declares (R4.26), it also has what the glue file of any interface has (R17.28): the glue of the callback type.
 
 *Example.* The registries of `runtime` (4.7) and the glue function of one run function, from `cobalt/wasm/gen/guest/runtime_glue.rs`:
 ```rust
 // The callbacks in use, by signature (R13.5). The first type is a tuple of
 // the run function's parameters after the id, and the second is its result.
-pub(crate) static CALLBACKS_V: Registry<(), ()> = Registry::new();
-pub(crate) static CALLBACKS_VI: Registry<(u32,), ()> = Registry::new();
-pub(crate) static CALLBACKS_VII: Registry<(u32, u32), ()> = Registry::new();
-pub(crate) static CALLBACKS_VIII: Registry<(u32, u32, u32), ()> = Registry::new();
+// The number is the tag of the signature, which a slot of the table of
+// callbacks holds (callbacks.rs).
+// SAFETY: each registry has a tag of its own.
+pub(crate) static CALLBACKS_V: Registry<(), ()> = unsafe { Registry::new(1) };
+pub(crate) static CALLBACKS_VI: Registry<(u32,), ()> = unsafe { Registry::new(2) };
+pub(crate) static CALLBACKS_VII: Registry<(u32, u32), ()> = unsafe { Registry::new(3) };
+pub(crate) static CALLBACKS_VIII: Registry<(u32, u32, u32), ()> = unsafe { Registry::new(4) };
 
 // The run functions (R13.6). An id that is not in use for the signature does
 // nothing (R13.8).
@@ -2740,9 +2743,9 @@ pub(crate) fn cobalt_runtime_run_v(id: u32) {
     CALLBACKS_V.run(id, ())
 }
 ```
-`runtime_raw.rs` there declares `cobalt_runtime_take`, and defines the four Wasm exports, each as one call of its glue function, such as `runtime_glue::cobalt_runtime_run_v(id)`. `runtime.rs` has the constants of `runtime` and the alias `CobaltRuntimeHandle`. A run function with a result is `run_i`, which the `runtime` of 10.2 declares for `app`, and the one of the source tree does not. For it, `runtime_glue.rs` has a registry whose second type is `u32`, and a glue function that returns the result of `run`:
+`runtime_raw.rs` there declares `cobalt_runtime_take`, and defines the four Wasm exports, each as one call of its glue function, such as `runtime_glue::cobalt_runtime_run_v(id)`. `runtime.rs` has the constants of `runtime` and the alias `CobaltRuntimeHandle`. A run function with a result is `run_i`, which the `runtime` of 10.2 declares for `app`, and the one of the source tree does not. For it, `runtime_glue.rs` has a registry whose second type is `u32`, and a glue function that returns the result of `run`. Here `run_i` is declared after the other four, so its tag is 5:
 ```rust
-pub(crate) static CALLBACKS_I: Registry<(), u32> = Registry::new();
+pub(crate) static CALLBACKS_I: Registry<(), u32> = unsafe { Registry::new(5) };
 // ...
 pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
     CALLBACKS_I.run(id, ())
@@ -2751,7 +2754,7 @@ pub(crate) fn cobalt_runtime_run_i(id: u32) -> u32 {
 
 ### 17.9 Panics
 - **R17.42** A panic in guest code ends as a Wasm trap. During a call from the host, that is a fault (chapter 15).
-- **R17.43** The binding panics in these cases: a `take` that returns 0; more callbacks in use at once than R17.39 allows; and callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more.
+- **R17.43** The binding panics in these cases: a `take` that returns 0; and more callbacks in use at once than R17.39 allows. In a build that has debug assertions enabled, it also panics if the host calls a run function while a callback is running, which breaks R7.15. Another build does not check it. A binding with callbacks of more than 65,535 signatures, which needs a `MAX_CALLBACK_PARAMS` (R4.22) of 7 or more, does not compile: a tag is a `u16` (R17.41).
 
 ---
 

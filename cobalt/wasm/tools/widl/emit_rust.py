@@ -658,18 +658,22 @@ class RustEmitter:
     lines += c.paragraph(
         'The callbacks in use, by signature (R13.5). The first type is '
         "a tuple of the run function's parameters after the id, and the "
-        'second is its result.')
+        'second is its result. The number is the tag of the signature, '
+        'which a slot of the table of callbacks holds (callbacks.rs).')
+    lines += c.paragraph('SAFETY: each registry has a tag of its own.')
 
     def registry(decl):
       return 'CALLBACKS_%s' % decl.name[len('run_'):].upper()
 
-    for decl in interface.exports:
+    # The tags are 1, 2 and so on, in the order of the run functions.
+    for tag, decl in enumerate(interface.exports, start=1):
       types = ''.join(
           '%s, ' % _RAW_TYPE[wasm] for wasm, _ in decl.wasm_params[1:])
       lines.append(
-          'pub(crate) static %s: Registry<(%s), %s> = Registry::new();' %
+          'pub(crate) static %s: Registry<(%s), %s> = '
+          'unsafe { Registry::new(%d) };' %
           (registry(decl), types.rstrip(' '),
-           _RAW_TYPE[decl.wasm_results[0]] if decl.wasm_results else '()'))
+           _RAW_TYPE[decl.wasm_results[0]] if decl.wasm_results else '()', tag))
     lines.append('')
     lines += c.paragraph(
         'The run functions (R13.6). An id that is not in use for the '
