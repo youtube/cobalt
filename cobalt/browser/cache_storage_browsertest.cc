@@ -15,6 +15,8 @@
 #include <optional>
 #include <string>
 
+#include "base/run_loop.h"
+#include "base/time/time.h"
 #include "cobalt/browser/cobalt_content_browser_client.h"
 #include "cobalt/testing/browser_tests/browser/test_shell.h"
 #include "cobalt/testing/browser_tests/content_browser_test.h"
@@ -29,6 +31,7 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "storage/browser/quota/quota_settings.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "url/gurl.h"
 
 namespace cobalt {
@@ -455,6 +458,124 @@ IN_PROC_BROWSER_TEST_F(CacheStorageBrowserTest,
     FAIL() << "Test failed: " << (error ? *error : "Unknown error");
   }
   EXPECT_TRUE(*failed_as_expected);
+}
+
+// Verifies that clearing both Cache Storage and IndexedDB under split quota
+// waits for both QuotaManagers without tripping the duplicate kQuota DCHECK
+// and empties both stores.
+IN_PROC_BROWSER_TEST_F(CacheStorageBrowserTest,
+                       ClearCacheStorageAndIndexedDBWithSplitQuota) {
+  content::StoragePartition* partition = shell()
+                                             ->web_contents()
+                                             ->GetBrowserContext()
+                                             ->GetDefaultStoragePartition();
+  if (!static_cast<content::StoragePartitionImpl*>(partition)
+           ->HasSplitQuota()) {
+    GTEST_SKIP() << "CacheStorage does not have a separate quota.";
+  }
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(NavigateToURL(shell()->web_contents(),
+                            embedded_test_server()->GetURL("/title1.html")));
+
+  const char kPopulateScript[] = R"(
+    (async () => {
+      const cache = await caches.open('cobalt-test-clear-cache');
+      await cache.put('/test-clear-resource', new Response('cached-payload'));
+
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('cobalt-test-clear-db', 1);
+        req.onupgradeneeded = (e) => {
+          e.target.result.createObjectStore('test-store', { keyPath: 'id' });
+        };
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(['test-store'], 'readwrite');
+        tx.objectStore('test-store').put({ id: 1, value: 'persisted' });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+
+      const cacheNames = await caches.keys();
+      return cacheNames.includes('cobalt-test-clear-cache');
+    })()
+  )";
+  ASSERT_EQ(true, content::EvalJs(shell()->web_contents(), kPopulateScript));
+
+  base::RunLoop run_loop;
+  partition->ClearData(
+      content::StoragePartition::REMOVE_DATA_MASK_CACHE_STORAGE |
+          content::StoragePartition::REMOVE_DATA_MASK_INDEXEDDB,
+      content::StoragePartition::QUOTA_MANAGED_STORAGE_MASK_ALL,
+      blink::StorageKey(), base::Time(), base::Time::Max(),
+      run_loop.QuitClosure());
+  run_loop.Run();
+
+  const char kVerifyEmptyScript[] = R"(
+    (async () => {
+      const cacheNames = await caches.keys();
+      const idbDatabases = await indexedDB.databases();
+      return {
+        cacheCount: cacheNames.length,
+        idbCount: idbDatabases.length
+      };
+    })()
+  )";
+  content::EvalJsResult verify_result =
+      content::EvalJs(shell()->web_contents(), kVerifyEmptyScript);
+  ASSERT_TRUE(verify_result.value.is_dict());
+  const base::DictValue& dict = verify_result.value.GetDict();
+  EXPECT_EQ(dict.FindInt("cacheCount"), std::optional<int>(0));
+  EXPECT_EQ(dict.FindInt("idbCount"), std::optional<int>(0));
+}
+
+// Verifies that clearing Service Workers on its own under split quota reaches
+// `cache_quota_manager_` where `ServiceWorkerContextWrapper` is registered.
+IN_PROC_BROWSER_TEST_F(CacheStorageBrowserTest,
+                       ClearServiceWorkerWithSplitQuota) {
+  content::StoragePartition* partition = shell()
+                                             ->web_contents()
+                                             ->GetBrowserContext()
+                                             ->GetDefaultStoragePartition();
+  if (!static_cast<content::StoragePartitionImpl*>(partition)
+           ->HasSplitQuota()) {
+    GTEST_SKIP() << "CacheStorage does not have a separate quota.";
+  }
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell()->web_contents(),
+      embedded_test_server()->GetURL("/service_worker/empty.html")));
+
+  const char kRegisterScript[] = R"(
+    (async () => {
+      await navigator.serviceWorker.register('/service_worker/empty.js');
+      await navigator.serviceWorker.ready;
+      const regs = await navigator.serviceWorker.getRegistrations();
+      return regs.length;
+    })()
+  )";
+  ASSERT_EQ(1, content::EvalJs(shell()->web_contents(), kRegisterScript));
+
+  base::RunLoop run_loop;
+  partition->ClearData(
+      content::StoragePartition::REMOVE_DATA_MASK_SERVICE_WORKERS,
+      content::StoragePartition::QUOTA_MANAGED_STORAGE_MASK_ALL,
+      blink::StorageKey(), base::Time(), base::Time::Max(),
+      run_loop.QuitClosure());
+  run_loop.Run();
+
+  const char kVerifyEmptyScript[] = R"(
+    (async () => {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      return regs.length;
+    })()
+  )";
+  EXPECT_EQ(0, content::EvalJs(shell()->web_contents(), kVerifyEmptyScript));
 }
 
 }  // namespace cobalt

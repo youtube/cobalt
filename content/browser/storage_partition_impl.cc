@@ -3139,6 +3139,7 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
       remove_mask_ & REMOVE_DATA_MASK_FILE_SYSTEMS ||
       remove_mask_ & REMOVE_DATA_MASK_SERVICE_WORKERS ||
       remove_mask_ & REMOVE_DATA_MASK_CACHE_STORAGE) {
+<<<<<<< ours
     ClearQuotaManagedData(
         quota_manager, begin, end,
         StoragePartitionImpl::GenerateQuotaClientTypes(remove_mask_),
@@ -3154,7 +3155,56 @@ void StoragePartitionImpl::DataDeletionHelper::ClearData(
           storage_key, storage_policy_ref, combined_storage_key_matcher,
           perform_storage_cleanup,
           CreateTaskCompletionClosure(TracingDataType::kQuota));
+=======
+#if BUILDFLAG(IS_COBALT)
+    // Cobalt registers Cache Storage, Service Workers, and Background Fetch on
+    // `cache_quota_manager_->proxy()` in `Initialize()`.
+    // `CreateTaskCompletionClosure()` inserts `TracingDataType::kQuota` into
+    // `pending_tasks_` (a `std::set`), so calling it for both tasks triggers
+    // `DCHECK(result.second)` and, in release builds, marks quota clearing
+    // complete when the first quota manager finishes. Register `kQuota` once
+    // and split it with a barrier closure whenever both tasks are posted.
+    base::OnceClosure quota_done =
+        CreateTaskCompletionClosure(TracingDataType::kQuota);
+    const bool clear_cache_quota =
+        cache_quota_manager &&
+        (remove_mask_ &
+         (REMOVE_DATA_MASK_CACHE_STORAGE | REMOVE_DATA_MASK_SERVICE_WORKERS |
+          REMOVE_DATA_MASK_BACKGROUND_FETCH));
+    base::OnceClosure cache_quota_done;
+    if (clear_cache_quota) {
+      base::RepeatingClosure barrier =
+          base::BarrierClosure(2, std::move(quota_done));
+      quota_done = barrier;
+      cache_quota_done = std::move(barrier);
     }
+    GetIOThreadTaskRunner({})->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &DataDeletionHelper::ClearQuotaManagedDataOnIOThread,
+            base::Unretained(this), base::WrapRefCounted(quota_manager), begin,
+            end, storage_key, storage_policy_ref, combined_storage_key_matcher,
+            perform_storage_cleanup, std::move(quota_done)));
+    if (clear_cache_quota) {
+      GetIOThreadTaskRunner({})->PostTask(
+          FROM_HERE,
+          base::BindOnce(&DataDeletionHelper::ClearQuotaManagedDataOnIOThread,
+                         base::Unretained(this),
+                         base::WrapRefCounted(cache_quota_manager), begin, end,
+                         storage_key, storage_policy_ref,
+                         combined_storage_key_matcher, perform_storage_cleanup,
+                         std::move(cache_quota_done)));
+>>>>>>> theirs
+    }
+#else
+    GetIOThreadTaskRunner({})->PostTask(
+        FROM_HERE,
+        base::BindOnce(&DataDeletionHelper::ClearQuotaManagedDataOnIOThread,
+                       base::Unretained(this),
+                       base::WrapRefCounted(quota_manager), begin, end,
+                       storage_key, storage_policy_ref,
+                       combined_storage_key_matcher, perform_storage_cleanup,
+                       CreateTaskCompletionClosure(TracingDataType::kQuota)));
 #endif  // BUILDFLAG(IS_COBALT)
   }
 
