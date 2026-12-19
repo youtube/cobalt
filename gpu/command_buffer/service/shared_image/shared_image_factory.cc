@@ -298,6 +298,7 @@ SharedImageFactory::SharedImageFactory(
 
 #if BUILDFLAG(IS_ANDROID)
   bool is_ahb_supported = true;
+#if BUILDFLAG(ENABLE_VULKAN)
   if (gr_context_type_ == GrContextType::kVulkan) {
     const auto& enabled_extensions = context_state_->vk_context_provider()
                                          ->GetDeviceQueue()
@@ -306,10 +307,15 @@ SharedImageFactory::SharedImageFactory(
         enabled_extensions,
         VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
   }
+#endif
   if (is_ahb_supported) {
     auto ahb_factory = std::make_unique<AHardwareBufferImageBackingFactory>(
-        feature_info.get(), gpu_preferences_,
-        context_state_->vk_context_provider());
+        feature_info.get(), gpu_preferences_
+#if BUILDFLAG(ENABLE_VULKAN)
+        ,
+        context_state_->vk_context_provider()
+#endif
+    );
     ahb_factory_ = ahb_factory.get();
     factories_.push_back(std::move(ahb_factory));
   }

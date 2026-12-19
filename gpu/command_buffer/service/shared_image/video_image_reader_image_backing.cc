@@ -13,7 +13,6 @@
 #include "base/notimplemented.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
-#include "components/viz/common/gpu/vulkan_context_provider.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "gpu/command_buffer/service/ahardwarebuffer_utils.h"
 #include "gpu/command_buffer/service/dawn_context_provider.h"
@@ -22,19 +21,23 @@
 #include "gpu/command_buffer/service/shared_image/dawn_ahardwarebuffer_image_representation.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
 #include "gpu/command_buffer/service/shared_image/skia_gl_image_representation.h"
-#include "gpu/command_buffer/service/shared_image/skia_vk_android_image_representation.h"
 #include "gpu/command_buffer/service/skia_utils.h"
 #include "gpu/command_buffer/service/texture_manager.h"
 #include "gpu/command_buffer/service/texture_owner.h"
+#include "gpu/vulkan/buildflags.h"
+#include "third_party/skia/include/gpu/ganesh/GrBackendSemaphore.h"
+#include "third_party/skia/include/gpu/ganesh/GrBackendSurface.h"
+#if BUILDFLAG(ENABLE_VULKAN)
+#include "components/viz/common/gpu/vulkan_context_provider.h"
+#include "gpu/command_buffer/service/shared_image/skia_vk_android_image_representation.h"
 #include "gpu/vulkan/vulkan_device_queue.h"
 #include "gpu/vulkan/vulkan_fence_helper.h"
 #include "gpu/vulkan/vulkan_function_pointers.h"
 #include "gpu/vulkan/vulkan_image.h"
 #include "gpu/vulkan/vulkan_implementation.h"
 #include "gpu/vulkan/vulkan_util.h"
-#include "third_party/skia/include/gpu/ganesh/GrBackendSemaphore.h"
-#include "third_party/skia/include/gpu/ganesh/GrBackendSurface.h"
 #include "third_party/skia/include/gpu/ganesh/vk/GrVkBackendSurface.h"
+#endif
 #include "third_party/skia/include/private/chromium/GrPromiseImageTexture.h"
 #include "ui/gl/android/egl_fence_utils.h"
 #include "ui/gl/gl_fence_egl.h"
@@ -526,6 +529,7 @@ class VideoImageReaderImageBacking::SkiaGraphiteDawnImageRepresentation
 };
 #endif
 
+#if BUILDFLAG(ENABLE_VULKAN)
 class VideoImageReaderImageBacking::SkiaVkVideoImageRepresentation
     : public SkiaVkAndroidImageRepresentation,
       public RefCountedLockHelperDrDc {
@@ -630,6 +634,7 @@ class VideoImageReaderImageBacking::SkiaVkVideoImageRepresentation
   std::unique_ptr<base::android::ScopedHardwareBufferFenceSync>
       scoped_hardware_buffer_;
 };
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
 template <typename T>
 std::unique_ptr<T> VideoImageReaderImageBacking::ProduceGLTextureInternal(
@@ -677,10 +682,12 @@ VideoImageReaderImageBacking::ProduceSkiaGanesh(
     return nullptr;
   }
 
+#if BUILDFLAG(ENABLE_VULKAN)
   if (context_state->GrContextIsVulkan()) {
     return std::make_unique<SkiaVkVideoImageRepresentation>(
         manager, this, std::move(context_state), tracker, GetDrDcLock());
   }
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
   DCHECK(context_state->GrContextIsGL());
 
