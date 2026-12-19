@@ -180,6 +180,17 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
 // Finch/Mendel A/B experimentation (--enable-features=CobaltDirectTiling).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
 
+// Controls whether CobaltDirectTiling disables low-resolution tiling on
+// platforms that otherwise enable it (Android). Exposed so Android experiments
+// can isolate low-res tiling from direct picture quads without a new binary.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
+                                       kCobaltDirectTilingDisableLowResTiling);
+
+// Holdoff duration in milliseconds to keep visible layers in single-visible
+// TileDrawQuad textures across navigation bursts before reclaiming to direct
+// PictureDrawQuad rendering. Negative values are clamped to 0.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltDirectTilingHoldoffMs);
+
 // When enabled alongside CobaltDirectTiling, checkers eligible lazy images
 // above the configured min_image_bytes_to_checker threshold (set in
 // GenerateLayerTreeSettings) that lack a kAsync decoding hint, including
@@ -189,6 +200,13 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
 // Disabled by default
 // (--enable-features=CobaltDirectTiling,CobaltDirectTilingAsyncImageDecode).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTilingAsyncImageDecode);
+
+// Minimum decoded image byte size to checker when
+// CobaltDirectTilingAsyncImageDecode is enabled (default 128 KiB). Negative
+// values are clamped to 0.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker);
 
 // Overrides the concurrent out-of-raster image decode worker count when
 // CobaltDirectTilingAsyncImageDecode is enabled: 0 uses the caller's automatic

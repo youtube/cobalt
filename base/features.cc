@@ -253,9 +253,27 @@ BASE_FEATURE(kCobaltDirectTiling,
              "CobaltDirectTiling",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE_PARAM(bool,
+                   kCobaltDirectTilingDisableLowResTiling,
+                   &kCobaltDirectTiling,
+                   "disable_low_res_tiling",
+                   true);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingHoldoffMs,
+                   &kCobaltDirectTiling,
+                   "holdoff_ms",
+                   400);
+
 BASE_FEATURE(kCobaltDirectTilingAsyncImageDecode,
              "CobaltDirectTilingAsyncImageDecode",
              FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker,
+                   &kCobaltDirectTilingAsyncImageDecode,
+                   "min_image_bytes_to_checker",
+                   128 * 1024);
 
 BASE_FEATURE_PARAM(int,
                    kCobaltDirectTilingAsyncImageDecodeMaxWorkers,
