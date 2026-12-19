@@ -16,6 +16,8 @@
 #define STARBOARD_ANDROID_SHARED_AUDIO_TRACK_AUDIO_SINK_TYPE_H_
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
@@ -56,6 +58,8 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
     bool allow_audio_writing_on_pause = false;
     bool pause_using_audio_track_state = false;
     bool restart_on_audio_threshold_growth = false;
+    // See |kMediaWakeAudioTrackThreadOnStop|.
+    bool wake_audio_thread_on_stop = false;
   };
 
   SbAudioSink Create(
@@ -158,6 +162,10 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   void AudioThreadFunc();
   void SpawnThread();
+  // Makes the audio out thread sleep for |duration|. With
+  // |wake_audio_thread_on_stop_|, the sleep ends early once the sink is being
+  // destroyed or Flush() is called.
+  void SleepOnAudioThread(std::chrono::microseconds duration);
 
   int WriteData(const void* buffer, int size, int64_t sync_time);
 
@@ -195,6 +203,7 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
   const bool allow_audio_writing_on_pause_;
   const bool pause_using_audio_track_state_;
   const bool restart_on_audio_threshold_growth_;
+  const bool wake_audio_thread_on_stop_;
 
   // Guaranteed to be non-null.
   const std::unique_ptr<AudioTrack> audio_track_;
@@ -203,7 +212,7 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
   int last_start_threshold_;
   std::optional<int64_t> last_start_threshold_check_at_us_;
 
-  volatile bool quit_ = false;
+  std::atomic_bool quit_{false};
   std::atomic_bool flush_requested_{false};
   std::atomic_bool is_flushed_{false};
   // Guaranteed to be non-null.
@@ -211,6 +220,12 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   std::mutex mutex_;
   double playback_rate_ = 1.0;
+
+  // Only used with |wake_audio_thread_on_stop_|: |quit_| and
+  // |flush_requested_| are then set to true while holding |wake_mutex_|, so
+  // that the audio out thread waiting on |wake_cv_| cannot miss them.
+  std::mutex wake_mutex_;
+  std::condition_variable wake_cv_;
 };
 
 }  // namespace starboard
