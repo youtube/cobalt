@@ -138,10 +138,10 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   bool migration_finished_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
   base::OnceClosure pending_task_ GUARDED_BY_CONTEXT(sequence_checker_);
 
-#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_STARBOARD)
   std::unique_ptr<cobalt::memory::CobaltSystemMemoryPressureEvaluator>
       memory_pressure_evaluator_;
-#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   base::WeakPtrFactory<CobaltBrowserMainParts> weak_ptr_factory_{this};
 };
