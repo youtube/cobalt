@@ -15,6 +15,10 @@ inputs:
     default: 'false'
   sccache_gcs_key:
     description: GCS SA key to read/write to bucket
+outputs:
+  affected:
+    description: Whether the build targets are affected by the change.
+    value: ${{ steps.set-affected.outputs.affected }}
 runs:
   using: "composite"
   steps:
@@ -57,90 +61,96 @@ runs:
           gn args --list --short --overrides-only out/"${PLATFORM}_${CONFIG}"
         shell: bash
       - name: Get list of changed files
-        if: github.event_name == 'pull_request'
+        if: matrix.config == 'devel' && github.event_name == 'pull_request'
         id: changed-files
-        env:
-          CHANGED_FILES_LIST: changed_files.txt
-        run: |
-          set -x
-          cd cobalt/src
-          # GitHub's actions/checkout action, by default, checks out the merge commit when
-          # a pull request event triggers a workflow. This merge commit represents the state
-          # of the code as if the pull request had been merged into the base branch.
-          # Setting fetch-depth to 2 effectively gets a merge commit (i.e. HEAD) and the
-          # HEAD commit from the base branch (i.e. HEAD~1).
-          # TODO(b/382508397): Disabled for now.
-          # git diff --name-only HEAD~1 HEAD > ${CHANGED_FILES_LIST}
-          # cat ${CHANGED_FILES_LIST}
-        shell: bash
-      - name: Calculate test targets
-        # TODO(b/382508397): Ignore test_root_target until test target listing is dynamic.
-        if: matrix.config == 'devel' # && inputs.test_root_target != 'null'
-        id: calculate-test-targets
-        env:
-          CHANGED_FILES_LIST: changed_files.txt
-          ROOT_TARGET: ${{ inputs.test_root_target }}
-          STATIC_TEST_TARGETS_JSON_FILE: cobalt/build/testing/targets/${{ matrix.platform }}/test_targets.json
-          # TODO(b/382508397): Replace hardcoded list with dynamically generated one.
-          DYN_TEST_TARGETS_JSON_FILE: out/${{ matrix.platform }}_${{ matrix.config }}/dyn_targets.json
-          TEST_TARGETS_JSON_FILE: ${{ inputs.test_targets_json_file }}
         working-directory: cobalt/src
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          set -x
-
-          if [[ ! -f "${STATIC_TEST_TARGETS_JSON_FILE}" ]]; then
-            echo "Static test targets file not found at ${STATIC_TEST_TARGETS_JSON_FILE}. Skipping step."
-            echo "test_targets_count=0" >> "${GITHUB_OUTPUT}"
-            exit 0
+          set -euo pipefail
+          git diff --name-only --no-renames HEAD^1 HEAD > changed_files.txt
+          tt="cobalt/build/testing/targets/${PLATFORM}/test_targets.json"
+          if [[ -f "${tt}" ]]; then
+            echo "test_targets_json=${tt}" >> "${GITHUB_OUTPUT}"
           fi
-
-          # TODO: b/382508397 - Currently, override with static test targets
-          cp -av "${STATIC_TEST_TARGETS_JSON_FILE}" "${TEST_TARGETS_JSON_FILE}"
-
-          # gn desc out/${PLATFORM}_${CONFIG}/ "*" --format=json > gn_desc.json
-          # # Trim any warning gn printed before the json (all lines above the first curly brace).
-          # sed -n '/^{/,$p' -i gn_desc.json
-
-          # changed_files_arg=""
-
-          # TODO(oxv): If this list is too it will blow out the command line. Pass list in a file to the script instead.
-          # Since the output of the script below isn't currently used the arg is disabled.
-          # if [[ -s "${CHANGED_FILES_LIST}" ]]; then
-          #   changed_files_arg="--sources $(cat ${CHANGED_FILES_LIST} | jq -cr '. | join(",")')"
-          # fi
-
-          # vpython3 cobalt/build/test_targets.py \
-          #     --root-target "${ROOT_TARGET}" \
-          #     ${changed_files_arg} \
-          #     --gn-json gn_desc.json \
-          #     --json-output > "${DYN_TEST_TARGETS_JSON_FILE}"
-
-
-          test_targets_json=$(jq -cr '[.[] | select(.target != null) | .target]' "${TEST_TARGETS_JSON_FILE}")
-          echo "test_targets_json=${test_targets_json}" >> "${GITHUB_OUTPUT}"
-
-          test_targets_count=$(echo "${test_targets_json}" | jq -cr 'length')
-          echo "test_targets_count=${test_targets_count}" >> "${GITHUB_OUTPUT}"
         shell: bash
+      - name: Analyze changed files
+        if: matrix.config == 'devel' && github.event_name == 'pull_request'
+        id: calculate-test-targets
+        uses: ./.github/actions/gn_analyze
+        with:
+          working_directory: cobalt/src
+          out_dir: out/${{ matrix.platform }}_${{ matrix.config }}
+          changed_files: changed_files.txt
+          targets: ${{ inputs.targets }}
+          test_targets_json: ${{ steps.changed-files.outputs.test_targets_json }}
+      - name: Set build affected status
+        id: set-affected
+        env:
+          CONFIG: ${{ matrix.config }}
+          EVENT: ${{ github.event_name }}
+          ANALYZE_AFFECTED: ${{ steps.calculate-test-targets.outputs.affected }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIG}" != "devel" || "${EVENT}" != "pull_request" ]]; then
+            echo "affected=true" >> "${GITHUB_OUTPUT}"
+          elif [[ "${ANALYZE_AFFECTED}" == "true" || "${ANALYZE_AFFECTED}" == "false" ]]; then
+            echo "affected=${ANALYZE_AFFECTED}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::Unexpected gn_analyze output: '${ANALYZE_AFFECTED}'" >&2
+            exit 1
+          fi
+      - name: Copy test targets JSON
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
+        working-directory: cobalt/src
+        shell: bash
+        env:
+          PLATFORM_DIR: cobalt/build/testing/targets/${{ matrix.platform }}
+          OUT_JSON: ${{ inputs.test_targets_json_file }}
+        run: |
+          set -euo pipefail
+          target_file="${PLATFORM_DIR}/test_targets.json"
+          mkdir -p "$(dirname "${OUT_JSON}")"
+          if [[ -f "${target_file}" ]]; then
+            cp -av "${target_file}" "${OUT_JSON}"
+          else
+            echo '[]' > "${OUT_JSON}"
+          fi
       - name: Archive test target JSON
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: ${{ matrix.platform }}_test_targets_json
-          path: cobalt/src/out/${{ matrix.platform }}_${{ matrix.config }}/test_targets.json
+          path: cobalt/src/${{ inputs.test_targets_json_file }}
+          if-no-files-found: ignore
       - name: Ninja build test targets
-        if: ${{ matrix.config == 'devel' && fromJSON(steps.calculate-test-targets.outputs.test_targets_count || 0) > 0 }}
+        if: >-
+          matrix.config == 'devel' &&
+          steps.set-affected.outputs.affected == 'true'
         id: build-test-targets
         working-directory: cobalt/src
         env:
-          TEST_TARGETS_JSON: ${{ steps.calculate-test-targets.outputs.test_targets_json }}
+          TEST_TARGETS_JSON: ${{ inputs.test_targets_json_file }}
           PLATFORM: ${{ matrix.platform }}
           CONFIG: ${{ matrix.config }}
         run: |
-          set -ex
-          readarray -t test_targets < <(echo "${TEST_TARGETS_JSON:-[]}" | jq -r '.[]')
-          time autoninja -C out/"${PLATFORM}_${CONFIG}" "${test_targets[@]}"
+          set -euo pipefail
+          raw_targets=$(jq -r '.[] | select(.target != null) | .target' \
+            "${TEST_TARGETS_JSON}")
+          if [[ -n "${raw_targets}" ]]; then
+            readarray -t test_targets <<< "${raw_targets}"
+            time autoninja -C out/"${PLATFORM}_${CONFIG}" "${test_targets[@]}"
+          fi
         shell: bash
       - name: Ninja build
+        if: >-
+          matrix.config != 'devel' ||
+          steps.set-affected.outputs.affected == 'true'
         working-directory: cobalt/src
         env:
           TARGETS_JSON: ${{ inputs.targets }}

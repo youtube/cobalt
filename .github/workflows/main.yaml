@@ -133,7 +133,9 @@ jobs:
           if [[ "${build_configs}" == "null" ]]; then
             build_configs='["devel", "qa", "gold"]'
           fi
+          non_devel_build_configs=$(echo "${build_configs}" | jq -cr 'map(select(. != "devel"))')
           echo "build_configs=${build_configs}" >> "${GITHUB_OUTPUT}"
+          echo "non_devel_build_configs=${non_devel_build_configs}" >> "${GITHUB_OUTPUT}"
       - name: Set platform extra includes
         id: set-includes
         shell: bash
@@ -413,6 +415,7 @@ jobs:
       build_runners: ${{ steps.set-build-runners.outputs.build_runners }}
       targets: ${{ steps.set-targets.outputs.targets }}
       build_configs: ${{ steps.set-build-configs.outputs.build_configs }}
+      non_devel_build_configs: ${{ steps.set-build-configs.outputs.non_devel_build_configs }}
       includes: ${{ steps.set-includes.outputs.includes }}
       docker_content_sha: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
       gtest_shards: ${{ steps.set-gtest-shards.outputs.gtest_shards }}
@@ -508,8 +511,140 @@ jobs:
     outputs:
       docker_tag: ${{ steps.build-docker-image.outputs.docker_tag }}
 
+  build-devel:
+    needs: [initialize, docker-build-image]
+    if: contains(fromJson(needs.initialize.outputs.build_configs), 'devel')
+    permissions: {}
+    runs-on: ${{ fromJSON(needs.initialize.outputs.build_runners) }}
+    name: ${{ matrix.name }}_devel
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJson(needs.initialize.outputs.platforms) }}
+        include: ${{ fromJson(needs.initialize.outputs.includes) }}
+        config: [devel]
+    container:
+      image: ${{ needs.docker-build-image.outputs.docker_tag }}
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+      volumes:
+        - /runner-cache:/runner-cache
+    env:
+      TEST_ARTIFACTS_KEY: ${{ github.workflow }}/${{ github.run_number }}/${{ matrix.platform }}
+      DEPOT_TOOLS_UPDATE: 0
+      DEPOT_TOOLS_REPORT_BUILD: 0
+      DEPOT_TOOLS_COLLECT_METRICS: 0
+      DEPOT_TOOLS_METRICS: 0
+      IS_CI: 1
+      VPYTHON_VIRTUALENV_ROOT: /runner-cache/vpython
+    outputs:
+      affected: ${{ steps.build.outputs.affected }}
+    steps:
+      - name: Set TMPDIR
+        shell: bash
+        run: |
+          set -x
+          if [[ -w /__w/_temp/ ]]; then
+            echo "TMPDIR=/__w/_temp" >> "${GITHUB_ENV}"
+          else
+            echo "TMPDIR=${RUNNER_TEMP}" >> "${GITHUB_ENV}"
+          fi
+      - name: Restore CI Essentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: ${{ env.CI_ESSENTIALS }}
+      - name: Prepare OverlayFS Workspace
+        id: overlay_workspace
+        if: ${{ !contains(matrix.platform, 'tvos') }}
+        uses: ./.github/actions/overlay_workspace
+        with:
+          path: cobalt
+          platform: ${{ matrix.platform || inputs.platform }}
+          use_gcloud: true
+      - name: Runner Cache Hot
+        if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.cache_hit == 'true' }}
+        shell: bash
+        run: echo "Golden workspace found on SSD."
+      - name: Runner Cache Cold
+        if: ${{ !contains(matrix.platform, 'tvos') && steps.overlay_workspace.outputs.cache_hit != 'true' }}
+        shell: bash
+        run: echo "Golden workspace missing or corrupted. Triggered full initialization sync."
+      - name: Checkout
+        uses: ./.github/actions/checkout
+        with:
+          path: cobalt/src
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          squash_merge: ${{ github.event_name == 'pull_request' }}
+          fetch_depth: ${{ ( github.event_name == 'pull_request' || github.repository == 'youtube/cobalt_sandbox' ) && 2 || 0 }}
+          use_cache: true
+      - name: Set Up Depot Tools
+        id: setup-depot-tools
+        uses: ./.github/actions/depot_tools
+        with:
+          platform: ${{ matrix.platform || inputs.platform }}
+          use_gcloud: true
+      - name: Build Cobalt
+        id: build
+        uses: ./.github/actions/build
+        with:
+          targets: ${{ needs.initialize.outputs.targets }}
+          test_root_target: ${{ needs.initialize.outputs.test_root_target }}
+          test_targets_json_file: out/${{ matrix.platform }}_${{ matrix.config }}/test_targets.json
+          enable_sccache: ${{ needs.initialize.outputs.enable_sccache == 'true' }}
+          sccache_gcs_key: ${{ secrets.sccache_gcs_key }}
+      - name: Upload Test Artifacts
+        if: >-
+          steps.build.outputs.affected == 'true' &&
+          (needs.initialize.outputs.test_on_host == 'true' ||
+           needs.initialize.outputs.web_tests == 'true' ||
+           needs.initialize.outputs.test_on_device == 'true')
+        uses: ./.github/actions/upload_test_artifacts
+        with:
+          test_artifacts_key: ${{ env.TEST_ARTIFACTS_KEY }}
+          upload_on_host_test_artifacts: ${{ needs.initialize.outputs.test_on_host == 'true' || needs.initialize.outputs.web_tests == 'true' }}
+          upload_on_device_test_artifacts: ${{ needs.initialize.outputs.test_on_device == 'true' }}
+          upload_e2e_test_artifacts: false
+          upload_chromedriver_test_artifacts: false
+          test_targets_json_file: out/${{ matrix.platform }}_${{ matrix.config }}/test_targets.json
+          platform: ${{ matrix.platform }}
+          config: ${{ matrix.config }}
+      - name: Archive Linux E2E Test Artifacts
+        if: steps.build.outputs.affected == 'true' && needs.initialize.outputs.test_linux_e2e == 'true'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          set -x
+          mkdir -p "${GITHUB_WORKSPACE}/artifacts"
+          cd cobalt/src
+          python3 ./cobalt/build/archive_test_artifacts.py \
+            --source-dir . \
+            --out-dir "out/${PLATFORM}_${CONFIG}" \
+            --destination-dir "${GITHUB_WORKSPACE}/artifacts" \
+            --targets //cobalt:cobalt_loader \
+            --compression zstd --compression-level=1
+          if [ -f "${GITHUB_WORKSPACE}/artifacts/test_artifacts.tar.zstd" ]; then
+            mv "${GITHUB_WORKSPACE}/artifacts/test_artifacts.tar.zstd" "${GITHUB_WORKSPACE}/artifacts/e2e_artifacts.tar.zstd"
+          fi
+      - name: Upload Linux E2E Test Artifacts
+        if: steps.build.outputs.affected == 'true' && needs.initialize.outputs.test_linux_e2e == 'true'
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: ${{ matrix.platform }}_${{ matrix.name }}_${{ matrix.config }}_e2e_artifacts
+          path: artifacts/e2e_artifacts.tar.zstd
+          retention-days: 3
+      - name: Run API Leak Detector
+        uses: ./.github/actions/api_leak_detector
+        if: inputs.run_api_leak_detector && steps.build.outputs.affected == 'true'
+      - name: Run Symbolize Tests
+        uses: ./.github/actions/symbolize_test
+        if: matrix.platform == 'linux-x64x11' && steps.build.outputs.affected == 'true'
+
   build:
     needs: [initialize, docker-build-image]
+    if: needs.initialize.outputs.non_devel_build_configs != '[]'
     permissions: {}
     runs-on: ${{ fromJSON(needs.initialize.outputs.build_runners) }}
     name: ${{ matrix.name }}_${{ matrix.config }}
@@ -518,7 +653,7 @@ jobs:
       matrix:
         platform: ${{ fromJson(needs.initialize.outputs.platforms) }}
         include: ${{ fromJson(needs.initialize.outputs.includes) }}
-        config: ${{ fromJson(needs.initialize.outputs.build_configs) }}
+        config: ${{ fromJson(needs.initialize.outputs.non_devel_build_configs) }}
     container:
       image: ${{ needs.docker-build-image.outputs.docker_tag }}
       options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
@@ -607,11 +742,16 @@ jobs:
           package_dir: out/test-package
 
       - name: Upload Test Artifacts
+        if: >-
+          matrix.config == 'qa' &&
+          (needs.initialize.outputs.test_e2e == 'true' ||
+           needs.initialize.outputs.test_yts == 'true' ||
+           needs.initialize.outputs.test_chromedriver == 'true')
         uses: ./.github/actions/upload_test_artifacts
         with:
           test_artifacts_key: ${{ env.TEST_ARTIFACTS_KEY }}
-          upload_on_host_test_artifacts: ${{ matrix.config == 'devel' && (needs.initialize.outputs.test_on_host == 'true' || needs.initialize.outputs.web_tests == 'true') }}
-          upload_on_device_test_artifacts: ${{ matrix.config == 'devel' && needs.initialize.outputs.test_on_device == 'true' }}
+          upload_on_host_test_artifacts: false
+          upload_on_device_test_artifacts: false
           upload_e2e_test_artifacts: ${{ matrix.config == 'qa' && (needs.initialize.outputs.test_e2e == 'true' || needs.initialize.outputs.test_yts == 'true') }}
           upload_chromedriver_test_artifacts: ${{ matrix.config == 'qa' && needs.initialize.outputs.test_chromedriver == 'true' }}
           test_targets_json_file: out/${{ matrix.platform }}_${{ matrix.config }}/test_targets.json
@@ -619,7 +759,7 @@ jobs:
           config: ${{ matrix.config }}
 
       - name: Archive Linux E2E Test Artifacts
-        if: (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
+        if: matrix.config == 'qa' && needs.initialize.outputs.test_linux_e2e == 'true'
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -640,7 +780,7 @@ jobs:
 
 
       - name: Upload Linux E2E Test Artifacts
-        if: (matrix.config == 'qa' || matrix.config == 'devel') && needs.initialize.outputs.test_linux_e2e == 'true'
+        if: matrix.config == 'qa' && needs.initialize.outputs.test_linux_e2e == 'true'
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
         with:
           name: ${{ matrix.platform }}_${{ matrix.name }}_${{ matrix.config }}_e2e_artifacts
@@ -651,14 +791,10 @@ jobs:
         uses: ./.github/actions/api_leak_detector
         if: inputs.run_api_leak_detector
 
-      - name: Run Symbolize Tests
-        uses: ./.github/actions/symbolize_test
-        if: matrix.platform == 'linux-x64x11' && matrix.config == 'devel'
-
 
   on-device-test:
-    needs: [initialize, build]
-    if: needs.initialize.outputs.run_on_device_test == 'true'
+    needs: [initialize, build-devel]
+    if: needs.initialize.outputs.run_on_device_test == 'true' && needs.build-devel.outputs.affected == 'true'
     runs-on: [self-hosted, odt-runner]
     name: ${{ matrix.name }}_on_device_tests
     permissions: {}
@@ -748,8 +884,8 @@ jobs:
           retry_all: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
 
   browser-test-on-host:
-    needs: [initialize, build, docker-unittest-image]
-    if: needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true'
+    needs: [initialize, build-devel, docker-unittest-image]
+    if: needs.initialize.outputs.run_browser_tests == 'true' && needs.initialize.outputs.test_on_host == 'true' && needs.build-devel.outputs.affected == 'true'
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_browser_tests_on_host
     container:
@@ -779,7 +915,7 @@ jobs:
           gcs_results_path: gs://cobalt-unittest-storage/results/${{ matrix.name }}/${{ github.run_id }}/${{ github.run_attempt }}
 
   linux-e2e-test:
-    needs: [initialize, build, docker-unittest-image]
+    needs: [initialize, build, build-devel, docker-unittest-image]
     if: needs.initialize.outputs.test_linux_e2e == 'true'
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_${{ matrix.config }}_linux_e2e_tests
@@ -799,6 +935,7 @@ jobs:
           filter: blob:none
           sparse-checkout: ${{ env.CI_ESSENTIALS }}
       - name: Run Linux E2E Tests
+        if: matrix.config == 'qa' || needs.build-devel.outputs.affected == 'true'
         uses: ./.github/actions/linux_e2e_tests
         with:
           test_artifacts_key: ${{ matrix.platform }}_${{ matrix.name }}_${{ matrix.config }}_e2e_artifacts
@@ -808,8 +945,8 @@ jobs:
 
 
   on-host-test:
-    needs: [initialize, docker-unittest-image, build]
-    if: needs.initialize.outputs.test_on_host == 'true'
+    needs: [initialize, docker-unittest-image, build-devel]
+    if: needs.initialize.outputs.test_on_host == 'true' && needs.build-devel.outputs.affected == 'true'
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_on_host_tests_${{ matrix.shard }}
@@ -868,8 +1005,8 @@ jobs:
           retry_all: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
 
   web-tests:
-    needs: [initialize, docker-webtest-image, build]
-    if: needs.initialize.outputs.web_tests == 'true'
+    needs: [initialize, docker-webtest-image, build-devel]
+    if: needs.initialize.outputs.web_tests == 'true' && needs.build-devel.outputs.affected == 'true'
     permissions: {}
     runs-on: [self-hosted, chrobalt-linux-runner]
     name: ${{ matrix.name }}_web_tests
@@ -965,15 +1102,19 @@ jobs:
     needs:
       - initialize
       - build
+      - build-devel
       - on-device-test
       - on-host-test
       - internal-test
       - browser-test-on-host
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && (
-        needs.initialize.outputs.expected_tests_json != '[]' ||
-        needs.browser-test-on-host.result == 'success' ||
-        needs.browser-test-on-host.result == 'failure'
+      ${{ !cancelled() && (
+        (needs.build-devel.result == 'success' && needs.build-devel.outputs.affected == 'true' && (
+          needs.initialize.outputs.expected_tests_json != '[]' ||
+          needs.browser-test-on-host.result == 'success' ||
+          needs.browser-test-on-host.result == 'failure'
+        )) ||
+        (needs.build.result == 'success' && needs.initialize.outputs.internal_test_matrix != '[]')
       ) }}
     permissions: {}
     runs-on: [self-hosted, odt-runner]
@@ -1008,6 +1149,7 @@ jobs:
         id: expected-targets
         env:
           EXPECTED_TESTS_JSON: ${{ needs.initialize.outputs.expected_tests_json }}
+          DEVEL_AFFECTED: ${{ needs.build-devel.outputs.affected }}
           BROWSER_TEST_RESULT: ${{ needs.browser-test-on-host.result }}
           BROWSER_TEST_TARGETS_JSON: ${{ needs.initialize.outputs.browser_test_targets_json }}
           NUM_GTEST_SHARDS: ${{ needs.initialize.outputs.num_gtest_shards }}
@@ -1022,11 +1164,15 @@ jobs:
           fi
 
           raw_targets=$(jq -r \
+            --arg devel_affected "${DEVEL_AFFECTED}" \
             --argjson shards "${NUM_GTEST_SHARDS}" \
             --argjson browser "${browser_targets}" \
             '
             (
-              .[] | [
+              .[] | select(
+                $devel_affected == "true" or
+                (.test_type != "gtest" and .test_type != "junit")
+              ) | [
                 .target,
                 (.shards // (if .test_type == "gtest" or .test_type == "junit" then $shards else 1 end)),
                 .required
@@ -1147,6 +1293,7 @@ jobs:
     needs:
       - initialize
       - build
+      - build-devel
       - on-device-test
       - on-host-test
       - web-tests
