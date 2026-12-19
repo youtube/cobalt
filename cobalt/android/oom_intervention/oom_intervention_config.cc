@@ -16,11 +16,10 @@
 
 #include "base/feature_list.h"
 #include "base/memory/singleton.h"
-#include "base/process/process_metrics.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/system/sys_info.h"
 #include "cobalt/android/oom_intervention/oom_intervention_features.h"
 
+<<<<<<< ours
 namespace {
 
 bool GetSwapFreeThreshold(uint64_t* threshold) {
@@ -47,6 +46,8 @@ bool GetSwapFreeThreshold(uint64_t* threshold) {
 
 }  // namespace
 
+=======
+>>>>>>> theirs
 OomInterventionConfig::OomInterventionConfig()
     : is_intervention_enabled_(true),
       renderer_detection_args_(blink::mojom::DetectionArgs::New()) {
@@ -60,11 +61,6 @@ OomInterventionConfig::OomInterventionConfig()
   // Purging the entire V8 would cause the page to freeze too.
   is_purge_v8_memory_enabled_ = false;
   should_detect_in_renderer_ = true;
-  use_components_callback_ = true;
-
-  if (!GetSwapFreeThreshold(&swapfree_threshold_)) {
-    is_swap_monitor_enabled_ = false;
-  }
 
   double physical_memory_ratio = 0.45;
   if (base::FeatureList::IsEnabled(features::kOomIntervention)) {
