@@ -128,7 +128,9 @@
 #include "content/public/common/result_codes.h"
 #include "content/public/common/zygote/zygote_buildflags.h"
 #include "crypto/crypto_buildflags.h"
-#include "device/fido/hid/fido_hid_discovery.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "device/fido/hid/fido_hid_discovery.h"  // nogncheck
+#endif
 #include "device/gamepad/gamepad_service.h"
 #include "media/audio/audio_manager.h"
 #include "media/audio/audio_system.h"
@@ -210,7 +212,7 @@
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
-#include "device/bluetooth/bluetooth_adapter_factory.h"
+#include "device/bluetooth/bluetooth_adapter_factory.h"  // nogncheck
 #include "services/data_decoder/public/cpp/data_decoder.h"
 #endif
 

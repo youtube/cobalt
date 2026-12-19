@@ -11,6 +11,7 @@
 #include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
+#include "build/build_config.h"
 #include "components/webauthn/core/browser/remote_validation.h"
 #include "components/webauthn/core/browser/webauthn_security_utils.h"
 #include "content/browser/bad_message.h"
@@ -41,9 +42,11 @@
 #include "url/url_constants.h"
 #include "url/url_util.h"
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
 #include "content/public/browser/authenticator_request_client_delegate.h"
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace content {
 

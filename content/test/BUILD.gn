@@ -715,7 +715,7 @@ static_library("test_support") {
       "../browser/hid/hid_test_utils.h",
     ]
   }
-  if (!is_linux_without_udev && !is_android) {
+  if (!is_linux_without_udev && !is_android && !is_cobalt) {
     sources += [
       "../browser/webauth/authenticator_test_base.cc",
       "../browser/webauth/authenticator_test_base.h",
@@ -896,6 +896,8 @@ static_library("test_support") {
     sources -= [
       "../browser/bluetooth/test/mock_bluetooth_delegate.cc",
       "../browser/bluetooth/test/mock_bluetooth_delegate.h",
+      "../browser/payments/stub_secure_payment_confirmation_service.cc",
+      "../browser/payments/stub_secure_payment_confirmation_service.h",
       "../public/test/bluetooth_test_utils.cc",
       "../public/test/bluetooth_test_utils.h",
       "../public/test/embedded_worker_instance_test_harness.cc",
@@ -2392,7 +2394,7 @@ test("content_browsertests") {
   if (!is_linux_without_udev) {
     sources += [ "../browser/hid/hid_browsertest.cc" ]
   }
-  if (!is_linux_without_udev && !is_android) {
+  if (!is_linux_without_udev && !is_android && !is_cobalt) {
     sources += [ "../browser/webauth/webauth_browsertest.cc" ]
   }
 
@@ -3784,7 +3786,7 @@ test("content_unittests") {
       }
     }
 
-    if (!enable_devtools_backend) {
+    if (!enable_devtools_backend || is_cobalt) {
       sources -= [ "../browser/devtools/protocol/webauthn_handler_unittest.cc" ]
     }
   }
