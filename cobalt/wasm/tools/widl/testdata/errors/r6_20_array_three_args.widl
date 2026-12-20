@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.20]
+interface r6_20_array_three_args {
+typedef ARRAY(uint8_t, 4, 8) Bad;
+}

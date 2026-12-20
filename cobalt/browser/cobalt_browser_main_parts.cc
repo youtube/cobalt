@@ -45,15 +45,19 @@
 #include "cobalt/browser/memory_ablation.h"
 #include "cobalt/browser/metrics/cobalt_detailed_metrics_delegate.h"
 #include "cobalt/browser/metrics/cobalt_metrics_service_client.h"
+#include "cobalt/browser/metrics/cobalt_metrics_services_manager_client.h"
 #include "cobalt/browser/metrics/cobalt_stability_metrics_helper.h"
 #include "cobalt/browser/metrics/cobalt_storage_metrics_helper.h"
 #include "cobalt/browser/switches.h"
 #include "cobalt/memory/cobalt_memory_attribution_manager.h"
 #include "cobalt/shell/browser/h5vcc_scheme_url_loader_factory.h"
 #include "cobalt/shell/browser/migrate_storage_record/migration_manager.h"
+#include "cobalt/shell/browser/shell.h"
 #include "cobalt/shell/browser/shell_content_browser_client.h"
+#include "cobalt/shell/browser/shell_platform_delegate.h"
 #include "cobalt/shell/browser/splash_cache.h"
 #include "cobalt/shell/common/shell_paths.h"
+#include "components/metrics/metrics_provider.h"
 #include "components/metrics/metrics_service.h"
 #include "components/metrics/persistent_histograms.h"
 #include "components/metrics/persistent_system_profile.h"
@@ -96,9 +100,18 @@
 #include <cstring>
 
 #include "base/numerics/safe_conversions.h"
+#include "cobalt/shell/browser/migrate_storage_record/legacy_storage_writer.h"
+#include "components/services/storage/public/mojom/local_storage_control.mojom.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/frame_rate_throttling.h"
+#include "content/public/browser/storage_partition.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "starboard/system.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 #endif  // BUILDFLAG(IS_STARBOARD)
 
 #if BUILDFLAG(USE_EVERGREEN)
@@ -263,6 +276,84 @@ void InitializeCobaltHeapProfiler() {
 constexpr char kBrowserStabilityMetricsName[] = "BrowserStabilityMetrics";
 constexpr size_t kStabilityMetricsAllocSize = 128 * 1024;  // 128 KiB limit
 constexpr uint32_t kStabilityMetricsAllocId = 0x53544142;  // "STAB"
+
+bool IsStabilityPmaPeriodicFlushEnabled() {
+#if BUILDFLAG(IS_IOS)
+  // tvOS lacks pause/resume lifecycle wiring for StabilityPmaFlushController.
+  return false;
+#else
+  return base::FeatureList::IsEnabled(
+      features::kCobaltStabilityPmaPeriodicFlush);
+#endif
+}
+
+#if !BUILDFLAG(IS_IOS)
+// Bridges MetricsService log-close boundaries to StabilityPmaFlushController
+// so stale on-disk snapshots are deleted once histograms are captured in a
+// closed UMA log and the next one-shot midpoint flush is scheduled relative to
+// the effective upload interval (GetUploadInterval(), matching
+// MetricsRotationScheduler). Note: hooking MetricsService matches the boundary
+// where StatisticsRecorder::PrepareDeltas() advances persistent logged_samples.
+// Chrobalt's h5vcc.metrics.requestHistograms() path relies on metrics.enable()
+// keeping MetricsService active; if it is ever decoupled from MetricsService,
+// both logged_samples advancement and StabilityPmaFlushController notifications
+// should be updated together.
+//
+// Lifetime/Ownership: Owned by MetricsService (registered before
+// InitializeMetricsRecordingState()). Looks up CobaltContentBrowserClient and
+// CobaltMetricsServiceClient dynamically to avoid holding raw pointers across
+// shutdown ordering boundaries.
+//
+// Threading Model: All MetricsProvider overrides execute on the UI thread.
+class StabilityPmaMetricsProvider : public metrics::MetricsProvider {
+ public:
+  StabilityPmaMetricsProvider() = default;
+  StabilityPmaMetricsProvider(const StabilityPmaMetricsProvider&) = delete;
+  StabilityPmaMetricsProvider& operator=(const StabilityPmaMetricsProvider&) =
+      delete;
+  ~StabilityPmaMetricsProvider() override = default;
+
+  void OnRecordingEnabled() override {
+    if (auto* flusher = GetFlusher()) {
+      flusher->OnMetricsRecordingEnabled();
+    }
+  }
+
+  void OnRecordingDisabled() override {
+    if (auto* flusher = GetFlusher()) {
+      flusher->OnMetricsRecordingDisabled();
+    }
+  }
+
+  void ProvideCurrentSessionData(
+      metrics::ChromeUserMetricsExtension* uma_proto) override {
+    if (auto* flusher = GetFlusher()) {
+      flusher->OnMetricsLogCloseStarted();
+    }
+  }
+
+  void OnDidCreateMetricsLog() override {
+    auto* flusher = GetFlusher();
+    if (!flusher) {
+      return;
+    }
+    auto* manager_client =
+        GlobalFeatures::GetInstance()->metrics_services_manager_client();
+    auto* service_client =
+        manager_client ? manager_client->metrics_service_client() : nullptr;
+    if (!service_client) {
+      return;
+    }
+    flusher->OnMetricsLogClosed(service_client->GetUploadInterval());
+  }
+
+ private:
+  static StabilityPmaFlushController* GetFlusher() {
+    auto* client = CobaltContentBrowserClient::Get();
+    return client ? client->stability_pma_flush_controller() : nullptr;
+  }
+};
+#endif  // !BUILDFLAG(IS_IOS)
 
 void LogStabilityMetricsCapacity(const char* stage_label) {
   auto* allocator = base::GlobalHistogramAllocator::Get();
@@ -592,9 +683,17 @@ int CobaltBrowserMainParts::PreEarlyInitialization() {
 
       constexpr int64_t kMaxStabilityMetricsPmaDirSizeBytes =
           512 * 1024;  // 512 KiB max total disk quota for stability PMAs
+      const bool pma_periodic_flush_enabled =
+          IsStabilityPmaPeriodicFlushEnabled();
+      // ImportantFileWriter::WriteFileAtomically() writes a 128 KiB temp file
+      // alongside any existing snapshot before atomic rename, so reserve 2x
+      // the allocator size when upload-driven atomic flushing is enabled.
+      const int64_t bytes_to_reserve = static_cast<int64_t>(
+          pma_periodic_flush_enabled ? 2 * kStabilityMetricsAllocSize
+                                     : kStabilityMetricsAllocSize);
       if (!EnsurePmaDirectoryBudget(metrics_dir, kBrowserStabilityMetricsName,
                                     kMaxStabilityMetricsPmaDirSizeBytes,
-                                    kStabilityMetricsAllocSize)) {
+                                    bytes_to_reserve)) {
         LOG(WARNING) << "Stability metrics directory exceeds 512 KB budget ("
                      << metrics_dir.value()
                      << "), falling back to 128 KB local memory.";
@@ -607,11 +706,26 @@ int CobaltBrowserMainParts::PreEarlyInitialization() {
                 metrics_dir, kBrowserStabilityMetricsName, base::Time::Now(),
                 base::GetCurrentProcId());
 
-        // Instantiate 128 KB memory-mapped PMA
-        if (base::GlobalHistogramAllocator::CreateWithFile(
-                active_file, kStabilityMetricsAllocSize,
-                kStabilityMetricsAllocId, kBrowserStabilityMetricsName,
-                /*exclusive_write=*/true)) {
+        if (pma_periodic_flush_enabled) {
+          // Keep the 128 KiB stability PMA in RAM and persist validated atomic
+          // snapshots of its aligned used prefix at UMA upload midpoints and on
+          // pause/shutdown via ImportantFileWriter, avoiding continuous
+          // MAP_SHARED kworker writeback and cold-start 32-pwrite allocation
+          // (b/594763927, rel. b/288205896).
+          base::GlobalHistogramAllocator::CreateWithLocalMemory(
+              kStabilityMetricsAllocSize, kStabilityMetricsAllocId,
+              kBrowserStabilityMetricsName);
+          if (auto* allocator = base::GlobalHistogramAllocator::Get()) {
+            allocator->SetPersistentLocation(active_file);
+            LOG(INFO) << "Cobalt Persistent Histogram Allocator ("
+                      << kBrowserStabilityMetricsName
+                      << ", 128 KB local memory, upload-driven flush) target: "
+                      << active_file.value();
+          }
+        } else if (base::GlobalHistogramAllocator::CreateWithFile(
+                       active_file, kStabilityMetricsAllocSize,
+                       kStabilityMetricsAllocId, kBrowserStabilityMetricsName,
+                       /*exclusive_write=*/true)) {
           LOG(INFO) << "Cobalt Persistent Histogram Allocator ("
                     << kBrowserStabilityMetricsName
                     << ", 128 KB) initialized at: " << active_file.value();
@@ -643,14 +757,73 @@ void CobaltBrowserMainParts::InitializeMessageLoopContext() {
   // On Linux, we might need the base behavior.
   // go/chrobalt-pre-initialization-storage-migration-pipeline
 #if BUILDFLAG(IS_ANDROID)
-  // Experiment (b/576795062): warm up the connection to the startup URL origin
-  // while WebContents creation is still deferred.
-  if (base::FeatureList::IsEnabled(features::kCobaltStartupPreconnect)) {
-    PreconnectToStartupOrigin(browser_context());
-  }
+  // Warm up the connection to the startup URL origin while WebContents
+  // creation is still deferred so DNS resolution and TCP/TLS handshakes
+  // overlap with browser/UI initialization, reducing cold-start latency.
+  PreconnectToStartupOrigin(browser_context());
+#elif BUILDFLAG(IS_STARBOARD)
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_window_pending_ = true;
+  PostOrRunIfStorageMigrationFinished(
+      base::BindOnce(&CobaltBrowserMainParts::RunInitialWindowCreation,
+                     weak_ptr_factory_.GetWeakPtr()));
 #else
   ShellBrowserMainParts::InitializeMessageLoopContext();
 #endif
+}
+
+void CobaltBrowserMainParts::RunInitialWindowCreation() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto* platform = content::Shell::GetPlatform();
+  if (!platform) {
+    FinishPendingInitialWindow();
+    return;
+  }
+  if (platform->IsFrozen()) {
+    platform->SetUnfreezeCallback(
+        base::BindOnce(&CobaltBrowserMainParts::RunInitialWindowCreation,
+                       weak_ptr_factory_.GetWeakPtr()));
+    return;
+  }
+  CreateInitialWindow();
+  FinishPendingInitialWindow();
+}
+
+void CobaltBrowserMainParts::FinishPendingInitialWindow() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  initial_window_pending_ = false;
+  auto callbacks = std::move(initial_window_created_callbacks_);
+  initial_window_created_callbacks_.clear();
+  for (auto& callback : callbacks) {
+    std::move(callback).Run();
+  }
+}
+
+bool CobaltBrowserMainParts::has_pending_initial_window() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return initial_window_pending_;
+}
+
+void CobaltBrowserMainParts::SetInitialWindowCreatedCallback(
+    base::OnceClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!initial_window_pending_) {
+    std::move(callback).Run();
+    return;
+  }
+  initial_window_created_callbacks_.push_back(std::move(callback));
+}
+
+void CobaltBrowserMainParts::CreateInitialWindow() {
+  ShellBrowserMainParts::InitializeMessageLoopContext();
+}
+
+void CobaltBrowserMainParts::MarkStorageMigrationFinishedForTesting() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  migration_finished_ = true;
+  if (pending_task_) {
+    std::move(pending_task_).Run();
+  }
 }
 
 CobaltBrowserMainParts::CobaltBrowserMainParts(
@@ -660,7 +833,12 @@ CobaltBrowserMainParts::CobaltBrowserMainParts(
     : ShellBrowserMainParts(deep_link, is_visible),
       browser_client_(browser_client) {}
 
-CobaltBrowserMainParts::~CobaltBrowserMainParts() = default;
+CobaltBrowserMainParts::~CobaltBrowserMainParts() {
+  FinishPendingInitialWindow();
+  if (content::GetSharedState().shell_browser_main_parts == this) {
+    content::GetSharedState().shell_browser_main_parts = nullptr;
+  }
+}
 
 int CobaltBrowserMainParts::PreCreateThreads() {
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
@@ -709,24 +887,42 @@ int CobaltBrowserMainParts::PreCreateThreads() {
 }
 
 int CobaltBrowserMainParts::PreMainMessageLoopRun() {
+  StabilityPmaFlushController* pma_flusher = nullptr;
+  if (IsStabilityPmaPeriodicFlushEnabled() && browser_client_) {
+    if (auto* allocator = base::GlobalHistogramAllocator::Get();
+        allocator && allocator->HasPersistentLocation()) {
+      pma_flusher = browser_client_->InitStabilityPmaFlushController();
+    }
+  }
+
+  base::FilePath base_dir;
+  if (GetStabilityMetricsBaseDirectory(&base_dir)) {
+    base::FilePath metrics_dir =
+        base_dir.AppendASCII(kBrowserStabilityMetricsName);
+    base::OnceClosure clear_task =
+        base::BindOnce(&ClearOtherStabilityMetricsPmaFiles, metrics_dir,
+                       kBrowserStabilityMetricsName, base::GetCurrentProcId());
+    if (pma_flusher) {
+      // Serialize prior-session PMA and orphaned temp-file cleanup ahead of
+      // any snapshot flush or stale-snapshot deletion on the same
+      // SequencedTaskRunner before StartMetricsRecording() starts log cycles.
+      pma_flusher->background_task_runner()->PostTask(FROM_HERE,
+                                                      std::move(clear_task));
+    } else {
+      base::ThreadPool::PostTask(
+          FROM_HERE,
+          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+           base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+          std::move(clear_task));
+    }
+  }
+
   StartMetricsRecording();
   EnableCobaltIOJankMonitoring();
   if (browser_client_) {
     browser_client_->StartAfterStartupTaskFailsafeTimer();
   }
   LogStabilityMetricsCapacity("PreMainMessageLoopRun");
-
-  base::FilePath base_dir;
-  if (GetStabilityMetricsBaseDirectory(&base_dir)) {
-    base::FilePath metrics_dir =
-        base_dir.AppendASCII(kBrowserStabilityMetricsName);
-    base::ThreadPool::PostTask(
-        FROM_HERE,
-        {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
-         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-        base::BindOnce(&ClearOtherStabilityMetricsPmaFiles, metrics_dir,
-                       kBrowserStabilityMetricsName, base::GetCurrentProcId()));
-  }
 
   if (base::FeatureList::IsEnabled(base::features::kCobaltStorageCleanup)) {
     base::ThreadPool::PostDelayedTask(
@@ -788,26 +984,31 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
   client->SetUserAgentCrashAnnotation();
 #endif  // !BUILDFLAG(IS_ANDROIDTV)
 
-#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) || \
+    BUILDFLAG(IS_IOS_TVOS)
   auto* native_stability_manager =
       h5vcc_native_stability::NativeStabilityManager::GetInstance();
 
-#if BUILDFLAG(USE_EVERGREEN)
-  // Only 3P (Evergreen) platforms currently provide native stability tracking
-  // for crashes.
+#if BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_IOS_TVOS)
+  // Only 3P (Evergreen) and tvOS platforms currently provide native stability
+  // tracking for crashes.
   //
   // TODO: b/528362453 - Consider moving this to an earlier startup stage (e.g.
   // PreEarlyInitialization) to ensure early startup crashes are also tagged.
   native_stability_manager->ArmCrashUuidAnnotation();
-#endif  // BUILDFLAG(USE_EVERGREEN)
+#endif  // BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_IOS_TVOS)
   native_stability_manager->PruneStorage();
-#endif  // BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(USE_EVERGREEN) || BUILDFLAG(IS_ANDROIDTV) ||
+        // BUILDFLAG(IS_IOS_TVOS)
 
   int result = ShellBrowserMainParts::PreMainMessageLoopRun();
 
   if (result != 0) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     LOG(ERROR) << "PreMainMessageLoopRun failed with result: " << result
                << ". Aborting storage migration.";
+    pending_task_.Reset();
+    FinishPendingInitialWindow();
     return result;
   }
 
@@ -873,10 +1074,18 @@ void CobaltBrowserMainParts::StartStorageMigration() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK(sequence_checker_.CalledOnValidSequence());
 
-  content::StoragePartition* partition =
-      browser_context()->GetDefaultStoragePartition();
+  DCHECK(browser_context());
+  DCHECK(browser_context()->GetDefaultStoragePartition());
 
-  DCHECK(partition);
+  auto get_partition = base::BindRepeating(
+      [](base::WeakPtr<CobaltBrowserMainParts> self)
+          -> content::StoragePartition* {
+        if (!self || !self->browser_context()) {
+          return nullptr;
+        }
+        return self->browser_context()->GetDefaultStoragePartition();
+      },
+      weak_ptr_factory_.GetWeakPtr());
 
   // M138 Change: Use base::BindPostTask to wrap the completion callback.
   // This guarantees that regardless of which thread the MigrationManager
@@ -887,15 +1096,64 @@ void CobaltBrowserMainParts::StartStorageMigration() {
                      weak_ptr_factory_.GetWeakPtr()));
 
   cobalt::migrate_storage_record::MigrationManager::RunMigration(
-      partition, std::move(completion_callback));
+      std::move(get_partition), std::move(completion_callback));
 }
 
+#if BUILDFLAG(IS_STARBOARD)
+void CobaltBrowserMainParts::FlushLegacyStorage(base::OnceClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!legacy_storage_writer_) {
+    std::move(callback).Run();
+    return;
+  }
+  legacy_storage_writer_->Flush(std::move(callback));
+}
+
+void CobaltBrowserMainParts::OnMigrationComplete(
+    migrate_storage_record::ReconcileResult reconcile_result) {
+#else
 void CobaltBrowserMainParts::OnMigrationComplete() {
+#endif  // BUILDFLAG(IS_STARBOARD)
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK(sequence_checker_.CalledOnValidSequence());
   LOG(INFO) << "Migration complete. Proceeding with deferred launchShell.";
   migration_finished_ = true;
   MaybeClearCachedSplashFiles();
+#if BUILDFLAG(IS_STARBOARD)
+  if (migrate_storage_record::IsLegacyRollbackActive()) {
+    if (reconcile_result.ok) {
+      GURL initial_url(
+          switches::GetInitialURL(*base::CommandLine::ForCurrentProcess()));
+      url::Origin origin = url::Origin::Create(initial_url);
+      auto bind_area = base::BindRepeating(
+          [](base::WeakPtr<CobaltBrowserMainParts> self, url::Origin origin,
+             mojo::PendingReceiver<blink::mojom::StorageArea> receiver) {
+            if (!self || !self->browser_context()) {
+              return;
+            }
+            content::StoragePartition* partition =
+                self->browser_context()->GetDefaultStoragePartition();
+            if (!partition) {
+              return;
+            }
+            partition->GetLocalStorageControl()->BindStorageArea(
+                blink::StorageKey::CreateFirstParty(origin),
+                std::move(receiver));
+          },
+          weak_ptr_factory_.GetWeakPtr(), std::move(origin));
+      legacy_storage_writer_ =
+          migrate_storage_record::LegacyStorageWriter::CreateForInitialUrl(
+              browser_context()->GetDefaultStoragePartition(), reconcile_result,
+              std::move(bind_area));
+    } else {
+      // Proceed with deferred window startup below rather than stalling launch
+      // indefinitely; leaving LegacyStorageWriter unset preserves the legacy
+      // record and digest so the next boot retries reconciliation.
+      LOG(WARNING) << "Skipping LegacyStorageWriter startup because rollback "
+                      "reconciliation did not complete cleanly.";
+    }
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
   if (pending_task_) {
     std::move(pending_task_).Run();
   }
@@ -935,7 +1193,19 @@ void CobaltBrowserMainParts::PostOrRunIfStorageMigrationFinished(
 }
 
 void CobaltBrowserMainParts::PostMainMessageLoopRun() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  pending_task_.Reset();
+  FinishPendingInitialWindow();
+#if BUILDFLAG(IS_STARBOARD)
+  // Must go before the base class resets the browser context. Posts a final
+  // BLOCK_SHUTDOWN write if an initial snapshot completed and edits remain.
+  legacy_storage_writer_.reset();
+#endif  // BUILDFLAG(IS_STARBOARD)
   if (browser_client_) {
+    if (auto* flusher = browser_client_->stability_pma_flush_controller()) {
+      flusher->StopAndFlush();
+    }
     browser_client_->CancelDeferredAfterStartupTasks();
   }
 #if BUILDFLAG(IS_ANDROID)
@@ -948,11 +1218,12 @@ void CobaltBrowserMainParts::PostMainMessageLoopRun() {
 }
 
 void CobaltBrowserMainParts::PostDestroyThreads() {
-#if BUILDFLAG(IS_ANDROID)
   if (browser_client_) {
+    browser_client_->DestroyStabilityPmaFlushController();
+#if BUILDFLAG(IS_ANDROID)
     browser_client_->ReleaseThreadPoolBestEffortFence();
-  }
 #endif  // BUILDFLAG(IS_ANDROID)
+  }
   GlobalFeatures::GetInstance()->Shutdown();
   ShellBrowserMainParts::PostDestroyThreads();
 }
@@ -960,6 +1231,15 @@ void CobaltBrowserMainParts::PostDestroyThreads() {
 void CobaltBrowserMainParts::SetupMetrics() {
   metrics::MetricsService* metrics =
       GlobalFeatures::GetInstance()->metrics_service();
+#if !BUILDFLAG(IS_IOS)
+  if (IsStabilityPmaPeriodicFlushEnabled()) {
+    // Must be registered while MetricsService is still in CONSTRUCTED state,
+    // before InitializeMetricsRecordingState() registers FieldTrialsProvider
+    // and transitions to INITIALIZED.
+    metrics->RegisterMetricsProvider(
+        std::make_unique<StabilityPmaMetricsProvider>());
+  }
+#endif  // !BUILDFLAG(IS_IOS)
   metrics->InitializeMetricsRecordingState();
   LOG(INFO) << "Cobalt Metrics Service initialized.";
 }

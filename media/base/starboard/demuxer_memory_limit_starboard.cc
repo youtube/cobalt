@@ -23,8 +23,10 @@
 #include "base/feature_list.h"
 #include "base/logging.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/metrics/histogram_functions.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
+#include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/video_codecs.h"
 #include "media/starboard/decoder_buffer_memory_info.h"
 #include "ui/gfx/geometry/size.h"
@@ -112,8 +114,13 @@ void SetVideoBufferSizeReductionPercent(int reduction_pct) {
 }
 
 size_t GetDemuxerStreamAudioMemoryLimit(
-    const AudioDecoderConfig* /*audio_config*/) {
-  return GetAudioDecoderBufferLimitBytes();
+    const AudioDecoderConfig* audio_config) {
+  const int budget_bytes = GetAudioDecoderBufferLimitBytes();
+  if (audio_config) {
+    base::UmaHistogramMemoryMB(kAudioBufferBudgetHistogram,
+                               BytesToHistogramMiB(budget_bytes));
+  }
+  return budget_bytes;
 }
 
 size_t GetDemuxerStreamVideoMemoryLimit(

@@ -81,14 +81,7 @@ static int InitAndRunAllTests(int argc, char** argv) {
 }
 
 // For the Starboard OS define SbEventHandle as the entry point
-SB_EXPORT STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
-
-#if !SB_IS(EVERGREEN)
-// Define main() for non-Evergreen Starboard OS.
-int main(int argc, char** argv) {
-  return SbRunStarboardMain(argc, argv, SbEventHandle);
-}
-#endif  // !SB_IS(EVERGREEN)
+STARBOARD_WRAP_SIMPLE_MAIN(InitAndRunAllTests)
 #else
 int main(int argc, char** argv) {
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)

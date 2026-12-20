@@ -34,12 +34,13 @@ class RASTER_EXPORT GrShaderCache
 
     virtual void StoreShader(const std::string& key,
                              const std::string& shader) = 0;
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
     // Touches an already-persisted shader entry in the host disk cache when it
     // is reused in RAM so its on-disk LRU/MRU timestamp is refreshed without
     // rewriting the shader blob.
     virtual void TouchShaderOnDisk(const std::string& key) {}
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
   };
 
   class RASTER_EXPORT ScopedCacheUse {
@@ -76,11 +77,12 @@ class RASTER_EXPORT GrShaderCache
 
   void StoreVkPipelineCacheIfNeeded(GrDirectContext* gr_context);
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Writes the entries whose disk writes were deferred. No-op unless
   // kCobaltGpuShaderDiskCache was enabled when the cache was created.
   void FlushPendingDiskWrites();
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
  private:
   static constexpr int32_t kInvalidClientId = 0;
@@ -116,11 +118,12 @@ class RASTER_EXPORT GrShaderCache
     // Indicates that this cache entry was loaded from the disk and hasn't been
     // read yet.
     bool prefetched_but_not_read = false;
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
     // Indicates that an already-persisted entry was hit by Skia in load() and
     // needs its disk-cache LRU timestamp refreshed on the next deferred flush.
     bool pending_disk_touch = false;
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
   };
 
   struct CacheKeyHash {
@@ -136,9 +139,10 @@ class RASTER_EXPORT GrShaderCache
   void EraseFromCache(Iterator it);
 
   void WriteToDisk(const CacheKey& key, CacheData* data);
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   void FlushPendingDiskWritesLocked();
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
   bool IsVkPipelineCacheEntry(const CacheKey& key);
 
@@ -156,12 +160,13 @@ class RASTER_EXPORT GrShaderCache
   base::flat_map<base::PlatformThreadId, int32_t> current_client_id_
       GUARDED_BY(lock_);
   bool need_store_pipeline_cache_ GUARDED_BY(lock_) = false;
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Whether WriteToDisk() leaves new entries pending for
   // FlushPendingDiskWrites() instead of writing them immediately. Set from
   // kCobaltGpuShaderDiskCache when the cache is created.
   const bool defer_disk_writes_;
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
   const bool enable_vk_pipeline_cache_;
 
   // Bound to the thread on which GrShaderCache is created. Some methods can

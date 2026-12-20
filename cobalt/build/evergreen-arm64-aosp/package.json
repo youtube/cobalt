@@ -3,6 +3,7 @@
         {
             "files": [
                 "apks/cobalt.apk",
+                "apks/cobalt.apk.mapping",
                 "gen/build_info.json",
                 "gen/licenses_cobalt.spdx",
                 "gen/licenses_cobalt.txt"
@@ -11,6 +12,10 @@
                 {
                     "from_file": "apks/cobalt.apk",
                     "to_file": "cobalt.apk"
+                },
+                {
+                    "from_file": "apks/cobalt.apk.mapping",
+                    "to_file": "cobalt.apk.mapping"
                 },
                 {
                     "from_file": "gen/build_info.json",
@@ -30,6 +35,7 @@
         {
             "files": [
                 "apks/cobalt.apk",
+                "apks/cobalt.apk.mapping",
                 "gen/build_info.json",
                 "gen/licenses_cobalt.spdx",
                 "gen/licenses_cobalt.txt"
@@ -38,6 +44,10 @@
                 {
                     "from_file": "apks/cobalt.apk",
                     "to_file": "cobalt.apk"
+                },
+                {
+                    "from_file": "apks/cobalt.apk.mapping",
+                    "to_file": "cobalt.apk.mapping"
                 },
                 {
                     "from_file": "gen/build_info.json",

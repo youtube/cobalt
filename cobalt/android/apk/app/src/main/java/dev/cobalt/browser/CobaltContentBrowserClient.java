@@ -38,6 +38,8 @@ public class CobaltContentBrowserClient {
     boolean isFlushStorageOnFreezeEnabled();
 
     boolean isPlatformServicesOffUiThreadEnabled();
+
+    int getMediaSessionDeactivationDelayMs();
   }
 
   public static void flushCookiesAndLocalStorage() {
@@ -86,5 +88,15 @@ public class CobaltContentBrowserClient {
    */
   public static boolean isPlatformServicesOffUiThreadEnabled() {
     return CobaltContentBrowserClientJni.get().isPlatformServicesOffUiThreadEnabled();
+  }
+
+  /**
+   * Returns how long in milliseconds CobaltMediaSession keeps the Android MediaSession active after
+   * the web MediaSession stops being controllable (CobaltDelayMediaSessionDeactivation_delay_ms
+   * Finch param), or 0 if the CobaltDelayMediaSessionDeactivation Finch feature is disabled.
+   * Requires native to be initialized.
+   */
+  public static int getMediaSessionDeactivationDelayMs() {
+    return CobaltContentBrowserClientJni.get().getMediaSessionDeactivationDelayMs();
   }
 }

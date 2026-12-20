@@ -623,6 +623,17 @@ const base::FeatureParam<MBIMode> kMBIModeParam {
       &mbi_mode_types
 };
 
+#if BUILDFLAG(IS_COBALT)
+// Plays the splash screen video natively with an SbPlayer, instead of a <video>
+// element with MSE. Takes precedence over ForceVideoSplashScreen. Falls back to
+// the image without VP9 or punch-out, and to the main WebContents if the video
+// can't start or fails before its first frame.
+// Locally: --enable-features=NativeVideoSplashScreen
+BASE_FEATURE(kNativeVideoSplashScreen,
+             "NativeVideoSplashScreen",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_COBALT)
+
 // Controls the configurablity of the navigation confidence noise level.
 // If the feature is not enabled, then the epsilon value will be 1.1.
 BASE_FEATURE(kNavigationConfidenceEpsilon,

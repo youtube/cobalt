@@ -113,11 +113,26 @@ uint32_t PlatformWindowStarboard::DispatchEvent(const PlatformEvent& event) {
   return ui::POST_DISPATCH_STOP_PROPAGATION;
 }
 
+void PlatformWindowStarboard::UpdateBoundsFromPlatform(
+    const gfx::Rect& new_bounds,
+    bool notify_bounds_changed) {
+  bool bounds_changed = bounds_ != new_bounds;
+  bounds_ = new_bounds;
+  // Keep the primary display bounds in PlatformScreenStarboard synchronized
+  // with Starboard-reported window dimensions.
+  if (PlatformScreenStarboard::GetInstance()) {
+    PlatformScreenStarboard::GetInstance()->UpdateDisplayBounds(bounds_);
+  }
+  if (notify_bounds_changed && bounds_changed) {
+    delegate_->OnBoundsChanged({/*origin_changed=*/false});
+  }
+}
+
 void PlatformWindowStarboard::ProcessWindowSizeChangedEvent(int width,
                                                             int height) {
   gfx::Rect old_bounds = PlatformWindowStarboard::GetBoundsInPixels();
   gfx::Rect new_bounds_px(old_bounds.x(), old_bounds.y(), width, height);
-  PlatformWindowStarboard::SetBoundsInPixels(new_bounds_px);
+  UpdateBoundsFromPlatform(new_bounds_px, /*notify_bounds_changed=*/true);
 }
 
 void PlatformWindowStarboard::ProcessFocusEvent(bool is_focused) {
@@ -137,17 +152,12 @@ void PlatformWindowStarboard::SetUseNativeFrame(bool use_native_frame) {
 }
 
 void PlatformWindowStarboard::SetBoundsInPixels(const gfx::Rect& bounds) {
-  // Even if the pixel bounds didn't change this call to the delegate should
-  // still happen. The device scale factor may have changed which effectively
-  // changes the bounds.
-  bool origin_changed = bounds_.origin() != bounds.origin();
-  bounds_ = bounds;
-  // Keep the primary display bounds in PlatformScreenStarboard synchronized
-  // with any PlatformWindow bounds update.
-  if (PlatformScreenStarboard::GetInstance()) {
-    PlatformScreenStarboard::GetInstance()->UpdateDisplayBounds(bounds_);
-  }
-  delegate_->OnBoundsChanged({origin_changed});
+  // Starboard has no API to resize an SbWindow after creation, so ignore
+  // Chromium-requested bounds updates instead of letting bounds_ and
+  // PlatformScreenStarboard diverge from the native surface. Still notify the
+  // delegate because the device scale factor may have changed or the caller
+  // may need to re-read the native bounds.
+  delegate_->OnBoundsChanged({/*origin_changed=*/false});
 }
 
 gfx::Rect PlatformWindowStarboard::GetBoundsInPixels() const {
@@ -269,14 +279,7 @@ bool PlatformWindowStarboard::CreateSbWindow(bool notify_bounds_changed) {
   SbWindowSize size{};
   if (SbWindowGetSize(sb_window_, &size)) {
     gfx::Rect new_bounds(bounds_.x(), bounds_.y(), size.width, size.height);
-    bool bounds_changed = bounds_ != new_bounds;
-    bounds_ = new_bounds;
-    if (PlatformScreenStarboard::GetInstance()) {
-      PlatformScreenStarboard::GetInstance()->UpdateDisplayBounds(bounds_);
-    }
-    if (notify_bounds_changed && bounds_changed) {
-      delegate_->OnBoundsChanged({/*origin_changed=*/false});
-    }
+    UpdateBoundsFromPlatform(new_bounds, notify_bounds_changed);
   } else {
     LOG(WARNING)
         << "PlatformWindowStarboard::CreateSbWindow(): SbWindowGetSize failed.";

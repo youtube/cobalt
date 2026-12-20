@@ -38,6 +38,7 @@
 #include "components/update_client/unzipper.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "starboard/common/system_property.h"
+#include "starboard/loader_app/loader_app_switches.h"
 #include "starboard/system.h"
 #include "url/gurl.h"
 
@@ -50,11 +51,6 @@ const char kUpdaterJSONDefaultUrlQA[] =
     "https://omaha-qa.sandbox.google.com/service/update2/json";
 const char kUpdaterJSONDefaultUrl[] =
     "https://tools.google.com/service/update2/json";
-
-// Whether to request, download, and install uncompressed (rather than
-// compressed) Evergreen binaries.
-constexpr char kUseUncompressedUpdates[] = "use_uncompressed_updates";
-constexpr char kLoaderUseMemoryMappedFile[] = "loader_use_mmap_file";
 
 // Uses the QA update server to test the changes to the configuration of the
 // PROD update server.
@@ -103,9 +99,9 @@ Configurator::Configurator(
     SetChannel(persisted_channel);
   }
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          kLoaderUseMemoryMappedFile) ||
+          loader_app::kLoaderUseMemoryMappedFile) ||
       base::CommandLine::ForCurrentProcess()->HasSwitch(
-          kUseUncompressedUpdates)) {
+          loader_app::kUseUncompressedUpdates)) {
     use_compressed_updates_.store(false);
   } else {
     use_compressed_updates_.store(true);

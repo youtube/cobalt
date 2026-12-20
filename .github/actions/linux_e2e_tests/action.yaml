@@ -50,7 +50,6 @@ runs:
         if [[ -d "${GITHUB_WORKSPACE}/cobalt/src" ]]; then
           SRC_DIR="${GITHUB_WORKSPACE}/cobalt/src"
         fi
-        out_dir="${SRC_DIR}/out/${{ inputs.platform }}_${{ inputs.config }}"
         if [[ -f "artifacts/e2e_artifacts.tar.zstd" ]]; then
           tar -I 'zstd -T0' -xf artifacts/e2e_artifacts.tar.zstd -C "${SRC_DIR}"
         elif [[ -f "artifacts/test_artifacts.tar.zstd" ]]; then
@@ -89,11 +88,11 @@ runs:
             --out-dir "${out_dir}" 2>&1 | tee "${GITHUB_WORKSPACE}/results/e2e_${PLATFORM}_${CONFIG}_log.txt"
         test_exit_code=${PIPESTATUS[0]}
         cp preload_run.log lifecycle_run.log "${GITHUB_WORKSPACE}/results/" 2>/dev/null || true
-        exit ${test_exit_code}
+        exit "${test_exit_code}"
 
 
     - name: Archive E2E Test Results
-      if: always()
+      if: ${{ !cancelled() }}
       uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
       with:
         name: ${{ inputs.test_results_key }}_${{ github.run_attempt }}

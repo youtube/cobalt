@@ -32,6 +32,10 @@ jinja_template("cobalt_manifest") {
   } else {
     variables += [ "debuggable=true" ]
   }
+
+  # 3P AOSP apks lack the Java classes behind CoAT's child process services and
+  # PiP activity.
+  variables += [ "include_coat_components=$is_androidtv" ]
 }
 
 java_cpp_features("java_features_srcjar") {
@@ -176,6 +180,7 @@ android_library("cobalt_browser_java") {
 
 android_library("cobalt_main_java") {
   resources_package = "dev.cobalt.coat"
+  proguard_configs = [ "proguard.flags" ]
   deps = [
     "//base:base_java",
     "//build/android:build_java",
@@ -248,12 +253,13 @@ android_library("cobalt_main_java") {
     "apk/app/src/main/java/dev/cobalt/media/MediaCodecUtil.java",
     "apk/app/src/main/java/dev/cobalt/media/MediaDrmBridge.java",
     "apk/app/src/main/java/dev/cobalt/media/MediaFormatBuilder.java",
+    "apk/app/src/main/java/dev/cobalt/media/PerformancePointsMetrics.java",
+    "apk/app/src/main/java/dev/cobalt/media/VideoCodecSizeResolver.java",
     "apk/app/src/main/java/dev/cobalt/media/VideoFrameReleaseTimeHelper.java",
     "apk/app/src/main/java/dev/cobalt/media/VideoSurfaceTexture.java",
     "apk/app/src/main/java/dev/cobalt/media/VideoSurfaceView.java",
     "apk/app/src/main/java/dev/cobalt/util/AssetLoader.java",
     "apk/app/src/main/java/dev/cobalt/util/CobaltPrefNamesTestHelper.java",
-    "apk/app/src/main/java/dev/cobalt/util/DeviceUtil.java",
     "apk/app/src/main/java/dev/cobalt/util/DisplayUtil.java",
     "apk/app/src/main/java/dev/cobalt/util/Holder.java",
     "apk/app/src/main/java/dev/cobalt/util/IsEmulator.java",
@@ -427,6 +433,7 @@ shared_library_with_jni("libchrobalt") {
 android_apk("cobalt_apk") {
   apk_name = "Cobalt"
   android_manifest = cobalt_manifest
+  proguard_enabled = !is_java_debug
   android_manifest_dep = ":cobalt_manifest"
   deps = [
     ":coat_assets",
@@ -464,10 +471,14 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "apk/app/src/test/java/dev/cobalt/media/AudioOutputManagerTest.java",
     "apk/app/src/test/java/dev/cobalt/media/AudioTrackBridgeTest.java",
     "apk/app/src/test/java/dev/cobalt/media/MediaCodecBridgeTest.java",
+    "apk/app/src/test/java/dev/cobalt/media/MediaCodecFrameRateEstimatorTest.java",
     "apk/app/src/test/java/dev/cobalt/media/MediaCodecOutputTrackerTest.java",
+    "apk/app/src/test/java/dev/cobalt/media/PerformancePointsMetricsTest.java",
+    "apk/app/src/test/java/dev/cobalt/media/VideoCodecSizeResolverTest.java",
+    "apk/app/src/test/java/dev/cobalt/media/VideoSurfaceViewTest.java",
     "apk/app/src/test/java/dev/cobalt/testing/WidevineProvisionerTest.java",
-    "apk/app/src/test/java/dev/cobalt/util/DeviceUtilTest.java",
     "apk/app/src/test/java/dev/cobalt/util/DisplayUtilTest.java",
+    "apk/app/src/test/java/dev/cobalt/util/HolderTest.java",
     "apk/app/src/test/java/dev/cobalt/util/JavaSwitchesTest.java",
     "apk/app/src/test/java/dev/cobalt/util/ProcessExitReasonHelperTest.java",
     "apk/app/src/test/java/dev/cobalt/util/StartupGuardTest.java",

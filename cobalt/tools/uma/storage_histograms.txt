@@ -117,6 +117,11 @@ Cobalt.LocalStorage.DatabaseOpenError
 Cobalt.LocalStorage.DatabaseReadError
 Cobalt.LocalStorage.DatabaseCommitError
 Cobalt.LocalStorage.DatabaseVersionMismatch
+Cobalt.LocalStorage.RecoveryEvent
+Cobalt.LocalStorage.DatabaseFileError.
+Cobalt.LocalStorage.DatabaseWipeResult
+Cobalt.LocalStorage.CommitErrorStreak
+Cobalt.LocalStorage.MissingCurrentFile
 LocalStorage.DatabaseOpen
 Cookie.LoadProblem
 Cookie.CommitProblem
@@ -126,10 +131,17 @@ Cookie.CommitProblem
 # ==============================================================================
 Cobalt.StorageMigration.Outcome
 Cobalt.StorageMigration.Duration
+Cobalt.StorageMigration.FastPathDuration
 Cobalt.StorageMigration.ReadResult
 Cobalt.StorageMigration.CookieInjectionResult
 Cobalt.StorageMigration.LocalStorageInjectionResult
 Cobalt.StorageMigration.SentinelWriteResult
+Cobalt.Rollback.Reconcile.Duration
+Cobalt.Rollback.Reconcile.Outcome
+Cobalt.Rollback.LegacyStorageWriter.WriteSuccess
+Cobalt.Rollback.LegacyStorageWriter.MatchedKeyCount
+Cobalt.Rollback.LegacyStorageWriter.PayloadOverCap
+Cobalt.Rollback.LegacyStorageWriter.RebindExhausted
 
 # ==============================================================================
 # Dropped / Not Queried (Comments Only)

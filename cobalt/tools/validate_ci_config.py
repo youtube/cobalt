@@ -48,10 +48,6 @@ class TestCIConfigConsistency(unittest.TestCase):
     # if: needs.initialize.outputs.run_browser_tests == 'true'
     browser_test_on_host_runs = run_browser_tests_str == 'true'
 
-    # browser-test-results:
-    # if: always() && needs.initialize.outputs.run_browser_tests == 'true'
-    browser_test_results_runs = run_browser_tests_str == 'true'
-
     # validate-test-result: (part related to browser tests)
     # if: ... || (needs.initialize.outputs.run_browser_tests == 'true' && ...)
     validate_browser_logic_runs = run_browser_tests_str == 'true'
@@ -59,7 +55,6 @@ class TestCIConfigConsistency(unittest.TestCase):
     return {
         'run-browser-tests-output': run_browser_tests_str,
         'browser-test-on-host': browser_test_on_host_runs,
-        'browser-test-results': browser_test_results_runs,
         'validate-browser-logic': validate_browser_logic_runs
     }
 
@@ -103,11 +98,6 @@ class TestCIConfigConsistency(unittest.TestCase):
       test_browser = config.get('test_browser', False)
       self.assertFalse(test_browser,
                        'android-arm must have test_browser: false')
-
-      ci_state = self._simulate_ci_logic(config)
-      self.assertFalse(
-          ci_state['browser-test-results'],
-          'Browser test results job must be skipped for android-arm')
 
   def _validate_test_target_shards(self, entries, source_label):
     """Validates optional per-target 'shards' fields in test_targets.json."""

@@ -1,0 +1,3 @@
+// expect: 2: error: [R4.5]
+const uint32_t X = 1;
+interface r4_5_decl_outside_interface {}

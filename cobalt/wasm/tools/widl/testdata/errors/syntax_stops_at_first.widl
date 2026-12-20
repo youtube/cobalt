@@ -1,0 +1,6 @@
+// expect: 3: error: [R6.13]
+interface syntax_stops_at_first {
+const uint32_t FIRST_BAD = ;
+const uint32_t SECOND_BAD = ;
+MODULE_IMPORT void missing_parens;
+}

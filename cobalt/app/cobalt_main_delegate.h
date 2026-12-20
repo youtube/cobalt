@@ -78,15 +78,15 @@ class CobaltMainDelegate : public content::ShellMainDelegate {
   bool is_visible() const { return is_visible_; }
 
 #if BUILDFLAG(IS_STARBOARD)
-  // Maximum disk size (--gpu-disk-cache-size-kb) for the GrShaderCache kept
-  // across preload launches. ~1.2 MB measured after extensive use on a Samsung
-  // TV; 2 MB leaves headroom.
-  static constexpr int kPreloadGrShaderDiskCacheSizeKB = 2048;
+  // Maximum disk size (--gpu-disk-cache-size-kb) for Starboard's GrShaderCache.
+  // ~1.2 MB measured after extensive use on a Samsung TV; 2 MB leaves headroom.
+  static constexpr int kGrShaderDiskCacheSizeKB = 2048;
 
-  // Enables the GrShaderCache for preload launches unless
-  // --disable-preload-gpu-shader-disk-cache is set. If `resolved_quotas` is
-  // provided, uses its GPU shader cache quota instead of re-resolving quotas.
-  static void ApplyPreloadGpuShaderDiskCache(
+  // Enables the GrShaderCache for preload launches (unless
+  // --disable-preload-gpu-shader-disk-cache is set) and for launches where
+  // kCobaltGpuShaderDiskCache is enabled. If `resolved_quotas` is provided,
+  // uses its GPU shader cache quota instead of re-resolving quotas.
+  static void ApplyGpuShaderDiskCache(
       base::CommandLine* command_line,
       bool is_visible,
       std::optional<CobaltContentBrowserClient::CacheQuotas> resolved_quotas =

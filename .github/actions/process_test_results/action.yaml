@@ -25,15 +25,15 @@ runs:
       with:
         paths: ${{ inputs.results_glob }}
         output: test-report-summary.md
-        show: "fail, skip"
+        show: "fail"
 
     - name: Populate GitHub Summary
-      if: steps.test_summary.outputs.failed > 0
-      run: cat test-report-summary.md >> $GITHUB_STEP_SUMMARY
+      if: steps.test-summary.outputs.failed > 0
+      run: cat test-report-summary.md >> "${GITHUB_STEP_SUMMARY}"
       shell: bash
 
     - name: Check Failed Tests
-      if: always()
+      if: ${{ !cancelled() }}
       env:
         TESTS_FAILED: ${{ steps.test-summary.outputs.failed }}
         TESTS_PASSED: ${{ steps.test-summary.outputs.passed }}
@@ -59,7 +59,9 @@ runs:
           shopt -s globstar
         fi
 
+        # shellcheck disable=SC2206
         result_xmls=(${RESULTS_GLOB})
+        # shellcheck disable=SC2206
         result_logs=(${LOG_GLOB})
 
         if [ "${#result_xmls[@]}" -ne "${GTEST_SHARDS}" ]; then
@@ -110,7 +112,7 @@ runs:
     - name: Get Datadog CLI
       id: download-dd-cli
       # The API key is not available on PRs created from a fork.
-      if: always() && inputs.datadog_api_key != ''
+      if: ${{ !cancelled() && inputs.datadog_api_key != '' }}
       continue-on-error: true
       env:
         DD_VERSION: 'v2.18.0'
@@ -124,7 +126,7 @@ runs:
       shell: bash
 
     - name: Upload Results to Datadog
-      if: always() && steps.download-dd-cli.outcome == 'success'
+      if: ${{ !cancelled() && steps.download-dd-cli.outcome == 'success' }}
       continue-on-error: true
       env:
         DATADOG_SITE: us5.datadoghq.com
@@ -140,5 +142,7 @@ runs:
         if [[ "$OSTYPE" != "darwin"* ]]; then
           shopt -s globstar
         fi
-        ./datadog-ci junit upload --service "${DD_SERVICE}" ${RESULTS_GLOB}
+        # shellcheck disable=SC2206
+        result_files=(${RESULTS_GLOB})
+        ./datadog-ci junit upload --service "${DD_SERVICE}" "${result_files[@]}"
       shell: bash
