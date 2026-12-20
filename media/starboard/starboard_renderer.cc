@@ -428,6 +428,11 @@ void StarboardRenderer::Flush(base::OnceClosure flush_cb) {
 
   LOG(INFO) << "Flushing StarboardRenderer.";
 
+  // Cancel any delayed audio read scheduled by OnNeedData(). Otherwise it can
+  // run after the demuxer seeks but before StartPlayingFrom(), and write
+  // post-seek audio to the SbPlayer before SbPlayerSeek(). See b/599109819.
+  audio_read_delayed_ = false;
+
   // Prepares the |player_bridge_| for Seek(), the |player_bridge_| won't
   // request more data from us before Seek() is called.
   player_bridge_->PrepareForSeek();
