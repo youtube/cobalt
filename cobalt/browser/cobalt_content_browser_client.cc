@@ -507,6 +507,18 @@ static jint JNI_CobaltContentBrowserClient_GetMediaSessionDeactivationDelayMs(
   }
   return std::max(0, features::kCobaltMediaSessionDeactivationDelayMs.Get());
 }
+
+static jboolean
+JNI_CobaltContentBrowserClient_IsDeduplicateMediaSessionUpdatesEnabled(
+    JNIEnv*) {
+  return base::FeatureList::IsEnabled(
+      features::kCobaltDeduplicateMediaSessionUpdates);
+}
+
+static jint JNI_CobaltContentBrowserClient_GetMediaSessionPositionToleranceMs(
+    JNIEnv*) {
+  return std::max(0, features::kCobaltMediaSessionPositionToleranceMs.Get());
+}
 #endif  // BUILDFLAG(IS_ANDROID)
 
 std::string GetCobaltUserAgent() {
