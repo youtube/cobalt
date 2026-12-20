@@ -41,6 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <optional>
 #include <string_view>
 
 #include "base/containers/span.h"
@@ -263,9 +264,8 @@ struct CobaltPlayerAudioSample {
   // microseconds.
   int64_t discarded_duration_from_front;
   int64_t discarded_duration_from_back;
-  // What decrypts the sample: one element if the sample is encrypted, and
-  // none if it is not.
-  base::span<const CobaltDrmSampleInfo> drm_info;
+  // What decrypts the sample. There is none if the sample is not encrypted.
+  std::optional<CobaltDrmSampleInfo> drm_info;
 };
 
 namespace guest {
@@ -276,7 +276,7 @@ struct CobaltPlayerAudioSample {
   alignas(8) int64_t timestamp;
   alignas(8) int64_t discarded_duration_from_front;
   alignas(8) int64_t discarded_duration_from_back;
-  span<const CobaltDrmSampleInfo> drm_info;
+  optional<const CobaltDrmSampleInfo> drm_info;
 };
 static_assert(sizeof(CobaltPlayerAudioSample) == 40 &&
               alignof(CobaltPlayerAudioSample) == 8);
@@ -300,12 +300,11 @@ struct CobaltPlayerVideoSample {
   // Whether the sample is a key frame. An AVC key frame starts with the SPS
   // and PPS NAL units.
   bool is_key_frame;
-  // The side data of the sample: one element if the sample has side data,
-  // and none if it has not. The player copies it in write_video_samples().
-  base::span<const CobaltPlayerSampleSideData> side_data;
-  // What decrypts the sample: one element if the sample is encrypted, and
-  // none if it is not.
-  base::span<const CobaltDrmSampleInfo> drm_info;
+  // The side data of the sample, if it has any. The player copies it in
+  // write_video_samples().
+  std::optional<CobaltPlayerSampleSideData> side_data;
+  // What decrypts the sample. There is none if the sample is not encrypted.
+  std::optional<CobaltDrmSampleInfo> drm_info;
 };
 
 namespace guest {
@@ -315,16 +314,16 @@ struct CobaltPlayerVideoSample {
   CobaltBufferStoreBufferId buffer;
   alignas(8) int64_t timestamp;
   bool is_key_frame;
-  span<const CobaltPlayerSampleSideData> side_data;
-  span<const CobaltDrmSampleInfo> drm_info;
+  optional<const CobaltPlayerSampleSideData> side_data;
+  optional<const CobaltDrmSampleInfo> drm_info;
 };
-static_assert(sizeof(CobaltPlayerVideoSample) == 40 &&
+static_assert(sizeof(CobaltPlayerVideoSample) == 32 &&
               alignof(CobaltPlayerVideoSample) == 8);
 static_assert(offsetof(CobaltPlayerVideoSample, buffer) == 0);
 static_assert(offsetof(CobaltPlayerVideoSample, timestamp) == 8);
 static_assert(offsetof(CobaltPlayerVideoSample, is_key_frame) == 16);
 static_assert(offsetof(CobaltPlayerVideoSample, side_data) == 20);
-static_assert(offsetof(CobaltPlayerVideoSample, drm_info) == 28);
+static_assert(offsetof(CobaltPlayerVideoSample, drm_info) == 24);
 
 }  // namespace guest
 
@@ -476,9 +475,9 @@ void cobalt_player_update_video_stream_info(
 // sample or with another one, as after a seek(). The player has an error,
 // and its error callback runs with DECODE, if the buffer store is
 // destroyed, if the `buffer` of a sample is not the id of a buffer of the
-// store, if the `drm_info` of a sample has more than one element, or one
-// that is not valid, if the player has no audio track, or if the end of the
-// audio stream was written. The player plays nothing after an error.
+// store, if the `drm_info` of a sample is not valid, if the player has no
+// audio track, or if the end of the audio stream was written. The player
+// plays nothing after an error.
 // MODULE_IMPORT void write_audio_samples(Handle player,
 //                                        ARRAY(AudioSample) samples);
 void cobalt_player_write_audio_samples(
@@ -487,8 +486,8 @@ void cobalt_player_write_audio_samples(
     base::span<const guest::CobaltPlayerAudioSample> samples);
 
 // Writes video samples to the player, as write_audio_samples() does for
-// audio. The player also has an error if the `side_data` of a sample has
-// more than one element, or one whose type is not of the enum.
+// audio. The player also has an error if the type of the `side_data` of a
+// sample is not of the enum.
 // MODULE_IMPORT void write_video_samples(Handle player,
 //                                        ARRAY(VideoSample) samples);
 void cobalt_player_write_video_samples(

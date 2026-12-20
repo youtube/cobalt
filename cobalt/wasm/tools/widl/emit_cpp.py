@@ -42,6 +42,7 @@ _SYSTEM_INCLUDES = (
 )
 _STD_INCLUDES = (
     (r'\bstd::array\b', '<array>'),
+    (r'\bstd::optional\b', '<optional>'),
     (r'\bstd::string_view\b', '<string_view>'),
 )
 _PROJECT_INCLUDES = (
@@ -53,9 +54,9 @@ _PROJECT_INCLUDES = (
 _CORE_INCLUDES = (
     (r'\b(PayloadWriter|PayloadAlign)\b', 'payload.h'),
     (r'\b(WasmEnv|WasmEnvPtr)\b', 'wasm_env.h'),
-    (r'\bnamespace guest\b|\bguest::(span|string_view)\b', 'guest.h'),
+    (r'\bnamespace guest\b|\bguest::(optional|span|string_view)\b', 'guest.h'),
 )
-_NOT_IN_GLUE = ('<stdint.h>', '<array>', '<string_view>',
+_NOT_IN_GLUE = ('<stdint.h>', '<array>', '<optional>', '<string_view>',
                 'base/containers/span.h', 'base/functional/callback.h')
 
 
@@ -71,20 +72,26 @@ def _type(t):
     return 'std::array<%s, %d>' % (_type(t.element), t.count)
   if isinstance(t, m.VarArray):
     return 'base::span<const %s>' % _type(t.element)
+  if isinstance(t, m.Optional):
+    return 'std::optional<%s>' % _type(t.inner)
   return m.type_name(t.decl)
 
 
 def _guest_type(t, prefix='guest::'):
   """The C++ type of a field or an element as host code reads it in the
     guest's memory (R16.10). It has the layout of Part III: `guest::span` or
-    `guest::string_view` for an array or a string, and the `guest::` struct
-    for an indirect struct. A plain type is its own layout. `prefix` is
-    empty for a type that is written inside the namespace `guest`."""
+    `guest::string_view` for an array or a string, `guest::optional` for an
+    optional type, and the `guest::` struct for an indirect struct. A plain
+    type is its own layout. `prefix` is empty for a type that is written
+    inside the namespace `guest`."""
   stripped = m.strip(t)
   if m.is_string(t):
     return prefix + 'string_view'
   if isinstance(stripped, m.VarArray):
     return '%sspan<const %s>' % (prefix, _guest_type(stripped.element, prefix))
+  if isinstance(stripped, m.Optional):
+    return '%soptional<const %s>' % (prefix, _guest_type(
+        stripped.inner, prefix))
   if m.is_indirect_struct(t):
     return prefix + m.type_name(stripped.decl)
   return _type(t)
@@ -112,7 +119,8 @@ def _member(type_text, t, name):
 def _param_type(param, is_import=False):
   """The C++ type of a parameter of a host function (R16.13, R16.24). An
     import reads what is not plain in the guest's memory, through the
-    `guest::` types; an export or a callback is given the host's data."""
+    `guest::` types; an export or a callback is given the host's data. An
+    optional value is a pointer, which is null if there is none."""
   t = param.type
   if param.is_star:
     if m.is_var_array(t):
@@ -120,6 +128,9 @@ def _param_type(param, is_import=False):
     return _type(t) + '*'
   if m.is_scalar(t) or m.is_string(t) or m.is_callback(t):
     return _type(t)
+  if m.is_optional(t):
+    inner = m.strip(t).inner
+    return 'const %s*' % (_guest_type(inner) if is_import else _type(inner))
   if not is_import:
     return _type(t) if m.is_var_array(t) else 'const %s&' % _type(t)
   if m.is_var_array(t):
@@ -375,6 +386,8 @@ class CppEmitter:
         t = t.target
       elif isinstance(t, (m.FixedArray, m.VarArray)):
         t = t.element
+      elif isinstance(t, m.Optional):
+        t = t.inner
       elif isinstance(t, m.Prim):
         return
       else:
@@ -652,6 +665,19 @@ class CppEmitter:
           'const std::string_view %s = env.GuestString(%s, %s_len);' %
           (local, name, name)
       ], local, True, []
+    if m.is_optional(t):
+      # The address 0 says that there is no value: it is not checked, and
+      # host code gets null. Another address is checked as that of a struct
+      # or of a fixed-size array is.
+      inner = m.strip(t).inner
+      type_text = 'const ' + _guest_type(inner)
+      dchecks = _dchecks('*' + local, inner) if m.is_plain(inner) else []
+      if dchecks:
+        dchecks = ['if (%s) {' % local] + dchecks + ['}']
+      return [
+          '%s* %s = %s == 0 ? nullptr : env.GuestValue<%s>(%s);' %
+          (type_text, local, name, type_text, name)
+      ], local, True, dchecks
     if m.is_var_array(t):
       element = m.strip(t).element
       # The elements are read in place. If they are not plain, they are
@@ -672,6 +698,13 @@ class CppEmitter:
       return ['size_ += PayloadAlign(%s.size());' % value]
     if m.is_indirect_struct(t):
       return ['size_ += DataSize(%s);' % value]
+    if m.is_optional(t):
+      # A value that there is: the value, as it is in memory, and its data.
+      inner = m.strip(t).inner
+      return ([
+          'if (%s) {' % value,
+          'size_ += PayloadAlign(sizeof(%s));' % _guest_type(inner)
+      ] + self._size_lines('*' + value, inner, depth) + ['}'])
     if not m.is_var_array(t):
       return []
     element = m.strip(t).element
@@ -743,6 +776,24 @@ class CppEmitter:
         inner, array = self._write_array(value, t, member.name, 0)
         lines += inner
         lines.append('%s = {%s, %s};' % (place, array, _count(value)))
+      elif m.is_optional(t):
+        # 0 if there is no value. Else the value is in the data: a plain one
+        # is copied there, and an indirect struct is written there, with its
+        # own data after it. A parameter is a pointer already, and a field
+        # is a std::optional.
+        inner = m.strip(t).inner
+        guest_type = _guest_type(inner)
+        lines += ['%s = {0};' % place, 'if (%s) {' % value]
+        if m.is_indirect_struct(inner):
+          lines += [
+              '%s = {writer.Reserve(sizeof(%s))};' % (place, guest_type),
+              'WriteStruct(writer, %s.address, *%s);' % (place, value)
+          ]
+        else:
+          pointer = value if isinstance(member, m.Param) else '&*' + value
+          lines.append('%s = {writer.Append(%s, sizeof(%s))};' %
+                       (place, pointer, guest_type))
+        lines.append('}')
       else:
         lines.append('%s = %s;' % (place, value))
     return lines, after

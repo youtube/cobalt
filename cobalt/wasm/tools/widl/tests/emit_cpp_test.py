@@ -1821,5 +1821,231 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertNotIn('alignas', outer_f['two'])
 
 
+class CppOptionalTest(unittest.TestCase):
+  """R16.9 to R16.13, R16.24, R16.34, R16.38: an `OPTIONAL(T)` as a field
+      and as a parameter, in the API and in the glue."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.OPTIONAL_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    files = emit_cpp.CppEmitter(mod).files()
+    cls.host = files['demo_host.h']
+    cls.glue = files['demo_glue.cc']
+
+  def test_the_two_structs_of_a_struct_with_optional_fields(self):
+    # The struct that host code fills has a std::optional, of the struct
+    # that host code fills. Its `guest::` struct has the address, as a
+    # guest::optional: of the `guest::` struct for an indirect struct, and
+    # of the type itself for a plain one.
+    self.assertIn(
+        'struct CobaltDemoTrack {\n'
+        'std::string_view label;\n'
+        'std::optional<CobaltDemoKeyInfo> key;\n'
+        'std::optional<CobaltDemoConfig> config;\n'
+        'std::optional<CobaltDemoMatrix> matrix;\n'
+        '};\n'
+        '\n'
+        'namespace guest {\n'
+        '\n'
+        "// `CobaltDemoTrack` as it is in the guest's memory and in a "
+        'payload.\n'
+        'struct CobaltDemoTrack {\n'
+        'string_view label;\n'
+        'optional<const CobaltDemoKeyInfo> key;\n'
+        'optional<const CobaltDemoConfig> config;\n'
+        'optional<const CobaltDemoMatrix> matrix;\n'
+        '};\n'
+        'static_assert(sizeof(CobaltDemoTrack) == 20 && '
+        'alignof(CobaltDemoTrack) == 4);\n'
+        'static_assert(offsetof(CobaltDemoTrack, label) == 0);\n'
+        'static_assert(offsetof(CobaltDemoTrack, key) == 8);\n'
+        'static_assert(offsetof(CobaltDemoTrack, config) == 12);\n'
+        'static_assert(offsetof(CobaltDemoTrack, matrix) == 16);\n', self.host)
+    # An address is aligned to 4, whatever it names: no alignas, though a
+    # `Config` has a 64-bit member.
+    self.assertNotIn('alignas(8) optional', self.host)
+    self.assertNotIn('alignas(8) std::optional', self.host)
+
+  def test_optional_parameters_are_pointers(self):
+    # In an import the pointer is to the guest's memory: to the `guest::`
+    # struct of an indirect struct. In an export and in a callback it is to
+    # the host's data.
+    self.assertIn(
+        'bool cobalt_demo_set_track(const WasmEnvPtr& env, '
+        'const guest::CobaltDemoTrack* track, '
+        'const CobaltDemoConfig* config, '
+        'const std::array<CobaltDemoStatus, 2>* pair, '
+        'CobaltDemoTrackCallback callback);\n', self.host)
+    self.assertIn(
+        'void cobalt_demo_on_track(const WasmEnvPtr& env, '
+        'const CobaltDemoTrack* track, const CobaltDemoMatrix* matrix);\n',
+        self.host)
+    self.assertIn(
+        'using CobaltDemoTrackCallback = base::RepeatingCallback<void('
+        'uint32_t player, const CobaltDemoTrack& track, '
+        'const CobaltDemoConfig* config, const CobaltDemoTrack* other)>;\n',
+        self.host)
+
+  def test_includes_of_optional_g7_1(self):
+    host_includes = _extract_includes(self.host)
+    self.assertIn('<optional>', host_includes)
+    self.assertIn('"cobalt/wasm/host/core/guest.h"', host_includes)
+    # The glue has no std::optional of its own. It names guest::optional,
+    # in the header of a payload.
+    glue_includes = _extract_includes(self.glue)
+    self.assertNotIn('<optional>', glue_includes)
+    self.assertIn('"cobalt/wasm/host/core/guest.h"', glue_includes)
+
+  def test_raw_function_of_an_import_checks_an_address_that_is_not_0(self):
+    # 0 is no value: nothing is checked, and host code gets null. The
+    # DCHECKs of the enums are for a value that there is.
+    self.assertIn(
+        'uint32_t cobalt_demo_set_track(WasmEnv& env, uint32_t track, '
+        'uint32_t config, uint32_t pair, uint32_t callback) {\n'
+        'DCHECK(env.BeginImport());\n'
+        'const guest::CobaltDemoTrack* track_ = track == 0 ? nullptr : '
+        'env.GuestValue<const guest::CobaltDemoTrack>(track);\n'
+        'const CobaltDemoConfig* config_ = config == 0 ? nullptr : '
+        'env.GuestValue<const CobaltDemoConfig>(config);\n'
+        'const std::array<CobaltDemoStatus, 2>* pair_ = pair == 0 ? nullptr : '
+        'env.GuestValue<const std::array<CobaltDemoStatus, 2>>(pair);\n'
+        'if (env.is_dead()) { return 0; }\n'
+        'if (config_) {\n'
+        'DCHECK(IsValid(*config_));\n'
+        '}\n'
+        'if (pair_) {\n'
+        'for (const auto& e0_ : *pair_) {\n'
+        'DCHECK(IsValid(e0_));\n'
+        '}\n'
+        '}\n'
+        'const bool result_ = cobalt::wasm::cobalt_demo_set_track('
+        'env.GetWeakPtr(), track_, config_, pair_, '
+        'base::BindRepeating(&RunCobaltDemoTrackCallback, env.GetWeakPtr(), '
+        'callback));\n', self.glue)
+
+  def test_size_of_a_struct_with_optional_fields(self):
+    # A value that there is adds itself, as it is in memory, and an
+    # indirect struct its own data too.
+    self.assertIn(
+        'size_t DataSize(const CobaltDemoTrack& value) {\n'
+        'size_t size_ = 0;\n'
+        'size_ += PayloadAlign(value.label.size());\n'
+        'if (value.key) {\n'
+        'size_ += PayloadAlign(sizeof(guest::CobaltDemoKeyInfo));\n'
+        'size_ += DataSize(*value.key);\n'
+        '}\n'
+        'if (value.config) {\n'
+        'size_ += PayloadAlign(sizeof(CobaltDemoConfig));\n'
+        '}\n'
+        'if (value.matrix) {\n'
+        'size_ += PayloadAlign(sizeof(CobaltDemoMatrix));\n'
+        '}\n'
+        'return size_;\n'
+        '}\n', self.glue)
+
+  def test_write_of_a_struct_with_optional_fields(self):
+    # The address is 0, or that of the value in the data: an indirect
+    # struct is written there, and a plain value is copied there. The
+    # function has no variable for it.
+    self.assertIn(
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltDemoTrack& value) {\n'
+        'guest::CobaltDemoTrack guest_;\n'
+        'guest_.label = {writer.AppendString(value.label), '
+        'static_cast<uint32_t>(value.label.size())};\n'
+        'guest_.key = {0};\n'
+        'if (value.key) {\n'
+        'guest_.key = {writer.Reserve(sizeof(guest::CobaltDemoKeyInfo))};\n'
+        'WriteStruct(writer, guest_.key.address, *value.key);\n'
+        '}\n'
+        'guest_.config = {0};\n'
+        'if (value.config) {\n'
+        'guest_.config = {writer.Append(&*value.config, '
+        'sizeof(CobaltDemoConfig))};\n'
+        '}\n'
+        'guest_.matrix = {0};\n'
+        'if (value.matrix) {\n'
+        'guest_.matrix = {writer.Append(&*value.matrix, '
+        'sizeof(CobaltDemoMatrix))};\n'
+        '}\n'
+        'writer.Write(address, guest_);\n'
+        '}\n', self.glue)
+    # The struct that an OPTIONAL names is passed too: the glue has its
+    # two functions, before those of the struct that names it.
+    self.assertLess(
+        self.glue.index('size_t DataSize(const CobaltDemoKeyInfo& value)'),
+        self.glue.index('size_t DataSize(const CobaltDemoTrack& value)'))
+
+  def test_payload_of_a_callback_with_optional_parameters(self):
+    # A parameter is a pointer in the params struct, and an address in the
+    # header. A plain value is copied from the pointer as it is.
+    self.assertIn(
+        'struct CobaltDemoTrackCallbackParams_ {\n'
+        'uint32_t player;\n'
+        'const CobaltDemoTrack& track;\n'
+        'const CobaltDemoConfig* config;\n'
+        'const CobaltDemoTrack* other;\n'
+        '};\n', self.glue)
+    self.assertEqual(
+        _extract_header_fields(self.glue, 'CobaltDemoTrackCallbackHeader_'), {
+            'player': 'uint32_t player;',
+            'track': 'guest::CobaltDemoTrack track;',
+            'config': 'guest::optional<const CobaltDemoConfig> config;',
+            'other': 'guest::optional<const guest::CobaltDemoTrack> other;',
+        })
+    self.assertIn(
+        'static_assert(sizeof(CobaltDemoTrackCallbackHeader_) == 32 && '
+        'alignof(CobaltDemoTrackCallbackHeader_) == 4);\n', self.glue)
+    self.assertIn(
+        'size_t size_ = PayloadAlign(sizeof(CobaltDemoTrackCallbackHeader_));\n'
+        'size_ += DataSize(value.track);\n'
+        'if (value.config) {\n'
+        'size_ += PayloadAlign(sizeof(CobaltDemoConfig));\n'
+        '}\n'
+        'if (value.other) {\n'
+        'size_ += PayloadAlign(sizeof(guest::CobaltDemoTrack));\n'
+        'size_ += DataSize(*value.other);\n'
+        '}\n'
+        'return size_;\n', self.glue)
+    self.assertIn(
+        'CobaltDemoTrackCallbackHeader_ header_;\n'
+        'const uint32_t header_address_ = writer.Reserve(sizeof(header_));\n'
+        'header_.player = value.player;\n'
+        'header_.config = {0};\n'
+        'if (value.config) {\n'
+        'header_.config = {writer.Append(value.config, '
+        'sizeof(CobaltDemoConfig))};\n'
+        '}\n'
+        'header_.other = {0};\n'
+        'if (value.other) {\n'
+        'header_.other = {writer.Reserve(sizeof(guest::CobaltDemoTrack))};\n'
+        'WriteStruct(writer, header_.other.address, *value.other);\n'
+        '}\n'
+        'writer.Write(header_address_, header_);\n'
+        'WriteStruct(writer, header_address_ + '
+        'uint32_t{offsetof(CobaltDemoTrackCallbackHeader_, track)}, '
+        'value.track);\n'
+        '}\n', self.glue)
+
+  def test_payload_of_an_export_with_only_optional_parameters(self):
+    self.assertIn(
+        'struct cobalt_demo_on_track_params_ {\n'
+        'const CobaltDemoTrack* track;\n'
+        'const CobaltDemoMatrix* matrix;\n'
+        '};\n', self.glue)
+    self.assertIn(
+        'static_assert(sizeof(cobalt_demo_on_track_header_) == 8 && '
+        'alignof(cobalt_demo_on_track_header_) == 4);\n', self.glue)
+    self.assertIn(
+        'void cobalt_demo_on_track(const WasmEnvPtr& env, '
+        'const CobaltDemoTrack* track, const CobaltDemoMatrix* matrix) {\n'
+        'WasmEnv* instance_ = env.get();\n'
+        'if (!instance_) { return; }\n'
+        'DCHECK(instance_->BeginExport());\n'
+        'const cobalt_demo_on_track_params_ params_{track, matrix};\n',
+        self.glue)
+
+
 if __name__ == '__main__':
   unittest.main()

@@ -24,13 +24,14 @@
 #include "base/containers/span.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 
-// The types of a string and of a variable-length array as they are stored in
-// the guest's memory and in a payload (11.3): an address and a count, 8 bytes
-// that are aligned to 4. They are the types of the fields of a generated
-// `guest::` struct, and of the elements of an array (R16.10).
+// The types of a string, of a variable-length array and of an optional value
+// as they are stored in the guest's memory and in a payload (11.3, 11.5): an
+// address and a count, 8 bytes that are aligned to 4, or one address, 4
+// bytes that are aligned to 4. They are the types of the fields of a
+// generated `guest::` struct, and of the elements of an array (R16.10).
 //
 // In a payload they hold an address of the guest's memory too (R13.11): the
-// glue of an export or a callback sets the two members, with what the
+// glue of an export or a callback sets their members, with what the
 // PayloadWriter gives. Host code does not read a payload.
 //
 // Host code reads the data that an import receives, in place. It gets these
@@ -83,8 +84,34 @@ struct string_view {
   }
 };
 
-// Both have the layout of the pair of 11.3, so that they can be members of a
-// struct that has the layout of Part III.
+// An OPTIONAL(U). `T` is `const U`, as in guest::span<const U>: host code
+// never writes to the guest through it.
+//
+// It has get() and nothing else: no has_value(), and no operator* or
+// operator->. A test of the address alone says nothing of whether the value
+// can be read, and each operator would check the address again on every use.
+// Host code calls get() once, and tests the pointer that it gives.
+template <typename T>
+struct optional {
+  // The address of the value. 0: there is no value (R11.10). It is for the
+  // glue, which sets it in a payload. Host code does not read it: get() says
+  // whether there is a value.
+  uint32_t address;
+
+  // The value, in the guest's memory. Null if there is none. Null too after
+  // a fault, on a dead instance, and on a thread that has no env.
+  T* get() const {
+    if (address == 0) {
+      return nullptr;
+    }
+    WasmEnv* env = WasmEnv::Current();
+    return env ? env->GuestValue<T>(address) : nullptr;
+  }
+};
+
+// The first two have the layout of the pair of 11.3, and the third is one
+// address (11.5), so that they can be members of a struct that has the layout
+// of Part III.
 static_assert(sizeof(span<const uint8_t>) == 8);
 static_assert(alignof(span<const uint8_t>) == 4);
 static_assert(offsetof(span<const uint8_t>, address) == 0);
@@ -95,6 +122,10 @@ static_assert(alignof(string_view) == 4);
 static_assert(offsetof(string_view, address) == 0);
 static_assert(offsetof(string_view, count) == 4);
 static_assert(std::is_trivially_copyable_v<string_view>);
+static_assert(sizeof(optional<const uint8_t>) == 4);
+static_assert(alignof(optional<const uint8_t>) == 4);
+static_assert(offsetof(optional<const uint8_t>, address) == 0);
+static_assert(std::is_trivially_copyable_v<optional<const uint8_t>>);
 
 }  // namespace cobalt::wasm::guest
 

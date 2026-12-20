@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! Support code. A string or a variable-length array as it is stored in
-//! memory (11.3), and the check that a `&str` and a `&[T]` are stored so.
+//! memory (11.3), and the check that a `&str` and a `&[T]` are stored so. And
+//! the check that an `Option<&T>` is stored as an optional value is (11.5).
 
 // An address is a `u32` here, and a pointer is cast to one. That is exact
 // only where a pointer has 32 bits, as in a guest module (R11.1). The support
@@ -74,6 +75,22 @@ pub const fn assert_slice_layout<T>(elements: &[T]) {
     // SAFETY: if the first word is the address, the two are the same address.
     assert!(unsafe { words.address.offset_from(elements.as_ptr() as *const u8) } == 0);
 }
+
+/// Checks that an `Option<&T>` is in memory one address, as an optional value
+/// is (11.5). The compiler evaluates it: it is called from `const` blocks
+/// only. The raw files call it for each type that an OPTIONAL names.
+#[allow(dead_code)] // Called only while the crate is compiled.
+pub const fn assert_option_layout<T>() {
+    assert!(size_of::<Option<&T>>() == 4 && align_of::<Option<&T>>() == 4);
+}
+
+// The glue passes an `Option<&T>` to the host as it is in memory, and the host
+// reads it as an address, which is 0 if there is no value (11.5). The host
+// writes it so into a payload too (R17.33). The Rust language promises that
+// layout, and that `None` is the address 0. It is checked here all the same,
+// as the layout of a `&str` is.
+// SAFETY: both types have 4 bytes.
+const _: () = assert!(unsafe { core::mem::transmute::<Option<&u8>, usize>(None) } == 0);
 
 // The types that are not generated: text, the number types, `bool`, an array
 // of strings, and an array of arrays. With values, so that a count in bytes

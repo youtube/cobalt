@@ -184,9 +184,8 @@ pub struct CobaltPlayerAudioSample<'a> {
     // microseconds.
     pub discarded_duration_from_front: i64,
     pub discarded_duration_from_back: i64,
-    // What decrypts the sample: one element if the sample is encrypted, and
-    // none if it is not.
-    pub drm_info: &'a [CobaltDrmSampleInfo<'a>],
+    // What decrypts the sample. There is none if the sample is not encrypted.
+    pub drm_info: Option<&'a CobaltDrmSampleInfo<'a>>,
 }
 
 // A video sample: a sequence of whole NAL units.
@@ -201,12 +200,11 @@ pub struct CobaltPlayerVideoSample<'a> {
     // Whether the sample is a key frame. An AVC key frame starts with the SPS
     // and PPS NAL units.
     pub is_key_frame: bool,
-    // The side data of the sample: one element if the sample has side data,
-    // and none if it has not. The player copies it in write_video_samples().
-    pub side_data: &'a [CobaltPlayerSampleSideData<'a>],
-    // What decrypts the sample: one element if the sample is encrypted, and
-    // none if it is not.
-    pub drm_info: &'a [CobaltDrmSampleInfo<'a>],
+    // The side data of the sample, if it has any. The player copies it in
+    // write_video_samples().
+    pub side_data: Option<&'a CobaltPlayerSampleSideData<'a>>,
+    // What decrypts the sample. There is none if the sample is not encrypted.
+    pub drm_info: Option<&'a CobaltDrmSampleInfo<'a>>,
 }
 
 // Not used right now: the player never runs it. The player takes samples
@@ -410,9 +408,9 @@ pub fn cobalt_player_update_video_stream_info(
 // sample or with another one, as after a seek(). The player has an error,
 // and its error callback runs with DECODE, if the buffer store is
 // destroyed, if the `buffer` of a sample is not the id of a buffer of the
-// store, if the `drm_info` of a sample has more than one element, or one
-// that is not valid, if the player has no audio track, or if the end of the
-// audio stream was written. The player plays nothing after an error.
+// store, if the `drm_info` of a sample is not valid, if the player has no
+// audio track, or if the end of the audio stream was written. The player
+// plays nothing after an error.
 // MODULE_IMPORT void write_audio_samples(Handle player,
 //                                        ARRAY(AudioSample) samples);
 #[inline]
@@ -424,8 +422,8 @@ pub fn cobalt_player_write_audio_samples(
 }
 
 // Writes video samples to the player, as write_audio_samples() does for
-// audio. The player also has an error if the `side_data` of a sample has
-// more than one element, or one whose type is not of the enum.
+// audio. The player also has an error if the type of the `side_data` of a
+// sample is not of the enum.
 // MODULE_IMPORT void write_video_samples(Handle player,
 //                                        ARRAY(VideoSample) samples);
 #[inline]

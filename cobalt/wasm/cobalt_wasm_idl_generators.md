@@ -165,7 +165,7 @@ A file *can't be used* if its name does not end in `.widl`, if it can't be read,
 ### 5.2 Rules that this document adds
 
 - **G5.6** In the value of an enumerator, a name with no `::` is an earlier enumerator of the same enum, if the enum has one of that name (R5.12). Otherwise it is a constant. So an enumerator hides a constant of the same name.
-- **G5.7** The generator accepts 64 levels of parentheses and of `ARRAY(…)` inside one another, counted together. More is a syntax error.
+- **G5.7** The generator accepts 64 levels of parentheses, of `ARRAY(…)` and of `OPTIONAL(…)` inside one another, counted together. More is a syntax error.
 
 ### 5.3 Diagnostics
 
@@ -300,7 +300,7 @@ Chapter 16 of the specification defines the content of the three C++ files of an
   |---|---|
   | `WasmEnv`, `WasmEnvPtr` | `wasm_env.h` of the support code |
   | `PayloadWriter`, `PayloadAlign` | `payload.h` of the support code |
-  | `guest::string_view`, `guest::span`, or a `guest::` struct that the file declares | `guest.h` of the support code |
+  | `guest::string_view`, `guest::span`, `guest::optional`, or a `guest::` struct that the file declares | `guest.h` of the support code |
   | a generated type of another interface | that interface's `_host.h` |
 
   A glue file also includes the `_host.h` and the `_raw.h` of its own interface, and `runtime_raw.h` if it runs a callback. It does not repeat the includes that these headers have, and it gets `UNSAFE_BUFFERS` through `wasm_env.h`.
@@ -387,7 +387,7 @@ Chapter 17 of the specification defines the content of the Rust files. This chap
   mod payload;
   ```
 - **G8.3** *The order in `<interface>.rs`:* as in the C++ header (G7.2): the constants and types in the order of the IDL file, the imports, and then the trait of the exports with the `pub use` of the macro.
-- **G8.4** *The order in `<interface>_raw.rs`:* the layout checks of the structs, the checks of the enums, the block of the Wasm imports, and the Wasm exports.
+- **G8.4** *The order in `<interface>_raw.rs`:* the layout checks of the structs, the checks of the types that an `OPTIONAL` names (R17.27), the checks of the enums, the block of the Wasm imports, and the Wasm exports.
 - **G8.5** *The order in `<interface>_glue.rs`:* the callback types, the imports, and then the exports: the declarations of the app's functions, the glue functions, and the macro. In `runtime_glue.rs`, the registries and the glue functions of the run functions (R17.41) come before the callback types.
 
 ## 9. The binding description
@@ -540,15 +540,15 @@ The tests of the IDL generator are in these files of `widl/tests/`. `testing_uti
 | File | What it tests |
 |---|---|
 | `lexer_test.py` | `widl/lexer.py` alone: the tokens and their places, numbers, strings, `#include`, the comments that are kept, line ends, the place of the end of the file, and the tokens that the IDL does not have |
-| `parser_test.py` | `widl/parser.py` alone: the forms of names (R5.1, R5.2), the node of each kind of declaration, the type of a constant with its place, expressions and their precedence, arrays inside arrays, the 64 levels of G5.7, syntax errors, and which comments a declaration gets |
-| `analyzer_test.py` | `widl/analyzer.py`: the order of the files (G4.5), names, constant expressions, constants whose type is a typedef (R6.13), layouts, Wasm types, signatures of callback types, headers of payloads, generated names, and that a broken declaration is given up with one message (G5.4) |
+| `parser_test.py` | `widl/parser.py` alone: the forms of names (R5.1, R5.2), the node of each kind of declaration, the type of a constant with its place, expressions and their precedence, arrays inside arrays, optional types (R6.49), the 64 levels of G5.7, syntax errors, and which comments a declaration gets |
+| `analyzer_test.py` | `widl/analyzer.py`: the order of the files (G4.5), names, constant expressions, constants whose type is a typedef (R6.13), layouts, Wasm types, signatures of callback types, headers of payloads, optional types (6.13 of the specification), generated names, and that a broken declaration is given up with one message (G5.4) |
 | `rule_cases_test.py` | every case of `testdata/errors/` and `testdata/ok/`, through the whole front end (13.2): one test for each case, and one that the cases are found |
-| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), nested arrays in an import and in an export (R16.35, R16.38), the size of a payload and how it is written, with addresses in the guest's memory and with the fast and the slow path (R16.37 to R16.41), the two structs of an indirect struct (R16.9, R16.31), `IsValid` of enums and plain structs, and the `DCHECK`s of R16.43, comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
-| `emit_rust_test.py` | the Rust text: the glue of the same small interface, function by function (17.8 of the specification); `use` lines (G8.1), `lib.rs` (G8.2), the order (G8.3 to G8.5), the closure `f_` and its result (R17.38), enum constants (R17.8), types of `runtime` (R17.41); what the glue of a payload has, and that it has no code for a struct or an enum (R17.33, R17.36, R17.40); the first comments of every file (G6.5); `lib.rs` with the support files in another directory (G8.2) |
+| `emit_cpp_test.py` | the C++ text: the glue of one small interface, function by function (16.9 of the specification); the frame and the includes of a file (G7.1), the order (G7.2 to G7.4), `alignas(8)` (R16.11), constants (G7.5), nested arrays in an import and in an export (R16.35, R16.38), the size of a payload and how it is written, with addresses in the guest's memory and with the fast and the slow path (R16.37 to R16.41), the two structs of an indirect struct (R16.9, R16.31), `IsValid` of enums and plain structs, and the `DCHECK`s of R16.43, an `OPTIONAL` as a field and as a parameter of an import, of an export and of a callback type (R16.10, R16.34, R16.38), comments and echoes (G6.6, G6.7); the first comments of every file (G6.5); `sources.gni` (G7.6) |
+| `emit_rust_test.py` | the Rust text: the glue of the same small interface, function by function (17.8 of the specification); `use` lines (G8.1), `lib.rs` (G8.2), the order (G8.3 to G8.5), the closure `f_` and its result (R17.38), enum constants (R17.8), types of `runtime` (R17.41); what the glue of a payload has, and that it has no code for a struct or an enum (R17.33, R17.36, R17.40); an `OPTIONAL` as a field and as a parameter, with its layout checks (R17.9, R17.27, R17.35); the first comments of every file (G6.5); `lib.rs` with the support files in another directory (G8.2) |
 | `emit_description_test.py` | the binding description: the raw parameters of strings, arrays and payloads, `version`, the order, the interfaces that are left out, `raw_header`, one function on each line (chapter 9); no comment (G6.5) |
 | `widl_gen_test.py` | the command line: the options, the exit status (G3.3), a run that only checks (G3.2), all or nothing (G6.1), `--werror`, the formatter options with a stand-in for a formatter, and that the output is the same for two runs (G6.2); the order of the input files: every order gives the same files where the includes fix the order of the interfaces, as in `zoo` and in `wide`, and between files of which neither includes the other it changes only what follows the order of the IDL files (G4.5), which is the order of the interfaces in the binding description, and the order of the functions of G7.4 in a glue file; `--sources-gni-out` and `--rust-support-dir`; what the include directories can be (G7.6) |
 
-The tests of the two emitters have the whole glue of one small interface in their own code, function by function: an import with a string, an array, `T*`, `ARRAY(T)*`, an enum and a callback, and exports with and without a payload.
+The tests of the two emitters have the whole glue of one small interface in their own code, function by function: an import with a string, an array, `T*`, `ARRAY(T)*`, an enum and a callback, and exports with and without a payload. A second small interface has an `OPTIONAL` in every place where one can be: as a field, and as a parameter of an import, of an export and of a callback type, of a plain struct, of an indirect struct and of a fixed-size array.
 
 ### 13.2 What the tests read
 
@@ -560,7 +560,7 @@ The tests of the two emitters have the whole glue of one small interface in thei
 | `zoo/` | `runtime.widl`, `shapes.widl` and `zoo.widl`: the constructs of the IDL that a small example does not have (below) |
 | `wide/` | `runtime.widl` and `wide.widl`: every way in which a 64-bit number can be a member (R16.11) |
 
-The error cases cover 76 rules of the specification, which is every rule that a message of the generator cites, and the one rule of this document that a message cites: G5.7. The rules of chapters 4 to 8 that have no error case are those that an IDL file can't break: rules on how values are passed when the program runs (such as R6.3, R6.10, R6.38, R7.13 to R7.15), rules on what an author means (R6.11, R6.28), and R4.2.
+The error cases cover 78 rules of the specification, which is every rule that a message of the generator cites, and the one rule of this document that a message cites: G5.7. The rules of chapters 4 to 8 that have no error case are those that an IDL file can't break: rules on how values are passed when the program runs (such as R6.3, R6.10, R6.38, R7.13 to R7.15), rules on what an author means (R6.11, R6.28), and R4.2.
 
 Two more error cases are not files of `errors/`: one with a carriage return in a comment, and one that is not UTF-8 (R4.1). The pre-commit hooks of Cobalt would change such files. `rule_cases_test.py` has their bytes in its own code, and writes them into a temporary directory when it runs.
 

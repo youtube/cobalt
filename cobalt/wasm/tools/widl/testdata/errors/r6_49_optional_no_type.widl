@@ -1,0 +1,5 @@
+// The parentheses of an OPTIONAL have a type in them.
+// expect: 4: error: [-]
+interface r6_49_optional_no_type {
+struct Bad { OPTIONAL() b; };
+}

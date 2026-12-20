@@ -78,6 +78,9 @@ class _File:
       return '[%s; %d]' % (self.type(t.element, lifetime), t.count)
     if isinstance(t, m.VarArray):
       return '&%s[%s]' % (lifetime, self.type(t.element, lifetime))
+    if isinstance(t, m.Optional):
+      # A reference, or none: one address, which is 0 for none (R17.31).
+      return 'Option<&%s%s>' % (lifetime, self.type(t.inner, lifetime))
     name = self.name(t.decl)
     if isinstance(t, m.StructType) and not t.decl.is_plain:
       name += '<%s>' % (lifetime.strip() or "'_")
@@ -90,7 +93,8 @@ class _File:
       if m.is_var_array(t):
         return '&mut [%s]' % self.type(m.strip(t).element, '')
       return '&mut ' + self.type(t, '')
-    if m.is_scalar(t) or m.is_string(t) or m.is_var_array(t):
+    if (m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
+        m.is_optional(t)):
       return self.type(t, '')
     return '&' + self.type(t, '')
 
@@ -381,6 +385,16 @@ class RustEmitter:
         body.append('assert!(offset_of!(%s, %s) == %d);' %
                     (name, field.name, field.offset))
       body += ['assert_slice_layout::<%s>(&[]);' % name, '};']
+    if interface.optional_types:
+      file.use('crate::wire', 'assert_option_layout')
+      body.append('')
+      body += c.paragraph(
+          'The types that an OPTIONAL of this interface names: a '
+          'reference to one, or none, is passed as one address '
+          '(`wire.rs`).')
+    for t in interface.optional_types:
+      body.append('const _: () = assert_option_layout::<%s>();' %
+                  file.type(t, ''))
     if enums:
       body.append('')
       body += c.paragraph(
@@ -469,9 +483,11 @@ class RustEmitter:
     arguments = []
     for param in decl.params:
       t = param.type
-      # A scalar, a string and an array are passed as they are, and a struct
-      # and a fixed-size array by reference.
-      by_value = m.is_scalar(t) or m.is_string(t) or m.is_var_array(t)
+      # A scalar, a string, an array and an optional value are passed as
+      # they are, and a struct and a fixed-size array by reference.
+      by_value = (
+          m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
+          m.is_optional(t))
       arguments.append('%sheader_.%s' % ('' if by_value else '&', param.name))
       members.append('%s: %s,' % (param.name, file.type(t, "'a ")))
     has_lifetime = any(m.is_indirect(param.type) for param in decl.params)
@@ -569,6 +585,15 @@ class RustEmitter:
         arguments.append(_to_wasm(name, t))
       elif m.is_callback(t):
         arguments.append(name + '.id')
+      elif m.is_optional(t):
+        # The address of the value, or 0 if there is none.
+        rules |= {'R12.4', 'R12.5'}
+        inner = m.strip(t).inner
+        if m.is_fixed_array(inner):
+          address = 'v_.as_ptr() as u32'
+        else:
+          address = 'v_ as *const %s as u32' % file.type(inner, '')
+        arguments.append('%s.map_or(0, |v_| %s)' % (name, address))
       else:
         rules |= {'R12.4', 'R12.5'}
         if m.is_string(t) or m.is_var_array(t):

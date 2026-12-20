@@ -1,0 +1,9 @@
+// expect: 6: error: [R6.50]
+// expect: 7: error: [R6.50]
+// expect: 8: error: [R6.50]
+interface r6_50_optional_of_callback_void_uint8 {
+typedef void Cb(uint32_t code);
+MODULE_IMPORT void f(OPTIONAL(Cb) cb);
+MODULE_IMPORT void g(OPTIONAL(void) v);
+MODULE_IMPORT void h(OPTIONAL(uint8_t) b);
+}

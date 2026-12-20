@@ -92,6 +92,13 @@ class VarArray(Type):
     self.element = element
 
 
+class Optional(Type):
+  """OPTIONAL(T): `inner` is T, a struct or a fixed-size array."""
+
+  def __init__(self, inner):
+    self.inner = inner
+
+
 class Alias(Type):
   """A type that is written as the name of a typedef."""
 
@@ -143,6 +150,10 @@ def is_struct(t):
   return isinstance(strip(t), StructType)
 
 
+def is_optional(t):
+  return isinstance(strip(t), Optional)
+
+
 def is_callback(t):
   return isinstance(strip(t), CallbackRef)
 
@@ -169,11 +180,12 @@ def holds_enum(t):
 
 
 def is_indirect(t):
-  """`string`, a variable-length array or an indirect struct."""
+  """`string`, a variable-length array, an optional type or an indirect
+    struct."""
   t = strip(t)
   if isinstance(t, StructType):
     return not t.decl.is_plain
-  return is_string(t) or isinstance(t, VarArray)
+  return is_string(t) or isinstance(t, (VarArray, Optional))
 
 
 def is_indirect_struct(t):
@@ -197,6 +209,8 @@ def size_align(t):
     return 4, 4
   if isinstance(t, VarArray):
     return 8, 4
+  if isinstance(t, Optional):
+    return 4, 4
   if isinstance(t, FixedArray):
     size, align = size_align(t.element)
     return size * t.count, align
@@ -355,6 +369,9 @@ class Interface:
     # export or one of these callback types passes.
     self.taken_callbacks = []
     self.passed_structs = []
+    # For the Rust layout checks (R17.27): the types that an OPTIONAL of the
+    # interface names, each once, in the order in which they are first used.
+    self.optional_types = []
 
   def of_kind(self, kind):
     return [d for d in self.decls if d.kind == kind]

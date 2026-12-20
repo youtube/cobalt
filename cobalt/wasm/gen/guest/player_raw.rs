@@ -20,13 +20,14 @@
 
 use core::mem::offset_of;
 
+use crate::drm::CobaltDrmSampleInfo;
 use crate::player::{
     CobaltPlayerAudioSample, CobaltPlayerDecoderState, CobaltPlayerError,
     CobaltPlayerExperimentalFeature, CobaltPlayerInfo, CobaltPlayerOutputMode,
     CobaltPlayerSampleSideData, CobaltPlayerSampleSideDataType, CobaltPlayerState,
     CobaltPlayerVideoSample,
 };
-use crate::wire::assert_slice_layout;
+use crate::wire::{assert_option_layout, assert_slice_layout};
 
 // Layouts of the structs: the size, the alignment, where each field is, and
 // that an array of the struct is passed as an address and a count
@@ -77,15 +78,20 @@ const _: () = {
 };
 const _: () = {
     assert!(
-        size_of::<CobaltPlayerVideoSample>() == 40 && align_of::<CobaltPlayerVideoSample>() == 8
+        size_of::<CobaltPlayerVideoSample>() == 32 && align_of::<CobaltPlayerVideoSample>() == 8
     );
     assert!(offset_of!(CobaltPlayerVideoSample, buffer) == 0);
     assert!(offset_of!(CobaltPlayerVideoSample, timestamp) == 8);
     assert!(offset_of!(CobaltPlayerVideoSample, is_key_frame) == 16);
     assert!(offset_of!(CobaltPlayerVideoSample, side_data) == 20);
-    assert!(offset_of!(CobaltPlayerVideoSample, drm_info) == 28);
+    assert!(offset_of!(CobaltPlayerVideoSample, drm_info) == 24);
     assert_slice_layout::<CobaltPlayerVideoSample>(&[]);
 };
+
+// The types that an OPTIONAL of this interface names: a reference to one, or
+// none, is passed as one address (`wire.rs`).
+const _: () = assert_option_layout::<CobaltDrmSampleInfo<'_>>();
+const _: () = assert_option_layout::<CobaltPlayerSampleSideData<'_>>();
 
 // The enums: an array of the enum is passed as an address and a count too.
 const _: () = assert_slice_layout::<CobaltPlayerDecoderState>(&[]);

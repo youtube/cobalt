@@ -127,17 +127,16 @@ struct AudioSampleInfo : PlayerSample {
 };
 
 // A video sample: a PlayerSample, whether it is a key frame, and its side
-// data. The sample of the guest has at most one side data, of the one type
-// that there is.
+// data, if the sample of the guest has any. It is of the one type that there
+// is.
 struct VideoSampleInfo : PlayerSample {
   VideoSampleInfo(const guest::CobaltPlayerVideoSample& from,
                   scoped_refptr<BufferStore::Buffer> buffer)
       : PlayerSample(std::move(buffer), from.timestamp),
         is_key_frame(from.is_key_frame) {
-    const base::span<const guest::CobaltPlayerSampleSideData> all_side_data =
-        from.side_data.get();
-    if (!all_side_data.empty()) {
-      const base::span<const uint8_t> data = all_side_data[0].data.get();
+    if (const guest::CobaltPlayerSampleSideData* from_side_data =
+            from.side_data.get()) {
+      const base::span<const uint8_t> data = from_side_data->data.get();
       side_data.assign(data.begin(), data.end());
       sb_side_data = {kMatroskaBlockAdditional, side_data.data(),
                       side_data.size()};
@@ -200,16 +199,15 @@ void SetExperimentalFeaturesForCurrentThread(
   api->SetExperimentalFeaturesForCurrentThread(&sb_features);
 }
 
-// Gives `sample` the DRM info of the sample of the guest: `drm_info` has one
-// element if the sample is encrypted, and none if it is not. False if
-// Starboard can't be given it.
-bool SetDrmInfo(base::span<const guest::CobaltDrmSampleInfo> drm_info,
+// Gives `sample` the DRM info of the sample of the guest: `drm_info` is null
+// if the sample is not encrypted. False if Starboard can't be given it.
+bool SetDrmInfo(const guest::CobaltDrmSampleInfo* drm_info,
                 PlayerSample* sample) {
-  if (drm_info.empty()) {
+  if (!drm_info) {
     return true;
   }
   // The subsamples are, together, the bytes of the buffer.
-  if (!ToSbDrmSampleInfo(drm_info[0], sample->buffer->size(),
+  if (!ToSbDrmSampleInfo(*drm_info, sample->buffer->size(),
                          &sample->sb_drm_info, &sample->subsample_mapping)) {
     return false;
   }
@@ -680,11 +678,6 @@ void Player::WriteAudioSamples(
                   " is not the id of a buffer of the buffer store.");
       return;
     }
-    // Starboard takes at most one DRM info.
-    if (sample.drm_info.size() > 1) {
-      ReportError("an audio sample has more than one DRM info.");
-      return;
-    }
     auto written = std::make_unique<AudioSampleInfo>(sample, std::move(buffer));
     if (!SetDrmInfo(sample.drm_info.get(), written.get())) {
       ReportError("the DRM info of an audio sample is not valid.");
@@ -721,18 +714,11 @@ void Player::WriteVideoSamples(
                   " is not the id of a buffer of the buffer store.");
       return;
     }
-    // Starboard takes at most one DRM info.
-    if (sample.drm_info.size() > 1) {
-      ReportError("a video sample has more than one DRM info.");
-      return;
-    }
-    // It takes at most one side data, of the one type that there is.
-    const base::span<const guest::CobaltPlayerSampleSideData> side_data =
-        sample.side_data.get();
-    if (side_data.size() > 1 ||
-        (!side_data.empty() &&
-         side_data[0].side_data_type !=
-             COBALT_PLAYER_SAMPLE_SIDE_DATA_TYPE_MATROSKA_BLOCK_ADDITIONAL)) {
+    // Its side data is of the one type that there is.
+    const guest::CobaltPlayerSampleSideData* side_data = sample.side_data.get();
+    if (side_data &&
+        side_data->side_data_type !=
+            COBALT_PLAYER_SAMPLE_SIDE_DATA_TYPE_MATROSKA_BLOCK_ADDITIONAL) {
       ReportError("the side data of a video sample is not valid.");
       return;
     }

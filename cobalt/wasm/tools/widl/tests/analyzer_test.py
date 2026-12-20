@@ -880,5 +880,177 @@ class ModelCommentsAndEncodingTests(unittest.TestCase):
     self.assertEqual([d.rule for d in rep_cr.diagnostics], ['R4.1'])
 
 
+class OptionalTypeTests(unittest.TestCase):
+  """6.13, 11.5: optional types in the model."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.OPTIONAL_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.demo = mod.interface('demo')
+
+  def test_an_optional_type_is_one_address_and_makes_its_struct_indirect(self):
+    track = self.demo.symbols['Track']
+    self.assertFalse(track.is_plain)
+    # A pair of 8 bytes, and then three addresses of 4 bytes.
+    self.assertEqual([f.offset for f in track.fields], [0, 8, 12, 16])
+    self.assertEqual((track.size, track.align), (20, 4))
+    key, config, matrix = (f.type for f in track.fields[1:])
+    for t in (key, config, matrix):
+      self.assertTrue(m.is_optional(t))
+      self.assertEqual(m.size_align(t), (4, 4))
+      self.assertTrue(m.is_indirect(t))
+      self.assertFalse(m.is_plain(t))
+      self.assertFalse(m.is_scalar(t))
+      self.assertFalse(m.holds_enum(t))
+    # What it names keeps its kind: an indirect struct, a plain struct that
+    # holds an enum, and a typedef of a fixed-size array.
+    self.assertTrue(m.is_indirect_struct(key.inner))
+    self.assertTrue(m.is_plain(config.inner))
+    self.assertTrue(m.holds_enum(config.inner))
+    self.assertIsInstance(matrix.inner, m.Alias)
+    self.assertTrue(m.is_fixed_array(matrix.inner))
+    # The address has the alignment of an address, whatever it names: a
+    # `Config` is aligned to 8.
+    self.assertEqual(m.size_align(config.inner), (16, 8))
+
+  def test_an_optional_parameter_of_an_import_is_one_i32_r12_2(self):
+    fn = self.demo.symbols['set_track']
+    self.assertEqual(fn.wasm_params, [('i32', 'track'), ('i32', 'config'),
+                                      ('i32', 'pair'), ('i32', 'callback')])
+    self.assertFalse(any(param.is_star for param in fn.params))
+
+  def test_an_optional_parameter_is_passed_in_the_payload_r13_9(self):
+    export = self.demo.symbols['on_track']
+    self.assertTrue(export.has_payload)
+    self.assertEqual(export.wasm_params, [('i32', 'payload_size')])
+    self.assertEqual(export.header_offsets, [0, 4])
+    self.assertEqual((export.header_size, export.header_align), (8, 4))
+
+    callback = self.demo.symbols['TrackCallback']
+    self.assertTrue(callback.has_payload)
+    self.assertEqual(callback.signature, 'vi')
+    # `player`, then a `Track` of 20 bytes in place, then two addresses.
+    self.assertEqual(callback.header_offsets, [0, 4, 24, 28])
+    self.assertEqual((callback.header_size, callback.header_align), (32, 4))
+
+    # One optional parameter is enough, also if it names a plain struct.
+    mod, rep = testing_util.analyze_idl(
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'MODULE_EXPORT void one(uint32_t n, OPTIONAL(Size) size);\n'
+        '}\n')
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    one = mod.interface('demo').symbols['one']
+    self.assertTrue(one.has_payload)
+    self.assertEqual(one.header_offsets, [0, 4])
+
+  def test_usage_collection_through_an_optional_type(self):
+    # The glue of an export or a callback writes an indirect struct that an
+    # OPTIONAL names, and what is inside it.
+    self.assertEqual([d.name for d in self.demo.passed_structs],
+                     ['KeyInfo', 'Track'])
+    # Each type that an OPTIONAL of the interface names, once, in the order
+    # of its first use.
+    names = []
+    for t in self.demo.optional_types:
+      stripped = m.strip(t)
+      if isinstance(stripped, m.FixedArray):
+        names.append((m.strip(stripped.element).decl.name
+                      if not isinstance(m.strip(stripped.element), m.Prim) else
+                      m.strip(stripped.element).name, stripped.count))
+      else:
+        names.append(stripped.decl.name)
+    self.assertEqual(
+        names, ['KeyInfo', 'Config', ('float', 12), 'Track', ('Status', 2)])
+
+  def test_optional_types_are_collected_once_and_per_interface(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'struct Box { int32_t x; };\n'
+             'typedef ARRAY(float, 4) Row;\n'
+             '}\n')
+    demo = (
+        '#include "other.widl"\n'
+        'interface demo {\n'
+        'typedef ARRAY(float, 4) Quad;\n'
+        # A typedef, another typedef of the same array, and the array
+        # itself are one type.
+        'struct Holder { OPTIONAL(other::Row) a; OPTIONAL(Quad) b; '
+        'OPTIONAL(ARRAY(float, 4)) c; OPTIONAL(ARRAY(float, 5)) d; };\n'
+        'MODULE_IMPORT void f(OPTIONAL(other::Box) first, '
+        'OPTIONAL(Holder) holder, OPTIONAL(other::Box) again);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    # `other` declares the types, and has no OPTIONAL of its own.
+    self.assertEqual(mod.interface('other').optional_types, [])
+    types = mod.interface('demo').optional_types
+    self.assertEqual(len(types), 4)
+    self.assertEqual([m.strip(t).count for t in types[:2]], [4, 5])
+    self.assertEqual([m.strip(t).decl.name for t in types[2:]],
+                     ['Box', 'Holder'])
+    # An interface that has none has an empty list.
+    self.assertEqual(mod.interface('runtime').optional_types, [])
+
+  def test_where_an_optional_type_cannot_be_written(self):
+    box = 'struct Box { int32_t x; };\n'
+    for body, rule, text in (
+        ('struct Bad { OPTIONAL(int32_t) a; };', 'R6.50',
+         "the type in 'OPTIONAL(...)' is a struct or a fixed-size array"),
+        ('struct Bad { OPTIONAL(string) a; };', 'R6.50',
+         'a string or a variable-length array that is empty says that '
+         'there is none'),
+        ('struct Bad { OPTIONAL(Bytes) a; };', 'R6.50', 'that is empty'),
+        (box + 'struct Bad { OPTIONAL(OPTIONAL(Box)) a; };', 'R6.50',
+         'is a struct or a fixed-size array'),
+        (box + 'struct Bad { ARRAY(OPTIONAL(Box)) a; };', 'R6.21',
+         "the element of an array can't be an optional type"),
+        (box + 'struct Bad { ARRAY(OPTIONAL(Box), 2) a; };', 'R6.21',
+         "the element of an array can't be an optional type"),
+        (box + 'typedef OPTIONAL(Box) Maybe;', 'R6.41', 'an optional type'),
+        (box + 'MODULE_IMPORT void f(OPTIONAL(Box)* b);', 'R6.37',
+         "this type can't have a '*'"),
+        (box + 'MODULE_IMPORT OPTIONAL(Box) f();', 'R7.2',
+         'a result is void or a scalar type'),
+    ):
+      idl = '#include "runtime.widl"\ninterface demo {\n' + body + '\n}\n'
+      mod, rep = testing_util.analyze_idl(idl)
+      self.assertIsNone(mod, body)
+      errors = [d for d in rep.diagnostics if d.severity == 'error']
+      self.assertEqual([d.rule for d in errors], [rule], body)
+      self.assertIn(text, errors[0].message, body)
+
+  def test_r5_18_locals_of_an_optional_parameter(self):
+    head = ('#include "runtime.widl"\n'
+            'interface demo {\n'
+            'enum Mode { A = 0 };\n'
+            'struct Box { Mode mode; };\n'
+            'typedef ARRAY(Mode, 2) Pair;\n')
+    # An import has `p_` for an optional parameter, and the loop variables
+    # of the DCHECKs of a fixed-size array that holds an enum.
+    for body in (
+        'MODULE_IMPORT bool f(OPTIONAL(Box) result);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(Mode, 2)) modes, string e0);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(Pair, 2)) pairs, string e1);',
+    ):
+      mod, rep = testing_util.analyze_idl(head + body + '\n}\n')
+      self.assertIsNone(mod, body)
+      self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'], body)
+    # No loop for a struct, or for an array that holds no enum. And the
+    # WriteParams and the WriteStruct of an optional value have no variable
+    # of their own.
+    for body in (
+        'MODULE_IMPORT void f(OPTIONAL(Box) first, string e0);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(float, 2)) m, string e0);',
+        'MODULE_EXPORT void g(OPTIONAL(Box) header, OPTIONAL(Box) i0, '
+        'OPTIONAL(Box) header_address);',
+        'struct Held { OPTIONAL(Box) guest; OPTIONAL(Box) i0; };\n'
+        'MODULE_EXPORT void g(Held held);',
+    ):
+      mod, rep = testing_util.analyze_idl(head + body + '\n}\n')
+      self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+
+
 if __name__ == '__main__':
   unittest.main()

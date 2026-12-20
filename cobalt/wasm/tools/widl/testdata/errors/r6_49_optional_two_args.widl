@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.49]
+interface r6_49_optional_two_args {
+struct Box { int32_t x; };
+struct Bad { OPTIONAL(Box, 2) b; };
+}

@@ -1,0 +1,6 @@
+// expect: 4: error: [R5.20]
+// expect: 5: error: [R5.20]
+interface r5_20_optional_as_declared_name {
+struct OPTIONAL { int32_t x; };
+enum Mode { OPTIONAL = 0 };
+}

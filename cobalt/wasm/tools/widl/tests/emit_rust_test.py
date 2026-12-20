@@ -772,5 +772,123 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
           self.assertLessEqual(len(line), 80, f'{name}: {line}')
 
 
+class RustOptionalTest(unittest.TestCase):
+  """R17.9, R17.12, R17.21, R17.27, R17.35: an `OPTIONAL(T)` is an
+      `Option<&T>`, as a field and as a parameter."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.OPTIONAL_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    files = emit_rust.RustEmitter(mod).files()
+    cls.api = files['demo.rs']
+    cls.raw = files['demo_raw.rs']
+    cls.glue = files['demo_glue.rs']
+
+  def test_optional_fields_are_options_of_references(self):
+    self.assertIn(
+        "pub struct CobaltDemoTrack<'a> {\n"
+        "pub label: &'a str,\n"
+        "pub key: Option<&'a CobaltDemoKeyInfo<'a>>,\n"
+        "pub config: Option<&'a CobaltDemoConfig>,\n"
+        "pub matrix: Option<&'a CobaltDemoMatrix>,\n"
+        '}\n', self.api)
+
+  def test_optional_parameters_of_the_api(self):
+    # An Option is passed as it is: no `&` in front of it.
+    self.assertIn(
+        "pub fn cobalt_demo_set_track(track: Option<&CobaltDemoTrack<'_>>, "
+        'config: Option<&CobaltDemoConfig>, '
+        'pair: Option<&[CobaltDemoStatus; 2]>, '
+        'callback: &CobaltDemoTrackCallback) -> bool {\n', self.api)
+    self.assertIn(
+        "fn cobalt_demo_on_track(track: Option<&CobaltDemoTrack<'_>>, "
+        'matrix: Option<&CobaltDemoMatrix>);\n', self.api)
+    self.assertIn(
+        "pub fn new(f: impl FnMut(u32, &CobaltDemoTrack<'_>, "
+        "Option<&CobaltDemoConfig>, Option<&CobaltDemoTrack<'_>>) + 'static) "
+        '-> CobaltDemoTrackCallback {\n', self.api)
+
+  def test_layout_checks_of_the_types_that_an_optional_names_r17_27(self):
+    self.assertIn(
+        'use crate::wire::{assert_option_layout, assert_slice_layout};\n',
+        self.raw)
+    # Each type once, in the order of its first use: after the structs,
+    # and before the enums.
+    self.assertIn(
+        '\n'
+        '// The types that an OPTIONAL of this interface names: a reference '
+        'to one, or\n'
+        '// none, is passed as one address (`wire.rs`).\n'
+        "const _: () = assert_option_layout::<CobaltDemoKeyInfo<'_>>();\n"
+        'const _: () = assert_option_layout::<CobaltDemoConfig>();\n'
+        'const _: () = assert_option_layout::<CobaltDemoMatrix>();\n'
+        "const _: () = assert_option_layout::<CobaltDemoTrack<'_>>();\n"
+        'const _: () = assert_option_layout::<[CobaltDemoStatus; 2]>();\n'
+        '\n'
+        '// The enums: an array of the enum is passed as an address and a '
+        'count too.\n', self.raw)
+    self.assertIn(
+        'assert!(size_of::<CobaltDemoTrack>() == 20 && '
+        'align_of::<CobaltDemoTrack>() == 4);\n'
+        'assert!(offset_of!(CobaltDemoTrack, label) == 0);\n'
+        'assert!(offset_of!(CobaltDemoTrack, key) == 8);\n'
+        'assert!(offset_of!(CobaltDemoTrack, config) == 12);\n'
+        'assert!(offset_of!(CobaltDemoTrack, matrix) == 16);\n', self.raw)
+    # The raw import has one `u32` for each of them.
+    self.assertIn(
+        'pub(crate) fn cobalt_demo_set_track(track: u32, config: u32, '
+        'pair: u32, callback: u32) -> u32;\n', self.raw)
+
+  def test_no_layout_check_of_optional_without_an_optional(self):
+    mod, rep = testing_util.analyze_idl(testing_util.BASIC_IDL)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    for text in emit_rust.RustEmitter(mod).files().values():
+      self.assertNotIn('assert_option_layout', text)
+      self.assertNotIn('Option<', text)
+
+  def test_import_passes_the_address_of_the_value_or_0_r17_35(self):
+    self.assertIn(
+        '// SAFETY: the addresses are valid for the call (R12.4, R12.5).\n'
+        'let result_ = unsafe { demo_raw::cobalt_demo_set_track('
+        "track.map_or(0, |v_| v_ as *const CobaltDemoTrack<'_> as u32), "
+        'config.map_or(0, |v_| v_ as *const CobaltDemoConfig as u32), '
+        'pair.map_or(0, |v_| v_.as_ptr() as u32), '
+        'callback.id) };\n'
+        'result_ != 0\n', self.glue)
+
+  def test_header_of_a_payload_has_the_option_as_the_host_wrote_it(self):
+    # The header is the Rust struct: an Option is given as it is, and a
+    # struct by reference.
+    self.assertIn(
+        "struct Header_<'a> {\n"
+        'player: u32,\n'
+        "track: CobaltDemoTrack<'a>,\n"
+        "config: Option<&'a CobaltDemoConfig>,\n"
+        "other: Option<&'a CobaltDemoTrack<'a>>,\n"
+        '}\n'
+        "const _: () = assert!(size_of::<Header_<'_>>() == 32 && "
+        "align_of::<Header_<'_>>() == 4);\n", self.glue)
+    self.assertIn(
+        'f_(header_.player, &header_.track, header_.config, header_.other)\n',
+        self.glue)
+    # A header with only optional parameters has a lifetime too.
+    self.assertIn(
+        "struct Header_<'a> {\n"
+        "track: Option<&'a CobaltDemoTrack<'a>>,\n"
+        "matrix: Option<&'a CobaltDemoMatrix>,\n"
+        '}\n'
+        "const _: () = assert!(size_of::<Header_<'_>>() == 8 && "
+        "align_of::<Header_<'_>>() == 4);\n", self.glue)
+    self.assertIn('__cobalt_demo_on_track(header_.track, header_.matrix)\n',
+                  self.glue)
+
+  def test_macro_of_the_exports_names_the_types_from_the_crate(self):
+    self.assertIn(
+        'fn __cobalt_demo_on_track(track_: '
+        "Option<&$crate::demo::CobaltDemoTrack<'_>>, "
+        'matrix_: Option<&$crate::demo::CobaltDemoMatrix>) {\n', self.glue)
+
+
 if __name__ == '__main__':
   unittest.main()

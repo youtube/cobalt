@@ -277,7 +277,25 @@ class Analyzer:
 
   def _type(self, ref, interface, element_of=None):
     """Resolves a type as it is written. `element_of` is 'fixed' or 'var'
-        for the element type of an array."""
+        for the element type of an array, and 'optional' for the type in an
+        `OPTIONAL(...)`."""
+    if ref.is_optional:
+      if element_of in ('fixed', 'var'):
+        raise DeclFailure(
+            ref.pos, 'R6.21', "the element of an array can't be an optional "
+            'type')
+      inner = self._type(ref.optional, interface, 'optional')
+      if not (m.is_struct(inner) or m.is_fixed_array(inner)):
+        if m.is_string(inner) or m.is_var_array(inner):
+          hint = (': a string or a variable-length array that is empty says '
+                  'that there is none')
+        else:
+          hint = ''
+        raise DeclFailure(
+            ref.optional.pos, 'R6.50',
+            "the type in 'OPTIONAL(...)' is a struct or a fixed-size array" +
+            hint)
+      return m.Optional(inner)
     if ref.is_array:
       if ref.element.is_array:
         self.reporter.warning(
@@ -304,7 +322,7 @@ class Analyzer:
             ref.element.pos, 'R6.21',
             'the elements of a fixed-size array are stored inline: '
             "they can't be strings, variable-length arrays, "
-            'indirect structs, callback types or void')
+            'optional types, indirect structs, callback types or void')
       array = m.FixedArray(element, count)
       if m.size_align(array)[0] >= 2**32:
         raise DeclFailure(
@@ -689,8 +707,8 @@ class Analyzer:
           raise DeclFailure(
               item.type.pos, 'R6.31',
               'the type of a field is a scalar type, string, an '
-              'array type or a struct; not a callback type or '
-              'void')
+              'array type, an optional type or a struct; not a '
+              'callback type or void')
         fields.append(m.Field(item, type_))
     finally:
       self._struct_name = None
@@ -719,7 +737,8 @@ class Analyzer:
           node.type.pos, 'R6.41',
           'a typedef gives a name to an integer type, a float type, '
           'bool, an array type or another typedef; not to string, a '
-          'struct, an enum, a callback type, uint8_t or void')
+          'struct, an enum, a callback type, an optional type, uint8_t '
+          'or void')
     decl.type = type_
     return decl
 
@@ -1094,10 +1113,17 @@ class Analyzer:
             not (m.is_callback(type_) or m.is_scalar(type_))):
           names = [member.name + '_']
         # An array is given as it is in memory, with no loop over it,
-        # unless its elements are plain.
-        if not member.is_star and m.is_plain(
-            m.strip(type_).element if m.is_var_array(type_) else type_):
-          indexes.update(self._enum_loop_locals(type_))
+        # unless its elements are plain. An optional value is checked as
+        # the value that it names is.
+        checked = type_
+        if m.is_var_array(type_):
+          checked = m.strip(type_).element
+        elif m.is_optional(type_):
+          checked = m.strip(type_).inner
+        if not member.is_star and m.is_plain(checked):
+          indexes.update(
+              self._enum_loop_locals(
+                  checked if m.is_optional(type_) else type_))
       elif m.is_var_array(type_) and not m.is_plain(m.strip(type_).element):
         names, loops = self._array_locals(member.name, type_)
         indexes.update(loops)
@@ -1148,15 +1174,36 @@ class Analyzer:
         type_ = m.strip(todo.pop())
         if isinstance(type_, (m.FixedArray, m.VarArray)):
           todo.append(type_.element)
+        elif isinstance(type_, m.Optional):
+          todo.append(type_.inner)
         elif (isinstance(type_, m.StructType) and not type_.decl.is_plain and
               type_.decl not in out):
           out.add(type_.decl)
           todo += [field.type for field in type_.decl.fields]
 
+    def optional_key(type_):
+      """What says that two types in an OPTIONAL are the same type."""
+      type_ = m.strip(type_)
+      if isinstance(type_, m.FixedArray):
+        return ('array', optional_key(type_.element), type_.count)
+      if isinstance(type_, m.Prim):
+        return type_.name
+      return type_.decl
+
     def in_order(decls):
       return sorted(decls, key=lambda decl: decl.order)
 
     for interface in self.model.interfaces:
+      optional_types = {}
+      for decl in interface.decls:
+        members = (
+            decl.fields if decl.kind == 'struct' else getattr(
+                decl, 'params', ()))
+        for member in members:
+          if m.is_optional(member.type):
+            inner = m.strip(member.type).inner
+            optional_types.setdefault(optional_key(inner), inner)
+      interface.optional_types = list(optional_types.values())
       taken, passed = set(), set()
       for decl in interface.imports:
         for param in decl.params:
