@@ -176,12 +176,18 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
           || other.positionMs == PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN) {
         return positionMs == other.positionMs;
       }
-      // Android MediaControllers extrapolate playback position linearly from lastUpdatedTimeMs
-      // while playing, and hold position constant otherwise.
-      double effectiveSpeed =
-          (other.state == PlaybackStateCompat.STATE_PLAYING) ? other.playbackSpeed : 0.0;
+      // While playing, Android MediaControllers extrapolate the position linearly from
+      // lastUpdatedTimeMs, so a position within the tolerance of that extrapolation is skipped.
+      // Otherwise the position does not advance, and a skipped update would stay stale until
+      // the next state change, e.g. after a short seek while paused, so only exact duplicates
+      // are skipped.
+      boolean isAdvancing =
+          other.state == PlaybackStateCompat.STATE_PLAYING && other.playbackSpeed != 0f;
+      if (!isAdvancing) {
+        return positionMs == other.positionMs;
+      }
       double elapsedMs = (double) (lastUpdatedTimeMs - other.lastUpdatedTimeMs);
-      double expectedPositionMs = other.positionMs + elapsedMs * effectiveSpeed;
+      double expectedPositionMs = other.positionMs + elapsedMs * other.playbackSpeed;
       return Math.abs(positionMs - expectedPositionMs) <= positionToleranceMs;
     }
   }
@@ -195,8 +201,6 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   @VisibleForTesting
   void setMediaSessionForTesting(MediaSessionCompat mediaSession) {
     mMediaSession = mediaSession;
-    mLastPublishedMetadata = null;
-    mLastPublishedPlaybackState = null;
   }
 
   @VisibleForTesting
@@ -236,6 +240,8 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   /**
    * Returns the maximum position drift in milliseconds tolerated before re-sending a playback state
    * update when {@link #isDeduplicateMediaSessionUpdatesEnabled()} is true.
+   *
+   * <p>Only applies while playing. A paused or zero-speed position must match exactly.
    */
   @VisibleForTesting
   protected long getMediaSessionPositionToleranceMs() {
@@ -385,8 +391,13 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     deactivateMediaSession();
   }
 
+  @VisibleForTesting
+  MediaSessionCompat createMediaSessionCompat() {
+    return new MediaSessionCompat(mContext, TAG);
+  }
+
   private void activateMediaSession() {
-    mMediaSession = new MediaSessionCompat(mContext, TAG);
+    mMediaSession = createMediaSessionCompat();
     mLastPublishedMetadata = null;
     mLastPublishedPlaybackState = null;
     mMediaSession.setFlags(MEDIA_SESSION_FLAG_HANDLES_TRANSPORT_CONTROLS);

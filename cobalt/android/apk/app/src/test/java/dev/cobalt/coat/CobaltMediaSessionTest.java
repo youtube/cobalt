@@ -27,8 +27,11 @@ import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.Parcel;
 import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,6 +41,7 @@ import org.chromium.services.media_session.MediaPosition;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
@@ -129,6 +133,44 @@ public class CobaltMediaSessionTest {
             positionToleranceMs);
     session.onMediaSessionMetadataChanged(new MediaMetadata("Title", "Artist", "Album"));
     session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ false);
+    return session;
+  }
+
+  /**
+   * Returns a deduplicating session that creates its MediaSessionCompat through the real
+   * activation path, adding each mock it creates to |createdSessions|.
+   */
+  private CobaltMediaSession createDeduplicatingSessionWithFactory(
+      List<MediaSessionCompat> createdSessions) {
+    CobaltMediaSession session =
+        new CobaltMediaSession(mContext, mMockDownloader) {
+          @Override
+          protected boolean isPlatformServicesOffUiThreadEnabled() {
+            return false;
+          }
+
+          @Override
+          protected long getDeactivationDelayMs() {
+            return 0L;
+          }
+
+          @Override
+          protected boolean isDeduplicateMediaSessionUpdatesEnabled() {
+            return true;
+          }
+
+          @Override
+          protected long getMediaSessionPositionToleranceMs() {
+            return POSITION_TOLERANCE_MS;
+          }
+
+          @Override
+          MediaSessionCompat createMediaSessionCompat() {
+            MediaSessionCompat mediaSession = mock(MediaSessionCompat.class);
+            createdSessions.add(mediaSession);
+            return mediaSession;
+          }
+        };
     return session;
   }
 
@@ -529,6 +571,45 @@ public class CobaltMediaSessionTest {
   }
 
   @Test
+  public void dedupEnabled_subToleranceSeekWhilePaused_publishesSetPlaybackState() {
+    CobaltMediaSession session = createDeduplicatingPlayingSession(POSITION_TOLERANCE_MS);
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5000L, 1.0f, 10000L));
+    session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ true);
+    verify(mMockMediaSession, times(3)).setPlaybackState(any());
+
+    // A 500 ms seek while paused is within the tolerance, but the position no longer advances,
+    // so skipping it would leave controllers on the old position until playback resumes.
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5500L, 1.0f, 11000L));
+    ArgumentCaptor<PlaybackStateCompat> captor =
+        ArgumentCaptor.forClass(PlaybackStateCompat.class);
+    verify(mMockMediaSession, times(4)).setPlaybackState(captor.capture());
+    assertThat(captor.getValue().getState()).isEqualTo(PlaybackStateCompat.STATE_PAUSED);
+    assertThat(captor.getValue().getPosition()).isEqualTo(5500L);
+
+    // The same paused position a minute later is still skipped.
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5500L, 1.0f, 71000L));
+    verify(mMockMediaSession, times(4)).setPlaybackState(any());
+  }
+
+  @Test
+  public void dedupEnabled_subTolerancePositionChangeAtZeroSpeed_publishesSetPlaybackState() {
+    CobaltMediaSession session = createDeduplicatingPlayingSession(POSITION_TOLERANCE_MS);
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5000L, 0.0f, 10000L));
+    verify(mMockMediaSession, times(2)).setPlaybackState(any());
+
+    // At zero speed the position does not advance, so a 300 ms change must be published.
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5300L, 0.0f, 11000L));
+    ArgumentCaptor<PlaybackStateCompat> captor =
+        ArgumentCaptor.forClass(PlaybackStateCompat.class);
+    verify(mMockMediaSession, times(3)).setPlaybackState(captor.capture());
+    assertThat(captor.getValue().getPosition()).isEqualTo(5300L);
+
+    // An unchanged position is still skipped.
+    session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5300L, 0.0f, 20000L));
+    verify(mMockMediaSession, times(3)).setPlaybackState(any());
+  }
+
+  @Test
   public void dedupEnabled_stateSpeedOrActionsChange_publishesImmediately() {
     CobaltMediaSession session = createDeduplicatingPlayingSession(POSITION_TOLERANCE_MS);
     session.onMediaSessionPositionChanged(new MediaPosition(120000L, 1000L, 1.0f, 10000L));
@@ -550,23 +631,28 @@ public class CobaltMediaSessionTest {
   }
 
   @Test
-  public void dedupEnabled_deactivateClearsCaches_nextSessionRepublishes() {
-    CobaltMediaSession session = createDeduplicatingPlayingSession(POSITION_TOLERANCE_MS);
-    MediaMetadata metadata = new MediaMetadata("Title", "Artist", "Album");
+  public void dedupEnabled_reactivatedSession_republishesUnchangedState() {
+    List<MediaSessionCompat> createdSessions = new ArrayList<>();
+    CobaltMediaSession session = createDeduplicatingSessionWithFactory(createdSessions);
     MediaPosition position = new MediaPosition(60000L, 1000L, 1.0f, 10000L);
-    session.onMediaSessionPositionChanged(position);
-    verify(mMockMediaSession, times(2)).setMetadata(any());
-    verify(mMockMediaSession, times(2)).setPlaybackState(any());
-
-    // Deactivate (delay=0) clears cached snapshots, then attach a fresh mock session.
-    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
-    MediaSessionCompat newMockSession = mock(MediaSessionCompat.class);
-    session.setMediaSessionForTesting(newMockSession);
-
-    // Same metadata & position must publish to the new MediaSession instance.
     session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ false);
-    session.onMediaSessionMetadataChanged(metadata);
-    verify(newMockSession, times(1)).setPlaybackState(any());
-    verify(newMockSession, times(1)).setMetadata(any());
+    session.onMediaSessionMetadataChanged(new MediaMetadata("Title", "Artist", "Album"));
+    session.onMediaSessionPositionChanged(position);
+    assertThat(createdSessions).hasSize(1);
+    MediaSessionCompat firstSession = createdSessions.get(0);
+    verify(firstSession, times(2)).setMetadata(any());
+    verify(firstSession, times(2)).setPlaybackState(any());
+
+    // The web MediaSession stops being controllable (with no deactivation delay) and then becomes
+    // controllable again with the same metadata and position, which must reach the new session.
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+    verify(firstSession).release();
+    session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ false);
+    session.onMediaSessionPositionChanged(position);
+
+    assertThat(createdSessions).hasSize(2);
+    MediaSessionCompat secondSession = createdSessions.get(1);
+    verify(secondSession, times(1)).setMetadata(any());
+    verify(secondSession, times(1)).setPlaybackState(any());
   }
 }
