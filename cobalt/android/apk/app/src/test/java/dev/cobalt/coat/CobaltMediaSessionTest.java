@@ -137,8 +137,8 @@ public class CobaltMediaSessionTest {
   }
 
   /**
-   * Returns a deduplicating session that creates its MediaSessionCompat through the real
-   * activation path, adding each mock it creates to |createdSessions|.
+   * Returns a deduplicating session that creates its MediaSessionCompat through the real activation
+   * path, adding each mock it creates to |createdSessions|.
    */
   private CobaltMediaSession createDeduplicatingSessionWithFactory(
       List<MediaSessionCompat> createdSessions) {
@@ -580,8 +580,7 @@ public class CobaltMediaSessionTest {
     // A 500 ms seek while paused is within the tolerance, but the position no longer advances,
     // so skipping it would leave controllers on the old position until playback resumes.
     session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5500L, 1.0f, 11000L));
-    ArgumentCaptor<PlaybackStateCompat> captor =
-        ArgumentCaptor.forClass(PlaybackStateCompat.class);
+    ArgumentCaptor<PlaybackStateCompat> captor = ArgumentCaptor.forClass(PlaybackStateCompat.class);
     verify(mMockMediaSession, times(4)).setPlaybackState(captor.capture());
     assertThat(captor.getValue().getState()).isEqualTo(PlaybackStateCompat.STATE_PAUSED);
     assertThat(captor.getValue().getPosition()).isEqualTo(5500L);
@@ -599,8 +598,7 @@ public class CobaltMediaSessionTest {
 
     // At zero speed the position does not advance, so a 300 ms change must be published.
     session.onMediaSessionPositionChanged(new MediaPosition(120000L, 5300L, 0.0f, 11000L));
-    ArgumentCaptor<PlaybackStateCompat> captor =
-        ArgumentCaptor.forClass(PlaybackStateCompat.class);
+    ArgumentCaptor<PlaybackStateCompat> captor = ArgumentCaptor.forClass(PlaybackStateCompat.class);
     verify(mMockMediaSession, times(3)).setPlaybackState(captor.capture());
     assertThat(captor.getValue().getPosition()).isEqualTo(5300L);
 
