@@ -116,6 +116,8 @@ public class CobaltContentBrowserClient {
    * Returns the maximum position drift in milliseconds tolerated before CobaltMediaSession re-sends
    * a PlaybackStateCompat update when CobaltDeduplicateMediaSessionUpdates is enabled
    * (CobaltDeduplicateMediaSessionUpdates_position_tolerance_ms Finch param, default 1000).
+   *
+   * <p>Only applies while playing. A paused or zero-speed position must match exactly.
    */
   public static int getMediaSessionPositionToleranceMs() {
     return CobaltContentBrowserClientJni.get().getMediaSessionPositionToleranceMs();

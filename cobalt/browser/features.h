@@ -227,13 +227,14 @@ BASE_DECLARE_FEATURE_PARAM(int, kCobaltMediaSessionDeactivationDelayMs);
 // MediaSessionCompat.setPlaybackState() Binder IPCs in CobaltMediaSession.
 // Skips setMetadata() when title, artist, album, artwork, and duration are
 // unchanged, and skips setPlaybackState() when state, actions, playback rate,
-// and extrapolated position (within kCobaltMediaSessionPositionToleranceMs)
-// are unchanged (b/573226176).
+// and position are unchanged. While playing, the position may differ from its
+// extrapolation by up to kCobaltMediaSessionPositionToleranceMs; while paused
+// or at zero speed it must match exactly (b/573226176).
 BASE_DECLARE_FEATURE(kCobaltDeduplicateMediaSessionUpdates);
 
 // Android-only: Maximum playback position drift in milliseconds between the
 // last published PlaybackStateCompat extrapolation and a new MediaPosition
-// before setPlaybackState() is re-sent when
+// before setPlaybackState() is re-sent while playing, when
 // kCobaltDeduplicateMediaSessionUpdates is enabled (default: 1000).
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltMediaSessionPositionToleranceMs);
 #endif  // BUILDFLAG(IS_ANDROID)
