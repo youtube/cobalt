@@ -169,11 +169,12 @@ public class CobaltMediaSessionTest {
   public void controllableAgainWithinDelay_keepsMediaSessionActive() {
     CobaltMediaSession session = createControllableMediaSession(DEACTIVATION_DELAY_MS);
     AtomicInteger inactiveNotifications = new AtomicInteger();
-    session.setLifecycleCallback((isActive, token) -> {
-      if (!isActive) {
-        inactiveNotifications.incrementAndGet();
-      }
-    });
+    session.setLifecycleCallback(
+        (isActive, token) -> {
+          if (!isActive) {
+            inactiveNotifications.incrementAndGet();
+          }
+        });
 
     // The ad ends, and the next ad starts playing before the delay expires.
     session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
@@ -231,11 +232,12 @@ public class CobaltMediaSessionTest {
     AtomicReference<Looper> callbackLooper = new AtomicReference<>();
     AtomicReference<MediaSessionCompat.Token> receivedToken = new AtomicReference<>();
 
-    cobaltMediaSession.setLifecycleCallback((isActive, token) -> {
-      invoked.set(isActive);
-      callbackLooper.set(Looper.myLooper());
-      receivedToken.set(token);
-    });
+    cobaltMediaSession.setLifecycleCallback(
+        (isActive, token) -> {
+          invoked.set(isActive);
+          callbackLooper.set(Looper.myLooper());
+          receivedToken.set(token);
+        });
 
     assertThat(invoked.get()).isTrue();
     assertThat(callbackLooper.get()).isEqualTo(Looper.getMainLooper());
@@ -255,11 +257,12 @@ public class CobaltMediaSessionTest {
     Thread serviceThread =
         new Thread(
             () ->
-                cobaltMediaSession.setLifecycleCallback((isActive, token) -> {
-                  invoked.set(isActive);
-                  callbackLooper.set(Looper.myLooper());
-                  receivedToken.set(token);
-                }),
+                cobaltMediaSession.setLifecycleCallback(
+                    (isActive, token) -> {
+                      invoked.set(isActive);
+                      callbackLooper.set(Looper.myLooper());
+                      receivedToken.set(token);
+                    }),
             "CobaltPlatformService");
     serviceThread.start();
     serviceThread.join();
@@ -287,11 +290,12 @@ public class CobaltMediaSessionTest {
     Thread serviceThread =
         new Thread(
             () ->
-                cobaltMediaSession.setLifecycleCallback((isActive, token) -> {
-                  invoked.set(isActive);
-                  callbackThread.set(Thread.currentThread());
-                  receivedToken.set(token);
-                }),
+                cobaltMediaSession.setLifecycleCallback(
+                    (isActive, token) -> {
+                      invoked.set(isActive);
+                      callbackThread.set(Thread.currentThread());
+                      receivedToken.set(token);
+                    }),
             "CobaltPlatformService");
     serviceThread.start();
     serviceThread.join();
