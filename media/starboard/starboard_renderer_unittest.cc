@@ -49,6 +49,7 @@ using ::base::test::RunOnceCallback;
 using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::DoAll;
+using ::testing::ElementsAre;
 using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
@@ -706,8 +707,8 @@ TEST_F(StarboardRendererMockTimeTest, FlushCancelsDelayedAudioRead) {
   std::move(audio_read_cb)
       .Run(DemuxerStream::kOk, {CreateAudioBuffer(base::TimeDelta())});
   task_environment_.RunUntilIdle();
-  ASSERT_FALSE(written_audio_timestamps.empty());
-  EXPECT_EQ(written_audio_timestamps.back(), base::TimeDelta());
+  EXPECT_THAT(written_audio_timestamps,
+              ElementsAre(base::Milliseconds(1216), base::TimeDelta()));
 }
 
 // An audio read that is in flight when Flush() is called is discarded, so
