@@ -246,9 +246,10 @@ void ParallelImageDecodeWorker::WorkerEntry(
 // Mirrors ImageController::ProcessNextImageDecodeWithLock() in
 // cc/tiles/image_controller.cc, except IsRequestReadyToRun() also skips shared
 // TileTasks currently scheduled/running on another worker (upstream's single
-// worker only checks `!has_external_dependency`) and tracks
-// `running_worker_tasks` across the unlocked RunOnWorkerThread() call. Keep in
-// sync when rebasing image_controller.cc.
+// worker only checks `!has_external_dependency`), tracks `running_worker_tasks`
+// across the unlocked RunOnWorkerThread() call, and defers inserting into
+// `requests_needing_completion` until after DidFinish(). Keep in sync when
+// rebasing image_controller.cc.
 // static
 bool ParallelImageDecodeWorker::ProcessNextImageDecodeWithLock(
     ImageController::WorkerState* worker_state,
@@ -268,11 +269,11 @@ bool ParallelImageDecodeWorker::ProcessNextImageDecodeWithLock(
     return false;
   }
 
-  scoped_refptr<TileTask> decode_task = decode_it->second.task;
-  ImageController::ImageDecodeRequestId decode_id = decode_it->second.id;
-  worker_state->requests_needing_completion[decode_id] =
-      std::move(decode_it->second);
+  ImageController::ImageDecodeRequest request = std::move(decode_it->second);
   worker_state->image_decode_queue.erase(decode_it);
+
+  scoped_refptr<TileTask> decode_task = request.task;
+  ImageController::ImageDecodeRequestId decode_id = request.id;
 
   if (decode_task && decode_task->state().IsNew()) {
     decode_task->state().DidSchedule();
@@ -287,6 +288,12 @@ bool ParallelImageDecodeWorker::ProcessNextImageDecodeWithLock(
     decode_task->state().DidFinish();
   }
 
+  // Publish to `requests_needing_completion` only after RunOnWorkerThread() and
+  // DidFinish() complete. StopWorkerTasks() reuses orphaned decode IDs without
+  // invalidating `worker_state->weak_ptr`, so inserting earlier would let a
+  // stale ImageDecodeCompleted(decode_id) complete the resumed task while it is
+  // still running.
+  worker_state->requests_needing_completion[decode_id] = std::move(request);
   worker_state->origin_task_runner->PostTask(
       FROM_HERE, base::BindOnce(&ImageController::ImageDecodeCompleted,
                                 worker_state->weak_ptr, decode_id));
