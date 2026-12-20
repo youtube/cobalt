@@ -257,11 +257,12 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   public void setLifecycleCallback(LifecycleCallback lifecycleCallback) {
     final int generation = mLifecycleCallbackGeneration.incrementAndGet();
     if (isPlatformServicesOffUiThreadEnabled() && Looper.myLooper() != Looper.getMainLooper()) {
-      mMainHandler.post(() -> {
-        if (generation == mLifecycleCallbackGeneration.get()) {
-          applyLifecycleCallback(lifecycleCallback);
-        }
-      });
+      mMainHandler.post(
+          () -> {
+            if (generation == mLifecycleCallbackGeneration.get()) {
+              applyLifecycleCallback(lifecycleCallback);
+            }
+          });
       return;
     }
     applyLifecycleCallback(lifecycleCallback);
