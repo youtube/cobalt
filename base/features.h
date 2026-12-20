@@ -99,6 +99,20 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8OptimizeForSize);
 // CRITICAL memory pressure GCs.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8FlushCodeOnCriticalMemoryPressure);
 
+// When enabled, V8's MemoryReducer accounts for Oilpan (CppHeap) resident and
+// pooled memory in its committed-memory baseline, fragmentation check, and
+// post-sweep floor updates, and skips forcing MemoryReducer GCs via watchdog or
+// foreground MemorySaverMode while mutator allocation rate is high.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltV8MemoryReducerTrackCppHeap);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
+                                       kCobaltV8MemoryReducerCppHeapDeltaMb);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltV8MemoryReducerCppHeapFragmentationSlackMb);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    bool,
+    kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc);
+
 // When enabled, overrides the compositor skewport target times, which control
 // speculative pre-rastering of offscreen tiles. When disabled, the upstream
 // Chromium defaults apply (1.0 software raster / 0.2 GPU raster). Both params

@@ -58,6 +58,24 @@ void MemoryReducer::TimerTask::RunInternal() {
   // The memory reducer will start incremental marking if
   // 1) mutator is likely idle: js call rate is low and allocation rate is low.
   // 2) mutator is in background: optimize for memory flag is set.
+#if BUILDFLAG(IS_COBALT)
+  const bool should_start = v8_flags.memory_reducer_skip_watchdog_on_high_alloc
+                                ? (low_allocation_rate ||
+                                   heap->isolate()->priority() ==
+                                       v8::Isolate::Priority::kBestEffort ||
+                                   heap->HighMemoryPressure())
+                                : (low_allocation_rate || optimize_for_memory);
+  const Event event{
+      kTimer,
+      time_ms,
+      heap->CommittedMemoryForMemoryReducer(),
+      false,
+      should_start,
+      heap->incremental_marking()->IsStopped() &&
+          heap->incremental_marking()->CanAndShouldBeStarted(),
+      IsFrozen(heap),
+  };
+#else
   const Event event{
       kTimer,
       time_ms,
@@ -68,6 +86,7 @@ void MemoryReducer::TimerTask::RunInternal() {
           heap->incremental_marking()->CanAndShouldBeStarted(),
       IsFrozen(heap),
   };
+#endif
   memory_reducer_->NotifyTimer(event);
 }
 
@@ -102,7 +121,11 @@ void MemoryReducer::NotifyTimer(const Event& event) {
 
 void MemoryReducer::NotifyMarkCompact(size_t committed_memory_before) {
   if (!v8_flags.incremental_marking) return;
+#if BUILDFLAG(IS_COBALT)
+  const size_t committed_memory = heap()->CommittedMemoryForMemoryReducer();
+#else
   const size_t committed_memory = heap()->CommittedOldGenerationMemory();
+#endif
 
   // Trigger one more GC if
   // - this GC decreased committed memory,
@@ -146,7 +169,22 @@ void MemoryReducer::NotifyPossibleGarbage() {
   }
 }
 
+#if BUILDFLAG(IS_COBALT)
+void MemoryReducer::NotifyCppHeapSweepingCompleted() {
+  if (v8_flags.memory_reducer_cpp_heap_delta_mb <= 0 || state_.id() != kDone) {
+    return;
+  }
+  const size_t current = heap_->CommittedMemoryForMemoryReducer();
+  if (current < state_.committed_memory_at_last_run()) {
+    state_ = State::CreateDone(state_.last_gc_time_ms(), current);
+  }
+}
+#endif
+
 bool MemoryReducer::WatchdogGC(const State& state, const Event& event) {
+#if BUILDFLAG(IS_COBALT)
+  if (v8_flags.memory_reducer_skip_watchdog_on_high_alloc) return false;
+#endif
   return state.last_gc_time_ms() != 0 &&
          event.time_ms > state.last_gc_time_ms() + kWatchdogDelayMs;
 }
@@ -164,11 +202,24 @@ MemoryReducer::State MemoryReducer::Step(const State& state,
       if (event.type == kTimer) {
         return state;
       } else if (event.type == kMarkCompact) {
+#if BUILDFLAG(IS_COBALT)
+        const size_t delta =
+            v8_flags.memory_reducer_cpp_heap_delta_mb > 0
+                ? static_cast<size_t>(
+                      v8_flags.memory_reducer_cpp_heap_delta_mb) *
+                      MB
+                : kCommittedMemoryDelta;
+        if (event.committed_memory <
+            std::max(static_cast<size_t>(state.committed_memory_at_last_run() *
+                                         kCommittedMemoryFactor),
+                     state.committed_memory_at_last_run() + delta)) {
+#else
         if (event.committed_memory <
             std::max(
                 static_cast<size_t>(state.committed_memory_at_last_run() *
                                     kCommittedMemoryFactor),
                 state.committed_memory_at_last_run() + kCommittedMemoryDelta)) {
+#endif
           return state;
         } else {
           return State::CreateWait(0, event.time_ms + kLongDelayMs,

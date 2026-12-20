@@ -360,6 +360,24 @@ size_t Heap::CommittedOldGenerationMemory() {
          trusted_lo_space_->Size();
 }
 
+#if BUILDFLAG(IS_COBALT)
+size_t Heap::CommittedMemoryForMemoryReducer() {
+  if (!HasBeenSetUp()) return 0;
+
+  size_t total = CommittedOldGenerationMemory();
+  if (v8_flags.memory_reducer_cpp_heap_delta_mb > 0 && cpp_heap()) {
+    total += CppHeap::From(cpp_heap())->ResidentAndPooledMemory();
+  }
+  return total;
+}
+
+void Heap::NotifyCppHeapSweepingCompleted() {
+  if (memory_reducer_ != nullptr) {
+    memory_reducer_->NotifyCppHeapSweepingCompleted();
+  }
+}
+#endif
+
 size_t Heap::CommittedMemory() {
   if (!HasBeenSetUp()) return 0;
 
@@ -1658,7 +1676,11 @@ void Heap::CollectGarbage(AllocationSpace space,
 
     size_t committed_memory_before =
         collector == GarbageCollector::MARK_COMPACTOR
+#if BUILDFLAG(IS_COBALT)
+            ? CommittedMemoryForMemoryReducer()
+#else
             ? CommittedOldGenerationMemory()
+#endif
             : 0;
 
     tracer()->StartObservablePause(base::TimeTicks::Now());
@@ -3818,6 +3840,35 @@ bool Heap::HasHighFragmentation() {
   const size_t used = OldGenerationSizeOfObjects();
   const size_t committed = CommittedOldGenerationMemory();
 
+#if BUILDFLAG(IS_COBALT)
+  constexpr size_t kSlack = 16 * MB;
+
+  // Background thread allocation could result in committed memory being less
+  // than used memory in some situations.
+  // Fragmentation is high if committed > 2 * used + kSlack.
+  // Rewrite the expression to avoid overflow.
+  if (committed >= used && committed - used > used + kSlack) {
+    return true;
+  }
+
+  if (v8_flags.memory_reducer_cpp_heap_delta_mb > 0 && cpp_heap()) {
+    auto* cpp = CppHeap::From(cpp_heap());
+    const size_t cpp_used = cpp->used_size();
+    const size_t cpp_resident = cpp->ResidentAndPooledMemory();
+    const size_t cpp_slack =
+        static_cast<size_t>(std::max(
+            0, static_cast<int>(
+                   v8_flags.memory_reducer_cpp_heap_fragmentation_slack_mb))) *
+        MB;
+    if (cpp_resident >= cpp_used) {
+      const size_t cpp_waste = cpp_resident - cpp_used;
+      if (cpp_waste > cpp_slack && cpp_waste - cpp_slack > cpp_used) {
+        return true;
+      }
+    }
+  }
+  return false;
+#else
   // Background thread allocation could result in committed memory being less
   // than used memory in some situations.
   if (committed < used) return false;
@@ -3827,6 +3878,7 @@ bool Heap::HasHighFragmentation() {
   // Fragmentation is high if committed > 2 * used + kSlack.
   // Rewrite the expression to avoid overflow.
   return committed - used > used + kSlack;
+#endif
 }
 
 bool Heap::ShouldOptimizeForMemoryUsage() {

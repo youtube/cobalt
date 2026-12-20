@@ -55,6 +55,10 @@
 #endif
 #endif  // V8_USE_EXTERNAL_STARTUP_DATA
 
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace gin {
 
 namespace {
@@ -417,6 +421,22 @@ void SetFeatureFlags() {
   if (base::FeatureList::IsEnabled(
           base::features::kCobaltV8FlushCodeOnCriticalMemoryPressure)) {
     SetV8Flags("--flush-code-on-critical-memory-pressure");
+  }
+
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltV8MemoryReducerTrackCppHeap)) {
+    SetV8FlagsFormatted(
+        "--memory-reducer-cpp-heap-delta-mb=%i",
+        std::max(1,
+                 base::features::kCobaltV8MemoryReducerCppHeapDeltaMb.Get()));
+    SetV8FlagsFormatted(
+        "--memory-reducer-cpp-heap-fragmentation-slack-mb=%i",
+        std::max(
+            0, base::features::kCobaltV8MemoryReducerCppHeapFragmentationSlackMb
+                   .Get()));
+    if (base::features::kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc.Get()) {
+      SetV8Flags("--memory-reducer-skip-watchdog-on-high-alloc");
+    }
   }
 #endif
   SetV8FlagsIfOverridden(features::kV8IncrementalMarkingStartUserVisible,

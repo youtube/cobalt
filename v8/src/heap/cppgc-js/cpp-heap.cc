@@ -1372,5 +1372,18 @@ bool CppHeap::CurrentThreadIsHeapThread() const {
   return HeapBase::CurrentThreadIsHeapThread();
 }
 
+#if BUILDFLAG(IS_COBALT)
+size_t CppHeap::ResidentAndPooledMemory() const {
+  return stats_collector_->resident_memory_size() +
+         page_backend_->page_pool().PooledMemory();
+}
+
+void CppHeap::OnSweepingCompleted() {
+  if (heap_) {
+    heap_->NotifyCppHeapSweepingCompleted();
+  }
+}
+#endif
+
 }  // namespace internal
 }  // namespace v8

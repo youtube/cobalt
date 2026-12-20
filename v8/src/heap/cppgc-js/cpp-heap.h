@@ -172,6 +172,11 @@ class V8_EXPORT_PRIVATE CppHeap final
   }
   size_t allocated_size() const { return allocated_size_; }
 
+#if BUILDFLAG(IS_COBALT)
+  size_t ResidentAndPooledMemory() const;
+  void OnSweepingCompleted() final;
+#endif
+
   ::heap::base::Stack* stack() final;
 
   std::unique_ptr<CppMarkingState> CreateCppMarkingState();
