@@ -14,6 +14,7 @@
 
 #include "starboard/common/reuse_allocator_base.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -42,14 +43,16 @@ ReuseAllocatorBase::ReuseAllocatorBase(Allocator* fallback_allocator,
                                        size_t conservative_decommit_blocks,
                                        bool aggressive_decommit_on_suspend,
                                        bool memset_on_reclaim,
-                                       bool mark_as_cold_on_reclaim)
+                                       bool mark_as_cold_on_reclaim,
+                                       int64_t decommit_grace_delay_us)
     : fallback_allocator_(fallback_allocator),
       max_capacity_(max_capacity),
       retain_blocks_(retain_blocks),
       conservative_decommit_blocks_(conservative_decommit_blocks),
       aggressive_decommit_on_suspend_(aggressive_decommit_on_suspend),
       memset_on_reclaim_(memset_on_reclaim),
-      mark_as_cold_on_reclaim_(mark_as_cold_on_reclaim) {
+      mark_as_cold_on_reclaim_(mark_as_cold_on_reclaim),
+      decommit_grace_delay_us_(std::max<int64_t>(0, decommit_grace_delay_us)) {
   SB_DCHECK(fallback_allocator_);
 }
 
@@ -109,7 +112,8 @@ std::pair<void*, intptr_t> ReuseAllocatorBase::AllocateFallbackBlock(
         fallback_block.size >= *size_to_try &&
         MemoryIsAligned(fallback_block.address, alignment)) {
       fallback_block.state = kActiveInUse;
-      decommit_grace_end_us_ = CurrentMonotonicTime() + kDecommitGraceDelayUs;
+      decommit_grace_end_us_ =
+          CurrentMonotonicTime() + decommit_grace_delay_us_;
       *size_to_try = fallback_block.size;
       return {fallback_block.address, static_cast<intptr_t>(i)};
     }
@@ -124,7 +128,7 @@ std::pair<void*, intptr_t> ReuseAllocatorBase::AllocateFallbackBlock(
     intptr_t index = static_cast<intptr_t>(fallback_allocations_.size());
     fallback_allocations_.emplace_back(ptr, *size_to_try);
     capacity_ += *size_to_try;
-    decommit_grace_end_us_ = CurrentMonotonicTime() + kDecommitGraceDelayUs;
+    decommit_grace_end_us_ = CurrentMonotonicTime() + decommit_grace_delay_us_;
     return {ptr, index};
   }
   return {nullptr, -1};
@@ -133,7 +137,7 @@ std::pair<void*, intptr_t> ReuseAllocatorBase::AllocateFallbackBlock(
 void ReuseAllocatorBase::ReclaimFallbackBlocks() {
   SB_LOG(INFO) << "Allocator reached idle state, reclaiming "
                << fallback_allocations_.size() << " fallback allocations.";
-  decommit_grace_end_us_ = CurrentMonotonicTime() + kDecommitGraceDelayUs;
+  decommit_grace_end_us_ = CurrentMonotonicTime() + decommit_grace_delay_us_;
   has_pending_decommits_ = false;
   for (size_t i = 0; i < fallback_allocations_.size(); ++i) {
     auto& fallback_block = fallback_allocations_[i];
@@ -195,6 +199,36 @@ void ReuseAllocatorBase::TryToDecommitOneBlock(int64_t now_us) {
     }
   }
   has_pending_decommits_ = false;
+}
+
+void ReuseAllocatorBase::DecommitFreeSpans(size_t /*retain_bytes*/,
+                                           size_t /*min_span_bytes*/,
+                                           bool /*ignore_grace_delay*/,
+                                           int64_t /*now_us*/) {}
+
+void ReuseAllocatorBase::DecommitMemoryRange(void* address,
+                                             size_t size,
+                                             DecommitMode mode) {
+  if (!address || size == 0) {
+    return;
+  }
+  const uintptr_t range_start = reinterpret_cast<uintptr_t>(address);
+  const uintptr_t range_end = range_start + size;
+  for (const auto& fallback_block : fallback_allocations_) {
+    if (fallback_block.state != kActiveInUse) {
+      continue;
+    }
+    const uintptr_t block_start =
+        reinterpret_cast<uintptr_t>(fallback_block.address);
+    const uintptr_t block_end = block_start + fallback_block.size;
+    const uintptr_t sub_start = std::max(range_start, block_start);
+    const uintptr_t sub_end = std::min(range_end, block_end);
+    if (sub_start < sub_end) {
+      fallback_allocator_->Decommit(reinterpret_cast<void*>(sub_start),
+                                    static_cast<size_t>(sub_end - sub_start),
+                                    mode);
+    }
+  }
 }
 
 }  // namespace starboard

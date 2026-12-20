@@ -239,6 +239,22 @@ MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
 MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
     bool,
     kCobaltDecoderBufferDecommitReleaseRetainedOnCritical);
+MEDIA_EXPORT BASE_DECLARE_FEATURE(kCobaltDecoderBufferDecommitFreeSpans);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDecoderBufferDecommitFreeSpansIdleGraceSeconds);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDecoderBufferDecommitFreeSpansPeriodicIntervalSeconds);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDecoderBufferDecommitFreeSpansRetainFreeMB);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDecoderBufferDecommitFreeSpansMinFreeSpanKB);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    bool,
+    kCobaltDecoderBufferDecommitFreeSpansReleaseRetainedOnCritical);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kCobaltInPlaceMediaSourceParser);
 MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(
     bool,

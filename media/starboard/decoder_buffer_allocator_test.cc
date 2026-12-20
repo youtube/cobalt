@@ -15,6 +15,7 @@
 #include "media/starboard/decoder_buffer_allocator.h"
 
 #include <algorithm>
+#include <cstring>
 #include <numeric>
 #include <string>
 #include <unordered_map>
@@ -25,15 +26,18 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
+#include "base/memory/memory_pressure_listener.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_switches.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/test_data_util.h"
+#include "starboard/common/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 // TODO: b/369245553 - Cobalt: As of today the tests here are used to experiment
@@ -454,4 +458,203 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 }
 
 }  // namespace
+
+// Covers the user journey where playback pauses or navigates back to browse
+// with one pinned decoder buffer still allocated: periodic decommit must leave
+// pending frees untouched during the 15-second grace period, drain pending
+// frees and shrink allocated memory to the pinned buffer once idle grace
+// elapses (or immediately on CRITICAL memory pressure) without corrupting live
+// bytes, tear down cleanly while periodic tasks are scheduled, and remain a
+// no-op when the feature flag is disabled.
+TEST(DecoderBufferAllocatorNonParameterizedTest,
+     DecommitFreeSpansPeriodicAndPressurePartialOccupancy) {
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+
+  constexpr size_t kLiveSize = 1024;
+  constexpr size_t kTransientSize = 256 * 1024;
+  constexpr int kTransientCount = 16;
+
+  // Part 1: Default 15-second idle grace period, periodic drain after grace,
+  // immediate drain on CRITICAL memory pressure, and clean teardown.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        media::kCobaltDecoderBufferDecommitFreeSpans,
+        {{"CobaltDecoderBufferDecommitFreeSpans_idle_grace_seconds", "15"},
+         {"CobaltDecoderBufferDecommitFreeSpans_periodic_interval_seconds",
+          "5"},
+         {"CobaltDecoderBufferDecommitFreeSpans_retain_free_mb", "1"},
+         {"CobaltDecoderBufferDecommitFreeSpans_min_free_span_kb", "64"},
+         {"CobaltDecoderBufferDecommitFreeSpans_release_retained_on_critical",
+          "true"}});
+
+    auto allocator = std::make_unique<DecoderBufferAllocator>(
+        /*is_memory_pool_allocated_on_demand=*/false, /*initial_capacity=*/0,
+        /*allocation_unit=*/512 * 1024);
+
+    Handle live = allocator->Allocate(DemuxerStream::AUDIO, kLiveSize);
+    ASSERT_NE(live, DecoderBuffer::Allocator::kInvalidHandle);
+    memset(reinterpret_cast<void*>(live), 0xCD, kLiveSize);
+    const size_t live_only_allocated = allocator->GetAllocatedMemory();
+    ASSERT_GT(live_only_allocated, 0u);
+
+    std::vector<Handle> transients;
+    transients.reserve(kTransientCount);
+    for (int i = 0; i < kTransientCount; ++i) {
+      Handle h = allocator->Allocate(DemuxerStream::VIDEO, kTransientSize);
+      ASSERT_NE(h, DecoderBuffer::Allocator::kInvalidHandle);
+      memset(reinterpret_cast<void*>(h), 0xEF, kTransientSize);
+      transients.push_back(h);
+    }
+    const size_t all_allocated = allocator->GetAllocatedMemory();
+    ASSERT_GT(all_allocated, live_only_allocated);
+
+    const int64_t before_free_us = starboard::CurrentMonotonicTime();
+    for (Handle h : transients) {
+      allocator->Free(DemuxerStream::VIDEO, h, kTransientSize);
+    }
+    const int64_t after_free_us = starboard::CurrentMonotonicTime();
+
+    // Within the 15-second grace period (including real periodic ThreadPool
+    // ticks at 5s and 10s), pending frees remain untouched.
+    task_environment.FastForwardBy(base::Seconds(10));
+    {
+      base::AutoLock scoped_lock(allocator->mutex_);
+      allocator->RunPeriodicDecommit_Locked(before_free_us + 15'000'000 - 1);
+    }
+    EXPECT_EQ(allocator->GetAllocatedMemory(), all_allocated);
+
+    // Once >= 15 seconds have elapsed, periodic decommit flushes pending frees
+    // and drops GetAllocatedMemory() down to the 1 live pinned buffer.
+    {
+      base::AutoLock scoped_lock(allocator->mutex_);
+      allocator->RunPeriodicDecommit_Locked(after_free_us + 15'000'000);
+    }
+    EXPECT_EQ(allocator->GetAllocatedMemory(), live_only_allocated);
+
+    const uint8_t* live_bytes = reinterpret_cast<const uint8_t*>(live);
+    for (size_t i = 0; i < kLiveSize; ++i) {
+      ASSERT_EQ(live_bytes[i], 0xCD);
+    }
+
+    // Allocate and free a second burst while keeping |live| pinned; CRITICAL
+    // memory pressure must immediately bypass the 15-second grace delay and
+    // drain pending frees while preserving |live|.
+    std::vector<Handle> second_burst;
+    for (int i = 0; i < 8; ++i) {
+      Handle h = allocator->Allocate(DemuxerStream::VIDEO, kTransientSize);
+      ASSERT_NE(h, DecoderBuffer::Allocator::kInvalidHandle);
+      second_burst.push_back(h);
+    }
+    const size_t burst_allocated = allocator->GetAllocatedMemory();
+    ASSERT_GT(burst_allocated, live_only_allocated);
+    for (Handle h : second_burst) {
+      allocator->Free(DemuxerStream::VIDEO, h, kTransientSize);
+    }
+    EXPECT_EQ(allocator->GetAllocatedMemory(), burst_allocated);
+
+    base::MemoryPressureListener::NotifyMemoryPressure(
+        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    task_environment.RunUntilIdle();
+    EXPECT_EQ(allocator->GetAllocatedMemory(), live_only_allocated);
+    for (size_t i = 0; i < kLiveSize; ++i) {
+      ASSERT_EQ(live_bytes[i], 0xCD);
+    }
+
+    allocator->Free(DemuxerStream::AUDIO, live, kLiveSize);
+    EXPECT_EQ(allocator->GetAllocatedMemory(), 0u);
+
+    // Destroy the allocator while periodic tasks are still scheduled and
+    // advance mock time to confirm clean detachment with no UAF.
+    allocator.reset();
+    task_environment.FastForwardBy(base::Seconds(10));
+  }
+
+  // Part 2: End-to-end ThreadPool periodic timer trigger (zero synthetic calls)
+  // using a 0-second grace delay and 1-second periodic interval.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeatureWithParameters(
+        media::kCobaltDecoderBufferDecommitFreeSpans,
+        {{"CobaltDecoderBufferDecommitFreeSpans_idle_grace_seconds", "0"},
+         {"CobaltDecoderBufferDecommitFreeSpans_periodic_interval_seconds",
+          "1"},
+         {"CobaltDecoderBufferDecommitFreeSpans_retain_free_mb", "0"},
+         {"CobaltDecoderBufferDecommitFreeSpans_min_free_span_kb", "64"}});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/true, /*initial_capacity=*/0,
+        /*allocation_unit=*/512 * 1024);
+
+    Handle live = allocator.Allocate(DemuxerStream::AUDIO, kLiveSize);
+    ASSERT_NE(live, DecoderBuffer::Allocator::kInvalidHandle);
+    memset(reinterpret_cast<void*>(live), 0xAB, kLiveSize);
+    const size_t live_only_allocated = allocator.GetAllocatedMemory();
+
+    std::vector<Handle> transients;
+    for (int i = 0; i < 8; ++i) {
+      Handle h = allocator.Allocate(DemuxerStream::VIDEO, kTransientSize);
+      ASSERT_NE(h, DecoderBuffer::Allocator::kInvalidHandle);
+      transients.push_back(h);
+    }
+    const size_t all_allocated = allocator.GetAllocatedMemory();
+    for (Handle h : transients) {
+      allocator.Free(DemuxerStream::VIDEO, h, kTransientSize);
+    }
+    EXPECT_EQ(allocator.GetAllocatedMemory(), all_allocated);
+
+    // Advancing mock time by 1 second runs the real ThreadPool periodic task.
+    task_environment.FastForwardBy(base::Seconds(1));
+    EXPECT_EQ(allocator.GetAllocatedMemory(), live_only_allocated);
+    const uint8_t* live_bytes = reinterpret_cast<const uint8_t*>(live);
+    for (size_t i = 0; i < kLiveSize; ++i) {
+      ASSERT_EQ(live_bytes[i], 0xAB);
+    }
+
+    allocator.Free(DemuxerStream::AUDIO, live, kLiveSize);
+    EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+    EXPECT_EQ(allocator.GetCurrentMemoryCapacity(), 0u);
+  }
+
+  // Part 3: Disabled-flag control verifies default behavior is unchanged:
+  // neither periodic timers nor memory pressure drain deferred frees.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatures(
+        /*enabled_features=*/{},
+        /*disabled_features=*/{
+            media::kCobaltDecoderBufferDecommitFreeSpans,
+            media::kCobaltDecoderBufferDecommitOnMemoryPressure});
+
+    DecoderBufferAllocator allocator(
+        /*is_memory_pool_allocated_on_demand=*/false, /*initial_capacity=*/0,
+        /*allocation_unit=*/512 * 1024);
+
+    Handle live = allocator.Allocate(DemuxerStream::AUDIO, kLiveSize);
+    ASSERT_NE(live, DecoderBuffer::Allocator::kInvalidHandle);
+
+    std::vector<Handle> transients;
+    for (int i = 0; i < 8; ++i) {
+      Handle h = allocator.Allocate(DemuxerStream::VIDEO, kTransientSize);
+      ASSERT_NE(h, DecoderBuffer::Allocator::kInvalidHandle);
+      transients.push_back(h);
+    }
+    const size_t all_allocated = allocator.GetAllocatedMemory();
+    for (Handle h : transients) {
+      allocator.Free(DemuxerStream::VIDEO, h, kTransientSize);
+    }
+    EXPECT_EQ(allocator.GetAllocatedMemory(), all_allocated);
+
+    task_environment.FastForwardBy(base::Seconds(30));
+    base::MemoryPressureListener::NotifyMemoryPressure(
+        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    task_environment.RunUntilIdle();
+    EXPECT_EQ(allocator.GetAllocatedMemory(), all_allocated);
+
+    allocator.Free(DemuxerStream::AUDIO, live, kLiveSize);
+    EXPECT_EQ(allocator.GetAllocatedMemory(), 0u);
+  }
+}
+
 }  // namespace media

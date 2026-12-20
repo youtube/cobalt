@@ -16,6 +16,8 @@
 #define STARBOARD_COMMON_EXTERNAL_METADATA_REUSE_ALLOCATOR_BASE_H_
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -55,6 +57,11 @@ class ExternalMetadataReuseAllocatorBase : public ReuseAllocatorBase {
                         int max_allocations_to_print) const override;
 
   bool TryFree(void* memory);
+
+  void DecommitFreeSpans(size_t retain_bytes,
+                         size_t min_span_bytes,
+                         bool ignore_grace_delay,
+                         int64_t now_us = CurrentMonotonicTime()) override;
 
  protected:
   class MemoryBlock {
@@ -122,17 +129,19 @@ class ExternalMetadataReuseAllocatorBase : public ReuseAllocatorBase {
                                      size_t initial_capacity,
                                      size_t allocation_increment,
                                      size_t max_capacity);
-  ExternalMetadataReuseAllocatorBase(Allocator* fallback_allocator,
-                                     size_t initial_capacity,
-                                     size_t allocation_increment,
-                                     size_t max_capacity,
-                                     bool enable_decommit_on_idle,
-                                     size_t retain_blocks,
-                                     size_t conservative_decommit_blocks,
-                                     bool aggressive_decommit_on_suspend,
-                                     bool memset_on_reclaim,
-                                     bool mark_as_cold_on_reclaim,
-                                     bool enable_decommit_only_on_memory_pressure = false);
+  ExternalMetadataReuseAllocatorBase(
+      Allocator* fallback_allocator,
+      size_t initial_capacity,
+      size_t allocation_increment,
+      size_t max_capacity,
+      bool enable_decommit_on_idle,
+      size_t retain_blocks,
+      size_t conservative_decommit_blocks,
+      bool aggressive_decommit_on_suspend,
+      bool memset_on_reclaim,
+      bool mark_as_cold_on_reclaim,
+      bool enable_decommit_only_on_memory_pressure = false,
+      int64_t decommit_grace_delay_us = kDecommitGraceDelayUs);
   ~ExternalMetadataReuseAllocatorBase() override;
 
   // The inherited class should implement this function to inform the base
@@ -172,6 +181,17 @@ class ExternalMetadataReuseAllocatorBase : public ReuseAllocatorBase {
 
   // How much has been allocated from us.
   size_t total_allocated_ = 0;
+
+  // Monotonic timestamp (in microseconds) of the most recent Allocate/Free.
+  int64_t last_activity_us_ = 0;
+
+  // True when new or modified free spans may contain committed physical pages.
+  bool has_dirty_free_spans_ = false;
+
+  // Parameters of the most recent completed DecommitFreeSpans() pass while no
+  // new dirty free spans have appeared.
+  size_t last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
+  size_t last_decommitted_min_span_bytes_ = 0;
 };
 
 }  // namespace starboard

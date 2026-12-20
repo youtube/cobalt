@@ -16,9 +16,14 @@
 
 #include "starboard/common/bidirectional_fit_reuse_allocator.h"
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <vector>
 
 #include "starboard/common/embedded_metadata_reuse_allocator_base.h"
 #include "starboard/common/external_metadata_reuse_allocator_base.h"
@@ -98,12 +103,30 @@ class BidirectionalFitReuseAllocatorTest : public ::testing::Test {
     void Decommit(void* memory,
                   size_t size,
                   Allocator::DecommitMode mode) override {
-      auto it = active_allocations_.find(memory);
-      EXPECT_NE(it, active_allocations_.end())
-          << "Decommitting a pointer not allocated by this fallback allocator.";
-      if (it != active_allocations_.end()) {
-        EXPECT_EQ(it->second, size)
-            << "Decommit size does not exactly match the allocated size.";
+      if (allow_subrange_decommit) {
+        const uintptr_t start = reinterpret_cast<uintptr_t>(memory);
+        const uintptr_t end = start + size;
+        bool contained = false;
+        for (const auto& [alloc_ptr, alloc_size] : active_allocations_) {
+          const uintptr_t alloc_start = reinterpret_cast<uintptr_t>(alloc_ptr);
+          const uintptr_t alloc_end = alloc_start + alloc_size;
+          if (start >= alloc_start && end <= alloc_end) {
+            contained = true;
+            break;
+          }
+        }
+        EXPECT_TRUE(contained)
+            << "Decommitting a range outside any active fallback allocation.";
+        EXPECT_GT(size, 0U);
+      } else {
+        auto it = active_allocations_.find(memory);
+        EXPECT_NE(it, active_allocations_.end())
+            << "Decommitting a pointer not allocated by this fallback "
+               "allocator.";
+        if (it != active_allocations_.end()) {
+          EXPECT_EQ(it->second, size)
+              << "Decommit size does not exactly match the allocated size.";
+        }
       }
 
       decommits.push_back({memory, size, mode});
@@ -116,6 +139,7 @@ class BidirectionalFitReuseAllocatorTest : public ::testing::Test {
       Allocator::DecommitMode mode;
     };
 
+    bool allow_subrange_decommit = false;
     int decommit_count;
     std::vector<DecommitRecord> decommits;
     std::map<void*, size_t> active_allocations_;
@@ -181,6 +205,34 @@ class BidirectionalFitReuseAllocatorTest : public ::testing::Test {
             mock_fallback_allocator_, 0, 0, 0, true, retain_blocks,
             conservative_decommit_blocks, aggressive_decommit_on_suspend,
             memset_on_reclaim, mark_as_cold_on_reclaim);
+
+    fallback_allocator_.reset(fallback_allocator.release());
+  }
+
+  void ResetAllocatorWithFreeSpanDecommitSupport(
+      size_t initial_capacity = 0,
+      size_t allocation_increment = 0,
+      int64_t grace_delay_us = ReuseAllocatorBase::kDecommitGraceDelayUs) {
+    void* tmp = nullptr;
+    std::ignore = posix_memalign(&tmp, Allocator::kMinAlignment, kBufferSize);
+    buffer_.reset(static_cast<uint8_t*>(tmp));
+
+    auto fallback_allocator =
+        std::make_unique<MockDecommitAllocator>(buffer_.get(), kBufferSize);
+    fallback_allocator->allow_subrange_decommit = true;
+    mock_fallback_allocator_ = fallback_allocator.get();
+
+    allocator_ =
+        std::make_unique<BidirectionalFitReuseAllocator<ReuseAllocatorBase>>(
+            mock_fallback_allocator_, initial_capacity,
+            /*small_allocation_threshold=*/0, allocation_increment,
+            /*enable_decommit_on_idle=*/true,
+            /*retain_blocks=*/0,
+            /*conservative_decommit_blocks=*/0,
+            /*aggressive_decommit_on_suspend=*/false,
+            /*memset_on_reclaim=*/false,
+            /*mark_as_cold_on_reclaim=*/false,
+            /*enable_decommit_only_on_memory_pressure=*/false, grace_delay_us);
 
     fallback_allocator_.reset(fallback_allocator.release());
   }
@@ -746,6 +798,353 @@ TYPED_TEST(BidirectionalFitReuseAllocatorTest,
             Allocator::DecommitMode::kAggressive);
   EXPECT_EQ(this->mock_fallback_allocator_->decommits[1].mode,
             Allocator::DecommitMode::kAggressive);
+}
+
+// Covers the user journey where playback pauses or stops while a single
+// decoder buffer remains pinned (partial pool occupancy): deferred frees must
+// be flushed once the idle grace delay elapses so freed spans are returned to
+// the OS without disturbing the live buffer.
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           DecommitFreeSpansFlushesPendingFreesWithPinnedBuffer) {
+  constexpr size_t kAlignment = sizeof(void*);
+  constexpr size_t kPinnedSize = 1024;
+  constexpr size_t kTransientSize = 64 * 1024;
+  constexpr int kTransientCount = 20;
+
+  this->ResetAllocatorWithFreeSpanDecommitSupport(
+      /*initial_capacity=*/0, /*allocation_increment=*/512 * 1024);
+
+  void* pinned = this->allocator_->Allocate(kPinnedSize, kAlignment);
+  ASSERT_NE(pinned, nullptr);
+  memset(pinned, 0xAB, kPinnedSize);
+  const size_t pinned_allocated = this->allocator_->GetAllocated();
+
+  std::vector<void*> transients;
+  transients.reserve(kTransientCount);
+  for (int i = 0; i < kTransientCount; ++i) {
+    void* buf = this->allocator_->Allocate(kTransientSize, kAlignment);
+    ASSERT_NE(buf, nullptr);
+    transients.push_back(buf);
+  }
+  const size_t total_allocated = this->allocator_->GetAllocated();
+  ASSERT_GT(total_allocated, pinned_allocated);
+
+  for (void* buf : transients) {
+    this->allocator_->Free(buf);
+  }
+  const int64_t after_free_us = CurrentMonotonicTime();
+
+  // EmbeddedMetadataReuseAllocatorBase defers frees in pending_frees_ whenever
+  // at least one buffer remains live, so GetAllocated() stays elevated until
+  // DecommitFreeSpans() flushes pending frees.
+  if constexpr (std::is_same_v<TypeParam,
+                               starboard::EmbeddedMetadataReuseAllocatorBase>) {
+    EXPECT_EQ(this->allocator_->GetAllocated(), total_allocated);
+  }
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  this->allocator_->DecommitFreeSpans(
+      /*retain_bytes=*/0, /*min_span_bytes=*/64 * 1024,
+      /*ignore_grace_delay=*/false,
+      after_free_us + ReuseAllocatorBase::kDecommitGraceDelayUs);
+
+  EXPECT_EQ(this->allocator_->GetAllocated(), pinned_allocated);
+  ASSERT_GT(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  size_t total_decommitted = 0;
+  const uintptr_t pinned_start = reinterpret_cast<uintptr_t>(pinned);
+  const uintptr_t pinned_end = pinned_start + kPinnedSize;
+  for (const auto& record : this->mock_fallback_allocator_->decommits) {
+    EXPECT_EQ(record.mode, Allocator::DecommitMode::kAggressive);
+    const uintptr_t start = reinterpret_cast<uintptr_t>(record.memory);
+    const uintptr_t end = start + record.size;
+    EXPECT_TRUE(end <= pinned_start || start >= pinned_end)
+        << "Decommit range overlapped live pinned buffer.";
+    total_decommitted += record.size;
+  }
+  EXPECT_GE(total_decommitted, kTransientCount * kTransientSize);
+
+  // Repeat call with the same retain budget must be an O(1) no-op.
+  const size_t decommits_after_first_pass =
+      this->mock_fallback_allocator_->decommits.size();
+  this->allocator_->DecommitFreeSpans(
+      /*retain_bytes=*/0, /*min_span_bytes=*/64 * 1024,
+      /*ignore_grace_delay=*/false,
+      after_free_us + 2 * ReuseAllocatorBase::kDecommitGraceDelayUs);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(),
+            decommits_after_first_pass);
+
+  // Live pinned buffer payload must remain untouched.
+  const uint8_t* pinned_bytes = static_cast<const uint8_t*>(pinned);
+  for (size_t i = 0; i < kPinnedSize; ++i) {
+    ASSERT_EQ(pinned_bytes[i], 0xAB);
+  }
+
+  this->allocator_->Free(pinned);
+  EXPECT_EQ(this->allocator_->GetAllocated(), 0U);
+}
+
+// Covers the user journey during active playback/seeks (grace delay protects
+// hot buffers from premature decommit), steady idle (keeps a retained free
+// window committed and avoids redundant madvise passes), and critical memory
+// pressure (releases the previously retained window even with no new frees).
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           DecommitFreeSpansRespectsGraceDelayAndRetainWindow) {
+  constexpr size_t kAlignment = sizeof(void*);
+  constexpr size_t kPoolSize = 2 * 1024 * 1024;
+  constexpr size_t kPinnedSize = 1024;
+  constexpr size_t kRetainBytes = 512 * 1024;
+  constexpr size_t kMinSpanBytes = 64 * 1024;
+
+  this->ResetAllocatorWithFreeSpanDecommitSupport(
+      /*initial_capacity=*/kPoolSize, /*allocation_increment=*/0);
+
+  void* pinned = this->allocator_->Allocate(kPinnedSize, kAlignment);
+  ASSERT_NE(pinned, nullptr);
+  const size_t pinned_allocated = this->allocator_->GetAllocated();
+
+  void* transient = this->allocator_->Allocate(1024 * 1024, kAlignment);
+  ASSERT_NE(transient, nullptr);
+  const size_t allocated_both = this->allocator_->GetAllocated();
+
+  const int64_t before_free_us = CurrentMonotonicTime();
+  this->allocator_->Free(transient);
+  const int64_t after_free_us = CurrentMonotonicTime();
+
+  // Inside the grace delay, periodic decommit must do no work at all.
+  this->allocator_->DecommitFreeSpans(
+      kRetainBytes, kMinSpanBytes, /*ignore_grace_delay=*/false,
+      before_free_us + ReuseAllocatorBase::kDecommitGraceDelayUs - 1);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+  if constexpr (std::is_same_v<TypeParam,
+                               starboard::EmbeddedMetadataReuseAllocatorBase>) {
+    EXPECT_EQ(this->allocator_->GetAllocated(), allocated_both);
+  }
+
+  // Once the grace delay elapses, pending frees flush and only bytes beyond
+  // kRetainBytes are decommitted.
+  this->allocator_->DecommitFreeSpans(
+      kRetainBytes, kMinSpanBytes, /*ignore_grace_delay=*/false,
+      after_free_us + ReuseAllocatorBase::kDecommitGraceDelayUs);
+  EXPECT_EQ(this->allocator_->GetAllocated(), pinned_allocated);
+  ASSERT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+  const size_t expected_free_bytes =
+      this->allocator_->GetCapacity() - pinned_allocated;
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].size,
+            expected_free_bytes - kRetainBytes);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].mode,
+            Allocator::DecommitMode::kAggressive);
+
+  // Calling again with the same retain window performs no redundant decommits.
+  this->allocator_->DecommitFreeSpans(
+      kRetainBytes, kMinSpanBytes, /*ignore_grace_delay=*/false,
+      after_free_us + 2 * ReuseAllocatorBase::kDecommitGraceDelayUs);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+
+  // Critical pressure (retain_bytes = 0, ignore_grace_delay = true) releases
+  // the previously retained span even though no new Free() occurred.
+  this->mock_fallback_allocator_->decommits.clear();
+  this->allocator_->DecommitFreeSpans(
+      /*retain_bytes=*/0, kMinSpanBytes, /*ignore_grace_delay=*/true,
+      after_free_us);
+  ASSERT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].size,
+            expected_free_bytes);
+
+  // Repeated critical call with no new frees is also an O(1) no-op.
+  this->allocator_->DecommitFreeSpans(
+      /*retain_bytes=*/0, kMinSpanBytes, /*ignore_grace_delay=*/true,
+      after_free_us);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+
+  this->allocator_->Free(pinned);
+  EXPECT_EQ(this->allocator_->GetAllocated(), 0U);
+}
+
+// Covers the edge case where a single coalesced free span straddles the
+// retain budget: the excess tail must be skipped when below min_span_bytes and
+// decommitted starting immediately after the retained prefix when at or above
+// min_span_bytes.
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           DecommitFreeSpansStraddlingRetainBudget) {
+  constexpr size_t kAlignment = sizeof(void*);
+  constexpr size_t kPoolSize = 2 * 1024 * 1024;
+  constexpr size_t kPinnedSize = 1024;
+  constexpr size_t kMinSpanBytes = 64 * 1024;
+
+  this->ResetAllocatorWithFreeSpanDecommitSupport(
+      /*initial_capacity=*/kPoolSize, /*allocation_increment=*/0);
+
+  void* pinned = this->allocator_->Allocate(kPinnedSize, kAlignment);
+  ASSERT_NE(pinned, nullptr);
+  const size_t pinned_allocated = this->allocator_->GetAllocated();
+
+  void* transient = this->allocator_->Allocate(1024 * 1024, kAlignment);
+  ASSERT_NE(transient, nullptr);
+  this->allocator_->Free(transient);
+
+  const size_t exact_free_span_size =
+      this->allocator_->GetCapacity() - pinned_allocated;
+  ASSERT_GT(exact_free_span_size, 256U * 1024U);
+
+  // Straddling tail of 32 KB is below min_span_bytes (64 KB) -> no decommit.
+  const size_t retain_leaving_small_tail = exact_free_span_size - 32 * 1024;
+  this->allocator_->DecommitFreeSpans(retain_leaving_small_tail, kMinSpanBytes,
+                                      /*ignore_grace_delay=*/true);
+  EXPECT_EQ(this->allocator_->GetAllocated(), pinned_allocated);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits.size(), 0U);
+
+  // Lowering retain_bytes so the straddling tail is 128 KB (>= 64 KB) must
+  // decommit exactly the 128 KB tail starting after the retained prefix.
+  const size_t retain_leaving_large_tail = exact_free_span_size - 128 * 1024;
+  this->allocator_->DecommitFreeSpans(retain_leaving_large_tail, kMinSpanBytes,
+                                      /*ignore_grace_delay=*/true);
+  ASSERT_EQ(this->mock_fallback_allocator_->decommits.size(), 1U);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].size, 128U * 1024U);
+  EXPECT_EQ(this->mock_fallback_allocator_->decommits[0].mode,
+            Allocator::DecommitMode::kAggressive);
+
+  const uintptr_t decommit_start = reinterpret_cast<uintptr_t>(
+      this->mock_fallback_allocator_->decommits[0].memory);
+  const uintptr_t expected_start =
+      reinterpret_cast<uintptr_t>(this->buffer_.get()) + pinned_allocated +
+      retain_leaving_large_tail;
+  EXPECT_EQ(decommit_start, expected_start);
+
+  this->allocator_->Free(pinned);
+  EXPECT_EQ(this->allocator_->GetAllocated(), 0U);
+}
+
+// Covers the user journey where small live decoder buffers share OS memory
+// pages with adjacent freed video buffers: free-span decommit must release
+// only strictly interior pages via madvise(MADV_DONTNEED) while keeping
+// neighboring unaligned live buffers and their embedded metadata intact.
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           DecommitFreeSpansPreservesAdjacentUnalignedLiveBuffers) {
+  class RealMadviseFallbackAllocator : public FixedNoFreeAllocator {
+   public:
+    RealMadviseFallbackAllocator(void* memory_start,
+                                 size_t memory_size,
+                                 size_t page_size)
+        : FixedNoFreeAllocator(memory_start, memory_size),
+          page_size_(page_size) {}
+
+    void Decommit(void* memory,
+                  size_t size,
+                  Allocator::DecommitMode mode) override {
+      uint8_t* start = static_cast<uint8_t*>(memory);
+      uint8_t* end = start + size;
+      uint8_t* aligned_start = AlignUp(start, page_size_);
+      uint8_t* aligned_end = AlignDown(end, page_size_);
+      if (aligned_start < aligned_end) {
+        size_t aligned_size = static_cast<size_t>(aligned_end - aligned_start);
+        ASSERT_EQ(madvise(aligned_start, aligned_size, MADV_DONTNEED), 0);
+        decommitted_ranges_.push_back(
+            {reinterpret_cast<uintptr_t>(aligned_start), aligned_size});
+      }
+    }
+
+    struct Range {
+      uintptr_t start;
+      size_t size;
+    };
+
+    const std::vector<Range>& decommitted_ranges() const {
+      return decommitted_ranges_;
+    }
+
+   private:
+    size_t page_size_;
+    std::vector<Range> decommitted_ranges_;
+  };
+
+  const size_t page_size = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  ASSERT_GT(page_size, 0U);
+  const size_t kMappingSize = 1024 * 1024;
+  void* mapping = mmap(nullptr, kMappingSize, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(mapping, MAP_FAILED);
+
+  {
+    RealMadviseFallbackAllocator fallback(mapping, kMappingSize, page_size);
+    BidirectionalFitReuseAllocator<TypeParam> allocator(
+        &fallback, /*initial_capacity=*/kMappingSize,
+        /*small_allocation_threshold=*/0, /*allocation_increment=*/0,
+        /*enable_decommit_on_idle=*/true,
+        /*retain_blocks=*/0, /*conservative_decommit_blocks=*/0,
+        /*aggressive_decommit_on_suspend=*/false,
+        /*memset_on_reclaim=*/false, /*mark_as_cold_on_reclaim=*/false);
+
+    constexpr size_t kAlignment = sizeof(void*);
+    constexpr size_t kLiveSize = 1000;
+    constexpr size_t kMiddleSize = 256 * 1024;
+
+    void* live_left = allocator.Allocate(kLiveSize, kAlignment);
+    void* middle_freed = allocator.Allocate(kMiddleSize, kAlignment);
+    void* live_right = allocator.Allocate(kLiveSize, kAlignment);
+    ASSERT_NE(live_left, nullptr);
+    ASSERT_NE(middle_freed, nullptr);
+    ASSERT_NE(live_right, nullptr);
+
+    // Confirm the freed span actually shares unaligned OS pages with both
+    // neighboring live buffers.
+    const uintptr_t left_end =
+        reinterpret_cast<uintptr_t>(live_left) + kLiveSize;
+    const uintptr_t middle_start = reinterpret_cast<uintptr_t>(middle_freed);
+    const uintptr_t middle_end = middle_start + kMiddleSize;
+    const uintptr_t right_start = reinterpret_cast<uintptr_t>(live_right);
+    ASSERT_EQ(AlignDown(left_end - 1, page_size),
+              AlignDown(middle_start, page_size));
+    ASSERT_EQ(AlignDown(middle_end - 1, page_size),
+              AlignDown(right_start, page_size));
+
+    memset(live_left, 0xA5, kLiveSize);
+    memset(middle_freed, 0x5A, kMiddleSize);
+    memset(live_right, 0x3C, kLiveSize);
+
+    allocator.Free(middle_freed);
+    allocator.DecommitFreeSpans(/*retain_bytes=*/0,
+                                /*min_span_bytes=*/64 * 1024,
+                                /*ignore_grace_delay=*/true);
+
+    // Verify at least one aligned interior page range was truly decommitted
+    // via MADV_DONTNEED (anonymous pages read back as zero on Linux).
+    ASSERT_FALSE(fallback.decommitted_ranges().empty());
+    bool observed_middle_decommit = false;
+    for (const auto& range : fallback.decommitted_ranges()) {
+      const uintptr_t range_start = range.start;
+      const uintptr_t range_end = range_start + range.size;
+      EXPECT_TRUE(range_end <= reinterpret_cast<uintptr_t>(live_left) ||
+                  range_start >= left_end);
+      EXPECT_TRUE(range_end <= right_start ||
+                  range_start >= right_start + kLiveSize);
+      if (range_start >= middle_start && range_end <= middle_end &&
+          range.size >= kMiddleSize - 2 * page_size) {
+        observed_middle_decommit = true;
+        const uint8_t* range_bytes =
+            reinterpret_cast<const uint8_t*>(range.start);
+        EXPECT_EQ(range_bytes[0], 0);
+        EXPECT_EQ(range_bytes[range.size - 1], 0);
+      }
+    }
+    EXPECT_TRUE(observed_middle_decommit);
+
+    // Verify both adjacent live buffers survived completely intact.
+    const uint8_t* left_bytes = static_cast<const uint8_t*>(live_left);
+    const uint8_t* right_bytes = static_cast<const uint8_t*>(live_right);
+    for (size_t i = 0; i < kLiveSize; ++i) {
+      ASSERT_EQ(left_bytes[i], 0xA5);
+      ASSERT_EQ(right_bytes[i], 0x3C);
+    }
+
+    // Freeing both live buffers verifies embedded metadata on the shared
+    // boundary pages remained uncorrupted.
+    allocator.Free(live_left);
+    allocator.Free(live_right);
+    EXPECT_EQ(allocator.GetAllocated(), 0U);
+  }
+
+  ASSERT_EQ(munmap(mapping, kMappingSize), 0);
 }
 
 }  // namespace starboard
