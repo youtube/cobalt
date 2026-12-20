@@ -1215,6 +1215,11 @@ LayerTreeHostImpl::GetScopedEventMetricsMonitor(
 void LayerTreeHostImpl::NotifyInputEvent(bool is_fling) {
   frame_rate_estimator_.NotifyInputEvent();
   has_non_fling_input_since_last_frame_ |= (!is_fling);
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->NotifyInputActivity();
+  }
+#endif
 }
 
 void LayerTreeHostImpl::QueueSwapPromiseForMainThreadScrollUpdate(
@@ -3619,6 +3624,12 @@ bool LayerTreeHostImpl::WillBeginImplFrame(const viz::BeginFrameArgs& args) {
     input_delegate_->WillBeginImplFrame(args);
 
   Animate();
+
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->OnWillBeginImplFrame();
+  }
+#endif
 
   image_animation_controller_.WillBeginImplFrame(args);
 

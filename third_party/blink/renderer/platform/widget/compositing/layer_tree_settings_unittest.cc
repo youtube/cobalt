@@ -524,11 +524,11 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
     EXPECT_GE(settings.max_concurrent_image_decodes, 1u);
     EXPECT_LE(settings.max_concurrent_image_decodes,
               cc::kMaxConcurrentCobaltImageDecodes);
-    // Intentionally mirrors the auto core-based cap when max_workers == 0.
-    EXPECT_EQ(static_cast<size_t>(std::clamp(
-                  base::SysInfo::NumberOfProcessors() / 2, 1,
-                  static_cast<int>(cc::kMaxConcurrentCobaltImageDecodes))),
-              settings.max_concurrent_image_decodes);
+    // Intentionally mirrors the auto core-based cap when max_workers == 0:
+    // clamp(cores / 2, 1, kMaxConcurrentCobaltImageDecodes).
+    const size_t expected_auto_workers = GetCobaltAsyncImageDecodeWorkerCount(
+        /*requested_workers=*/0, base::SysInfo::NumberOfProcessors());
+    EXPECT_EQ(expected_auto_workers, settings.max_concurrent_image_decodes);
   }
 
   // 6. Android-default feature state: kCobaltDirectTiling ON with both
@@ -613,6 +613,32 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
         /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
     EXPECT_EQ(2u, settings.max_concurrent_image_decodes);
   }
+}
+
+// Verifies the user experience when async image checkering is enabled across
+// TV devices of different core counts: automatic worker selection scales as
+// clamp(cores / 2, 1, kMaxConcurrentCobaltImageDecodes) (using 2 workers on
+// 4-core devices when idle), and still respects explicit Finch max_workers
+// overrides.
+TEST(LayerTreeSettings, CobaltAsyncImageDecodeWorkerCountScalesWithCoreCount) {
+  // Automatic mode (requested_workers == 0 or negative): cores / 2 clamped to
+  // [1, kMaxConcurrentCobaltImageDecodes].
+  EXPECT_EQ(1u, GetCobaltAsyncImageDecodeWorkerCount(0, 1));
+  EXPECT_EQ(1u, GetCobaltAsyncImageDecodeWorkerCount(0, 2));
+  EXPECT_EQ(2u, GetCobaltAsyncImageDecodeWorkerCount(0, 4));
+  EXPECT_EQ(2u, GetCobaltAsyncImageDecodeWorkerCount(-1, 4));
+  EXPECT_EQ(2u, GetCobaltAsyncImageDecodeWorkerCount(0, 5));
+  EXPECT_EQ(3u, GetCobaltAsyncImageDecodeWorkerCount(0, 6));
+  EXPECT_EQ(cc::kMaxConcurrentCobaltImageDecodes,
+            GetCobaltAsyncImageDecodeWorkerCount(0, 8));
+  EXPECT_EQ(cc::kMaxConcurrentCobaltImageDecodes,
+            GetCobaltAsyncImageDecodeWorkerCount(0, 16));
+
+  // Explicit Finch override remains respected.
+  EXPECT_EQ(1u, GetCobaltAsyncImageDecodeWorkerCount(1, 8));
+  EXPECT_EQ(3u, GetCobaltAsyncImageDecodeWorkerCount(3, 4));
+  EXPECT_EQ(cc::kMaxConcurrentCobaltImageDecodes,
+            GetCobaltAsyncImageDecodeWorkerCount(99, 4));
 }
 #endif
 

@@ -125,10 +125,12 @@ void ParallelImageDecodeWorker::ScheduleIfNeeded(
       // (third_party/blink/renderer/platform/widget/compositing/
       // layer_tree_view.cc): WithBaseSyncPrimitives() is required in production
       // because discardable shared memory allocations make synchronous waits on
-      // the IO thread.
+      // the IO thread, while BEST_EFFORT and PREFER_BACKGROUND keep async image
+      // decodes below compositor, main, and raster work.
       if (!base::ThreadPool::PostTask(
               FROM_HERE,
-              {base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
+              {base::WithBaseSyncPrimitives(), base::TaskPriority::BEST_EFFORT,
+               base::ThreadPolicy::PREFER_BACKGROUND,
                base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
               base::BindOnce(&ParallelImageDecodeWorker::WorkerEntry,
                              dispatch_state_))) {

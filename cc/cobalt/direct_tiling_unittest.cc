@@ -27,6 +27,7 @@
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/null_task_runner.h"
+#include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_mock_time_task_runner.h"
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
@@ -35,6 +36,7 @@
 #include "cc/animation/animation_id_provider.h"
 #include "cc/animation/animation_timeline.h"
 #include "cc/animation/keyframe_model.h"
+#include "cc/cobalt/async_checker_image_policy.h"
 #include "cc/cobalt/direct_picture_tile_coordinator.h"
 #include "cc/cobalt/direct_tiling_controller.h"
 #include "cc/cobalt/direct_tiling_geometry.h"
@@ -877,6 +879,9 @@ TEST_F(
     DefersCheckerImageInvalidationDuringAnimationAndBindsOnSettleWithoutPendingTree) {
   const gfx::Size kViewportSize(1920, 1080);
   const gfx::Size kShelfSize(640, 360);
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(1));
+  host_impl()->SetDirectTileCacheHoldoffTickClockForTesting(&clock);
   host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
 
   const PaintImage::Id image_id = PaintImage::GetNextId();
@@ -937,9 +942,17 @@ TEST_F(
   EXPECT_TRUE(animated_tile->draw_info().is_checker_imaged());
   EXPECT_GT(host_impl()->resource_pool()->GetTotalMemoryUsageForTesting(), 0u);
 
-  // Flush the async ImageController worker decode while the animation is still
-  // active: DidFinishImageDecode records the pending invalidation, and
-  // LayerTreeHostImpl suppresses SetNeedsImplSideInvalidation mid-animation.
+  // While the finite scroll animation starts, async decode dispatch is paused
+  // up to kMaxAsyncDecodePauseDuration. Advance past the 750 ms pause cap so
+  // the worker decode completes while the animation is still active, then
+  // verify LayerTreeHostImpl suppresses SetNeedsImplSideInvalidation
+  // mid-scroll.
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  clock.Advance(AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration);
+  host_impl()->tile_manager()->ResumeAsyncCheckerDecodesIfPauseExpired();
   base::RunLoop().RunUntilIdle();
   task_graph_runner()->RunTasksUntilIdleForTest();
   base::RunLoop().RunUntilIdle();
@@ -1075,8 +1088,24 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   scoped_refptr<AnimationTimeline> timeline =
       AnimationTimeline::Create(AnimationIdProvider::NextTimelineId());
   host_impl()->animation_host()->AddAnimationTimeline(timeline);
-  AddAnimatedTransformToElementWithAnimation(ElementId(9101), timeline, 10.0, 0,
-                                             100);
+  auto spinner_anim = Animation::Create(AnimationIdProvider::NextAnimationId());
+  timeline->AttachAnimation(spinner_anim);
+  spinner_anim->AttachElement(ElementId(9101));
+  auto spinner_curve = gfx::KeyframedTransformAnimationCurve::Create();
+  gfx::TransformOperations from;
+  from.AppendRotate(0.f, 0.f, 1.f, 0.f);
+  gfx::TransformOperations to;
+  to.AppendRotate(0.f, 0.f, 1.f, 360.f);
+  spinner_curve->AddKeyframe(
+      gfx::TransformKeyframe::Create(base::TimeDelta(), from, nullptr));
+  spinner_curve->AddKeyframe(
+      gfx::TransformKeyframe::Create(base::Seconds(1), to, nullptr));
+  auto spinner_model = KeyframeModel::Create(
+      std::move(spinner_curve), AnimationIdProvider::NextKeyframeModelId(),
+      AnimationIdProvider::NextGroupId(),
+      KeyframeModel::TargetPropertyId(TargetProperty::TRANSFORM));
+  spinner_model->set_iterations(std::numeric_limits<double>::infinity());
+  spinner_anim->AddKeyframeModel(std::move(spinner_model));
 
   pending_tree->property_trees()->set_needs_rebuild(false);
   UpdateDrawProperties(pending_tree);
@@ -2728,6 +2757,9 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
        PrepareTilesWithoutTileTaskManagerPreservesPendingCheckerInvalidations) {
   const gfx::Size kViewportSize(1920, 1080);
   const gfx::Size kShelfSize(640, 360);
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(1));
+  host_impl()->SetDirectTileCacheHoldoffTickClockForTesting(&clock);
   host_impl()->active_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
 
   const PaintImage::Id image_id = PaintImage::GetNextId();
@@ -2766,7 +2798,8 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
 
   // Animate while decoding so the decoded checker image stays queued in
-  // images_pending_invalidation() instead of draining immediately.
+  // images_pending_invalidation() instead of draining immediately once the
+  // 750 ms animation decode pause expires.
   GetTransformNode(layer)->has_potential_animation = true;
   SetLocalTransformChanged(layer);
   UpdateDrawProperties(tree);
@@ -2774,6 +2807,8 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   host_impl()->PrepareTiles();
   task_graph_runner()->RunTasksUntilIdleForTest();
   host_impl()->tile_manager()->PrepareToDraw();
+  clock.Advance(AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration);
+  host_impl()->tile_manager()->ResumeAsyncCheckerDecodesIfPauseExpired();
   base::RunLoop().RunUntilIdle();
   ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
 
@@ -3064,20 +3099,28 @@ class RecordingHostImplClient : public FakeLayerTreeHostImplClient {
     ++prepare_tiles_requests_;
   }
   void SetNeedsRedrawOnImplThread() override { ++redraw_requests_; }
+  void SetNeedsOneBeginImplFrameOnImplThread() override {
+    ++begin_impl_frame_requests_;
+  }
   bool IsInsideDraw() override { return is_inside_draw_; }
 
   void set_is_inside_draw(bool value) { is_inside_draw_ = value; }
   void reset_counts() {
     prepare_tiles_requests_ = 0;
     redraw_requests_ = 0;
+    begin_impl_frame_requests_ = 0;
   }
   size_t prepare_tiles_requests() const { return prepare_tiles_requests_; }
   size_t redraw_requests() const { return redraw_requests_; }
+  size_t begin_impl_frame_requests() const {
+    return begin_impl_frame_requests_;
+  }
 
  private:
   bool is_inside_draw_ = false;
   size_t prepare_tiles_requests_ = 0;
   size_t redraw_requests_ = 0;
+  size_t begin_impl_frame_requests_ = 0;
 };
 
 class CobaltDirectPictureQuadDeferredTimerTest
@@ -3907,7 +3950,7 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   local_host.PrepareTiles();
   local_graph_runner.RunTasksUntilIdleForTest();
   local_host.tile_manager()->PrepareToDraw();
-  runner->RunUntilIdle();
+  runner->FastForwardBy(AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration);
   ASSERT_TRUE(local_host.tile_manager()->HasPendingCheckerInvalidations());
 
   GetTransformNode(active)->has_potential_animation = false;
@@ -3970,7 +4013,8 @@ TEST_F(CobaltDirectPictureQuadDeferredTimerTest,
   host_impl()->PrepareTiles();
   task_graph_runner()->RunTasksUntilIdleForTest();
   host_impl()->tile_manager()->PrepareToDraw();
-  mock_task_runner_->RunUntilIdle();
+  mock_task_runner_->FastForwardBy(
+      AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration);
 
   const DirectTilingController* controller =
       host_impl()->direct_tiling_controller_for_testing();
@@ -4642,7 +4686,11 @@ TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
   host_impl()->PrepareTiles();
   task_graph_runner()->RunTasksUntilIdleForTest();
   host_impl()->tile_manager()->PrepareToDraw();
-  mock_task_runner_->RunUntilIdle();
+  mock_task_runner_->FastForwardBy(
+      AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration);
+  // Refresh holdoff while animation is still active so a full 1000 ms holdoff
+  // window begins once the decoded thumbnail enters pending invalidation.
+  host_impl()->PrepareTiles();
 
   const DirectTilingController* controller =
       host_impl()->direct_tiling_controller_for_testing();
@@ -4686,6 +4734,810 @@ TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
   EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
   EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
   EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+}
+
+// Verifies the user experience when scrolling through YouTube TV shelves with
+// cold thumbnails while a finite scroll animation runs: active finite
+// animations pause new async image decode dispatch and arm a 750 ms safety
+// timer so background decodes do not contend with animation frames, repeated
+// animation frames never extend the 750 ms cap, the safety timer automatically
+// resumes decodes at 750 ms if animation continues, and settling the animation
+// early immediately unpauses and cancels the timer.
+TEST_F(CobaltDirectPictureQuadDeferredTimerTest,
+       ActiveFiniteAnimationPausesAsyncDecodesAndSafetyTimerResumesAt750Ms) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kSize(640, 360);
+  auto make_thumb_raster = [&]() {
+    PaintImage thumb =
+        PaintImageBuilder::WithDefault()
+            .set_id(PaintImage::GetNextId())
+            .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    FakeRecordingSource recording(kSize);
+    recording.add_draw_image(thumb, gfx::Point(0, 0));
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  };
+
+  SetupPendingTree(make_thumb_raster());
+  pending_layer()->SetBounds(kSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  TransformNode& node = CreateTransformNode(pending_layer());
+  node.has_potential_animation = true;
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  // Part 1: PrepareTiles during active finite animation pauses async decodes
+  // and arms the 750 ms safety timer without dispatching the decode.
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+
+  EXPECT_TRUE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  EXPECT_TRUE(controller->is_async_decode_pause_timer_armed_for_testing());
+  EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // Advancing 400 ms with another PrepareTiles does not extend the 750 ms cap.
+  mock_task_runner_->FastForwardBy(base::Milliseconds(400));
+  host_impl()->active_tree()->set_needs_update_tiles();
+  host_impl()->PrepareTiles();
+  mock_task_runner_->RunUntilIdle();
+  EXPECT_TRUE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  EXPECT_EQ(base::Milliseconds(350),
+            host_impl()->tile_manager()->RemainingAsyncCheckerDecodePause());
+  EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // At 750 ms, the safety timer fires and dispatches the queued decode even
+  // though the animation is still active.
+  mock_task_runner_->FastForwardBy(base::Milliseconds(350));
+  EXPECT_FALSE(controller->is_async_decode_pause_timer_armed_for_testing());
+  EXPECT_FALSE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  EXPECT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // Drain and settle the first thumbnail before testing early unpause.
+  GetTransformNode(active_layer())->has_potential_animation = false;
+  SetLocalTransformChanged(active_layer());
+  UpdateDrawProperties(host_impl()->active_tree());
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+  ASSERT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // Part 2: Starting a new animation pauses a second thumbnail, and stopping
+  // the animation early immediately unpauses and cancels the safety timer.
+  SetupPendingTree(make_thumb_raster());
+  pending_layer()->SetBounds(kSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  GetTransformNode(pending_layer())->has_potential_animation = true;
+  SetLocalTransformChanged(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+  ASSERT_TRUE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  ASSERT_TRUE(controller->is_async_decode_pause_timer_armed_for_testing());
+  ASSERT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  GetTransformNode(active_layer())->has_potential_animation = false;
+  SetLocalTransformChanged(active_layer());
+  UpdateDrawProperties(host_impl()->active_tree());
+  host_impl()->UpdateAnimationState(/*start_ready_animations=*/true);
+  mock_task_runner_->RunUntilIdle();
+
+  EXPECT_FALSE(host_impl()->tile_manager()->IsAsyncCheckerDecodesPaused());
+  EXPECT_FALSE(controller->is_async_decode_pause_timer_armed_for_testing());
+  EXPECT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+}
+
+// Verifies the user experience when three decoded thumbnails finish together on
+// a stationary YouTube TV browse screen with no active animation:
+// DirectTilingController batches all pending direct-picture settles in a single
+// frame instead of dripping one per VSync, avoiding extra sequential compositor
+// frames while the page is idle.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       SettledDirectPictureImagesBatchInOneFrameWhenStatic) {
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  const viz::BeginFrameArgs frame_1_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks());
+  local_host.WillBeginImplFrame(frame_1_args);
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(640, 360);
+  auto make_thumb_raster = [&](PaintImage::Id id) {
+    PaintImage thumb =
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    FakeRecordingSource recording(kSize);
+    recording.add_draw_image(thumb, gfx::Point(0, 0));
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  };
+
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending->set_source_frame_number(1);
+  auto* pending_1 = AddLayer<FakePictureLayerImpl>(
+      pending, make_thumb_raster(PaintImage::GetNextId()));
+  pending_1->SetBounds(kSize);
+  pending_1->SetDrawsContent(true);
+  pending_1->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  SetupRootProperties(pending_1);
+  CreateTransformNode(pending_1);
+  CreateEffectNode(pending_1);
+
+  auto* pending_2 = AddLayer<FakePictureLayerImpl>(
+      pending, make_thumb_raster(PaintImage::GetNextId()));
+  pending_2->SetBounds(kSize);
+  pending_2->SetDrawsContent(true);
+  pending_2->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CopyProperties(pending_1, pending_2);
+
+  auto* pending_3 = AddLayer<FakePictureLayerImpl>(
+      pending, make_thumb_raster(PaintImage::GetNextId()));
+  pending_3->SetBounds(kSize);
+  pending_3->SetDrawsContent(true);
+  pending_3->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CopyProperties(pending_1, pending_3);
+
+  const int layer_1_id = pending_1->id();
+  const int layer_2_id = pending_2->id();
+  const int layer_3_id = pending_3->id();
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  auto* layer_1 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_1_id));
+  auto* layer_2 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_2_id));
+  auto* layer_3 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_3_id));
+  layer_1->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  layer_2->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  layer_3->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+
+  recording_client.set_is_commit_pending(true);
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  ASSERT_EQ(3u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+  recording_client.set_is_commit_pending(false);
+
+  layer_1->ResetChangeTracking();
+  layer_2->ResetChangeTracking();
+  layer_3->ResetChangeTracking();
+  recording_client.reset_counts();
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+
+  EXPECT_FALSE(local_host.tile_manager()->HasPendingCheckerInvalidations());
+  EXPECT_FALSE(local_host.direct_tiling_controller_for_testing()
+                   ->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_EQ(0u, recording_client.begin_impl_frame_requests());
+  EXPECT_FALSE(layer_1->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(layer_2->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(layer_3->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(local_host.tile_manager()
+                   ->checker_image_tracker()
+                   .has_locked_decodes_for_testing());
+
+  local_host.DidFinishImplFrame(frame_1_args);
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
+}
+
+// Verifies the user experience when three decoded thumbnails finish together
+// while an unrelated finite animation is active on a YouTube TV browse screen:
+// DirectTilingController drains at most one settled image per BeginImplFrame,
+// requests one follow-up BeginImplFrame while more images remain, ignores
+// mid-frame PrepareTiles and decode-complete notifications until the next
+// BeginImplFrame arrives, and stops requesting BeginImplFrames once the final
+// image settles.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       SettledDirectPictureImagesDrainOnePerBeginImplFrame) {
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  const viz::BeginFrameArgs frame_1_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks());
+  local_host.WillBeginImplFrame(frame_1_args);
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(640, 360);
+  auto make_thumb_raster = [&](PaintImage::Id id) {
+    PaintImage thumb =
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    FakeRecordingSource recording(kSize);
+    recording.add_draw_image(thumb, gfx::Point(0, 0));
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  };
+
+  const PaintImage::Id id_1 = PaintImage::GetNextId();
+  const PaintImage::Id id_2 = PaintImage::GetNextId();
+  const PaintImage::Id id_3 = PaintImage::GetNextId();
+
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending->set_source_frame_number(1);
+  auto* pending_1 =
+      AddLayer<FakePictureLayerImpl>(pending, make_thumb_raster(id_1));
+  pending_1->SetBounds(kSize);
+  pending_1->SetDrawsContent(true);
+  pending_1->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int layer_1_id = pending_1->id();
+  SetupRootProperties(pending_1);
+  CreateTransformNode(pending_1);
+  CreateEffectNode(pending_1);
+
+  auto* pending_2 =
+      AddLayer<FakePictureLayerImpl>(pending, make_thumb_raster(id_2));
+  pending_2->SetBounds(kSize);
+  pending_2->SetDrawsContent(true);
+  pending_2->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int layer_2_id = pending_2->id();
+  CopyProperties(pending_1, pending_2);
+
+  auto* pending_3 =
+      AddLayer<FakePictureLayerImpl>(pending, make_thumb_raster(id_3));
+  pending_3->SetBounds(kSize);
+  pending_3->SetDrawsContent(true);
+  pending_3->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int layer_3_id = pending_3->id();
+  CopyProperties(pending_1, pending_3);
+
+  // Add an unrelated animating layer so HasAnyActiveTreeAnimationForDirectMode
+  // is true while the three static thumbnail layers remain eligible for direct
+  // settlement.
+  auto* pending_anim = AddLayer<FakePictureLayerImpl>(
+      pending, CreateNonSolidRasterSource(gfx::Size(100, 100)));
+  pending_anim->SetBounds(gfx::Size(100, 100));
+  pending_anim->SetDrawsContent(true);
+  pending_anim->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CopyProperties(pending_1, pending_anim);
+  TransformNode& anim_node = CreateTransformNode(pending_anim);
+  anim_node.has_potential_animation = true;
+
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  auto* layer_1 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_1_id));
+  auto* layer_2 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_2_id));
+  auto* layer_3 = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(layer_3_id));
+  ASSERT_NE(nullptr, layer_1);
+  ASSERT_NE(nullptr, layer_2);
+  ASSERT_NE(nullptr, layer_3);
+  layer_1->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  layer_2->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  layer_3->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+
+  const DirectTilingController* controller =
+      local_host.direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  // Decode all three thumbnails while CommitPending defers draining so all
+  // three land in images_pending_invalidation() simultaneously.
+  // Fast-forward past the 750 ms async decode pause safety cap so the three
+  // thumbnails decode while the unrelated animation stays active.
+  recording_client.set_is_commit_pending(true);
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->FastForwardBy(base::Milliseconds(750));
+  ASSERT_EQ(3u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+  recording_client.set_is_commit_pending(false);
+
+  // Frame 1: PrepareTiles drains only image 1, schedules one BeginImplFrame,
+  // and damages only layer_1.
+  layer_1->ResetChangeTracking();
+  layer_2->ResetChangeTracking();
+  layer_3->ResetChangeTracking();
+  recording_client.reset_counts();
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+
+  EXPECT_EQ(2u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+  EXPECT_TRUE(controller->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_EQ(1u, recording_client.begin_impl_frame_requests());
+  EXPECT_FALSE(layer_1->GetDamageRect().IsEmpty());
+  EXPECT_TRUE(layer_2->GetDamageRect().IsEmpty());
+  EXPECT_TRUE(layer_3->GetDamageRect().IsEmpty());
+
+  // Mid-frame PrepareTiles and decode-complete notifications cannot bypass the
+  // 1-image/VSync cap before the next WillBeginImplFrame().
+  recording_client.reset_counts();
+  local_host.RequestImplSideInvalidationForCheckerImagedTiles();
+  EXPECT_EQ(0u, recording_client.prepare_tiles_requests());
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  EXPECT_EQ(2u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+  EXPECT_TRUE(layer_2->GetDamageRect().IsEmpty());
+  EXPECT_TRUE(layer_3->GetDamageRect().IsEmpty());
+
+  // Frame 2: WillBeginImplFrame clears the latch and schedules PrepareTiles,
+  // draining only image 2 and damaging only layer_2.
+  local_host.DidFinishImplFrame(frame_1_args);
+  layer_1->ResetChangeTracking();
+  layer_2->ResetChangeTracking();
+  layer_3->ResetChangeTracking();
+  recording_client.reset_counts();
+  const viz::BeginFrameArgs frame_2_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 2, runner->NowTicks() + base::Milliseconds(16));
+  local_host.WillBeginImplFrame(frame_2_args);
+  EXPECT_FALSE(controller->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_GT(recording_client.prepare_tiles_requests(), 0u);
+
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  EXPECT_EQ(1u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+  EXPECT_TRUE(controller->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_EQ(1u, recording_client.begin_impl_frame_requests());
+  EXPECT_TRUE(layer_1->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(layer_2->GetDamageRect().IsEmpty());
+  EXPECT_TRUE(layer_3->GetDamageRect().IsEmpty());
+
+  // Frame 3: WillBeginImplFrame + PrepareTiles drains the final image 3 and
+  // stops requesting follow-up BeginImplFrames.
+  local_host.DidFinishImplFrame(frame_2_args);
+  layer_1->ResetChangeTracking();
+  layer_2->ResetChangeTracking();
+  layer_3->ResetChangeTracking();
+  recording_client.reset_counts();
+  const viz::BeginFrameArgs frame_3_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 3, runner->NowTicks() + base::Milliseconds(32));
+  local_host.WillBeginImplFrame(frame_3_args);
+  EXPECT_FALSE(controller->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_GT(recording_client.prepare_tiles_requests(), 0u);
+
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  local_host.DidFinishImplFrame(frame_3_args);
+  EXPECT_FALSE(local_host.tile_manager()->HasPendingCheckerInvalidations());
+  EXPECT_FALSE(controller->has_pending_checker_drain_next_frame_for_testing());
+  EXPECT_EQ(0u, recording_client.begin_impl_frame_requests());
+  EXPECT_FALSE(local_host.tile_manager()
+                   ->checker_image_tracker()
+                   .has_locked_decodes_for_testing());
+  EXPECT_TRUE(layer_1->GetDamageRect().IsEmpty());
+  EXPECT_TRUE(layer_2->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(layer_3->GetDamageRect().IsEmpty());
+
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
+}
+
+// Verifies the user experience when scrolling away from a YouTube TV shelf
+// whose cold thumbnails just finished decoding while a commit was in flight:
+// activating the new sync tree prunes pending checker invalidations for images
+// no longer referenced by either the active or pending tree and keeps pending
+// invalidations for images still on screen.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       PrunesUnreferencedPendingCheckerInvalidationsOnSyncTreeActivation) {
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  const viz::BeginFrameArgs frame_1_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks());
+  local_host.WillBeginImplFrame(frame_1_args);
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(640, 360);
+  auto make_thumb_raster = [&](PaintImage::Id id) {
+    PaintImage thumb =
+        PaintImageBuilder::WithDefault()
+            .set_id(id)
+            .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    FakeRecordingSource recording(kSize);
+    recording.add_draw_image(thumb, gfx::Point(0, 0));
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  };
+
+  const PaintImage::Id kept_id = PaintImage::GetNextId();
+  const PaintImage::Id dropped_id = PaintImage::GetNextId();
+
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending->set_source_frame_number(1);
+  auto* pending_kept =
+      AddLayer<FakePictureLayerImpl>(pending, make_thumb_raster(kept_id));
+  pending_kept->SetBounds(kSize);
+  pending_kept->SetDrawsContent(true);
+  pending_kept->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int kept_layer_id = pending_kept->id();
+  SetupRootProperties(pending_kept);
+  CreateTransformNode(pending_kept);
+  CreateEffectNode(pending_kept);
+
+  auto* pending_dropped =
+      AddLayer<FakePictureLayerImpl>(pending, make_thumb_raster(dropped_id));
+  pending_dropped->SetBounds(kSize);
+  pending_dropped->SetDrawsContent(true);
+  pending_dropped->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int dropped_layer_id = pending_dropped->id();
+  CopyProperties(pending_kept, pending_dropped);
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(kept_layer_id))
+      ->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(dropped_layer_id))
+      ->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+
+  recording_client.set_is_commit_pending(true);
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  ASSERT_EQ(2u, local_host.tile_manager()
+                    ->checker_image_tracker()
+                    .images_pending_invalidation()
+                    .size());
+
+  // Activate a replacement sync tree that no longer draws dropped_id.
+  local_host.CreatePendingTree();
+  LayerTreeImpl* next_pending = local_host.pending_tree();
+  next_pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  next_pending->set_source_frame_number(2);
+  auto* next_dropped = static_cast<FakePictureLayerImpl*>(
+      next_pending->LayerById(dropped_layer_id));
+  ASSERT_NE(nullptr, next_dropped);
+  next_dropped->SetDrawsContent(false);
+  UpdateDrawProperties(next_pending);
+  recording_client.set_is_commit_pending(false);
+  local_host.ActivateSyncTree();
+
+  const PaintImageIdFlatSet& remaining = local_host.tile_manager()
+                                             ->checker_image_tracker()
+                                             .images_pending_invalidation();
+  EXPECT_EQ(1u, remaining.size());
+  EXPECT_TRUE(remaining.contains(kept_id));
+  EXPECT_FALSE(remaining.contains(dropped_id));
+
+  local_host.DidFinishImplFrame(frame_1_args);
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
+}
+
+// Verifies the user experience during repeated DPAD keypresses on YouTube TV:
+// decoded thumbnails are held back for a 500 ms post-input quiet window and
+// flush promptly once input pauses (rather than waiting the full 1500 ms
+// deferral cap), while sustained input re-arms the quiet window up to the
+// 1500 ms max deferral cap so thumbnails are never starved indefinitely.
+TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
+       PostInputQuietWindowDefersAndFlushesAt500MsBoundedByMaxDeferral) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kSize(640, 360);
+  auto make_thumb_raster = [&]() {
+    PaintImage thumb =
+        PaintImageBuilder::WithDefault()
+            .set_id(PaintImage::GetNextId())
+            .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+            .set_animation_type(PaintImage::AnimationType::kStatic)
+            .set_completion_state(PaintImage::CompletionState::kDone)
+            .TakePaintImage();
+    FakeRecordingSource recording(kSize);
+    recording.add_draw_image(thumb, gfx::Point(0, 0));
+    recording.Rerecord();
+    return base::MakeRefCounted<FakeRasterSource>(recording);
+  };
+
+  SetupPendingTree(make_thumb_raster());
+  pending_layer()->SetBounds(kSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  // Part 1: Single keypress defers settle for 500 ms and flushes promptly at
+  // 500 ms (before the 1500 ms max deferral cap).
+  host_impl()->NotifyInputEvent(/*is_fling=*/false);
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+
+  ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+  EXPECT_TRUE(controller->is_checker_invalidation_timer_armed_for_testing());
+  EXPECT_TRUE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(499));
+  EXPECT_TRUE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+  EXPECT_TRUE(controller->is_checker_invalidation_timer_armed_for_testing());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(1));
+  EXPECT_FALSE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+  EXPECT_FALSE(controller->is_checker_invalidation_timer_armed_for_testing());
+  EXPECT_TRUE(host_impl()->prepare_tiles_needed());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+  ASSERT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // Part 2: Continuous keypresses every 300 ms keep deferring until the 1500 ms
+  // max deferral cap expires.
+  SetupPendingTree(make_thumb_raster());
+  pending_layer()->SetBounds(kSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->NotifyInputEvent(/*is_fling=*/false);
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+  ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  for (int i = 0; i < 4; ++i) {
+    mock_task_runner_->FastForwardBy(base::Milliseconds(300));
+    host_impl()->NotifyInputEvent(/*is_fling=*/false);
+    EXPECT_TRUE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+  }
+  mock_task_runner_->FastForwardBy(base::Milliseconds(299));
+  EXPECT_TRUE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(1));
+  EXPECT_FALSE(controller->HasActiveAnimationForDirectCheckerInvalidation());
+  EXPECT_TRUE(host_impl()->prepare_tiles_needed());
+}
+
+// Verifies the user experience when the post-animation holdoff timer expires
+// shortly after a new DPAD keypress: holdoff expiry is deferred through the
+// 500 ms post-input quiet window so textures are not torn down mid-navigation,
+// while remaining capped at max_holdoff_until_ (2x holdoff) so continuous input
+// cannot pin textures indefinitely.
+TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
+       HoldoffExpiryDefersOnRecentInputBoundedByMaxHoldoff) {
+  const gfx::Size kViewportSize(1920, 1080);
+  SetupPendingTree(CreateNonSolidRasterSource(gfx::Size(200, 100)));
+  pending_layer()->SetBounds(gfx::Size(200, 100));
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  TransformNode& node = CreateTransformNode(pending_layer());
+  node.has_potential_animation = true;
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  host_impl()->PrepareTiles();
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+
+  // Stop the animation; holdoff expires at t0 + 1000 ms, max at t0 + 2000 ms.
+  GetTransformNode(active_layer())->has_potential_animation = false;
+  SetLocalTransformChanged(active_layer());
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  // Input at t0 + 900 ms defers holdoff expiry from t0 + 1000 ms to t0 + 1400.
+  mock_task_runner_->FastForwardBy(base::Milliseconds(900));
+  host_impl()->NotifyInputEvent(/*is_fling=*/false);
+  mock_task_runner_->FastForwardBy(base::Milliseconds(100));
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(controller->is_holdoff_timer_armed_for_testing());
+
+  // Further inputs at t0 + 1300 ms and t0 + 1700 ms keep deferring holdoff up
+  // to max_holdoff_until_ (t0 + 2000 ms), after which it expires.
+  mock_task_runner_->FastForwardBy(base::Milliseconds(300));
+  host_impl()->NotifyInputEvent(/*is_fling=*/false);
+  mock_task_runner_->FastForwardBy(base::Milliseconds(100));
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(300));
+  host_impl()->NotifyInputEvent(/*is_fling=*/false);
+  mock_task_runner_->FastForwardBy(base::Milliseconds(299));
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(1));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
 }
 
 }  // namespace

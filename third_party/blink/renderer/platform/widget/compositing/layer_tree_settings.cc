@@ -336,6 +336,19 @@ cc::ManagedMemoryPolicy GetGpuMemoryPolicy(
   return actual;
 }
 
+#if BUILDFLAG(IS_COBALT)
+size_t GetCobaltAsyncImageDecodeWorkerCount(int requested_workers,
+                                            int num_processors) {
+  constexpr int kMaxWorkers =
+      static_cast<int>(cc::kMaxConcurrentCobaltImageDecodes);
+  const int auto_workers = std::clamp(num_processors / 2, 1, kMaxWorkers);
+  const int effective_workers =
+      requested_workers > 0 ? std::clamp(requested_workers, 1, kMaxWorkers)
+                            : auto_workers;
+  return static_cast<size_t>(effective_workers);
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 // static
 cc::LayerTreeSettings GenerateLayerTreeSettings(
     bool is_threaded,
@@ -853,30 +866,22 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
     // Checker images >= min_image_bytes_to_checker (default 128 kB, such as
     // >= 320x180 and 640x360 shelf video thumbnails, while keeping <= 176x176
     // channel avatars and UI icons synchronous). When max_workers is 0
-    // (default), cap concurrent image decode workers to half the CPU cores
-    // clamped to [1, kMaxConcurrentCobaltImageDecodes]. On 1-3 core devices
-    // (or when max_workers == 1), the cap is 1, leaving
-    // allow_parallel_image_worker_tasks inert in TileManager so only the async
-    // checkering policy applies.
+    // (default), use 1 worker on devices with <= 4 CPU cores and half the CPU
+    // cores clamped to [1, kMaxConcurrentCobaltImageDecodes] on > 4 cores. When
+    // effective_workers == 1, allow_parallel_image_worker_tasks remains inert
+    // in TileManager so only the async checkering policy applies.
     const int min_bytes_to_checker = std::max(
         0, base::features::kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker
                .Get());
-    constexpr int kMaxWorkers =
-        static_cast<int>(cc::kMaxConcurrentCobaltImageDecodes);
-    const int requested_workers =
-        base::features::kCobaltDirectTilingAsyncImageDecodeMaxWorkers.Get();
-    const int effective_workers =
-        requested_workers > 0
-            ? std::clamp(requested_workers, 1, kMaxWorkers)
-            : std::clamp(base::SysInfo::NumberOfProcessors() / 2, 1,
-                         kMaxWorkers);
     settings.min_image_bytes_to_checker =
         static_cast<size_t>(min_bytes_to_checker);
     settings.only_checker_images_with_gpu_raster = true;
     settings.checker_images_without_async_hint = true;
     settings.allow_parallel_image_worker_tasks = true;
     settings.max_concurrent_image_decodes =
-        static_cast<size_t>(effective_workers);
+        GetCobaltAsyncImageDecodeWorkerCount(
+            base::features::kCobaltDirectTilingAsyncImageDecodeMaxWorkers.Get(),
+            base::SysInfo::NumberOfProcessors());
   }
 #endif
 

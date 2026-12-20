@@ -40,6 +40,9 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <limits>
+
+#include "base/functional/function_ref.h"
 #include "components/viz/common/quads/cobalt_direct_picture_payload.h"
 #include "components/viz/common/quads/picture_draw_quad.h"
 #endif
@@ -171,12 +174,30 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
     return checker_image_tracker_
         .HasImagesOnCurrentSyncTreePendingActivation();
   }
-  PaintImageIdFlatSet TakePendingCheckerInvalidationsForDirectPicture() {
-    return checker_image_tracker_.TakePendingInvalidationsForDirectPicture();
+  PaintImageIdFlatSet TakePendingCheckerInvalidationsForDirectPicture(
+      size_t max_count = std::numeric_limits<size_t>::max()) {
+    return checker_image_tracker_.TakePendingInvalidationsForDirectPicture(
+        max_count);
   }
   void ReleaseDirectPictureSettledCheckerDecodes(
       const PaintImageIdFlatSet& settled_images) {
     checker_image_tracker_.ReleaseDirectPictureSettledDecodes(settled_images);
+  }
+  void PruneUnreferencedPendingCheckerInvalidations(
+      base::FunctionRef<bool(PaintImage::Id)> is_referenced) {
+    checker_image_tracker_.PruneUnreferencedPendingInvalidations(is_referenced);
+  }
+  void SetAsyncCheckerDecodesPaused(bool paused) {
+    checker_image_tracker_.SetAsyncDecodesPaused(paused);
+  }
+  void ResumeAsyncCheckerDecodesIfPauseExpired() {
+    checker_image_tracker_.ResumeAsyncDecodesIfPauseExpired();
+  }
+  bool IsAsyncCheckerDecodesPaused() const {
+    return checker_image_tracker_.IsAsyncDecodePaused();
+  }
+  base::TimeDelta RemainingAsyncCheckerDecodePause() const {
+    return checker_image_tracker_.RemainingAsyncDecodePause();
   }
   bool HasPendingDirectPictureImageUpdates() const;
   const cobalt::DirectPictureTileCoordinator*

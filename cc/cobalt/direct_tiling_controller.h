@@ -80,6 +80,7 @@ class CC_EXPORT DirectTilingController {
   void ExtendActiveHoldoff();
   void CancelHoldoff(bool mark_tiles_dirty,
                      bool cancel_checker_deferral = false);
+  void NotifyInputActivity();
   void OnHoldoffTimerFired();
   void InvalidateTreeScanCache() const;
 
@@ -97,6 +98,7 @@ class CC_EXPORT DirectTilingController {
   bool DeferDirectPictureRedrawIfNeeded();
   void OnActivateSyncTree(bool had_pending_commit);
   void OnBeginMainFrameAborted();
+  void OnWillBeginImplFrame();
 
   void SetHoldoffTickClockForTesting(const base::TickClock* tick_clock);
   bool is_holdoff_active_for_testing() const {
@@ -115,6 +117,12 @@ class CC_EXPORT DirectTilingController {
   bool is_post_abort_flush_armed_for_testing() const {
     return post_abort_flush_armed_;
   }
+  bool is_async_decode_pause_timer_armed_for_testing() const {
+    return async_decode_pause_timer_armed_;
+  }
+  bool has_pending_checker_drain_next_frame_for_testing() const {
+    return pending_checker_drain_next_frame_;
+  }
   size_t tree_scan_count_for_testing() const { return tree_scan_count_; }
 
  private:
@@ -125,6 +133,10 @@ class CC_EXPORT DirectTilingController {
   void ScheduleCheckerInvalidationDeferralTimerIfNeeded();
   void CancelCheckerInvalidationDeferralTimer();
   void OnCheckerInvalidationDeferralTimerFired();
+  void UpdateAsyncDecodePauseState();
+  void ScheduleAsyncDecodePauseTimer(base::TimeDelta delay);
+  void CancelAsyncDecodePauseTimer();
+  void OnAsyncDecodePauseTimerFired();
   void ApplyDirectPictureImageUpdates(const PaintImageIdFlatSet& updated_images,
                                       bool allow_redraw);
   void OnPostAbortFlush();
@@ -134,11 +146,15 @@ class CC_EXPORT DirectTilingController {
       base::DefaultTickClock::GetInstance();
   base::TimeTicks holdoff_until_;
   base::TimeTicks max_holdoff_until_;
+  base::TimeTicks last_input_activity_;
   bool timer_armed_ = false;
   bool deferred_holdoff_expiry_ = false;
   base::CancelableOnceClosure holdoff_closure_;
   bool checker_invalidation_timer_armed_ = false;
   base::CancelableOnceClosure checker_invalidation_deferral_closure_;
+  bool async_decode_pause_timer_armed_ = false;
+  base::CancelableOnceClosure async_decode_pause_closure_;
+  bool pending_checker_drain_next_frame_ = false;
   bool deferred_direct_picture_redraw_ = false;
   PaintImageIdFlatSet deferred_updated_direct_images_;
   bool post_abort_flush_armed_ = false;
