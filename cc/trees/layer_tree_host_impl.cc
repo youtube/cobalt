@@ -855,8 +855,17 @@ void LayerTreeHostImpl::UpdateSyncTreeAfterCommitOrImplSideInvalidation() {
   // InvalidateRasterInducingScroll is performed since those update whether an
   // image should be animated based on its visibility and the updated data for
   // the image from the main frame.
+#if BUILDFLAG(IS_COBALT)
+  PaintImageIdFlatSet images_to_invalidate;
+  if (!direct_tiling_controller_ ||
+      !direct_tiling_controller_->ShouldDeferCheckerInvalidationsOnSyncTree(
+          sync_tree())) {
+    images_to_invalidate = tile_manager_.TakeImagesToInvalidateOnSyncTree();
+  }
+#else
   PaintImageIdFlatSet images_to_invalidate =
       tile_manager_.TakeImagesToInvalidateOnSyncTree();
+#endif
 
   const auto& animated_images =
       image_animation_controller_.AnimateForSyncTree(CurrentBeginFrameArgs());
@@ -2253,7 +2262,8 @@ void LayerTreeHostImpl::NotifyTileStateChanged(const Tile* tile,
   if (!client_->IsInsideDraw() && tile->required_for_draw()) {
 #if BUILDFLAG(IS_COBALT)
     if (direct_tiling_controller_ &&
-        tile->draw_info().mode() == TileDrawInfo::PICTURE_QUAD_MODE &&
+        (tile->draw_info().mode() == TileDrawInfo::PICTURE_QUAD_MODE ||
+         tile->draw_info().mode() == TileDrawInfo::RESOURCE_MODE) &&
         direct_tiling_controller_->DeferDirectPictureRedrawIfNeeded()) {
       return;
     }

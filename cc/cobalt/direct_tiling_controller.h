@@ -42,13 +42,13 @@ class LayerTreeImpl;
 namespace cobalt {
 
 // Owns Cobalt's configurable direct-tiling burst holdoff timer
-// (LayerTreeSettings::direct_picture_quad_cache_holdoff, suppressed immediately
-// while an unoccluded video layer is visible), direct-settled checker-image
-// invalidation fast path (bounded by a holdoff-aware max deferral cap),
-// commit-pending deferral of compositor-only redraws and holdoff expiry, and
-// worker-raster GPU SyncToken completion bridge on behalf of LayerTreeHostImpl.
-// Allocated only when LayerTreeSettings::use_direct_picture_quads_when_static
-// is true.
+// (LayerTreeSettings::direct_picture_quad_cache_holdoff, suppressed once
+// stationary while an unoccluded video layer is visible), direct-settled
+// checker-image invalidation fast path (bounded by a holdoff-aware max deferral
+// cap), commit-pending deferral of compositor-only redraws and holdoff expiry,
+// and worker-raster GPU SyncToken completion bridge on behalf of
+// LayerTreeHostImpl. Allocated only when
+// LayerTreeSettings::use_direct_picture_quads_when_static is true.
 class CC_EXPORT DirectTilingController {
  public:
   // Caches per-tree video and animation scan results for the lifetime of a
@@ -90,6 +90,8 @@ class CC_EXPORT DirectTilingController {
                               bool did_prepare_tiles);
 
   bool HasActiveAnimationForDirectCheckerInvalidation() const;
+  bool ShouldDeferCheckerInvalidationsOnSyncTree(
+      const LayerTreeImpl* sync_tree) const;
   bool AffectedActivePictureLayersUseDirectQuads() const;
   void MaybeFlushCheckerImageInvalidation();
 

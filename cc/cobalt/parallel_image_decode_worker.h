@@ -62,6 +62,7 @@ class CC_EXPORT ParallelImageDecodeWorker {
 
   void SetMaxConcurrentTasks(size_t max_concurrent_tasks);
   size_t max_concurrent_tasks_for_testing() const;
+  void SetAllowThreadPoolForTesting(bool allow_thread_pool);
   void SetOnStopWaitingForTesting(base::OnceClosure callback);
 
   static bool IsRequestReadyToRun(
@@ -93,6 +94,7 @@ class CC_EXPORT ParallelImageDecodeWorker {
 
     // Task accounting fields guarded by worker_state->lock.
     size_t max_concurrent_tasks = 1;
+    bool allow_thread_pool = false;
     size_t queued_worker_tasks = 0;
     size_t running_worker_tasks = 0;
     bool stopping = false;
@@ -104,7 +106,9 @@ class CC_EXPORT ParallelImageDecodeWorker {
     ~DispatchState();
   };
 
-  static void WorkerEntry(scoped_refptr<DispatchState> dispatch_state);
+  static bool UseThreadPoolWorkers(const DispatchState& dispatch_state);
+  static void WorkerEntry(scoped_refptr<DispatchState> dispatch_state,
+                          bool drain_queue);
   static bool ProcessNextImageDecodeWithLock(
       ImageController::WorkerState* worker_state,
       DispatchState* dispatch_state);

@@ -23,6 +23,7 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/threading/platform_thread.h"
 #include "base/trace_event/trace_event.h"
 #include "cc/base/completion_event.h"
 
@@ -32,7 +33,10 @@ ParallelImageDecodeWorker::DispatchState::DispatchState(
     ImageController::WorkerState* worker_state_in,
     size_t max_concurrent_tasks_in)
     : worker_state(worker_state_in),
-      max_concurrent_tasks(std::max<size_t>(1u, max_concurrent_tasks_in)) {}
+      max_concurrent_tasks(std::max<size_t>(1u, max_concurrent_tasks_in)),
+      allow_thread_pool(base::PlatformThread::CanChangeThreadType(
+          base::ThreadType::kDefault,
+          base::ThreadType::kBackground)) {}
 
 ParallelImageDecodeWorker::DispatchState::~DispatchState() = default;
 
@@ -74,6 +78,12 @@ size_t ParallelImageDecodeWorker::max_concurrent_tasks_for_testing() const {
   return dispatch_state_->max_concurrent_tasks;
 }
 
+void ParallelImageDecodeWorker::SetAllowThreadPoolForTesting(
+    bool allow_thread_pool) {
+  base::AutoLock hold(worker_state_->lock);
+  dispatch_state_->allow_thread_pool = allow_thread_pool;
+}
+
 void ParallelImageDecodeWorker::SetOnStopWaitingForTesting(
     base::OnceClosure callback) {
   base::AutoLock hold(worker_state_->lock);
@@ -99,6 +109,13 @@ bool ParallelImageDecodeWorker::HasReadyToRunTask() const {
                  ImageController::ImageDecodeRequest>::second);
 }
 
+// static
+bool ParallelImageDecodeWorker::UseThreadPoolWorkers(
+    const DispatchState& dispatch_state) {
+  return dispatch_state.max_concurrent_tasks > 1 &&
+         base::ThreadPoolInstance::Get() && dispatch_state.allow_thread_pool;
+}
+
 void ParallelImageDecodeWorker::ScheduleIfNeeded(
     const scoped_refptr<base::SequencedTaskRunner>& fallback_worker_runner) {
   worker_state_->lock.AssertAcquired();
@@ -114,8 +131,7 @@ void ParallelImageDecodeWorker::ScheduleIfNeeded(
   if (ready_count == 0) {
     return;
   }
-  if (dispatch_state_->max_concurrent_tasks > 1 &&
-      base::ThreadPoolInstance::Get()) {
+  if (UseThreadPoolWorkers(*dispatch_state_)) {
     while ((dispatch_state_->queued_worker_tasks +
             dispatch_state_->running_worker_tasks) <
                dispatch_state_->max_concurrent_tasks &&
@@ -133,7 +149,7 @@ void ParallelImageDecodeWorker::ScheduleIfNeeded(
                base::ThreadPolicy::PREFER_BACKGROUND,
                base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
               base::BindOnce(&ParallelImageDecodeWorker::WorkerEntry,
-                             dispatch_state_))) {
+                             dispatch_state_, /*drain_queue=*/true))) {
         --dispatch_state_->queued_worker_tasks;
         break;
       }
@@ -145,7 +161,8 @@ void ParallelImageDecodeWorker::ScheduleIfNeeded(
     ++dispatch_state_->queued_worker_tasks;
     if (!fallback_worker_runner->PostTask(
             FROM_HERE, base::BindOnce(&ParallelImageDecodeWorker::WorkerEntry,
-                                      dispatch_state_))) {
+                                      dispatch_state_,
+                                      /*drain_queue=*/false))) {
       --dispatch_state_->queued_worker_tasks;
     }
   }
@@ -193,7 +210,8 @@ bool ParallelImageDecodeWorker::ProcessNextWithLock() {
 
 // static
 void ParallelImageDecodeWorker::WorkerEntry(
-    scoped_refptr<DispatchState> dispatch_state) {
+    scoped_refptr<DispatchState> dispatch_state,
+    bool drain_queue) {
   TRACE_EVENT0("cc", "ParallelImageDecodeWorker::WorkerEntry");
 
   ImageController::WorkerState* worker_state = nullptr;
@@ -212,7 +230,7 @@ void ParallelImageDecodeWorker::WorkerEntry(
     DCHECK_GT(dispatch_state->queued_worker_tasks, 0u);
     --dispatch_state->queued_worker_tasks;
     if (!dispatch_state->stopping) {
-      if (dispatch_state->max_concurrent_tasks > 1) {
+      if (drain_queue) {
         while (!dispatch_state->stopping &&
                ProcessNextImageDecodeWithLock(worker_state,
                                               dispatch_state.get())) {

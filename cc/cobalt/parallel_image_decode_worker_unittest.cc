@@ -30,6 +30,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
+#include "base/test/test_simple_task_runner.h"
 #include "base/threading/thread_checker.h"
 #include "base/threading/thread_checker_impl.h"
 #include "base/threading/thread_restrictions.h"
@@ -619,6 +620,84 @@ TEST_F(ParallelImageDecodeWorkerTest,
     CCTestSuite::RunUntilIdle();
     EXPECT_EQ(0, local_cache.number_of_refs());
   }
+}
+
+// Verifies the user experience on hermetic builds where ThreadPool cannot
+// lower worker priority to kBackground (leaving ThreadPool workers at
+// foreground priority): even when max_concurrent_tasks > 1,
+// ParallelImageDecodeWorker routes decodes to the dedicated low-priority
+// fallback runner and processes only one image per posted task so async
+// decode pauses take effect between images without draining the whole queue.
+TEST_F(ParallelImageDecodeWorkerTest,
+       FallsBackToSingleImageTasksOnFallbackRunnerWhenThreadPoolDisallowed) {
+  auto fallback_runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  TestableCache local_cache;
+  auto local_controller = std::make_unique<ImageController>(
+      base::SequencedTaskRunner::GetCurrentDefault(), fallback_runner,
+      base::DoNothing());
+  local_controller->SetImageDecodeCache(&local_cache);
+  local_controller->EnableParallelDecodeWorkers(2u);
+  ASSERT_NE(nullptr, local_controller->parallel_worker_for_testing());
+  local_controller->parallel_worker_for_testing()->SetAllowThreadPoolForTesting(
+      false);
+
+  auto first_task = base::MakeRefCounted<SimpleTask>();
+  auto second_task = base::MakeRefCounted<SimpleTask>();
+  DecodeClient first_client;
+  DecodeClient second_client;
+  base::RunLoop first_loop;
+  base::RunLoop second_loop;
+
+  local_cache.SetTaskToUse(first_task);
+  ImageController::ImageDecodeRequestId first_id =
+      local_controller->QueueImageDecode(
+          image(),
+          base::BindOnce(&DecodeClient::Callback,
+                         base::Unretained(&first_client),
+                         first_loop.QuitClosure()),
+          /*speculative=*/false);
+
+  local_cache.SetTaskToUse(second_task);
+  ImageController::ImageDecodeRequestId second_id =
+      local_controller->QueueImageDecode(
+          image(),
+          base::BindOnce(&DecodeClient::Callback,
+                         base::Unretained(&second_client),
+                         second_loop.QuitClosure()),
+          /*speculative=*/false);
+
+  // Dispatch must target fallback_runner (not base::ThreadPool) with one
+  // queued task for the single-worker fallback path.
+  CCTestSuite::RunUntilIdle();
+  EXPECT_EQ(1u, fallback_runner->NumPendingTasks());
+  EXPECT_FALSE(first_task->has_run());
+  EXPECT_FALSE(second_task->has_run());
+
+  // Running one fallback task must execute only the first image (not drain the
+  // entire queue in an unbounded loop).
+  fallback_runner->RunPendingTasks();
+  EXPECT_TRUE(first_task->has_run());
+  EXPECT_FALSE(second_task->has_run());
+  EXPECT_EQ(0u, fallback_runner->NumPendingTasks());
+
+  // Completing the first decode on the origin sequence schedules the next
+  // single-image task onto fallback_runner.
+  RunOrTimeout(&first_loop);
+  EXPECT_EQ(first_id, first_client.id());
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, first_client.result());
+  EXPECT_EQ(1u, fallback_runner->NumPendingTasks());
+  EXPECT_FALSE(second_task->has_run());
+
+  fallback_runner->RunPendingTasks();
+  EXPECT_TRUE(second_task->has_run());
+  RunOrTimeout(&second_loop);
+  EXPECT_EQ(second_id, second_client.id());
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS,
+            second_client.result());
+
+  local_controller->SetImageDecodeCache(nullptr);
+  local_controller.reset();
+  EXPECT_EQ(0, local_cache.number_of_refs());
 }
 
 }  // namespace
