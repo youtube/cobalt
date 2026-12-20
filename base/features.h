@@ -56,6 +56,15 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltCCImageCacheLimitItems);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltCCImageCacheLimitItemsCount);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltCCImageCacheLimitItemsMbs);
 
+// When enabled, slices libpng progressive decoding into bounded chunks and
+// polls the thread-local Cobalt image decode cancel flag between slices so
+// ImageController::StopWorkerTasks() can abort in-flight PNG decodes promptly
+// without marking the image as permanently failed. Disabled by default for
+// controlled Finch/Mendel A/B experimentation
+// (--enable-features=CobaltCancelablePngDecode).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltCancelablePngDecode);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltCancelablePngDecodeSliceKiB);
+
 // When enabled, gates the GPU memory budget via Finch feature and parameter.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltForceGpuMemAvailable);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltForceGpuMemAvailableMb);

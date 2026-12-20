@@ -636,6 +636,9 @@ wtf_size_t ImageDecoder::FrameBytesAtIndex(wtf_size_t index) const {
 
 bool ImageDecoder::SetFailed() {
   failed_ = true;
+#if BUILDFLAG(IS_COBALT)
+  decode_canceled_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
   return false;
 }
 

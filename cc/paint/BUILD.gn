@@ -167,6 +167,13 @@ cc_component("paint") {
   } else {
     sources += [ "skottie_wrapper_stub.cc" ]
   }
+
+  if (is_cobalt) {
+    sources += [
+      "cobalt_image_decode_cancel.cc",
+      "cobalt_image_decode_cancel.h",
+    ]
+  }
 }
 
 fuzzer_test("paint_op_raster_fuzzer") {

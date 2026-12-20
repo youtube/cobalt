@@ -97,6 +97,16 @@ BASE_FEATURE_PARAM(int,
                    "cc_image_cache_limit_mbs",
                    -1);
 
+BASE_FEATURE(kCobaltCancelablePngDecode,
+             "CobaltCancelablePngDecode",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltCancelablePngDecodeSliceKiB,
+                   &kCobaltCancelablePngDecode,
+                   "CobaltCancelablePngDecode_slice_kib",
+                   64);
+
 BASE_FEATURE(kCobaltForceGpuMemAvailable,
              "CobaltForceGpuMemAvailable",
              FEATURE_DISABLED_BY_DEFAULT);

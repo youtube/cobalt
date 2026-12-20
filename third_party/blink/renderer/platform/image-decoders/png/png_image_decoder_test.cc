@@ -12,6 +12,7 @@
 #include "base/logging.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "png.h"
 #include "skia/buildflags.h"
 #include "skia/rusty_png_feature.h"
@@ -27,6 +28,18 @@
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "third_party/skia/include/private/chromium/SkPMColor.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+
+#include "base/features.h"
+#include "base/memory/raw_ptr.h"
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#include "third_party/blink/renderer/platform/image-decoders/png/png_image_decoder.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkStream.h"
+#include "third_party/skia/include/encode/SkPngEncoder.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 // web_tests/images/resources/png-animated-idat-part-of-animation.png
 // is modified in multiple tests to simulate erroneous PNGs. As a reference,
@@ -1920,6 +1933,235 @@ INSTANTIATE_TEST_SUITE_P(RustDisabled,
 INSTANTIATE_TEST_SUITE_P(RustDisabled,
                          StaticPNGTests,
                          ::testing::Values(RustFeatureState::kRustDisabled));
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// Encodes a deterministic high-entropy PNG larger than 256 KiB so libpng
+// progressive decoding spans multiple 64 KiB cancel-check slices.
+scoped_refptr<SharedBuffer> CreateLargeHighEntropyPng(int width, int height) {
+  SkBitmap bitmap;
+  bitmap.allocPixels(
+      SkImageInfo::Make(width, height, kN32_SkColorType, kOpaque_SkAlphaType));
+  uint32_t state = 0x12345678u;
+  for (int y = 0; y < height; ++y) {
+    uint32_t* row = bitmap.getAddr32(0, y);
+    for (int x = 0; x < width; ++x) {
+      state ^= state << 13;
+      state ^= state >> 17;
+      state ^= state << 5;
+      row[x] = SkColorSetARGB(0xFF, static_cast<U8CPU>(state & 0xFF),
+                              static_cast<U8CPU>((state >> 8) & 0xFF),
+                              static_cast<U8CPU>((state >> 16) & 0xFF));
+    }
+  }
+
+  SkDynamicMemoryWStream stream;
+  SkPngEncoder::Options options;
+  options.fZLibLevel = 1;
+  CHECK(SkPngEncoder::Encode(&stream, bitmap.pixmap(), options));
+  sk_sp<SkData> encoded = stream.detachAsData();
+  return SharedBuffer::Create(base::span<const uint8_t>(
+      static_cast<const uint8_t*>(encoded->data()), encoded->size()));
+}
+
+// SkBitmap::Allocator that records pixel-buffer allocations and optionally
+// flips a cancel flag on the first row allocation during libpng decoding.
+class CancelTriggeringAllocator final : public SkBitmap::Allocator {
+ public:
+  explicit CancelTriggeringAllocator(std::atomic<bool>* cancel_flag)
+      : cancel_flag_(cancel_flag) {}
+
+  bool allocPixelRef(SkBitmap* dst) override {
+    ++alloc_count_;
+    if (cancel_flag_) {
+      cancel_flag_->store(true, std::memory_order_release);
+    }
+    return dst->tryAllocPixels();
+  }
+
+  int alloc_count() const { return alloc_count_; }
+
+ private:
+  raw_ptr<std::atomic<bool>> cancel_flag_;
+  int alloc_count_ = 0;
+};
+
+void ExpectBitmapsPixelEqual(const SkBitmap& expected, const SkBitmap& actual) {
+  ASSERT_FALSE(expected.isNull());
+  ASSERT_FALSE(actual.isNull());
+  ASSERT_EQ(expected.width(), actual.width());
+  ASSERT_EQ(expected.height(), actual.height());
+  for (int y = 0; y < expected.height(); ++y) {
+    for (int x = 0; x < expected.width(); ++x) {
+      ASSERT_EQ(expected.getColor(x, y), actual.getColor(x, y))
+          << "Pixel mismatch at (" << x << ", " << y << ")";
+    }
+  }
+}
+
+std::unique_ptr<PNGImageDecoder> CreateLibpngDecoder(
+    scoped_refptr<SharedBuffer> data) {
+  auto decoder = std::make_unique<PNGImageDecoder>(
+      ImageDecoder::kAlphaNotPremultiplied, ImageDecoder::kDefaultBitDepth,
+      ColorBehavior::kTransformToSRGB, ImageDecoder::kNoDecodedImageByteLimit);
+  decoder->SetData(std::move(data), /*all_data_received=*/true);
+  return decoder;
+}
+
+}  // namespace
+
+// Verifies that when a user navigates away during decoding of a large (>256
+// KiB) PNG thumbnail or hero image, CobaltCancelablePngDecode aborts mid-decode
+// at a 64 KiB slice boundary without returning half-decoded pixels or poisoning
+// the decoder, and that retrying on both the same PNGImageDecoder and a fresh
+// instance produces bit-for-bit identical pixels. Also verifies the disabled
+// feature control completes decoding normally even when the cancel flag flips.
+TEST(PNGImageDecoderCancelTest,
+     CobaltCancelSlicingAbortsMidLargePngWithoutPoisoningRetry) {
+  scoped_refptr<SharedBuffer> png_data = CreateLargeHighEntropyPng(320, 320);
+  ASSERT_GT(png_data->size(), 256u * 1024u);
+
+  // Decode a clean reference bitmap with no cancellation.
+  auto reference_decoder = CreateLibpngDecoder(png_data);
+  const ImageFrame* reference_frame =
+      reference_decoder->DecodeFrameBufferAtIndex(0);
+  ASSERT_TRUE(reference_frame);
+  ASSERT_EQ(reference_frame->GetStatus(), ImageFrame::kFrameComplete);
+  ASSERT_FALSE(reference_decoder->Failed());
+  SkBitmap reference_bitmap = reference_frame->Bitmap();
+
+  for (bool enable_feature : {true, false}) {
+    SCOPED_TRACE(testing::Message() << "enable_feature=" << enable_feature);
+    base::test::ScopedFeatureList feature_list;
+    if (enable_feature) {
+      feature_list.InitAndEnableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    } else {
+      feature_list.InitAndDisableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    }
+
+    auto decoder = CreateLibpngDecoder(png_data);
+    ASSERT_TRUE(decoder->IsSizeAvailable());
+
+    std::atomic<bool> cancel_flag{false};
+    CancelTriggeringAllocator allocator(&cancel_flag);
+    decoder->SetMemoryAllocator(&allocator);
+
+    ImageFrame* frame = nullptr;
+    {
+      cc::ScopedImageDecodeCancelFlag cancel_scope(&cancel_flag);
+      frame = decoder->DecodeFrameBufferAtIndex(0);
+    }
+    decoder->SetMemoryAllocator(nullptr);
+
+    ASSERT_TRUE(frame);
+    // Row 0 ran inside the first slice and flipped cancel_flag in both modes.
+    EXPECT_EQ(allocator.alloc_count(), 1);
+    EXPECT_TRUE(cancel_flag.load(std::memory_order_acquire));
+
+    if (enable_feature) {
+      EXPECT_EQ(frame->GetStatus(), ImageFrame::kFrameEmpty);
+      EXPECT_TRUE(frame->Bitmap().isNull());
+      EXPECT_TRUE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+
+      // Retry on the SAME PNGImageDecoder instance after clearing cancel_flag.
+      cancel_flag.store(false, std::memory_order_release);
+      ImageFrame* retried_frame = decoder->DecodeFrameBufferAtIndex(0);
+      ASSERT_TRUE(retried_frame);
+      EXPECT_EQ(retried_frame->GetStatus(), ImageFrame::kFrameComplete);
+      EXPECT_FALSE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+      ExpectBitmapsPixelEqual(reference_bitmap, retried_frame->Bitmap());
+
+      // Retry on a FRESH PNGImageDecoder instance.
+      auto fresh_decoder = CreateLibpngDecoder(png_data);
+      ImageFrame* fresh_frame = fresh_decoder->DecodeFrameBufferAtIndex(0);
+      ASSERT_TRUE(fresh_frame);
+      EXPECT_EQ(fresh_frame->GetStatus(), ImageFrame::kFrameComplete);
+      EXPECT_FALSE(fresh_decoder->DecodeCanceled());
+      EXPECT_FALSE(fresh_decoder->Failed());
+      ExpectBitmapsPixelEqual(reference_bitmap, fresh_frame->Bitmap());
+    } else {
+      EXPECT_EQ(frame->GetStatus(), ImageFrame::kFrameComplete);
+      EXPECT_FALSE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+      ExpectBitmapsPixelEqual(reference_bitmap, frame->Bitmap());
+    }
+  }
+}
+
+// Verifies that when cancellation is already requested before pixel decoding
+// begins, CobaltCancelablePngDecode aborts immediately with zero decoded rows
+// and zero frame buffer allocations, and retries cleanly on the same decoder.
+// Also verifies the disabled control ignores the pre-set cancel flag.
+TEST(PNGImageDecoderCancelTest,
+     CobaltCancelSlicingBeforeDecodeAbortsZeroRowsAndRetriesCleanly) {
+  scoped_refptr<SharedBuffer> png_data = CreateLargeHighEntropyPng(320, 320);
+  ASSERT_GT(png_data->size(), 256u * 1024u);
+
+  auto reference_decoder = CreateLibpngDecoder(png_data);
+  const ImageFrame* reference_frame =
+      reference_decoder->DecodeFrameBufferAtIndex(0);
+  ASSERT_TRUE(reference_frame);
+  ASSERT_EQ(reference_frame->GetStatus(), ImageFrame::kFrameComplete);
+  SkBitmap reference_bitmap = reference_frame->Bitmap();
+
+  for (bool enable_feature : {true, false}) {
+    SCOPED_TRACE(testing::Message() << "enable_feature=" << enable_feature);
+    base::test::ScopedFeatureList feature_list;
+    if (enable_feature) {
+      feature_list.InitAndEnableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    } else {
+      feature_list.InitAndDisableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    }
+
+    auto decoder = CreateLibpngDecoder(png_data);
+    ASSERT_TRUE(decoder->IsSizeAvailable());
+
+    std::atomic<bool> cancel_flag{true};
+    CancelTriggeringAllocator counting_allocator(/*cancel_flag=*/nullptr);
+    decoder->SetMemoryAllocator(&counting_allocator);
+
+    ImageFrame* frame = nullptr;
+    {
+      cc::ScopedImageDecodeCancelFlag cancel_scope(&cancel_flag);
+      frame = decoder->DecodeFrameBufferAtIndex(0);
+    }
+    ASSERT_TRUE(frame);
+
+    if (enable_feature) {
+      EXPECT_EQ(counting_allocator.alloc_count(), 0);
+      EXPECT_EQ(frame->GetStatus(), ImageFrame::kFrameEmpty);
+      EXPECT_TRUE(frame->Bitmap().isNull());
+      EXPECT_TRUE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+
+      // Retry on the SAME decoder once cancellation is cleared.
+      cancel_flag.store(false, std::memory_order_release);
+      ImageFrame* retried_frame = decoder->DecodeFrameBufferAtIndex(0);
+      ASSERT_TRUE(retried_frame);
+      EXPECT_EQ(counting_allocator.alloc_count(), 1);
+      EXPECT_EQ(retried_frame->GetStatus(), ImageFrame::kFrameComplete);
+      EXPECT_FALSE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+      ExpectBitmapsPixelEqual(reference_bitmap, retried_frame->Bitmap());
+    } else {
+      EXPECT_EQ(counting_allocator.alloc_count(), 1);
+      EXPECT_EQ(frame->GetStatus(), ImageFrame::kFrameComplete);
+      EXPECT_FALSE(decoder->DecodeCanceled());
+      EXPECT_FALSE(decoder->Failed());
+      ExpectBitmapsPixelEqual(reference_bitmap, frame->Bitmap());
+    }
+
+    decoder->SetMemoryAllocator(nullptr);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace blink
