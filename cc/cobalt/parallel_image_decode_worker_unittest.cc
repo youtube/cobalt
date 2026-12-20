@@ -458,6 +458,78 @@ TEST_F(ParallelImageDecodeWorkerTest,
   }
 }
 
+// Verifies the user experience when the GPU context is lost and immediately
+// recreated while a thumbnail decode is running: a stale ImageDecodeCompleted
+// task posted by the pre-reset worker on the origin sequence must not complete
+// or notify the caller for the resumed replacement TileTask while that resumed
+// decode is still executing on a worker thread.
+TEST_F(ParallelImageDecodeWorkerTest,
+       StaleCompletionAfterCacheResetDoesNotCompleteResumedRunningTask) {
+  controller()->EnableParallelDecodeWorkers(4u);
+
+  auto blocking_task = base::MakeRefCounted<BlockingTask>();
+  cache()->SetTaskToUse(blocking_task);
+
+  base::RunLoop resume_loop;
+  int callback_count = 0;
+  ImageController::ImageDecodeRequestId callback_id = 0;
+  ImageController::ImageDecodeResult callback_result =
+      ImageController::ImageDecodeResult::FAILURE;
+  ImageController::ImageDecodeRequestId decode_id =
+      controller()->QueueImageDecode(
+          image(),
+          base::BindLambdaForTesting(
+              [&](ImageController::ImageDecodeRequestId id,
+                  ImageController::ImageDecodeResult result) {
+                ++callback_count;
+                callback_id = id;
+                callback_result = result;
+                resume_loop.Quit();
+              }),
+          /*speculative=*/false);
+  blocking_task->WaitUntilStarted();
+
+  // Release the running decode once WaitUntilIdleForStop() enters its wait
+  // path so the worker finishes and posts a stale ImageDecodeCompleted(id)
+  // onto the origin sequence before StopWorkerTasks() orphans the request.
+  bool stop_waited = false;
+  controller()->parallel_worker_for_testing()->SetOnStopWaitingForTesting(
+      base::BindOnce(
+          [](bool* waited, scoped_refptr<BlockingTask> task) {
+            *waited = true;
+            base::ThreadPool::PostTask(
+                FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+                base::BindOnce(&BlockingTask::AllowToRun, std::move(task)));
+          },
+          base::Unretained(&stop_waited), blocking_task));
+
+  controller()->SetImageDecodeCache(nullptr);
+  EXPECT_TRUE(stop_waited);
+  EXPECT_TRUE(blocking_task->has_run());
+  EXPECT_EQ(0, cache()->number_of_refs());
+
+  // Synchronously re-attach the cache with a fresh blocking task reusing the
+  // orphaned decode ID, wait until the resumed task is actively inside
+  // RunOnWorkerThread(), and pump the origin sequence so the stale
+  // ImageDecodeCompleted(id) runs concurrently with the resumed task.
+  auto resumed_task = base::MakeRefCounted<BlockingTask>();
+  cache()->SetTaskToUse(resumed_task);
+  controller()->SetImageDecodeCache(cache());
+  resumed_task->WaitUntilStarted();
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(resumed_task->HasCompleted());
+  EXPECT_EQ(0, callback_count);
+
+  resumed_task->AllowToRun();
+  RunOrTimeout(&resume_loop);
+  EXPECT_TRUE(resumed_task->has_run());
+  EXPECT_TRUE(resumed_task->HasCompleted());
+  EXPECT_EQ(1, callback_count);
+  EXPECT_EQ(decode_id, callback_id);
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, callback_result);
+}
+
 // Verifies the user experience when two tiles or callers request the same
 // thumbnail simultaneously under concurrency 4: the shared TileTask executes
 // only once (never dispatched concurrently to a second worker), an unrelated
