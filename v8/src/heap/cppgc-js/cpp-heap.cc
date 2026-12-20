@@ -1015,6 +1015,21 @@ void CppHeap::CompactAndSweep() {
       }
       compactable_space_handling = compactor_.CompactSpacesIfEnabled();
     }
+#if BUILDFLAG(IS_COBALT)
+    const bool should_discard_free_memory =
+        ShouldReduceMemory(current_gc_flags_) ||
+        (v8_flags.cppheap_discard_free_memory_on_major_gc &&
+         *collection_type_ == CollectionType::kMajor);
+    const cppgc::internal::SweepingConfig sweeping_config{
+        SelectSweepingType(), compactable_space_handling,
+        should_discard_free_memory
+            ? cppgc::internal::SweepingConfig::FreeMemoryHandling::
+                  kDiscardWherePossible
+            : cppgc::internal::SweepingConfig::FreeMemoryHandling::
+                  kDoNotDiscard};
+    last_sweeping_free_memory_handling_for_testing_ =
+        sweeping_config.free_memory_handling;
+#else
     const cppgc::internal::SweepingConfig sweeping_config{
         SelectSweepingType(), compactable_space_handling,
         ShouldReduceMemory(current_gc_flags_)
@@ -1022,6 +1037,7 @@ void CppHeap::CompactAndSweep() {
                   kDiscardWherePossible
             : cppgc::internal::SweepingConfig::FreeMemoryHandling::
                   kDoNotDiscard};
+#endif
     DCHECK_IMPLIES(!isolate_,
                    SweepingType::kAtomic == sweeping_config.sweeping_type);
     sweeper().Start(sweeping_config);

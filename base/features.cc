@@ -205,6 +205,12 @@ BASE_FEATURE_PARAM(bool,
                    "skip_watchdog_on_high_alloc",
                    true);
 
+BASE_FEATURE_PARAM(bool,
+                   kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc,
+                   &kCobaltV8MemoryReducerTrackCppHeap,
+                   "discard_cpp_heap_on_major_gc",
+                   true);
+
 // Enabled by default, except on Android where the upstream Chromium defaults
 // are kept until a dedicated experiment has been run there. The memory and
 // performance tradeoff of collapsing the skewport was only validated on TV

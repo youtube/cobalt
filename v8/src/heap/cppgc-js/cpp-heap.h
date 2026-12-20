@@ -175,6 +175,10 @@ class V8_EXPORT_PRIVATE CppHeap final
 #if BUILDFLAG(IS_COBALT)
   size_t ResidentAndPooledMemory() const;
   void OnSweepingCompleted() final;
+  cppgc::internal::SweepingConfig::FreeMemoryHandling
+  last_sweeping_free_memory_handling_for_testing() const {
+    return last_sweeping_free_memory_handling_for_testing_;
+  }
 #endif
 
   ::heap::base::Stack* stack() final;
@@ -279,6 +283,11 @@ class V8_EXPORT_PRIVATE CppHeap final
 
   bool already_terminated_ = false;
   bool is_detached_ = true;
+#if BUILDFLAG(IS_COBALT)
+  cppgc::internal::SweepingConfig::FreeMemoryHandling
+      last_sweeping_free_memory_handling_for_testing_ =
+          cppgc::internal::SweepingConfig::FreeMemoryHandling::kDoNotDiscard;
+#endif
 
   friend class MetricRecorderAdapter;
 };

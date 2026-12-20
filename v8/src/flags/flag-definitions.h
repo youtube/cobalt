@@ -2364,6 +2364,9 @@ DEFINE_INT(memory_reducer_cpp_heap_fragmentation_slack_mb, 6,
 DEFINE_BOOL(memory_reducer_skip_watchdog_on_high_alloc, false,
             "do not force MemoryReducer GC via watchdog or foreground "
             "MemorySaverMode while mutator allocation rate is high")
+DEFINE_BOOL(cppheap_discard_free_memory_on_major_gc, false,
+            "discard free CppHeap pages and holes via MADV_DONTNEED during "
+            "major GC sweeps without enabling compaction")
 #endif
 DEFINE_BOOL(use_marking_progress_bar, true,
             "Use a progress bar to scan large objects in increments when "

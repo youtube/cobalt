@@ -437,6 +437,9 @@ void SetFeatureFlags() {
     if (base::features::kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc.Get()) {
       SetV8Flags("--memory-reducer-skip-watchdog-on-high-alloc");
     }
+    if (base::features::kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc.Get()) {
+      SetV8Flags("--cppheap-discard-free-memory-on-major-gc");
+    }
   }
 #endif
   SetV8FlagsIfOverridden(features::kV8IncrementalMarkingStartUserVisible,

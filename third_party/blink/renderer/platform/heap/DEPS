@@ -30,6 +30,7 @@ include_rules = [
 
 specific_include_rules = {
     'heap_compact_test\.cc': [
+        "+base/features.h",
         "+gin/public/isolate_holder.h",
     ],
     'run_all_tests\.cc': [
