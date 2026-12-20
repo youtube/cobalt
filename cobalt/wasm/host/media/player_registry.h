@@ -40,8 +40,8 @@ struct WasmPlayerState {
   int video_height = 0;
   // Whether the player plays: it has started to present its media, and its
   // rate is above 0. It stays true while the player gets ready again after a
-  // seek, and at the end of its media, until the app pauses the player or
-  // destroys it.
+  // seek. It is false at the end of its media, until the player presents
+  // again after a seek.
   bool playing = false;
   // Whether the player can be heard: it has an audio track, and a volume
   // above 0.

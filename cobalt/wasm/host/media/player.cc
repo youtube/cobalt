@@ -892,6 +892,11 @@ void Player::RunStatus(SbPlayerState state, int ticket) {
     // The web player learns that the player plays, if its rate is above 0.
     has_presented_ = true;
     PublishPlayerState();
+  } else if (state == kSbPlayerStateEndOfStream && has_presented_) {
+    // The web player learns that the player plays no more. After a seek,
+    // Starboard says again that the player presents.
+    has_presented_ = false;
+    PublishPlayerState();
   }
   status_callback_.Run(handle(), static_cast<CobaltPlayerState>(state));
 }

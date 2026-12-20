@@ -321,11 +321,12 @@ class Player final : public WasmResource,
   // The web player has said where the video is: the bounds of the guest
   // count no more.
   bool is_placed_by_web_player_ = false;
-  // Starboard has said once that the player presents. The player counts as
-  // playing from then on, while its rate is above 0, and not from when it is
-  // made: a guest that wants its player paused sets the rate 0 before that.
-  // It is never false again: a player that prerolls after a seek, or that is
-  // at the end of its stream, still counts as playing.
+  // Starboard has said that the player presents, and has not said since that
+  // it is at the end of its stream. The player counts as playing while this
+  // is true and its rate is above 0, and not from when it is made: a guest
+  // that wants its player paused sets the rate 0 before that. A player that
+  // prerolls after a seek still counts as playing. One that is at the end of
+  // its stream does not, until it presents again after a seek.
   bool has_presented_ = false;
   // The audio and the video stream of the player. The constructor makes one
   // when it has made the SbPlayer, if the stream info of create() has a
