@@ -27,6 +27,12 @@ namespace cobalt::wasm {
 // static
 constinit thread_local WasmEnv* WasmEnv::current_ = nullptr;
 
+WasmEnv::ResourceSlot::ResourceSlot() = default;
+WasmEnv::ResourceSlot::ResourceSlot(ResourceSlot&&) noexcept = default;
+WasmEnv::ResourceSlot& WasmEnv::ResourceSlot::operator=(
+    ResourceSlot&&) noexcept = default;
+WasmEnv::ResourceSlot::~ResourceSlot() = default;
+
 WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
     : task_runner_(std::move(task_runner)) {
   weak_this_ = weak_factory_.GetWeakPtr();

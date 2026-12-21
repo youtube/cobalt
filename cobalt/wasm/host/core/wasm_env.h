@@ -26,6 +26,7 @@
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/memory/raw_span.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
@@ -49,7 +50,7 @@ class WasmEnv {
   struct GuestMemory {
     // The bytes of the memory, where they are now. Empty: the instance has
     // no memory yet.
-    base::span<uint8_t> bytes;
+    base::raw_span<uint8_t> bytes;
     // Whether the memory can't grow. It then never moves: `bytes` is good
     // for the life of the env.
     bool is_fixed = false;
@@ -265,6 +266,13 @@ class WasmEnv {
  private:
   // One slot of the table of resources.
   struct ResourceSlot {
+    // Not inline, and so the move operations are declared too: the
+    // Chromium style plugin asks that of a struct with a std::unique_ptr.
+    ResourceSlot();
+    ResourceSlot(ResourceSlot&&) noexcept;
+    ResourceSlot& operator=(ResourceSlot&&) noexcept;
+    ~ResourceSlot();
+
     // Null: the slot is free.
     std::unique_ptr<WasmResource> resource;
     // Of the resource in the slot or, if the slot is free, of the next one.

@@ -51,7 +51,7 @@ class MODULES_EXPORT CobaltWasmContext final
   explicit CobaltWasmContext(ExecutionContext& context);
   CobaltWasmContext(const CobaltWasmContext&) = delete;
   CobaltWasmContext& operator=(const CobaltWasmContext&) = delete;
-  ~CobaltWasmContext();
+  ~CobaltWasmContext() override;
 
   // Creates the env of the instance that is about to be made in the context
   // of `script_state`. Returns null, with an exception pending, if the

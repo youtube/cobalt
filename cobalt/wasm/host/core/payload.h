@@ -26,6 +26,7 @@
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
+#include "base/memory/raw_span.h"
 #include "base/strings/string_util.h"
 
 // The payload of a call from host to guest (R13.11), as the host writes it:
@@ -143,7 +144,7 @@ class PayloadWriter {
  private:
   // The bytes that the guest has for the payload, on the host, and their
   // address in the guest's memory.
-  base::span<uint8_t> place_;
+  base::raw_span<uint8_t> place_;
   uint32_t address_ = 0;
   // How many bytes are placed.
   size_t size_ = 0;
