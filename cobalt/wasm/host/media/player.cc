@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
@@ -762,7 +763,9 @@ void Player::SetBounds(int32_t z_index,
 bool Player::SetPlaybackRate(double playback_rate) {
   constexpr double kMinPlaybackRate = 0.0;
   constexpr double kMaxPlaybackRate = 16.0;
-  if (!is_valid()) {
+  // A rate that is not a number is no rate: std::clamp() would give it
+  // back, and Starboard computes with what it is given.
+  if (!is_valid() || std::isnan(playback_rate)) {
     return false;
   }
   playback_rate = std::clamp(playback_rate, kMinPlaybackRate, kMaxPlaybackRate);
@@ -777,7 +780,8 @@ bool Player::SetPlaybackRate(double playback_rate) {
 void Player::SetVolume(double volume) {
   constexpr double kMinVolume = 0.0;
   constexpr double kMaxVolume = 1.0;
-  if (!is_valid()) {
+  // As in SetPlaybackRate(): a volume that is not a number changes nothing.
+  if (!is_valid() || std::isnan(volume)) {
     return;
   }
   volume_ = std::clamp(volume, kMinVolume, kMaxVolume);

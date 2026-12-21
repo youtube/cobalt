@@ -468,7 +468,8 @@ pub fn cobalt_player_set_bounds(
 
 // Sets the rate of the playback: 1.0 is the normal speed, and 0.0 pauses.
 // A rate below 0.0 counts as 0.0, and a rate above 16.0 as 16.0. The result
-// is false if the player can't play at that rate.
+// is false if the player can't play at that rate, or if the rate is not a
+// number (NaN): the rate then stays as it was.
 // MODULE_IMPORT bool set_playback_rate(Handle player, double playback_rate);
 #[inline]
 pub fn cobalt_player_set_playback_rate(player: CobaltRuntimeHandle, playback_rate: f64) -> bool {
@@ -476,7 +477,8 @@ pub fn cobalt_player_set_playback_rate(player: CobaltRuntimeHandle, playback_rat
 }
 
 // Sets the volume of the player, from 0.0, which is silent, to 1.0. A
-// volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0.
+// volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0. A volume
+// that is not a number (NaN) changes nothing.
 // MODULE_IMPORT void set_volume(Handle player, double volume);
 #[inline]
 pub fn cobalt_player_set_volume(player: CobaltRuntimeHandle, volume: f64) {

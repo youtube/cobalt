@@ -227,7 +227,8 @@ class Player final : public WasmResource,
                  int32_t width,
                  int32_t height);
   // A rate outside 0 to 16, and a volume outside 0 to 1, count as the
-  // nearest number inside.
+  // nearest number inside. A rate or a volume that is not a number (NaN)
+  // changes nothing, and SetPlaybackRate() is then false.
   bool SetPlaybackRate(double playback_rate);
   void SetVolume(double volume);
   // An info of zeros if is_valid() is false.

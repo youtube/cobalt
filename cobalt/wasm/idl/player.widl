@@ -305,11 +305,13 @@ MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,
 
 // Sets the rate of the playback: 1.0 is the normal speed, and 0.0 pauses.
 // A rate below 0.0 counts as 0.0, and a rate above 16.0 as 16.0. The result
-// is false if the player can't play at that rate.
+// is false if the player can't play at that rate, or if the rate is not a
+// number (NaN): the rate then stays as it was.
 MODULE_IMPORT bool set_playback_rate(Handle player, double playback_rate);
 
 // Sets the volume of the player, from 0.0, which is silent, to 1.0. A
-// volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0.
+// volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0. A volume
+// that is not a number (NaN) changes nothing.
 MODULE_IMPORT void set_volume(Handle player, double volume);
 
 // Gives the state of the playback as it is now. It is cheap, and can be
