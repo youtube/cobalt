@@ -19,10 +19,50 @@
 /starboard/shared/starboard/media           @youtube/cobalt-media
 /starboard/shared/starboard/player          @youtube/cobalt-media
 /third_party/blink/renderer/platform/media/ @youtube/cobalt-media
+/starboard/shared/alsa/                     @youtube/cobalt-media
+/starboard/shared/ffmpeg/                   @youtube/cobalt-media
+/starboard/shared/libaom/                   @youtube/cobalt-media
+/starboard/shared/libdav1d/                 @youtube/cobalt-media
+/starboard/shared/libde265/                 @youtube/cobalt-media
+/starboard/shared/libfdkaac/                @youtube/cobalt-media
+/starboard/shared/libvpx/                   @youtube/cobalt-media
+/starboard/shared/media_session/            @youtube/cobalt-media
+/starboard/shared/openh264/                 @youtube/cobalt-media
+/starboard/shared/opus/                     @youtube/cobalt-media
+/starboard/shared/pulse/                    @youtube/cobalt-media
+/starboard/shared/widevine/                 @youtube/cobalt-media
+/starboard/benchmark/audio_sink/            @youtube/cobalt-media
+/starboard/benchmark/drm/                   @youtube/cobalt-media
+/starboard/benchmark/media/                 @youtube/cobalt-media
+/starboard/benchmark/player/                @youtube/cobalt-media
+/starboard/testing/fake_graphics_context_provider.* @youtube/cobalt-media
+/starboard/doc/howto_decode_to_texture.md   @youtube/cobalt-media
+/starboard/doc/resources/decode_to_texture_sequence.* @youtube/cobalt-media
+/cobalt/browser/custom_mime_type_browsertest.cc @youtube/cobalt-media
+/cobalt/browser/media_session/              @youtube/cobalt-media
+/cobalt/testing/browser_tests/encrypted_media_browsertest.cc @youtube/cobalt-media
+/cobalt/testing/browser_tests/media_browsertest.* @youtube/cobalt-media
+/cobalt/testing/browser_tests/media_session_browsertest.cc @youtube/cobalt-media
+/cobalt/testing/browser_tests/media_source_browsertest.cc @youtube/cobalt-media
+/cobalt/testing/browser_tests/picture_in_picture_browsertest.cc @youtube/cobalt-media
+/cobalt/testing/browser_tests/webrtc_content_browsertest_base.* @youtube/cobalt-media
+/cobalt/testing/browser_tests/webrtc_getusermedia_browsertest.cc @youtube/cobalt-media
+/cobalt/testing/filters/**/media_*_filter.json @youtube/cobalt-media
+/cobalt/testing/filters/**/player_*_filter.json @youtube/cobalt-media
+/cobalt/testing/filters/**/*opus*_filter.json @youtube/cobalt-media
+/content/renderer/media/cobalt/             @youtube/cobalt-media
+/third_party/blink/renderer/core/cobalt/html_video_element/ @youtube/cobalt-media
+/third_party/blink/renderer/modules/cobalt/encryptedmedia/ @youtube/cobalt-media
+/third_party/blink/renderer/modules/cobalt/mediasource/ @youtube/cobalt-media
+/third_party/blink/renderer/modules/webgl/cobalt/ @youtube/cobalt-media
+/third_party/blink/web_tests/wpt_internal/cobalt/HTMLVideoElementExtension/ @youtube/cobalt-media
+/third_party/opus/starboard/sbeventhandle_opus_tests.cc @youtube/cobalt-media
+/third_party/webrtc/media/engine/internal_encoder_factory_starboard_stub.cc @youtube/cobalt-media
 
 /cobalt/android  @youtube/cobalt-androidtv
 /cobalt/android/apk/app/src/main/java/dev/cobalt/media/ @youtube/cobalt-androidtv @youtube/cobalt-media
 /cobalt/android/apk/app/src/test/java/dev/cobalt/media/ @youtube/cobalt-androidtv @youtube/cobalt-media
+/cobalt/browser/android/overlay/ @youtube/cobalt-androidtv @youtube/cobalt-media
 
 /starboard/*.h                             @youtube/cobalt-starboard-owners
 /starboard/sabi                            @youtube/cobalt-starboard-owners
@@ -40,13 +80,21 @@
 /cobalt/build/gn.py @youtube/cobalt-build
 
 # media team runs experiments through h5vcc settings.
+/cobalt/browser/h5vcc_settings/ @youtube/cobalt-media
+/cobalt/browser/h5vcc_settings_impl.* @youtube/cobalt-media
 /third_party/blink/renderer/modules/cobalt/h5vcc_settings/ @youtube/cobalt-media
 
 *.idl   @youtube/cobalt-web-api
 *.mojom @youtube/cobalt-web-api
+/cobalt/browser/h5vcc_settings/**/*.mojom @youtube/cobalt-web-api @youtube/cobalt-media
+/cobalt/browser/mojom/h5vcc_settings.mojom @youtube/cobalt-web-api @youtube/cobalt-media
 /cobalt/media/**/*.mojom @youtube/cobalt-web-api @youtube/cobalt-media
 /media/**/*.mojom @youtube/cobalt-web-api @youtube/cobalt-media
+/third_party/blink/renderer/core/cobalt/html_video_element/*.idl @youtube/cobalt-web-api @youtube/cobalt-media
+/third_party/blink/renderer/modules/cobalt/encryptedmedia/*.idl @youtube/cobalt-web-api @youtube/cobalt-media
 /third_party/blink/renderer/modules/cobalt/h5vcc_settings/*.idl @youtube/cobalt-web-api @youtube/cobalt-media
+/third_party/blink/renderer/modules/cobalt/mediasource/*.idl @youtube/cobalt-web-api @youtube/cobalt-media
+/third_party/blink/renderer/modules/webgl/cobalt/*.idl @youtube/cobalt-web-api @youtube/cobalt-media
 
 *.nplb_filter.json @youtube/nplb-filters
 /starboard/contrib/rdk @youtube/starboard-rdk-owners
