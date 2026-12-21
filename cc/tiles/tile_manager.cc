@@ -18,7 +18,6 @@
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
-#include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
@@ -57,6 +56,7 @@
 
 #if BUILDFLAG(IS_COBALT)
 #include "base/features.h"
+#include "base/metrics/field_trial_params.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
@@ -472,12 +472,10 @@ base::TimeDelta TileManager::GetDelayBeforeTimeReclaim() {
 // static
 base::TimeDelta TileManager::GetTrimPrepaintTilesDelay() {
 #if BUILDFLAG(IS_COBALT)
-  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim) &&
-      base::GetFieldTrialParamValueByFeature(
-          ::features::kSmallerInterestArea,
-          ::features::kReclaimDelayInSeconds.name)
-          .empty()) {
-    return base::Seconds(2);
+  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim)) {
+    return base::Seconds(base::GetFieldTrialParamByFeatureAsInt(
+        ::features::kSmallerInterestArea,
+        ::features::kReclaimDelayInSeconds.name, 2));
   }
 #endif  // BUILDFLAG(IS_COBALT)
   return base::Seconds(::features::kReclaimDelayInSeconds.Get());

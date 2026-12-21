@@ -4763,7 +4763,8 @@ TEST_F(TileManagerTileReclaimTest,
 }
 
 // User journey: Disabling CobaltLivingRoomTileReclaim via Finch/CLI
-// restores upstream ResourcePool::kDefaultExpirationDelay.
+// restores upstream ResourcePool::kDefaultExpirationDelay and idle/prepaint
+// tile reclaim delays.
 class TileManagerLivingRoomTileReclaimDisabledTest
     : public TileManagerTileReclaimTest {
  public:
@@ -4787,14 +4788,35 @@ TEST_F(TileManagerLivingRoomTileReclaimDisabledTest,
   EXPECT_EQ(base::Seconds(30), TileManager::GetTrimPrepaintTilesDelay());
 }
 
-TEST_F(TileManagerTileReclaimTest,
-       ExplicitReclaimDelayParamOverridesLivingRoomDefault) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeaturesAndParameters(
-      {{features::kCobaltLivingRoomTileReclaim, {}},
-       {features::kSmallerInterestArea, {{"reclaim_delay_s", "15"}}}},
-      {});
-  EXPECT_EQ(base::Seconds(15), TileManager::GetTrimPrepaintTilesDelay());
+// User journey: With CobaltLivingRoomTileReclaim enabled, an explicit
+// SmallerInterestArea:reclaim_delay_s override (including "0") replaces the 2s
+// living-room default, while unrelated params like size_in_pixels keep 2s.
+TEST(TileManagerLivingRoomTileReclaimParamTest,
+     ExplicitReclaimDelayParamOverridesLivingRoomDefault) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kCobaltLivingRoomTileReclaim, {}},
+         {features::kSmallerInterestArea, {{"size_in_pixels", "400"}}}},
+        {});
+    EXPECT_EQ(base::Seconds(2), TileManager::GetTrimPrepaintTilesDelay());
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kCobaltLivingRoomTileReclaim, {}},
+         {features::kSmallerInterestArea, {{"reclaim_delay_s", "15"}}}},
+        {});
+    EXPECT_EQ(base::Seconds(15), TileManager::GetTrimPrepaintTilesDelay());
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kCobaltLivingRoomTileReclaim, {}},
+         {features::kSmallerInterestArea, {{"reclaim_delay_s", "0"}}}},
+        {});
+    EXPECT_EQ(base::Seconds(0), TileManager::GetTrimPrepaintTilesDelay());
+  }
 }
 #endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
