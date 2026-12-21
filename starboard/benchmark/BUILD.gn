@@ -75,14 +75,35 @@ source_set("gtest_wrapper") {
   ]
 }
 
+source_set("player_benchmark_helper") {
+  testonly = true
+
+  sources = [
+    "player/player_benchmark_helper.cc",
+    "player/player_benchmark_helper.h",
+  ]
+
+  public_deps = [
+    "//starboard:starboard_group",
+    "//starboard/shared/starboard/player:video_dmp",
+    "//starboard/testing:fake_graphics_context_provider",
+  ]
+
+  deps = [
+    "//starboard/common",
+    "//starboard/shared/starboard/media:media_util",
+    "//starboard/shared/starboard/player:player_test_data",
+  ]
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
 # The end-to-end SbPlayer benchmarks: creating, destroying and seeking a
 # player.
 test("player_benchmarks") {
   testonly = true
 
   sources = [
-    "player/player_benchmark_helper.cc",
-    "player/player_benchmark_helper.h",
     "player/player_create_benchmark.cc",
     "player/player_destroy_benchmark.cc",
     "player/player_seek_benchmark.cc",
@@ -90,14 +111,33 @@ test("player_benchmarks") {
 
   deps = cobalt_platform_dependencies + [
            ":gtest_wrapper",
+           ":player_benchmark_helper",
            "//starboard:starboard_group",
            "//starboard:starboard_test_main",
-           "//starboard/common",
-           "//starboard/shared/starboard/media:media_util",
-           "//starboard/shared/starboard/player:player_test_data",
-           "//starboard/shared/starboard/player:video_dmp",
-           "//starboard/testing:fake_graphics_context_provider",
            "//testing/gtest",
+           "//third_party/google_benchmark",
+         ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
+# The SbDecodeTarget benchmarks.
+test("decode_target_benchmarks") {
+  testonly = true
+
+  sources = [ "decode_target/decode_target_release_benchmark.cc" ]
+
+  deps = cobalt_platform_dependencies + [
+           ":gtest_wrapper",
+           ":player_benchmark_helper",
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
            "//third_party/google_benchmark",
          ]
 

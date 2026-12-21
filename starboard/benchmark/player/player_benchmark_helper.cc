@@ -368,6 +368,15 @@ void SbPlayerBenchmarkHelper::PlayerErrorCallback(SbPlayer player,
   helper->condition_variable_.notify_all();
 }
 
+FakeGraphicsContextProvider&
+SbPlayerBenchmarkHelper::EnsureGraphicsContextProvider() {
+  SB_DCHECK(thread_checker_.CalledOnValidThread());
+  if (!fake_graphics_context_provider_.has_value()) {
+    fake_graphics_context_provider_.emplace();
+  }
+  return *fake_graphics_context_provider_;
+}
+
 void SbPlayerBenchmarkHelper::ConfigureExperimentalFeaturesForCurrentThread()
     const {
   // Android's SbPlayerCreate() unconditionally calls
@@ -464,7 +473,7 @@ void SbPlayerBenchmarkHelper::PumpDecodeTarget() {
   }
 
   SbPlayer player = player_;
-  fake_graphics_context_provider_.RunOnGlesContextThread([player]() {
+  EnsureGraphicsContextProvider().RunOnGlesContextThread([player]() {
     SbDecodeTarget frame = SbPlayerGetCurrentFrame(player);
     if (SbDecodeTargetIsValid(frame)) {
       SbDecodeTargetRelease(frame);
