@@ -316,6 +316,18 @@ MediaCodecDecoder::~MediaCodecDecoder() {
     // So that, |dequeue_output_results_| may not be empty. As
     // DequeueOutputResult is consisted of plain data, it's fine to let
     // destructor delete |dequeue_output_results_|.
+    //
+    // Although MediaCodec.release() does not require a prior flush(),
+    // MediaCodecBridge.release() skips stop() on Android 11 (API 30) to work
+    // around b/369372033. Without stop() or Flush(), teardown runs
+    // asynchronously from the start: in local endurance tests on Mi Stick 4K
+    // (Android 11, Amlogic AV1), skipping Flush() kept the same ~6 s vendor
+    // teardown stall rate but shifted the first ~2 s into background release,
+    // pushing the next decoder past the 5 s presenting timeout.
+    // TODO(b/492971394): Evaluate skipping this flush on API levels != 30
+    // (where stop() still runs synchronously before release()), and revisit
+    // API 30 only if stop() is restored or broader Android 11 testing shows
+    // it is safe.
     jint status = media_codec_bridge_->Flush();
     if (status != MEDIA_CODEC_OK) {
       SB_LOG(ERROR) << "Failed to flush media codec.";
