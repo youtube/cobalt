@@ -19,6 +19,8 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/feature_list.h"
+#include "base/features.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/task/single_thread_task_runner.h"
@@ -27,6 +29,7 @@
 #include "cc/layers/picture_layer_impl.h"
 #include "cc/layers/surface_layer_impl.h"
 #include "cc/mojom/layer_type.mojom-shared.h"
+#include "cc/resources/resource_pool.h"
 #include "cc/tiles/checker_image_tracker.h"
 #include "cc/tiles/tile_manager.h"
 #include "cc/trees/layer_tree_frame_sink.h"
@@ -442,6 +445,13 @@ void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty,
       host_impl_->pending_tree_->set_needs_update_tiles();
     }
     host_impl_->tile_priorities_dirty_ = true;
+    if (base::FeatureList::IsEnabled(
+            base::features::kCobaltEvictUnusedTileResources) &&
+        host_impl_->resource_pool_) {
+      host_impl_->resource_pool_->EvictResourcesNotUsedSince(
+          base::TimeTicks::Max());
+      host_impl_->resource_pool_->FlushEvictedResources();
+    }
   }
 }
 
