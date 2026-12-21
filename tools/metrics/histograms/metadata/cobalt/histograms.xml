@@ -482,6 +482,22 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.AudioBufferBudget" units="MiB"
+    expires_after="never">
+<!-- expires-never: Needed for long-term tracking of media buffer budget configuration across Starboard implementations. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Records the maximum memory budget for Starboard audio decoder buffers in MiB
+    as reported by SbMediaGetAudioBufferBudget() (50 exponential buckets from 1
+    to 1000 MiB; values &gt;= 1000 MiB go to the overflow bucket). Values are
+    truncated to MiB, with positive sub-MiB values clamped to 1 MiB so that
+    bucket 0 uniquely represents a zero or negative budget. Recorded each time
+    an audio SourceBuffer is created or receives a new audio configuration.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.BufferAllocationUnit" units="MiB"
     expires_after="never">
 <!-- expires-never: Needed for long-term tracking of media buffer pool configuration across Starboard implementations. -->
@@ -829,6 +845,70 @@ Always run the pretty print utility on this file after editing:
     call is attributed to the interval in which it began and to as many
     intervals as its length, rounded to the nearest second. Not recorded across
     device sleep or while the process is frozen.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.MatchedKeyCount"
+    units="entries" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Number of allowlisted credential and PIN/parental control localStorage keys
+    present in the initial-URL origin when LegacyStorageWriter evaluates a write
+    to the Cobalt 25 rollback storage record on Starboard platforms.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.PayloadOverCap"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records true whenever LegacyStorageWriter skips writing the Cobalt 25
+    rollback storage record because a security key value exceeds 4 KiB or the
+    serialized payload exceeds the 32 KiB write cap.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.RebindExhausted"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records true when LegacyStorageWriter exhausts its bounded StorageArea
+    reconnect backoff attempts after repeated Mojo disconnects.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.LegacyStorageWriter.WriteSuccess"
+    enum="Boolean" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Records whether LegacyStorageWriter successfully persisted the Cobalt 25
+    rollback storage record via Starboard storage. Records false when the write
+    fails, including when sign-out falls back to deleting the prior record.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.Reconcile.Duration" units="ms"
+    expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Wall-clock time spent evaluating and (when needed) applying rollback
+    credential reconciliation from the Cobalt 25 storage record during startup
+    on Starboard platforms.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Rollback.Reconcile.Outcome"
+    enum="CobaltRollbackReconcileOutcome" expires_after="never">
+  <owner>seancuff@google.com</owner>
+  <owner>cobalt-team@google.com</owner>
+  <summary>
+    Outcome of evaluating and reconciling the Cobalt 25 rollback storage record
+    against Cobalt 27 localStorage during startup on Starboard platforms.
   </summary>
 </histogram>
 
@@ -1602,8 +1682,8 @@ Always run the pretty print utility on this file after editing:
     expires_after="never">
   <owner>colinliang@google.com</owner>
   <summary>
-    Records the total time taken to check for the migration fast path during
-    startup.
+    Records the total time taken for the migration fast path during startup,
+    including rollback credential reconciliation when active on Starboard.
   </summary>
 </histogram>
 

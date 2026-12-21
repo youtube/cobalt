@@ -1,0 +1,7 @@
+#include "runtime.widl"
+interface r6_48_max_payload_header_under_4gb {
+typedef ARRAY(uint8_t, 1 << 31) Half;
+typedef ARRAY(uint8_t, (1 << 31) - 1) NearlyHalf;
+typedef void OkCb(Half a, NearlyHalf b);
+MODULE_EXPORT void ok_exp(Half a, NearlyHalf b);
+}

@@ -72,13 +72,9 @@
 #include "gpu/config/gpu_switches.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
-#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
-#include "net/base/isolation_info.h"
 #include "net/ssl/ssl_cipher_suite_names.h"
-#include "services/metrics/public/cpp/ukm_source_id.h"
-#include "services/network/public/cpp/url_loader_factory_builder.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/ssl_config.mojom.h"
 #include "sql/database.h"
@@ -91,7 +87,6 @@
 #include "third_party/abseil-cpp/absl/types/optional.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom.h"
-#include "url/origin.h"
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 #include "base/functional/callback_helpers.h"
@@ -99,6 +94,7 @@
 #include "content/public/browser/render_process_host.h"
 #include "gin/public/isolate_holder.h"
 #include "gin/test/v8_test.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/proxy_resolution/proxy_config.h"
@@ -123,7 +119,7 @@ TEST_F(CobaltContentBrowserClientTest, ParseAndApplyH5vccSettingsForTesting) {
 
   ParseAndApplyH5vccSettingsForTesting("Foo=1234;Bar=Baz", instance);
 
-  const auto& settings = instance->GetSettings();
+  const auto settings = instance->GetSettings();
   auto it1 = settings.find("Foo");
   ASSERT_NE(it1, settings.end());
   EXPECT_EQ(std::get<int64_t>(it1->second), 1234);
@@ -292,7 +288,9 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.outcome, Outcome::kOverBudgetResetToDefaults);
   }
 
-  // 6. Visible launches ignore --gpu-disk-cache-size-kb and count 2 MiB.
+  // 6. Visible launches ignore --gpu-disk-cache-size-kb and count 2 MiB
+  // unless --disable-preload-gpu-shader-disk-cache is set (in which case 0 B
+  // is reserved and the 2 MiB goes to HTTP cache).
   {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "8192");
@@ -301,6 +299,16 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
     EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
     EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 0u);
+    EXPECT_EQ(quotas.http_cache_bytes, 11u * 1024 * 1024);
+    EXPECT_EQ(quotas.excess_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
   }
 #endif  // BUILDFLAG(IS_STARBOARD)
 
@@ -333,6 +341,185 @@ TEST_F(CobaltContentBrowserClientTest, ResolveCacheQuotas) {
     EXPECT_EQ(quotas.outcome, Outcome::kOverBudgetResetToDefaults);
   }
 }
+
+#if BUILDFLAG(IS_STARBOARD)
+// Verifies the Starboard DIR_CACHE quota reconciliation journey when
+// kCobaltGpuShaderDiskCache is enabled on both visible and preload launches:
+// custom feature sizes and CLI overrides are honored within the 24 MiB budget,
+// over-budget configurations reset to defaults, and 2 MiB stays reserved even
+// when preload-only shader caching is disabled.
+TEST_F(CobaltContentBrowserClientTest,
+       ResolveCacheQuotasWithGpuShaderDiskCacheFeature) {
+  using Outcome = CobaltContentBrowserClient::CacheQuotaAllocationOutcome;
+  constexpr uint32_t kBudget24MiB = 24u * 1024 * 1024;
+
+  // 1. Custom size_kb parameter (1024 KB) fits in 24 MiB (1 MiB excess ->
+  // HTTP).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.excess_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+
+  // 2. Over-budget size_kb parameter (8192 KB) resets configurable quotas to
+  // defaults.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "8192"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kOverBudgetResetToDefaults);
+  }
+
+  // 3. Explicit --gpu-disk-cache-size-kb on a visible launch is validated when
+  // the feature is enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "1024");
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "8192");
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kOverBudgetResetToDefaults);
+  }
+
+  // 4. --disable-preload-gpu-shader-disk-cache does not drop the 2 MiB GPU
+  // reservation while kCobaltGpuShaderDiskCache is enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+
+  // 5. Non-positive size_kb parameter retains the 2 MiB default.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "0"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+
+  // 6. Invalid --gpu-disk-cache-size-kb preserves a valid custom feature size.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "invalid");
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/true, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+
+  // 7. Preload launches (is_visible=false) with the feature enabled reserve
+  // 2 MiB by default and honor custom size_kb / CLI overrides.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "512");
+    const auto cli_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(cli_quotas.gpu_shader_cache_bytes, 512u * 1024);
+    EXPECT_EQ(cli_quotas.http_cache_bytes, 10u * 1024 * 1024 + 512u * 1024);
+    EXPECT_EQ(cli_quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+
+  // 8. Preload launches (is_visible=false) with --disable-preload-gpu-shader-
+  // disk-cache still reserve 2 MiB and honor custom size_kb / CLI overrides
+  // while kCobaltGpuShaderDiskCache is enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(::features::kCobaltGpuShaderDiskCache);
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 2u * 1024 * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 9u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kExactMatch);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        ::features::kCobaltGpuShaderDiskCache,
+        {{::features::kCobaltGpuShaderDiskCacheSizeKb.name, "1024"}});
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitch(::switches::kDisablePreloadGpuShaderDiskCache);
+    const auto quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(quotas.gpu_shader_cache_bytes, 1024u * 1024);
+    EXPECT_EQ(quotas.http_cache_bytes, 10u * 1024 * 1024);
+    EXPECT_EQ(quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+
+    command_line.AppendSwitchASCII(::switches::kGpuDiskCacheSizeKB, "512");
+    const auto cli_quotas = CobaltContentBrowserClient::ResolveCacheQuotas(
+        kBudget24MiB, /*is_visible=*/false, command_line);
+    EXPECT_EQ(cli_quotas.gpu_shader_cache_bytes, 512u * 1024);
+    EXPECT_EQ(cli_quotas.http_cache_bytes, 10u * 1024 * 1024 + 512u * 1024);
+    EXPECT_EQ(cli_quotas.outcome, Outcome::kUnderBudgetAddedToHttp);
+  }
+}
+#endif  // BUILDFLAG(IS_STARBOARD)
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 TEST_F(CobaltContentBrowserClientTest, GetGeneratedCodeCacheSettings) {
@@ -634,7 +821,7 @@ class CobaltStartupCacheQuotasTest : public content::ShellTestBase {};
 
 // Verifies the preload launch journey where an over-budget
 // --gpu-disk-cache-size-kb switch is resolved and cached before
-// ApplyPreloadGpuShaderDiskCache() rewrites the process command line,
+// ApplyGpuShaderDiskCache() rewrites the process command line,
 // ensuring NetworkContext, JS code cache, and startup UMAs still observe
 // the pre-mutation reset quotas.
 TEST_F(CobaltStartupCacheQuotasTest,
@@ -656,7 +843,7 @@ TEST_F(CobaltStartupCacheQuotasTest,
       24u * 1024 * 1024, /*is_visible=*/false,
       *scoped_command_line.GetProcessCommandLine()));
 
-  // Simulate ApplyPreloadGpuShaderDiskCache() rewriting the switch to 2048 KB.
+  // Simulate ApplyGpuShaderDiskCache() rewriting the switch to 2048 KB.
   // Without cached startup quotas, re-resolving would fit in 24 MiB (4 MiB
   // HTTP + 10 MiB JS + 2 MiB GPU + 8 MiB fixed).
   scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
@@ -1103,32 +1290,9 @@ class CobaltContentBrowserClientHeaderTest
     CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(params.get());
     return params;
   }
-
-  // Returns the header client that WillCreateURLLoaderFactory() installs, if
-  // any.
-  mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-  GetInstalledHeaderClient() {
-    network::URLLoaderFactoryBuilder factory_builder;
-    mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-        header_client;
-    client_.WillCreateURLLoaderFactory(
-        /*browser_context=*/nullptr, /*frame=*/nullptr,
-        /*render_process_id=*/0,
-        CobaltContentBrowserClient::URLLoaderFactoryType::kDocumentSubResource,
-        url::Origin(), net::IsolationInfo(), /*navigation_id=*/std::nullopt,
-        ukm::kInvalidSourceIdObj, factory_builder, &header_client,
-        /*bypass_redirect_checks=*/nullptr, /*disable_secure_dns=*/nullptr,
-        /*factory_override=*/nullptr,
-        /*navigation_response_task_runner=*/nullptr);
-    return header_client;
-  }
-
-  CobaltContentBrowserClient client_{/*startup_timestamp=*/std::nullopt,
-                                     /*deep_link=*/""};
 };
 
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       NetworkContextParamsHaveHeadersByDefault) {
+TEST_F(CobaltContentBrowserClientHeaderTest, NetworkContextParamsHaveHeaders) {
   auto* provider = browser::CobaltHeaderValueProvider::GetInstance();
   provider->SetHeaderValue(browser::kAndroidOSExperienceHeaderName, "Amati");
   provider->SetHeaderValue(browser::kBuildFingerprintHeaderName,
@@ -1140,36 +1304,6 @@ TEST_F(CobaltContentBrowserClientHeaderTest,
           testing::Pair(browser::kAndroidOSExperienceHeaderName, "Amati"),
           testing::Pair(browser::kBuildFingerprintHeaderName,
                         "test/fingerprint")));
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       NetworkContextParamsHaveNoHeadersWhenNotSkippingHeaderClient) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kCobaltSkipTrustedHeaderClient);
-  browser::CobaltHeaderValueProvider::GetInstance()->SetHeaderValue(
-      browser::kAndroidOSExperienceHeaderName, "Amati");
-
-  EXPECT_TRUE(
-      ConfigureNetworkContextParams()->cobalt_extra_request_headers.empty());
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       DoesNotInstallHeaderClientByDefault) {
-  EXPECT_FALSE(GetInstalledHeaderClient().is_valid());
-}
-
-TEST_F(CobaltContentBrowserClientHeaderTest,
-       InstallsHeaderClientWhenNotSkippingHeaderClient) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kCobaltSkipTrustedHeaderClient);
-
-  mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>
-      header_client = GetInstalledHeaderClient();
-  EXPECT_TRUE(header_client.is_valid());
-
-  // Let the self-owned header client see the disconnect and delete itself.
-  header_client.reset();
-  task_environment_.RunUntilIdle();
 }
 
 // A helper observer implementation for PlatformServiceObserver that captures

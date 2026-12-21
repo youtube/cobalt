@@ -40,9 +40,9 @@ runs:
         USE_CACHE: ${{ inputs.use_cache }}
       run: |
         if [[ "${USE_CACHE}" == "true" ]] && [[ -w "/runner-cache" ]]; then
-          echo "path=/runner-cache" >> ${GITHUB_OUTPUT}
+          echo "path=/runner-cache" >> "${GITHUB_OUTPUT}"
         else
-          echo "path=" >> ${GITHUB_OUTPUT}
+          echo "path=" >> "${GITHUB_OUTPUT}"
         fi
 
     - name: Authenticate with GoB
@@ -163,6 +163,11 @@ runs:
       working-directory: cobalt
       env:
         REF: ${{ github.sha }}
+        # Prevent `git fetch` from scanning historical `<commit>:.gitmodules` blobs;
+        # gclient syncs all sub-repositories directly.
+        GIT_CONFIG_COUNT: 1
+        GIT_CONFIG_KEY_0: fetch.recurseSubmodules
+        GIT_CONFIG_VALUE_0: "false"
       run: |
         # Synchronize sub-repositories with minimal disk footprint and network transfer:
         # --shallow / --no-history: fetch only latest commits without full commit history
@@ -170,7 +175,6 @@ runs:
         # --force / --delete_unversioned_trees: clean up untracked or mismatched trees left by prior builds
         # --revision: pin checkout to the exact triggering commit SHA
         gclient sync \
-          --verbose \
           --shallow \
           --no-history \
           --nohooks \

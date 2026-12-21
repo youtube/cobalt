@@ -100,7 +100,7 @@ void GlobalFeatures::set_accessor(
   accessor_ = std::move(accessor);
 }
 
-const absl::flat_hash_map<std::string, GlobalFeatures::SettingValue>&
+absl::flat_hash_map<std::string, GlobalFeatures::SettingValue>
 GlobalFeatures::GetSettings() const {
   base::AutoLock auto_lock(lock_);
   return settings_;

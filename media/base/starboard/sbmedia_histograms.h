@@ -15,12 +15,18 @@
 #ifndef MEDIA_BASE_STARBOARD_SBMEDIA_HISTOGRAMS_H_
 #define MEDIA_BASE_STARBOARD_SBMEDIA_HISTOGRAMS_H_
 
+#include <algorithm>
+
 // Names of the Cobalt.Media histograms recorded by Cobalt's Starboard media
 // integration (SbPlayer, SbDrm, SbAudioSink, SbMedia, etc.). Must match
 // tools/metrics/histograms/metadata/cobalt/histograms.xml.
 namespace media {
 
 // keep-sorted start by_regex=k\w+ newline_separated=yes skip_lines=1
+
+// Maximum memory budget for audio decoder buffers in MiB.
+inline constexpr char kAudioBufferBudgetHistogram[] =
+    "Cobalt.Media.AudioBufferBudget";
 
 // Allocation unit of the decoder buffer pool in MiB.
 inline constexpr char kBufferAllocationUnitHistogram[] =
@@ -112,6 +118,11 @@ inline constexpr char kSdrRangeHistogram[] = "Cobalt.Media.SDR.Range";
 
 inline constexpr char kSdrTransferHistogram[] = "Cobalt.Media.SDR.Transfer";
 // keep-sorted end
+
+inline int BytesToHistogramMiB(int bytes) {
+  constexpr int kBytesPerMiB = 1024 * 1024;
+  return bytes > 0 ? std::max(1, bytes / kBytesPerMiB) : 0;
+}
 
 }  // namespace media
 

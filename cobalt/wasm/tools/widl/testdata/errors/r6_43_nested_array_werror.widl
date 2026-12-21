@@ -1,0 +1,5 @@
+// args: --werror
+// expect: 4: warning: [R6.43]
+interface r6_43_nested_array_werror {
+typedef ARRAY(ARRAY(uint8_t)) Chunks;
+}

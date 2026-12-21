@@ -51,8 +51,14 @@ using Instruction = uint16_t;
 // T32 opcode reference: https://developer.arm.com/docs/ddi0487/latest
 // Actually BX LR, canonical encoding:
 constexpr Instruction kRet = 0x4770;
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_NATIVE_TOOLCHAIN)
+// UDF #0 (for `IS_STARBOARD`, assumes the `SB_CHECK(false)` override in
+// immediate_crash.h is removed before re-enabling this test).
+constexpr Instruction kRequiredBody[] = {0xde00};
+#else
 // BKPT #0; UDF #0
 constexpr Instruction kRequiredBody[] = {0xbe00, 0xde00};
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_NATIVE_TOOLCHAIN)
 constexpr Instruction kOptionalFooter[] = {};
 
 #elif defined(ARCH_CPU_ARM64)

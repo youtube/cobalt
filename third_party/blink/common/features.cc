@@ -452,12 +452,7 @@ BASE_FEATURE(kClientHintsXRFormFactor,
 // with preventScroll: true).
 BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
              "CobaltSkipUnneededFocusSelectionLayout",
-#if BUILDFLAG(IS_ANDROID)
-             // Android is excluded pending Android TV verification.
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#else
              base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
 
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
@@ -469,6 +464,14 @@ BASE_FEATURE(kCobaltBypassBufferingBytesConsumer,
 // since Cobalt UI is a single-page app with dynamically generated DOM.
 BASE_FEATURE(kCobaltBypassHTMLPreloadScanner,
              "CobaltBypassHTMLPreloadScanner",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Defers creating a PaintImageGenerator in DeferredImageDecoder while an image
+// is still incomplete and has no fully received frames, avoiding premature
+// partial RGBA decodes so completed images stay eligible for multi-plane YUV
+// decoding.
+BASE_FEATURE(kCobaltDeferIncompleteImageDecode,
+             "CobaltDeferIncompleteImageDecode",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end
@@ -1382,11 +1385,20 @@ BASE_FEATURE(kAttributionReportingInBrowserMigration,
 BASE_FEATURE(kLimitLayerMergeDistance,
              "LimitLayerMergeDistance",
              base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// Android is excluded pending Android TV verification.
+BASE_FEATURE_PARAM(size_t,
+                   kLayerMergeDistanceLimit,
+                   &kLimitLayerMergeDistance,
+                   "limit",
+                   16);
+#else
 BASE_FEATURE_PARAM(size_t,
                    kLayerMergeDistanceLimit,
                    &kLimitLayerMergeDistance,
                    "limit",
                    0x10000000);
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kLCPCriticalPathPredictor,
              "LCPCriticalPathPredictor",

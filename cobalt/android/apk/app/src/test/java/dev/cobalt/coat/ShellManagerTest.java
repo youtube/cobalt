@@ -30,6 +30,7 @@ import android.widget.FrameLayout;
 import dev.cobalt.shell.ContentViewRenderView;
 import dev.cobalt.shell.Shell;
 import dev.cobalt.shell.ShellManager;
+import dev.cobalt.shell.ShellManagerJni;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -56,7 +57,7 @@ public class ShellManagerTest {
   @Before
   public void setUp() {
     initMocks(this);
-    ShellManager.setNativesForTesting(mMockShellManagerNatives);
+    ShellManagerJni.setInstanceForTesting(mMockShellManagerNatives);
     mActivity = Robolectric.buildActivity(Activity.class).create().get();
     mRootView = new FrameLayout(mActivity);
     mActivity.setContentView(mRootView);

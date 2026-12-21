@@ -421,6 +421,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       ignore_stale_rendered_frames_after_seek_(
           pipeline_config.experimental_features.GetBool(
               kMediaIgnoreStaleRenderedFramesAfterSeek)),
+      initialize_video_codec_with_color_metadata_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaInitializeVideoCodecWithColorMetadata)),
       start_preroll_deadline_at_codec_creation_(
           pipeline_config.experimental_features.GetBool(
               kMediaStartPrerollDeadlineAtCodecCreation)),
@@ -499,6 +502,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
   }
 
   if (!needs_fps_to_initialize_codec_) {
+    if (initialize_video_codec_with_color_metadata_ &&
+        !IsIdentity(stream_config.video_stream_info.color_metadata)) {
+      color_metadata_ = stream_config.video_stream_info.color_metadata;
+    }
     if (start_preroll_deadline_at_codec_creation_ &&
         !tunnel_mode_audio_session_id_) {
       initial_preroll_deadline_us_ =
@@ -526,6 +533,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(is_video_frame_tracker_enabled_)
                << ", ignore_stale_rendered_frames_after_seek="
                << ToString(ignore_stale_rendered_frames_after_seek_)
+               << ", initialize_video_codec_with_color_metadata="
+               << ToString(initialize_video_codec_with_color_metadata_)
                << ", start_preroll_deadline_at_codec_creation="
                << ToString(start_preroll_deadline_at_codec_creation_)
                << ", decoder_improvements_flags=" << decoder_improvements_flags_
@@ -682,11 +691,26 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     first_buffer_timestamp_ = input_buffers.front()->timestamp();
     stream_info_ = input_buffers.front()->video_stream_info();
 
-    // If color metadata is present and is not an identity mapping, then
-    // teardown the codec so it can be reinitalized with the new metadata.
     const auto& color_metadata =
         input_buffers.front()->video_stream_info().color_metadata;
-    if (!IsIdentity(color_metadata)) {
+    if (initialize_video_codec_with_color_metadata_) {
+      if (NeedsCodecTransition(input_buffers.front())) {
+        SB_LOG(INFO) << "Reinitializing codec due to color metadata change.";
+        TeardownCodec();
+        if (reset_delay_usec_ > 0) {
+          usleep(reset_delay_usec_);
+        }
+      }
+      if (!media_decoder_) {
+        // Update color metadata when no active codec exists (torn down above,
+        // delayed AV1 init, post-Reset(), or a pending creation retry).
+        color_metadata_ = !IsIdentity(color_metadata)
+                              ? std::make_optional(color_metadata)
+                              : std::nullopt;
+      }
+    } else if (!IsIdentity(color_metadata)) {
+      // If color metadata is present and is not an identity mapping, then
+      // teardown the codec so it can be reinitialized with the new metadata.
       SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
       SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
       // While a codec creation retry is pending there is no codec to rebuild;

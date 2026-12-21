@@ -52,8 +52,8 @@ jobs:
         shell: bash
         run: |
           set -x
-          read -r -a docker_files <<< "${DOCKER_FILES}"
-          docker_content_sha=$(find "${docker_files[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
+          read -r -a docker_paths <<< "${DOCKER_FILES}"
+          docker_content_sha=$(find "${docker_paths[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
           echo "docker_content_sha=${docker_content_sha}" >> "$GITHUB_OUTPUT"
 
   docker-pre-commit-image:

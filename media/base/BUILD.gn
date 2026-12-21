@@ -606,6 +606,14 @@ static_library("test_support") {
   if (is_win) {
     public_deps += [ "//media/base/win:test_support" ]
   }
+
+  if (is_cobalt && use_starboard_media) {
+    sources += [
+      "starboard/mock_sbmedia.cc",
+      "starboard/mock_sbmedia.h",
+    ]
+    deps += [ "//starboard:starboard_group" ]
+  }
 }
 
 source_set("unit_tests") {
@@ -735,6 +743,7 @@ source_set("unit_tests") {
 
   if (is_cobalt && use_starboard_media) {
     sources += [
+      "starboard/demuxer_memory_limit_starboard_unittest.cc",
       "starboard/experimental_features_unittest.cc",
       "starboard/ipc_param_traits_unittest.cc",
       "starboard/mime_util_starboard_unittest.cc",

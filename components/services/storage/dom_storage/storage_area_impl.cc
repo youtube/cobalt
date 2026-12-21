@@ -14,7 +14,14 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/memory_dump_manager.h"
 #include "base/trace_event/process_memory_dump.h"
+#include "build/build_config.h"
 #include "third_party/leveldatabase/env_chromium.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+#include <iterator>
+#include <utility>
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace storage {
 
@@ -85,10 +92,34 @@ StorageAreaImpl::StorageAreaImpl(AsyncDomStorageDatabase* database,
       &StorageAreaImpl::OnConnectionError, weak_ptr_factory_.GetWeakPtr()));
 }
 
+#if BUILDFLAG(IS_COBALT)
+StorageAreaImpl::PendingCommitWaiter::PendingCommitWaiter(
+    uint64_t target_seq,
+    bool ok,
+    base::OnceCallback<void(bool)> callback)
+    : target_seq(target_seq), ok(ok), callback(std::move(callback)) {}
+
+StorageAreaImpl::PendingCommitWaiter::PendingCommitWaiter(
+    PendingCommitWaiter&& other) = default;
+
+StorageAreaImpl::PendingCommitWaiter&
+StorageAreaImpl::PendingCommitWaiter::operator=(PendingCommitWaiter&& other) =
+    default;
+
+StorageAreaImpl::PendingCommitWaiter::~PendingCommitWaiter() = default;
+#endif  // BUILDFLAG(IS_COBALT)
+
 StorageAreaImpl::~StorageAreaImpl() {
   DCHECK(!has_pending_load_tasks());
   if (commit_batch_)
     CommitChanges();
+#if BUILDFLAG(IS_COBALT)
+  auto waiters = std::move(pending_commit_waiters_);
+  pending_commit_waiters_.clear();
+  for (auto& waiter : waiters) {
+    std::move(waiter.callback).Run(false);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   if (database_) {
     database_->RemoveCommitter(this);
   }
@@ -181,6 +212,36 @@ void StorageAreaImpl::ScheduleRewrite(bool immediate) {
   if (immediate) {
     ScheduleImmediateCommit();
   }
+}
+
+void StorageAreaImpl::ScheduleImmediateCommitWithStatus(
+    base::OnceCallback<void(bool)> callback) {
+  if (!on_load_complete_tasks_.empty()) {
+    LoadMap(base::BindOnce(&StorageAreaImpl::ScheduleImmediateCommitWithStatus,
+                           weak_ptr_factory_.GetWeakPtr(),
+                           std::move(callback)));
+    return;
+  }
+
+  if (!database_) {
+    if (callback) {
+      std::move(callback).Run(false);
+    }
+    return;
+  }
+  if (commit_batch_) {
+    CommitChanges();
+  }
+  if (!callback) {
+    return;
+  }
+  if (commit_batches_in_flight_ == 0) {
+    std::move(callback).Run(true);
+    return;
+  }
+  pending_commit_waiters_.emplace_back(
+      completed_commit_seq_ + commit_batches_in_flight_, /*ok=*/true,
+      std::move(callback));
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
@@ -852,15 +913,47 @@ StorageAreaImpl::CollectCommit() {
 void StorageAreaImpl::OnCommitComplete(leveldb::Status status) {
   has_committed_data_ = true;
   --commit_batches_in_flight_;
+#if BUILDFLAG(IS_COBALT)
+  ++completed_commit_seq_;
+#endif  // BUILDFLAG(IS_COBALT)
   StartCommitTimer();
 
   if (!status.ok())
     SetCacheMode(CacheMode::KEYS_AND_VALUES);
 
+#if BUILDFLAG(IS_COBALT)
+  std::vector<PendingCommitWaiter> ready_waiters;
+  if (!pending_commit_waiters_.empty()) {
+    for (auto& waiter : pending_commit_waiters_) {
+      if (!status.ok()) {
+        waiter.ok = false;
+      }
+    }
+    auto it = std::stable_partition(
+        pending_commit_waiters_.begin(), pending_commit_waiters_.end(),
+        [this](const PendingCommitWaiter& waiter) {
+          return waiter.target_seq > completed_commit_seq_;
+        });
+    ready_waiters.assign(
+        std::make_move_iterator(it),
+        std::make_move_iterator(pending_commit_waiters_.end()));
+    pending_commit_waiters_.erase(it, pending_commit_waiters_.end());
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Call before |DidCommit| as delegate can destroy this object.
   UnloadMapIfPossible();
 
   delegate_->DidCommit(status);
+
+#if BUILDFLAG(IS_COBALT)
+  // |ready_waiters| is stack-local, so invoking it after |DidCommit| is safe
+  // even if |DidCommit| destroyed |this|, and lets the delegate update commit
+  // error state and histograms first.
+  for (auto& waiter : ready_waiters) {
+    std::move(waiter.callback).Run(waiter.ok);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void StorageAreaImpl::UnloadMapIfPossible() {

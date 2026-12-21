@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.1]
+interface r4_1_non_ascii {
+const uint32_t CAFÉ = 1;
+}

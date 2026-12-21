@@ -1,0 +1,3 @@
+interface r5_17_fixed_array_with_count_param {
+MODULE_IMPORT void f(ARRAY(uint32_t, 4) items, uint32_t items_count);
+}

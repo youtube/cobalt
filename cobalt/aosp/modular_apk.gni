@@ -143,6 +143,7 @@ template("modular_apk") {
 
     android_manifest = cobalt_manifest
     android_manifest_dep = "//cobalt/android:cobalt_manifest"
+    proguard_enabled = !_testonly && !is_java_debug
     include_size_info = is_official_build
 
     deps = [
@@ -157,6 +158,11 @@ template("modular_apk") {
 
     if (_testonly) {
       deps += [ "//cobalt/aosp:test_instrumentation_java" ]
+    }
+
+    if (icu_use_data_file) {
+      # Page aligned so that it's mapped from the APK instead of copied out.
+      page_align_assets = [ "assets/${_content_dir}icudtl.dat" ]
     }
 
     loadable_modules = [ "$root_build_dir/libc++_shared.so" ]

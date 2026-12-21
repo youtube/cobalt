@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.15]
+interface r5_15_rust_strict_keyword_param {
+MODULE_IMPORT void f(uint32_t match);
+}

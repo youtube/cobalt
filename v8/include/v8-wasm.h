@@ -76,6 +76,20 @@ class V8_EXPORT WasmMemoryObject : public Object {
    */
   Local<ArrayBuffer> Buffer();
 
+  // An addition of Cobalt, in Cobalt builds only. BUILDFLAG(IS_COBALT) can't
+  // be used here: it comes from build/build_config.h of Chromium, which the
+  // public headers of V8 do not include. ENABLE_BUILDFLAG_IS_COBALT is the
+  // compiler define that it is made from.
+#if defined(ENABLE_BUILDFLAG_IS_COBALT)
+  /**
+   * Returns true if the memory can never grow: it has a declared maximum,
+   * and its size is that maximum. The memory then never moves either.
+   * Returns false with the flag --stress-wasm-memory-moving, which moves a
+   * memory on each grow.
+   */
+  bool IsAtMaximum();
+#endif  // defined(ENABLE_BUILDFLAG_IS_COBALT)
+
   V8_INLINE static WasmMemoryObject* Cast(Value* value) {
 #ifdef V8_ENABLE_CHECKS
     CheckCast(value);

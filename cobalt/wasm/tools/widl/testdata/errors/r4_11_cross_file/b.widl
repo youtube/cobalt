@@ -1,0 +1,4 @@
+// expect: 3: warning: [R4.12]
+// expect: 4: error: [R4.11]
+interface other {}
+interface a {}

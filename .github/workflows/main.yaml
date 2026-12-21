@@ -107,21 +107,21 @@ jobs:
         shell: bash
         run: |
           set -x
-          platforms=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -c '.platforms')
+          platforms=$(jq -c '.platforms' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "platforms=${platforms}" >> "${GITHUB_OUTPUT}"
       - name: Select build runners
         id: set-build-runners
         shell: bash
         run: |
           set -x
-          build_runners=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -c '.build_runners // ["self-hosted", "chrobalt-linux-runner"]' )
+          build_runners=$(jq -c '.build_runners // ["self-hosted", "chrobalt-linux-runner"]' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "build_runners=${build_runners}" >> "${GITHUB_OUTPUT}"
       - name: Set build targets
         id: set-targets
         shell: bash
         run: |
           set -x
-          targets=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -cr '.targets')
+          targets=$(jq -cr '.targets' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "targets=${targets}" >> "${GITHUB_OUTPUT}"
       - name: Set build configs
         id: set-build-configs
@@ -129,7 +129,7 @@ jobs:
         run: |
           set -x
           # Attempt to load build configs from JSON. If not present use default.
-          build_configs=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -cr '.build_configs')
+          build_configs=$(jq -cr '.build_configs' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           if [[ "${build_configs}" == "null" ]]; then
             build_configs='["devel", "qa", "gold"]'
           fi
@@ -139,7 +139,7 @@ jobs:
         shell: bash
         run: |
           set -x
-          includes=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -c '.includes')
+          includes=$(jq -c '.includes' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "includes=${includes}" >> "${GITHUB_OUTPUT}"
       - name: Set target OS
         id: set-target-os
@@ -169,28 +169,28 @@ jobs:
         shell: bash
         run: |
           set -x
-          docker_service=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -r '.docker_service // empty')
+          docker_service=$(jq -r '.docker_service // empty' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "docker_service=${docker_service}" >> "${GITHUB_OUTPUT}"
       - name: Set on-host tests
         id: set-test-on-host
         shell: bash
         run: |
           set -x
-          test_on_host=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_on_host')
+          test_on_host=$(jq -rc '.test_on_host' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_on_host=${test_on_host}" >> "${GITHUB_OUTPUT}"
       - name: Set on-device tests
         id: set-test-on-device
         shell: bash
         run: |
           set -x
-          test_on_device=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_on_device')
+          test_on_device=$(jq -rc '.test_on_device' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_on_device=${test_on_device}" >> "${GITHUB_OUTPUT}"
       - name: Set test package
         id: set-test-package
         shell: bash
         run: |
           set -x
-          test_package=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_package')
+          test_package=$(jq -rc '.test_package' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_package=${test_package}" >> "${GITHUB_OUTPUT}"
       - name: Set internal tests configuration
         id: set-internal-tests
@@ -211,35 +211,35 @@ jobs:
         shell: bash
         run: |
           set -x
-          test_browser=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_browser')
+          test_browser=$(jq -rc '.test_browser' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_browser=${test_browser}" >> "${GITHUB_OUTPUT}"
       - name: Set web tests
         id: set-web-tests
         shell: bash
         run: |
           set -x
-          web_tests=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.web_tests')
+          web_tests=$(jq -rc '.web_tests' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "web_tests=${web_tests}" >> "${GITHUB_OUTPUT}"
       - name: Set chromedriver tests
         id: set-test-chromedriver
         shell: bash
         run: |
           set -x
-          test_chromedriver=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_chromedriver')
+          test_chromedriver=$(jq -rc '.test_chromedriver' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_chromedriver=${test_chromedriver}" >> "${GITHUB_OUTPUT}"
       - name: Set root target for unit tests
         id: set-test-root-target
         shell: bash
         run: |
           set -x
-          test_root_target=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_root_target')
+          test_root_target=$(jq -rc '.test_root_target' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_root_target=${test_root_target}" >> "${GITHUB_OUTPUT}"
       - name: Set E2E test device type
         id: set-test-device-family
         shell: bash
         run: |
           set -x
-          test_device_family=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_device_family // empty')
+          test_device_family=$(jq -rc '.test_device_family // empty' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_device_family=${test_device_family}" >> "${GITHUB_OUTPUT}"
       - name: Set test artifact name
         id: set-test-artifact-name
@@ -255,7 +255,7 @@ jobs:
           TEST_BROWSER: ${{ steps.set-test-browser.outputs.test_browser }}
         run: |
           set -x
-          browser_test_targets=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -cr '.browser_test_targets // []')
+          browser_test_targets=$(jq -cr '.browser_test_targets // []' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "browser_test_targets=${browser_test_targets}" >> "${GITHUB_OUTPUT}"
 
           # Also export just the target strings for the results matrix.
@@ -278,7 +278,7 @@ jobs:
         shell: bash
         run: |
           set -x
-          test_dimensions=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.test_dimensions')
+          test_dimensions=$(jq -rc '.test_dimensions' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "test_dimensions=${test_dimensions}" >> "${GITHUB_OUTPUT}"
       - name: Set number of on-host unit test shards
         id: set-gtest-shards
@@ -286,7 +286,7 @@ jobs:
         run: |
           set -x
           # Retrieve number of shards from config. If not specified, default to 1 shard with `echo 1`.
-          num_gtest_shards=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.num_gtest_shards // 1' )
+          num_gtest_shards=$(jq -rc '.num_gtest_shards // 1' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "num_gtest_shards=${num_gtest_shards}" >> "${GITHUB_OUTPUT}"
 
           # Create a zero-indexed list of shards for use by matrix, e.g. [0,1,2,3,4,5].
@@ -297,7 +297,7 @@ jobs:
         shell: bash
         run: |
           set -x
-          enable_sccache=$(cat "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json" | jq -rc '.enable_sccache')
+          enable_sccache=$(jq -rc '.enable_sccache' "${GITHUB_WORKSPACE}/.github/config/${PLATFORM}.json")
           echo "enable_sccache=${enable_sccache}" >> "${GITHUB_OUTPUT}"
       - name: Set Docker files checksum
         id: set-docker-hash
@@ -306,8 +306,8 @@ jobs:
         shell: bash
         run: |
           set -x
-          read -r -a docker_files <<< "${DOCKER_FILES}"
-          docker_content_sha=$(find "${docker_files[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
+          read -r -a docker_paths <<< "${DOCKER_FILES}"
+          docker_content_sha=$(find "${docker_paths[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
           echo "docker_content_sha=${docker_content_sha}" >> "${GITHUB_OUTPUT}"
       - name: Generate Expected Test Targets Json
         id: generate-expected-test-targets-json
