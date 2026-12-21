@@ -35,6 +35,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.VisibleForTesting;
+import dev.cobalt.browser.BackgroundFreezeController;
 import dev.cobalt.browser.CobaltContentBrowserClient;
 import dev.cobalt.coat.javabridge.CobaltJavaScriptAndroidObject;
 import dev.cobalt.coat.javabridge.CobaltJavaScriptInterface;
@@ -102,8 +103,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
   private Intent mLastSentIntent;
   private String mStartupUrl;
   private IntentRequestTracker mIntentRequestTracker;
-  private Runnable mFreezeRunnable;
   private final Handler mHandler = new Handler(Looper.getMainLooper());
+  private final BackgroundFreezeController mBackgroundFreezeController =
+      new BackgroundFreezeController(
+          mHandler, this::getActiveWebContents, this::isFlushStorageOnFreezeFeatureEnabled);
 
   // Delay between visibility:hidden and the freeze event on NVIDIA Shield, which always freezes
   // with a delay regardless of the CobaltFreezeOnBackground feature.
@@ -518,11 +521,10 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     }
     Log.i(TAG, "Arming StartupGuard with " + timeout + " second timeout.");
     StartupGuard.getInstance()
-        .setPreCrashHook(
-            () ->
-                CobaltProcessStateSummary.setStartupGuardTriggeredKill(
-                    StartupGuard.getInstance().getStartupStatus(),
-                    StartupGuard.getInstance().getHighestMilestone()));
+        .setPreCrashHook(() ->
+            CobaltProcessStateSummary.setStartupGuardTriggeredKill(
+                StartupGuard.getInstance().getStartupStatus(),
+                StartupGuard.getInstance().getHighestMilestone()));
     StartupGuard.getInstance().scheduleCrash(timeout);
   }
 
@@ -932,8 +934,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    */
   @VisibleForTesting
   protected boolean isFlushStorageOnFreezeFeatureEnabled() {
-    return FeatureList.isNativeInitialized()
-        && CobaltContentBrowserClient.isFlushStorageOnFreezeEnabled();
+    return BackgroundFreezeController.isFlushStorageOnFreezeFeatureEnabled();
   }
 
   /**
@@ -964,33 +965,12 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   /** Queues the document freeze to run after {@code delayMs}, replacing any pending freeze. */
   private void scheduleFreeze(long delayMs) {
-    cancelPendingFreeze();
-    mFreezeRunnable =
-        () -> {
-          mFreezeRunnable = null;
-          freezeActiveWebContents();
-        };
-    mHandler.postDelayed(mFreezeRunnable, delayMs);
+    mBackgroundFreezeController.scheduleFreeze(delayMs);
   }
 
   /** Cancels a freeze queued by {@link #scheduleFreeze} that has not fired yet, if any. */
   private void cancelPendingFreeze() {
-    if (mFreezeRunnable != null) {
-      mHandler.removeCallbacks(mFreezeRunnable);
-      mFreezeRunnable = null;
-    }
-  }
-
-  /** Dispatches the document freeze event to the active WebContents, if there still is one. */
-  private void freezeActiveWebContents() {
-    WebContents webContents = getActiveWebContents();
-    if (isFlushStorageOnFreezeFeatureEnabled()) {
-      CobaltContentBrowserClient.freezeAndFlushCookiesAndLocalStorage(webContents);
-      return;
-    }
-    if (webContents != null) {
-      webContents.onFreeze();
-    }
+    mBackgroundFreezeController.cancelPendingFreeze();
   }
 
   @Override

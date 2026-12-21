@@ -132,6 +132,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/locale_utils.h"
 #include "cobalt/android/browser_jni_headers/CobaltContentBrowserClient_jni.h"
+#include "cobalt/browser/freeze_storage_flush_observer.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROIDTV)
@@ -374,71 +375,6 @@ void ParseAndApplyH5vccSettingsForTesting(std::string_view settings_value,
 }
 
 #if BUILDFLAG(IS_ANDROID)
-class FreezeStorageFlushObserver : public CobaltLifecycleManagerObserver,
-                                   public content::WebContentsObserver {
- public:
-  static FreezeStorageFlushObserver* GetInstance() {
-    static base::NoDestructor<FreezeStorageFlushObserver> instance;
-    return instance.get();
-  }
-
-  void FreezeAndFlush(CobaltContentBrowserClient* client,
-                      content::WebContents* web_contents) {
-    if (!client) {
-      return;
-    }
-    if (!web_contents) {
-      client->FlushCookiesAndLocalStorage(base::DoNothing());
-      return;
-    }
-    client_ = client;
-    pending_web_contents_ = web_contents;
-    Observe(web_contents);
-    if (!observing_) {
-      CobaltLifecycleManager::GetInstance()->AddObserver(this);
-      observing_ = true;
-    }
-    CobaltLifecycleManager::GetInstance()->StartWaitingForAck(
-        web_contents, PendingAck::kFreeze);
-    web_contents->SetPageFrozen(true);
-  }
-
-  // CobaltLifecycleManagerObserver:
-  void OnAllFramesVisible(content::WebContents* web_contents) override {}
-
-  void OnAllFramesFrozen(content::WebContents* web_contents) override {
-    if (web_contents != pending_web_contents_) {
-      return;
-    }
-    FlushAndReset();
-  }
-
-  // content::WebContentsObserver:
-  void WebContentsDestroyed() override { FlushAndReset(); }
-
- private:
-  friend class base::NoDestructor<FreezeStorageFlushObserver>;
-  FreezeStorageFlushObserver() = default;
-  ~FreezeStorageFlushObserver() override = default;
-
-  void FlushAndReset() {
-    CobaltContentBrowserClient* client = client_;
-    pending_web_contents_ = nullptr;
-    Observe(nullptr);
-    if (observing_) {
-      CobaltLifecycleManager::GetInstance()->RemoveObserver(this);
-      observing_ = false;
-    }
-    if (client) {
-      client->FlushCookiesAndLocalStorage(base::DoNothing());
-    }
-  }
-
-  raw_ptr<CobaltContentBrowserClient> client_ = nullptr;
-  raw_ptr<content::WebContents> pending_web_contents_ = nullptr;
-  bool observing_ = false;
-};
-
 static void JNI_CobaltContentBrowserClient_FlushCookiesAndLocalStorage(
     JNIEnv*) {
   auto* client = CobaltContentBrowserClient::Get();
@@ -451,13 +387,17 @@ static void JNI_CobaltContentBrowserClient_FlushCookiesAndLocalStorage(
 static void JNI_CobaltContentBrowserClient_FreezeAndFlushCookiesAndLocalStorage(
     JNIEnv*,
     const base::android::JavaParamRef<jobject>& jweb_contents) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return;
+  }
   auto* client = CobaltContentBrowserClient::Get();
   if (!client) {
     return;
   }
   content::WebContents* web_contents =
-      jweb_contents ? content::WebContents::FromJavaWebContents(jweb_contents)
-                    : nullptr;
+      !jweb_contents.is_null()
+          ? content::WebContents::FromJavaWebContents(jweb_contents)
+          : nullptr;
   FreezeStorageFlushObserver::GetInstance()->FreezeAndFlush(client,
                                                             web_contents);
 }
@@ -490,6 +430,9 @@ static jint JNI_CobaltContentBrowserClient_GetFreezeOnBackgroundDelayMs(
 
 static jboolean JNI_CobaltContentBrowserClient_IsFlushStorageOnFreezeEnabled(
     JNIEnv*) {
+  if (!base::FeatureList::GetInstance()) {
+    return false;
+  }
   return base::FeatureList::IsEnabled(features::kCobaltFlushStorageOnFreeze);
 }
 
