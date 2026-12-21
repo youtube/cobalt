@@ -24,7 +24,6 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
-#include "components/viz/common/gpu/vulkan_context_provider.h"
 #include "gpu/command_buffer/client/shared_image_interface.h"
 #include "gpu/command_buffer/client/test_shared_image_interface.h"
 #include "gpu/command_buffer/service/feature_info.h"
@@ -36,6 +35,10 @@
 #include "gpu/config/gpu_driver_bug_workarounds.h"
 #include "gpu/config/gpu_feature_info.h"
 #include "gpu/config/gpu_preferences.h"
+#include "gpu/vulkan/buildflags.h"
+#if BUILDFLAG(ENABLE_VULKAN)
+#include "components/viz/common/gpu/vulkan_context_provider.h"
+#endif
 #include "media/base/bitstream_buffer.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/media_serializers.h"
@@ -535,8 +538,12 @@ class NdkVideoEncoderAcceleratorTest
 
     backing_factory_ =
         std::make_unique<gpu::AHardwareBufferImageBackingFactory>(
-            context_state_->feature_info(), gpu_preferences,
-            context_state_->vk_context_provider());
+            context_state_->feature_info(), gpu_preferences
+#if BUILDFLAG(ENABLE_VULKAN)
+            ,
+            context_state_->vk_context_provider()
+#endif
+        );
 
     auto runner = task_environment_.GetMainThreadTaskRunner();
     auto command_buffer_helper =

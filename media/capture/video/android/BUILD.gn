@@ -6,6 +6,7 @@ import("//build/config/android/config.gni")
 import("//build/config/android/rules.gni")
 import("//build/config/arm.gni")
 import("//build/config/ui.gni")
+import("//gpu/vulkan/features.gni")
 import("//media/media_options.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 
@@ -28,7 +29,7 @@ source_set("android") {
     "//gpu/config",
     "//gpu/ipc/client",
     "//gpu/vulkan",
-    "//gpu/vulkan/init",
+    "//gpu/vulkan:buildflags",
     "//media",
     "//media/capture:capture_device_specific",
     "//media/capture:capture_gpu_channel",
@@ -38,6 +39,9 @@ source_set("android") {
     "//ui/gfx:color_space",
     "//ui/gfx/geometry",
   ]
+  if (enable_vulkan) {
+    deps += [ "//gpu/vulkan/init" ]
+  }
 }
 
 generate_jni("capture_jni_headers") {

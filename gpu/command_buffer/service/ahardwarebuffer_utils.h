@@ -10,6 +10,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "components/viz/common/resources/shared_image_format.h"
 #include "gpu/gpu_gles2_export.h"
+#include "gpu/vulkan/buildflags.h"
 #include "ui/gl/scoped_egl_image.h"
 
 extern "C" typedef struct AHardwareBuffer AHardwareBuffer;
@@ -28,6 +29,7 @@ class Size;
 
 namespace gpu {
 class SharedContextState;
+#if BUILDFLAG(ENABLE_VULKAN)
 class VulkanImage;
 
 // Create a vulkan image from the AHB handle.
@@ -37,6 +39,7 @@ std::unique_ptr<VulkanImage> CreateVkImageFromAhbHandle(
     const gfx::Size& size,
     const viz::SharedImageFormat& format,
     uint32_t queue_family_index);
+#endif  // BUILDFLAG(ENABLE_VULKAN)
 
 // Creates an EGLImage from |buffer|, setting EGL_IMAGE_PRESERVED_KHR to false.
 GPU_GLES2_EXPORT gl::ScopedEGLImage CreateEGLImageFromAHardwareBuffer(
