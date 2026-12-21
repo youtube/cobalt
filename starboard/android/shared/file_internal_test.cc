@@ -14,6 +14,7 @@
 
 #include "starboard/android/shared/file_internal.h"
 
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -107,6 +108,22 @@ TEST(FileInternalTest, ListAndroidAssetDirDoesNotCacheFiles) {
 
 TEST(FileInternalTest, OpenAndroidAssetReturnsNullForAssetRoot) {
   EXPECT_EQ(nullptr, OpenAndroidAsset(g_app_assets_dir));
+  EXPECT_EQ(nullptr, OpenAndroidAsset(AssetPath("/").c_str()));
+
+  const std::optional<std::string> dir = FindAssetDir();
+  ASSERT_TRUE(dir.has_value());
+  const std::optional<std::string> file = FindAssetFile(*dir);
+  ASSERT_TRUE(file.has_value());
+
+  // End the string after the root, with a real asset name after the NUL.
+  // Code that reads past the NUL opens that asset.
+  std::string root_then_asset = *file;
+  root_then_asset[strlen(g_app_assets_dir)] = '\0';
+  AAsset* asset = OpenAndroidAsset(root_then_asset.c_str());
+  if (asset != nullptr) {
+    AAsset_close(asset);
+  }
+  EXPECT_EQ(nullptr, asset);
 }
 
 TEST(FileInternalTest, OpenAndroidAssetOpensFiles) {
