@@ -14,6 +14,8 @@
 
 #include "cobalt/shell/browser/shell_platform_delegate.h"
 
+#include <utility>
+
 #include "base/barrier_closure.h"
 #include "base/logging.h"
 #include "base/threading/hang_watcher.h"
@@ -120,6 +122,14 @@ void ShellPlatformDelegate::AddWebContentsToRevealForTesting(
 
 bool ShellPlatformDelegate::IsVisible() const {
   return is_visible_;
+}
+
+bool ShellPlatformDelegate::IsFrozen() const {
+  return is_frozen_;
+}
+
+void ShellPlatformDelegate::SetUnfreezeCallback(base::OnceClosure callback) {
+  unfreeze_callback_ = std::move(callback);
 }
 
 void ShellPlatformDelegate::OnBlur() {
@@ -252,6 +262,7 @@ void ShellPlatformDelegate::OnReveal() {
 
 void ShellPlatformDelegate::OnFreeze() {
   CHECK(!IsVisible());
+  is_frozen_ = true;
 
   // In frozen state the process may not be scheduled for execution, so we
   // tell the hang watcher to ignore this period of inactivity.
@@ -264,6 +275,7 @@ void ShellPlatformDelegate::OnFreeze() {
 
 void ShellPlatformDelegate::OnUnfreeze() {
   CHECK(!IsVisible());
+  is_frozen_ = false;
 
   // Keep HangWatcher suspended while hidden; it resumes if/when revealed.
 
@@ -273,6 +285,10 @@ void ShellPlatformDelegate::OnUnfreeze() {
 
   for (auto* shell : Shell::windows()) {
     shell->web_contents()->SetPageFrozen(false);
+  }
+
+  if (auto callback = std::move(unfreeze_callback_)) {
+    std::move(callback).Run();
   }
 }
 

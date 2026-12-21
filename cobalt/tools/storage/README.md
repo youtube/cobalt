@@ -148,6 +148,8 @@ Buckets are grouped by root:
 | `AppData` | `/data/data/<package>` | Everything else the app owns: Java files, the WorkManager database, stability metrics, ... |
 | `UserDe` | `/data/user_de/0/<package>` | The device-encrypted directory with the OS shader caches. Lab only; the browser does not measure it. |
 
+For Linux/Evergreen host runs, `storage_footprint.py` also provides `evergreen_bucket_table()`, `evergreen_roots()`, and `scan_local_entries()` to scan Starboard isolated directories (`.cobalt_files/<app_key>` for `UserData`, `.cache/cobalt` for `DirCache`, and `$HOME` for `AppData`) directly without `adb`.
+
 A run writes:
 
 | File | Contents |

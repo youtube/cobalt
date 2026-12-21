@@ -145,6 +145,7 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   void SetVolume(double volume) override;
   bool Flush() override;
+  void Resume() override;
   void SetStartTime(int64_t start_time_us) override {
     start_time_.store(start_time_us);
   }

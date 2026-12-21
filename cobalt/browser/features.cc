@@ -217,6 +217,18 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    &kCobaltProcessStateSummary,
                    "min_flush_interval",
                    base::Seconds(15));
+
+BASE_FEATURE(kCobaltDelayMediaSessionDeactivation,
+             "CobaltDelayMediaSessionDeactivation",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Finch flattens params across features into one namespace, so the param name
+// is prefixed with the feature name (go/cobalt-finch-setup#naming-style-guide).
+BASE_FEATURE_PARAM(int,
+                   kCobaltMediaSessionDeactivationDelayMs,
+                   &kCobaltDelayMediaSessionDeactivation,
+                   "CobaltDelayMediaSessionDeactivation_delay_ms",
+                   3000);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,
@@ -288,6 +300,30 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltStabilityPmaPeriodicFlush,
                    "CobaltStabilityPmaPeriodicFlush_flush_interval_sec",
                    0);
+
+#if BUILDFLAG(IS_STARBOARD)
+BASE_FEATURE(kCobaltLegacyRollbackRecord,
+             "CobaltLegacyRollbackRecord",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltSunsetLegacyRollbackRecord,
+             "CobaltSunsetLegacyRollbackRecord",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Finch flattens params across features into one namespace, so param names are
+// prefixed with the feature name.
+BASE_FEATURE_PARAM(std::string,
+                   kCobaltRollbackExtraNamespaces,
+                   &kCobaltLegacyRollbackRecord,
+                   "CobaltLegacyRollbackRecord_extra_namespaces",
+                   "");
+
+BASE_FEATURE_PARAM(std::string,
+                   kCobaltRollbackExtraKeySuffixes,
+                   &kCobaltLegacyRollbackRecord,
+                   "CobaltLegacyRollbackRecord_extra_key_suffixes",
+                   "");
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 }  // namespace features
 }  // namespace cobalt

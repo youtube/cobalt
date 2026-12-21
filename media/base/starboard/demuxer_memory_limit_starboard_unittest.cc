@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <cstdint>
+#include <cstddef>
 
 #include "base/test/metrics/histogram_tester.h"
 #include "media/base/audio_decoder_config.h"
 #include "media/base/demuxer.h"
 #include "media/base/demuxer_memory_limit.h"
 #include "media/base/media_util.h"
+#include "media/base/starboard/mock_sbmedia.h"
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/starboard/sbmedia_interface.h"
-#include "starboard/media.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -31,44 +31,9 @@ namespace {
 using ::testing::_;
 using ::testing::Return;
 
-class MockSbMediaInterface : public SbMediaInterface {
- public:
-  MockSbMediaInterface() = default;
-  ~MockSbMediaInterface() override = default;
-
-  MOCK_METHOD(SbMediaSupportType,
-              CanPlayMimeAndKeySystem,
-              (const char* mime, const char* key_system),
-              (const, override));
-  MOCK_METHOD(bool,
-              CanChangeType,
-              (const char* current_mime, const char* new_mime),
-              (const, override));
-  MOCK_METHOD(int, GetAudioOutputCount, (), (const, override));
-  MOCK_METHOD(bool,
-              GetAudioConfiguration,
-              (int output_index, SbMediaAudioConfiguration* out_configuration),
-              (const, override));
-  MOCK_METHOD(int, GetBufferAllocationUnit, (), (const, override));
-  MOCK_METHOD(int, GetAudioBufferBudget, (), (const, override));
-  MOCK_METHOD(int64_t,
-              GetBufferGarbageCollectionDurationThreshold,
-              (),
-              (const, override));
-  MOCK_METHOD(int, GetInitialBufferCapacity, (), (const, override));
-  MOCK_METHOD(bool, IsBufferPoolAllocateOnDemand, (), (const, override));
-  MOCK_METHOD(int,
-              GetVideoBufferBudget,
-              (SbMediaVideoCodec codec,
-               int resolution_width,
-               int resolution_height,
-               int bits_per_pixel),
-              (const, override));
-};
-
 AudioDecoderConfig MakeTestAudioConfig() {
   return AudioDecoderConfig(AudioCodec::kAAC, SampleFormat::kSampleFormatS16,
-                            ChannelLayout::CHANNEL_LAYOUT_STEREO, 48000,
+                            ChannelLayout::CHANNEL_LAYOUT_STEREO, 48'000,
                             EmptyExtraData(), EncryptionScheme::kUnencrypted);
 }
 
@@ -78,7 +43,7 @@ class DemuxerMemoryLimitStarboardTest : public ::testing::Test {
 
   void TearDown() override { SetSbMediaInterfaceForTesting(nullptr); }
 
-  MockSbMediaInterface mock_interface_;
+  MockSbMedia mock_interface_;
 };
 
 TEST_F(DemuxerMemoryLimitStarboardTest, AudioBufferBudgetMetricRecordsZero) {

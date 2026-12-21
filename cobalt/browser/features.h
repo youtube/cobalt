@@ -209,6 +209,19 @@ BASE_DECLARE_FEATURE(kCobaltProcessStateSummary);
 // flushes to ActivityManager (default: 15s).
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kProcessStateSummaryMinFlushIntervalParam);
+
+// Android-only: Keeps the Android MediaSession published by CobaltMediaSession
+// active for a grace period after the web MediaSession stops being
+// controllable, instead of releasing it immediately. Chromium removes a player
+// from the web MediaSession once it reaches the end of stream, so this keeps
+// the Android MediaSession continuous between back-to-back ads, or between an
+// ad and the content, for media controllers and voice assistants.
+BASE_DECLARE_FEATURE(kCobaltDelayMediaSessionDeactivation);
+
+// Android-only: Grace period in milliseconds before the Android MediaSession is
+// released when kCobaltDelayMediaSessionDeactivation is enabled (default:
+// 3000). 0 releases it immediately.
+BASE_DECLARE_FEATURE_PARAM(int, kCobaltMediaSessionDeactivationDelayMs);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Deduplicates prior-session BrowserStabilityMetrics .pma files (single
@@ -307,6 +320,31 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
 BASE_DECLARE_FEATURE(kCobaltStabilityPmaPeriodicFlush);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaInitialFlushDelaySec);
 BASE_DECLARE_FEATURE_PARAM(int, kCobaltStabilityPmaFlushIntervalSec);
+
+#if BUILDFLAG(IS_STARBOARD)
+// Keeps a minimal Cobalt 25-readable Starboard storage record synchronized with
+// mirrored sign-in and PIN/parental control localStorage keys on Starboard
+// platforms, reconciles Cobalt 25 updates on re-upgrade, and publishes this
+// app's cleanup manifest entry. Disabling acts as a reversible kill switch that
+// retains the named legacy record on disk without starting the writer or
+// reconciler.
+BASE_DECLARE_FEATURE(kCobaltLegacyRollbackRecord);
+
+// Permanently sunsets rollback mirroring on Starboard platforms (takes
+// precedence over kCobaltLegacyRollbackRecord). Skips reconciliation and
+// writer startup and idempotently deletes the named legacy record, unnamed
+// fallback record, digest and cleanup nonce files, and this app's cleanup
+// manifest entry.
+BASE_DECLARE_FEATURE(kCobaltSunsetLegacyRollbackRecord);
+
+// Comma-separated extra localStorage namespaces appended to the built-in
+// rollback allowlist.
+BASE_DECLARE_FEATURE_PARAM(std::string, kCobaltRollbackExtraNamespaces);
+
+// Comma-separated extra localStorage key suffixes classified as security/safety
+// keys and mirrored atomically alongside identity keys.
+BASE_DECLARE_FEATURE_PARAM(std::string, kCobaltRollbackExtraKeySuffixes);
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 }  // namespace features
 }  // namespace cobalt

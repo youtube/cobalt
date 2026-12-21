@@ -17,6 +17,7 @@
 
 #include "media/base/mime_util.h"
 #include "media/base/mime_util_internal.h"
+#include "media/base/starboard/mock_sbmedia.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "starboard/media.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -29,45 +30,6 @@ using ::testing::AnyOf;
 using ::testing::IsNull;
 using ::testing::Return;
 using ::testing::StrEq;
-
-// A mock implementation of SbMediaInterface for unit testing the media
-// pipeline's interaction with the Starboard media layer. This class is
-// typically owned by the test fixture or instantiated as a local variable
-// within a test, and is thread-safe.
-class MockSbMediaInterface : public SbMediaInterface {
- public:
-  MockSbMediaInterface() = default;
-  ~MockSbMediaInterface() override = default;
-
-  MOCK_METHOD(SbMediaSupportType,
-              CanPlayMimeAndKeySystem,
-              (const char* mime, const char* key_system),
-              (const, override));
-  MOCK_METHOD(bool,
-              CanChangeType,
-              (const char* current_mime, const char* new_mime),
-              (const, override));
-  MOCK_METHOD(int, GetAudioOutputCount, (), (const, override));
-  MOCK_METHOD(bool,
-              GetAudioConfiguration,
-              (int output_index, SbMediaAudioConfiguration* out_configuration),
-              (const, override));
-  MOCK_METHOD(int, GetBufferAllocationUnit, (), (const, override));
-  MOCK_METHOD(int, GetAudioBufferBudget, (), (const, override));
-  MOCK_METHOD(int64_t,
-              GetBufferGarbageCollectionDurationThreshold,
-              (),
-              (const, override));
-  MOCK_METHOD(int, GetInitialBufferCapacity, (), (const, override));
-  MOCK_METHOD(bool, IsBufferPoolAllocateOnDemand, (), (const, override));
-  MOCK_METHOD(int,
-              GetVideoBufferBudget,
-              (SbMediaVideoCodec codec,
-               int resolution_width,
-               int resolution_height,
-               int bits_per_pixel),
-              (const, override));
-};
 
 // Test fixture for MimeUtil's Starboard code paths. When USE_STARBOARD_MEDIA
 // is enabled, MimeUtil delegates MIME support queries to Starboard via
@@ -84,7 +46,7 @@ class MimeUtilStarboardTest : public ::testing::Test {
 
   void TearDown() override { SetSbMediaInterfaceForTesting(nullptr); }
 
-  MockSbMediaInterface mock_interface_;
+  MockSbMedia mock_interface_;
 };
 
 TEST_F(MimeUtilStarboardTest, IsSupportedMediaMimeTypeForwardsRawMime) {

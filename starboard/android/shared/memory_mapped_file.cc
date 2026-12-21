@@ -70,8 +70,10 @@ void* MapAsset(void* address,
   int64_t length = 0;
   const int fd = OpenMappableAsset(path, &start, &length);
   if (fd < 0) {
-    SB_LOG(ERROR) << "Can't map " << path
-                  << ", it must be stored uncompressed and page aligned";
+    // Callers can fall back to open(), e.g. for an APK repacked by hand.
+    SB_LOG(INFO) << "Can't map " << path
+                 << " from the APK, it isn't stored uncompressed and page "
+                    "aligned";
     return nullptr;
   }
 

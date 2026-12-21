@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 
+#include "base/barrier_closure.h"
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/debug/dump_without_crashing.h"
@@ -496,6 +497,15 @@ static jboolean
 JNI_CobaltContentBrowserClient_IsPlatformServicesOffUiThreadEnabled(JNIEnv*) {
   return base::FeatureList::IsEnabled(
       features::kCobaltPlatformServicesOffUiThread);
+}
+
+static jint JNI_CobaltContentBrowserClient_GetMediaSessionDeactivationDelayMs(
+    JNIEnv*) {
+  if (!base::FeatureList::IsEnabled(
+          features::kCobaltDelayMediaSessionDeactivation)) {
+    return 0;
+  }
+  return std::max(0, features::kCobaltMediaSessionDeactivationDelayMs.Get());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -1405,22 +1415,45 @@ CobaltContentBrowserClient::GetPrimaryStoragePartition() {
   return rfh->GetStoragePartition();
 }
 
+void CobaltContentBrowserClient::FlushLegacyStorage(
+    base::OnceClosure callback) {
+#if BUILDFLAG(IS_STARBOARD)
+  auto* main_parts =
+      static_cast<CobaltBrowserMainParts*>(shell_browser_main_parts());
+  if (main_parts) {
+    main_parts->FlushLegacyStorage(std::move(callback));
+    return;
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
+  std::move(callback).Run();
+}
+
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorage(
     base::OnceClosure callback) {
   content::StoragePartition* storage_partition = GetPrimaryStoragePartition();
-  if (!storage_partition) {
-    std::move(callback).Run();
+  network::mojom::CookieManager* cookie_manager = nullptr;
+  if (storage_partition) {
+    // Flushes localStorage asynchronously on the background database thread.
+    storage_partition->Flush();
+    cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
+  }
+#if BUILDFLAG(IS_STARBOARD)
+  if (cookie_manager) {
+    base::RepeatingClosure barrier =
+        base::BarrierClosure(2, std::move(callback));
+    FlushLegacyStorage(barrier);
+    cookie_manager->FlushCookieStore(barrier);
     return;
   }
-  // Flushes localStorage asynchronously on the background database thread.
-  storage_partition->Flush();
-  auto* cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
+  FlushLegacyStorage(std::move(callback));
+#else
   if (!cookie_manager) {
     std::move(callback).Run();
     return;
   }
   // Flushes cookies; invokes callback upon SQLite commit completion.
   cookie_manager->FlushCookieStore(std::move(callback));
+#endif  // BUILDFLAG(IS_STARBOARD)
 }
 
 void CobaltContentBrowserClient::FlushHttpServerProperties(

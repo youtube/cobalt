@@ -90,6 +90,7 @@ class MockAppEventRunner : public AppEventRunner {
               (override));
   MOCK_METHOD(PendingAck, pending_ack, (), (const, override));
   MOCK_METHOD(bool, HasValidPlatformWindow, (), (const, override));
+  MOCK_METHOD(void, WaitForPendingInitialWindow, (), (override));
 
   // These are the methods called by the base class.
   MOCK_METHOD(void, DoStart, (const SbEvent* event), (override));
@@ -626,6 +627,65 @@ TEST_F(AppEventDelegateTest, StartWithoutPlatformWindowConceals) {
             AppEventDelegate::ApplicationState::kConcealed);
 }
 
+TEST_F(AppEventDelegateTest,
+       StartWaitsForDeferredInitialWindowBeforeCheckingPlatformWindow) {
+  bool has_window = false;
+  ON_CALL(*runner_, HasValidPlatformWindow())
+      .WillByDefault(testing::Invoke([&]() { return has_window; }));
+  {
+    InSequence s;
+    EXPECT_CALL(*runner_, DoStart(_));
+    EXPECT_CALL(*runner_, WaitForPendingInitialWindow()).WillOnce(Invoke([&]() {
+      has_window = true;
+    }));
+  }
+  EXPECT_CALL(*runner_, DoBlur()).Times(0);
+  EXPECT_CALL(*runner_, DoConceal()).Times(0);
+
+  SbEvent start_event = {kSbEventTypeStart, 0, nullptr};
+  delegate_->HandleEvent(&start_event);
+  testing::Mock::VerifyAndClearExpectations(runner_);
+
+  EXPECT_FALSE(delegate_->is_transitioning());
+  EXPECT_TRUE(delegate_->IsVisible());
+  EXPECT_TRUE(delegate_->IsFocused());
+  EXPECT_EQ(delegate_->GetState(),
+            AppEventDelegate::ApplicationState::kStarted);
+}
+
+TEST_F(AppEventDelegateTest,
+       StartWithDeferredInitialWindowFailureStillConceals) {
+  ON_CALL(*runner_, HasValidPlatformWindow())
+      .WillByDefault(testing::Return(false));
+  {
+    InSequence s;
+    EXPECT_CALL(*runner_, DoStart(_));
+    EXPECT_CALL(*runner_, WaitForPendingInitialWindow());
+    EXPECT_CALL(*runner_, DoBlur());
+    EXPECT_CALL(*runner_, DoConceal());
+  }
+
+  SbEvent start_event = {kSbEventTypeStart, 0, nullptr};
+  delegate_->HandleEvent(&start_event);
+  testing::Mock::VerifyAndClearExpectations(runner_);
+
+  EXPECT_FALSE(delegate_->is_transitioning());
+  EXPECT_FALSE(delegate_->IsVisible());
+  EXPECT_EQ(delegate_->GetState(),
+            AppEventDelegate::ApplicationState::kConcealed);
+}
+
+TEST_F(AppEventDelegateTest, PreloadDoesNotWaitForPendingInitialWindow) {
+  ON_CALL(*runner_, HasValidPlatformWindow())
+      .WillByDefault(testing::Return(false));
+  EXPECT_CALL(*runner_, DoStart(_));
+  EXPECT_CALL(*runner_, WaitForPendingInitialWindow()).Times(0);
+
+  SendEvent(kSbEventTypePreload);
+  EXPECT_EQ(delegate_->GetState(),
+            AppEventDelegate::ApplicationState::kConcealed);
+}
+
 // Verifies that a Blur after the application concealed itself without a
 // platform window doesn't reveal it. The platform doesn't know about that
 // conceal, so it can still send the Blur it thinks comes next.
@@ -712,6 +772,31 @@ TEST_F(AppEventDelegateTest, RevealWithoutPlatformWindowConceals) {
   EXPECT_EQ(delegate_->GetState(),
             AppEventDelegate::ApplicationState::kConcealed);
   EXPECT_EQ(GetTargetState(), AppEventDelegate::ApplicationState::kConcealed);
+}
+
+TEST_F(AppEventDelegateTest,
+       RevealAfterPreloadWaitsForPendingInitialWindowBeforeCheckingWindow) {
+  EXPECT_CALL(*runner_, DoStart(_));
+  SendEvent(kSbEventTypePreload);
+
+  bool has_window = false;
+  ON_CALL(*runner_, HasValidPlatformWindow())
+      .WillByDefault(testing::Invoke([&]() { return has_window; }));
+  {
+    InSequence s;
+    EXPECT_CALL(*runner_, WaitForPendingInitialWindow()).WillOnce(Invoke([&]() {
+      has_window = true;
+    }));
+    EXPECT_CALL(*runner_, DoReveal());
+  }
+  EXPECT_CALL(*runner_, DoConceal()).Times(0);
+
+  SendEvent(kSbEventTypeReveal);
+
+  EXPECT_FALSE(delegate_->is_transitioning());
+  EXPECT_TRUE(delegate_->IsVisible());
+  EXPECT_EQ(delegate_->GetState(),
+            AppEventDelegate::ApplicationState::kBlurred);
 }
 
 TEST_F(AppEventDelegateTest, FocusWithoutPlatformWindowStaysConcealed) {

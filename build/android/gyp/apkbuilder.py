@@ -47,6 +47,11 @@ def _ParseArgs(args):
   parser.add_argument(
       '--uncompressed-assets',
       help='Same as --assets, except disables compression.')
+  parser.add_argument(
+      '--page-align-assets',
+      help='GN-list of uncompressed asset paths in the APK (e.g. '
+      '"assets/foo.dat") to align to the page size, so that they can be '
+      'memory mapped from the APK.')
   parser.add_argument('--resource-apk',
                       help='An .ap_ file built using aapt',
                       required=True)
@@ -119,6 +124,8 @@ def _ParseArgs(args):
   options.assets = action_helpers.parse_gn_list(options.assets)
   options.uncompressed_assets = action_helpers.parse_gn_list(
       options.uncompressed_assets)
+  options.page_align_assets = set(
+      action_helpers.parse_gn_list(options.page_align_assets))
   options.native_lib_placeholders = action_helpers.parse_gn_list(
       options.native_lib_placeholders)
   options.secondary_native_lib_placeholders = action_helpers.parse_gn_list(
@@ -372,6 +379,12 @@ def main(args):
                         disable_compression=True,
                         allow_reads=allow_reads,
                         apk_root_dir=apk_root_dir))
+    if options.page_align_assets:
+      page_size = _GetAbiAlignment(options.android_abi or "")
+      ret = [(apk_path, src_path, compress,
+              page_size if apk_path in options.page_align_assets
+              and not compress else alignment)
+             for apk_path, src_path, compress, alignment in ret]
     return ret
 
   libs_to_add = _GetNativeLibrariesToAdd(native_libs, options.android_abi,
@@ -543,7 +556,9 @@ def main(args):
                                options.key_passwd,
                                options.key_name,
                                int(options.min_sdk_version),
-                               warnings_as_errors=options.warnings_as_errors)
+                               warnings_as_errors=options.warnings_as_errors,
+                               alignment_preserved=bool(
+                                   fast_align and options.page_align_assets))
     logging.debug('Moving file into place')
 
     if options.depfile:

@@ -87,19 +87,22 @@ Because Evergreen support is required for certification, partners deploy officia
    cp -rf lib/* assets/app/cobalt/lib/
    cp -rf content/* assets/app/cobalt/content/
 
-   # Store lib/ uncompressed (-0) so the loader reads or maps the core in place.
-   find assets/app/cobalt/lib -type f | zip -u -0 $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
+   # Store lib/ and icudtl.dat uncompressed (-0) so that they're read or mapped in place.
+   find assets/app/cobalt/lib assets/app/cobalt/content/icudtl.dat -type f | \
+     zip -u -0 $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
 
    # Add the rest. zip -u doesn't recurse, so list every file.
-   find assets -type f -not -path 'assets/app/cobalt/lib/*' | zip -u $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
+   find assets -type f -not -path 'assets/app/cobalt/lib/*' -not -name icudtl.dat | \
+     zip -u $OLDPWD/out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk -@
 
    # zip -u invalidates the APK v2 signature; re-align and re-sign with the bundled debug keystore.
-   # zipalign -p page-aligns libcobalt.so so that the loader can map it.
+   # zipalign 4096 page-aligns every uncompressed file, so that libcobalt.so and icudtl.dat
+   # can be mapped. --alignment-preserved keeps apksigner from re-aligning them to 4 bytes.
    cd $OLDPWD
    APK="out/evergreen-arm-softfp-aosp_qa/apks/cobalt.apk"
    BT=$(ls -d third_party/android_sdk/public/build-tools/* | tail -1)
-   $BT/zipalign -f -p 4 $APK $APK.aligned && mv $APK.aligned $APK
-   $BT/apksigner sign \
+   $BT/zipalign -f -p 4096 $APK $APK.aligned && mv $APK.aligned $APK
+   $BT/apksigner sign --alignment-preserved true \
      --ks build/android/chromium-debug.keystore \
      --ks-key-alias chromiumdebugkey --ks-pass pass:chromium \
      --in $APK --out $APK.signed && mv $APK.signed $APK
