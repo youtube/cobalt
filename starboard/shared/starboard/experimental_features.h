@@ -204,6 +204,15 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaAndroidVideoDecoderImprovements(
         "Media.AndroidVideoDecoderImprovements");
 
+// When set, the audio decoder is flushed and kept across a seek (and
+// AdaptiveAudioDecoder resets its decoder instead of recreating it), even where
+// flushing decoders on seek is not enabled (see |kMediaEnableFlushDuringSeek|
+// and |kMediaEnableResetAudioDecoder|, both default on Android 14+). The video
+// decoder and passthrough audio are not affected.
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaEnableAudioDecoderFlushDuringSeek(
+        "Media.EnableAudioDecoderFlushDuringSeek");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 
