@@ -635,6 +635,26 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbDecodeTargetRelease"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard decode target release latency. -->
+
+  <owner>johneocampo@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the synchronous final-reference
+    SbDecodeTargetRelease() call on the GPU thread until the API returns, when
+    StarboardGLTextureBacking is destroyed. Measures API-return latency rather
+    than full asynchronous GPU resource teardown (for example,
+    glDeleteTextures() on Android does not wait for GPU completion). Only
+    recorded in decode-to-texture mode when releasing a valid decode target on
+    SharedImage teardown (e.g., video switch or player destruction). Does not
+    include StarboardRendererWrapper releases for per-frame repeated-texture
+    refcount drops or error paths (SbDecodeTargetGetInfo() failure and
+    unsupported SbDecodeTargetFormat).
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbDrmCloseSession"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard DRM session close latency. -->

@@ -15,6 +15,9 @@
 #include "gpu/command_buffer/service/shared_image/starboard/starboard_gl_texture_image_backing.h"
 
 #include "base/logging.h"
+#include "base/metrics/histogram_functions.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
 #include "build/build_config.h"
 #include "components/viz/common/resources/resource_sizes.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
@@ -145,7 +148,12 @@ StarboardGLTextureBacking::~StarboardGLTextureBacking() {
     }
   }
   if (SbDecodeTargetIsValid(decode_target_)) {
+    const base::ElapsedTimer timer;
     SbDecodeTargetRelease(decode_target_);
+    base::UmaHistogramCustomMicrosecondsTimes(
+        "Cobalt.Media.LatencyTiming.SbDecodeTargetRelease", timer.Elapsed(),
+        /*min=*/base::Microseconds(10), /*max=*/base::Seconds(1),
+        /*buckets=*/50);
   }
 }
 
