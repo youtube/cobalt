@@ -25,10 +25,11 @@
 #include "cobalt/wasm/host/core/wasm_env.h"
 
 // The types of a string, of a variable-length array and of an optional value
-// as they are stored in the guest's memory and in a payload (11.3, 11.5): an
-// address and a count, 8 bytes that are aligned to 4, or one address, 4
-// bytes that are aligned to 4. They are the types of the fields of a
-// generated `guest::` struct, and of the elements of an array (R16.10).
+// as they are stored in the guest's memory and in a payload (see
+// cobalt/wasm/cobalt_wasm_idl_spec.md): an address and a count, 8 bytes that
+// are aligned to 4, or one address, 4 bytes that are aligned to 4. They are
+// the types of the fields of a generated `guest::` struct, and of the elements
+// of an array (R16.10).
 //
 // In a payload they hold an address of the guest's memory too (R13.11): the
 // glue of an export or a callback sets their members, with what the
@@ -39,8 +40,8 @@
 // returns: the guest's memory can grow, and move, whenever guest code runs.
 // Each get() finds the env of the thread, and checks the address at that
 // moment: if it is not valid (R11.3), that is a bug of the guest, and get()
-// reports a fault (chapter 15) and gives nothing. Nothing is remembered, so
-// host code calls get() once and keeps what it gives.
+// reports a fault and gives nothing. Nothing is remembered, so host code
+// calls get() once and keeps what it gives.
 
 namespace cobalt::wasm::guest {
 
@@ -109,9 +110,8 @@ struct optional {
   }
 };
 
-// The first two have the layout of the pair of 11.3, and the third is one
-// address (11.5), so that they can be members of a struct that has the layout
-// of Part III.
+// The first two have the layout of a pair, and the third is one address, so
+// that they can be members of a struct with the wire ABI layout.
 static_assert(sizeof(span<const uint8_t>) == 8);
 static_assert(alignof(span<const uint8_t>) == 4);
 static_assert(offsetof(span<const uint8_t>, address) == 0);

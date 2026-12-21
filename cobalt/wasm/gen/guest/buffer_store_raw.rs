@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Generated from buffer_store.widl. The raw ABI of the interface
-//! `buffer_store` (Part III): Wasm values and layouts only.
+//! `buffer_store`: Wasm values and layouts only.
 //!
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.

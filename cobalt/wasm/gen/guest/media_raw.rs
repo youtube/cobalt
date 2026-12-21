@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Generated from media.widl. The raw ABI of the interface `media`
-//! (Part III): Wasm values and layouts only.
+//! Generated from media.widl. The raw ABI of the interface `media`: Wasm
+//! values and layouts only.
 //!
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.

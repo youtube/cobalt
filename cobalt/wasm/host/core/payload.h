@@ -29,11 +29,12 @@
 #include "base/memory/raw_span.h"
 #include "base/strings/string_util.h"
 
-// The payload of a call from host to guest (R13.11), as the host writes it:
-// straight into the guest's memory, in the guest's layout. The glue works out
-// the size of a payload first, with the PayloadSize() and DataSize()
-// functions that it has, and then writes it with a PayloadWriter: the header
-// at the start, and the data after it.
+// The payload of a call from host to guest (R13.11 of
+// cobalt/wasm/cobalt_wasm_idl_spec.md), as the host writes it: straight into
+// the guest's memory, in the guest's layout. The glue works out the size of a
+// payload first, with the PayloadSize() and DataSize() functions that it has,
+// and then writes it with a PayloadWriter: the header at the start, and the
+// data after it.
 //
 // Nothing is kept: a string or an array is copied when it is appended. So
 // what the glue appends has to be valid only while it is appended.
@@ -41,9 +42,9 @@
 namespace cobalt::wasm {
 
 // What a piece of data takes in a payload. Every piece starts at a multiple
-// of 8, which suits every type (6.12). So the sizes of the pieces add up,
-// wherever a piece is. The bytes between two pieces are padding (R6.35):
-// nothing writes them.
+// of 8, which suits every type. So the sizes of the pieces add up, wherever a
+// piece is. The bytes between two pieces are padding (R6.35): nothing writes
+// them.
 inline constexpr size_t PayloadAlign(size_t size) {
   return (size + 7) & ~size_t{7};
 }
@@ -60,7 +61,7 @@ inline constexpr size_t PayloadAlign(size_t size) {
 // tells the writer, with MoveTo(), each time it has asked where the memory
 // is (WasmEnv::RefreshGuestMemory()).
 //
-// The env has one writer for the guest's buffer (13.4), which writes one
+// The env has one writer for the guest's buffer (R13.12), which writes one
 // payload after another there. A payload that does not fit the buffer, and
 // has memory of its own, has a writer of its own.
 class PayloadWriter {

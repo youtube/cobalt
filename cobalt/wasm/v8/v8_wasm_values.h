@@ -24,9 +24,10 @@
 #include "v8/include/v8-primitive.h"
 #include "v8/include/v8-value.h"
 
-// How a Wasm value crosses between a raw function (R16.27) and V8, where V8
-// handles it as a JavaScript value: an i32 as a Number, an i64 as a BigInt,
-// an f32 and an f64 as a Number. Hand-written, for the generated binding.
+// How a Wasm value crosses between a raw function (R16.27 of
+// cobalt/wasm/cobalt_wasm_idl_spec.md) and V8, where V8 handles it as a
+// JavaScript value: an i32 as a Number, an i64 as a BigInt, an f32 and an f64
+// as a Number. Hand-written, for the generated binding.
 
 namespace cobalt::wasm {
 

@@ -34,10 +34,12 @@
 #include "v8/include/v8-persistent-handle.h"
 #include "v8/include/v8-wasm.h"
 
-// The engine layer for V8. It is written by hand. The generated binding for
-// V8 (v8_import_binding.cc, v8_export_binding.cc) is built on it. The one
-// generated file that it includes is the binding table, v8_binding_table.h:
-// the imports and the exports of the IDL files.
+// The engine layer for V8 (cobalt/wasm/cobalt_wasm_idl_engine_binding.md;
+// rule references R... are in cobalt/wasm/cobalt_wasm_idl_spec.md). It is
+// written by hand. The generated binding for V8 (v8_import_binding.cc,
+// v8_export_binding.cc) is built on it. The one generated file that it
+// includes is the binding table, v8_binding_table.h: the imports and the
+// exports of the IDL files.
 
 namespace cobalt::wasm {
 

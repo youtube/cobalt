@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! Support code. A string or a variable-length array as it is stored in
-//! memory (11.3), and the check that a `&str` and a `&[T]` are stored so. And
-//! the check that an `Option<&T>` is stored as an optional value is (11.5).
+//! memory, and the check that a `&str` and a `&[T]` are stored so. And the
+//! check that an `Option<&T>` is stored as an optional value is
+//! (cobalt/wasm/cobalt_wasm_idl_spec.md).
 
 // An address is a `u32` here, and a pointer is cast to one. That is exact
 // only where a pointer has 32 bits, as in a guest module (R11.1). The support
@@ -23,7 +24,7 @@
 compile_error!("the guest binding is for 32-bit WebAssembly with one thread only");
 
 /// An address and a count: a string or a variable-length array as it is in
-/// memory (11.3), and so in a payload too (R13.11).
+/// memory, and so in a payload too (R13.11).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pair {
@@ -32,9 +33,9 @@ pub struct Pair {
 }
 
 // The glue passes a `&str` and a `&[T]` to the host as they are in memory, and
-// the host reads each as an address and then a count (11.3). The host writes
-// them so into a payload too, and the glue reads them there as a `&str` and a
-// `&[T]` (R17.33). The Rust language does not promise that layout: it is what
+// the host reads each as an address and then a count. The host writes them so
+// into a payload too, and the glue reads them there as a `&str` and a `&[T]`
+// (R17.33). The Rust language does not promise that layout: it is what the
 // the compiler does. So it is checked here, and in the raw files, on values
 // that the compiler lays out. With a compiler that differs, the crate does
 // not compile.
@@ -77,16 +78,16 @@ pub const fn assert_slice_layout<T>(elements: &[T]) {
 }
 
 /// Checks that an `Option<&T>` is in memory one address, as an optional value
-/// is (11.5). The compiler evaluates it: it is called from `const` blocks
-/// only. The raw files call it for each type that an OPTIONAL names.
+/// is. The compiler evaluates it: it is called from `const` blocks only. The
+/// raw files call it for each type that an OPTIONAL names.
 #[allow(dead_code)] // Called only while the crate is compiled.
 pub const fn assert_option_layout<T>() {
     assert!(size_of::<Option<&T>>() == 4 && align_of::<Option<&T>>() == 4);
 }
 
 // The glue passes an `Option<&T>` to the host as it is in memory, and the host
-// reads it as an address, which is 0 if there is no value (11.5). The host
-// writes it so into a payload too (R17.33). The Rust language promises that
+// reads it as an address, which is 0 if there is no value. The host writes it
+// so into a payload too (R17.33). The Rust language promises that layout, and
 // layout, and that `None` is the address 0. It is checked here all the same,
 // as the layout of a `&str` is.
 // SAFETY: both types have 4 bytes.

@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Tests for v8_binding/emit.py: the three files of the engine binding for V8,
-and the list of them (G12.1 to G12.6 of the generators document)."""
+and the list of them (G12.1 to G12.6 of cobalt_wasm_idl_generators.md)."""
 
 import os
 import re

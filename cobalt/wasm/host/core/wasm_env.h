@@ -37,9 +37,12 @@ namespace cobalt::wasm {
 
 class WasmEnv;
 
+// Rule references (R...) in this file refer to
+// cobalt/wasm/cobalt_wasm_idl_spec.md.
+
 // A weak pointer to the WasmEnv of an instance. It is null once the instance
-// is dead (chapter 15) or gone. It may be copied, kept and destroyed on any
-// thread, and is dereferenced only on the instance's thread.
+// is dead or gone. It may be copied, kept and destroyed on any thread, and is
+// dereferenced only on the instance's thread.
 using WasmEnvPtr = base::WeakPtr<WasmEnv>;
 
 // One instance of a guest module. Only the members that the glue and its
@@ -64,9 +67,9 @@ class WasmEnv {
   virtual ~WasmEnv();
 
   // The env of the current thread whose instance is alive, or null: the
-  // thread has no env, or the instance of its env is dead (chapter 15). A
-  // thread has one such env at a time. An env is the env of its thread from
-  // when it is created until a fault is reported, or until it is destroyed.
+  // thread has no env, or the instance of its env is dead. A thread has one
+  // such env at a time. An env is the env of its thread from when it is
+  // created until a fault is reported, or until it is destroyed.
   static WasmEnv* Current() { return current_; }
 
   // For the engine's import binding, when an import starts: the env of the
@@ -94,18 +97,18 @@ class WasmEnv {
   // whenever guest code runs.
   //
   // If the data is not all inside the guest's memory, that is a bug of the
-  // guest: the function reports a fault (chapter 15), and gives null or an
-  // empty view. A count of 0 gives an empty view too, so the caller asks
-  // is_dead() to know that a check failed. That the address is aligned for
-  // T (R11.3) is a DCHECK only: a guest that is built with the generated
-  // binding aligns what it passes. Nothing else is checked (R12.11).
+  // guest: the function reports a fault, and gives null or an empty view. A
+  // count of 0 gives an empty view too, so the caller asks is_dead() to know
+  // that a check failed. That the address is aligned for T (R11.3) is a
+  // DCHECK only: a guest that is built with the generated binding aligns what
+  // it passes. Nothing else is checked (R12.11).
 
   // One value of the plain type T. Null after a fault.
   template <typename T>
   T* GuestValue(uint32_t address) {
     static_assert(std::is_trivially_copyable_v<T>);
     // What the host needs to read a T. For a 64-bit number, a compiler for
-    // 32-bit x86 says 4, where Part III says 8 (6.12).
+    // 32-bit x86 says 4, where the wire ABI says 8.
     DCHECK(address % alignof(T) == 0);
     return reinterpret_cast<T*>(GuestBytes(address, sizeof(T)));
   }
@@ -141,26 +144,25 @@ class WasmEnv {
                  : std::string_view();
   }
 
-  // Whether the instance is dead (chapter 15): a fault was reported. Inside
-  // an import it says that the import reported a fault: an import does not
-  // start on a dead instance.
+  // Whether the instance is dead: a fault was reported. Inside an import it
+  // says that the import reported a fault: an import does not start on a dead
+  // instance.
   bool is_dead() const { return is_dead_; }
 
-  // Reports a fault (chapter 15): a bug of the guest. It is the first step of
-  // the end of an instance (R15.7), on the instance's thread: the instance is
-  // dead from now on. Every WasmEnvPtr to it is null. The resources of the
-  // instance are told and destroyed later, from a task. Does nothing on a
-  // dead instance.
+  // Reports a fault: a bug of the guest. It is the first step of the end of
+  // an instance (R15.7), on the instance's thread: the instance is dead from
+  // now on. Every WasmEnvPtr to it is null. The resources of the instance are
+  // told and destroyed later, from a task. Does nothing on a dead instance.
   //
   // It calls nothing of the engine, and runs no code of a resource, so it
   // can be called inside an import, and inside a call from host to guest.
   void Fault();
 
-  // Takes `resource`, and gives its handle, which is not 0 (16.10). A handle
-  // has the index of a slot in its low 16 bits and the generation of the slot
-  // in its high 16 bits, as a callback id of the guest binding has. If the
-  // instance has 65,536 resources already, this is a fault. On a dead
-  // instance it destroys `resource` and gives 0.
+  // Takes `resource`, and gives its handle, which is not 0. A handle has the
+  // index of a slot in its low 16 bits and the generation of the slot in its
+  // high 16 bits, as a callback id of the guest binding has. If the instance
+  // has 65,536 resources already, this is a fault. On a dead instance it
+  // destroys `resource` and gives 0.
   uint32_t AddResource(std::unique_ptr<WasmResource> resource);
 
   // The resource with `handle`, or null if there is none or it is of another
@@ -187,13 +189,13 @@ class WasmEnv {
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
   // The functions below, to TakePayload(), are for the payload of a call from
-  // host to guest (13.3). At most one such call is in progress (R7.15). The
-  // glue has worked out the size of the payload.
+  // host to guest. At most one such call is in progress (R7.15). The glue has
+  // worked out the size of the payload.
 
   // For the glue of an export or a callback: the size of the buffer that the
-  // guest gave with take (13.4), and 0 if it has given none. A payload of at
-  // most that many bytes is written there, by the glue, and the guest calls
-  // no take: the guest has the same rule.
+  // guest gave with take (R13.12), and 0 if it has given none. A payload of
+  // at most that many bytes is written there, by the glue, and the guest
+  // calls no take: the guest has the same rule.
   size_t payload_capacity() const { return payload_writer_.capacity(); }
 
   // For the glue, for a payload that fits the buffer: the writer of it. It
@@ -224,7 +226,7 @@ class WasmEnv {
   // call, and a take then is a fault (R13.16).
   void ClearPayload() { pending_payload_write_.Reset(); }
 
-  // For the raw function of take: what take does (13.4). It writes the
+  // For the raw function of take: what take does (R13.14). It writes the
   // payload that waits to the `size` bytes at `dst`. With a `capacity` above
   // 0, later payloads of up to `capacity` bytes are written at `dst`. False
   // after a fault (R13.16).
@@ -247,9 +249,9 @@ class WasmEnv {
 
   // For the glue of an export or a callback: the call from host to guest
   // starts, and ends. The caller is on the instance's thread, no import of
-  // the instance is running (16.6, 16.7), and no other call from host to
-  // guest is in progress. The env can be dead or gone when the call has
-  // returned: the glue then does not call EndExport().
+  // the instance is running (R7.15), and no other call from host to guest is
+  // in progress. The env can be dead or gone when the call has returned: the
+  // glue then does not call EndExport().
   [[nodiscard]] bool BeginExport();
   [[nodiscard]] bool EndExport();
 

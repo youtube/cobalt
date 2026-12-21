@@ -14,8 +14,8 @@
 # limitations under the License.
 """The engine generator for V8 of the Cobalt Wasm IDL.
 
-Reads the binding description that the IDL generator writes, and nothing
-else of the IDL (E3.2 of the engine binding document), and writes the engine
+Reads the binding description that the IDL generator writes, and nothing else
+of the IDL (E3.2 of cobalt_wasm_idl_engine_binding.md), and writes the engine
 binding for V8:
 
   v8_binding_table.h    the imports and the exports, as the engine layer for

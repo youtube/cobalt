@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Generated from drm.widl. The raw ABI of the interface `drm` (Part III):
-//! Wasm values and layouts only.
+//! Generated from drm.widl. The raw ABI of the interface `drm`: Wasm values
+//! and layouts only.
 //!
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.

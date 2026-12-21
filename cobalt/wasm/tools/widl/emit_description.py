@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Writes the binding description (chapter 3 of the engine binding document):
+"""Writes the binding description (cobalt_wasm_idl_engine_binding.md):
 every import and export, with its Wasm name, its Wasm type and its raw
 function. It is all that an engine generator reads."""
 

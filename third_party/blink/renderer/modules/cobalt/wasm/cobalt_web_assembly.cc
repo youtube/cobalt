@@ -42,7 +42,7 @@ namespace blink {
 namespace {
 
 // Import namespaces that start with this are reserved for the Cobalt Wasm
-// IDL (R14.2).
+// IDL (R14.2 of cobalt/wasm/cobalt_wasm_idl_spec.md).
 constexpr std::string_view kReservedPrefix = "cobalt_";
 
 // A new import object, with no prototype, that has the imports of the page:

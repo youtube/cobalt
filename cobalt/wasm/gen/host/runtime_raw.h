@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Generated from runtime.widl. The raw ABI of the interface `runtime`
-// (Part III): the raw function of each import and export. Do not edit.
+// Generated from runtime.widl. The raw ABI of the interface `runtime`: the
+// raw function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.

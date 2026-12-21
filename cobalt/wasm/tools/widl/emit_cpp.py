@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The C++ emitter: writes the host binding of Part IV of the specification.
+"""The C++ emitter: writes the host binding (cobalt_wasm_idl_spec.md).
 
 For each interface it writes `<interface>_host.h`, `<interface>_raw.h` and
 `<interface>_glue.cc` (R16.1). The text is not laid out here: clang-format
@@ -79,7 +79,7 @@ def _type(t):
 
 def _guest_type(t, prefix='guest::'):
   """The C++ type of a field or an element as host code reads it in the
-    guest's memory (R16.10). It has the layout of Part III: `guest::span` or
+    guest's memory (R16.10). It has the wire ABI layout: `guest::span` or
     `guest::string_view` for an array or a string, `guest::optional` for an
     optional type, and the `guest::` struct for an indirect struct. A plain
     type is its own layout. `prefix` is empty for a type that is written
@@ -100,11 +100,11 @@ def _guest_type(t, prefix='guest::'):
 def _member(type_text, t, name):
   """The declaration of a struct member, without the `;`.
 
-    The struct is one that has the layout of Part III: a plain struct, a
+    The struct is one that has the wire ABI layout: a plain struct, a
     `guest::` struct, or the header of a payload. A 64-bit number, and a
-    fixed-size array of them, gets `alignas(8)` (R16.11). Part III aligns these
-    types to 8, and a C++ compiler for 32-bit x86 aligns them to 4 inside a
-    struct. A member that is a struct needs nothing here: its own members
+    fixed-size array of them, gets `alignas(8)` (R16.11). The wire ABI aligns
+    these types to 8, and a C++ compiler for 32-bit x86 aligns them to 4 inside
+    a struct. A member that is a struct needs nothing here: its own members
     give it its alignment.
     """
   text = '%s %s' % (type_text, name)
@@ -458,7 +458,7 @@ class CppEmitter:
     return lines + ['};']
 
   def _plain_struct(self, decl, doc):
-    """A plain struct: one type, which has the layout of Part III (R16.9)."""
+    """A plain struct: one type, which has the wire ABI layout (R16.9)."""
     name = m.type_name(decl)
 
     def member(field):
@@ -489,7 +489,7 @@ class CppEmitter:
         fills comes first: it has views of the host's data, and no layout
         that matters. The glue writes it in a payload, for an export or a
         callback, and host code can fill it with what it has read of the
-        guest's struct. Its `guest::` struct has the layout of Part III:
+        guest's struct. Its `guest::` struct has the wire ABI layout:
         host code reads it in the guest's memory, and the glue writes it in
         a payload."""
     name = m.type_name(decl)
@@ -545,7 +545,7 @@ class CppEmitter:
               ['', '}  // namespace cobalt::wasm::raw'])
     return self._header(
         interface, '_raw.h',
-        'The raw ABI of the interface `%s` (Part III): the raw function '
+        'The raw ABI of the interface `%s`: the raw function '
         'of each import and export.' % interface.name, body, [])
 
   # ---- <interface>_glue.cc ----

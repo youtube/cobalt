@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Support code. The callbacks of the guest that are in use (13.2), by id.
+//! Support code. The callbacks of the guest that are in use, by id
+//! (cobalt/wasm/cobalt_wasm_idl_spec.md).
 //!
 //! A callback id has two parts: in its low 16 bits the index of a *slot*, and
 //! in its high 16 bits the slot's *generation*. A generation is never 0, so

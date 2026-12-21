@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // Generated from buffer_store.widl. The raw ABI of the interface
-// `buffer_store` (Part III): the raw function of each import and export. Do
-// not edit.
+// `buffer_store`: the raw function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.

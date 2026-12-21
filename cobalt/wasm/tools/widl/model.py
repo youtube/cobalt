@@ -14,7 +14,7 @@
 """The resolved model of a set of IDL files: what the emitters read.
 
 `widl.analyzer` builds it. Every name is resolved, every constant has its
-value, and every layout number of Part III of the specification is worked
+value, and every wire ABI layout number (cobalt_wasm_idl_spec.md) is worked
 out: the emitters decide nothing about the IDL, they only write it down.
 """
 
@@ -132,7 +132,7 @@ def is_enum(t):
 
 
 def is_scalar(t):
-  """An integer type, a float type, `bool` or an enum (6.1)."""
+  """An integer type, a float type, `bool` or an enum."""
   t = strip(t)
   return isinstance(t, EnumType) or (isinstance(t, Prim) and
                                      t.name in WASM_TYPE)
@@ -194,7 +194,7 @@ def is_indirect_struct(t):
 
 
 def size_align(t):
-  """The size and the alignment of a value in memory (6.12)."""
+  """The size and the alignment of a value in memory."""
   t = strip(t)
   if isinstance(t, Prim):
     if t.name in ('int32_t', 'uint32_t', 'float'):
@@ -423,7 +423,7 @@ class Model:
     return None
 
 
-# ---- Generated names (5.5) ----
+# ---- Generated names ----
 
 
 def camel_words(name):

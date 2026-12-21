@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Support code. The payload of a call from host to guest (13.3), as the
-//! guest receives it.
+//! Support code. The payload of a call from host to guest, as the guest
+//! receives it (cobalt/wasm/cobalt_wasm_idl_spec.md).
 
 use alloc::boxed::Box;
 use core::cell::Cell;
@@ -43,7 +43,7 @@ unsafe fn free_block(base: *mut u8, size: usize) {
     drop(unsafe { Box::from_raw(block) });
 }
 
-// The buffer that the host has (13.4): the host writes a payload there
+// The buffer that the host has (R13.12): the host writes a payload there
 // itself, if the payload fits, and the guest then calls no `take`. It has no
 // block, and so a capacity of 0, until the first payload. When a payload does
 // not fit, the buffer gets a larger block, and it never gets a smaller one.
@@ -121,7 +121,7 @@ pub struct Payload {
 }
 
 impl Payload {
-    /// Gets the payload of the call in progress (13.4). `size` is the payload
+    /// Gets the payload of the call in progress (R13.13). `size` is the payload
     /// size that the host passed. If the payload fits the buffer that the
     /// host has, the host wrote it there already, and this is one compare.
     /// If not, this is one call to `take`, and it panics if `take` fails

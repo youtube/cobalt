@@ -11,8 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The parser of the IDL: the tokens of a file as a tree (Appendix A of the
-specification). It checks the syntax only. `widl.analyzer` checks the rest."""
+"""The parser of the IDL: the tokens of a file as a tree
+(cobalt_wasm_idl_spec.md). It checks the syntax only. `widl.analyzer` checks
+the rest."""
 
 # Messages are formatted with `%`, as in the other files of the generators.
 # pylint: disable=consider-using-f-string
@@ -28,7 +29,7 @@ _UPPER_NAME = re.compile(r'[A-Z][A-Z0-9]*(_[A-Z0-9]+)*\Z')
 # then lower-case letters and digits: `VideoCodec`, not `HTTPServer` (R5.2).
 _CAMEL_NAME = re.compile(r'([A-Z][a-z0-9]+)+\Z')
 
-# The built-in names (4.6 of the specification).
+# The built-in names (cobalt_wasm_idl_spec.md).
 NUMBER_TYPES = ('int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'float', 'double')
 BUILTIN_TYPES = NUMBER_TYPES + ('uint8_t', 'bool', 'string', 'void')
 BUILTIN_NAMES = BUILTIN_TYPES + ('ARRAY', 'OPTIONAL', 'MODULE_IMPORT',
@@ -42,7 +43,7 @@ MAX_DEPTH = 64
 
 def name_error(name, form, what):
   """Why `name` can't be the declared name of `what`, or None. `form` is
-    'lower', 'upper' or 'camel' (5.1 of the specification)."""
+    'lower', 'upper' or 'camel' (R5.1, R5.2)."""
   if name in BUILTIN_NAMES:
     return "'%s' is a built-in name: it can't be the name of %s" % (name, what)
   if form == 'camel':

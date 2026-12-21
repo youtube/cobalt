@@ -993,7 +993,7 @@ class CppConstantsNestedArraysAndCommentsTest(unittest.TestCase):
 
 
 class CppGlueOfBasicInterfaceTest(unittest.TestCase):
-  """The glue of `testing_util.BASIC_IDL`, function by function (16.9)."""
+  """The glue of `testing_util.BASIC_IDL`, function by function."""
 
   @classmethod
   def setUpClass(cls):
@@ -1650,7 +1650,7 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
 
     # Only an import receives `AllIndirect`. It has two structs all the
     # same: the one that host code fills, which has no `alignas`, and then
-    # the `guest::` one, which has the layout of Part III.
+    # the `guest::` one, which has the wire ABI layout.
     self.assertEqual(host_h.count('struct CobaltDemoAllIndirect {'), 2)
     filled_fields = _extract_struct_fields(host_h,
                                            'struct CobaltDemoAllIndirect {')

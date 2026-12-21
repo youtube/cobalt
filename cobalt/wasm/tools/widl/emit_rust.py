@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The Rust emitter: writes the guest binding of Part V of the specification.
+"""The Rust emitter: writes the guest binding (cobalt_wasm_idl_spec.md).
 
 For each interface it writes `<interface>.rs`, `<interface>_raw.rs` and
 `<interface>_glue.rs` (R17.1), and once `lib.rs` (R17.2). The text is not
@@ -247,7 +247,7 @@ class RustEmitter:
       ]
     return '\n'.join(lines) + '\n'
 
-  # ---- <interface>.rs: the API (17.3 to 17.6) ----
+  # ---- <interface>.rs: the API ----
 
   def _api(self, interface):
     file = _File(self, interface, interface.name)
@@ -358,7 +358,7 @@ class RustEmitter:
       ]
     return []
 
-  # ---- <interface>_raw.rs: the raw ABI (17.7) ----
+  # ---- <interface>_raw.rs: the raw ABI ----
 
   def _raw(self, interface):
     file = _File(self, interface, interface.name + '_raw')
@@ -440,11 +440,11 @@ class RustEmitter:
           '}',
       ]
     return file.text(
-        'Generated from %s. The raw ABI of the interface `%s` (Part '
-        'III): Wasm values and layouts only.' %
+        'Generated from %s. The raw ABI of the interface `%s`: Wasm '
+        'values and layouts only.' %
         (self._source(interface), interface.name), body)
 
-  # ---- <interface>_glue.rs: the glue (17.8) ----
+  # ---- <interface>_glue.rs: the glue ----
 
   def _glue(self, interface):
     file = _File(self, interface, interface.name + '_glue')

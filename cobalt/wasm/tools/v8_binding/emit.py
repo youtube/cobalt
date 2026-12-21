@@ -11,9 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Writes the engine binding for V8 (Part III of the engine binding document;
-G12.1 to G12.6 of the generators document) from the imports and the exports
-of a binding description:
+"""Writes the engine binding for V8 (cobalt_wasm_idl_engine_binding.md;
+G12.1 to G12.6 of cobalt_wasm_idl_generators.md) from the imports and the
+exports of a binding description:
 
   binding_table()   v8_binding_table.h
   import_binding()  v8_import_binding.cc
@@ -97,7 +97,7 @@ def sources_gni(gen_dir):
 
 
 # The names of the support code and of the engine layer for V8 that the
-# generated code uses (chapters 10 and 11 of the engine binding document).
+# generated code uses (cobalt_wasm_idl_engine_binding.md).
 # They are here, and nowhere else in this generator, so that a change of
 # either is a change of these lines.
 #

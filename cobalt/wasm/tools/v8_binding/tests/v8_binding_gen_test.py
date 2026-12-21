@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Tests for v8_binding/v8_binding_gen.py: the command line of the engine
-generator for V8 (G10.1 and G10.2 of the generators document)."""
+generator for V8 (G10.1 and G10.2 of cobalt_wasm_idl_generators.md)."""
 
 import json
 import collections

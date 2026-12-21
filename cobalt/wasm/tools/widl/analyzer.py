@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The analyzer of the IDL: reads a set of IDL files, checks every rule of
-Parts II and III of the specification, and builds the resolved model.
+cobalt_wasm_idl_spec.md, and builds the resolved model.
 
 A syntax error stops the run at once. A declaration that breaks a rule is
 reported and given up, and the check goes on with the next declaration, so
@@ -69,7 +69,7 @@ _CPP_TAKEN = {
 # Names that the generated C++ uses (R5.16).
 _RESERVED_PARAMS = ('env', 'base', 'std', 'host', 'raw', 'cobalt')
 
-# The modules of the Rust support code (17.2 of the specification).
+# The modules of the Rust support code (cobalt_wasm_idl_spec.md).
 DEFAULT_SUPPORT_MODULES = ('callbacks', 'payload', 'wire')
 
 _RUN_FUNCTION = re.compile(r'run_([vijfd][ijfd]*)\Z')
@@ -206,7 +206,7 @@ class Analyzer:
     return runtime
 
   def _lookup(self, parts, pos, interface):
-    """The declaration that a name refers to (5.4)."""
+    """The declaration that a name refers to."""
     if len(parts) == 2:
       qualifier, name = parts
       if qualifier in (interface.name, 'runtime'):
@@ -249,11 +249,11 @@ class Analyzer:
 
   @staticmethod
   def _check_name(name, pos, form, what, rule='R5.3'):
-    """The form of a declared name (5.2)."""
+    """The form of a declared name."""
     message = p.name_error(name, form, what)
     if message is not None:
-      # Nothing else can be given a built-in name (4.6): R5.15 for a
-      # field or a parameter, and R5.20 for every other name.
+      # Nothing else can be given a built-in name: R5.15 for a field or a
+      # parameter, and R5.20 for every other name.
       if name in p.BUILTIN_NAMES:
         rule = ('R5.15' if what in ('a field', 'a parameter') else 'R5.20')
       raise DeclFailure(pos, rule, message)
@@ -514,7 +514,7 @@ class Analyzer:
   def _local(self, name, pos, interface):
     """The declaration `name` of the current interface, or else of
         `runtime`, for the `x` of `x::NAME`: an enum, if there is such a
-        declaration, and an interface otherwise (Appendix A)."""
+        declaration, and an interface otherwise."""
     if name == self._enum_name:
       raise DeclFailure(
           pos, 'R5.12', 'inside its own enum, an earlier enumerator '

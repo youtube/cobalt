@@ -14,12 +14,12 @@
 # limitations under the License.
 """The IDL generator of the Cobalt Wasm IDL.
 
-Reads a set of IDL files (`.widl`), checks them against the specification,
-and writes what the options ask for:
+Reads a set of IDL files (`.widl`), checks them against
+cobalt_wasm_idl_spec.md, and writes what the options ask for:
 
-  --host-out-dir     the C++ host binding (Part IV of the specification):
-                     <interface>_host.h, <interface>_raw.h, <interface>_glue.cc
-  --guest-out-dir    the Rust guest binding (Part V): <interface>.rs,
+  --host-out-dir     the C++ host binding: <interface>_host.h,
+                     <interface>_raw.h, <interface>_glue.cc
+  --guest-out-dir    the Rust guest binding: <interface>.rs,
                      <interface>_raw.rs, <interface>_glue.rs, and lib.rs
   --description-out  the binding description, for the engine generators
   --sources-gni-out  the list of the generated C++ files, for a BUILD.gn file

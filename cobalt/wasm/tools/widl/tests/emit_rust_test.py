@@ -292,7 +292,7 @@ class RustLibUsesAndOrderTest(unittest.TestCase):
 
 
 class RustGlueOfBasicInterfaceTest(unittest.TestCase):
-  """The glue of `testing_util.BASIC_IDL`, function by function (17.8)."""
+  """The glue of `testing_util.BASIC_IDL`, function by function."""
 
   @classmethod
   def setUpClass(cls):

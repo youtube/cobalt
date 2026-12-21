@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Generated from drm.widl. The raw ABI of the interface `drm` (Part III): the
-// raw function of each import and export. Do not edit.
+// Generated from drm.widl. The raw ABI of the interface `drm`: the raw
+// function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.

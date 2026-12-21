@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Generated from system.widl. The raw ABI of the interface `system`
-// (Part III): the raw function of each import and export. Do not edit.
+// Generated from system.widl. The raw ABI of the interface `system`: the raw
+// function of each import and export. Do not edit.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.

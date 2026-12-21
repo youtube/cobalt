@@ -20,7 +20,8 @@
 
 namespace cobalt::wasm::raw {
 
-// The raw function of the import `take` (13.4). `runtime_raw.h` declares it.
+// The raw function of the import `take` (R13.12 of
+// cobalt/wasm/cobalt_wasm_idl_spec.md). `runtime_raw.h` declares it.
 uint32_t cobalt_runtime_take(WasmEnv& env,
                              uint32_t dst,
                              uint32_t size,

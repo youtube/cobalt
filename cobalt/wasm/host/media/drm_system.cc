@@ -91,8 +91,8 @@ DrmSystem::~DrmSystem() {
 // after the import has returned.
 //
 // Starboard takes the size of an array as an int. The memory of a guest is
-// smaller than 2 GiB (R14.1 of the specification), so the size of an array
-// of the guest is an int.
+// smaller than 2 GiB (R14.1 of cobalt/wasm/cobalt_wasm_idl_spec.md), so the
+// size of an array of the guest is an int.
 
 int32_t DrmSystem::GenerateSessionUpdateRequest(
     std::string_view init_data_type,
