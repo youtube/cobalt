@@ -121,6 +121,12 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kPartitionAllocEventuallyZeroFreedMemory);
 BASE_EXPORT BASE_DECLARE_FEATURE(kPartitionAllocFewerMemoryRegions);
 #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 
+#if BUILDFLAG(IS_COBALT)
+// Enables PartitionAlloc fewer_memory_regions mode for Blink's buffer and
+// array_buffer partitions independently of the main malloc partition.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltBlinkFewerMemoryRegions);
+#endif  // BUILDFLAG(IS_COBALT)
+
 using BackupRefPtrEnabledProcesses = internal::PAFeatureEnabledProcesses;
 
 enum class BackupRefPtrMode {
