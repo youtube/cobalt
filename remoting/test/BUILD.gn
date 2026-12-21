@@ -46,6 +46,7 @@ static_library("test_support") {
     "//remoting/signaling",
     "//services/network:test_support",
     "//third_party/webrtc_overrides:webrtc_component",
+    "//third_party/webrtc_overrides:webrtc_peerconnection_deps",
     "//ui/gfx",
   ]
 

@@ -201,6 +201,7 @@ static_library("protocol") {
     ":transport",
     "//remoting/proto",
     "//third_party/webrtc_overrides:webrtc_component",
+    "//third_party/webrtc_overrides:webrtc_peerconnection_deps",
   ]
   deps = [
     "//base",
@@ -384,6 +385,7 @@ source_set("unit_tests") {
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/webrtc_overrides:webrtc_component",
+    "//third_party/webrtc_overrides:webrtc_peerconnection_deps",
   ]
 
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
