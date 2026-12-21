@@ -218,6 +218,19 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     int,
     kCobaltDirectTilingAsyncImageDecodeMaxWorkers);
 
+// When enabled alongside CobaltDirectTilingAsyncImageDecode, suppresses
+// redundant kDoNotNotifyFinish paint invalidations in ImageResourceContent when
+// an incremental non-multipart, non-animated BitmapImage chunk leaves the image
+// size unchanged and at or above the async checkering byte threshold. Disabled
+// by default.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltSuppressPartialImagePaintInvalidation);
+
+// When enabled, immediately evicts released tile resources in direct-tiling
+// mode, flushes unused ResourcePool entries when direct-tiling holdoff is
+// cancelled, and shortens ResourcePool's unused resource expiration delay to
+// 1 second. Disabled by default.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltEvictUnusedTileResources);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.
