@@ -214,9 +214,9 @@ bool ShouldUseNonInitialPrerollAfterSeek() {
 #if !BUILDFLAG(IS_STARBOARD)
   return features::FeatureList::IsEnabled(
       features::kUseNonInitialPrerollAfterSeek);
-#else
+#else   // !BUILDFLAG(IS_STARBOARD)
   return false;
-#endif
+#endif  // !BUILDFLAG(IS_STARBOARD)
 }
 
 }  // namespace
