@@ -115,7 +115,8 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // Only Skia's GrShaderCache is persisted (see kCobaltGpuShaderDiskCache),
   // and only under base::DIR_CACHE. Android: empty unless
   // kCobaltGpuShaderDiskCache is enabled. Starboard: always set; the cache
-  // itself is only opened for preload launches.
+  // itself is opened for preload launches and when kCobaltGpuShaderDiskCache
+  // is enabled.
   base::FilePath GetGrShaderDiskCacheDirectory() override;
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 
@@ -194,10 +195,14 @@ class CobaltContentBrowserClient : public content::ShellContentBrowserClient {
   // is no WebContents yet.
   content::StoragePartition* GetPrimaryStoragePartition();
 
-  // Flushes dirty cookies and localStorage when backgrounding/exiting.
-  // Note: the completion callback is invoked when the cookie store flush
-  // completes; localStorage flush runs asynchronously on the background DB
-  // thread.
+  // Flushes dirty cookies, localStorage, and (on Starboard) the legacy
+  // rollback storage record when backgrounding/exiting.
+  // Note: the completion callback is invoked once the cookie store flush (and
+  // queued legacy rollback record flush on Starboard) complete; localStorage
+  // flush runs asynchronously on the background DB thread.
+  // Flushes any pending Starboard legacy rollback storage record write and runs
+  // |callback| once queued background storage tasks finish.
+  void FlushLegacyStorage(base::OnceClosure callback) override;
   void FlushCookiesAndLocalStorage(base::OnceClosure = base::DoNothing());
   // Triggers FlushCookiesAndLocalStorage and records
   // Cobalt.Storage.OnPause.FlushDuration.

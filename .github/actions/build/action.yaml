@@ -152,5 +152,6 @@ runs:
           name: ${{ matrix.platform }} APKs
           path: |
             cobalt/src/out/${{ matrix.platform }}_qa/apks/*.apk
+            cobalt/src/out/${{ matrix.platform }}_qa/apks/*.apk.mapping
             cobalt/src/out/${{ matrix.platform }}_qa/*_apk/*.apk
             cobalt/src/out/${{ matrix.platform }}_qa/gen/build_info.json

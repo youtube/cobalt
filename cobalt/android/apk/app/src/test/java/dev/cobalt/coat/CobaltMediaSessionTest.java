@@ -15,13 +15,18 @@
 package dev.cobalt.coat;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.content.Context;
 import android.os.Looper;
 import android.os.Parcel;
 import android.support.v4.media.session.MediaSessionCompat;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -34,7 +39,8 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 /**
- * Unit tests for {@link CobaltMediaSession} lifecycle callback threading.
+ * Unit tests for {@link CobaltMediaSession} lifecycle callback threading and Android MediaSession
+ * deactivation.
  *
  * <p>Lifetime: Instantiated per test method by RobolectricTestRunner.
  *
@@ -44,6 +50,8 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class CobaltMediaSessionTest {
+  private static final long DEACTIVATION_DELAY_MS = 3000L;
+
   private Context mContext;
   private ArtworkDownloader mMockDownloader;
   private MediaSessionCompat mMockMediaSession;
@@ -63,15 +71,117 @@ public class CobaltMediaSessionTest {
   }
 
   private CobaltMediaSession createMediaSession(boolean platformServicesOffUiThreadEnabled) {
+    return createMediaSession(platformServicesOffUiThreadEnabled, DEACTIVATION_DELAY_MS);
+  }
+
+  private CobaltMediaSession createMediaSession(
+      boolean platformServicesOffUiThreadEnabled, long deactivationDelayMs) {
     CobaltMediaSession session =
         new CobaltMediaSession(mContext, mMockDownloader) {
           @Override
           protected boolean isPlatformServicesOffUiThreadEnabled() {
             return platformServicesOffUiThreadEnabled;
           }
+
+          @Override
+          protected long getDeactivationDelayMs() {
+            return deactivationDelayMs;
+          }
         };
     session.setMediaSessionForTesting(mMockMediaSession);
     return session;
+  }
+
+  /** Returns a session whose web MediaSession is controllable, e.g. while an ad is playing. */
+  private CobaltMediaSession createControllableMediaSession(long deactivationDelayMs) {
+    CobaltMediaSession session =
+        createMediaSession(/* platformServicesOffUiThreadEnabled= */ false, deactivationDelayMs);
+    session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ false);
+    return session;
+  }
+
+  private static void advanceMainLooperBy(long millis) {
+    ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(millis));
+  }
+
+  @Test
+  public void uncontrollable_deactivatesMediaSessionAfterDelay() {
+    CobaltMediaSession session = createControllableMediaSession(DEACTIVATION_DELAY_MS);
+    AtomicReference<Boolean> lastIsActive = new AtomicReference<>();
+    session.setLifecycleCallback((isActive, token) -> lastIsActive.set(isActive));
+
+    // The ad reaches the end of stream, so the web MediaSession stops being controllable.
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+    advanceMainLooperBy(DEACTIVATION_DELAY_MS - 1);
+
+    verify(mMockMediaSession, never()).setActive(false);
+    verify(mMockMediaSession, never()).release();
+    assertThat(lastIsActive.get()).isTrue();
+
+    advanceMainLooperBy(1);
+
+    verify(mMockMediaSession).setActive(false);
+    verify(mMockMediaSession).release();
+    assertThat(lastIsActive.get()).isFalse();
+  }
+
+  @Test
+  public void controllableAgainWithinDelay_keepsMediaSessionActive() {
+    CobaltMediaSession session = createControllableMediaSession(DEACTIVATION_DELAY_MS);
+    AtomicInteger inactiveNotifications = new AtomicInteger();
+    session.setLifecycleCallback(
+        (isActive, token) -> {
+          if (!isActive) {
+            inactiveNotifications.incrementAndGet();
+          }
+        });
+
+    // The ad ends, and the next ad starts playing before the delay expires.
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+    advanceMainLooperBy(DEACTIVATION_DELAY_MS / 2);
+    session.onMediaSessionStateChanged(/* isControllable= */ true, /* isPaused= */ false);
+    advanceMainLooperBy(DEACTIVATION_DELAY_MS * 2);
+
+    verify(mMockMediaSession, never()).setActive(false);
+    verify(mMockMediaSession, never()).release();
+    assertThat(inactiveNotifications.get()).isEqualTo(0);
+    // The same Android MediaSession is updated for both playbacks.
+    verify(mMockMediaSession, times(2)).setPlaybackState(any());
+  }
+
+  @Test
+  public void repeatedUncontrollable_doesNotPostponeDeactivation() {
+    CobaltMediaSession session = createControllableMediaSession(DEACTIVATION_DELAY_MS);
+
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ false);
+    advanceMainLooperBy(DEACTIVATION_DELAY_MS - 1);
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+    advanceMainLooperBy(1);
+
+    verify(mMockMediaSession).release();
+  }
+
+  @Test
+  public void uncontrollableWithZeroDelay_deactivatesMediaSessionImmediately() {
+    CobaltMediaSession session = createControllableMediaSession(/* deactivationDelayMs= */ 0L);
+
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+
+    verify(mMockMediaSession).setActive(false);
+    verify(mMockMediaSession).release();
+  }
+
+  @Test
+  public void onActivityStop_withPendingDeactivation_deactivatesImmediately() {
+    CobaltMediaSession session = createControllableMediaSession(DEACTIVATION_DELAY_MS);
+    session.onMediaSessionStateChanged(/* isControllable= */ false, /* isPaused= */ true);
+
+    session.onActivityStop();
+
+    verify(mMockMediaSession).setActive(false);
+    verify(mMockMediaSession).release();
+    // The pending deactivation is canceled.
+    assertThat(ShadowLooper.shadowMainLooper().getNextScheduledTaskTime()).isEqualTo(Duration.ZERO);
   }
 
   @Test

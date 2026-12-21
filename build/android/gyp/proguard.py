@@ -41,6 +41,10 @@ _IGNORE_WARNINGS = (
     r'Proguard configuration rule does not match anything:.*(?:' + '|'.join([
         # aapt2 generates keeps for these.
         r'class android\.',
+        # Cobalt uses leanback only for its themes, so the views that the
+        # layouts of leanback and its appcompat dependency reference may not be
+        # in the apk.
+        r'class androidx\.(?:appcompat|leanback)\.',
         # Used internally.
         r'com.no.real.class.needed.receiver',
         # Ignore Unused Rule Warnings for annotations.

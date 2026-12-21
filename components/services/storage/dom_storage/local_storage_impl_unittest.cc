@@ -40,6 +40,8 @@
 
 #if BUILDFLAG(IS_COBALT)
 #include "base/features.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/waitable_event.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace storage {
@@ -115,6 +117,21 @@ class TestLevelDBObserver : public blink::mojom::StorageAreaObserver {
   std::vector<Observation> observations_;
   mojo::Receiver<blink::mojom::StorageAreaObserver> receiver_{this};
 };
+
+#if BUILDFLAG(IS_COBALT)
+// Pauses the database sequence until signaled so tests can deterministically
+// overlap in-flight and newly queued commits.
+class DatabaseBlocker : public base::RefCountedThreadSafe<DatabaseBlocker> {
+ public:
+  void Wait() { event_.Wait(); }
+  void Signal() { event_.Signal(); }
+
+ private:
+  friend class base::RefCountedThreadSafe<DatabaseBlocker>;
+  ~DatabaseBlocker() = default;
+  base::WaitableEvent event_;
+};
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 
@@ -1913,6 +1930,218 @@ TEST_F(LocalStorageImplTest, CobaltReopenBudgetExhaustedRewritesOnNextSuccess) {
   EXPECT_EQ(value, result);
   EXPECT_TRUE(DoTestGet(later_key, &result));
   EXPECT_EQ(value, result);
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusWhenCleanReturnsTrue) {
+  WaitForDatabaseOpen();
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_TRUE(flush_future.Take());
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusCommitsDirtyAndInFlightWrites) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  auto key1 = StdStringToUint8Vector("key1");
+  auto value1 = StdStringToUint8Vector("value1");
+  auto key2 = StdStringToUint8Vector("key2");
+  auto value2 = StdStringToUint8Vector("value2");
+
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  base::test::TestFuture<bool> put1;
+  area->Put(key1, value1, std::nullopt, "source", put1.GetCallback());
+  EXPECT_TRUE(put1.Take());
+
+  // Pause the database sequence so the first commit stays in flight while a
+  // second write is queued and FlushWithStatus() runs.
+  auto blocker = base::MakeRefCounted<DatabaseBlocker>();
+  base::ScopedClosureRunner unblock_guard(
+      base::BindOnce(&DatabaseBlocker::Signal, blocker));
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](scoped_refptr<DatabaseBlocker> db_blocker,
+                        DomStorageDatabase*) { db_blocker->Wait(); },
+                     blocker));
+
+  context()->Flush();
+  area->Put(key2, value2, std::nullopt, "source", base::DoNothing());
+  area.FlushForTesting();
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.IsReady());
+  unblock_guard.RunAndReset();
+  EXPECT_TRUE(flush_future.Take());
+
+  base::test::TestFuture<int> commit_count_future;
+  context()
+      ->GetDatabaseForTesting()
+      .AsyncCall(&DomStorageDatabase::total_commit_count_for_testing)
+      .Then(commit_count_future.GetCallback());
+  EXPECT_EQ(2, commit_count_future.Take());
+
+  base::test::TestFuture<bool> needs_flush;
+  context()->NeedsFlushForTesting(needs_flush.GetCallback());
+  EXPECT_FALSE(needs_flush.Take());
+
+  area.reset();
+  ResetStorage(storage_path());
+  std::vector<uint8_t> result;
+  EXPECT_TRUE(DoTestGet(key1, &result));
+  EXPECT_EQ(value1, result);
+  EXPECT_TRUE(DoTestGet(key2, &result));
+  EXPECT_EQ(value2, result);
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseOnCommitFailure) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(base::BindOnce(
+      [](DomStorageDatabase* db) { db->MakeAllCommitsFailForTesting(); }));
+
+  base::test::TestFuture<bool> put_future;
+  area->Put(StdStringToUint8Vector("key"), StdStringToUint8Vector("value"),
+            std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.Take());
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseWhenOneAreaFails) {
+  const auto storage_key1 =
+      blink::StorageKey::CreateFromStringForTesting("http://area1.com");
+  const auto storage_key2 =
+      blink::StorageKey::CreateFromStringForTesting("http://area2.com");
+  auto key1 = StdStringToUint8Vector("key1");
+  auto value1 = StdStringToUint8Vector("value1");
+  auto key2 = StdStringToUint8Vector("key2");
+  auto value2 = StdStringToUint8Vector("value2");
+
+  mojo::Remote<blink::mojom::StorageArea> area1;
+  mojo::Remote<blink::mojom::StorageArea> area2;
+  context()->BindStorageArea(storage_key1, area1.BindNewPipeAndPassReceiver());
+  context()->BindStorageArea(storage_key2, area2.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  base::test::TestFuture<bool> put1;
+  area1->Put(key1, value1, std::nullopt, "source", put1.GetCallback());
+  EXPECT_TRUE(put1.Take());
+
+  // Queue area1's commit while the database sequence is paused, then arm a
+  // single commit failure so area1 succeeds and area2 fails under the same
+  // FlushWithStatus() barrier.
+  auto blocker = base::MakeRefCounted<DatabaseBlocker>();
+  base::ScopedClosureRunner unblock_guard(
+      base::BindOnce(&DatabaseBlocker::Signal, blocker));
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](scoped_refptr<DatabaseBlocker> db_blocker,
+                        DomStorageDatabase*) { db_blocker->Wait(); },
+                     blocker));
+
+  context()->FlushStorageKeyForTesting(storage_key1);
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](DomStorageDatabase* db) {
+        db->FailNextCommitsForTesting(1, leveldb::Status::IOError("simulated"));
+      }));
+
+  area2->Put(key2, value2, std::nullopt, "source", base::DoNothing());
+  area2.FlushForTesting();
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.IsReady());
+  unblock_guard.RunAndReset();
+  EXPECT_FALSE(flush_future.Take());
+
+  area1.reset();
+  area2.reset();
+  ResetStorage(storage_path());
+
+  mojo::Remote<blink::mojom::StorageArea> verify_area1;
+  mojo::Remote<blink::mojom::StorageArea> verify_area2;
+  context()->BindStorageArea(storage_key1,
+                             verify_area1.BindNewPipeAndPassReceiver());
+  context()->BindStorageArea(storage_key2,
+                             verify_area2.BindNewPipeAndPassReceiver());
+  std::vector<blink::mojom::KeyValuePtr> area1_entries;
+  ASSERT_TRUE(test::GetAllSync(verify_area1.get(), &area1_entries));
+  ASSERT_EQ(1u, area1_entries.size());
+  EXPECT_EQ(key1, area1_entries[0]->key);
+  EXPECT_EQ(value1, area1_entries[0]->value);
+
+  std::vector<blink::mojom::KeyValuePtr> area2_entries;
+  ASSERT_TRUE(test::GetAllSync(verify_area2.get(), &area2_entries));
+  EXPECT_TRUE(area2_entries.empty());
+}
+
+// User journey: a caller waiting on FlushWithStatus() during shutdown receives
+// false instead of hanging or dropping the callback.
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseOnShutDown) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  base::test::TestFuture<bool> put_future;
+  area->Put(StdStringToUint8Vector("key"), StdStringToUint8Vector("value"),
+            std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.IsReady());
+  ShutDownStorage();
+  EXPECT_FALSE(flush_future.Take());
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseOnPurgeMemory) {
+  const auto storage_key =
+      blink::StorageKey::CreateFromStringForTesting("http://foobar.com");
+  mojo::Remote<blink::mojom::StorageArea> area;
+  context()->BindStorageArea(storage_key, area.BindNewPipeAndPassReceiver());
+  WaitForDatabaseOpen();
+
+  base::test::TestFuture<bool> put_future;
+  area->Put(StdStringToUint8Vector("key"), StdStringToUint8Vector("value"),
+            std::nullopt, "source", put_future.GetCallback());
+  EXPECT_TRUE(put_future.Take());
+
+  auto blocker = base::MakeRefCounted<DatabaseBlocker>();
+  base::ScopedClosureRunner unblock_guard(
+      base::BindOnce(&DatabaseBlocker::Signal, blocker));
+  context()->GetDatabaseForTesting().PostTaskWithThisObject(
+      base::BindOnce([](scoped_refptr<DatabaseBlocker> db_blocker,
+                        DomStorageDatabase*) { db_blocker->Wait(); },
+                     blocker));
+
+  // Drop the binding so the area schedules an immediate commit and becomes
+  // eligible for deletion by PurgeMemory() while that commit is still active.
+  area.reset();
+  base::RunLoop().RunUntilIdle();
+
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.IsReady());
+
+  context()->PurgeMemory();
+  EXPECT_FALSE(flush_future.Take());
+  unblock_guard.RunAndReset();
+}
+
+TEST_F(LocalStorageImplTest, FlushWithStatusReturnsFalseWhenInMemory) {
+  ResetStorage(base::FilePath());
+  base::test::TestFuture<bool> flush_future;
+  context()->FlushWithStatus(flush_future.GetCallback());
+  EXPECT_FALSE(flush_future.Take());
 }
 #endif  // BUILDFLAG(IS_COBALT)
 

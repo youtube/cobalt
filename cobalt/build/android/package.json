@@ -837,6 +837,7 @@
         {
             "files": [
                 "apks/Cobalt.apk",
+                "apks/Cobalt.apk.mapping",
                 "gen/build_info.json",
                 "gen/licenses_cobalt.spdx",
                 "gen/licenses_cobalt.txt",
@@ -846,6 +847,10 @@
                 {
                     "from_file": "apks/Cobalt.apk",
                     "to_file": "Cobalt.apk"
+                },
+                {
+                    "from_file": "apks/Cobalt.apk.mapping",
+                    "to_file": "Cobalt.apk.mapping"
                 },
                 {
                     "from_file": "gen/build_info.json",

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "starboard/android/shared/aaudio_loader.h"
@@ -93,6 +94,33 @@ const char* PerformanceModeToString(aaudio_performance_mode_t mode) {
   }
 }
 
+const char* SharingModeToString(aaudio_sharing_mode_t mode) {
+  switch (mode) {
+    case AAUDIO_SHARING_MODE_EXCLUSIVE:
+      return "EXCLUSIVE";
+    case AAUDIO_SHARING_MODE_SHARED:
+      return "SHARED";
+    default:
+      SB_NOTREACHED();
+      return "UNKNOWN";
+  }
+}
+
+// Only shrink the buffer to 2 bursts when Android actually granted LOW_LATENCY
+// (e.g. MMAP / FastMixer). When Android uses NONE (legacy AudioStreamTrack,
+// e.g. 44.1 kHz fallback or explicit NONE mode; see b/565474970), leave
+// Android's default buffer size untouched: legacy AudioStreamTrack already
+// defaults to capacity, and shrinking it to 2 bursts causes continuous
+// underruns and slow playback.
+std::optional<int32_t> GetTargetBufferFrames(
+    aaudio_performance_mode_t negotiated_perf_mode,
+    int32_t burst_frames) {
+  if (negotiated_perf_mode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY &&
+      burst_frames > 0) {
+    return burst_frames * 2;
+  }
+  return std::nullopt;
+}
 }  // namespace
 
 void AaudioAudioSink::AAudioStreamDeleter::operator()(
@@ -179,12 +207,22 @@ std::unique_ptr<AaudioAudioSink> AaudioAudioSink::Create(
                   << AAudio::ConvertResultToText(result);
     return nullptr;
   }
-  int32_t burst_frames = AAudio::Stream_GetFramesPerBurst(raw_stream);
+  const int32_t burst_frames = AAudio::Stream_GetFramesPerBurst(raw_stream);
+  const aaudio_performance_mode_t negotiated_perf_mode =
+      AAudio::Stream_GetPerformanceMode(raw_stream);
+  const int32_t capacity_frames =
+      AAudio::Stream_GetBufferCapacityInFrames(raw_stream);
   std::unique_ptr<AAudioStream, AAudioStreamDeleter> stream(
       raw_stream,
       AAudioStreamDeleter{GetDelayBeforeCloseUs(burst_frames, sample_rate)});
-  if (burst_frames > 0) {
-    AAudio::Stream_SetBufferSizeInFrames(stream.get(), burst_frames * 2);
+  if (std::optional<int32_t> frames =
+          GetTargetBufferFrames(negotiated_perf_mode, burst_frames)) {
+    if (aaudio_result_t result =
+            AAudio::Stream_SetBufferSizeInFrames(stream.get(), *frames);
+        result < 0) {
+      SB_LOG(WARNING) << "Failed to set AAudio buffer size to " << *frames
+                      << " frames: " << AAudio::ConvertResultToText(result);
+    }
   }
 
   if (aaudio_result_t result = AAudio::Stream_RequestStart(stream.get());
@@ -194,11 +232,16 @@ std::unique_ptr<AaudioAudioSink> AaudioAudioSink::Create(
     return nullptr;
   }
 
-  SB_LOG(INFO) << "AaudioAudioSink (Pull Mode) created: channels=" << channels
-               << ", rate=" << sample_rate
-               << ", buffer_size=" << frames_per_channel
-               << ", burst=" << burst_frames
-               << ", perf_mode=" << PerformanceModeToString(performance_mode);
+  SB_LOG(INFO)
+      << "AaudioAudioSink (Pull Mode) created: channels=" << channels
+      << ", rate=" << sample_rate << ", sink_buffer_size=" << frames_per_channel
+      << ", burst=" << burst_frames
+      << ", requested_perf_mode=" << PerformanceModeToString(performance_mode)
+      << ", perf_mode=" << PerformanceModeToString(negotiated_perf_mode)
+      << ", sharing_mode="
+      << SharingModeToString(AAudio::Stream_GetSharingMode(stream.get()))
+      << ", capacity=" << capacity_frames << ", stream_buffer_size="
+      << AAudio::Stream_GetBufferSizeInFrames(stream.get());
   sink->stream_ = std::move(stream);
   return sink;
 }
@@ -246,14 +289,22 @@ void AaudioAudioSink::SetVolume(double volume) {
 bool AaudioAudioSink::Flush() {
   // Acquire |flush_mutex_| to wait for any in-flight OnAudioData() callback.
   std::lock_guard lock(flush_mutex_);
-  flush_requested_ = true;
+  flushed_ = true;
   return true;
 }
 
-void AaudioAudioSink::SetStartTime(int64_t /*start_time_us*/) {}
+void AaudioAudioSink::Resume() {
+  std::lock_guard lock(flush_mutex_);
+  flushed_ = false;
+}
+
+void AaudioAudioSink::SetStartTime(int64_t /*start_time_us*/) {
+  // Unused: AaudioAudioSink does not support tunnel mode, which is the only
+  // consumer of start_time_us.
+}
 
 // TODO: b/561166288 - Add unit tests for OnAudioData() (ring buffer
-// wrap-around, underrun padding, volume, pause, and discard after Flush()).
+// wrap-around, underrun padding, volume, and pause).
 aaudio_data_callback_result_t AaudioAudioSink::OnAudioData(void* audio_data,
                                                            int32_t num_frames) {
   if (quit_.load(std::memory_order_acquire)) {
@@ -262,11 +313,12 @@ aaudio_data_callback_result_t AaudioAudioSink::OnAudioData(void* audio_data,
 
   float* dest = static_cast<float*>(audio_data);
 
-  // If we don't acquire |flush_mutex_| (Flush() is being called) or a flush was
-  // just requested, output silence and skip consume_frames() to avoid consuming
-  // stale pre-seek frames.
+  // If we don't acquire |flush_mutex_| (Flush() or Resume() is running) or the
+  // sink is flushed, output silence and skip update_source_status() and
+  // consume_frames() until Resume() clears it so callbacks during seek never
+  // consume stale pre-seek frames.
   std::unique_lock lock(flush_mutex_, std::try_to_lock);
-  if (!lock.owns_lock() || std::exchange(flush_requested_, false)) {
+  if (!lock.owns_lock() || flushed_) {
     WriteSilence(dest, num_frames);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
   }

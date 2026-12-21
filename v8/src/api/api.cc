@@ -8809,6 +8809,28 @@ Local<ArrayBuffer> v8::WasmMemoryObject::Buffer() {
 #endif  // V8_ENABLE_WEBASSEMBLY
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool v8::WasmMemoryObject::IsAtMaximum() {
+#if V8_ENABLE_WEBASSEMBLY
+  // With this flag, which is for tests, a grow moves the memory, also a
+  // grow by 0 pages of a memory that is at its maximum.
+  if (i::v8_flags.stress_wasm_memory_moving) {
+    return false;
+  }
+  auto obj = Utils::OpenDirectHandle(this);
+  if (!obj->has_maximum_pages()) {
+    return false;
+  }
+  // In pages: on a 32-bit build, a maximum of 65536 pages is 2^32 bytes,
+  // which does not fit a size_t.
+  return obj->array_buffer()->GetByteLength() / i::wasm::kWasmPageSize ==
+         static_cast<size_t>(obj->maximum_pages());
+#else
+  UNREACHABLE();
+#endif  // V8_ENABLE_WEBASSEMBLY
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 CompiledWasmModule WasmModuleObject::GetCompiledModule() {
 #if V8_ENABLE_WEBASSEMBLY
   auto obj = i::Cast<i::WasmModuleObject>(Utils::OpenDirectHandle(this));

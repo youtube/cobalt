@@ -452,12 +452,7 @@ BASE_FEATURE(kClientHintsXRFormFactor,
 // with preventScroll: true).
 BASE_FEATURE(kCobaltSkipUnneededFocusSelectionLayout,
              "CobaltSkipUnneededFocusSelectionLayout",
-#if BUILDFLAG(IS_ANDROID)
-             // Android is excluded pending Android TV verification.
-             base::FEATURE_DISABLED_BY_DEFAULT);
-#else
              base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
 
 // Enables zero-copy pass-through of network fetch responses in Cobalt by
 // bypassing BufferingBytesConsumer Oilpan heap buffering.
@@ -1390,11 +1385,20 @@ BASE_FEATURE(kAttributionReportingInBrowserMigration,
 BASE_FEATURE(kLimitLayerMergeDistance,
              "LimitLayerMergeDistance",
              base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+// Android is excluded pending Android TV verification.
+BASE_FEATURE_PARAM(size_t,
+                   kLayerMergeDistanceLimit,
+                   &kLimitLayerMergeDistance,
+                   "limit",
+                   16);
+#else
 BASE_FEATURE_PARAM(size_t,
                    kLayerMergeDistanceLimit,
                    &kLimitLayerMergeDistance,
                    "limit",
                    0x10000000);
+#endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kLCPCriticalPathPredictor,
              "LCPCriticalPathPredictor",

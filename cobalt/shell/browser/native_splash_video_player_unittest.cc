@@ -35,6 +35,7 @@
 #include "base/test/task_environment.h"
 #include "base/threading/thread_restrictions.h"
 #include "cobalt/shell/browser/h5vcc_scheme_url_loader_factory.h"
+#include "media/base/starboard/mock_sbmedia.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "media/formats/webm/webm_constants.h"
 #include "media/starboard/mock_sbplayer_interface.h"
@@ -218,41 +219,6 @@ std::string CachedVideo() {
   return std::string(webm.begin(), webm.end());
 }
 
-class MockSbMediaInterface : public media::SbMediaInterface {
- public:
-  MockSbMediaInterface() = default;
-  ~MockSbMediaInterface() override = default;
-
-  MOCK_METHOD(SbMediaSupportType,
-              CanPlayMimeAndKeySystem,
-              (const char* mime, const char* key_system),
-              (const, override));
-  MOCK_METHOD(bool,
-              CanChangeType,
-              (const char* current_mime, const char* new_mime),
-              (const, override));
-  MOCK_METHOD(int, GetAudioOutputCount, (), (const, override));
-  MOCK_METHOD(bool,
-              GetAudioConfiguration,
-              (int output_index, SbMediaAudioConfiguration* out_configuration),
-              (const, override));
-  MOCK_METHOD(int, GetBufferAllocationUnit, (), (const, override));
-  MOCK_METHOD(int, GetAudioBufferBudget, (), (const, override));
-  MOCK_METHOD(int64_t,
-              GetBufferGarbageCollectionDurationThreshold,
-              (),
-              (const, override));
-  MOCK_METHOD(int, GetInitialBufferCapacity, (), (const, override));
-  MOCK_METHOD(bool, IsBufferPoolAllocateOnDemand, (), (const, override));
-  MOCK_METHOD(int,
-              GetVideoBufferBudget,
-              (SbMediaVideoCodec codec,
-               int resolution_width,
-               int resolution_height,
-               int bits_per_pixel),
-              (const, override));
-};
-
 class ScopedSbMediaInterfaceForTesting {
  public:
   explicit ScopedSbMediaInterfaceForTesting(
@@ -300,7 +266,7 @@ class NativeSplashVideoPlayerTest : public testing::Test {
   }
 
   base::test::TaskEnvironment task_environment_;
-  testing::NiceMock<MockSbMediaInterface> sbmedia_;
+  testing::NiceMock<media::MockSbMedia> sbmedia_;
   ScopedSbMediaInterfaceForTesting scoped_sbmedia_{&sbmedia_};
   testing::NiceMock<media::MockSbPlayerInterface> sbplayer_;
   media::ScopedSbPlayerInterfaceForTesting scoped_sbplayer_{&sbplayer_};

@@ -2733,6 +2733,9 @@ if (enable_java_templates) {
       _args +=
           [ "--library-always-compress=${invoker.library_always_compress}" ]
     }
+    if (defined(invoker.page_align_assets)) {
+      _args += [ "--page-align-assets=${invoker.page_align_assets}" ]
+    }
     if (defined(invoker.dex_path)) {
       _inputs += [ invoker.dex_path ]
       _args += [

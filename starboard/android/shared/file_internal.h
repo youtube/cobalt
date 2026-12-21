@@ -61,6 +61,9 @@ AAsset* OpenAndroidAsset(const char* path);
 
 std::vector<std::string> ListAndroidAssetDir(const char* path);
 
+// Returns the number of JNI `AssetManager.list()` calls made so far.
+int GetAndroidAssetDirListCallsForTesting();
+
 // Returns the fallback for the given asset path, or an empty string if none.
 std::string FallbackPath(const std::string& path);
 
