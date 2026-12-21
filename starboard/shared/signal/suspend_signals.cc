@@ -14,11 +14,18 @@
 
 #include "starboard/shared/signal/suspend_signals.h"
 
+#include <errno.h>
+#include <poll.h>
 #include <signal.h>
+#include <stdint.h>
+#include <sys/eventfd.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
-#include <limits>
+#include <initializer_list>
 
+#include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/thread.h"
 #include "starboard/configuration.h"
@@ -38,36 +45,34 @@ const std::initializer_list<int> kAllSignals = {SIGUSR1, SIGUSR2, SIGCONT,
                                                 SIGTSTP, SIGPWR,  SIGWINCH};
 const std::initializer_list<int> kStopSignals = {SIGHUP, SIGINT, SIGTERM};
 
-int SignalMask(std::initializer_list<int> signal_ids, int action) {
+sigset_t BuildSignalSet(std::initializer_list<int> signal_ids) {
   sigset_t mask;
   ::sigemptyset(&mask);
-  for (auto signal_id : signal_ids) {
+  for (int signal_id : signal_ids) {
     ::sigaddset(&mask, signal_id);
   }
-
-  sigset_t previous_mask;
-  return ::sigprocmask(action, &mask, &previous_mask);
+  return mask;
 }
+
+sigset_t BuildManagedSignalSet() {
+  sigset_t mask = BuildSignalSet(kAllSignals);
+  for (int signal_id : kStopSignals) {
+    ::sigaddset(&mask, signal_id);
+  }
+  return mask;
+}
+
+// Installed while managed signals are blocked so the kernel never discards
+// signals whose default action is ignore (such as SIGCONT or SIGWINCH) before
+// signalfd reads them. Callers (such as tests) can still set SIG_IGN to
+// suppress delivery.
+void NoOpHandler(int /*signal_id*/) {}
 
 void SetSignalHandler(int signal_id, SignalHandlerFunction handler) {
   struct sigaction action = {};
-
   action.sa_handler = handler;
   action.sa_flags = 0;
   ::sigemptyset(&action.sa_mask);
-  // Atomically block all suspend and stop signals on handler entry (and restore
-  // the mask on sigreturn) so signals like SIGCONT, SIGPWR, or SIGTERM cannot
-  // nest inside suspend handlers and invert queue order or self-deadlock on
-  // Application::lifecycle_inject_mutex_.
-  if (handler != SIG_DFL && handler != SIG_IGN) {
-    for (auto masked_signal : kAllSignals) {
-      ::sigaddset(&action.sa_mask, masked_signal);
-    }
-    for (auto masked_signal : kStopSignals) {
-      ::sigaddset(&action.sa_mask, masked_signal);
-    }
-  }
-
   ::sigaction(signal_id, &action, nullptr);
 }
 
@@ -107,6 +112,15 @@ void Stop(int signal_id) {
   guard.Stop(0);
 }
 
+void StopViaSystemRequest(int signal_id) {
+  auto* app = Application::GetIfExists();
+  Application::ScopedWakeOrStopSignal guard(app);
+  LogSignalCaught(signal_id);
+  if (app) {
+    SbSystemRequestStop(0);
+  }
+}
+
 void LowMemory(int signal_id) {
   LogSignalCaught(signal_id);
   if (auto* app = Application::GetIfExists()) {
@@ -122,6 +136,36 @@ void Ignore(int signal_id) {
 }
 #endif
 
+void DispatchSignal(int signal_id) {
+  switch (signal_id) {
+    case SIGUSR1:
+      Conceal(signal_id);
+      break;
+    case SIGWINCH:
+      Blur(signal_id);
+      break;
+    case SIGUSR2:
+      LowMemory(signal_id);
+      break;
+    case SIGCONT:
+      Focus(signal_id);
+      break;
+    case SIGTSTP:
+      Freeze(signal_id);
+      break;
+    case SIGPWR:
+      Stop(signal_id);
+      break;
+    case SIGHUP:
+    case SIGINT:
+    case SIGTERM:
+      StopViaSystemRequest(signal_id);
+      break;
+    default:
+      break;
+  }
+}
+
 }  // namespace
 
 #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
@@ -136,15 +180,84 @@ class SignalHandlerThread : public ::starboard::Thread {
  public:
   SignalHandlerThread() : Thread("SignalHandlTh") {}
 
+  void Start() override {
+    sigset_t mask = BuildManagedSignalSet();
+    signal_fd_ = ::signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    SB_CHECK_GE(signal_fd_, 0);
+    stop_event_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    SB_CHECK_GE(stop_event_fd_, 0);
+    Thread::Start();
+  }
+
+  void Join() override {
+    if (stop_event_fd_ >= 0) {
+      const uint64_t one = 1;
+      while (::write(stop_event_fd_, &one, sizeof(one)) < 0 && errno == EINTR) {
+      }
+    }
+    Thread::Join();
+    CloseFds();
+  }
+
   void Run() override {
-    // Keep process-wide stop signals off SignalHandlTh so they cannot nest with
-    // suspend handlers in either direction and self-deadlock on
-    // Application::lifecycle_inject_mutex_.
-    SignalMask(kStopSignals, SIG_BLOCK);
-    SignalMask(kAllSignals, SIG_UNBLOCK);
-    while (!WaitForJoin(std::numeric_limits<int64_t>::max())) {
+    // Keep all managed signals blocked on SignalHandlTh and read them
+    // synchronously via signalfd so handlers run in normal thread context
+    // without async-signal-safety hazards or handler nesting.
+    sigset_t mask = BuildManagedSignalSet();
+    ::pthread_sigmask(SIG_BLOCK, &mask, nullptr);
+
+    struct pollfd fds[2] = {};
+    fds[0].fd = stop_event_fd_;
+    fds[0].events = POLLIN;
+    fds[1].fd = signal_fd_;
+    fds[1].events = POLLIN;
+
+    while (!join_called()) {
+      const int rc = ::poll(fds, 2, -1);
+      if (rc < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        SB_LOG(ERROR) << "poll() failed in SignalHandlerThread: " << errno;
+        break;
+      }
+      if (fds[0].revents & POLLIN) {
+        break;
+      }
+      if (fds[1].revents & POLLIN) {
+        DrainSignals();
+      }
     }
   }
+
+ private:
+  void DrainSignals() {
+    struct signalfd_siginfo info = {};
+    while (!join_called()) {
+      const ssize_t bytes_read = ::read(signal_fd_, &info, sizeof(info));
+      if (bytes_read == static_cast<ssize_t>(sizeof(info))) {
+        DispatchSignal(static_cast<int>(info.ssi_signo));
+      } else if (bytes_read < 0 && errno == EINTR) {
+        continue;
+      } else {
+        break;
+      }
+    }
+  }
+
+  void CloseFds() {
+    if (signal_fd_ >= 0) {
+      ::close(signal_fd_);
+      signal_fd_ = -1;
+    }
+    if (stop_event_fd_ >= 0) {
+      ::close(stop_event_fd_);
+      stop_event_fd_ = -1;
+    }
+  }
+
+  int signal_fd_ = -1;
+  int stop_event_fd_ = -1;
 };
 
 void ConfigureSignalHandlerThread(bool start) {
@@ -164,32 +277,36 @@ void InstallSuspendSignalHandlers() {
   // log messages may behave in surprising ways, so it's not desirable.
   SetSignalHandler(SIGPIPE, &Ignore);
 #endif
-  // Signal handlers are guaranteed to run on dedicated thread by
-  // blocking them first on the main thread calling this function early.
-  // Future created threads inherit the same block mask as per POSIX rules
-  // http://pubs.opengroup.org/onlinepubs/009695399/functions/xsh_chap02_04.html
-  SignalMask(kAllSignals, SIG_BLOCK);
+  // Block managed suspend and stop signals on the main thread before installing
+  // dispositions or starting SignalHandlTh. Future threads inherit this block
+  // mask per POSIX rules, so these signals are delivered synchronously to
+  // SignalHandlTh via signalfd and cannot interrupt arbitrary threads or race
+  // with Application teardown after SignalHandlTh is joined.
+  sigset_t mask = BuildManagedSignalSet();
+  ::pthread_sigmask(SIG_BLOCK, &mask, nullptr);
 
-  SetSignalHandler(SIGUSR1, &Conceal);
-  SetSignalHandler(SIGWINCH, &Blur);
-  SetSignalHandler(SIGUSR2, &LowMemory);
-  SetSignalHandler(SIGCONT, &Focus);
-  SetSignalHandler(SIGTSTP, &Freeze);
-  SetSignalHandler(SIGPWR, &Stop);
+  for (int signal_id : kAllSignals) {
+    SetSignalHandler(signal_id, &NoOpHandler);
+  }
+  for (int signal_id : kStopSignals) {
+    SetSignalHandler(signal_id, &NoOpHandler);
+  }
   ConfigureSignalHandlerThread(true);
 }
 
 void UninstallSuspendSignalHandlers() {
+  ConfigureSignalHandlerThread(false);
 #if !defined(MSG_NOSIGNAL)
   SetSignalHandler(SIGPIPE, SIG_DFL);
 #endif
-  SetSignalHandler(SIGUSR1, SIG_DFL);
-  SetSignalHandler(SIGWINCH, SIG_DFL);
-  SetSignalHandler(SIGUSR2, SIG_DFL);
-  SetSignalHandler(SIGCONT, SIG_DFL);
-  SetSignalHandler(SIGTSTP, SIG_DFL);
-  SetSignalHandler(SIGPWR, SIG_DFL);
-  ConfigureSignalHandlerThread(false);
+  for (int signal_id : kAllSignals) {
+    SetSignalHandler(signal_id, SIG_DFL);
+  }
+  for (int signal_id : kStopSignals) {
+    SetSignalHandler(signal_id, SIG_DFL);
+  }
+  sigset_t stop_mask = BuildSignalSet(kStopSignals);
+  ::pthread_sigmask(SIG_UNBLOCK, &stop_mask, nullptr);
 }
 
 }  // namespace starboard

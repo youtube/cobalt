@@ -21,7 +21,6 @@
 #include "starboard/common/log.h"
 #include "starboard/configuration.h"
 #include "starboard/shared/signal/signal_internal.h"
-#include "starboard/shared/starboard/application.h"
 #include "starboard/system.h"
 
 namespace starboard {
@@ -32,25 +31,12 @@ const int kCrashSignalsToTrap[] = {
     SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGSYS,
 };
 
-const int kStopSignalsToTrap[] = {
-    SIGHUP,
-    SIGINT,
-    SIGTERM,
-};
-
-void SetSignalHandler(int signal_id,
-                      SignalHandlerFunction handler,
-                      bool mask_stop_signals = false) {
+void SetSignalHandler(int signal_id, SignalHandlerFunction handler) {
   struct sigaction action = {};
 
   action.sa_handler = handler;
   action.sa_flags = 0;
   ::sigemptyset(&action.sa_mask);
-  if (mask_stop_signals) {
-    for (int masked_signal : kStopSignalsToTrap) {
-      ::sigaddset(&action.sa_mask, masked_signal);
-    }
-  }
 
   ::sigaction(signal_id, &action, NULL);
 }
@@ -67,28 +53,11 @@ void Quit(int signal_id) {
   ::raise(SIGQUIT);
 }
 
-// Note: SIGHUP/SIGINT/SIGTERM stay unblocked on threads other than
-// SignalHandlTh to keep ownership separate from suspend_signals.cc. Delivery
-// to a thread already holding Application::lifecycle_inject_mutex_ (or
-// QueueApplication's event_queue_ mutex) therefore remains a pre-existing
-// async-signal-safety hazard.
-void Stop(int signal_id) {
-  auto* app = Application::GetIfExists();
-  Application::ScopedWakeOrStopSignal guard(app);
-  LogSignalCaught(signal_id);
-  if (app) {
-    SbSystemRequestStop(0);
-  }
-}
-
 }  // namespace
 
 void InstallCrashSignalHandlers() {
   for (int i = 0; i < SB_ARRAY_SIZE_INT(kCrashSignalsToTrap); ++i) {
     SetSignalHandler(kCrashSignalsToTrap[i], &Crash);
-  }
-  for (int i = 0; i < SB_ARRAY_SIZE_INT(kStopSignalsToTrap); ++i) {
-    SetSignalHandler(kStopSignalsToTrap[i], &Stop, /*mask_stop_signals=*/true);
   }
   SetSignalHandler(SIGQUIT, &Quit);
 }
@@ -96,9 +65,6 @@ void InstallCrashSignalHandlers() {
 void UninstallCrashSignalHandlers() {
   for (int i = 0; i < SB_ARRAY_SIZE_INT(kCrashSignalsToTrap); ++i) {
     SetSignalHandler(kCrashSignalsToTrap[i], SIG_DFL);
-  }
-  for (int i = 0; i < SB_ARRAY_SIZE_INT(kStopSignalsToTrap); ++i) {
-    SetSignalHandler(kStopSignalsToTrap[i], SIG_DFL);
   }
   SetSignalHandler(SIGQUIT, SIG_DFL);
 }

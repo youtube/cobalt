@@ -18,12 +18,15 @@
 // process without interfering with the parent GTest runner.
 
 #include <errno.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include <optional>
 #include <string>
+#include <thread>
 
 #include "starboard/event.h"
 #include "starboard/shared/signal/crash_signals.h"
@@ -153,6 +156,16 @@ class HelperQueueApplication : public starboard::QueueApplication {
     if (*type == kSbEventTypeFocus) {
       WriteByte(g_config.status_fd, 'q');
     } else if (*type == kSbEventTypeStop) {
+      if (g_config.mode == "verify_stop_thread") {
+        char thread_name[32] = {};
+        if (::pthread_getname_np(::pthread_self(), thread_name,
+                                 sizeof(thread_name)) == 0 &&
+            strcmp(thread_name, "SignalHandlTh") == 0) {
+          WriteByte(g_config.status_fd, 't');
+        } else {
+          WriteByte(g_config.status_fd, 'w');
+        }
+      }
       WriteByte(g_config.status_fd, 'p');
     } else if (*type == kSbEventTypeFreeze) {
       WriteByte(g_config.status_fd, 'z');
@@ -201,6 +214,24 @@ int main(int argc, char** argv) {
     starboard::InstallCrashSignalHandlers();
   }
   starboard::InstallSuspendSignalHandlers();
+
+  if (g_config.mode == "verify_stop_thread") {
+    auto all_stop_signals_blocked = []() {
+      sigset_t mask;
+      ::sigemptyset(&mask);
+      if (::pthread_sigmask(SIG_SETMASK, nullptr, &mask) != 0) {
+        return false;
+      }
+      return ::sigismember(&mask, SIGHUP) == 1 &&
+             ::sigismember(&mask, SIGINT) == 1 &&
+             ::sigismember(&mask, SIGTERM) == 1;
+    };
+    bool worker_blocked = false;
+    std::thread worker([&]() { worker_blocked = all_stop_signals_blocked(); });
+    worker.join();
+    WriteByte(g_config.status_fd,
+              (all_stop_signals_blocked() && worker_blocked) ? 'M' : 'E');
+  }
 
   const bool start_immediate = (g_config.mode != "unstarted");
   const bool emit_dispatch_done = (g_config.mode == "unstarted");

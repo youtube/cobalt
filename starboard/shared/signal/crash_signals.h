@@ -19,6 +19,9 @@
 
 namespace starboard {
 
+// Installs handlers for crash signals (SIGABRT, SIGBUS, SIGFPE, SIGILL,
+// SIGSEGV, SIGSYS) and SIGQUIT. Graceful termination signals (SIGHUP, SIGINT,
+// SIGTERM) are handled synchronously by InstallSuspendSignalHandlers().
 void InstallCrashSignalHandlers();
 void UninstallCrashSignalHandlers();
 
