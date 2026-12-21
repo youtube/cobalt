@@ -180,9 +180,9 @@ class WasmEnv {
   // that passes it on copies nothing.
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
-  // The three functions below are for the payload of a call from host to
-  // guest (13.3). At most one such call is in progress (R7.15). The glue has
-  // worked out the size of the payload.
+  // The functions below, to TakePayload(), are for the payload of a call from
+  // host to guest (13.3). At most one such call is in progress (R7.15). The
+  // glue has worked out the size of the payload.
 
   // For the glue of an export or a callback: the size of the buffer that the
   // guest gave with take (13.4), and 0 if it has given none. A payload of at
@@ -203,14 +203,20 @@ class WasmEnv {
   }
 
   // For the glue, for a payload of `size` bytes that does not fit: take
-  // runs `write(writer, params)`, during the call from host to guest.
-  // `params` stays valid until that call returns. The payload does not fit
-  // the buffer: a DCHECK. A payload is smaller than 4 GB: with more, the
+  // runs `write` with its writer, during the call from host to guest. What
+  // `write` refers to stays valid until that call returns: the glue then
+  // calls ClearPayload(). The payload does not fit the buffer, and no other
+  // payload waits: DCHECKs. A payload is smaller than 4 GB: with more, the
   // writer of take stops at the end of the guest's memory for it, with a
   // CHECK.
-  void KeepPayloadForTake(size_t size,
-                          const void* params,
-                          PayloadWriteFunction write);
+  void KeepPayloadForTake(size_t size, PayloadWriteCallback write);
+
+  // For the glue, when a call from host to guest whose payload did not fit
+  // has returned, on an instance that is not dead or gone: drops the payload
+  // that waits, if the guest did not take it. Fault() does the same for an
+  // instance that dies during the call. So no payload waits outside such a
+  // call, and a take then is a fault (R13.16).
+  void ClearPayload() { pending_payload_write_.Reset(); }
 
   // For the raw function of take: what take does (13.4). It writes the
   // payload that waits to the `size` bytes at `dst`. With a `capacity` above
@@ -317,9 +323,9 @@ class WasmEnv {
   // that the buffer is inside the guest's memory, which does not shrink.
   PayloadWriter payload_writer_;
   // The payload that waits for take: what KeepPayloadForTake() was given.
-  // `pending_payload_write_` is null if none waits.
-  const void* pending_payload_params_ = nullptr;
-  PayloadWriteFunction pending_payload_write_ = nullptr;
+  // `pending_payload_write_` is null if none waits, as it is outside a call
+  // from host to guest whose payload does not fit the buffer.
+  PayloadWriteCallback pending_payload_write_;
   uint32_t pending_payload_size_ = 0;
   std::vector<ResourceSlot> resource_slots_;
   // The indexes of the slots that are free.

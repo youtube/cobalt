@@ -25,6 +25,7 @@
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/functional/callback.h"
 #include "base/strings/string_util.h"
 
 // The payload of a call from host to guest (R13.11), as the host writes it:
@@ -148,11 +149,11 @@ class PayloadWriter {
   size_t size_ = 0;
 };
 
-// A function that writes the payload of one call from host to guest.
-// `params` is the struct of the parameters of that call, which the glue
-// declares: the function knows its type.
-using PayloadWriteFunction = void (*)(PayloadWriter& writer,
-                                      const void* params);
+// Writes the payload of one call from host to guest, once. The glue binds to
+// it the address of the struct of the parameters of that call, which it
+// declares. The callback does not own them: it is run, or dropped, before
+// they are gone.
+using PayloadWriteCallback = base::OnceCallback<void(PayloadWriter& writer)>;
 
 }  // namespace cobalt::wasm
 

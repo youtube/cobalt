@@ -48,7 +48,7 @@ _STD_INCLUDES = (
 _PROJECT_INCLUDES = (
     (r'\bDCHECK\(', 'base/check.h'),
     (r'\bbase::span\b', 'base/containers/span.h'),
-    (r'\bbase::BindRepeating\b', 'base/functional/bind.h'),
+    (r'\bbase::Bind(Once|Repeating)\b', 'base/functional/bind.h'),
     (r'\bbase::RepeatingCallback\b', 'base/functional/callback.h'),
 )
 _CORE_INCLUDES = (
@@ -883,20 +883,20 @@ class CppEmitter:
     # then, and `instance_` is not used.
     end = 'DCHECK(!%s || instance_->EndExport());' % env
     if decl.result is None:
-      tail = [call + ';', end]
+      call_lines = [call + ';']
+      return_lines = []
     else:
-      tail = [
-          'const %s result_ = %s;' % (_raw_result_type(decl), call),
-          end,
-          'return %s;' % _from_wasm('result_', decl.result),
-      ]
+      call_lines = ['const %s result_ = %s;' % (_raw_result_type(decl), call)]
+      return_lines = ['return %s;' % _from_wasm('result_', decl.result)]
     if not decl.has_payload:
-      return lines + tail
+      return lines + call_lines + [end] + return_lines
     params_name, _ = _payload_names(decl)
     lines += [
         'const %s params_{%s};' %
         (params_name, ', '.join(param.name for param in decl.params)),
         'const size_t size_ = PayloadSize(params_);',
+        # The fast path makes the call and returns, so that only the slow
+        # path, after it, has the callback and ClearPayload().
         'if (size_ <= instance_->payload_capacity()) {',
         "// The payload fits the guest's buffer: it is written there now, "
         'and the',
@@ -904,15 +904,24 @@ class CppEmitter:
         'PayloadWriter& writer_ = instance_->StartPayloadWrite();',
         'WriteParams(writer_, params_);',
         'DCHECK(writer_.size() == size_);',
-        '} else {',
-        '// It does not fit: take writes it, during the call.',
-        'instance_->KeepPayloadForTake(size_, &params_, '
-        '[](PayloadWriter& writer_, const void* value_) {',
-        'WriteParams(writer_, *static_cast<const %s*>(value_));' % params_name,
-        '});',
+    ] + call_lines + [end] + (return_lines or ['return;']) + [
         '}',
+        '// It does not fit: take writes it, during the call. The callback '
+        'has the',
+        '// address of `params_`: the env drops it below, before `params_` '
+        'is gone.',
+        'instance_->KeepPayloadForTake(size_, base::BindOnce('
+        '[](const %s* value_, PayloadWriter& writer_) {' % params_name,
+        'WriteParams(writer_, *value_);',
+        '}, base::Unretained(&params_)));',
+    ] + call_lines + [
+        '// The env drops a payload that the guest did not take. A dead '
+        'instance',
+        '// has done so already (Fault()).',
+        'if (%s) { instance_->ClearPayload(); }' % env,
+        end,
     ]
-    return lines + tail
+    return lines + return_lines
 
   def _export(self, decl):
     name = m.function_name(decl)

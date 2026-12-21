@@ -63,6 +63,9 @@ void WasmEnv::Fault() {
   current_ = nullptr;
   // Every WasmEnvPtr is null from now on (R16.6), and `weak_this_` too.
   weak_factory_.InvalidateWeakPtrs();
+  // A payload that waits for take is not written any more. The glue does not
+  // call ClearPayload() on a dead instance.
+  pending_payload_write_.Reset();
   // The resources are not told now: this can run inside an import, or inside
   // a call from host to guest.
   task_runner_->PostTask(
@@ -147,16 +150,14 @@ void WasmEnv::RefreshGuestMemory() {
   payload_writer_.MoveTo(guest_memory_.bytes);
 }
 
-void WasmEnv::KeepPayloadForTake(size_t size,
-                                 const void* params,
-                                 PayloadWriteFunction write) {
+void WasmEnv::KeepPayloadForTake(size_t size, PayloadWriteCallback write) {
   DCHECK(is_export_running_);
-  DCHECK(params);
   DCHECK(write);
+  // The payload of an earlier call does not wait any more: ClearPayload().
+  DCHECK(!pending_payload_write_);
   // The glue comes here only with a payload that does not fit the buffer.
   DCHECK(size > payload_writer_.capacity());
-  pending_payload_params_ = params;
-  pending_payload_write_ = write;
+  pending_payload_write_ = std::move(write);
   // A payload is smaller than 4 GB (R13.11). With more, a bug of the host,
   // the guest gets a size that is too small, and the writer of take stops at
   // the end of `dst`, with a CHECK.
@@ -189,17 +190,17 @@ bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
     // The guest's buffer from now on: the env's writer writes this payload
     // there, and later ones.
     payload_writer_ = PayloadWriter(place, dst);
-    pending_payload_write_(payload_writer_, pending_payload_params_);
+    std::move(pending_payload_write_).Run(payload_writer_);
     DCHECK(payload_writer_.size() == size);
   } else {
     // Memory for this payload only: the buffer is what it was.
     PayloadWriter writer(place, dst);
-    pending_payload_write_(writer, pending_payload_params_);
+    std::move(pending_payload_write_).Run(writer);
     DCHECK(writer.size() == size);
   }
-  // The payload is taken: a second take for it finds none.
-  pending_payload_params_ = nullptr;
-  pending_payload_write_ = nullptr;
+  // The payload is taken: Run() has left the callback null, and a second
+  // take for it finds none.
+  DCHECK(!pending_payload_write_);
   return true;
 }
 

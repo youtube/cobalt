@@ -1243,7 +1243,7 @@ Its Wasm parameters are the callback id and the payload size, 32, so its signatu
 - **R13.15** The guest MUST keep its buffer valid, and where it is, until a `take` has given the host another one: the host writes to the buffer whenever it makes a call whose payload fits. Outside a call from host to guest the guest MUST NOT rely on what the buffer holds. During a call that has a payload, the guest MAY change the bytes of the payload, wherever it is. There is at most one call from host to guest in progress (R7.15), so one buffer serves every call, and `take` acts on the call in progress.
 - **R13.16** A call to `take` is a fault (chapter 15) if no payload waits for it, if `size` is not the size of that payload, if `capacity` is neither 0 nor at least `size`, or if the bytes at `dst` that R13.13 names do not lie inside the guest's memory. The host then writes nothing and returns 0. No payload waits if no call from host to guest is in progress, if that call has no payload, if the host wrote its payload to the buffer, or if the payload was taken already. A `dst` that is not a multiple of 8 is no fault: the host only writes bytes there, and checks the alignment as R12.9 says, with a `DCHECK`.
 
-  The host knows that no payload waits only if the guest has taken every payload that did. If the guest returns from a call without the `take` that R13.13 asks for, and calls `take` later, the behaviour of the host is undefined (15.3).
+  A payload waits only during its call. If the guest returns from a call without the `take` that R13.13 asks for, the host drops the payload when the call returns, and a `take` later is a fault, as any `take` for which no payload waits (15.3).
 
 *Example.* The guest binding of 17.2 starts with no buffer. A callback is run with a payload of 32 bytes, as in Example 1 of 13.3. The capacity counts as 0, so the payload does not fit: the guest allocates 8,192 bytes at 0x20000 and calls `take(0x20000, 32, 8192)`. The host writes the 32 bytes at 0x20000, keeps the buffer, and returns 1. The next callback has a payload of 96 bytes, which fits: the host writes it at 0x20000 and then runs the callback, and the guest calls no `take`. A later payload of 20,000 bytes does not fit: the guest allocates 32,768 bytes at 0x30000, calls `take(0x30000, 20000, 32768)`, and frees the 8,192 bytes at 0x20000 when `take` has returned.
 
@@ -1290,7 +1290,7 @@ The host does not detect these, and they do not end the instance:
 - a callback id that is 0, or that the guest never registered (R13.2, R6.47): running it later does nothing (R13.8);
 - an enum value that the enum does not declare: in a build with `DCHECK`s on, the `DCHECK` of R12.10 fails, and in another build it is undefined behaviour of the host;
 - an address that is not a multiple of the alignment of its type (R11.3), or a `dst` of `take` that is not a multiple of 8 (R13.13): in a build with `DCHECK`s on, the `DCHECK` of R12.9 fails, and in another build it is undefined behaviour of the host, unless the type is aligned to 1;
-- a call with a payload that does not fit the guest's buffer, during which the guest calls no `take` (R13.13): the guest then reads memory that holds no payload. If the guest calls `take` after that call has returned, the behaviour of the host is undefined: the host keeps what it needs to write the payload only until the call returns;
+- a call with a payload that does not fit the guest's buffer, during which the guest calls no `take` (R13.13): the guest then reads memory that holds no payload. If the guest calls `take` after that call has returned, that is a fault (R13.16): the host keeps what it needs to write the payload only until the call returns, and no payload waits then;
 - a `bool` other than 0 and 1;
 - a `string` that is not valid UTF-8;
 - `*` arguments that overlap other arguments.
@@ -1340,7 +1340,7 @@ The generated code builds on a small amount of hand-written code, which is the s
 
 | File | What it is for |
 |---|---|
-| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), and `is_dead()`, which says whether a check has failed (R16.34), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), and, for the payload of a call to the guest, `payload_capacity()`, `StartPayloadWrite()`, `KeepPayloadForTake()` and `TakePayload()` (R16.37, 13.4). For the engine binding, it has `ForImport()`, which gives the env of the current thread when an import starts (E5.2 of the engine binding document). `Current()` gives that env to the types of `guest.h`. |
+| `wasm_env.h`, `wasm_env.cc` | `WasmEnv`, one instance of a guest module, and `WasmEnvPtr`, a weak pointer to it. For the glue, the env also has what a call needs: the checked views of data in the guest's memory, `GuestValue()`, `GuestArray()` and `GuestString()` (R12.9), and `is_dead()`, which says whether a check has failed (R16.34), `BeginImport()`, `EndImport()`, `BeginExport()` and `EndExport()`, with which a build that has DCHECKs enabled checks when a call is made (R16.34, R16.37), and, for the payload of a call to the guest, `payload_capacity()`, `StartPayloadWrite()`, `KeepPayloadForTake()`, `ClearPayload()` and `TakePayload()` (R16.37, 13.4). For the engine binding, it has `ForImport()`, which gives the env of the current thread when an import starts (E5.2 of the engine binding document). `Current()` gives that env to the types of `guest.h`. |
 | `payload.h` | `PayloadWriter`, which writes a payload into the guest's memory and gives the address of each piece of it, and `PayloadAlign()`, which says what a piece of data takes in one (R16.38) |
 | `guest.h` | `guest::string_view` and `guest::span<const T>`: a string and a variable-length array, as they are stored in the guest's memory and in a payload (11.3). And `guest::optional<const T>`: an optional value as it is stored there, which is one address (11.5). Host code reads through them in place (R16.10, R16.36), and the glue of an export sets them (R16.38). |
 | `wasm_resource.h`, `wasm_resource.cc` | `WasmResource`: what host code keeps for an instance, and the guest names by a handle (16.10) |
@@ -1784,10 +1784,10 @@ uint32_t cobalt_buffer_store_add_buffers(
   2. `DCHECK(instance_->BeginExport());`. In a build that has DCHECKs enabled, this is a fatal error of the host unless the caller is on the instance's thread, and neither an import of the instance nor another call from host to guest is running (R7.15, R16.23, R16.25). In another build it does nothing.
   3. If the parameters are passed in the payload, it works out the payload size, and writes the payload if it can:
      - `const f_params_ params_{<the parameters, in order>};` and `const size_t size_ = PayloadSize(params_);`
-     - *The fast path:* `if (size_ <= instance_->payload_capacity()) { … }`. `payload_capacity()` is the capacity of the guest's buffer, and 0 if the guest has none, so this is the test of R13.13: the payload fits the buffer. Inside it: `PayloadWriter& writer_ = instance_->StartPayloadWrite();`, `WriteParams(writer_, params_);` and `DCHECK(writer_.size() == size_);`. `StartPayloadWrite()` gives the writer that the env has for the buffer, at the start of the buffer (R16.38). The payload is in the guest's memory, and the guest calls no `take`.
-     - *The slow path*, in the `else` of that `if`: `instance_->KeepPayloadForTake(size_, &params_, [](PayloadWriter& writer_, const void* value_) { WriteParams(writer_, *static_cast<const f_params_*>(value_)); });`. The env keeps the address of `params_`, and the function: the lambda captures nothing, so it is a plain function. `take` runs it during the call of step 4, with a writer for the memory that the guest gives (R13.14), and the env then forgets both. `KeepPayloadForTake()` has a `DCHECK` that the payload does not fit the buffer. A payload is smaller than 4 GB: with more, the guest gets a size that is too small, and the writer stops at the end of the memory that the guest gives, with a `CHECK`.
+     - *The fast path:* `if (size_ <= instance_->payload_capacity()) { … }`. `payload_capacity()` is the capacity of the guest's buffer, and 0 if the guest has none, so this is the test of R13.13: the payload fits the buffer. Inside it: `PayloadWriter& writer_ = instance_->StartPayloadWrite();`, `WriteParams(writer_, params_);` and `DCHECK(writer_.size() == size_);`. `StartPayloadWrite()` gives the writer that the env has for the buffer, at the start of the buffer (R16.38). The payload is in the guest's memory, and the guest calls no `take`. Steps 4 to 6 follow inside the `if`: the fast path makes the call there and returns, with a plain `return;` if the export has no result.
+     - *The slow path*, after that `if`: `instance_->KeepPayloadForTake(size_, base::BindOnce([](const f_params_* value_, PayloadWriter& writer_) { WriteParams(writer_, *value_); }, base::Unretained(&params_)));`. The env keeps the callback, which has the address of `params_` and does not own it: the lambda captures nothing. `take` runs it during the call of step 4, with a writer for the memory that the guest gives (R13.14), and the env has it no more then. `KeepPayloadForTake()` has a `DCHECK` that the payload does not fit the buffer, and one that no other payload waits. A payload is smaller than 4 GB: with more, the guest gets a size that is too small, and the writer stops at the end of the memory that the guest gives, with a `CHECK`.
   4. It calls the export's raw function, which the engine's export binding defines (R16.30), with `*instance_` and then `static_cast<uint32_t>(size_)`. If there is no payload, the arguments after `*instance_` are the parameters: `p ? 1 : 0` for `bool`, `static_cast<uint32_t>(p)` for an enum, and `p` itself for a number. If the export has a result, it keeps it: `const W result_ = …;`, where `W` is the C++ type of the Wasm result (R16.27).
-  5. `DCHECK(!env || instance_->EndExport());`, the counterpart of step 2. The instance can be dead or gone when the guest has run: `env` is null then, and `instance_` is not used.
+  5. On the slow path, `if (env) { instance_->ClearPayload(); }`: the env drops the callback, if the guest did not call `take` (R16.42). Then, on both paths, `DCHECK(!env || instance_->EndExport());`, the counterpart of step 2. The instance can be dead or gone when the guest has run: `env` is null then, and `instance_` is not used. The env of an instance that died dropped the callback when the fault was reported.
   6. It returns the result: `result_ != 0` for `bool`, `static_cast<E>(result_)` for an enum `E`, and `result_` itself for a number.
 
   The steps 4 to 6 come after the `if`, once, for both paths. The fast path has no part of the slow path in it: it calls `WriteParams` where it is, and the address of `params_` is given away on the slow path only.
@@ -1828,7 +1828,7 @@ uint32_t cobalt_buffer_store_add_buffers(
   - `void WriteStruct(PayloadWriter& writer, uint32_t address, const S& value)`: writes the struct at `address`, as it is in memory (R16.31), from the struct that host code fills (R16.9). `address` is an address in the guest's memory, of a place in the payload: in the header, in another struct, or in an array. It declares `guest::S guest_;`, sets each field `f` and appends its data (R16.38), and writes the struct: `writer.Write(address, guest_);`. A field that is an indirect struct is written after that, in its place: `WriteStruct(writer, address + uint32_t{offsetof(guest::S, f)}, value.f);`.
 
   An import needs no counterpart: host code reads the `guest::` struct itself (R16.35).
-- **R16.42** The glue keeps nothing of what host code passes: no pointer to it outlives the function of the export, or the `Run` of the callback. `WriteParams` reads the parameters, and the data that they refer to, when it writes the payload: on the fast path before the call to the guest, and on the slow path during it, when the guest calls `take`. So that data MUST stay valid, and unchanged, until the function returns (R16.25). An export's function and a callback's `Run` return after the call to the guest; a callback that is run from a posted task gets its arguments from the task, which owns them until `Run` returns (16.6). On the slow path the env has the address of `params_`, a local of the function, until `take` has run. If the guest does not call `take` (R13.13), the env has it after the function has returned: the host trusts the guest not to call `take` then (15.3).
+- **R16.42** The glue keeps nothing of what host code passes: no pointer to it outlives the function of the export, or the `Run` of the callback. `WriteParams` reads the parameters, and the data that they refer to, when it writes the payload: on the fast path before the call to the guest, and on the slow path during it, when the guest calls `take`. So that data MUST stay valid, and unchanged, until the function returns (R16.25). An export's function and a callback's `Run` return after the call to the guest; a callback that is run from a posted task gets its arguments from the task, which owns them until `Run` returns (16.6). On the slow path the env has a callback with the address of `params_`, a local of the function, until `take` has run it. If the guest does not call `take` (R13.13), the env drops the callback before the function returns: the glue tells it to when the guest has returned (R16.37), and a fault does the same for an instance that dies. So the env never has the address after the function has returned, and a `take` then is a fault (R13.16).
 - **R16.43** The glue of an import `DCHECK`s each enum value that the guest passes to it (R12.10), with the `IsValid` of R16.9:
   - For a scalar enum argument `p` of the type `E`, it writes `const auto p_ = static_cast<E>(p);` and `DCHECK(IsValid(p_));` before it calls the host's function, and passes `p_` (R16.34).
   - For a plain struct argument that holds an enum, it writes `DCHECK(IsValid(*p_));`.
@@ -2066,18 +2066,24 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<
-                  const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_,
+      base::BindOnce(
+          [](const CobaltDrmSessionKeyStatusesChangedCallbackParams_* value_,
+             PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+          base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 ```
@@ -2154,17 +2160,25 @@ bool cobalt_app_on_deep_link(const WasmEnvPtr& env, std::string_view url) {
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<const cobalt_app_on_deep_link_params_*>(value_));
-        });
+    const uint32_t result_ =
+        raw::cobalt_app_on_deep_link(*instance_, static_cast<uint32_t>(size_));
+    DCHECK(!env || instance_->EndExport());
+    return result_ != 0;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_, base::BindOnce(
+                 [](const cobalt_app_on_deep_link_params_* value_,
+                    PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+                 base::Unretained(&params_)));
   const uint32_t result_ =
       raw::cobalt_app_on_deep_link(*instance_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env || instance_->EndExport());
   return result_ != 0;
 }

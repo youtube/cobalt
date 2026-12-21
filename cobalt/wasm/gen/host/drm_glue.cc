@@ -149,17 +149,23 @@ void RunCobaltDrmSessionUpdateRequestCallback(
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<const CobaltDrmSessionUpdateRequestCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_, base::BindOnce(
+                 [](const CobaltDrmSessionUpdateRequestCallbackParams_* value_,
+                    PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+                 base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 
@@ -234,17 +240,23 @@ void RunCobaltDrmSessionUpdatedCallback(const WasmEnvPtr& env_,
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<const CobaltDrmSessionUpdatedCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_, base::BindOnce(
+                 [](const CobaltDrmSessionUpdatedCallbackParams_* value_,
+                    PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+                 base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 
@@ -323,18 +335,24 @@ void RunCobaltDrmSessionKeyStatusesChangedCallback(
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<
-                  const CobaltDrmSessionKeyStatusesChangedCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_,
+      base::BindOnce(
+          [](const CobaltDrmSessionKeyStatusesChangedCallbackParams_* value_,
+             PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+          base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 
@@ -406,18 +424,24 @@ void RunCobaltDrmServerCertificateUpdatedCallback(
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<
-                  const CobaltDrmServerCertificateUpdatedCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_,
+      base::BindOnce(
+          [](const CobaltDrmServerCertificateUpdatedCallbackParams_* value_,
+             PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+          base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 
@@ -476,17 +500,23 @@ void RunCobaltDrmSessionClosedCallback(const WasmEnvPtr& env_,
     PayloadWriter& writer_ = instance_->StartPayloadWrite();
     WriteParams(writer_, params_);
     DCHECK(writer_.size() == size_);
-  } else {
-    // It does not fit: take writes it, during the call.
-    instance_->KeepPayloadForTake(
-        size_, &params_, [](PayloadWriter& writer_, const void* value_) {
-          WriteParams(
-              writer_,
-              *static_cast<const CobaltDrmSessionClosedCallbackParams_*>(
-                  value_));
-        });
+    raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+    DCHECK(!env_ || instance_->EndExport());
+    return;
   }
+  // It does not fit: take writes it, during the call. The callback has the
+  // address of `params_`: the env drops it below, before `params_` is gone.
+  instance_->KeepPayloadForTake(
+      size_, base::BindOnce(
+                 [](const CobaltDrmSessionClosedCallbackParams_* value_,
+                    PayloadWriter& writer_) { WriteParams(writer_, *value_); },
+                 base::Unretained(&params_)));
   raw::cobalt_runtime_run_vi(*instance_, id_, static_cast<uint32_t>(size_));
+  // The env drops a payload that the guest did not take. A dead instance
+  // has done so already (Fault()).
+  if (env_) {
+    instance_->ClearPayload();
+  }
   DCHECK(!env_ || instance_->EndExport());
 }
 
