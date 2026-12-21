@@ -29,70 +29,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <fcntl.h>
-#include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 
-#include <algorithm>
-#include <string>
+#include <cstdint>
 
-#include "starboard/common/file.h"
 #include "starboard/common/log.h"
 #include "starboard/system.h"
-
-namespace {
-
-std::string GetMemoryCgroupPath(const char* property) {
-  std::string path;
-  starboard::ScopedFile cgroup_file("/proc/self/cgroup", O_RDONLY);
-
-  if (cgroup_file.IsValid()) {
-    const int kBufferSize = 4096;
-    char buffer[kBufferSize];
-    int bytes_read = cgroup_file.ReadAll(buffer, kBufferSize - 1);
-
-    if (bytes_read > 0) {
-      buffer[bytes_read] = '\0';
-      const char* memory_subsys = strstr(buffer, ":memory:");
-      if (memory_subsys) {
-        const char* line_end = strchr(memory_subsys, '\n');
-        const char* path_start = strchr(memory_subsys + 8, '/');
-        if (path_start && (!line_end || path_start < line_end)) {
-          if (line_end) {
-            path = std::string(path_start, line_end - path_start);
-          } else {
-            path = std::string(path_start);
-          }
-        }
-      }
-    }
-  }
-
-  return std::string("/sys/fs/cgroup/memory") + path + "/" + property;
-}
-
-}  // namespace
+#include "third_party/starboard/rdk/shared/memory_pressure_utils.h"
 
 int64_t SbSystemGetTotalCPUMemory() {
-  int64_t limit_in_bytes = INT64_MAX;
-
-  starboard::ScopedFile status_file(
-      GetMemoryCgroupPath("memory.limit_in_bytes").c_str(), O_RDONLY);
-
-  if (status_file.IsValid()) {
-    const int kBufferSize = 512;
-    char buffer[kBufferSize];
-    int bytes_read = status_file.ReadAll(buffer, kBufferSize);
-    if (bytes_read == kBufferSize) {
-      bytes_read = kBufferSize - 1;
-    }
-    buffer[bytes_read] = '\0';
-    int64_t val = strtoll(buffer, nullptr, 10);
-    if (val > 0)
-      limit_in_bytes = val;
-  }
-
   long pages = sysconf(_SC_PHYS_PAGES);     // NOLINT[runtime/int]
   long page_size = sysconf(_SC_PAGE_SIZE);  // NOLINT[runtime/int]
   if (pages == -1 || page_size == -1) {
@@ -100,5 +45,7 @@ int64_t SbSystemGetTotalCPUMemory() {
     return 0;
   }
 
-  return std::min(limit_in_bytes, static_cast<int64_t>(pages) * page_size);
+  return starboard::rdk::ReadTotalCPUMemoryFromPaths(
+      "/proc/self/cgroup", "/sys/fs/cgroup",
+      static_cast<int64_t>(pages) * page_size);
 }
