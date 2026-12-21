@@ -40,6 +40,7 @@
 
 #include "third_party/starboard/rdk/shared/ess_input.h"
 #include "third_party/starboard/rdk/shared/hang_detector.h"
+#include "third_party/starboard/rdk/shared/memory_pressure_utils.h"
 
 #include <memory>
 #include <mutex>
@@ -122,6 +123,8 @@ class ApplicationRdk : public QueueApplication {
   int monitor_timer_fd_ { -1 };
 
   std::unique_ptr<HangMonitor> hang_monitor_ { nullptr };
+
+  rdk::MemoryPressureState memory_pressure_state_;
 
   mutable std::mutex locale_mutex_;
   std::unordered_set<std::string> locale_pool_;

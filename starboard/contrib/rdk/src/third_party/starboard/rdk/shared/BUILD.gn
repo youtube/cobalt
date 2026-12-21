@@ -240,6 +240,8 @@ static_library("starboard_platform_sources") {
     "libcobalt.h",
     "linux_key_mapping.cc",
     "linux_key_mapping.h",
+    "memory_pressure_utils.cc",
+    "memory_pressure_utils.h",
     "media/gst_media_utils.cc",
     "media/media_can_change_type.cc",
     "media/media_get_audio_buffer_budget.cc",
@@ -411,5 +413,21 @@ static_library("starboard_platform_sources") {
   if (sb_evergreen_compatible_use_libunwind) {
     deps += [ "//third_party/llvm-project/libunwind:unwind_starboard" ]
   }
+}
+
+source_set("starboard_platform_tests") {
+  testonly = true
+
+  sources = [
+    "memory_pressure_utils_test.cc",
+  ]
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+
+  deps = [
+    ":starboard_platform",
+    "//starboard:starboard_group",
+    "//testing/gtest",
+  ]
 }
 
