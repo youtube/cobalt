@@ -55,6 +55,11 @@ class WasmEnv {
     bool is_fixed = false;
   };
 
+  // The most bytes of the guest's memory that the host uses: the largest
+  // size that fits an int, 1 byte less than 2 GiB (R14.1). So every address
+  // and every size that host code gets fits an int.
+  static constexpr size_t kMaxGuestMemorySize = 0x7FFFFFFF;
+
   virtual ~WasmEnv();
 
   // The env of the current thread whose instance is alive, or null: the
@@ -306,9 +311,10 @@ class WasmEnv {
   static constinit thread_local WasmEnv* current_;
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
-  // The guest's memory, as GetGuestMemory() last gave it. Empty until the
-  // first import, and while the instance has no memory: every address is
-  // then a fault. Once it is fixed, GetGuestMemory() is not asked again.
+  // The guest's memory, as GetGuestMemory() last gave it, and no more than
+  // the first kMaxGuestMemorySize bytes of it. Empty until the first import,
+  // and while the instance has no memory: every address is then a fault.
+  // Once it is fixed, GetGuestMemory() is not asked again.
   GuestMemory guest_memory_;
   // What BeginImport() and BeginExport() keep. They change only in a build
   // that has DCHECKs enabled.

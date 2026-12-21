@@ -147,6 +147,12 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
 
 void WasmEnv::RefreshGuestMemory() {
   guest_memory_ = GetGuestMemory();
+  // A memory that has grown past what R14.1 allows: the host uses only the
+  // start of it, so an address or a size past that is a fault. A memory
+  // never shrinks, so the place of the payload stays inside.
+  if (guest_memory_.bytes.size() > kMaxGuestMemorySize) {
+    guest_memory_.bytes = guest_memory_.bytes.first(kMaxGuestMemorySize);
+  }
   payload_writer_.MoveTo(guest_memory_.bytes);
 }
 

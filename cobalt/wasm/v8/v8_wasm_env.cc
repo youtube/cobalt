@@ -157,11 +157,23 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
   }
   v8::Local<v8::WasmMemoryObject> memory_object =
       memory.As<v8::WasmMemoryObject>();
+  // The memory is not shared, and not larger than R14.1 allows. Host code
+  // reads the guest's data in place: with a shared memory, another thread
+  // could change it between a check and a use.
+  v8::Local<v8::ArrayBuffer> buffer = memory_object->Buffer();
+  if (buffer->IsSharedArrayBuffer()) {
+    *error = "the memory of the instance is shared";
+    return false;
+  }
+  if (buffer->ByteLength() > kMaxGuestMemorySize) {
+    *error = "the memory of the instance is 2 GiB or larger";
+    return false;
+  }
   memory_object_.Reset(isolate_, memory_object);
   if (memory_object->IsAtMaximum()) {
     // The memory can't grow, so it never moves: its place is good for the
     // life of the env. `memory_store_` keeps the bytes alive.
-    memory_store_ = memory_object->Buffer()->GetBackingStore();
+    memory_store_ = buffer->GetBackingStore();
   }
   for (size_t i = 0; i < kV8ExportNames.size(); ++i) {
     v8::Local<v8::Value> function;
