@@ -19,9 +19,11 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "starboard/android/shared/media_codec.h"
@@ -37,6 +39,8 @@ namespace starboard {
 // This class is thread-safe.
 class FakeMediaCodec : public MediaCodec {
  public:
+  using EventCallback = std::function<void(const std::string&)>;
+
   struct QueuedInput {
     int index;
     int offset;
@@ -53,7 +57,8 @@ class FakeMediaCodec : public MediaCodec {
   };
 
   explicit FakeMediaCodec(Handler* handler,
-                          std::atomic<FakeMediaCodec*>* tracker);
+                          std::atomic<FakeMediaCodec*>* tracker,
+                          EventCallback event_cb = {});
   ~FakeMediaCodec() override;
 
   // MediaCodec implementation
@@ -86,6 +91,10 @@ class FakeMediaCodec : public MediaCodec {
   // attempts to test retry handling.
   void set_queue_input_buffer_status(jint status);
   size_t queue_input_buffer_attempts() const;
+  void set_flush_status(jint status);
+  int flush_count() const;
+  int restart_count() const;
+  void set_event_callback(EventCallback event_cb);
   void SimulateInputBufferAvailable(int index);
   void SimulateOutputAvailable(int index,
                                int flags,
@@ -100,15 +109,21 @@ class FakeMediaCodec : public MediaCodec {
   std::vector<ReleasedOutput> ConsumeReleasedOutputs();
 
  private:
+  void RecordEvent(const std::string& event);
+
   Handler* const handler_;
   mutable std::mutex mutex_;
   std::condition_variable cv_;
 
   jint queue_input_buffer_status_ = 0;            // Guarded by |mutex_|.
   size_t queue_input_buffer_attempts_ = 0;        // Guarded by |mutex_|.
+  jint flush_status_ = 0;                         // Guarded by |mutex_|.
+  int flush_count_ = 0;                           // Guarded by |mutex_|.
+  int restart_count_ = 0;                         // Guarded by |mutex_|.
   std::vector<std::vector<uint8_t>> buffers_;     // Guarded by |mutex_|.
   std::vector<QueuedInput> queued_inputs_;        // Guarded by |mutex_|.
   std::vector<ReleasedOutput> released_outputs_;  // Guarded by |mutex_|.
+  EventCallback event_cb_;                        // Guarded by |mutex_|.
   std::atomic<FakeMediaCodec*>* const tracker_ = nullptr;
 };
 
@@ -118,6 +133,8 @@ class FakeMediaCodec : public MediaCodec {
 // This class is thread-safe.
 class FakeMediaCodecFactory : public MediaCodec::Factory {
  public:
+  using EventCallback = FakeMediaCodec::EventCallback;
+
   FakeMediaCodecFactory() = default;
   ~FakeMediaCodecFactory() override = default;
 
@@ -155,6 +172,10 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   void set_video_codec_creation_delay_us(int64_t delay_us) {
     video_codec_creation_delay_us_ = delay_us;
   }
+  void set_event_callback(EventCallback event_cb) {
+    std::lock_guard lock(mutex_);
+    event_cb_ = std::move(event_cb);
+  }
   std::optional<SbMediaColorMetadata> last_video_color_metadata() const {
     std::lock_guard lock(mutex_);
     return last_video_color_metadata_;
@@ -169,6 +190,7 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   mutable std::mutex mutex_;
   std::optional<SbMediaColorMetadata>
       last_video_color_metadata_;  // Guarded by |mutex_|.
+  EventCallback event_cb_;         // Guarded by |mutex_|.
 };
 
 }  // namespace starboard
