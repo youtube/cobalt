@@ -34,7 +34,11 @@ namespace {
 // synchronously and never invokes the DRM callbacks.
 class StarboardCdmTest : public ::testing::Test {
  protected:
-  void TearDown() override { EXPECT_EQ(fake_api_.live_system_count(), 0); }
+  void SetUp() override { StarboardCdm::ResetFirstCreateForTesting(); }
+  void TearDown() override {
+    EXPECT_EQ(fake_api_.live_system_count(), 0);
+    StarboardCdm::ResetFirstCreateForTesting();
+  }
 
   scoped_refptr<StarboardCdm> CreateCdm() {
     return base::MakeRefCounted<StarboardCdm>(
@@ -65,6 +69,36 @@ TEST_F(StarboardCdmTest, DoesNotDestroyInvalidDrmSystem) {
 
   cdm.reset();
   EXPECT_EQ(fake_api_.destroy_count(), 0);
+}
+
+TEST_F(StarboardCdmTest, CreateSystemRecordsLatency) {
+  auto first_cdm = CreateCdm();
+  ASSERT_TRUE(first_cdm->HasValidSbDrm());
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemHistogram, 1);
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemSubsequentHistogram, 0);
+
+  auto second_cdm = CreateCdm();
+  ASSERT_TRUE(second_cdm->HasValidSbDrm());
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemHistogram, 1);
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemSubsequentHistogram, 1);
+}
+
+TEST_F(StarboardCdmTest,
+       CreateSystemSkipsLatencyAndKeepsFirstSlotWhenCreateFails) {
+  fake_api_.set_create_succeeds(false);
+  auto failed_cdm = CreateCdm();
+  ASSERT_FALSE(failed_cdm->HasValidSbDrm());
+
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemHistogram, 0);
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemSubsequentHistogram, 0);
+
+  // A failed create must not consume the first-create slot.
+  fake_api_.set_create_succeeds(true);
+  auto succeeded_cdm = CreateCdm();
+  ASSERT_TRUE(succeeded_cdm->HasValidSbDrm());
+
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemHistogram, 1);
+  histogram_tester_.ExpectTotalCount(kSbDrmCreateSystemSubsequentHistogram, 0);
 }
 
 TEST_F(StarboardCdmTest, GetDrmMetricsReturnsPayloadAndRecordsLatency) {

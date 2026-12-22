@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 
+#include <atomic>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -39,13 +40,23 @@ namespace {
 
 constexpr int kMaxMetricsSize = 1024 * 1024;
 
-// Records the latency of the SbDrm call |function_name| to |histogram_name|.
+// Returns the process-wide flag tracking whether no SbDrmSystem has completed
+// creation successfully yet. Read and cleared via exchange() in
+// CreateSbDrmSystem() and reset in ResetFirstCreateForTesting(). Atomic because
+// CDMs can be created on different sequences.
+std::atomic<bool>& FirstCreatePending() {
+  static std::atomic<bool> first_create_pending{true};
+  return first_create_pending;
+}
+
+// Records the latency of the SbDrm call |function_name| to |histogram_name|,
+// which has buckets from |min| to |max|.
 void RecordSbDrmLatency(std::string_view histogram_name,
                         std::string_view function_name,
-                        base::TimeDelta elapsed) {
-  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed,
-                                            /*min=*/base::Microseconds(10),
-                                            /*max=*/base::Seconds(1),
+                        base::TimeDelta elapsed,
+                        base::TimeDelta min,
+                        base::TimeDelta max) {
+  base::UmaHistogramCustomMicrosecondsTimes(histogram_name, elapsed, min, max,
                                             /*buckets=*/50);
   LOG(INFO) << function_name << " took " << elapsed.InMicroseconds() << "us";
 }
@@ -128,14 +139,7 @@ StarboardCdm::StarboardCdm(
                       ? std::nullopt
                       : std::make_optional(cdm_config.key_system)),
       starboard_drm_api_(CHECK_DEREF(starboard_drm_api)),
-      sb_drm_(
-          starboard_drm_api_->CreateSystem(cdm_config.key_system.c_str(),
-                                           this,
-                                           OnSessionUpdateRequestGeneratedFunc,
-                                           OnSessionUpdatedFunc,
-                                           OnSessionKeyStatusesChangedFunc,
-                                           OnServerCertificateUpdatedFunc,
-                                           OnSessionClosedFunc)),
+      sb_drm_(CreateSbDrmSystem(cdm_config.key_system)),
       message_cb_{message_cb},
       closed_cb_{closed_cb},
       keys_change_cb_{keys_change_cb},
@@ -335,7 +339,8 @@ std::optional<std::string> StarboardCdm::GetDrmMetrics() {
   const void* metrics_data =
       starboard_drm_api_->GetMetrics(sb_drm_, &metrics_size);
   RecordSbDrmLatency(kSbDrmGetMetricsHistogram, "SbDrmGetMetrics()",
-                     timer.Elapsed());
+                     timer.Elapsed(), /*min=*/base::Microseconds(10),
+                     /*max=*/base::Seconds(1));
 
   if (!metrics_data || metrics_size <= 0 || metrics_size >= kMaxMetricsSize) {
     DLOG(ERROR) << "Failed to get metrics from SbDrmSystem.";
@@ -345,9 +350,35 @@ std::optional<std::string> StarboardCdm::GetDrmMetrics() {
   return BytesToString(metrics_data, metrics_size);
 }
 
+// static
+void StarboardCdm::ResetFirstCreateForTesting() {
+  FirstCreatePending().store(true);
+}
+
 std::unique_ptr<CallbackRegistration> StarboardCdm::RegisterEventCB(
     EventCB event_cb) {
   return event_callbacks_.Register(std::move(event_cb));
+}
+
+SbDrmSystem StarboardCdm::CreateSbDrmSystem(const std::string& key_system) {
+  const base::ElapsedTimer timer;
+  SbDrmSystem sb_drm = starboard_drm_api_->CreateSystem(
+      key_system.c_str(), this, OnSessionUpdateRequestGeneratedFunc,
+      OnSessionUpdatedFunc, OnSessionKeyStatusesChangedFunc,
+      OnServerCertificateUpdatedFunc, OnSessionClosedFunc);
+  const base::TimeDelta elapsed = timer.Elapsed();
+
+  // Failed creates are usually unsupported key systems that are rejected
+  // immediately; recording them would hide the cost of real creates.
+  if (SbDrmSystemIsValid(sb_drm)) {
+    const bool is_first = FirstCreatePending().exchange(false);
+    RecordSbDrmLatency(
+        is_first ? kSbDrmCreateSystemHistogram
+                 : kSbDrmCreateSystemSubsequentHistogram,
+        is_first ? "First SbDrmCreateSystem()" : "SbDrmCreateSystem()", elapsed,
+        /*min=*/base::Milliseconds(1), /*max=*/base::Seconds(10));
+  }
+  return sb_drm;
 }
 
 void StarboardCdm::OnSessionUpdateRequestGenerated(
