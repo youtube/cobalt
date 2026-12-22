@@ -2,7 +2,7 @@
 """Unified AI-driven merge conflict resolver library for Cobalt Chromium rebase.
 
 Provides ConflictResolver, which resolves merge conflicts across all files in
-the repository (DEPS, C++, Java, GN, etc.) using Vertex AI Reasoning Engine,
+the repository (DEPS, C++, Java, GN, etc.) using Vertex AI models,
 validates Python AST on DEPS, and generates structured rebase summaries.
 """
 

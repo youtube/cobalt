@@ -3,7 +3,7 @@
 
 Provides GClientSyncResolver, which executes `gclient sync -D`, automatically
 recovers with `--force --reset` on dirty submodule state, extracts diagnostic
-traces, prompts Gemini via Vertex AI Reasoning Engine to heal DEPS syntax
+traces, prompts Vertex AI models to heal DEPS syntax
 and revision errors, and validates Python AST before resuming sync.
 """
 

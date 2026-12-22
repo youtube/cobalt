@@ -2,9 +2,9 @@
 """AI-driven GN build generation and self-healing resolver library.
 
 Provides GNGenResolver, which executes `cobalt/build/gn.py`, parses GN
-tracebacks and missing dependency graphs, prompts Gemini via Vertex AI
-Reasoning Engine, applies patches with third-party guards, and verifies
-clean GN manifest generation with header checks.
+tracebacks and missing dependency graphs, prompts Vertex AI models,
+applies patches with third-party guards, and verifies clean GN manifest
+generation with header checks.
 """
 
 import logging

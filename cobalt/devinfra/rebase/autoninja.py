@@ -2,9 +2,9 @@
 """AI-driven autoninja compiler self-healing feedback loop library.
 
 Provides AutoninjaResolver, which iteratively builds with autoninja,
-parses Clang/GCC/TypeScript/Siso diagnostics, prompts Gemini via Vertex AI
-Reasoning Engine, applies patches with third-party guards, and monitors
-compilation progress until a clean build is achieved.
+parses Clang/GCC/TypeScript/Siso diagnostics, prompts Vertex AI models,
+applies patches with third-party guards, and monitors compilation progress
+until a clean build is achieved.
 """
 
 import dataclasses

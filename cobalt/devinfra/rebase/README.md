@@ -52,7 +52,7 @@ cobalt/devinfra/rebase/
 ├── tools.py               # [CORE] TOOL_* investigation directives (read, grep, git, gh)
 ├── repo_guards.py         # [CORE] Repo path confinement & patch-target validation
 ├── patching.py            # [CORE] SEARCH/REPLACE, DELETE & unified-diff patch engine
-├── engine_client.py       # [CLIENT] ReasoningEngineClient proxy with retries & backoff
+├── engine_client.py       # [CLIENT] In-process ReasoningEngineClient & token tracking
 ├── conflicts.py           # [PHASE 1] ConflictResolver library (DEPS & source conflicts)
 ├── gclient_sync.py        # [PHASE 2] GClientSyncResolver library (toolchain sync)
 ├── gn_gen.py              # [PHASE 3] GNGenResolver library (GN build verification)
@@ -63,10 +63,8 @@ cobalt/devinfra/rebase/
 ├── requirements.in        # Top-level Python dependencies
 ├── requirements.txt       # Hash-pinned lock file (pip --require-hashes)
 │
-└── reasoning_engine/      # [DEPLOYED TO VERTEX AI]
-    ├── engine.py          # CobaltReasoningEngine service (prompts & model calls)
-    ├── deploy.py          # Vertex AI deployment & lifecycle CLI
-    ├── requirements.txt   # Packages installed into the hosted engine
+└── reasoning_engine/      # [IN-PROCESS ENGINE]
+    ├── engine.py          # CobaltReasoningEngine (prompts & Vertex AI model calls)
     └── skills/            # Declarative domain instructions (Markdown)
         ├── cobalt_rebase.md           # Master guidelines & behavior preservation
         ├── cobalt_rebase_patterns.md  # Recurring Cobalt-specific rebase patterns
@@ -84,7 +82,7 @@ cobalt/devinfra/rebase/
    ```bash
    gcloud auth application-default login
    export GCP_PROJECT="your-gcp-project-id"
-   export GCP_LOCATION="us-central1"
+   export GCP_LOCATION="global"
    ```
 2. **Environment**:
    Ensure `depot_tools` is in your `PATH`.
@@ -97,13 +95,14 @@ cobalt/devinfra/rebase/
 
 ### Running the End-to-End Pipeline
 
-To execute all phases sequentially for Android (`cobalt_apk`) connected to your hosted Reasoning Engine:
+To execute all phases sequentially for Android (`cobalt_apk`):
 ```bash
 python3 cobalt/devinfra/rebase/run_rebase_pipeline.py \
   --platform android-arm \
   --build-type devel \
   --target cobalt_apk \
-  --reasoning-engine-id "<YOUR_REASONING_ENGINE_RESOURCE_ID>"
+  --model gemini-4-neon \
+  --expert-model gemini-4-carbon
 ```
 
 For Linux Desktop:
@@ -112,7 +111,8 @@ python3 cobalt/devinfra/rebase/run_rebase_pipeline.py \
   --platform linux-x64x11 \
   --build-type devel \
   --target cobalt \
-  --reasoning-engine-id "<YOUR_REASONING_ENGINE_RESOURCE_ID>"
+  --model gemini-4-neon \
+  --expert-model gemini-4-carbon
 ```
 
 ---
@@ -152,18 +152,13 @@ Or pick a preset with `--mode`:
 
 ---
 
-### Models and Local (In-Process) Runs
+### Models
 
 * `--model` (workhorse) and `--expert-model` (escalations on repeated
   diagnostics) are both required; the pipeline has no built-in model
   defaults. In CI they come from the `ai_rebase_resolver.yaml` inputs.
-* `--local` (or `REBASE_LOCAL=1`) runs `CobaltReasoningEngine` in-process
-  instead of calling the hosted Reasoning Engine, so no
-  `--reasoning-engine-id` is needed:
-  ```bash
-  python3 cobalt/devinfra/rebase/run_rebase_pipeline.py --local \
-    --platform android-arm --build-type devel --target cobalt_apk
-  ```
+* `CobaltReasoningEngine` always runs in-process and calls Vertex AI
+  model endpoints directly (`google-genai` / `anthropic[vertex]`).
 
 ---
 
@@ -171,8 +166,9 @@ Or pick a preset with `--mode`:
 
 `.github/workflows/ai_rebase_resolver.yaml` (manual `workflow_dispatch`) copies
 this directory from the workflow's own checkout to `${RUNNER_TEMP}/rebase`
-before switching `src/` to the PR / commit being resolved, and runs it from
-there, so the target branch's copy never runs with the job's credentials. Inputs: `pr_number` and/or `commit_sha`, `mode`, `model`,
+before switching `src/` to the PR / commit being resolved, and runs it in-process
+from there, so the target branch's copy never runs with the job's credentials
+and merged changes to `reasoning_engine/` take effect on the next CI run. Inputs: `pr_number` and/or `commit_sha`, `mode`, `model`,
 `expert_model`, `ai_branch_prefix` and `dry_run` (default `true`, skips
 pushing the AI branch and opening a PR).
 
@@ -272,7 +268,7 @@ Rebase heuristics and error patterns are maintained in declarative Markdown file
 * **`reasoning_engine/skills/cobalt_rebase_patterns.md`**: Recurring Cobalt-specific patterns (e.g. Privacy Sandbox pruning) to preserve across rolls.
 
 Skills are loaded once when the engine starts, so edits take effect on the
-next run (or after redeploying the hosted engine with `reasoning_engine/deploy.py`).
+next local or CI run.
 
 ---
 

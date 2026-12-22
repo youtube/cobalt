@@ -73,8 +73,7 @@ jobs:
       RBE_INSTANCE: "projects/cobalt-actions-prod/instances/default_instance"
       RBE_SERVICE: "remotebuildexecution.googleapis.com:443"
       SISO_CREDENTIAL_HELPER: "gcloud"
-      GCP_LOCATION: "us-central1"
-      REASONING_ENGINE_ID: ${{ vars.REASONING_ENGINE_ID || '5025326141087416320' }}
+      GCP_LOCATION: "global"
       CHANGE_HISTORY_GCS_DIR: gs://cobalt-actions-prod-agent/rebase_changes
     steps:
       - name: Checkout Repository
