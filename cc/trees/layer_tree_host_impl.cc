@@ -4542,7 +4542,7 @@ bool LayerTreeHostImpl::InitializeFrameSink(
   if (!settings_.trees_in_viz_in_viz_process) {
 #if BUILDFLAG(IS_COBALT)
     const base::TimeDelta expiration_delay =
-        base::FeatureList::IsEnabled(features::kCobaltLivingRoomTileReclaim)
+        base::FeatureList::IsEnabled(features::kCobaltTileReclaim)
             ? base::Seconds(1)
             : ResourcePool::kDefaultExpirationDelay;
     resource_pool_ = std::make_unique<ResourcePool>(

@@ -4715,7 +4715,7 @@ TEST_F(CobaltTileManagerLookaheadTest,
 // User journey: During YouTube TV browse/watch transitions on non-Android
 // Cobalt, stale SOON/EVENTUALLY prepaint tiles and unused pool resources
 // are reclaimed promptly under ALLOW_ABSOLUTE_MINIMUM when
-// CobaltLivingRoomTileReclaim is enabled.
+// CobaltTileReclaim is enabled.
 TEST_F(TileManagerTileReclaimTest,
        CobaltConfiguresPoolExpirationAndTrimsSoonTilesUnderMinimumPolicy) {
   base::test::ScopedFeatureList scoped_feature_list{
@@ -4733,22 +4733,42 @@ TEST_F(TileManagerTileReclaimTest,
   host_impl()->active_tree()->SetDeviceViewportRect(viewport);
   MakeFrame(global_tile_state);
 
-  bool had_soon_tiles = false;
-  for (auto eviction_queue = host_impl()->BuildEvictionQueue(
-           host_impl()->global_tile_state().tree_priority);
-       !eviction_queue->IsEmpty(); eviction_queue->Pop()) {
-    const auto& tile = eviction_queue->Top();
-    had_soon_tiles |= tile.priority().priority_bin == TilePriority::SOON &&
-                      tile.tile()->draw_info().IsReadyToDraw();
-  }
-  ASSERT_TRUE(had_soon_tiles);
+  auto count_ready_soon_tiles = [&](bool* any_used_out) {
+    int count = 0;
+    bool any_used = false;
+    for (auto eviction_queue = host_impl()->BuildEvictionQueue(
+             host_impl()->global_tile_state().tree_priority);
+         !eviction_queue->IsEmpty(); eviction_queue->Pop()) {
+      const auto& tile = eviction_queue->Top();
+      if (tile.priority().priority_bin == TilePriority::SOON &&
+          tile.tile()->draw_info().IsReadyToDraw()) {
+        ++count;
+        any_used |= tile.tile()->used();
+      }
+    }
+    if (any_used_out) {
+      *any_used_out = any_used;
+    }
+    return count;
+  };
+  ASSERT_GT(count_ready_soon_tiles(nullptr), 0);
 
-  // Switch to Cobalt's ALLOW_ABSOLUTE_MINIMUM policy and advance two trim
-  // cycles: both SOON and EVENTUALLY tiles must be reclaimed, leaving only NOW.
+  // Switch to Cobalt's ALLOW_ABSOLUTE_MINIMUM policy: SOON tiles with
+  // resources must still be present right after MakeFrame() and after the
+  // first trim cycle (which clears used()), and be evicted only after the
+  // second trim cycle, leaving only NOW tiles.
   global_tile_state.memory_limit_policy =
       TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM;
   MakeFrame(global_tile_state);
+  bool soon_used_after_make_frame = false;
+  ASSERT_GT(count_ready_soon_tiles(&soon_used_after_make_frame), 0);
+  EXPECT_TRUE(soon_used_after_make_frame);
+
   task_runner()->FastForwardBy(TileManager::GetTrimPrepaintTilesDelay());
+  bool soon_used_after_first_trim = true;
+  ASSERT_GT(count_ready_soon_tiles(&soon_used_after_first_trim), 0);
+  EXPECT_FALSE(soon_used_after_first_trim);
+
   task_runner()->FastForwardBy(TileManager::GetTrimPrepaintTilesDelay());
 
   bool checked_any_tiles = false;
@@ -4762,22 +4782,20 @@ TEST_F(TileManagerTileReclaimTest,
   EXPECT_TRUE(checked_any_tiles);
 }
 
-// User journey: Disabling CobaltLivingRoomTileReclaim via Finch/CLI
-// restores upstream ResourcePool::kDefaultExpirationDelay and idle/prepaint
-// tile reclaim delays.
-class TileManagerLivingRoomTileReclaimDisabledTest
+// User journey: Disabling CobaltTileReclaim via Finch/CLI restores upstream
+// ResourcePool::kDefaultExpirationDelay and idle/prepaint tile reclaim delays.
+class TileManagerCobaltTileReclaimDisabledTest
     : public TileManagerTileReclaimTest {
  public:
-  TileManagerLivingRoomTileReclaimDisabledTest() {
-    disabled_feature_.InitAndDisableFeature(
-        features::kCobaltLivingRoomTileReclaim);
+  TileManagerCobaltTileReclaimDisabledTest() {
+    disabled_feature_.InitAndDisableFeature(features::kCobaltTileReclaim);
   }
 
  private:
   base::test::ScopedFeatureList disabled_feature_;
 };
 
-TEST_F(TileManagerLivingRoomTileReclaimDisabledTest,
+TEST_F(TileManagerCobaltTileReclaimDisabledTest,
        KillswitchRestoresDefaultExpiration) {
   ASSERT_TRUE(host_impl()->resource_pool());
   EXPECT_EQ(
@@ -4788,31 +4806,34 @@ TEST_F(TileManagerLivingRoomTileReclaimDisabledTest,
   EXPECT_EQ(base::Seconds(30), TileManager::GetTrimPrepaintTilesDelay());
 }
 
-// User journey: With CobaltLivingRoomTileReclaim enabled, an explicit
-// SmallerInterestArea:reclaim_delay_s override (including "0") replaces the 2s
-// living-room default, while unrelated params like size_in_pixels keep 2s.
-TEST(TileManagerLivingRoomTileReclaimParamTest,
-     ExplicitReclaimDelayParamOverridesLivingRoomDefault) {
+// User journey: With CobaltTileReclaim enabled, Finch params can tune both
+// CobaltTileReclaim:delay_before_time_reclaim_s (default 3s) and
+// SmallerInterestArea:reclaim_delay_s (default 2s, including "0"), while
+// unrelated params like size_in_pixels keep 2s.
+TEST(TileManagerCobaltTileReclaimParamTest,
+     ExplicitReclaimDelayParamsOverrideCobaltDefaults) {
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeaturesAndParameters(
-        {{features::kCobaltLivingRoomTileReclaim, {}},
+        {{features::kCobaltTileReclaim, {{"delay_before_time_reclaim_s", "10"}}},
          {features::kSmallerInterestArea, {{"size_in_pixels", "400"}}}},
         {});
+    EXPECT_EQ(base::Seconds(10), TileManager::GetDelayBeforeTimeReclaim());
     EXPECT_EQ(base::Seconds(2), TileManager::GetTrimPrepaintTilesDelay());
   }
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeaturesAndParameters(
-        {{features::kCobaltLivingRoomTileReclaim, {}},
+        {{features::kCobaltTileReclaim, {}},
          {features::kSmallerInterestArea, {{"reclaim_delay_s", "15"}}}},
         {});
+    EXPECT_EQ(base::Seconds(3), TileManager::GetDelayBeforeTimeReclaim());
     EXPECT_EQ(base::Seconds(15), TileManager::GetTrimPrepaintTilesDelay());
   }
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeaturesAndParameters(
-        {{features::kCobaltLivingRoomTileReclaim, {}},
+        {{features::kCobaltTileReclaim, {}},
          {features::kSmallerInterestArea, {{"reclaim_delay_s", "0"}}}},
         {});
     EXPECT_EQ(base::Seconds(0), TileManager::GetTrimPrepaintTilesDelay());

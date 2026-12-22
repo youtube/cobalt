@@ -462,8 +462,8 @@ void TileManager::ScheduleReduceTileMemoryWhenIdle(
 // static
 base::TimeDelta TileManager::GetDelayBeforeTimeReclaim() {
 #if BUILDFLAG(IS_COBALT)
-  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim)) {
-    return base::Seconds(3);
+  if (base::FeatureList::IsEnabled(::features::kCobaltTileReclaim)) {
+    return base::Seconds(::features::kCobaltDelayBeforeTimeReclaimSeconds.Get());
   }
 #endif  // BUILDFLAG(IS_COBALT)
   return kDelayBeforeTimeReclaim;
@@ -472,7 +472,7 @@ base::TimeDelta TileManager::GetDelayBeforeTimeReclaim() {
 // static
 base::TimeDelta TileManager::GetTrimPrepaintTilesDelay() {
 #if BUILDFLAG(IS_COBALT)
-  if (base::FeatureList::IsEnabled(::features::kCobaltLivingRoomTileReclaim)) {
+  if (base::FeatureList::IsEnabled(::features::kCobaltTileReclaim)) {
     return base::Seconds(base::GetFieldTrialParamByFeatureAsInt(
         ::features::kSmallerInterestArea,
         ::features::kReclaimDelayInSeconds.name, 2));
@@ -541,6 +541,15 @@ void TileManager::TrimPrepaintTiles() {
   std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue =
       client_->BuildEvictionQueue(global_state_.tree_priority);
   bool has_eligible_used_tiles = false;
+#if BUILDFLAG(IS_COBALT)
+  // On Cobalt, also trim SOON tiles (e.g. recently scrolled-past Browse rows)
+  // that violate ALLOW_ABSOLUTE_MINIMUM so dormant rows do not linger in GPU
+  // memory.
+  const TilePriority::PriorityBin trim_bin_threshold =
+      base::FeatureList::IsEnabled(features::kCobaltTileReclaim)
+          ? TilePriority::NOW
+          : TilePriority::SOON;
+#endif  // BUILDFLAG(IS_COBALT)
   for (; !eviction_priority_queue->IsEmpty(); eviction_priority_queue->Pop()) {
     const auto& prioritized_tile = eviction_priority_queue->Top();
     Tile* tile = prioritized_tile.tile();
@@ -554,10 +563,6 @@ void TileManager::TrimPrepaintTiles() {
     // not in the SOON bin to be rasterized anyway, but this is to ensure that
     // we are not wasting CPU and GPU time.
 #if BUILDFLAG(IS_COBALT)
-    const TilePriority::PriorityBin trim_bin_threshold =
-        base::FeatureList::IsEnabled(features::kCobaltLivingRoomTileReclaim)
-            ? TilePriority::NOW
-            : TilePriority::SOON;
     bool eligible =
         prioritized_tile.priority().priority_bin > trim_bin_threshold &&
         TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());

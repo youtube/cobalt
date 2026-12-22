@@ -671,10 +671,9 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       cc::ImageDecodeCacheUtils::GetPersistentCacheBudgetCount();
   settings.decoded_image_persistent_cache_budget_bytes =
       cc::ImageDecodeCacheUtils::GetPersistentCacheBudgetBytes();
-  if (base::FeatureList::IsEnabled(
-          ::features::kCobaltLivingRoomTileReclaim)) {
+  if (base::FeatureList::IsEnabled(::features::kCobaltTileReclaim)) {
     // Immediately release GPU tile textures from hidden/dormant layers
-    // (e.g. Browse shelves during Watch playback), matching ChromeOS.
+    // (e.g. Browse shelves hidden during Watch playback on Cobalt).
     settings.release_tile_resources_for_hidden_layers = true;
   }
 #endif

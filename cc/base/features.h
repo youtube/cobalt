@@ -21,10 +21,12 @@ namespace features {
 // frame production with pending tree rasterization and activation.
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMainFrameBeforeActivation);
 // Enables hidden-layer tile resource release, 1s ResourcePool expiration,
-// 3s idle tile reclaim, 2s prepaint trim delay (when not explicitly
-// overridden), and trimming SOON prepaint tiles under ALLOW_ABSOLUTE_MINIMUM
-// on Cobalt.
-CC_BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltLivingRoomTileReclaim);
+// configurable idle tile reclaim delay (default 3s), 2s prepaint trim delay
+// (when not explicitly overridden), and trimming SOON prepaint tiles under
+// ALLOW_ABSOLUTE_MINIMUM on Cobalt.
+CC_BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltTileReclaim);
+CC_BASE_EXPORT extern const base::FeatureParam<int>
+    kCobaltDelayBeforeTimeReclaimSeconds;
 
 // When enabled, OOP-R worker threads hand each completed tile raster and each
 // standalone image upload to the GPU service immediately (ShallowFlushCHROMIUM)

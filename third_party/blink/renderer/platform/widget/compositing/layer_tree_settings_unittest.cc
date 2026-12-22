@@ -326,8 +326,7 @@ TEST(LayerTreeSettings, CobaltMaxMemoryForPrepaintGatesCutoff) {
 #if BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
 // User journey: Transitioning from YouTube TV Browse to Watch on
 // non-Android Cobalt releases GPU tile textures from hidden layers by
-// default, while disabling CobaltLivingRoomTileReclaim restores the
-// upstream default.
+// default, while disabling CobaltTileReclaim restores the upstream default.
 TEST(LayerTreeSettings, CobaltReleasesHiddenLayerTiles) {
   cc::LayerTreeSettings default_settings = GenerateLayerTreeSettings(
       /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
@@ -335,8 +334,7 @@ TEST(LayerTreeSettings, CobaltReleasesHiddenLayerTiles) {
   EXPECT_TRUE(default_settings.release_tile_resources_for_hidden_layers);
 
   base::test::ScopedFeatureList disabled_feature;
-  disabled_feature.InitAndDisableFeature(
-      ::features::kCobaltLivingRoomTileReclaim);
+  disabled_feature.InitAndDisableFeature(::features::kCobaltTileReclaim);
   cc::LayerTreeSettings disabled_settings = GenerateLayerTreeSettings(
       /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
       /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
