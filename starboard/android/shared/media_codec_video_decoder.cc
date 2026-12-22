@@ -361,8 +361,7 @@ MediaCodecVideoDecoder::CreateInternal(
     return Failure(error_message);
   }
   if (stream_config.video_stream_info.codec != kSbMediaVideoCodecAv1 &&
-      !video_decoder->media_decoder_ &&
-      !video_decoder->codec_creation_retry_job_) {
+      video_decoder->codec_state() == CodecState::kNoCodec) {
     return Failure(
         "Video decoder was not created, but no error message was provided.");
   }
@@ -671,7 +670,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
   // A flushed codec keeps its configuration across a seek, so check the first
   // input after the flush in case the codec needs to be rebuilt.
-  if (is_flushed_) {
+  if (codec_state() == CodecState::kFlushed) {
     if (NeedsCodecTransition(input_buffers.front())) {
       SB_LOG(INFO) << "Codec configuration changed at "
                    << input_buffers.front()->timestamp()
@@ -716,7 +715,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       // While a codec creation retry is pending there is no codec to rebuild;
       // keep the prepared surface for the retry, which picks up
       // |color_metadata_|.
-      if (!codec_creation_retry_job_) {
+      if (codec_state() != CodecState::kRetryPending) {
         TeardownCodec();
       }
       color_metadata_ = color_metadata;
@@ -725,8 +724,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     // Re-initialize the codec now if it was torn down either in |Reset| or
     // because we need to change the color metadata. Skip this when a codec
     // creation retry is already pending; the retry job will create it.
-    if (!needs_fps_to_initialize_codec_ && media_decoder_ == nullptr &&
-        !codec_creation_retry_job_) {
+    if (!needs_fps_to_initialize_codec_ &&
+        codec_state() == CodecState::kNoCodec) {
       auto result = InitializeCodec(input_buffers.front()->video_stream_info());
       if (!result) {
         std::string error_message =
@@ -743,7 +742,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
   // A retry may already have been pending (e.g. from the constructor) or just
   // scheduled by InitializeCodec() above. Buffer the inputs until it succeeds.
-  if (codec_creation_retry_job_) {
+  if (codec_state() == CodecState::kRetryPending) {
     pending_input_buffers_.insert(pending_input_buffers_.end(),
                                   input_buffers.begin(), input_buffers.end());
     NotifyNeedMoreInputForPendingRetry();
@@ -810,7 +809,7 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
     return;
   }
 
-  if (codec_creation_retry_job_) {
+  if (codec_state() == CodecState::kRetryPending) {
     // RetryCodecCreation() forwards the end of stream once it creates the
     // codec.
     return;
@@ -1246,6 +1245,7 @@ void MediaCodecVideoDecoder::TeardownCodec() {
   // OnSurfaceDestroyed().
   j_acquired_video_surface_.Reset();
   media_decoder_.reset();
+  is_flushed_ = false;
   color_metadata_ = std::nullopt;
   initial_preroll_deadline_us_.reset();
 
@@ -1606,7 +1606,7 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   // re-create |media_decoder_|. If |needs_fps_to_initialize_codec_| is true,
   // set video_fps_ to 0 will call InitializeCodec(),
   // which we do not need if flush the codec.
-  if (!enable_flush_during_seek_ || skip_flush || !media_decoder_ ||
+  if (!enable_flush_during_seek_ || skip_flush || !HasLiveCodec() ||
       !media_decoder_->Flush()) {
     TeardownCodec();
     if (reset_delay_usec_ > 0) {

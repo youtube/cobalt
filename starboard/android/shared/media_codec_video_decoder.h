@@ -194,8 +194,32 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnSurfaceDestroyed() override;
 
  private:
+  // Derived lifecycle state of the underlying MediaCodec instance, computed
+  // from |codec_creation_retry_job_|, |media_decoder_|, and |is_flushed_|.
+  enum class CodecState {
+    kNoCodec,
+    kRetryPending,
+    kActive,
+    kFlushed,
+  };
+
   // Outcome of a successful InitializeCodec() call.
   enum class CodecInitStatus { kCreated, kRetryScheduled };
+
+  CodecState codec_state() const {
+    if (codec_creation_retry_job_) {
+      return CodecState::kRetryPending;
+    }
+    if (!media_decoder_) {
+      return CodecState::kNoCodec;
+    }
+    return is_flushed_ ? CodecState::kFlushed : CodecState::kActive;
+  }
+
+  bool HasLiveCodec() const {
+    const CodecState state = codec_state();
+    return state == CodecState::kActive || state == CodecState::kFlushed;
+  }
 
   // Attempt to initialize the codec: estimates the fps if needed, prepares the
   // output surface and creates the media decoder. A failure to create the
