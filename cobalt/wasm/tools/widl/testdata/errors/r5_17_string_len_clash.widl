@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.17]
+interface r5_17_string_len_clash {
+MODULE_IMPORT void f(string url, uint32_t url_len);
+}

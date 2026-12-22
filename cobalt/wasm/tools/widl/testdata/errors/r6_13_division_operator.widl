@@ -1,0 +1,4 @@
+// expect: 3: error: [-]
+interface r6_13_division_operator {
+const uint32_t X = 8 / 2;
+}

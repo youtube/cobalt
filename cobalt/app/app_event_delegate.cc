@@ -170,17 +170,39 @@ void AppEventDelegate::HandleEvent(const SbEvent* event) {
       DoTeardown();
     }
   } else if (event->type == kSbEventTypeStart) {
-    // Without a platform window, Start continues to Conceal. Wait for that
-    // conceal before returning, just like a Conceal event. The RunLoop is
+    // Wait for any deferred initial window creation (for example, while startup
+    // storage migration finishes) before checking whether Start created a
+    // platform window. Without one, Start continues to Conceal and waits for
+    // that conceal before returning, just like a Conceal event. The RunLoop is
     // only created after Start, since there is no task runner before.
-    std::unique_ptr<base::RunLoop> run_loop;
+    bool should_wait_for_window = false;
     {
       base::AutoLock lock(lock_);
       const bool is_initial = application_state_ == ApplicationState::kInitial;
       HandleEventLocked(event);
-      if (!is_initial || !is_transitioning_) {
+      if (!is_initial) {
         return;
       }
+      should_wait_for_window =
+          application_state_ < ApplicationState::kConcealed &&
+          target_state_ < ApplicationState::kConcealed;
+    }
+    if (should_wait_for_window) {
+      runner_->WaitForPendingInitialWindow();
+    }
+    std::unique_ptr<base::RunLoop> run_loop;
+    {
+      base::AutoLock lock(lock_);
+      if (application_state_ >= ApplicationState::kConcealed ||
+          target_state_ >= ApplicationState::kConcealed ||
+          runner_->HasValidPlatformWindow()) {
+        return;
+      }
+      // The platform couldn't create a window, for example because the
+      // application went to the background during startup. Conceal, so that
+      // the next Focus reveals and creates the window again.
+      LOG(WARNING) << "No platform window after Start. Concealing.";
+      TransitionToLifeCycleState(ApplicationState::kConcealed);
       run_loop = std::make_unique<base::RunLoop>(
           base::RunLoop::Type::kNestableTasksAllowed);
       quit_closure_ = run_loop->QuitClosure();
@@ -214,14 +236,6 @@ void AppEventDelegate::HandleEventLocked(const SbEvent* event) {
         runner_->OnStart(event);
         SetApplicationState(SbEventToTargetApplicationState(event->type));
         target_state_ = application_state_;
-        if (application_state_ == ApplicationState::kStarted &&
-            !runner_->HasValidPlatformWindow()) {
-          // The platform couldn't create a window, for example because the
-          // application went to the background during startup. Conceal, so
-          // that the next Focus reveals and creates the window again.
-          LOG(WARNING) << "No platform window after Start. Concealing.";
-          TransitionToLifeCycleState(ApplicationState::kConcealed);
-        }
         return;
       default:
         // Robustly handle events received before the application has started or
@@ -411,14 +425,24 @@ void AppEventDelegate::ExecuteEventRunner(ApplicationState next_state,
 void AppEventDelegate::ExecuteStepOnUIThread(ApplicationState next_state,
                                              bool is_activating) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  bool is_reveal_step = false;
   {
     base::AutoLock lock(lock_);
     if (is_tearing_down_) {
       LOG(INFO) << "Ignoring ExecuteStepOnUIThread during teardown.";
       return;
     }
-    if (IsRevealStep(next_state, is_activating)) {
+    is_reveal_step = IsRevealStep(next_state, is_activating);
+    if (is_reveal_step) {
       visible_target_since_reveal_ = false;
+    }
+  }
+  if (is_reveal_step) {
+    runner_->WaitForPendingInitialWindow();
+    base::AutoLock lock(lock_);
+    if (is_tearing_down_) {
+      LOG(INFO) << "Ignoring ExecuteStepOnUIThread during teardown.";
+      return;
     }
   }
   // Note: ExecuteEventRunner does not change state nor rely on state of this

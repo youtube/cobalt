@@ -14,11 +14,20 @@
 
 #include "cobalt/browser/global_features.h"
 
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <type_traits>
+#include <variant>
+
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/memory/raw_ptr.h"
 #include "base/path_service.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
+#include "base/threading/simple_thread.h"
 #include "base/values.h"
 #include "cobalt/browser/constants/cobalt_experiment_names.h"
 #include "components/prefs/pref_service.h"
@@ -187,6 +196,81 @@ TEST_F(GlobalFeaturesTest, GetSettingNotFound) {
   ASSERT_NE(instance_, nullptr);
   auto opt_val = instance_->GetSetting("non_existent_key");
   EXPECT_FALSE(opt_val.has_value());
+}
+
+TEST_F(GlobalFeaturesTest, GetSettingsReturnsSnapshotCopy) {
+  ASSERT_NE(instance_, nullptr);
+  static_assert(!std::is_reference_v<decltype(instance_->GetSettings())>);
+
+  instance_->SetSettings("snapshot_int", int64_t{10});
+  instance_->SetSettings("snapshot_str", std::string("before"));
+
+  const auto snapshot = instance_->GetSettings();
+  auto int_it = snapshot.find("snapshot_int");
+  ASSERT_NE(int_it, snapshot.end());
+  EXPECT_EQ(std::get<int64_t>(int_it->second), 10);
+  auto str_it = snapshot.find("snapshot_str");
+  ASSERT_NE(str_it, snapshot.end());
+  EXPECT_EQ(std::get<std::string>(str_it->second), "before");
+
+  // Mutating settings after GetSettings() must not affect the snapshot.
+  instance_->SetSettings("snapshot_int", int64_t{20});
+  instance_->ClearSetting("snapshot_str");
+  instance_->SetSettings("snapshot_added", std::string("after"));
+
+  EXPECT_EQ(std::get<int64_t>(snapshot.at("snapshot_int")), 10);
+  EXPECT_EQ(std::get<std::string>(snapshot.at("snapshot_str")), "before");
+  EXPECT_FALSE(snapshot.contains("snapshot_added"));
+
+  instance_->ClearSetting("snapshot_int");
+  instance_->ClearSetting("snapshot_added");
+}
+
+TEST_F(GlobalFeaturesTest, GetSettingsSafeUnderConcurrentMutations) {
+  ASSERT_NE(instance_, nullptr);
+
+  class SettingsWriterThread : public base::SimpleThread {
+   public:
+    SettingsWriterThread(GlobalFeatures* instance,
+                         std::atomic<bool>* writer_done,
+                         int key_count)
+        : base::SimpleThread("GlobalFeaturesSettingsWriter"),
+          instance_(instance),
+          writer_done_(writer_done),
+          key_count_(key_count) {}
+
+    void Run() override {
+      for (int i = 0; i < key_count_; ++i) {
+        instance_->SetSettings("concurrent_key_" + base::NumberToString(i),
+                               int64_t{i});
+      }
+      for (int i = 0; i < key_count_; ++i) {
+        instance_->ClearSetting("concurrent_key_" + base::NumberToString(i));
+      }
+      writer_done_->store(true, std::memory_order_release);
+    }
+
+   private:
+    raw_ptr<GlobalFeatures> instance_;
+    raw_ptr<std::atomic<bool>> writer_done_;
+    int key_count_;
+  };
+
+  constexpr int kKeyCount = 64;
+  std::atomic<bool> writer_done{false};
+  SettingsWriterThread writer(instance_, &writer_done, kKeyCount);
+  writer.Start();
+
+  do {
+    const auto settings = instance_->GetSettings();
+    for (const auto& [key, value] : settings) {
+      EXPECT_FALSE(key.empty());
+      EXPECT_TRUE(std::holds_alternative<int64_t>(value) ||
+                  std::holds_alternative<std::string>(value));
+    }
+  } while (!writer_done.load(std::memory_order_acquire));
+
+  writer.Join();
 }
 
 }  // namespace cobalt

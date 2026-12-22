@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.13]
+interface r6_13_float_const_2part_enum {
+enum State { OK = 1 };
+const double X = State::OK;
+}

@@ -2135,6 +2135,8 @@ if (!is_robolectric && enable_java_templates) {
   #     an input R.txt file that lists the resources that can be exported
   #     by the APK when shared_resources or app_as_shared_lib is defined.
   #   uncompress_dex: Store final .dex files uncompressed in the apk.
+  #   page_align_assets: (Cobalt) Uncompressed asset paths in the apk, e.g.
+  #     "assets/foo.dat", to align to the page size so they can be mapped.
   #   omit_dex: If true, do not build or include classes.dex.
   #   strip_resource_names: True if resource names should be stripped from the
   #     resources.arsc file in the apk or module.
@@ -3049,6 +3051,7 @@ if (!is_robolectric && enable_java_templates) {
                                  "keystore_password",
                                  "native_lib_placeholders",
                                  "secondary_abi_loadable_modules",
+                                 "page_align_assets",
                                  "secondary_native_lib_placeholders",
                                  "uncompress_dex",
                                  "library_always_compress",
@@ -3425,6 +3428,7 @@ if (!is_robolectric && enable_java_templates) {
             "testonly",
             "uncompress_dex",
             "library_always_compress",
+            "page_align_assets",
             "use_chromium_linker",
             "version_code",
             "version_name",

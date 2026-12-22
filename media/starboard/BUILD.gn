@@ -51,6 +51,8 @@ source_set("starboard") {
       "starboard_cdm.h",
       "starboard_cdm_factory.cc",
       "starboard_cdm_factory.h",
+      "starboard_drm_api.cc",
+      "starboard_drm_api.h",
       "starboard_media_external_memory_allocator.cc",
       "starboard_media_external_memory_allocator.h",
       "starboard_memory_allocator.h",
@@ -99,6 +101,8 @@ source_set("test_support") {
   sources = []
   if (use_starboard_media) {
     sources += [
+      "fake_starboard_drm_api.cc",
+      "fake_starboard_drm_api.h",
       "mock_sbplayer_interface.cc",
       "mock_sbplayer_interface.h",
     ]
@@ -122,6 +126,7 @@ source_set("unit_tests") {
       "decoder_buffer_allocator_strategy_test.cc",
       "decoder_buffer_allocator_test.cc",
       "sbplayer_bridge_test.cc",
+      "starboard_cdm_unittest.cc",
       "starboard_media_external_memory_allocator_unittest.cc",
       "starboard_memory_allocator_test.cc",
       "starboard_renderer_unittest.cc",

@@ -29,6 +29,7 @@
 #include "build/build_config.h"
 #include "media/base/demuxer_stream.h"
 #include "media/base/media_resource.h"
+#include "media/base/starboard/experimental_features.h"
 #include "media/base/starboard/starboard_rendering_mode.h"
 #include "media/mojo/common/starboard/mojo_renderer_bypass_bridge.h"
 #include "media/mojo/services/mojo_media_log.h"
@@ -118,8 +119,9 @@ class ProxyMediaResource : public MediaResource {
 };
 
 // A RendererClient implementation that intercepts statistics updates to post
-// them directly to the bypass bridge and cancels bypass media time updates on
-// terminal renderer events (OnError / OnEnded), matching MojoRendererService.
+// them directly to the bypass bridge, notifies the wrapper on
+// BUFFERING_HAVE_ENOUGH, and cancels bypass media time updates on terminal
+// renderer events (OnError / OnEnded), matching MojoRendererService.
 //
 // Lifetime and Ownership: Owned by StarboardRendererWrapper and exists for the
 // duration of the active media bypass session.
@@ -131,10 +133,12 @@ class ProxyRendererClient final : public RendererClient {
  public:
   ProxyRendererClient(RendererClient* client,
                       scoped_refptr<MojoRendererBypassBridge> bridge,
-                      base::RepeatingClosure stop_time_updates_cb)
+                      base::RepeatingClosure stop_time_updates_cb,
+                      base::RepeatingClosure buffering_have_enough_cb)
       : client_(client),
         bridge_(std::move(bridge)),
-        stop_time_updates_cb_(std::move(stop_time_updates_cb)) {
+        stop_time_updates_cb_(std::move(stop_time_updates_cb)),
+        buffering_have_enough_cb_(std::move(buffering_have_enough_cb)) {
     DCHECK(client);
   }
   ~ProxyRendererClient() = default;
@@ -163,6 +167,9 @@ class ProxyRendererClient final : public RendererClient {
   }
   void OnBufferingStateChange(BufferingState state,
                               BufferingStateChangeReason reason) override {
+    if (state == BUFFERING_HAVE_ENOUGH && buffering_have_enough_cb_) {
+      buffering_have_enough_cb_.Run();
+    }
     client_->OnBufferingStateChange(state, reason);
   }
   void OnWaiting(WaitingReason reason) override { client_->OnWaiting(reason); }
@@ -186,6 +193,7 @@ class ProxyRendererClient final : public RendererClient {
   raw_ptr<RendererClient> client_;
   scoped_refptr<MojoRendererBypassBridge> bridge_;
   base::RepeatingClosure stop_time_updates_cb_;
+  base::RepeatingClosure buffering_have_enough_cb_;
 };
 
 StarboardRendererWrapper::StarboardRendererWrapper(
@@ -200,6 +208,9 @@ StarboardRendererWrapper::StarboardRendererWrapper(
 #endif  // BUILDFLAG(IS_ANDROID)
       video_geometry_setter_service_(traits.video_geometry_setter_service),
       overlay_plane_id_(traits.overlay_plane_id),
+      update_media_time_on_buffering_have_enough_(
+          traits.experimental_features.GetBool(
+              kMediaUpdateMediaTimeOnBufferingHaveEnough)),
       renderer_(
           traits.task_runner,
           std::make_unique<MojoMediaLog>(std::move(traits.media_log_remote),
@@ -620,7 +631,9 @@ void StarboardRendererWrapper::ContinueInitialization(
         client, bypass_bridge_,
         base::BindRepeating(
             &StarboardRendererWrapper::CancelPeriodicMediaTimeUpdates,
-            weak_factory_.GetWeakPtr()));
+            weak_factory_.GetWeakPtr()),
+        base::BindRepeating(&StarboardRendererWrapper::OnBufferingHaveEnough,
+                            weak_factory_.GetWeakPtr()));
     client = proxy_renderer_client_.get();
   }
 
@@ -649,6 +662,15 @@ void StarboardRendererWrapper::UpdateMediaTime(bool force) {
 
   bypass_bridge_->PostTimeUpdate(media_time, max_time, base::TimeTicks::Now());
   last_media_time_ = media_time;
+}
+
+void StarboardRendererWrapper::OnBufferingHaveEnough() {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  if (!update_media_time_on_buffering_have_enough_ ||
+      !time_update_timer_.IsRunning()) {
+    return;
+  }
+  UpdateMediaTime(/*force=*/true);
 }
 
 void StarboardRendererWrapper::CancelPeriodicMediaTimeUpdates() {

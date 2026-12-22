@@ -150,6 +150,11 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   void set_video_codec_creation_failures_remaining(int count) {
     video_codec_creation_failures_remaining_ = count;
   }
+  // Sleeps for |delay_us| inside CreateVideoMediaCodec() to simulate slow
+  // platform codec initialization.
+  void set_video_codec_creation_delay_us(int64_t delay_us) {
+    video_codec_creation_delay_us_ = delay_us;
+  }
   std::optional<SbMediaColorMetadata> last_video_color_metadata() const {
     std::lock_guard lock(mutex_);
     return last_video_color_metadata_;
@@ -160,6 +165,7 @@ class FakeMediaCodecFactory : public MediaCodec::Factory {
   std::atomic<FakeMediaCodec*> last_created_video_codec_{nullptr};
   std::atomic<int> video_codec_create_count_{0};
   std::atomic<int> video_codec_creation_failures_remaining_{0};
+  std::atomic<int64_t> video_codec_creation_delay_us_{0};
   mutable std::mutex mutex_;
   std::optional<SbMediaColorMetadata>
       last_video_color_metadata_;  // Guarded by |mutex_|.

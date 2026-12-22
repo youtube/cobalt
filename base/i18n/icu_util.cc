@@ -300,6 +300,20 @@ bool InitializeICUFromDataFile() {
 
   return result;
 }
+
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+// Whether Cobalt's libc already set the ICU data (cobalt/common/icu_init).
+// Unlike u_init(), this doesn't cache a failure.
+bool IsICUDataSet() {
+  UErrorCode err = U_ZERO_ERROR;
+  UDataMemory* data = udata_open(nullptr, "icu", "cnvalias", &err);
+  if (U_FAILURE(err)) {
+    return false;
+  }
+  udata_close(data);
+  return true;
+}
+#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #endif  // (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_FILE)
 
 // Explicitly initialize ICU's time zone if necessary.
@@ -423,9 +437,16 @@ bool InitializeICU() {
 #if (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_STATIC)
   // The ICU data is statically linked.
 #elif (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_FILE)
+#if BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
+  // Don't map icudtl.dat a second time.
+  if (!IsICUDataSet() && !InitializeICUFromDataFile()) {
+    return false;
+  }
+#else
   if (!InitializeICUFromDataFile()) {
     return false;
   }
+#endif  // BUILDFLAG(IS_COBALT_HERMETIC_BUILD)
 #else
 #error Unsupported ICU_UTIL_DATA_IMPL value
 #endif  // (ICU_UTIL_DATA_IMPL == ICU_UTIL_DATA_STATIC)

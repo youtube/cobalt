@@ -69,6 +69,10 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   private LifecycleCallback mLifecycleCallback = null;
   // Incremented by every setLifecycleCallback() call, from any thread, to order posted updates.
   private final AtomicInteger mLifecycleCallbackGeneration = new AtomicInteger();
+  // Deactivates |mMediaSession| once the web MediaSession has stayed uncontrollable for
+  // getDeactivationDelayMs(), or null if no deactivation is pending. Only accessed on the main
+  // looper.
+  @Nullable private Runnable mDeactivateMediaSessionRunnable;
 
   // TODO: decouple LifecycleCallback and CobaltMediaSession implementation.
   /** LifecycleCallback to notify listeners when |mediaSession| becomes active or inactive. */
@@ -90,6 +94,19 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   @VisibleForTesting
   LifecycleCallback getLifecycleCallbackForTesting() {
     return mLifecycleCallback;
+  }
+
+  /**
+   * Returns how long to keep the Android MediaSession active after the web MediaSession stops being
+   * controllable, or 0 to deactivate it immediately. Finch state lives in native, so this is 0
+   * until the native library and base::FeatureList are initialized.
+   */
+  @VisibleForTesting
+  protected long getDeactivationDelayMs() {
+    if (!FeatureList.isNativeInitialized()) {
+      return 0L;
+    }
+    return Math.max(0, CobaltContentBrowserClient.getMediaSessionDeactivationDelayMs());
   }
 
   /**
@@ -246,6 +263,7 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   }
 
   private void deactivateMediaSession() {
+    cancelPendingDeactivation();
     if (mMediaSession == null) {
       return;
     }
@@ -262,6 +280,40 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     Log.i(TAG, "MediaSession has been deactivated.");
   }
 
+  /**
+   * Queues deactivateMediaSession() to run after getDeactivationDelayMs(), unless one is already
+   * pending, or runs it immediately if the delay is 0.
+   */
+  private void scheduleDeactivation() {
+    if (mMediaSession == null || mDeactivateMediaSessionRunnable != null) {
+      return;
+    }
+
+    long delayMs = getDeactivationDelayMs();
+    if (delayMs <= 0) {
+      deactivateMediaSession();
+      return;
+    }
+
+    mDeactivateMediaSessionRunnable =
+        () -> {
+          mDeactivateMediaSessionRunnable = null;
+          deactivateMediaSession();
+        };
+    mMainHandler.postDelayed(mDeactivateMediaSessionRunnable, delayMs);
+    Log.i(TAG, "MediaSession will be deactivated in %d ms.", delayMs);
+  }
+
+  /** Cancels the deactivation queued by {@link #scheduleDeactivation}, if it has not run yet. */
+  private void cancelPendingDeactivation() {
+    if (mDeactivateMediaSessionRunnable == null) {
+      return;
+    }
+    mMainHandler.removeCallbacks(mDeactivateMediaSessionRunnable);
+    mDeactivateMediaSessionRunnable = null;
+    Log.i(TAG, "MediaSession pending deactivation is canceled.");
+  }
+
   private MediaSessionObserver createMediaSessionObserver(MediaSession mediaSession) {
     return new MediaSessionObserver(mediaSession) {
       @Override
@@ -275,9 +327,7 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
 
       @Override
       public void mediaSessionStateChanged(boolean isControllable, boolean isPaused) {
-        mIsControllable = isControllable;
-        mIsPaused = isPaused;
-        updatePlaybackState();
+        onMediaSessionStateChanged(isControllable, isPaused);
       }
 
       @Override
@@ -330,12 +380,24 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     }
   }
 
+  @VisibleForTesting
+  void onMediaSessionStateChanged(boolean isControllable, boolean isPaused) {
+    mIsControllable = isControllable;
+    mIsPaused = isPaused;
+    updatePlaybackState();
+  }
+
   private void updatePlaybackState() {
     if (!mIsControllable) {
-      deactivateMediaSession();
+      // Chromium removes a player from the web MediaSession once it reaches the end of stream, so
+      // the web MediaSession briefly stops being controllable between back-to-back ads, or between
+      // an ad and the content. Keep the Android MediaSession active through such transitions, so
+      // that media controllers and voice assistants can still find it (b/594573563).
+      scheduleDeactivation();
       return;
     }
 
+    cancelPendingDeactivation();
     if (mIsControllable && mMediaSession == null) {
       activateMediaSession();
     }

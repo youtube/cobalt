@@ -58,6 +58,8 @@ group("gn_all") {
       # cobalt/build/testing/targets/*/test_targets.json, so they are not run
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
+      "//starboard/benchmark:drm_benchmarks",
+      "//starboard/benchmark:media_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
@@ -341,7 +343,7 @@ source_set("common") {
     deps += [ "//cobalt/updater" ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader" ]
   }
 }
@@ -367,8 +369,6 @@ test("cobalt_unittests") {
 
   sources = [
     "//cobalt/browser/client_hint_headers/cobalt_header_value_provider_test.cc",
-    "//cobalt/browser/client_hint_headers/cobalt_trusted_header_client_test.cc",
-    "//cobalt/browser/client_hint_headers/cobalt_trusted_url_loader_header_client_test.cc",
     "//cobalt/browser/cobalt_content_browser_client_unittest.cc",
     "//cobalt/browser/cobalt_crash_annotations_unittest.cc",
     "//cobalt/browser/cobalt_secure_navigation_throttle_unittest.cc",
@@ -423,7 +423,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     sources += [ "//cobalt/browser/hang_watcher_delegate_impl_unittest.cc" ]
   }
 
@@ -432,6 +432,7 @@ test("cobalt_unittests") {
       "//cobalt/app/app_event_delegate_unittest.cc",
       "//cobalt/app/app_event_runner_unittest.cc",
       "//cobalt/app/cobalt_switch_defaults_starboard_test.cc",
+      "//cobalt/browser/cobalt_browser_main_parts_unittest.cc",
       "//cobalt/browser/frame_interval_unittest.cc",
       "//cobalt/browser/lifecycle/cobalt_lifecycle_manager_unittest.cc",
       "//cobalt/renderer/renderer_thread_parker_unittest.cc",
@@ -538,7 +539,7 @@ test("cobalt_unittests") {
     "//ui/events/devices",
   ]
 
-  if (is_starboard || is_androidtv) {
+  if (is_starboard || is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//cobalt/browser/h5vcc_native_stability" ]
   }
 
@@ -551,10 +552,11 @@ test("cobalt_unittests") {
   }
 
   if (is_starboard) {
-    deps += [
-      "//cobalt/browser/media_session:unit_tests",
-      "//ui/ozone/platform/starboard",
-    ]
+    deps += [ "//ui/ozone/platform/starboard" ]
+  }
+
+  if (is_starboard || (is_ios && target_platform == "tvos")) {
+    deps += [ "//cobalt/browser/media_session:unit_tests" ]
   }
 
   if (is_android) {
@@ -570,7 +572,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader_test" ]
   }
 
@@ -584,5 +586,12 @@ test("cobalt_unittests") {
 
   if (enable_in_app_dial) {
     deps += [ "//cobalt/browser/dial" ]
+  }
+
+  if (!cobalt_is_release_build) {
+    deps += [
+      "//cobalt/browser:proxy_server_support",
+      "//services/proxy_resolver/public/mojom",
+    ]
   }
 }

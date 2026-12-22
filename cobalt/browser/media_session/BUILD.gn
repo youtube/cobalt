@@ -13,9 +13,9 @@
 # limitations under the License.
 
 # Bridges content::MediaSession to the Starboard MediaSession extension. Only
-# meaningful on Starboard builds; the Android TV (non-Starboard) build uses
-# CobaltMediaSession.java instead.
-assert(is_starboard)
+# meaningful on Starboard builds and tvOS (non starboard); the Android TV
+# build uses CobaltMediaSession.java instead.
+assert(is_starboard || (is_ios && target_platform == "tvos"))
 
 source_set("media_session") {
   sources = [

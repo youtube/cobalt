@@ -22,7 +22,6 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
-#include <limits>
 #include <list>
 
 #include "build/build_config.h"
@@ -39,6 +38,7 @@
 #include "starboard/common/player.h"
 #include "starboard/common/size.h"
 #include "starboard/common/string.h"
+#include "starboard/common/time.h"
 #include "starboard/configuration.h"
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
@@ -421,6 +421,12 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       ignore_stale_rendered_frames_after_seek_(
           pipeline_config.experimental_features.GetBool(
               kMediaIgnoreStaleRenderedFramesAfterSeek)),
+      initialize_video_codec_with_color_metadata_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaInitializeVideoCodecWithColorMetadata)),
+      start_preroll_deadline_at_codec_creation_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaStartPrerollDeadlineAtCodecCreation)),
       enable_trivial_optimizations_(
           pipeline_config.experimental_features.GetBool(
               kMediaEnableTrivialOptimizations)),
@@ -496,6 +502,15 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
   }
 
   if (!needs_fps_to_initialize_codec_) {
+    if (initialize_video_codec_with_color_metadata_ &&
+        !IsIdentity(stream_config.video_stream_info.color_metadata)) {
+      color_metadata_ = stream_config.video_stream_info.color_metadata;
+    }
+    if (start_preroll_deadline_at_codec_creation_ &&
+        !tunnel_mode_audio_session_id_) {
+      initial_preroll_deadline_us_ =
+          CurrentMonotonicTime() + kInitialPrerollTimeout;
+    }
     auto result = InitializeCodec(stream_config.video_stream_info);
     if (!result) {
       *error_message =
@@ -518,6 +533,10 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(is_video_frame_tracker_enabled_)
                << ", ignore_stale_rendered_frames_after_seek="
                << ToString(ignore_stale_rendered_frames_after_seek_)
+               << ", initialize_video_codec_with_color_metadata="
+               << ToString(initialize_video_codec_with_color_metadata_)
+               << ", start_preroll_deadline_at_codec_creation="
+               << ToString(start_preroll_deadline_at_codec_creation_)
                << ", decoder_improvements_flags=" << decoder_improvements_flags_
                << ", apply_transaction_to_frame_on_surface_cleanup="
                << ToString(apply_transaction_to_frame_on_surface_cleanup_)
@@ -604,15 +623,19 @@ size_t MediaCodecVideoDecoder::GetPrerollFrameCount() const {
   return number_of_preroll_frames_;
 }
 
-int64_t MediaCodecVideoDecoder::GetPrerollTimeout() const {
+std::optional<int64_t> MediaCodecVideoDecoder::GetPrerollDeadlineUs() const {
   // Tunnel mode uses its own preroll logic.
   if (tunnel_mode_audio_session_id_) {
-    return std::numeric_limits<int64_t>::max();
+    return std::nullopt;
   }
   if (input_buffer_written_ > 0 && first_buffer_timestamp_ != 0) {
-    return std::numeric_limits<int64_t>::max();
+    return std::nullopt;
   }
-  return kInitialPrerollTimeout;
+  if (start_preroll_deadline_at_codec_creation_ && input_buffer_written_ == 0 &&
+      initial_preroll_deadline_us_) {
+    return initial_preroll_deadline_us_;
+  }
+  return CurrentMonotonicTime() + kInitialPrerollTimeout;
 }
 
 void MediaCodecVideoDecoder::WriteInputBuffers(
@@ -668,11 +691,26 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     first_buffer_timestamp_ = input_buffers.front()->timestamp();
     stream_info_ = input_buffers.front()->video_stream_info();
 
-    // If color metadata is present and is not an identity mapping, then
-    // teardown the codec so it can be reinitalized with the new metadata.
     const auto& color_metadata =
         input_buffers.front()->video_stream_info().color_metadata;
-    if (!IsIdentity(color_metadata)) {
+    if (initialize_video_codec_with_color_metadata_) {
+      if (NeedsCodecTransition(input_buffers.front())) {
+        SB_LOG(INFO) << "Reinitializing codec due to color metadata change.";
+        TeardownCodec();
+        if (reset_delay_usec_ > 0) {
+          usleep(reset_delay_usec_);
+        }
+      }
+      if (!media_decoder_) {
+        // Update color metadata when no active codec exists (torn down above,
+        // delayed AV1 init, post-Reset(), or a pending creation retry).
+        color_metadata_ = !IsIdentity(color_metadata)
+                              ? std::make_optional(color_metadata)
+                              : std::nullopt;
+      }
+    } else if (!IsIdentity(color_metadata)) {
+      // If color metadata is present and is not an identity mapping, then
+      // teardown the codec so it can be reinitialized with the new metadata.
       SB_DCHECK(!color_metadata_) << "Unexpected residual color metadata.";
       SB_LOG(INFO) << "Reinitializing codec with HDR color metadata.";
       // While a codec creation retry is pending there is no codec to rebuild;
@@ -1209,6 +1247,7 @@ void MediaCodecVideoDecoder::TeardownCodec() {
   j_acquired_video_surface_.Reset();
   media_decoder_.reset();
   color_metadata_ = std::nullopt;
+  initial_preroll_deadline_us_.reset();
 
   SbDecodeTarget decode_target_to_release = kSbDecodeTargetInvalid;
   {
@@ -1604,6 +1643,9 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   tunnel_mode_prerolled_frames_.store(0);
   end_of_stream_written_ = false;
   pending_input_buffers_.clear();
+  // Subsequent seeks start a new preroll cycle and should use a fresh
+  // preroll deadline rather than the constructor-anchored deadline.
+  initial_preroll_deadline_us_.reset();
 
   // TODO: We rely on VideoRenderAlgorithmTunneled::Seek() to be called inside
   //       VideoRenderer::Seek() after calling MediaCodecVideoDecoder::Reset()

@@ -2,7 +2,7 @@ name: lint
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, edited, reopened, synchronize, labeled, ready_for_review]
     branches:
       - main
       - experimental/*
@@ -15,7 +15,7 @@ on:
 
 concurrency:
   # Cancel existing jobs on the same workflow, platform, and branch (or sha if merged).
-  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }} @ ${{ github.event.pull_request.number || github.sha }}${{ (github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'runcheck')) && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions: {}
@@ -23,6 +23,15 @@ permissions: {}
 jobs:
   initialize:
     name: Initialize
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        github.event.action != 'edited' &&
+        (
+          (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+          (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+        )
+      )
     runs-on: [self-hosted, odt-runner]
     outputs:
       docker_content_sha: ${{ steps.set-docker-hash.outputs.docker_content_sha }}
@@ -43,13 +52,13 @@ jobs:
         shell: bash
         run: |
           set -x
-          read -r -a docker_files <<< "${DOCKER_FILES}"
-          docker_content_sha=$(find "${docker_files[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
+          read -r -a docker_paths <<< "${DOCKER_FILES}"
+          docker_content_sha=$(find "${docker_paths[@]}" -type f -exec sha256sum -b {} + | LC_ALL=C sort | sha256sum | head -c 64)
           echo "docker_content_sha=${docker_content_sha}" >> "$GITHUB_OUTPUT"
 
   docker-pre-commit-image:
     name: Build Linter Image
-    needs: [initialize]
+    needs: initialize
     runs-on: [self-hosted, odt-runner]
     if: github.event_name == 'push'
     permissions:
@@ -109,10 +118,18 @@ jobs:
           export SKIP=chromium-pre-commit
           pre-commit install --hook-type pre-commit --hook-type pre-push
           pre-commit run --show-diff-on-failure --color=always --from-ref HEAD~1 --to-ref HEAD
+      - name: Run GitHub script unit tests
+        run: |
+          python3 -m unittest discover -s .github/scripts -p '*_test.py' -v
 
   check-bug-id:
     name: Bug ID Check
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (
+        (github.event.action != 'labeled' && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'runcheck'))) ||
+        (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'runcheck')
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Bug ID Check

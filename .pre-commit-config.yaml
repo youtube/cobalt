@@ -1,15 +1,18 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
 default_stages: [pre-commit]
+default_install_hook_types: [pre-commit, commit-msg]
 
 default_language_version:
     python: python3
 
 files: |
     (?x)^(
+        (.*/)?(COMMIT_EDITMSG|MERGE_MSG)|
         (.*/)?cobalt/.*|
         (.*/)?starboard/.*|
-        .agent/.*|
+        .agents/cobalt/.*|
+        .agents/.*\.json|
         .github/.*|
         .pre-commit-config.yaml|
         .pylintrc|
@@ -41,13 +44,18 @@ repos:
             )
     -   id: check-yaml
     -   id: end-of-file-fixer
+        # Mirrored from Chromium by Copybara.
+        exclude: &chromium_mirrored '^\.github/(skills/|instructions/chromium\.instructions\.md$|README-Copilot\.md$|\.gitignore$)'
     -   id: mixed-line-ending
+        exclude: *chromium_mirrored
     -   id: trailing-whitespace
+        exclude: *chromium_mirrored
 -   repo: https://github.com/rhysd/actionlint
     rev: 03d0035246f3e81f36aed592ffb4bebf33a03106
     hooks:
     -   id: actionlint
-        files: ^.github/workflows
+        entry: python3 ./cobalt/precommit/actionlint_wrapper.py
+        files: ^\.github/(workflows|actions)/
 -   repo: local
     hooks:
     -   id: autoroll-format
@@ -133,6 +141,20 @@ repos:
                 cobalt/android/apk/app/src/org/chromium/content_shell/ShellManager.java
             )
         types: [java]
+    -   id: public-text-hygiene-msg
+        name: Public text hygiene (commit message)
+        entry: python3 ./cobalt/tools/pr_hygiene/check_public_text.py --commit-msg
+        language: python
+        verbose: true
+        stages: [commit-msg]
+    -   id: public-text-hygiene-diff
+        name: Public text hygiene (staged diff)
+        entry: python3 ./cobalt/tools/pr_hygiene/check_public_text.py --staged-diff
+        language: python
+        pass_filenames: false
+        always_run: true
+        verbose: true
+        stages: [pre-commit]
     -   id: gn-format
         name: gn-format
         entry: gn format

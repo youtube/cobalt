@@ -173,7 +173,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void Initialize(const DecoderStatusCB& decoder_status_cb,
                   const ErrorCB& error_cb) override;
   size_t GetPrerollFrameCount() const override;
-  int64_t GetPrerollTimeout() const override;
+  std::optional<int64_t> GetPrerollDeadlineUs() const override;
   // As we hold output buffers received from MediaCodec, the max number of
   // cached frames depends on the max number of output buffers in MediaCodec,
   // which is device dependent. The media decoder may stall if we hold all
@@ -293,6 +293,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool skip_video_frames_over_60_fps_;
 
   const bool ignore_stale_rendered_frames_after_seek_;
+  const bool initialize_video_codec_with_color_metadata_;
+  const bool start_preroll_deadline_at_codec_creation_;
   const bool enable_trivial_optimizations_;
   const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
@@ -335,7 +337,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   double playback_rate_ = 1.0;
 
-  // The last enqueued |SbMediaColorMetadata|.
+  // Non-identity color metadata for the active or pending codec, or
+  // std::nullopt for default/identity SDR.
   std::optional<SbMediaColorMetadata> color_metadata_;
 
   // media_codec_factory_ cannot be null.
@@ -394,6 +397,12 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   std::optional<VideoOutputFormat> output_format_;
   const size_t initial_number_of_preroll_frames_;
   size_t number_of_preroll_frames_;
+  // Monotonic deadline (in microseconds) anchored before the initial
+  // InitializeCodec() call in the constructor when
+  // |start_preroll_deadline_at_codec_creation_| is enabled. Cleared on
+  // Reset() and TeardownCodec() so subsequent seeks or codec recreations use
+  // a fresh deadline from GetPrerollDeadlineUs().
+  std::optional<int64_t> initial_preroll_deadline_us_;
 
   // Codec creation retries, from kMediaVideoCodecCreationRetryCount. 0 when
   // retries are disabled.

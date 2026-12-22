@@ -15,6 +15,7 @@
 #include "starboard/android/shared/media_codec_video_decoder.h"
 
 #include <android/api-level.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -36,6 +37,7 @@
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/ref_counted.h"
+#include "starboard/common/time.h"
 #include "starboard/decode_target.h"
 #include "starboard/media.h"
 #include "starboard/player.h"
@@ -83,6 +85,13 @@ const VideoStreamInfo kAv1VideoStreamInfo = [] {
 ExperimentalFeatures MakeVideoDecoderImprovementsFeatures(int64_t flags) {
   return ExperimentalFeatures(ExperimentalFeatures::Map{
       {std::string(kMediaAndroidVideoDecoderImprovements.key()), flags}});
+}
+
+ExperimentalFeatures MakeInitializeVideoCodecWithColorMetadataFeatures(
+    bool enabled) {
+  return ExperimentalFeatures(ExperimentalFeatures::Map{
+      {std::string(kMediaInitializeVideoCodecWithColorMetadata.key()),
+       int64_t{enabled ? 1 : 0}}});
 }
 
 // Forces `MediaCapabilitiesCache::IsAv18kCappedAt30()` to return true so AV1
@@ -300,6 +309,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     fake_factory_ = factory.get();  // Save raw pointer before moving!
     fake_factory_->set_video_codec_creation_failures_remaining(
         codec_creation_failures);
+    fake_factory_->set_video_codec_creation_delay_us(
+        video_codec_creation_delay_us_);
 
     MediaCodecVideoDecoder::StreamConfig stream_config{
         initial_stream_info ? *initial_stream_info : kDefaultVideoStreamInfo,
@@ -578,6 +589,7 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
   std::function<void()> on_render_cb_;
   JobQueue job_queue_;
   FakeMediaCodecFactory* fake_factory_ = nullptr;
+  int64_t video_codec_creation_delay_us_ = 0;
   int gles_context_runner_count_ = 0;
   // Punch-out decoders pass it to VideoSurface::CleanUp() on destruction.
   SbDecodeTargetGraphicsContextProvider fake_graphics_context_provider_{
@@ -1874,7 +1886,467 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_TRUE(fake_video_surface_.visibility_changes().empty());
   EXPECT_FALSE(error_called_);
 }
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ClearVideoSurfaceOnCallingThreadDisabledUsesGlesContextRunner) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+  scoped_feature_list.InitAndDisableFeature(
+      features::kClearVideoSurfaceOnCallingThread);
+
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  use_fake_video_surface_ = false;
+
+  CreateDecoderForVideoSurfaceView();
+  decoder_.reset();
+
+  EXPECT_EQ(gles_context_runner_count_, 1);
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ClearVideoSurfaceOnCallingThreadEnabledBypassesGlesContextRunner) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+  scoped_feature_list.InitAndEnableFeature(
+      features::kClearVideoSurfaceOnCallingThread);
+
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  use_fake_video_surface_ = false;
+
+  CreateDecoderForVideoSurfaceView();
+  decoder_.reset();
+
+  EXPECT_EQ(gles_context_runner_count_, 0);
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
 #endif  // !BUILDFLAG(IS_STARBOARD)
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineUnchangedWhenStartAtCodecCreationDisabled) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineAnchoredBeforeCodecCreation) {
+  video_codec_creation_delay_us_ = 40'000;
+  const int64_t before_us = CurrentMonotonicTime();
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+  const int64_t after_us = CurrentMonotonicTime();
+
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us - 40'000 + 250'000);
+
+  // The anchored deadline stays fixed across calls.
+  usleep(30'000);
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), deadline_us);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineInPastWhenCodecCreationExceedsTimeout) {
+  video_codec_creation_delay_us_ = 260'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_LE(*deadline_us, CurrentMonotonicTime());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineRestoredAfterResetWithoutFlush) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/false);
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  decoder_->Reset();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineRestoredAfterResetWithFlush) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/true);
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  // Calling Reset() before any WriteInputBuffers() keeps
+  // input_buffer_written_ == 0 on the flush path, exercising the explicit
+  // reset of initial_preroll_deadline_us_.
+  FakeMediaCodec* initial_codec = fake_factory_->last_created_video_codec();
+  ASSERT_NE(initial_codec, nullptr);
+  InitializeDecoder();
+  decoder_->Reset();
+  EXPECT_EQ(fake_factory_->last_created_video_codec(), initial_codec);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineRestoredAfterSurfaceDestroyedBeforeFirstInput) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  const auto initial_deadline_us = decoder_->GetPrerollDeadlineUs();
+  ASSERT_TRUE(initial_deadline_us.has_value());
+  EXPECT_LE(*initial_deadline_us, CurrentMonotonicTime() + 250'000 - 40'000);
+
+  DestroyVideoSurface();
+
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto reset_deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(reset_deadline_us.has_value());
+  EXPECT_GE(*reset_deadline_us, before_us + 250'000);
+  EXPECT_LE(*reset_deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineUnchangedForDeferredAv1Creation) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"", &kAv1VideoStreamInfo,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  // Constructor skipped InitializeCodec() while waiting for FPS estimation.
+  const int64_t before_us = CurrentMonotonicTime();
+  const auto deadline_us = decoder_->GetPrerollDeadlineUs();
+  const int64_t after_us = CurrentMonotonicTime();
+  ASSERT_TRUE(deadline_us.has_value());
+  EXPECT_GE(*deadline_us, before_us + 250'000);
+  EXPECT_LE(*deadline_us, after_us + 250'000);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, PrerollDeadlineIsNulloptInTunnelMode) {
+  video_codec_creation_delay_us_ = 40'000;
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}),
+      /*enable_flush_during_seek=*/false,
+      /*tunnel_mode_audio_session_id=*/1);
+
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PrerollDeadlineIsNulloptAfterNonZeroInputBuffer) {
+  CreateDecoder(
+      /*max_video_capabilities=*/"",
+      /*initial_stream_info=*/nullptr,
+      ExperimentalFeatures(ExperimentalFeatures::Map{
+          {std::string(kMediaStartPrerollDeadlineAtCodecCreation.key()),
+           int64_t{1}}}));
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+
+  EXPECT_EQ(decoder_->GetPrerollDeadlineUs(), std::nullopt);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       HdrStartupInitializesColorMetadataInConstructorWhenEnabled) {
+  CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                MakeInitializeVideoCodecWithColorMetadataFeatures(true));
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  auto initial_color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(initial_color_metadata.has_value());
+  EXPECT_EQ(initial_color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       FullRangeSdrStartupInitializesColorMetadataInConstructorWhenEnabled) {
+  VideoStreamInfo full_range_info = kDefaultVideoStreamInfo;
+  full_range_info.color_metadata.range = kSbMediaRangeIdFull;
+
+  CreateDecoder(/*max_video_capabilities=*/"", &full_range_info,
+                MakeInitializeVideoCodecWithColorMetadataFeatures(true));
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  auto initial_color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(initial_color_metadata.has_value());
+  EXPECT_EQ(initial_color_metadata->range, kSbMediaRangeIdFull);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      0, 1024, &full_range_info, /*is_key_frame=*/true)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       HdrStartupRecreatesCodecOnFirstInputWhenDisabled) {
+  const std::pair<const char*, ExperimentalFeatures> cases[] = {
+      {"unset", ExperimentalFeatures()},
+      {"false", MakeInitializeVideoCodecWithColorMetadataFeatures(false)},
+  };
+  for (const auto& [label, features] : cases) {
+    SCOPED_TRACE(label);
+    CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                  features);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+
+    InitializeDecoder();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_FALSE(error_called_);
+    decoder_.reset();
+    error_called_ = false;
+  }
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       InitialInputColorMetadataMismatchStillRebuildsCodecWhenEnabled) {
+  const auto features = MakeInitializeVideoCodecWithColorMetadataFeatures(true);
+
+  {
+    SCOPED_TRACE("SDR StreamConfig -> HDR first input");
+    CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                  features);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdSmpteSt2084);
+    EXPECT_FALSE(error_called_);
+    decoder_.reset();
+    error_called_ = false;
+  }
+
+  {
+    SCOPED_TRACE("HDR StreamConfig -> SDR first input");
+    CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                  features);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(0, 1024, &kDefaultVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_FALSE(error_called_);
+    decoder_.reset();
+    error_called_ = false;
+  }
+
+  {
+    SCOPED_TRACE("PQ HDR StreamConfig -> HLG HDR first input");
+    VideoStreamInfo hlg_info = kHdrVideoStreamInfo;
+    hlg_info.color_metadata.transfer = kSbMediaTransferIdAribStdB67;
+    CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                  features);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdSmpteSt2084);
+    InitializeDecoder();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+        0, 1024, &hlg_info, /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdAribStdB67);
+    EXPECT_FALSE(error_called_);
+    decoder_.reset();
+    error_called_ = false;
+  }
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       Av1DelayedHdrInitStillInitializesOnceWhenEnabled) {
+  ScopedForceAv1FpsCheck force_av1_fps_check;
+  VideoStreamInfo av1_hdr_info = kHdrVideoStreamInfo;
+  av1_hdr_info.codec = kSbMediaVideoCodecAv1;
+
+  CreateDecoder(/*max_video_capabilities=*/"", &av1_hdr_info,
+                MakeInitializeVideoCodecWithColorMetadataFeatures(true));
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 0);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &av1_hdr_info,
+                                   /*is_key_frame=*/true),
+       CreateDummyVideoInputBuffer(33'333, 1024, &av1_hdr_info),
+       CreateDummyVideoInputBuffer(66'666, 1024, &av1_hdr_info)});
+
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+  EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+            kSbMediaTransferIdSmpteSt2084);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PendingCtorRetryUsesHdrFirstInputColorMetadataWhenEnabled) {
+  ExperimentalFeatures features(ExperimentalFeatures::Map{
+      {std::string(kMediaInitializeVideoCodecWithColorMetadata.key()),
+       int64_t{1}},
+      {std::string(kMediaVideoCodecCreationRetryCount.key()), int64_t{3}},
+      {std::string(kMediaVideoCodecCreationRetryDelayMs.key()), int64_t{10}}});
+  CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                std::move(features), /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/true, /*codec_creation_failures=*/1);
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  auto initial_color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(initial_color_metadata.has_value());
+  EXPECT_EQ(initial_color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+
+  InitializeDecoder();
+  VideoStreamInfo hlg_info = kHdrVideoStreamInfo;
+  hlg_info.color_metadata.transfer = kSbMediaTransferIdAribStdB67;
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &hlg_info, /*is_key_frame=*/true)});
+
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return fake_factory_->video_codec_create_count() == 2; },
+      kRetryWaitTimeoutMs));
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+  auto retried_color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(retried_color_metadata.has_value());
+  EXPECT_EQ(retried_color_metadata->transfer, kSbMediaTransferIdAribStdB67);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PendingCtorRetryClearsStaleHdrMetadataOnSdrFirstInputWhenEnabled) {
+  ExperimentalFeatures features(ExperimentalFeatures::Map{
+      {std::string(kMediaInitializeVideoCodecWithColorMetadata.key()),
+       int64_t{1}},
+      {std::string(kMediaVideoCodecCreationRetryCount.key()), int64_t{3}},
+      {std::string(kMediaVideoCodecCreationRetryDelayMs.key()), int64_t{10}}});
+  CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                std::move(features), /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/true, /*codec_creation_failures=*/1);
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  auto initial_color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(initial_color_metadata.has_value());
+  EXPECT_EQ(initial_color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kDefaultVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+
+  ASSERT_TRUE(PumpJobQueueUntil(
+      [this] { return fake_factory_->video_codec_create_count() == 2; },
+      kRetryWaitTimeoutMs));
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       PostResetHdrInputReinitializesWithColorMetadataWhenEnabled) {
+  CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                MakeInitializeVideoCodecWithColorMetadataFeatures(true),
+                /*enable_flush_during_seek=*/false);
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  InitializeDecoder();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+  decoder_->Reset();
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(50'000'000, 1024, &kHdrVideoStreamInfo,
+                                   /*is_key_frame=*/true)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  auto color_metadata = fake_factory_->last_video_color_metadata();
+  ASSERT_TRUE(color_metadata.has_value());
+  EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
+  EXPECT_FALSE(error_called_);
+}
 
 }  // namespace
 }  // namespace starboard

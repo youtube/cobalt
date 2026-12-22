@@ -45,6 +45,14 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="2" label="Codec2 (C2)"/>
 </enum>
 
+<enum name="AndroidPerformancePointsSupport">
+  <int value="0" label="API unavailable (below Android 10)"/>
+  <int value="1" label="No hardware decoder"/>
+  <int value="2" label="Not declared (null)"/>
+  <int value="3" label="Declared none (empty list)"/>
+  <int value="4" label="Declared one or more points"/>
+</enum>
+
 <enum name="BooleanHung">
   <int value="0" label="Is not hung"/>
   <int value="1" label="Is hung"/>
@@ -55,6 +63,19 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="1" label="Under budget (excess added to HTTP)"/>
   <int value="2" label="Over budget (reset to defaults)"/>
   <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
+</enum>
+
+<enum name="CobaltRollbackReconcileOutcome">
+  <int value="0" label="Unchanged"/>
+  <int value="1" label="No record and no digest"/>
+  <int value="2" label="Reconciled"/>
+  <int value="3" label="Reconciled with origin clear"/>
+  <int value="4" label="Read too large"/>
+  <int value="5" label="Read I/O error"/>
+  <int value="6" label="Parse error"/>
+  <int value="7" label="Operation failed"/>
+  <int value="8" label="Timed out"/>
+  <int value="9" label="Invalid URL"/>
 </enum>
 
 <enum name="CobaltSplashScreenSwitchTrigger">
@@ -142,6 +163,15 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="3" label="Excessive commit errors"/>
   <int value="4" label="Unknown"/>
 </enum>
+
+<!-- LINT.IfChange(LocalStorageRecoveryEvent) -->
+
+<enum name="LocalStorageRecoveryEvent">
+  <int value="0" label="Reopened database in place after commit errors"/>
+  <int value="1" label="Failed to reopen database after commit errors"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/services/storage/dom_storage/local_storage_impl.h:LocalStorageRecoveryEvent) -->
 
 <enum name="MigrationOutcome">
   <int value="0" label="FastPath"/>
@@ -244,6 +274,7 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="5" label="Read mismatch"/>
   <int value="6" label="Header mismatch"/>
   <int value="7" label="Parse error"/>
+  <int value="8" label="Size too large"/>
 </enum>
 
 <enum name="VariationsConfigState">

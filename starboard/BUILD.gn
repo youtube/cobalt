@@ -86,32 +86,35 @@ if (!is_cobalt) {
   }
 }
 
-if (is_cobalt_hermetic_build) {
-  group("starboard_group") {
-    deps = []
-    public_deps = [ ":starboard_headers_only" ]
+config("starboard_library_rpath") {
+  sb_out_dir =
+      get_label_info("//starboard($starboard_toolchain)", "root_out_dir")
+  ldflags = [ "-Wl,-rpath=\$ORIGIN/" + rebase_path(sb_out_dir, root_out_dir) ]
+}
 
-    if (current_toolchain == default_toolchain) {
-      if (sb_is_evergreen) {
-        # The ELF loader resolves the Starboard symbols of Evergreen libraries.
-        data_deps = [ ":starboard($starboard_toolchain)" ]
-      } else {
-        # Android resolves a library's symbols only from its dependencies.
-        deps += [ ":starboard($starboard_toolchain)" ]
-      }
-    } else if (current_toolchain == starboard_toolchain &&
-               starboard_target_type == "shared_library") {
-      # Standalone starboard_toolchain targets (e.g. starboard_unittests,
-      # loader_app, player_filter_tests) also depend directly on static
-      # Starboard libraries; linking libstarboard.so alongside them duplicates
-      # globals and triggers ASan ODR violations. Thin modular loader binaries
-      # that dlopen default_toolchain modules use :starboard_shared instead.
-      deps += [ ":starboard_deps" ]
+group("starboard_group") {
+  public_deps = [ ":starboard_headers_only" ]
+  if (is_androidtv || is_ios) {
+    # Both Android and tvOS use platform-specific headers in at least //cobalt.
+    public_deps += [ "//starboard($starboard_toolchain)" ]
+  } else if (current_toolchain == starboard_toolchain) {
+    # Where the Starboard library is a shared library, standalone
+    # starboard_toolchain targets (e.g. starboard_unittests, loader_app,
+    # player_filter_tests) would link it alongside the static Starboard
+    # libraries they also depend on, duplicating their globals and triggering
+    # ASan ODR violations. Elsewhere it has no sources of its own, so this
+    # links the same objects. Thin modular loader binaries that dlopen
+    # default_toolchain modules use `:starboard_shared` instead.
+    deps = [ ":starboard_deps" ]
+  } else if (is_cobalt_hermetic_build) {
+    if (sb_is_evergreen) {
+      # The ELF loader resolves the Starboard symbols of Evergreen libraries.
+      data_deps = [ ":starboard($starboard_toolchain)" ]
+      public_deps += [ "//starboard/elf_loader:sabi_string" ]
     } else {
-      deps += [ ":starboard($starboard_toolchain)" ]
-    }
+      # Android resolves a library's symbols only from its dependencies.
+      deps = [ ":starboard($starboard_toolchain)" ]
 
-    if (!sb_is_evergreen && current_toolchain == default_toolchain) {
       # For hermetic builds, we need to wrap any POSIX APIs that may not be ABI
       # equivalent across the Cobalt toolchain and the platform toolchain. For
       # non-Evergreen builds, this is done via the below wrapper implementations
@@ -124,28 +127,12 @@ if (is_cobalt_hermetic_build) {
       # //starboard/build/config/starboard_target_type.gni.
       deps += [ "//starboard/shared/modular:cobalt_layer_posix_abi_wrappers" ]
     }
-
-    if (sb_is_evergreen) {
-      public_deps += [ "//starboard/elf_loader:sabi_string" ]
-    }
-  }
-} else {
-  config("starboard_library_rpath") {
-    sb_out_dir =
-        get_label_info("//starboard($starboard_toolchain)", "root_out_dir")
-    ldflags = [ "-Wl,-rpath=\$ORIGIN/" + rebase_path(sb_out_dir, root_out_dir) ]
-  }
-
-  group("starboard_group") {
-    public_deps = [ ":starboard_headers_only" ]
-    if (is_android || is_ios) {
-      # Both Android and tvOS use platform-specific headers in at least
-      # //cobalt.
-      public_deps += [ "//starboard($starboard_toolchain)" ]
-    } else {
-      all_dependent_configs = [ ":starboard_library_rpath" ]
-      deps = [ "//starboard($starboard_toolchain)" ]
-    }
+  } else {
+    # The default toolchain of non-hermetic builds, such as linux-x64x11,
+    # links the Starboard library directly and finds it at runtime through an
+    # rpath to the Starboard toolchain's output directory.
+    all_dependent_configs = [ ":starboard_library_rpath" ]
+    deps = [ ":starboard($starboard_toolchain)" ]
   }
 }
 

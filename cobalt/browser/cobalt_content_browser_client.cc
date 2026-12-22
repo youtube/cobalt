@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 
+#include "base/barrier_closure.h"
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/debug/dump_without_crashing.h"
@@ -116,6 +117,9 @@
 
 #if BUILDFLAG(IS_STARBOARD)
 #include "cobalt/browser/h5vcc_system/h5vcc_system_impl_base.h"
+#endif
+
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #include "cobalt/browser/media_session/media_session_extension_bridge.h"
 #endif
 
@@ -168,7 +172,7 @@ constexpr int kMaxHttpCacheQuotaBytes = 1024 * kMiB;
 constexpr uint32_t kGeneratedCodeCacheBytes = 5u * kMiB;
 constexpr int kMinCodeCacheQuotaBytes = 1 * kMiB;
 constexpr int kMaxCodeCacheQuotaBytes = 1024 * kMiB;
-constexpr uint32_t kPreloadGrShaderDiskCacheBytes = 2u * kMiB;
+constexpr uint32_t kGrShaderDiskCacheBytes = 2u * kMiB;
 // Directory headroom for index files, persistent metrics, and metadata
 // (matching Cobalt 25's 1 << 20 reserve).
 constexpr uint32_t kCacheDirectoryHeadroomBytes = 1u * kMiB;
@@ -181,6 +185,14 @@ uint32_t GetConfiguredGeneratedCodeCacheBytes() {
                    kMinCodeCacheQuotaBytes, kMaxCodeCacheQuotaBytes));
   }
   return kGeneratedCodeCacheBytes;
+}
+
+bool IsGpuShaderDiskCacheFeatureEnabled() {
+#if BUILDFLAG(IS_STARBOARD)
+  return base::FeatureList::IsEnabled(::features::kCobaltGpuShaderDiskCache);
+#else
+  return false;
+#endif
 }
 
 bool IsPreloadGpuShaderDiskCacheEnabled(const base::CommandLine& command_line) {
@@ -220,13 +232,24 @@ uint32_t GetConfiguredHttpCacheBytes(const base::CommandLine& command_line,
   return http_bytes;
 }
 
-uint32_t GetConfiguredGpuShaderCacheBytes(bool gpu_preload_enabled,
+uint32_t GetConfiguredGpuShaderCacheBytes(bool gpu_cache_enabled,
+                                          bool gpu_feature_enabled,
                                           bool is_visible,
                                           const base::CommandLine& command_line,
                                           bool log_warnings_and_errors) {
-  uint32_t gpu_bytes =
-      gpu_preload_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
-  if (gpu_preload_enabled && !is_visible &&
+  uint32_t gpu_bytes = gpu_cache_enabled ? kGrShaderDiskCacheBytes : 0u;
+#if BUILDFLAG(IS_STARBOARD)
+  if (gpu_feature_enabled) {
+    const int size_kb = ::features::kCobaltGpuShaderDiskCacheSizeKb.Get();
+    if (size_kb > 0) {
+      const size_t size_kb_unsigned = static_cast<size_t>(size_kb);
+      gpu_bytes = size_kb_unsigned <= (UINT32_MAX / 1024)
+                      ? static_cast<uint32_t>(size_kb_unsigned * 1024)
+                      : UINT32_MAX;
+    }
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
+  if (gpu_cache_enabled && (!is_visible || gpu_feature_enabled) &&
       command_line.HasSwitch(::switches::kGpuDiskCacheSizeKB)) {
     const std::string size_kb_str =
         command_line.GetSwitchValueASCII(::switches::kGpuDiskCacheSizeKB);
@@ -474,6 +497,15 @@ static jboolean
 JNI_CobaltContentBrowserClient_IsPlatformServicesOffUiThreadEnabled(JNIEnv*) {
   return base::FeatureList::IsEnabled(
       features::kCobaltPlatformServicesOffUiThread);
+}
+
+static jint JNI_CobaltContentBrowserClient_GetMediaSessionDeactivationDelayMs(
+    JNIEnv*) {
+  if (!base::FeatureList::IsEnabled(
+          features::kCobaltDelayMediaSessionDeactivation)) {
+    return 0;
+  }
+  return std::max(0, features::kCobaltMediaSessionDeactivationDelayMs.Get());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -862,16 +894,18 @@ CobaltContentBrowserClient::ResolveCacheQuotas(
     effective_budget = kMinPlatformCacheBudgetBytes;
   }
 
-  const bool gpu_preload_enabled =
-      IsPreloadGpuShaderDiskCacheEnabled(command_line);
+  const bool gpu_feature_enabled = IsGpuShaderDiskCacheFeatureEnabled();
+  const bool gpu_cache_enabled =
+      IsPreloadGpuShaderDiskCacheEnabled(command_line) || gpu_feature_enabled;
   const uint32_t default_gpu_bytes =
-      gpu_preload_enabled ? kPreloadGrShaderDiskCacheBytes : 0u;
+      gpu_cache_enabled ? kGrShaderDiskCacheBytes : 0u;
 
   quotas.http_cache_bytes =
       GetConfiguredHttpCacheBytes(command_line, log_warnings_and_errors);
   quotas.js_code_cache_bytes = GetConfiguredGeneratedCodeCacheBytes();
   quotas.gpu_shader_cache_bytes = GetConfiguredGpuShaderCacheBytes(
-      gpu_preload_enabled, is_visible, command_line, log_warnings_and_errors);
+      gpu_cache_enabled, gpu_feature_enabled, is_visible, command_line,
+      log_warnings_and_errors);
 
   ReconcileCacheQuotas(effective_budget, default_gpu_bytes,
                        log_warnings_and_errors, &quotas);
@@ -1130,17 +1164,11 @@ void CobaltContentBrowserClient::ConfigureSSLConfig(
 // static
 void CobaltContentBrowserClient::PopulateCobaltExtraRequestHeaders(
     network::mojom::NetworkContextParams* network_context_params) {
-  if (!base::FeatureList::IsEnabled(features::kCobaltSkipTrustedHeaderClient)) {
-    return;
-  }
-
   // Hand the client hint headers to the network service once, so it can add
-  // them to every request itself, rather than asking the browser through a
-  // TrustedHeaderClient on every request (see WillCreateURLLoaderFactory()).
-  // The values are captured here, when the NetworkContext is created. This
-  // works because all of them are set before the browser starts. If a value
-  // ever needs to change at runtime, add a NetworkContext setter for it, like
-  // SetAcceptLanguage().
+  // them to potentially trustworthy URLLoader requests itself. The values are
+  // captured here, when the NetworkContext is created. This works because all
+  // of them are set before the browser starts. If a value ever needs to change
+  // at runtime, add a NetworkContext setter for it, like SetAcceptLanguage().
   for (const auto& [name, value] :
        browser::CobaltHeaderValueProvider::GetInstance()->GetHeaderValues()) {
     network_context_params->cobalt_extra_request_headers.emplace(name, value);
@@ -1192,13 +1220,13 @@ void CobaltContentBrowserClient::OnWebContentsCreated(
   // and register its frames (including the main frame) for lifecycle events
   // from the very start.
   CobaltLifecycleManager::GetInstance()->InitializeTracker(web_contents);
-#if BUILDFLAG(IS_STARBOARD)
+#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
   // Reset first so the previous bridge unregisters from the platform before
   // the new one registers.
   media_session_bridge_.reset();
   media_session_bridge_ =
       MediaSessionExtensionBridge::MaybeCreate(web_contents);
-#endif  // BUILDFLAG(IS_STARBOARD)
+#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS)
 #if BUILDFLAG(USE_EVERGREEN)
   // Create the updater module singleton if not already created.
   auto* storage_partition =
@@ -1236,34 +1264,6 @@ void CobaltContentBrowserClient::ExposeInterfacesToRenderer(
       base::SingleThreadTaskRunner::GetCurrentDefault());
 }
 
-void CobaltContentBrowserClient::WillCreateURLLoaderFactory(
-    content::BrowserContext* browser_context,
-    content::RenderFrameHost* frame,
-    int render_process_id,
-    URLLoaderFactoryType type,
-    const url::Origin& request_initiator,
-    const net::IsolationInfo& isolation_info,
-    std::optional<int64_t> navigation_id,
-    ukm::SourceIdObj ukm_source_id,
-    network::URLLoaderFactoryBuilder& factory_builder,
-    mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
-        header_client,
-    bool* bypass_redirect_checks,
-    bool* disable_secure_dns,
-    network::mojom::URLLoaderFactoryOverridePtr* factory_override,
-    scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner) {
-  if (base::FeatureList::IsEnabled(features::kCobaltSkipTrustedHeaderClient)) {
-    // With kCobaltSkipTrustedHeaderClient, the network service adds the client
-    // hint headers itself (see ConfigureNetworkContextParams()).
-    return;
-  }
-  if (header_client) {
-    mojo::MakeSelfOwnedReceiver(
-        std::make_unique<browser::CobaltTrustedURLLoaderHeaderClient>(),
-        header_client->InitWithNewPipeAndPassReceiver());
-  }
-}
-
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
   CHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   stability_pma_paused_ = true;
@@ -1291,12 +1291,12 @@ void CobaltContentBrowserClient::FlushCookiesAndLocalStorageOnPause() {
         }
       },
       std::move(start_time)));
-  // Experiment (b/576795220): also persist HttpServerProperties (Alt-Svc,
-  // broken-QUIC marks), which is otherwise written on a 60 s timer that a
-  // background kill does not honor. This lives here rather than in
-  // DispatchBlur() so that both the Activity (DispatchBlur) and the Starboard
-  // (AppEventRunner::DoBlur) lifecycle paths reach it; platform targeting is
-  // left to the Finch study.
+  // Also persist HttpServerProperties (Alt-Svc, broken-QUIC marks), which is
+  // otherwise written on a 60 s timer that a background kill does not honor
+  // (b/576795220). This lives here rather than in DispatchBlur() so that both
+  // the Activity (DispatchBlur) and the Starboard (AppEventRunner::DoBlur)
+  // lifecycle paths reach it; kept behind a default-enabled Finch feature so a
+  // holdback study can still disable it.
   if (base::FeatureList::IsEnabled(
           features::kCobaltFlushHttpServerPropertiesOnPause)) {
     FlushHttpServerProperties(base::BindOnce(
@@ -1415,22 +1415,45 @@ CobaltContentBrowserClient::GetPrimaryStoragePartition() {
   return rfh->GetStoragePartition();
 }
 
+void CobaltContentBrowserClient::FlushLegacyStorage(
+    base::OnceClosure callback) {
+#if BUILDFLAG(IS_STARBOARD)
+  auto* main_parts =
+      static_cast<CobaltBrowserMainParts*>(shell_browser_main_parts());
+  if (main_parts) {
+    main_parts->FlushLegacyStorage(std::move(callback));
+    return;
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
+  std::move(callback).Run();
+}
+
 void CobaltContentBrowserClient::FlushCookiesAndLocalStorage(
     base::OnceClosure callback) {
   content::StoragePartition* storage_partition = GetPrimaryStoragePartition();
-  if (!storage_partition) {
-    std::move(callback).Run();
+  network::mojom::CookieManager* cookie_manager = nullptr;
+  if (storage_partition) {
+    // Flushes localStorage asynchronously on the background database thread.
+    storage_partition->Flush();
+    cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
+  }
+#if BUILDFLAG(IS_STARBOARD)
+  if (cookie_manager) {
+    base::RepeatingClosure barrier =
+        base::BarrierClosure(2, std::move(callback));
+    FlushLegacyStorage(barrier);
+    cookie_manager->FlushCookieStore(barrier);
     return;
   }
-  // Flushes localStorage asynchronously on the background database thread.
-  storage_partition->Flush();
-  auto* cookie_manager = storage_partition->GetCookieManagerForBrowserProcess();
+  FlushLegacyStorage(std::move(callback));
+#else
   if (!cookie_manager) {
     std::move(callback).Run();
     return;
   }
   // Flushes cookies; invokes callback upon SQLite commit completion.
   cookie_manager->FlushCookieStore(std::move(callback));
+#endif  // BUILDFLAG(IS_STARBOARD)
 }
 
 void CobaltContentBrowserClient::FlushHttpServerProperties(

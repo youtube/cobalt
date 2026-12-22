@@ -20,10 +20,12 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "media/base/callback_registry.h"
 #include "media/base/cdm_config.h"
@@ -33,6 +35,7 @@
 #include "media/base/cdm_promise_adapter.h"
 #include "media/base/content_decryption_module.h"
 #include "media/base/media_export.h"
+#include "media/starboard/starboard_drm_api.h"
 #include "starboard/drm.h"
 
 namespace media {
@@ -41,11 +44,14 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
                                   public CdmContext {
  public:
   // TODO(b/406263478) - Cobalt: Check DRM contents support on linux.
+  // Calls into Starboard DRM are routed through |starboard_drm_api|, which must
+  // be non-null and outlive this StarboardCdm (see StarboardDrmApi).
   StarboardCdm(const CdmConfig& cdm_config,
                const SessionMessageCB& session_message_cb,
                const SessionClosedCB& session_closed_cb,
                const SessionKeysChangeCB& session_keys_change_cb,
-               const SessionExpirationUpdateCB& session_expiration_update_cb);
+               const SessionExpirationUpdateCB& session_expiration_update_cb,
+               StarboardDrmApi* starboard_drm_api);
   ~StarboardCdm();
 
   StarboardCdm(const StarboardCdm&) = delete;
@@ -80,6 +86,15 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
 
   bool HasValidSbDrm();
 
+  // Queries SbDrmGetMetrics() for the underlying DRM system and records its
+  // latency to UMA. Returns std::nullopt if the DRM system is invalid, metrics
+  // are unsupported, or the payload size is invalid.
+  std::optional<std::string> GetDrmMetrics();
+
+  // Resets the process-wide flag tracking whether the first successful
+  // SbDrmCreateSystem() has been recorded yet.
+  static void ResetFirstCreateForTesting();
+
  private:
   // Stores context of |GenerateSessionUpdateRequest|.
   struct SessionUpdateRequest {
@@ -107,6 +122,11 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
 
     std::string ToString() const;
   };
+
+  // Creates the SbDrmSystem for |key_system| and records the latency of
+  // SbDrmCreateSystem(). Called from the constructor's initializer list, so it
+  // must only use members declared before |sb_drm_|.
+  SbDrmSystem CreateSbDrmSystem(const std::string& key_system);
 
   // Called on the constructor thread, parameters are copied and owned by these
   // methods.
@@ -174,6 +194,7 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
   // Default task runner.
   scoped_refptr<base::SequencedTaskRunner> const task_runner_;
   const std::optional<std::string> key_system_;
+  const raw_ref<StarboardDrmApi> starboard_drm_api_;
   const SbDrmSystem sb_drm_;
   SessionMessageCB message_cb_;
   SessionClosedCB closed_cb_;

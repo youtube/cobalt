@@ -38,8 +38,8 @@ import("//tools/grit/preprocess_if_expr.gni")
 import("//tools/typescript/ts_library.gni")
 import("//v8/gni/v8.gni")
 
-# TODO(crbug.com/1336055, spang): Investigate using shell_views with cast builds as
-# true.
+# TODO(crbug.com/1336055, spang): Investigate using shell_views with cast builds
+# as true.
 shell_use_toolkit_views = toolkit_views && !is_castos
 
 if (is_android) {
@@ -51,8 +51,8 @@ if (is_ios) {
   import("//build/config/ios/bundle_data_from_filelist.gni")
 }
 
-# cobalt_browsertests_test_runner can be used by targets that run cobalt_shell based
-# browser tests.
+# cobalt_browsertests_test_runner can be used by targets that run cobalt_shell
+# based browser tests.
 static_library("cobalt_browsertests_test_runner") {
   testonly = true
 
@@ -253,6 +253,10 @@ test("cobalt_browsertests") {
     "picture_in_picture_browsertest.cc",
     "privacy_sandbox_disabled_browsertest.cc",
     "render_thread_hidden_gpu_channel_browsertest.cc",
+    "webgl_browsertest.cc",
+    "webgl_browsertest_utils.cc",
+    "webgl_browsertest_utils.h",
+    "webgl_conceal_reveal_browsertest.cc",
 
     #"session_history_browsertest.cc",
     #"site_per_process_browsertest.cc",
