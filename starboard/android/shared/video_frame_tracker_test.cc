@@ -16,6 +16,7 @@
 
 #include <string>
 
+#include "starboard/common/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -240,9 +241,12 @@ TEST(VideoFrameTrackerTest,
   video_frame_tracker.OnFrameReleased(33'334, 100'200);
   video_frame_tracker.OnFrameReleased(50'001, 100'300);
 
-  // Nine consecutive stale pre-seek callbacks around 4.2s..4.35s arrive after
-  // the post-seek release burst. They exceed max_released_pts_after_seek_ and
-  // rendered before first_post_seek_release_us_, so all are rejected.
+  // Reject a PTS inside the input window but beyond all releases, even with
+  // a recent render time or no system timestamp.
+  video_frame_tracker.OnFrameRendered(4'200'000, /*render_ns=*/120'000'000);
+  video_frame_tracker.OnFrameRendered(4'216'667);
+
+  // A burst of stale callbacks from before the first release follows.
   for (int i = 0; i < 9; ++i) {
     video_frame_tracker.OnFrameRendered(
         4'200'000 + i * 16'667,
@@ -276,9 +280,10 @@ TEST(VideoFrameTrackerTest,
   video_frame_tracker.OnFrameReleased(16'667, 200'100);
   video_frame_tracker.OnFrameReleased(33'334, 200'200);
 
-  // A delayed callback from a tiny backward seek overlaps PTS 33'334, but
-  // its render timestamp (180ms) precedes first_post_seek_release_us_ (200ms).
+  // Neither callback can be for this frame: the first predates all releases
+  // and the second falls between the releases of frames 1 and 2.
   video_frame_tracker.OnFrameRendered(33'334, /*render_ns=*/180'000'000);
+  video_frame_tracker.OnFrameRendered(33'334, /*render_ns=*/200'150'000);
   EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
 
   // Real post-seek frames render at >= 200ms without false drops.
@@ -286,6 +291,98 @@ TEST(VideoFrameTrackerTest,
   video_frame_tracker.OnFrameRendered(16'667, /*render_ns=*/233'000'000);
   video_frame_tracker.OnFrameRendered(33'334, /*render_ns=*/250'000'000);
   EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+}
+
+TEST(VideoFrameTrackerTest, ReleaseTrackingRequiresAReleaseSinceLastSeek) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true,
+                            /*track_frame_releases=*/true);
+  tracker.Seek(0);
+  tracker.OnFrameReleased(20'000, 100'000);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(20'000);
+  tracker.OnInputBuffer(40'000);
+  tracker.OnFrameReleased(0, 200'000);
+  tracker.OnFrameReleased(40'000, 200'100);
+
+  // The old callback is below the latest release but has no matching release.
+  tracker.OnFrameRendered(20'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(40'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeRecoversAfterFirstDropAtFiveFps) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(200'000);
+  tracker.OnInputBuffer(400'000);
+  tracker.OnInputBuffer(600'000);
+  tracker.OnInputBuffer(800'000);
+
+  tracker.OnFrameRendered(200'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(400'000);
+  tracker.OnFrameRendered(800'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 2);  // 0 and 600 ms.
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeWindowAdvancesWithRenderTime) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  const int64_t now_us = CurrentMonotonicTime();
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(200'000);
+  tracker.OnInputBuffer(300'000);
+  tracker.OnInputBuffer(400'000);
+
+  // Both callbacks are past the initial window, but not ahead of playback.
+  tracker.OnFrameRendered(300'000, (now_us + 300'000) * 1'000);
+  tracker.OnFrameRendered(400'000, (now_us + 400'000) * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 3);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeIgnoresCallbacksBetweenQueuedFrames) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(200'000);
+
+  tracker.OnFrameRendered(20'000);
+  tracker.OnFrameRendered(40'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(200'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeRequiresConsecutiveMatches) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(50'000);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(150'000);
+  tracker.OnInputBuffer(4'000'000);
+
+  tracker.OnFrameRendered(50'000);
+  tracker.OnFrameRendered(4'000'000);  // Queued but too far ahead.
+  tracker.OnFrameRendered(100'000);
+  tracker.OnFrameRendered(5'000'000);  // Outside the queue.
+  tracker.OnFrameRendered(150'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(100'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
 }
 
 TEST(VideoFrameTrackerTest,

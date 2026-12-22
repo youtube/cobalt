@@ -55,7 +55,14 @@ class VideoFrameTracker {
   int UpdateAndGetDroppedFrames();
 
  private:
+  struct TimedFrame {
+    int64_t timestamp;       // Media PTS in microseconds.
+    int64_t system_time_us;  // Monotonic release or render time.
+  };
+
   void UpdateDroppedFrames();
+  bool ConfirmTunnelFrame(const TimedFrame& frame);
+  void AccountForRenderedFrame(int64_t timestamp);
 
   ThreadChecker thread_checker_;
 
@@ -68,16 +75,14 @@ class VideoFrameTracker {
   std::optional<int64_t> pending_post_seek_rendered_timestamp_;
   int dropped_frames_ = 0;
   int64_t seek_to_time_ = 0;  // microseconds
+  int64_t seek_system_time_us_ = 0;
+  std::vector<TimedFrame> rendered_frames_on_tracker_thread_;
 
   std::mutex rendered_frames_mutex_;
-  std::vector<int64_t> rendered_frames_on_tracker_thread_;  // microseconds
-  std::vector<int64_t> rendered_frames_on_decoder_thread_;  // microseconds
-
   // Guarded by |rendered_frames_mutex_|.
-  bool has_seeked_ = false;
-  int64_t seek_system_time_us_ = 0;
-  std::optional<int64_t> first_post_seek_release_us_;
-  std::optional<int64_t> max_released_pts_after_seek_;
+  bool tracking_releases_ = false;
+  std::vector<TimedFrame> rendered_frames_on_decoder_thread_;
+  std::vector<TimedFrame> pending_releases_;
 };
 
 }  // namespace starboard
