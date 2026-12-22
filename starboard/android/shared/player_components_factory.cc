@@ -558,8 +558,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
          creation_parameters.max_video_resolution()},
         decoder_tunnel_mode_config,
         {max_video_input_size, reset_policy, use_dual_threads,
-         experimental_features},
-        {reset_policy.reset_delay_usec, reset_policy.flush_delay_usec});
+         experimental_features});
   }
 
   bool IsTunnelModeSupported(const CreationParameters& creation_parameters,

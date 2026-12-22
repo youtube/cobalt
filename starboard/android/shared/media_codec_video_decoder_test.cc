@@ -368,12 +368,11 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
         (enable_flush_during_seek && !skip_flush_on_teardown)
             ? CodecResetStrategy::kFlushInPlace
             : CodecResetStrategy::kTeardownAndRecreate;
-    MediaCodecVideoDecoder::PlatformOptions platform_options;
 
     return MediaCodecVideoDecoder::CreateForTesting(
         std::move(factory),  // Transfer ownership
         use_fake_video_surface_ ? &fake_video_surface_ : nullptr, &job_queue_,
-        stream_config, tunnel_config, pipeline_config, platform_options);
+        stream_config, tunnel_config, pipeline_config);
   }
 
   // Like TryCreateDecoder(), but asserts success and sets up the sink.
@@ -1533,12 +1532,11 @@ TEST_F(MediaCodecVideoDecoderTest,
   pipeline_config.experimental_features = MakeVideoDecoderImprovementsFeatures(
       android_video_decoder_improvements::
           kGuardSurfaceResetAndCleanupByOwnership);
-  MediaCodecVideoDecoder::PlatformOptions platform_options;
 
   auto first_decoder = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, global_surface_stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, global_surface_stream_config, tunnel_config,
+      pipeline_config);
   ASSERT_TRUE(first_decoder);
   EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
 
@@ -1547,8 +1545,8 @@ TEST_F(MediaCodecVideoDecoderTest,
   // destroyed.
   auto second_decoder = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, global_surface_stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, global_surface_stream_config, tunnel_config,
+      pipeline_config);
   EXPECT_FALSE(second_decoder);
   EXPECT_EQ(gles_context_runner_count_, 0);
 
@@ -1578,12 +1576,10 @@ TEST_F(MediaCodecVideoDecoderTest,
       /*surface_view=*/nullptr};
   MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
   MediaCodecVideoDecoder::PipelineConfig pipeline_config;
-  MediaCodecVideoDecoder::PlatformOptions platform_options;
 
   auto decoder_with_fake_surface = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), &fake_video_surface_,
-      &job_queue_, stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, stream_config, tunnel_config, pipeline_config);
   ASSERT_TRUE(decoder_with_fake_surface);
   decoder_with_fake_surface.value().reset();
   EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
@@ -1592,8 +1588,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   // context provider clears the video surface on the calling thread.
   auto decoder_with_global_surface = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, stream_config, tunnel_config, pipeline_config);
   ASSERT_TRUE(decoder_with_global_surface);
   decoder_with_global_surface.value().reset();
   EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());

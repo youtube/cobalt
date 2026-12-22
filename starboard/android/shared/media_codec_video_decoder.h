@@ -112,11 +112,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     ExperimentalFeatures experimental_features;
   };
 
-  struct PlatformOptions {
-    int64_t reset_delay_usec = 0;
-    int64_t flush_delay_usec = 0;
-  };
-
   // Operations on the video surface of VideoSurfaceView, which punch-out
   // decoders render to unless |StreamConfig::surface_view| is set. They are
   // forwarded to the corresponding VideoSurfaceHolder functions, e.g. Acquire()
@@ -141,8 +136,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       JobQueue* job_queue,
       const StreamConfig& stream_config,
       const TunnelModeConfig& tunnel_mode_config,
-      const PipelineConfig& pipeline_config,
-      const PlatformOptions& platform_options);
+      const PipelineConfig& pipeline_config);
 
   // |video_surface| replaces the operations on the video surface of
   // VideoSurfaceView if not null, and must outlive the decoder.
@@ -152,8 +146,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
                    JobQueue* job_queue,
                    const StreamConfig& stream_config,
                    const TunnelModeConfig& tunnel_mode_config,
-                   const PipelineConfig& pipeline_config,
-                   const PlatformOptions& platform_options);
+                   const PipelineConfig& pipeline_config);
 
   MediaCodecVideoDecoder(
       PassKey<MediaCodecVideoDecoder>,
@@ -163,7 +156,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       const StreamConfig& stream_config,
       const TunnelModeConfig& tunnel_mode_config,
       const PipelineConfig& pipeline_config,
-      const PlatformOptions& platform_options,
       std::string* error_message);
 
   ~MediaCodecVideoDecoder() override;
@@ -274,6 +266,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void ReportError(SbPlayerError error, const std::string& error_message);
 
   void ResetInternal(ResetReason reason);
+  void HandlePostFlushTransition(
+      const scoped_refptr<InputBuffer>& input_buffer);
   bool NeedsCodecTransition(
       const scoped_refptr<InputBuffer>& input_buffer) const;
 
@@ -308,8 +302,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   jni_zero::ScopedJavaGlobalRef<jobject> surface_view_;
 
   const CodecResetPolicy reset_policy_;
-  const int64_t reset_delay_usec_;
-  const int64_t flush_delay_usec_;
 
   // Codec initialization will be delayed until the decoder receives enough
   // inputs to estimate video fps when |needs_fps_to_initialize_codec_| is true.
@@ -450,8 +442,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       JobQueue* job_queue,
       const StreamConfig& stream_config,
       const TunnelModeConfig& tunnel_mode_config,
-      const PipelineConfig& pipeline_config,
-      const PlatformOptions& platform_options);
+      const PipelineConfig& pipeline_config);
 
   const std::unique_ptr<VideoSurfaceTextureBridge> surface_texture_bridge_;
 };
