@@ -40,6 +40,7 @@
 #include "third_party/blink/renderer/core/testing/mock_policy_container_host.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/performance_event_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_observer_entry_list.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
@@ -2370,6 +2371,89 @@ TEST_P(WindowPerformanceTest, CobaltFrameTimingNullDrawStart) {
   // Without a draw start, the entry starts at presentation time.
   EXPECT_NEAR(entry->startTime(), 16, 0.2);
   EXPECT_DOUBLE_EQ(entry->duration(), 0);
+}
+
+// Covers TV navigation animations where a main-thread commit overlaps
+// compositor-only frames: PerformanceObserverEntryList::getEntries() and
+// getEntriesByType() must preserve monotonic presentationTime order without
+// altering startTime() or duration().
+TEST_P(WindowPerformanceTest,
+       CobaltFrameTimingObserverDeliveryPreservesPresentationOrder) {
+  viz::FrameTimingDetails impl_details;
+  impl_details.draw_start_timestamp = GetTimeOrigin() + base::Milliseconds(25);
+  impl_details.swap_timings.swap_start =
+      GetTimeOrigin() + base::Milliseconds(30);
+  impl_details.swap_timings.swap_end = GetTimeOrigin() + base::Milliseconds(32);
+  impl_details.presentation_feedback.timestamp =
+      GetTimeOrigin() + base::Milliseconds(33);
+  CobaltFrameTiming* impl_entry =
+      CreateCobaltFrameTiming(100, impl_details, std::nullopt);
+  ASSERT_TRUE(impl_entry);
+
+  viz::FrameTimingDetails main_details;
+  main_details.draw_start_timestamp = GetTimeOrigin() + base::Milliseconds(42);
+  main_details.swap_timings.swap_start =
+      GetTimeOrigin() + base::Milliseconds(48);
+  main_details.swap_timings.swap_end = GetTimeOrigin() + base::Milliseconds(49);
+  main_details.presentation_feedback.timestamp =
+      GetTimeOrigin() + base::Milliseconds(50);
+  CobaltMainFrameSnapshot snapshot;
+  snapshot.bmf_start = GetTimeOrigin() + base::Milliseconds(10);
+  snapshot.metrics = std::make_unique<cc::BeginMainFrameMetrics>();
+  CobaltFrameTiming* main_entry =
+      CreateCobaltFrameTiming(101, main_details, std::move(snapshot));
+  ASSERT_TRUE(main_entry);
+
+  // Confirm the mixed-clock startTime inversion condition is exercised.
+  EXPECT_LT(main_entry->startTime(), impl_entry->startTime());
+  EXPECT_GT(main_entry->presentationTime(), impl_entry->presentationTime());
+  EXPECT_NEAR(impl_entry->startTime(), 25, 0.2);
+  EXPECT_NEAR(impl_entry->duration(), 8, 0.2);
+  EXPECT_NEAR(main_entry->startTime(), 10, 0.2);
+  EXPECT_NEAR(main_entry->duration(), 40, 0.2);
+
+  for (const PerformanceEntryVector& batch :
+       {PerformanceEntryVector{impl_entry, main_entry},
+        PerformanceEntryVector{main_entry, impl_entry}}) {
+    auto* entry_list = MakeGarbageCollected<PerformanceObserverEntryList>(batch);
+    PerformanceEntryVector all = entry_list->getEntries();
+    ASSERT_EQ(all.size(), 2u);
+    EXPECT_EQ(static_cast<CobaltFrameTiming*>(all[0].Get())->frameToken(),
+              100u);
+    EXPECT_EQ(static_cast<CobaltFrameTiming*>(all[1].Get())->frameToken(),
+              101u);
+
+    PerformanceEntryVector by_type =
+        entry_list->getEntriesByType(performance_entry_names::kCobaltFrame);
+    ASSERT_EQ(by_type.size(), 2u);
+    EXPECT_EQ(static_cast<CobaltFrameTiming*>(by_type[0].Get())->frameToken(),
+              100u);
+    EXPECT_EQ(static_cast<CobaltFrameTiming*>(by_type[1].Get())->frameToken(),
+              101u);
+  }
+
+  // Equal presentationTime falls back to entry creation index order.
+  viz::FrameTimingDetails tie_details;
+  tie_details.draw_start_timestamp = GetTimeOrigin() + base::Milliseconds(60);
+  tie_details.swap_timings.swap_start =
+      GetTimeOrigin() + base::Milliseconds(64);
+  tie_details.swap_timings.swap_end = GetTimeOrigin() + base::Milliseconds(65);
+  tie_details.presentation_feedback.timestamp =
+      GetTimeOrigin() + base::Milliseconds(66);
+  CobaltFrameTiming* tie_first =
+      CreateCobaltFrameTiming(102, tie_details, std::nullopt);
+  CobaltFrameTiming* tie_second =
+      CreateCobaltFrameTiming(103, tie_details, std::nullopt);
+  ASSERT_TRUE(tie_first);
+  ASSERT_TRUE(tie_second);
+  auto* tie_list = MakeGarbageCollected<PerformanceObserverEntryList>(
+      PerformanceEntryVector{tie_second, tie_first});
+  PerformanceEntryVector tie_entries = tie_list->getEntries();
+  ASSERT_EQ(tie_entries.size(), 2u);
+  EXPECT_EQ(static_cast<CobaltFrameTiming*>(tie_entries[0].Get())->frameToken(),
+            102u);
+  EXPECT_EQ(static_cast<CobaltFrameTiming*>(tie_entries[1].Get())->frameToken(),
+            103u);
 }
 #endif
 

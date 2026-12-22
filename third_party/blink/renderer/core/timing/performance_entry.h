@@ -97,6 +97,13 @@ class CORE_EXPORT PerformanceEntry : public ScriptWrappable {
   DOMWindow* source() const;
   virtual const AtomicString& entryType() const = 0;
   virtual PerformanceEntryType EntryTypeEnum() const = 0;
+#if BUILDFLAG(IS_COBALT)
+  // Timestamp used for sorting PerformanceObserverEntryList and timeline lists.
+  // Defaults to startTime(); CobaltFrameTiming overrides this with
+  // presentationTime() so main-thread and compositor-only frames stay in
+  // presentation order without changing startTime() or duration().
+  virtual DOMHighResTimeStamp TimelineSortTime() const { return startTime(); }
+#endif
   // PerformanceNavigationTiming will override this due to
   // the nature of reporting it early, which means not having a
   // finish time available at construction time.
@@ -111,6 +118,30 @@ class CORE_EXPORT PerformanceEntry : public ScriptWrappable {
 
   static bool StartTimeCompareLessThan(PerformanceEntry* a,
                                        PerformanceEntry* b) {
+#if BUILDFLAG(IS_COBALT)
+    const DOMHighResTimeStamp a_sort_time = a->TimelineSortTime();
+    const DOMHighResTimeStamp b_sort_time = b->TimelineSortTime();
+    if (a_sort_time == b_sort_time) {
+      // The navigation entry is created lazily, and we want it to always be
+      // first for compatibility.
+      // TODO: create NT entry eagerly so that we don't have to do this
+      // https://bugs.chromium.org/p/chromium/issues/detail?id=1432565
+      if (a->EntryTypeEnum() == kNavigation &&
+          b->EntryTypeEnum() != kNavigation) {
+        return true;
+      } else if (b->EntryTypeEnum() == kNavigation) {
+        return false;
+      } else if (a->EntryTypeEnum() == kPaint && b->EntryTypeEnum() != kPaint) {
+        return true;
+      } else if (b->EntryTypeEnum() == kPaint) {
+        return false;
+      } else {
+        return a->index_ < b->index_;
+      }
+    }
+
+    return a_sort_time < b_sort_time;
+#else
     if (a->startTime() == b->startTime()) {
       // The navigation entry is created lazily, and we want it to always be
       // first for compatibility.
@@ -131,6 +162,7 @@ class CORE_EXPORT PerformanceEntry : public ScriptWrappable {
     }
 
     return a->startTime() < b->startTime();
+#endif
   }
 
   static PerformanceEntry::EntryType ToEntryTypeEnum(
