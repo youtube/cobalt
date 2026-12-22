@@ -50,10 +50,6 @@ constexpr char kUseStarboardLifecycle[] = "use-starboard-lifecycle";
 constexpr char kEnableActivityLifecycleCoordination[] =
     "enable-activity-lifecycle-coordination";
 
-// Allows the renderer to handle critical memory pressure in the foreground.
-constexpr char kAllowCriticalMemoryPressureHandlingInForeground[] =
-    "allow-critical-memory-pressure-handling-in-foreground";
-
 }  // namespace switches
 }  // namespace cobalt
 

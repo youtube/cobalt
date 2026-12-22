@@ -23,11 +23,6 @@
 namespace cobalt::androidtv_flags {
 
 // keep-sorted start newline_separated=yes
-// Allows critical memory pressure handling in foreground for V8.
-// See b/521848285.
-inline constexpr char kAllowCriticalMemoryPressureHandlingInForeground[] =
-    "AllowCriticalMemoryPressureHandlingInForeground";
-
 // Enables area-based video decoder buffer budget calculation.
 // See b/520049429.
 inline constexpr char kAreaBasedVideoBufferBudget[] =
