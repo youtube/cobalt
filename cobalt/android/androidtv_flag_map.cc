@@ -265,9 +265,6 @@ void ExpandAndroidTvFlags(const AndroidTvFlagMap& flag_map,
                         kCobaltMmapFontCacheFeature);
   enable_feature_if_set(flags::kAreaBasedVideoBufferBudget,
                         kAreaBasedVideoBufferBudgetFeature);
-  append_switch_if_set(
-      flags::kAllowCriticalMemoryPressureHandlingInForeground,
-      switches::kAllowCriticalMemoryPressureHandlingInForeground);
   enable_feature_if_set(
       flags::kEvictMemoryCacheOnCriticalMemoryPressure,
       blink::features::kEvictMemoryCacheOnCriticalMemoryPressure.name);

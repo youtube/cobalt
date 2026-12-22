@@ -5,14 +5,13 @@
 #include "content/renderer/blink_isolates_pressure_listener.h"
 
 #include "base/feature_list.h"
-#include "content/common/buildflags.h"
 #include "build/build_config.h"
+#include "content/common/buildflags.h"
 #include "content/public/common/content_features.h"
 #include "third_party/blink/public/web/blink.h"
 #include "v8/include/v8-isolate.h"
 
 #if BUILDFLAG(IS_COBALT)
-#include "base/command_line.h"
 #include "base/features.h"
 #include "content/common/features.h"
 #endif  // BUILDFLAG(IS_COBALT)
@@ -26,8 +25,6 @@ bool IsCriticalAllowedInForeground() {
   return base::FeatureList::IsEnabled(
              features::
                  kCobaltAllowCriticalMemoryPressureHandlingInForeground) ||
-         base::CommandLine::ForCurrentProcess()->HasSwitch(
-             "allow-critical-memory-pressure-handling-in-foreground") ||
          base::FeatureList::IsEnabled(
              base::features::kCobaltV8FlushCodeOnCriticalMemoryPressure);
 }
