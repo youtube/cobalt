@@ -48,7 +48,8 @@ class VideoSurfaceHolder {
   bool IsVideoSurfaceHeldByAnotherHolder() const;
 
   // Clears the video surface on the GPU thread via |gpu_provider|, or on the
-  // calling thread if |gpu_provider| is null.
+  // calling thread if |gpu_provider| is null or
+  // kClearVideoSurfaceOnCallingThread is enabled.
   void CleanUpVideoSurface(SbDecodeTargetGraphicsContextProvider* gpu_provider);
 
   // Sets the visibility of the video surface immediately via SurfaceControl.

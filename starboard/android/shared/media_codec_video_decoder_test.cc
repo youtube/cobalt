@@ -1886,6 +1886,44 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_TRUE(fake_video_surface_.visibility_changes().empty());
   EXPECT_FALSE(error_called_);
 }
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ClearVideoSurfaceOnCallingThreadDisabledUsesGlesContextRunner) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+  scoped_feature_list.InitAndDisableFeature(
+      features::kClearVideoSurfaceOnCallingThread);
+
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  use_fake_video_surface_ = false;
+
+  CreateDecoderForVideoSurfaceView();
+  decoder_.reset();
+
+  EXPECT_EQ(gles_context_runner_count_, 1);
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
+
+TEST_F(MediaCodecVideoDecoderTest,
+       ClearVideoSurfaceOnCallingThreadEnabledBypassesGlesContextRunner) {
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+  scoped_feature_list.InitAndEnableFeature(
+      features::kClearVideoSurfaceOnCallingThread);
+
+  ScopedGlobalVideoSurface scoped_surface;
+  ASSERT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+  use_fake_video_surface_ = false;
+
+  CreateDecoderForVideoSurfaceView();
+  decoder_.reset();
+
+  EXPECT_EQ(gles_context_runner_count_, 0);
+  EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
+}
 #endif  // !BUILDFLAG(IS_STARBOARD)
 
 TEST_F(MediaCodecVideoDecoderTest,
