@@ -149,6 +149,7 @@ static_library("starboard_platform") {
     "audio_track_audio_sink_type.h",
     "audio_track_bridge.cc",
     "audio_track_bridge.h",
+    "codec_reset_policy.h",
     "configuration.cc",
     "configuration.h",
     "configuration_constants.cc",

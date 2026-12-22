@@ -27,6 +27,7 @@
 #include "starboard/android/shared/audio_renderer_passthrough.h"
 #include "starboard/android/shared/audio_renderer_sink_android.h"
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
@@ -598,6 +599,18 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           tunnel_mode_config->force_secure_pipeline;
     }
 
+    const bool skip_flush_on_decoder_teardown =
+        experimental_features.GetBool(kMediaSkipFlushOnDecoderTeardown);
+    const CodecResetPolicy reset_policy{
+        /*on_seek=*/enable_flush_during_seek
+            ? CodecResetStrategy::kFlushInPlace
+            : CodecResetStrategy::kTeardownAndRecreate,
+        /*on_teardown=*/
+        (enable_flush_during_seek && !skip_flush_on_decoder_teardown)
+            ? CodecResetStrategy::kFlushInPlace
+            : CodecResetStrategy::kTeardownAndRecreate,
+    };
+
     return MediaCodecVideoDecoder::Create(
         creation_parameters.job_queue(),
         {creation_parameters.video_stream_info(),
@@ -607,7 +620,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
          creation_parameters.max_video_capabilities(),
          creation_parameters.max_video_resolution()},
         decoder_tunnel_mode_config,
-        {max_video_input_size, enable_flush_during_seek, use_dual_threads,
+        {max_video_input_size, reset_policy, use_dual_threads,
          experimental_features},
         {reset_delay_usec, flush_delay_usec});
   }

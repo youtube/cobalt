@@ -401,12 +401,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                               jni_zero::AttachCurrentThread(),
                               static_cast<jobject>(stream_config.surface_view))
                         : nullptr),
-      enable_flush_during_seek_(pipeline_config.enable_flush_during_seek),
+      reset_policy_(pipeline_config.reset_policy),
       reset_delay_usec_(platform_options.reset_delay_usec),
       flush_delay_usec_(platform_options.flush_delay_usec),
-      skip_flush_on_decoder_teardown_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaSkipFlushOnDecoderTeardown)),
       needs_fps_to_initialize_codec_(
           video_codec_ == kSbMediaVideoCodecAv1 &&
           MediaCapabilitiesCache::GetInstance()->IsAv18kCappedAt30()),
@@ -848,12 +845,12 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
 }
 
 void MediaCodecVideoDecoder::Reset() {
-  ResetInternal(/*skip_flush=*/false);
+  ResetInternal(ResetReason::kSeek);
 }
 
 void MediaCodecVideoDecoder::ResetForTeardown() {
   MaybeHideVideoSurfaceOnTeardown();
-  ResetInternal(skip_flush_on_decoder_teardown_);
+  ResetInternal(ResetReason::kTeardown);
 }
 
 // When in decode-to-texture mode, this returns the current decoded video frame.
@@ -1530,9 +1527,10 @@ void MediaCodecVideoDecoder::MaybeHideVideoSurfaceOnTeardown() {
   bool should_hide_surface = owns_video_surface_;
   if (!should_hide_surface && has_drawn_first_frame_.load()) {
     // The decoder released the surface after rendering to it, e.g. on a seek
-    // with |enable_flush_during_seek_| disabled, so its last frame may still be
-    // displayed. Hide it, unless the surface has been destroyed since, or has
-    // been acquired by another decoder that may be rendering to it already.
+    // when |reset_policy_.on_seek| tears down the codec, so its last frame may
+    // still be displayed. Hide it, unless the surface has been destroyed since,
+    // or has been acquired by another decoder that may be rendering to it
+    // already.
     // Note that |surface_destroy_mutex_| must not be held while acquiring the
     // video surface mutex, see JNI_VideoSurfaceView_OnVideoSurfaceChanged().
     {
@@ -1595,14 +1593,17 @@ void MediaCodecVideoDecoder::ReportError(SbPlayerError error,
   error_cb_(error, error_message);
 }
 
-void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
+void MediaCodecVideoDecoder::ResetInternal(ResetReason reason) {
   SB_CHECK(BelongsToCurrentThread());
 
+  const CodecResetStrategy strategy = reason == ResetReason::kSeek
+                                          ? reset_policy_.on_seek
+                                          : reset_policy_.on_teardown;
   // If fail to flush |media_decoder_| or |media_decoder_| is null, then
   // re-create |media_decoder_|. If |needs_fps_to_initialize_codec_| is true,
   // set video_fps_ to 0 will call InitializeCodec(),
   // which we do not need if flush the codec.
-  if (!enable_flush_during_seek_ || skip_flush || !HasLiveCodec() ||
+  if (strategy != CodecResetStrategy::kFlushInPlace || !HasLiveCodec() ||
       !media_decoder_->Flush()) {
     TeardownCodec();
     if (reset_delay_usec_ > 0) {

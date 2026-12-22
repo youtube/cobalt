@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/decode_target.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/max_media_codec_output_buffers_lookup_table.h"
@@ -106,7 +107,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   struct PipelineConfig {
     int max_input_size = 0;
-    bool enable_flush_during_seek = false;
+    CodecResetPolicy reset_policy;
     bool use_dual_threads = true;
     ExperimentalFeatures experimental_features;
   };
@@ -206,6 +207,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // Outcome of a successful InitializeCodec() call.
   enum class CodecInitStatus { kCreated, kRetryScheduled };
 
+  // Reason a reset was requested, selecting between seek and teardown policy.
+  enum class ResetReason { kSeek, kTeardown };
+
   CodecState codec_state() const {
     if (codec_creation_retry_job_) {
       return CodecState::kRetryPending;
@@ -269,7 +273,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   void ReportError(SbPlayerError error, const std::string& error_message);
 
-  void ResetInternal(bool skip_flush);
+  void ResetInternal(ResetReason reason);
   bool NeedsCodecTransition(
       const scoped_refptr<InputBuffer>& input_buffer) const;
 
@@ -303,10 +307,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // SurfaceView from AndroidOverlay passed from StarboardRenderer to SbPlayer.
   jni_zero::ScopedJavaGlobalRef<jobject> surface_view_;
 
-  const bool enable_flush_during_seek_;
+  const CodecResetPolicy reset_policy_;
   const int64_t reset_delay_usec_;
   const int64_t flush_delay_usec_;
-  const bool skip_flush_on_decoder_teardown_;
 
   // Codec initialization will be delayed until the decoder receives enough
   // inputs to estimate video fps when |needs_fps_to_initialize_codec_| is true.

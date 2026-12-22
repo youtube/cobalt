@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "base/android/jni_string.h"
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/fake_media_codec.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/video_window.h"
@@ -339,7 +340,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
       bool enable_flush_during_seek = false,
       std::optional<int> tunnel_mode_audio_session_id = {},
       bool use_android_overlay = true,
-      int codec_creation_failures = 0) {
+      int codec_creation_failures = 0,
+      bool skip_flush_on_teardown = false) {
     auto factory = std::make_unique<FakeMediaCodecFactory>();
     fake_factory_ = factory.get();  // Save raw pointer before moving!
     fake_factory_->set_video_codec_creation_failures_remaining(
@@ -359,7 +361,13 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     tunnel_config.audio_session_id = tunnel_mode_audio_session_id;
     MediaCodecVideoDecoder::PipelineConfig pipeline_config;
     pipeline_config.experimental_features = std::move(experimental_features);
-    pipeline_config.enable_flush_during_seek = enable_flush_during_seek;
+    pipeline_config.reset_policy.on_seek =
+        enable_flush_during_seek ? CodecResetStrategy::kFlushInPlace
+                                 : CodecResetStrategy::kTeardownAndRecreate;
+    pipeline_config.reset_policy.on_teardown =
+        (enable_flush_during_seek && !skip_flush_on_teardown)
+            ? CodecResetStrategy::kFlushInPlace
+            : CodecResetStrategy::kTeardownAndRecreate;
     MediaCodecVideoDecoder::PlatformOptions platform_options;
 
     return MediaCodecVideoDecoder::CreateForTesting(
@@ -375,12 +383,13 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
                      bool enable_flush_during_seek = false,
                      std::optional<int> tunnel_mode_audio_session_id = {},
                      bool use_android_overlay = true,
-                     int codec_creation_failures = 0) {
-    auto result =
-        TryCreateDecoder(max_video_capabilities, initial_stream_info,
-                         std::move(experimental_features),
-                         enable_flush_during_seek, tunnel_mode_audio_session_id,
-                         use_android_overlay, codec_creation_failures);
+                     int codec_creation_failures = 0,
+                     bool skip_flush_on_teardown = false) {
+    auto result = TryCreateDecoder(
+        max_video_capabilities, initial_stream_info,
+        std::move(experimental_features), enable_flush_during_seek,
+        tunnel_mode_audio_session_id, use_android_overlay,
+        codec_creation_failures, skip_flush_on_teardown);
 
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
@@ -2511,14 +2520,12 @@ TEST_P(MediaCodecVideoDecoderSeekResetTest,
   for (bool skip_flush_on_teardown : {false, true}) {
     SCOPED_TRACE(::testing::Message()
                  << "skip_flush_on_teardown=" << skip_flush_on_teardown);
-    ExperimentalFeatures features(ExperimentalFeatures::Map{
-        {std::string(kMediaSkipFlushOnDecoderTeardown.key()),
-         int64_t{skip_flush_on_teardown ? 1 : 0}}});
     CreateDecoder(/*max_video_capabilities=*/"",
-                  /*initial_stream_info=*/nullptr, std::move(features),
-                  enable_flush_during_seek(),
+                  /*initial_stream_info=*/nullptr,
+                  /*experimental_features=*/{}, enable_flush_during_seek(),
                   /*tunnel_mode_audio_session_id=*/std::nullopt,
-                  /*use_android_overlay=*/false);
+                  /*use_android_overlay=*/false, /*codec_creation_failures=*/0,
+                  skip_flush_on_teardown);
     InitializeDecoder();
     decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
     FakeMediaCodec* initial_codec = GetFakeVideoCodec();
@@ -2880,18 +2887,17 @@ TEST_P(MediaCodecVideoDecoderSeekResetTest,
               ElementsAre("Error::kSbPlayerErrorCapabilityChanged"));
   ResetTestState();
 
-  // Trace 3: ResetForTeardown() with kMediaSkipFlushOnDecoderTeardown enabled.
+  // Trace 3: ResetForTeardown() with teardown policy set to tear down.
 #if !BUILDFLAG(IS_STARBOARD)
   features::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeature(
       features::kApplyTransactionToFrameOnSurfaceCleanup);
 #endif  // !BUILDFLAG(IS_STARBOARD)
-  ExperimentalFeatures skip_flush_features(ExperimentalFeatures::Map{
-      {std::string(kMediaSkipFlushOnDecoderTeardown.key()), int64_t{1}}});
   CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
-                std::move(skip_flush_features), enable_flush_during_seek(),
+                /*experimental_features=*/{}, enable_flush_during_seek(),
                 /*tunnel_mode_audio_session_id=*/std::nullopt,
-                /*use_android_overlay=*/false);
+                /*use_android_overlay=*/false, /*codec_creation_failures=*/0,
+                /*skip_flush_on_teardown=*/true);
   AttachTracingCallbacks();
   decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
   ClearTrace();
