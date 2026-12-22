@@ -245,6 +245,8 @@ static_library("cobalt_shell_lib") {
   # browser/native_splash_video_player.* and browser/splash_screen_*, into
   # browser/splash_screen/.
   sources = [
+    "browser/cobalt_permission_manager.cc",
+    "browser/cobalt_permission_manager.h",
     "browser/h5vcc_scheme_url_loader_factory.cc",
     "browser/h5vcc_scheme_url_loader_factory.h",
     "browser/native_splash_video_player.cc",
