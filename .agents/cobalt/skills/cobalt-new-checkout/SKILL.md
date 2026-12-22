@@ -59,11 +59,12 @@ Establish Chromium infrastructure components:
 - Inject target path into session environment parameters.
 - Perform confirmation test by calling validation check commands (`gclient --version`).
 
-### Phase III: Repository Fork Binding & Connection Validation
+### Phase III: Repository Fork Binding, Git Defaults & Connection Validation
 
-Register development origins and configure tracking parameters:
+Register development origins and configure repository performance parameters:
 - Verify connection accessibility (e.g. using `git ls-remote`).
 - Configure Git tracking endpoints: `_gclient` and remote fork.
+- Configure local Git/Scalar monorepo defaults (`core.commitGraph=true`, `fetch.writeCommitGraph=true`, `feature.manyFiles=true`, `core.untrackedCache=true`, `diff.ignoreSubmodules=dirty`, `checkout.workers=-1`, plus `core.fsmonitor=true` where supported), compact the index to v4, build the initial commit-graph, and enable background `git maintenance`.
 
 ### Phase IV: External Engine Sync & Local Configurations
 

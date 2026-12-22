@@ -235,21 +235,28 @@ class CobaltCheckoutSetup:
         else:
             print("Skipping Phase: remotes (Already marked complete)")
 
-        # 3. Set up gclient
+        # 3. Configure Git monorepo defaults
+        if not self.is_stage_completed("git_defaults"):
+            self.configure_git_defaults()
+            self._save_checkpoint("git_defaults")
+        else:
+            print("Skipping Phase: git_defaults (Already marked complete)")
+
+        # 4. Set up gclient
         if not self.is_stage_completed("gclient_setup"):
             self.setup_gclient()
             self._save_checkpoint("gclient_setup")
         else:
             print("Skipping Phase: gclient_setup (Already marked complete)")
 
-        # 4. Run gclient sync
+        # 5. Run gclient sync
         if not self.is_stage_completed("gclient_sync"):
             self.run_gclient_sync()
             self._save_checkpoint("gclient_sync")
         else:
             print("Skipping Phase: gclient_sync (Already marked complete)")
 
-        # 5. Disable Build Telemetry
+        # 6. Disable Build Telemetry
         if not self.is_stage_completed("disable_telemetry"):
             self.disable_telemetry()
             self._save_checkpoint("disable_telemetry")
@@ -257,21 +264,21 @@ class CobaltCheckoutSetup:
             print(
                 "Skipping Phase: disable_telemetry (Already marked complete)")
 
-        # 6. Generate Build Files
+        # 7. Generate Build Files
         if not self.is_stage_completed("generate_build"):
             self.generate_build_files()
             self._save_checkpoint("generate_build")
         else:
             print("Skipping Phase: generate_build (Already marked complete)")
 
-        # 7. Enable pre-commit
+        # 8. Enable pre-commit
         if not self.is_stage_completed("pre_commit"):
             self.setup_pre_commit()
             self._save_checkpoint("pre_commit")
         else:
             print("Skipping Phase: pre_commit (Already marked complete)")
 
-        # 8. Build
+        # 9. Build
         if not self.is_stage_completed("build_targets"):
             self.build_targets()
             self._save_checkpoint("build_targets")
@@ -380,6 +387,65 @@ class CobaltCheckoutSetup:
                 execute_command(
                     ["git", "remote", "add", "fork", fork_target_url],
                     cwd=self.repo_root)
+
+    def configure_git_defaults(self):
+        """Configures Git/Scalar monorepo performance defaults for Cobalt."""
+        print("\n--- Configuring Git Monorepo Defaults ---")
+
+        git_defaults = [
+            ("core.commitGraph", "true"),
+            ("fetch.writeCommitGraph", "true"),
+            ("feature.manyFiles", "true"),
+            ("core.untrackedCache", "true"),
+            ("diff.ignoreSubmodules", "dirty"),
+            ("checkout.workers", "-1"),
+        ]
+        for key, value in git_defaults:
+            execute_command(
+                ["git", "config", "--local", key, value],
+                cwd=self.repo_root,
+            )
+
+        # Enable built-in fsmonitor only when supported by the local Git build.
+        probe = execute_command(
+            ["git", "fsmonitor--daemon", "status"],
+            cwd=self.repo_root,
+            check=False,
+        )
+        probe_msg = f"{probe.stdout}\n{probe.stderr}".lower()
+        unsupported_markers = (
+            "not supported",
+            "not a git command",
+            "not built",
+            "no such file",
+        )
+        if not any(marker in probe_msg for marker in unsupported_markers):
+            execute_command(
+                ["git", "config", "--local", "core.fsmonitor", "true"],
+                cwd=self.repo_root,
+                check=False,
+            )
+        else:
+            print("Note: built-in git fsmonitor--daemon is not supported on "
+                  "this platform; leaving core.fsmonitor unset.")
+
+        # Compact .git/index to v4, seed the commit-graph, and enable
+        # background maintenance best-effort so operations are fast on day 1.
+        execute_command(
+            ["git", "update-index", "--index-version", "4"],
+            cwd=self.repo_root,
+            check=False,
+        )
+        execute_command(
+            ["git", "commit-graph", "write", "--reachable", "--changed-paths"],
+            cwd=self.repo_root,
+            check=False,
+        )
+        execute_command(
+            ["git", "maintenance", "start"],
+            cwd=self.repo_root,
+            check=False,
+        )
 
     def setup_gclient(self):
         """Constructs declarative gclient configuration workspace parameters."""
