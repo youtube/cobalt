@@ -153,8 +153,8 @@ STARBOARD_FEATURE(kForceResetAudioDecoder, "ForceResetAudioDecoder", false)
 STARBOARD_FEATURE(kForceTunnelMode, "ForceTunnelMode", false)
 
 // When enabled, VideoFrameTracker filters stale MediaCodec OnFrameRendered
-// callbacks from flushed pre-seek frames after Seek() using post-seek release
-// timestamps and max released PTS. Can also be overridden per playback via the
+// callbacks after Seek() by matching them to post-seek releases or, in tunnel
+// mode, queued inputs. Can also be overridden per playback via the
 // Media.IgnoreStaleRenderedFramesAfterSeek H5VCC flag.
 STARBOARD_FEATURE(kIgnoreStaleRenderedFramesAfterSeek,
                   "IgnoreStaleRenderedFramesAfterSeek",

@@ -1527,7 +1527,8 @@ void MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput() {
 
 void MediaCodecVideoDecoder::OnVideoFrameRelease(int64_t frame_timestamp,
                                                  bool rendered) {
-  if (rendered && is_video_frame_tracker_enabled_) {
+  if (rendered && is_video_frame_tracker_enabled_ &&
+      ignore_stale_rendered_frames_after_seek_) {
     SB_CHECK(video_frame_tracker_);
     video_frame_tracker_->OnFrameReleased(frame_timestamp,
                                           CurrentMonotonicTime());
