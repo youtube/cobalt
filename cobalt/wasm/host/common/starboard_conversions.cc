@@ -42,7 +42,7 @@ std::vector<uint8_t> FromSbBytes(const void* data, int size) {
   if (!data || size <= 0) {
     return {};
   }
-  // SAFETY: Starboard gives `size` bytes at `data`.
+  // SAFETY: Starboard guarantees `size` readable bytes at `data`.
   const base::span<const uint8_t> bytes = UNSAFE_BUFFERS(
       base::span(static_cast<const uint8_t*>(data), static_cast<size_t>(size)));
   return std::vector<uint8_t>(bytes.begin(), bytes.end());
@@ -51,9 +51,7 @@ std::vector<uint8_t> FromSbBytes(const void* data, int size) {
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
                             SbMediaColorMetadata* to) {
   *to = {};
-  // Starboard gets 8, 10 or 12 bits: its Android code ends the process for
-  // another number. 0 is "not given", and it and every other number become 8
-  // bits, which the MSE path gives if it does not know them.
+  // Starboard on Android aborts on bit depths other than 8, 10, or 12.
   to->bits_per_channel =
       from.bits_per_channel == 10 || from.bits_per_channel == 12
           ? from.bits_per_channel
@@ -100,12 +98,10 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
                        size_t sample_size,
                        SbDrmSampleInfo* to,
                        std::vector<SbDrmSubSampleMapping>* subsample_mapping) {
-  // Read once: a size of `from` is what the guest says, and what get() gives
-  // is empty after a fault.
   const base::span<const uint8_t> initialization_vector =
       from.initialization_vector.get();
   const base::span<const uint8_t> key_id = from.key_id.get();
-  // The Android code of Starboard has the two numbers of the pattern as ints.
+  // Starboard on Android passes encryption pattern counts as int32_t.
   if (!base::IsValueInRangeForNumericType<int32_t>(
           from.encryption_pattern.crypt_byte_block) ||
       !base::IsValueInRangeForNumericType<int32_t>(
@@ -115,8 +111,8 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
       key_id.empty() || key_id.size() > sizeof(to->identifier)) {
     return false;
   }
-  // Starboard reads the bytes of the sample as the subsamples say, with no
-  // check of its own: together they have to be the bytes of the sample.
+  // Starboard trusts subsample byte counts without bounds-checking them, so
+  // verify they sum to `sample_size`.
   subsample_mapping->clear();
   size_t bytes_left = sample_size;
   for (const CobaltDrmSubSampleMapping& mapping :
@@ -124,7 +120,6 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
     if (mapping.clear_byte_count < 0 || mapping.encrypted_byte_count < 0) {
       return false;
     }
-    // The sum is not too large for a size_t: each count is less than 2^31.
     const size_t subsample_size =
         static_cast<size_t>(mapping.clear_byte_count) +
         static_cast<size_t>(mapping.encrypted_byte_count);
@@ -132,7 +127,6 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
       return false;
     }
     bytes_left -= subsample_size;
-    // A subsample with no bytes says nothing, and Starboard is not given it.
     if (subsample_size > 0) {
       subsample_mapping->push_back(
           {mapping.clear_byte_count, mapping.encrypted_byte_count});
@@ -149,9 +143,7 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
       from.encryption_pattern.crypt_byte_block;
   to->encryption_pattern.skip_byte_block =
       from.encryption_pattern.skip_byte_block;
-  // Starboard takes an initialization vector of 16 bytes, as the MSE path
-  // gives it. A shorter one, as of 8 bytes, is filled with zeros: the rest of
-  // the array is 0 already.
+  // Starboard expects a 16-byte IV; shorter IVs remain zero-padded in `*to`.
   base::span(to->initialization_vector).copy_prefix_from(initialization_vector);
   to->initialization_vector_size =
       static_cast<int>(sizeof(to->initialization_vector));

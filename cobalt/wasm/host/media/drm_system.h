@@ -33,27 +33,20 @@
 
 namespace cobalt::wasm {
 
-// A DRM system of drm.widl: an SbDrmSystem, and the callbacks of the guest
-// for it. The env of the instance owns it, as a resource: create_system()
-// gives it to the env, and destroy_system() removes it.
-//
-// Starboard calls back on any thread, also inside the call that asked. Each
-// callback is copied and posted to the instance's thread, where it runs the
-// guest's callback: after the import that caused it has returned.
+// Wraps an SbDrmSystem as a WasmResource. Starboard callbacks may fire on any
+// thread or synchronously inside a Starboard call, so all callbacks copy their
+// arguments and post to the instance thread before invoking the guest.
 class DrmSystem final : public WasmResource {
  public:
   static constexpr WasmResourceType kType = WasmResourceType::kDrmSystem;
 
-  // The SbDrmSystem of the DRM system with `drm_system_handle`, for a player
-  // that uses it. kSbDrmSystemInvalid if it is not the handle of a DRM system:
-  // the guest can give any number.
+  // Returns the underlying SbDrmSystem for `drm_system_handle`, or
+  // kSbDrmSystemInvalid if the handle is invalid.
   static SbDrmSystem GetSbDrmSystem(WasmEnv& env,
                                     CobaltRuntimeHandle drm_system_handle);
 
-  // Asks Starboard for a DRM system of `key_system`. The callbacks run from
-  // tasks on the instance's thread. `env` is not null. If is_valid() is
-  // true, the caller gives the object to that env at once, with
-  // AddResource().
+  // Creates an SbDrmSystem for `key_system`. If is_valid() is true, register
+  // with `env->AddResource()`.
   DrmSystem(
       const WasmEnvPtr& env,
       const std::string& key_system,
@@ -63,19 +56,13 @@ class DrmSystem final : public WasmResource {
       CobaltDrmServerCertificateUpdatedCallback
           server_certificate_updated_callback,
       CobaltDrmSessionClosedCallback session_closed_callback);
-  // Destroys the SbDrmSystem, which waits for the callbacks of Starboard
-  // that are running.
   ~DrmSystem() override;
 
-  // Whether the platform has the key system.
   bool is_valid() const { return SbDrmSystemIsValid(sb_drm_system_); }
 
-  // The imports of drm.widl, one for one. Each checks what the guest gave,
-  // and calls Starboard. If an array of bytes for Starboard is empty, the
-  // call is not made: Starboard takes pointers that are not null. The three
-  // that have an answer give the ticket of the call, or
-  // COBALT_DRM_TICKET_INVALID if the call is not made. The buffer of
-  // GetMetrics() can be empty.
+  // Starboard DRM operations. Empty byte spans (except GetMetrics()) are
+  // rejected because Starboard requires non-null pointers; ticket-returning
+  // methods return COBALT_DRM_TICKET_INVALID on rejection.
   int32_t GenerateSessionUpdateRequest(
       std::string_view init_data_type,
       base::span<const uint8_t> initialization_data);
@@ -83,14 +70,13 @@ class DrmSystem final : public WasmResource {
                         base::span<const uint8_t> session_id);
   void CloseSession(base::span<const uint8_t> session_id);
   bool IsServerCertificateUpdatable() const;
-  // The call is not made either if IsServerCertificateUpdatable() is false.
+  // Also rejected if IsServerCertificateUpdatable() is false.
   int32_t UpdateServerCertificate(base::span<const uint8_t> certificate);
   int32_t GetMetrics(base::span<uint8_t> metrics);
 
  private:
-  // The callbacks of Starboard, on any thread. `context` is the DrmSystem.
-  // Each copies its data, which is gone when it returns, and posts the Run
-  // function of the same name.
+  // Starboard callbacks (may run on any thread). Copy payload data and post
+  // the corresponding Run*() method to `task_runner_`.
   static void OnSbSessionUpdateRequest(SbDrmSystem sb_drm_system,
                                        void* context,
                                        int ticket,
@@ -126,9 +112,8 @@ class DrmSystem final : public WasmResource {
                                 const void* session_id,
                                 int session_id_size);
 
-  // On the instance's thread, from a task: each runs a callback of the
-  // guest. The guest can destroy the DRM system in it, so nothing of `this`
-  // is used after the callback has run.
+  // Instance-thread dispatchers. Guest callbacks may destroy `this`, so no
+  // member may be touched after Run().
   void RunSessionUpdateRequest(int32_t ticket,
                                CobaltDrmStatus status,
                                CobaltDrmSessionRequestType request_type,
@@ -140,7 +125,6 @@ class DrmSystem final : public WasmResource {
                          CobaltDrmStatus status,
                          const std::string& error_message,
                          const std::vector<uint8_t>& session_id);
-  // `key_ids` and `key_statuses` have one element for each key.
   void RunSessionKeyStatusesChanged(
       const std::vector<uint8_t>& session_id,
       const std::vector<SbDrmKeyId>& key_ids,
@@ -158,12 +142,10 @@ class DrmSystem final : public WasmResource {
   const CobaltDrmServerCertificateUpdatedCallback
       server_certificate_updated_callback_;
   const CobaltDrmSessionClosedCallback session_closed_callback_;
-  // The ticket of the next call that has an answer.
   int32_t next_ticket_ = 0;
   SbDrmSystem sb_drm_system_ = kSbDrmSystemInvalid;
-  // Set before the SbDrmSystem is made, and the same from then on: a
-  // callback of Starboard copies it on its own thread. A weak pointer may be
-  // copied on any thread. The factory may not be asked for one there.
+  // Initialized before SbDrmCreateSystem() so Starboard threads can safely
+  // copy it (WeakPtrFactory::GetWeakPtr() is not thread-safe).
   base::WeakPtr<DrmSystem> weak_this_;
   base::WeakPtrFactory<DrmSystem> weak_factory_{this};
 };

@@ -30,55 +30,36 @@
 #include "starboard/media.h"
 #include "starboard/player.h"
 
-// Conversions between the types of the Cobalt Wasm IDL (gen/host/*_host.h)
-// and the types of Starboard, for the host code of media, drm and player.
-//
-// An enum of the IDL follows the enum of Starboard that it is named after,
-// value for value, so a cast converts one to the other. The guest can send
-// any number as an enum: a conversion to Starboard gives the "none" value of
-// the enum for a number that the enum does not have.
+// Conversions between Cobalt Wasm IDL types and Starboard types. IDL enums
+// match their Starboard counterparts value-for-value and convert via
+// static_cast.
 
 namespace cobalt::wasm {
 
-// A string for Starboard, which takes strings that end with a 0: a copy of
-// `text`, whose c_str() is given to Starboard. If `text` has a 0 inside,
-// Starboard sees the part before it.
+// Returns a null-terminated copy for Starboard (embedded NULs truncate).
 std::string ToCString(std::string_view text);
 
-// The same for a string in the guest's memory. Its address is checked here:
-// after a fault the copy is empty.
+// Validates and copies a guest string; returns empty on fault.
 std::string ToCString(guest::string_view text);
 
-// A string of Starboard, for the guest: a copy of `text`. Empty if `text` is
-// null, or is not valid UTF-8, which a string for the guest has to be.
+// Returns a UTF-8 copy of `text`, or empty if null or invalid UTF-8.
 std::string FromSbString(const char* text);
 
-// `size` bytes of Starboard at `data`: a copy of them. Empty if `data` is
-// null or `size` is not positive.
+// Copies `size` bytes from `data`, or returns empty if null or `size <= 0`.
 std::vector<uint8_t> FromSbBytes(const void* data, int size);
-
-// An enum of the IDL and the Starboard enum of the same name have the same
-// values, so host code converts a value with static_cast, in both
-// directions. A value from the guest is a declared one (R16.12 of the
-// specification).
 
 // IDL to Starboard.
 
-// The color metadata of a video stream. It gives 8 bits for a channel if the
-// bits are not 10 or 12.
+// Defaults `bits_per_channel` to 8 unless it is 10 or 12.
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
                             SbMediaColorMetadata* to);
 
-// The DRM info of a sample of `sample_size` bytes, for Starboard.
-// `subsample_mapping` gets the subsamples that have bytes, and `to` points at
-// them: `to` is valid for as long as `subsample_mapping` is not changed. An
-// initialization vector of fewer than 16 bytes is filled with zeros to 16.
-// False, and `to` is not to be used, if Starboard can't be given `from`: a
-// number of its encryption pattern is more than 2^31 - 1, its initialization
-// vector or its
-// key id is empty or has more than 16 bytes, a subsample has a negative
-// count, or its subsamples together are not the `sample_size` bytes of the
-// sample, which are more than 0.
+// Converts DRM sample info for a sample of `sample_size` bytes. Populates
+// `subsample_mapping` with non-empty subsamples referenced by `to` (which stays
+// valid while `subsample_mapping` is unchanged) and zero-pads short IVs to 16
+// bytes. Returns false if the encryption pattern exceeds int32_t, the IV or key
+// ID is empty or > 16 bytes, any subsample count is negative, or the subsamples
+// do not sum to `sample_size` (which must be > 0).
 bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
                        size_t sample_size,
                        SbDrmSampleInfo* to,

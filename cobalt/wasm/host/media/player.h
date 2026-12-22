@@ -44,147 +44,93 @@
 
 namespace cobalt::wasm {
 
-// A copy of an audio and of a video stream info of the guest, with their
-// strings: a player has those of create(), and then those of the last
-// updates. And an audio and a video sample that the guest has written: what
-// Starboard needs to know of it, but for its stream info. The four are
-// defined in player.cc.
+// Defined in player.cc: host copies of guest stream configs and queued samples.
 struct AudioStreamInfo;
 struct VideoStreamInfo;
 struct AudioSampleInfo;
 struct VideoSampleInfo;
 
-// One stream of a player, audio or video: the stream infos that it has had,
-// the samples that wait for Starboard, and the samples that Starboard has.
-// `StreamInfo` and `SampleInfo` are AudioStreamInfo and AudioSampleInfo, or
-// VideoStreamInfo and VideoSampleInfo. Its functions are in player.cc.
+// Per-track sample queue (audio or video) tracking stream-info changes,
+// pending samples, and in-flight samples awaiting Starboard deallocation.
 template <typename StreamInfo, typename SampleInfo>
 class PlayerStream {
  public:
-  // A stream with no sample. `stream_info` is the first stream info that the
-  // player has for it: it has a codec.
   explicit PlayerStream(StreamInfo stream_info);
   PlayerStream(const PlayerStream&) = delete;
   PlayerStream& operator=(const PlayerStream&) = delete;
   ~PlayerStream();
 
-  // Whether ReachEndOfStream() was called, and Reset() was not since.
   bool has_eos() const { return has_eos_; }
 
-  // Makes `stream_info` the stream info that the player has, for the samples
-  // that are added from now on.
   void UpdateStreamInfo(StreamInfo stream_info);
-  // Puts `sample` after the samples that wait, with the stream info that the
-  // player has now.
   void AddSample(std::unique_ptr<SampleInfo> sample);
-  // The guest has written the end of the stream: it follows the samples that
-  // wait.
   void ReachEndOfStream();
-  // Lets go of the samples that wait, and of the end of the stream. The
-  // stream info that the player has now stays, and so do the samples that
-  // Starboard has: it gives them back in its own time.
+
+  // Drops queued samples and EOS while preserving the latest stream info and
+  // in-flight Starboard samples.
   void Reset();
-  // Takes the samples of the next write to Starboard out of those that wait:
-  // at most `max_count`, and all of one stream info, as Starboard takes no
-  // change of the stream inside a write. `infos` gets one info for each, in
-  // the order in which the guest wrote them. The stream keeps each sample
-  // until Starboard gives it back: DeallocateSample(). The stream infos
-  // of `infos` point into this stream: they are good until the next call of
-  // a function of it that is not const. Nothing if no sample waits.
+
+  // Moves up to `max_count` pending samples sharing the same stream info into
+  // `infos` and retains them until DeallocateSample(). Returned pointers into
+  // `runs_` remain valid until the next mutating call.
   void TakeSamples(size_t max_count, std::vector<SbPlayerSampleInfo>* infos);
-  // Starboard gives back a sample whose bytes are at `sample_buffer`: it
-  // says no more of the sample than that. False if the stream has given
-  // Starboard no such sample, or has got them all back.
+
+  // Releases one in-flight sample for `sample_buffer`. Returns false if not
+  // owned by this stream.
   bool DeallocateSample(const void* sample_buffer);
 
  private:
-  // Samples that the guest wrote while the player had one stream info, in
-  // the order in which it wrote them. Starboard has not been given them.
+  // Consecutive queued samples sharing a single stream info.
   struct Run {
     StreamInfo stream_info;
     base::circular_deque<std::unique_ptr<SampleInfo>> samples;
   };
 
-  // The samples of one buffer that Starboard was given. Most of the time
-  // there is one. There are more if the guest writes a buffer again before
-  // Starboard has given it back, as after a seek. Starboard does not say
-  // which of them it gives back, so they all stay until it has given back as
-  // many as it was given.
+  // In-flight samples sharing the same buffer address (e.g., if resubmitted
+  // after a seek before Starboard deallocates the earlier write). Because
+  // Starboard identifies deallocations only by buffer address, all entries
+  // stay alive until every write for that address has been returned.
   struct WrittenSamples {
     std::vector<std::unique_ptr<SampleInfo>> samples;
     size_t returned_count = 0;
   };
 
-  // Never empty. The last run has the stream info that the player has now:
-  // a sample that is added goes to it, and a new stream info makes a new
-  // one. Starboard is given the samples of the first run, so each sample
-  // goes to it with the stream info that the player had when the sample was
-  // added.
+  // Always non-empty. New samples append to back(); TakeSamples() drains
+  // front().
   base::circular_deque<Run> runs_;
-  // ReachEndOfStream() was called, and Reset() was not since.
   bool has_eos_ = false;
-  // The samples that Starboard has, by the address of their bytes, which is
-  // how it names a sample when it gives it back.
+  // Keyed by sample buffer address as returned in OnSbDeallocateSample().
   std::unordered_map<const void*, WrittenSamples> written_samples_;
 };
 
-// A player of player.widl: an SbPlayer, the samples that it has still to
-// play, and the callbacks of the guest. The env of the instance owns it, as
-// a resource: create() gives it to the env, and destroy() removes it.
+// Wraps an SbPlayer as a WasmResource. Queues guest-written samples (backed by
+// a BufferStore) and feeds Starboard when its decoders request data.
 //
-// The guest writes samples ahead of time, each with a buffer of the player's
-// buffer store, which has its bytes. They wait in the player, audio and
-// video apart, and the player gives them to Starboard when its decoders ask:
-// the guest is not asked.
+// Threading: all non-static methods run on the instance thread without a lock.
+// Starboard callbacks (and PlayerRegistry bounds updates from the web player
+// thread) post back to `task_runner_`; only `has_error_` is atomic.
 //
-// Every function of the player runs on one thread, the thread of the Wasm
-// instance: the imports, and the Handle*() and Run*() functions. Starboard
-// calls back on its own threads, and the OnSb*() functions do nothing there
-// but post a Handle*() or Run*() function to the instance's thread, as
-// DrmSystem does. So the player needs no lock. The one member that a thread
-// of Starboard writes is `has_error_`, which is atomic. The player registry
-// calls OnWebPlayerBoundsChanged() on the thread of a web player, and it
-// does the same there: it posts itself to the instance's thread.
-//
-// A player that the guest makes with a video surface id is paired with the
-// web player of the <video> element that has the same id, through the
-// player registry: the player is a HostPlayerClient. It tells the web
-// player the size of its video, and whether it plays and can be heard, and
-// the web player tells it where the video is: from then on the guest does
-// not place the player.
-//
-// The video surface id 0 is no surface. A player of media that has video
-// can't have it: the constructor makes no player for it. A player of media
-// that has no video can: it is then paired with nothing.
+// If `video_surface_id` is non-zero, registers with PlayerRegistry to pair
+// with the matching <video> web player (reporting playback state and receiving
+// bounds, which override guest SetBounds() once received). `video_surface_id`
+// must be non-zero when video is present.
 class Player final : public WasmResource,
                      public PlayerRegistry::HostPlayerClient {
  public:
   static constexpr WasmResourceType kType = WasmResourceType::kPlayer;
 
-  // The output mode that the platform prefers for a playback, as
-  // get_preferred_output_mode() of player.widl has it. `sb_drm_system` is
-  // kSbDrmSystemInvalid if the stream has no encrypted parts.
-  // COBALT_PLAYER_OUTPUT_MODE_INVALID if the codec of both stream infos is
-  // NONE, or if the codec of one is not a codec of the enum.
+  // Returns COBALT_PLAYER_OUTPUT_MODE_INVALID if neither audio nor video has a
+  // valid codec.
   static CobaltPlayerOutputMode GetPreferredOutputMode(
       SbDrmSystem sb_drm_system,
       const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
       const guest::CobaltMediaVideoStreamInfo& video_stream_info,
       CobaltPlayerOutputMode output_mode);
 
-  // Asks Starboard for a player. `env` is not null, and `store` is a buffer
-  // store of that env, and not null. `sb_drm_system` is kSbDrmSystemInvalid
-  // if the stream has no encrypted parts. `video_surface_id` is the one of
-  // create() of player.widl: any number, but not 0 if the media has video,
-  // which is_valid() says. `output_mode` is punch-out, the one that the
-  // first version has: the caller has checked it.
-  // `experimental_features` are those that Starboard makes the player with:
-  // they are the guest's, and are read only in the constructor. The
-  // constructor reads the strings and the arrays of the guest here. If one
-  // is not in the guest's memory, that is a fault: `env` is null from then
-  // on, no player is made, and is_valid() is false. If is_valid() is true,
-  // `env` is not null, and the caller gives the object to that env at once,
-  // with AddResource().
+  // Creates an SbPlayer. `output_mode` must already be validated as punch-out.
+  // Reads guest strings/arrays during construction; if any read faults `env`
+  // or SbPlayer creation fails, is_valid() is false. Otherwise register with
+  // `env->AddResource()`.
   Player(const WasmEnvPtr& env,
          base::WeakPtr<BufferStore> store,
          SbDrmSystem sb_drm_system,
@@ -197,68 +143,49 @@ class Player final : public WasmResource,
          CobaltPlayerDecoderStatusCallback decoder_status_callback,
          CobaltPlayerStatusCallback status_callback,
          CobaltPlayerErrorCallback error_callback);
-  // Destroys the SbPlayer: no callback of Starboard comes after that.
   ~Player() override;
 
-  // Whether the player can play: Starboard made it, it is not destroyed, and
-  // it has had no error.
   bool is_valid() const { return SbPlayerIsValid(sb_player_) && !has_error_; }
 
-  // The imports of player.widl for a player, one for one. Each checks what
-  // the guest gave, and calls Starboard. One that can't do what it is asked
-  // does nothing, and so does each of them if is_valid() is false.
+  // Starboard player operations (no-ops when is_valid() is false).
   void Seek(int64_t seek_to_timestamp);
   void UpdateAudioStreamInfo(
       const guest::CobaltMediaAudioStreamInfo& stream_info);
   void UpdateVideoStreamInfo(
       const guest::CobaltMediaVideoStreamInfo& stream_info);
-  // A sample that can't be written is an error of the player, and the
-  // samples after it are not looked at.
+  // Reports a player error and stops on the first invalid sample.
   void WriteAudioSamples(
       base::span<const guest::CobaltPlayerAudioSample> samples);
   void WriteVideoSamples(
       base::span<const guest::CobaltPlayerVideoSample> samples);
   void WriteEndOfStream(CobaltMediaType media_type);
-  // Nothing once the web player has said where the video is: it places the
-  // player from then on.
+  // Ignored once the paired web player has supplied bounds.
   void SetBounds(int32_t z_index,
                  int32_t x,
                  int32_t y,
                  int32_t width,
                  int32_t height);
-  // A rate outside 0 to 16, and a volume outside 0 to 1, count as the
-  // nearest number inside. A rate or a volume that is not a number (NaN)
-  // changes nothing, and SetPlaybackRate() is then false.
+  // Clamps rate to [0, 16] and volume to [0, 1]; ignores NaN.
   bool SetPlaybackRate(double playback_rate);
   void SetVolume(double volume);
-  // An info of zeros if is_valid() is false.
+  // Fills `info` with zeros if is_valid() is false.
   void GetInfo(CobaltPlayerInfo* info);
 
  private:
-  // WasmResource: the instance ends. The SbPlayer is destroyed here, and not
-  // only in the destructor, so that it is gone before the env destroys a DRM
-  // system.
+  // WasmResource: destroys SbPlayer early so it tears down before DrmSystem.
   void OnWasmEnvShutdown() override;
 
-  // PlayerRegistry::HostPlayerClient: the web player says where the
-  // video is. The registry calls it on any thread: on another thread than
-  // that of the instance, it only posts itself to that thread.
+  // PlayerRegistry::HostPlayerClient: may be called on any thread.
   void OnWebPlayerBoundsChanged(const WasmPlayerBounds& bounds) override;
 
-  // Tells the web player the state of the player as it is now. Nothing if
-  // the player can't play, or is paired with nothing.
   void PublishPlayerState();
-
   void DestroySbPlayer();
 
-  // Gives Starboard the next samples that wait, or the end of the stream,
-  // for each stream for which Starboard has asked for data and has got none
-  // since.
+  // Feeds pending samples or EOS to any stream awaiting data from Starboard.
   void WritePendingSamples();
 
-  // The callbacks of Starboard, on its threads. `context` is the Player.
-  // Each posts the function of the same name below to the instance's thread.
-  // OnSbPlayerError() also sets `has_error_`, and they do nothing else.
+  // Starboard callbacks (arbitrary threads). Post to `task_runner_`;
+  // OnSbPlayerError() also sets `has_error_`.
   static void OnSbDecoderStatus(SbPlayer sb_player,
                                 void* context,
                                 SbMediaType type,
@@ -276,76 +203,50 @@ class Player final : public WasmResource,
                                    void* context,
                                    const void* sample_buffer);
 
-  // On the instance's thread, from a task that a callback of Starboard
-  // posted.
+  // Instance-thread handlers. Guest callbacks in RunStatus()/RunError() may
+  // destroy `this`, so no member may be touched after Run().
   void HandleDecoderStatus(SbMediaType type, int ticket);
   void HandleDeallocateSample(const void* sample_buffer);
-  // Each runs a callback of the guest. The guest can destroy the player in
-  // it, so nothing of `this` is used after the callback has run.
   void RunStatus(SbPlayerState state, int ticket);
   void RunError(SbPlayerError error, const std::string& message);
 
-  // Tells the guest of an error that the player itself has found, with
-  // `message`, and sets `has_error_`. It posts RunError(), so the error
-  // callback of the guest runs after the import that is running has
-  // returned.
+  // Marks `has_error_` and posts RunError() so the guest callback runs after
+  // the current import returns.
   void ReportError(const std::string& message);
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
-  // The buffer store that has the bytes of the samples that the guest
-  // writes. Null from when the guest has destroyed the store.
   const base::WeakPtr<BufferStore> store_;
-  // Not used right now: the player answers its decoders by itself,
-  // and never runs it.
+  // Currently unused: Player feeds Starboard decoders directly from its queues.
   const CobaltPlayerDecoderStatusCallback decoder_status_callback_;
   const CobaltPlayerStatusCallback status_callback_;
   const CobaltPlayerErrorCallback error_callback_;
-  // Starboard's player functions. Not owned: see GetSbPlayerInterface() in
-  // player.cc.
   const raw_ptr<::media::SbPlayerInterface> sb_player_interface_;
   SbPlayer sb_player_ = kSbPlayerInvalid;
-  // The player has had an error, of Starboard or one that it found itself:
-  // it plays nothing more. Atomic, because OnSbPlayerError() sets it on a
-  // thread of Starboard. It is never false again.
+  // Latched true on any Starboard or host-detected error.
   std::atomic<bool> has_error_{false};
-  // The ticket of the last seek. A callback of Starboard with another one
-  // is of an earlier seek, and is dropped.
+  // Current seek ticket; callbacks with stale tickets are ignored.
   int ticket_ = SB_PLAYER_INITIAL_TICKET;
-  // What the web player is told. The rate and the volume are those that the
-  // guest set last, and those that Starboard makes a player with until the
-  // guest sets them. The size is that of the video stream info that the
-  // guest gave last, and 0 if the player has no video.
+  // Cached state published to the paired web player.
   double playback_rate_ = 1.0;
   double volume_ = 1.0;
   int video_width_ = 0;
   int video_height_ = 0;
-  // The web player has said where the video is: the bounds of the guest
-  // count no more.
   bool is_placed_by_web_player_ = false;
-  // Starboard has said that the player presents, and has not said since that
-  // it is at the end of its stream. The player counts as playing while this
-  // is true and its rate is above 0, and not from when it is made: a guest
-  // that wants its player paused sets the rate 0 before that. A player that
-  // prerolls after a seek still counts as playing. One that is at the end of
-  // its stream does not, until it presents again after a seek.
+  // True from kSbPlayerStatePresenting until kSbPlayerStateEndOfStream (stays
+  // true across preroll after a seek). Combined with `playback_rate_ > 0` to
+  // report playing state to the web player.
   bool has_presented_ = false;
-  // The audio and the video stream of the player. The constructor makes one
-  // when it has made the SbPlayer, if the stream info of create() has a
-  // codec, and it is there until the SbPlayer is destroyed: no stream comes
-  // or goes in between.
+  // Present iff the player was created with that track; fixed for the
+  // SbPlayer's lifetime.
   std::optional<PlayerStream<AudioStreamInfo, AudioSampleInfo>> audio_stream_;
   std::optional<PlayerStream<VideoStreamInfo, VideoSampleInfo>> video_stream_;
-  // Starboard has asked for data of the media type, with the ticket of the
-  // last seek, and has got none since.
+  // Set when Starboard requests data for the current seek ticket.
   bool audio_needs_data_ = false;
   bool video_needs_data_ = false;
-  // The most samples of the media type that Starboard takes in one write.
-  // At least 1: a write has a sample.
   size_t audio_max_samples_per_write_ = 1;
   size_t video_max_samples_per_write_ = 1;
-  // Set before the SbPlayer is made, and the same from then on: a callback
-  // of Starboard copies it on its own thread. A weak pointer may be copied
-  // on any thread. The factory may not be asked for one there.
+  // Initialized before SbPlayerCreate() so Starboard and registry threads can
+  // safely copy it (WeakPtrFactory::GetWeakPtr() is not thread-safe).
   base::WeakPtr<Player> weak_this_;
   base::WeakPtrFactory<Player> weak_factory_{this};
 };

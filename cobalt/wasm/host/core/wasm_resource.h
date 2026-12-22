@@ -19,47 +19,40 @@
 
 namespace cobalt::wasm {
 
-// The classes of resources. Each class that is derived from WasmResource has
-// one value here.
+// Concrete resource types stored in WasmEnv's handle table.
 enum class WasmResourceType : uint16_t {
-  kUnknown = 0,  // Not the type of a class: no resource has it.
+  kUnknown = 0,
   kSystemTimer = 1,
   kDrmSystem = 2,
   kBufferStore = 3,
   kPlayer = 4,
 };
 
-// Something that host code creates for an instance, and that the guest names
-// by a handle (`Handle` of runtime.widl): a timer, for example. The env of
-// the instance owns it (WasmEnv::AddResource), and destroys it when host code
-// removes it or when the instance ends. It is created, used and destroyed on
-// the instance's thread.
-//
-// A resource MUST NOT keep a WasmEnv* or a WasmEnv&. It keeps a WasmEnvPtr,
-// which is null when the instance ends.
+// Base class for host objects owned by a WasmEnv and referenced from the guest
+// by an opaque handle. Created, used, and destroyed on the instance thread.
+// Subclasses must hold a WasmEnvPtr (not a raw WasmEnv* or WasmEnv&) because
+// the env may fault before resources are destroyed.
 class WasmResource {
  public:
   WasmResource(const WasmResource&) = delete;
   WasmResource& operator=(const WasmResource&) = delete;
   virtual ~WasmResource();
 
-  // The handle that the env gave it. 0 until the env has it.
+  // Assigned by WasmEnv::AddResource(); 0 before registration.
   uint32_t handle() const { return handle_; }
 
   WasmResourceType type() const { return type_; }
 
  protected:
-  // `type` is the value of the class. It is not kUnknown.
+  // `type` must not be kUnknown.
   explicit WasmResource(WasmResourceType type);
 
  private:
   friend class WasmEnv;
 
-  // The instance is dead or gone, and the env is about to destroy this
-  // resource. The env calls it once, on every resource of the instance
-  // before any of them is destroyed. Every WasmEnvPtr to the instance is
-  // null already. A class overrides it to let go of what it must not have
-  // when another resource is destroyed.
+  // Called once on all live resources before any are destroyed during env
+  // shutdown (with all WasmEnvPtrs already invalidated). Override to break
+  // cross-resource references or stop async work before destruction.
   virtual void OnWasmEnvShutdown() {}
 
   const WasmResourceType type_;

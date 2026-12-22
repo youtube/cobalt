@@ -18,18 +18,17 @@
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.
 
-// What every interface shares, and the functions that carry callback
-// arguments between host and guest.
+// Shared types and runtime helpers for host/guest callback and payload
+// passing.
 
 pub const COBALT_RUNTIME_ABI_VERSION_MAJOR: u32 = 0;
 pub const COBALT_RUNTIME_ABI_VERSION_MINOR: u32 = 1;
 
-// The most parameters that a callback passes as Wasm values.
+// Maximum number of callback parameters passed directly as Wasm values.
 pub const COBALT_RUNTIME_MAX_CALLBACK_PARAMS: u32 = 5;
 
-// Names something that the host keeps for the instance, such as a timer. The
-// host gives a handle, and the guest passes it back. It is never 0.
+// Opaque non-zero handle identifying a host-owned resource for this instance.
 pub type CobaltRuntimeHandle = u32;
 
-// Not the handle of anything.
+// Sentinel value representing no resource.
 pub const COBALT_RUNTIME_INVALID_HANDLE: u32 = 0;

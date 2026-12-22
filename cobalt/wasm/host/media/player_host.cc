@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The host code of the interface `player` (idl/player.widl): the functions
-// of its imports, which gen/host/player_host.h declares. Each finds the
-// Player of the guest's handle, and calls the function of the same name on
-// it: the calls of Starboard are in player.cc.
+// Host implementations of the `player` interface. Invalid handles are no-ops.
 
 #include "cobalt/wasm/gen/host/player_host.h"
 
@@ -39,8 +36,6 @@ namespace cobalt::wasm {
 
 namespace {
 
-// The player with `player_handle`, or null: the guest can give any number.
-// An import with a handle that is not one of a player does nothing.
 Player* GetPlayer(const WasmEnvPtr& env, CobaltRuntimeHandle player_handle) {
   auto* player =
       static_cast<Player*>(env->GetResource(player_handle, Player::kType));
@@ -51,10 +46,6 @@ Player* GetPlayer(const WasmEnvPtr& env, CobaltRuntimeHandle player_handle) {
 
 }  // namespace
 
-// The env owns the player. 0 if a handle is not what it has to be, if the
-// platform can't make the player, or if the constructor of the player found
-// that what the guest gave is not in its memory, which is a fault: the object
-// is destroyed here.
 CobaltRuntimeHandle cobalt_player_create(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle store_handle,
@@ -73,7 +64,8 @@ CobaltRuntimeHandle cobalt_player_create(
   if (!store) {
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
-  // 0 is no DRM system. Another handle has to be one of a DRM system.
+  // COBALT_RUNTIME_INVALID_HANDLE means clear playback; any other handle must
+  // resolve to a valid DrmSystem.
   SbDrmSystem sb_drm_system = kSbDrmSystemInvalid;
   if (drm_system_handle != COBALT_RUNTIME_INVALID_HANDLE) {
     sb_drm_system = DrmSystem::GetSbDrmSystem(*env, drm_system_handle);
@@ -95,20 +87,16 @@ CobaltRuntimeHandle cobalt_player_create(
   if (!player->is_valid()) {
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
-  // `env` is not null here: a player is valid only if the instance was alive
-  // after the last read of the guest's data.
+  // Safe: Player::is_valid() guarantees `env` did not fault during creation.
   return env->AddResource(std::move(player));
 }
 
-// INVALID if `drm_system_handle` is not 0 and not the handle of a DRM system,
-// or if the stream infos are not those of a playback.
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle drm_system_handle,
     const guest::CobaltMediaAudioStreamInfo& audio_stream_info,
     const guest::CobaltMediaVideoStreamInfo& video_stream_info,
     CobaltPlayerOutputMode output_mode) {
-  // 0 is no DRM system. Another handle has to be one of a DRM system.
   SbDrmSystem sb_drm_system = kSbDrmSystemInvalid;
   if (drm_system_handle != COBALT_RUNTIME_INVALID_HANDLE) {
     sb_drm_system = DrmSystem::GetSbDrmSystem(*env, drm_system_handle);
@@ -122,7 +110,6 @@ CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
                                         video_stream_info, output_mode);
 }
 
-// Does nothing if `player_handle` is not the handle of a player.
 void cobalt_player_destroy(const WasmEnvPtr& env,
                            CobaltRuntimeHandle player_handle) {
   env->RemoveResource(player_handle, Player::kType);
@@ -215,7 +202,6 @@ void cobalt_player_set_volume(const WasmEnvPtr& env,
   }
 }
 
-// `info` is left as it is if `player_handle` is not the handle of a player.
 void cobalt_player_get_info(const WasmEnvPtr& env,
                             CobaltRuntimeHandle player_handle,
                             CobaltPlayerInfo* info) {

@@ -46,8 +46,7 @@ CobaltWasmContext::CobaltWasmContext(ExecutionContext& context)
       ExecutionContextLifecycleObserver(&context) {}
 
 CobaltWasmContext::~CobaltWasmContext() {
-  // ContextDestroyed() has destroyed the env, before the context, which owns
-  // this object, could be collected.
+  // ContextDestroyed() clears `env_` before Oilpan collects this supplement.
   DCHECK(!env_);
 }
 
@@ -60,11 +59,8 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
                                      "The execution context is destroyed.");
     return nullptr;
   }
-  // Null if the thread has an env already: one whose instantiation is in
-  // progress, or one whose instance runs or is dead. `env_` is set only to a
-  // new env: a second call must not destroy the env of the first one, whose
-  // instance can be running. After an instantiation that failed the thread
-  // has none, and script can try again.
+  // Fails if this thread already has a live, instantiating, or faulted env
+  // (without disturbing an existing `env_`).
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env =
       cobalt::wasm::V8WasmEnv::Create(
           script_state->GetContext(),
@@ -82,8 +78,7 @@ cobalt::wasm::V8WasmEnv* CobaltWasmContext::CreateEnv(
 }
 
 void CobaltWasmContext::DestroyEnv() {
-  // Moved out first: destroying the env makes every WasmEnvPtr to it null,
-  // and host code can react to that.
+  // Move out before destroying so `env_` is already null during env teardown.
   std::unique_ptr<cobalt::wasm::V8WasmEnv> env = std::move(env_);
 }
 

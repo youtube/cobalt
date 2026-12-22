@@ -41,18 +41,12 @@ namespace blink {
 
 namespace {
 
-// Import namespaces that start with this are reserved for the Cobalt Wasm
-// IDL (R14.2 of cobalt/wasm/cobalt_wasm_idl_spec.md).
+// Namespace prefix reserved for Cobalt Wasm host imports.
 constexpr std::string_view kReservedPrefix = "cobalt_";
 
-// A new import object, with no prototype, that has the imports of the page:
-// the enumerable properties of `import_object` with a string as their name,
-// its own and inherited ones. Each is read once, here. Returns nothing, with
-// an exception pending, if reading one throws, or if a name is reserved.
-//
-// The imports of the page are copied, so that the object that gets the
-// functions of the Cobalt imports never reaches script: a getter of
-// `import_object` runs with `import_object` as its receiver.
+// Copies enumerable string-keyed properties (own and inherited) from
+// `import_object` into a fresh null-prototype object so Cobalt's import
+// bindings are never exposed to script getters. Throws on `cobalt_*` keys.
 v8::MaybeLocal<v8::Object> CopyImportObject(
     v8::Local<v8::Context> context,
     v8::Local<v8::Object> import_object) {
@@ -98,9 +92,7 @@ v8::MaybeLocal<v8::Object> CopyImportObject(
                          values.data(), names.size());
 }
 
-// Calls WebAssembly.instantiate(source, imports) of the context, and
-// returns its promise. Returns nothing, with an exception pending, if the
-// call throws. V8 has no C++ function that instantiates a module.
+// Delegates to JS WebAssembly.instantiate() (V8 exposes no C++ equivalent).
 v8::MaybeLocal<v8::Promise> CallWebAssemblyInstantiate(
     v8::Local<v8::Context> context,
     v8::Local<v8::Value> source,
@@ -135,8 +127,7 @@ v8::MaybeLocal<v8::Promise> CallWebAssemblyInstantiate(
     return {};
   }
   if (!result->IsPromise()) {
-    // Only a WebAssembly.instantiate that script has replaced gives
-    // something else.
+    // Possible if script monkey-patched WebAssembly.instantiate.
     V8ThrowException::ThrowTypeError(
         isolate, "WebAssembly.instantiate did not return a promise.");
     return {};
@@ -144,10 +135,8 @@ v8::MaybeLocal<v8::Promise> CallWebAssemblyInstantiate(
   return result.As<v8::Promise>();
 }
 
-// The WebAssembly.Instance in `result`, which is what
-// WebAssembly.instantiate() resolves with: {module, instance} for the bytes
-// of a module, and the instance itself for a WebAssembly.Module. Returns
-// nothing if there is none.
+// Extracts the WebAssembly.Instance from WebAssembly.instantiate()'s result
+// (either `{module, instance}` for bytes or the instance itself for a Module).
 v8::MaybeLocal<v8::Object> InstanceOf(v8::Local<v8::Context> context,
                                       v8::Local<v8::Value> result) {
   v8::Isolate* isolate = context->GetIsolate();
@@ -156,7 +145,7 @@ v8::MaybeLocal<v8::Object> InstanceOf(v8::Local<v8::Context> context,
   }
   v8::TryCatch try_catch(isolate);
   v8::Local<v8::Value> instance = result;
-  // Only a property of the object itself counts: an instance has none.
+  // Check own property only so a prototype getter cannot spoof `instance`.
   v8::Local<v8::String> name = V8AtomicString(isolate, "instance");
   if (result.As<v8::Object>()->HasOwnProperty(context, name).FromMaybe(false) &&
       !result.As<v8::Object>()->Get(context, name).ToLocal(&instance)) {
@@ -168,8 +157,8 @@ v8::MaybeLocal<v8::Object> InstanceOf(v8::Local<v8::Context> context,
   return instance.As<v8::Object>();
 }
 
-// V8 has instantiated the module. Attaches the instance to the env, and
-// passes the result on. Script gets the instance only after this.
+// Promise fulfillment reaction: attaches the instantiated Wasm instance to
+// V8WasmEnv before resolving to script.
 class OnInstantiated final
     : public ThenCallable<IDLAny, OnInstantiated, IDLAny> {
  public:
@@ -179,7 +168,6 @@ class OnInstantiated final
   ScriptValue React(ScriptState* script_state, ScriptValue result) {
     v8::Isolate* isolate = script_state->GetIsolate();
     std::string error;
-    // The env is gone if the context was destroyed in the meantime.
     cobalt::wasm::V8WasmEnv* env = wasm_context_->env();
     v8::Local<v8::Object> instance;
     if (!env) {
@@ -205,8 +193,7 @@ class OnInstantiated final
   Member<CobaltWasmContext> wasm_context_;
 };
 
-// V8 could not compile or instantiate the module. Destroys the env, and
-// passes the error on.
+// Promise rejection reaction: destroys the pending env and rethrows `reason`.
 class OnInstantiateFailed final
     : public ThenCallable<IDLAny, OnInstantiateFailed, IDLAny> {
  public:
@@ -235,18 +222,16 @@ ScriptPromise<IDLAny> Instantiate(ScriptState* script_state,
                                   ExceptionState& exception_state) {
   v8::Isolate* isolate = script_state->GetIsolate();
   v8::Local<v8::Context> context = script_state->GetContext();
-  // Every failure below is an exception of V8. This passes it to
-  // `exception_state`, and the bindings make a rejected promise of it.
+  // Propagate V8 exceptions to `exception_state` so bindings reject the
+  // returned promise.
   TryRethrowScope rethrow_scope(isolate, exception_state);
 
-  // The imports of the page. This can run script, so it comes before the env
-  // exists.
+  // Copy page imports before creating the env because getters may run script.
   v8::Local<v8::Object> imports;
   if (!CopyImportObject(context, import_object).ToLocal(&imports)) {
     return EmptyPromise();
   }
 
-  // 1. The env. It throws if the thread has an env already.
   CobaltWasmContext& wasm_context =
       CobaltWasmContext::From(*ExecutionContext::From(script_state));
   cobalt::wasm::V8WasmEnv* env = wasm_context.CreateEnv(script_state);
@@ -254,7 +239,6 @@ ScriptPromise<IDLAny> Instantiate(ScriptState* script_state,
     return EmptyPromise();
   }
 
-  // 2. The Cobalt imports, and the instantiation by V8.
   v8::Local<v8::Promise> promise;
   if (!env->AddImports(imports) ||
       !CallWebAssemblyInstantiate(context, source.V8Value(), imports)
@@ -263,16 +247,14 @@ ScriptPromise<IDLAny> Instantiate(ScriptState* script_state,
     return EmptyPromise();
   }
 
-  // 3. When V8 is done, the env attaches the instance: before script gets
-  // the instance, because the promise that is returned here settles after
-  // that.
+  // Chain Attach() before returning so script only receives an attached
+  // instance.
   ScriptPromise<IDLAny> result =
       ScriptPromise<IDLAny>::FromV8Promise(isolate, promise)
           .Then(script_state,
                 MakeGarbageCollected<OnInstantiated>(&wasm_context),
                 MakeGarbageCollected<OnInstantiateFailed>(&wasm_context));
   if (result.IsEmpty()) {
-    // then() has thrown before it took the two reactions.
     wasm_context.DestroyEnv();
   }
   return result;

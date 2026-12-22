@@ -23,18 +23,14 @@
 
 namespace cobalt::wasm {
 
-// A timer of system.widl. The env of the instance owns it, as a resource:
-// set_timer() gives it to the env, and cancel_timer() removes it. A timer
-// that runs once is removed from a task of its own, after it has run.
+// Guest timer resource owned by WasmEnv. One-shot timers post their own
+// removal after firing; repeating timers run until cancelled or env shutdown.
 class Timer final : public WasmResource {
  public:
   static constexpr WasmResourceType kType = WasmResourceType::kSystemTimer;
 
-  // Starts the timer. `callback` runs from a task on the instance's thread
-  // when `delay` has passed: once, or with `repeat` again and again, until
-  // the timer is cancelled. `env` is the instance of the timer, and is not
-  // null. The caller gives the timer to that env at once, with
-  // AddResource().
+  // Starts the timer on `env->task_runner()`. Register immediately with
+  // `env->AddResource()`.
   Timer(const WasmEnvPtr& env,
         base::TimeDelta delay,
         bool repeat,
@@ -45,20 +41,17 @@ class Timer final : public WasmResource {
   // WasmResource:
   void OnWasmEnvShutdown() override;
 
-  // Runs OnFired() after `delay_`.
   void Start();
 
-  // The delay has passed. Does nothing if the instance is dead. A timer that
-  // repeats starts again, and one that runs once posts the task that
-  // removes it from the env. Then the callback runs. `this` can be gone
-  // when the callback returns: the guest can cancel the timer in it.
+  // Fires on the instance thread. May be destroyed during `callback_.Run()` if
+  // the guest cancels the timer.
   void OnFired();
 
   const WasmEnvPtr env_;
   const base::TimeDelta delay_;
   const bool repeat_;
   const CobaltSystemTimerCallback callback_;
-  // Also for a timer that repeats: OnFired() starts it again.
+  // Also used for repeating timers by restarting in OnFired().
   base::OneShotTimer timer_;
 };
 

@@ -30,8 +30,7 @@ namespace cobalt::wasm {
 
 namespace {
 
-// Gives the ticket of a call that has an answer, which is `next_ticket`, and
-// sets `next_ticket` to the one after it: 0 after the last one, and so never
+// Returns the next non-negative ticket, wrapping to 0 to avoid
 // COBALT_DRM_TICKET_INVALID.
 int32_t NextTicket(int32_t& next_ticket) {
   const int32_t ticket = next_ticket;
@@ -67,7 +66,7 @@ DrmSystem::DrmSystem(
           std::move(server_certificate_updated_callback)),
       session_closed_callback_(std::move(session_closed_callback)) {
   weak_this_ = weak_factory_.GetWeakPtr();
-  // Last: Starboard can call back before this returns.
+  // Must be last: Starboard may invoke callbacks before returning.
   sb_drm_system_ = SbDrmCreateSystem(
       key_system.c_str(), this, &DrmSystem::OnSbSessionUpdateRequest,
       &DrmSystem::OnSbSessionUpdated, &DrmSystem::OnSbSessionKeyStatusesChanged,
@@ -76,23 +75,14 @@ DrmSystem::DrmSystem(
 
 DrmSystem::~DrmSystem() {
   if (is_valid()) {
-    // No callback of Starboard runs after this. The tasks that they have
-    // posted do nothing: `weak_factory_` is destroyed next.
+    // Waits for in-flight Starboard callbacks; `weak_factory_` cancels any
+    // posted tasks.
     SbDrmDestroySystem(sb_drm_system_);
   }
 }
 
-// The functions below call Starboard for the imports of the guest.
-//
-// Starboard can answer a call before the call returns, on this thread, or
-// later on another thread. Both are handled in the same way: the callback of
-// Starboard, one of the OnSb functions, does not run the guest's callback. It
-// posts it to the instance's thread, where it runs from a task of its own,
-// after the import has returned.
-//
-// Starboard takes the size of an array as an int. The memory of a guest is
-// smaller than 2 GiB (R14.1 of cobalt/wasm/cobalt_wasm_idl_spec.md), so the
-// size of an array of the guest is an int.
+// Guest spans are bounded by WasmEnv::kMaxGuestMemorySize (< 2 GiB), so casts
+// to Starboard `int` sizes cannot overflow.
 
 int32_t DrmSystem::GenerateSessionUpdateRequest(
     std::string_view init_data_type,
@@ -104,7 +94,6 @@ int32_t DrmSystem::GenerateSessionUpdateRequest(
   }
   const std::string c_init_data_type = ToCString(init_data_type);
   const int32_t ticket = NextTicket(next_ticket_);
-  // The answer is posted to the instance's thread: OnSbSessionUpdateRequest().
   SbDrmGenerateSessionUpdateRequest(
       sb_drm_system_, ticket, c_init_data_type.c_str(),
       initialization_data.data(), static_cast<int>(initialization_data.size()));
@@ -118,7 +107,6 @@ int32_t DrmSystem::UpdateSession(base::span<const uint8_t> key,
     return COBALT_DRM_TICKET_INVALID;
   }
   const int32_t ticket = NextTicket(next_ticket_);
-  // The answer is posted to the instance's thread: OnSbSessionUpdated().
   SbDrmUpdateSession(sb_drm_system_, ticket, key.data(),
                      static_cast<int>(key.size()), session_id.data(),
                      static_cast<int>(session_id.size()));
@@ -151,8 +139,6 @@ int32_t DrmSystem::UpdateServerCertificate(
     return COBALT_DRM_TICKET_INVALID;
   }
   const int32_t ticket = NextTicket(next_ticket_);
-  // The answer is posted to the instance's thread:
-  // OnSbServerCertificateUpdated().
   SbDrmUpdateServerCertificate(sb_drm_system_, ticket, certificate.data(),
                                static_cast<int>(certificate.size()));
   return ticket;
@@ -162,10 +148,10 @@ int32_t DrmSystem::GetMetrics(base::span<uint8_t> metrics) {
   int size = 0;
   const void* data = SbDrmGetMetrics(sb_drm_system_, &size);
   if (!data || size < 0) {
-    return -1;  // The DRM system has no metrics, or can't get them.
+    return -1;
   }
-  // Written only if all of it fits: the guest then asks again, with a
-  // buffer of the size that this gives.
+  // Copy only if the full metrics fit; otherwise the guest retries using the
+  // returned size.
   if (size > 0 && static_cast<size_t>(size) <= metrics.size()) {
     memcpy(metrics.data(), data, static_cast<size_t>(size));
   }
@@ -224,7 +210,6 @@ void DrmSystem::OnSbSessionKeyStatusesChanged(
   std::vector<SbDrmKeyId> key_ids_copy;
   std::vector<CobaltDrmKeyStatus> key_statuses_copy;
   if (key_ids && key_statuses) {
-    // Starboard gives `number_of_keys` elements at each of the two.
     for (int i = 0; i < number_of_keys; ++i) {
       key_ids_copy.push_back(key_ids[i]);
       key_statuses_copy.push_back(
@@ -263,10 +248,6 @@ void DrmSystem::OnSbSessionClosed(SbDrmSystem sb_drm_system,
                                 FromSbBytes(session_id, session_id_size)));
 }
 
-// In each Run function, the guest can destroy the DRM system in the callback,
-// and with it the callback that is running: Run() keeps what it needs of the
-// callback by itself. Nothing of `this` is used after it.
-
 void DrmSystem::RunSessionUpdateRequest(
     int32_t ticket,
     CobaltDrmStatus status,
@@ -291,7 +272,6 @@ void DrmSystem::RunSessionKeyStatusesChanged(
     const std::vector<uint8_t>& session_id,
     const std::vector<SbDrmKeyId>& key_ids,
     const std::vector<CobaltDrmKeyStatus>& key_statuses) {
-  // The key ids of `keys` are in `key_ids`, which the task owns.
   std::vector<CobaltDrmKeyInfo> keys;
   keys.reserve(key_ids.size());
   for (size_t i = 0; i < key_ids.size(); ++i) {

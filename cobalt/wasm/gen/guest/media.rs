@@ -17,18 +17,18 @@
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.
 
-// The media definitions that the decoder and the player interfaces share, and
-// what the device can play. It follows starboard/media.h.
+// Shared media types and device capability queries, following
+// starboard/media.h.
 
 use crate::media_glue;
 
-// Value used when the resolution of a video is not known.
+// Sentinel for an unknown video resolution dimension.
 pub const COBALT_MEDIA_VIDEO_RESOLUTION_DIMENSION_INVALID: i32 = 0;
 
-// Value used when the bits per pixel of a video are not known.
+// Sentinel for unknown video bits per pixel.
 pub const COBALT_MEDIA_BITS_PER_PIXEL_INVALID: i32 = 0;
 
-// Types of media component streams.
+// Media elementary stream types.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaType(pub u32);
@@ -38,7 +38,7 @@ impl CobaltMediaType {
     pub const VIDEO: Self = Self(1);
 }
 
-// Types of video elementary streams that could be supported.
+// Supported video codecs.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaVideoCodec(pub u32);
@@ -56,7 +56,7 @@ impl CobaltMediaVideoCodec {
     pub const AV2: Self = Self(9);
 }
 
-// Types of audio elementary streams that can be supported.
+// Supported audio codecs.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaAudioCodec(pub u32);
@@ -85,11 +85,11 @@ impl CobaltMediaAudioConnector {
     pub const BLUETOOTH: Self = Self(2);
     pub const BUILT_IN: Self = Self(3);
     pub const HDMI: Self = Self(4);
-    // A wired remote audio output, like a remote speaker via Ethernet.
+    // Wired remote audio output (e.g., speaker over Ethernet).
     pub const REMOTE_WIRED: Self = Self(5);
-    // A wireless remote audio output, like a remote speaker via Wi-Fi.
+    // Wireless remote audio output (e.g., speaker over Wi-Fi).
     pub const REMOTE_WIRELESS: Self = Self(6);
-    // A remote audio output that is none of the other types.
+    // Other remote audio output.
     pub const REMOTE_OTHER: Self = Self(7);
     pub const SPDIF: Self = Self(8);
     pub const USB: Self = Self(9);
@@ -124,24 +124,20 @@ impl CobaltMediaAudioSampleType {
     pub const FLOAT32: Self = Self(1);
 }
 
-// Possible audio frame storage types.
+// Possible audio frame storage layouts.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaAudioFrameStorageType(pub u32);
 
 impl CobaltMediaAudioFrameStorageType {
-    // The samples of all channels are in one buffer, those of one timestamp
-    // one after another: "L0 R0 L1 R1 L2 R2 ...".
+    // All channels interleaved in one buffer: "L0 R0 L1 R1 ...".
     pub const INTERLEAVED: Self = Self(0);
-    // The samples of each channel are in a buffer of their own:
-    // "L0 L1 L2 ..." and "R0 R1 R2 ...".
+    // Each channel in its own buffer: "L0 L1 ..." and "R0 R1 ...".
     pub const PLANAR: Self = Self(1);
 }
 
-// SMPTE 2086 mastering data: the color volume of the display that was used
-// to master the video. The chromaticity coordinates are those of CIE 1931,
-// in the range [0, 1]. The luminances are in candelas per square meter, in
-// the range [0, 9999.99].
+// SMPTE 2086 mastering display color volume. Chromaticities are CIE 1931 in
+// [0, 1]; luminances are in cd/m^2 in [0, 9999.99].
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltMediaMasteringMetadata {
@@ -157,8 +153,8 @@ pub struct CobaltMediaMasteringMetadata {
     pub luminance_min: f32,
 }
 
-// The values from 0 to 255 are those of Table E-3, Colour Primaries, of the
-// H.264 specification. The values from 1000 are specific to Chrome.
+// Values 0..255 follow H.264 Table E-3 (Colour Primaries); 1000+ are
+// Chrome-specific.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaPrimaryId(pub u32);
@@ -182,8 +178,8 @@ impl CobaltMediaPrimaryId {
     pub const CUSTOM: Self = Self(1002);
 }
 
-// The values from 0 to 255 are those of Table E-4, Transfer Characteristics,
-// of the H.264 specification. The values from 1000 are specific to Chrome.
+// Values 0..255 follow H.264 Table E-4 (Transfer Characteristics); 1000+ are
+// Chrome-specific.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaTransferId(pub u32);
@@ -207,18 +203,16 @@ impl CobaltMediaTransferId {
     pub const BT2020_12BIT: Self = Self(15);
     pub const SMPTE_ST2084: Self = Self(16);
     pub const SMPTE_ST428_1: Self = Self(17);
-    // Hybrid-log gamma, HLG.
+    // Hybrid-Log Gamma (HLG).
     pub const ARIB_STD_B67: Self = Self(18);
     pub const UNKNOWN: Self = Self(1000);
     pub const GAMMA24: Self = Self(1001);
-    // Decodes SMPTE 2084 content into a range from 0 to 1 that suits a display
-    // without HDR, more or less.
+    // Decodes SMPTE 2084 into [0, 1] for non-HDR displays.
     pub const SMPTE_ST2084_NON_HDR: Self = Self(1002);
     pub const CUSTOM: Self = Self(1003);
 }
 
-// The values from 0 to 255 are those of Table E-5, Matrix Coefficients, of
-// the H.264 specification.
+// Values 0..255 follow H.264 Table E-5 (Matrix Coefficients).
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaMatrixId(pub u32);
@@ -239,44 +233,41 @@ impl CobaltMediaMatrixId {
     pub const INVALID: Self = Self(255);
 }
 
-// The Range of the WebM color data.
+// WebM color value range.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltMediaRangeId(pub u32);
 
 impl CobaltMediaRangeId {
-    // Not given, or not known.
+    // Unspecified or unknown.
     pub const UNSPECIFIED: Self = Self(0);
-    // The limited range of Rec. 709: RGB values from 16 to 235.
+    // Limited Rec. 709 range (RGB 16..235).
     pub const LIMITED: Self = Self(1);
-    // The full range: RGB values from 0 to 255.
+    // Full range (RGB 0..255).
     pub const FULL: Self = Self(2);
-    // Given by the transfer id and the matrix id.
+    // Derived from transfer and matrix IDs.
     pub const DERIVED: Self = Self(3);
 }
 
-// The HDR metadata that HDR10 and the HDR formats of WebM and VP9 share, and
-// the color space.
+// Color space and HDR metadata (HDR10, WebM/VP9 HDR).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltMediaColorMetadata {
-    // The decoded bits of a channel. 0: not given.
+    // Decoded bits per channel (0 if unspecified).
     pub bits_per_channel: u32,
-    // How many pixels are removed in the Cr and Cb channels for each pixel
-    // that is kept, horizontally and vertically. For 4:2:0 both are 1.
+    // Cr/Cb chroma subsampling factors (pixels removed per kept pixel); both
+    // are 1 for 4:2:0.
     pub chroma_subsampling_horizontal: u32,
     pub chroma_subsampling_vertical: u32,
-    // The same for the Cb channel alone, in addition to the two above.
+    // Additional Cb-only subsampling on top of chroma_subsampling_*.
     pub cb_subsampling_horizontal: u32,
     pub cb_subsampling_vertical: u32,
-    // How chroma is sited. 0: unspecified, 1: left or top collocated, 2: half.
+    // Chroma siting: 0 = unspecified, 1 = left/top collocated, 2 = half.
     pub chroma_siting_horizontal: u32,
     pub chroma_siting_vertical: u32,
-    // HDR metadata: the SMPTE 2086 mastering data.
+    // SMPTE 2086 mastering display metadata.
     pub mastering_metadata: CobaltMediaMasteringMetadata,
-    // HDR metadata: the most light of one pixel (maximum content light level),
-    // and of one whole frame (maximum frame-average light level), in candelas
-    // per square meter.
+    // Max content light level and max frame-average light level (cd/m^2).
     pub max_cll: u32,
     pub max_fall: u32,
     // Color space.
@@ -284,71 +275,66 @@ pub struct CobaltMediaColorMetadata {
     pub transfer: CobaltMediaTransferId,
     pub matrix: CobaltMediaMatrixId,
     pub range: CobaltMediaRangeId,
-    // Color space: used only if `primaries` is CUSTOM. The first three rows of
-    // the 4 x 4 transform matrix, row by row. Its last row is (0, 0, 0, 1).
+    // Used only when `primaries` is CUSTOM: first three rows of the 4x4
+    // row-major transform matrix (implicit last row is [0, 0, 0, 1]).
     pub custom_primary_matrix: [f32; 12],
 }
 
-// What the decoder or the player needs to know of a video stream.
+// Video stream configuration for a player or decoder.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltMediaVideoStreamInfo<'a> {
     pub codec: CobaltMediaVideoCodec,
-    // The mime of the stream. Empty if it is not known, or if `codec` is NONE.
+    // Stream MIME type, or empty if unknown or `codec` is NONE.
     pub mime: &'a str,
-    // The most that the app will ask for, in the form of the mime parameters
-    // of can_play_mime_and_key_system(): "width=1920; height=1080;
-    // framerate=15;". The app gives no stream beyond it, so the platform can
-    // set up a cheaper pipeline. Empty if it is not known.
+    // Upper bound on stream parameters in can_play_mime_and_key_system() syntax
+    // (e.g., "width=1920; height=1080; framerate=15;") to let the platform pick
+    // a lighter pipeline. Empty if unknown.
     pub max_video_capabilities: &'a str,
-    // The size of a frame, in pixels. It changes only on a key frame.
+    // Frame dimensions in pixels; only changes on key frames.
     pub frame_width: i32,
     pub frame_height: i32,
-    // Given on the frames where it can have changed, such as key frames.
+    // Updated on frames where it may change (e.g., key frames).
     pub color_metadata: CobaltMediaColorMetadata,
 }
 
-// The audio configuration of one audio output.
+// Configuration of a single audio output.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltMediaAudioConfiguration {
-    // UNKNOWN if the device can't tell.
+    // UNKNOWN if unavailable.
     pub connector: CobaltMediaAudioConnector,
-    // The latency of audio over this output that is to be expected, in
-    // microseconds. 0 if the device can't tell.
+    // Expected output latency in microseconds, or 0 if unknown.
     pub latency: i64,
-    // The audio coding that this connection uses.
+    // Audio coding used on this output.
     pub coding_type: CobaltMediaAudioCodingType,
-    // How many audio channels this output supports now. 0 if the device can't
-    // tell: the caller can then assume stereo.
+    // Currently supported channel count; 0 if unknown (assume stereo).
     pub number_of_channels: i32,
 }
 
-// What the decoder or the player needs to know of an audio stream.
+// Audio stream configuration for a player or decoder.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltMediaAudioStreamInfo<'a> {
     pub codec: CobaltMediaAudioCodec,
-    // The mime of the stream. Empty if it is not known, or if `codec` is NONE.
+    // Stream MIME type, or empty if unknown or `codec` is NONE.
     pub mime: &'a str,
-    // 1 for mono, 2 for stereo.
+    // Channel count (1 = mono, 2 = stereo).
     pub number_of_channels: u32,
     pub samples_per_second: u32,
-    // The bit depth, such as 8 or 16.
+    // Bit depth (e.g., 8 or 16).
     pub bits_per_sample: u32,
-    // The AudioSpecificConfig of ISO/IEC 14496-3, section 1.6.2.1.
+    // ISO/IEC 14496-3 section 1.6.2.1 AudioSpecificConfig.
     pub audio_specific_config: &'a [u8],
 }
 
 // Imports: app code calls these.
 
-// Says whether media of `mime`, encrypted with `key_system`, can be played.
-// `mime` is such as "video/webm" or "video/mp4; codecs=\"avc1.42001E\"", with
-// any parameters. `key_system` is a lower-case name such as
-// "com.example.somesystem", which can have attributes after a ';'. If it is
-// empty, the answer is for media that is not encrypted. The result is true
-// also if the device can't tell without playing the media, as for a mime
-// that names no codec.
+// Returns whether `mime` (e.g., "video/mp4; codecs=\"avc1.42001E\"") encrypted
+// with `key_system` (lowercase, e.g., "com.example.somesystem", with optional
+// ';'-separated attributes; empty for clear media) is playable. Also returns
+// true when playability cannot be determined without trying (e.g., no codec
+// specified).
 // MODULE_IMPORT bool can_play_mime_and_key_system(string mime,
 //                                                 string key_system);
 #[inline]
@@ -356,23 +342,23 @@ pub fn cobalt_media_can_play_mime_and_key_system(mime: &str, key_system: &str) -
     media_glue::cobalt_media_can_play_mime_and_key_system(mime, key_system)
 }
 
-// Says whether the player can go from a stream of `current_mime` to one of
-// `new_mime` without being made again.
+// Returns whether a player can switch from `current_mime` to `new_mime`
+// without being recreated.
 // MODULE_IMPORT bool can_change_type(string current_mime, string new_mime);
 #[inline]
 pub fn cobalt_media_can_change_type(current_mime: &str, new_mime: &str) -> bool {
     media_glue::cobalt_media_can_change_type(current_mime, new_mime)
 }
 
-// Gives the number of audio outputs of the device. It is at least 1.
+// Returns the number of audio outputs on the device (at least 1).
 // MODULE_IMPORT int32_t get_audio_output_count();
 #[inline]
 pub fn cobalt_media_get_audio_output_count() -> i32 {
     media_glue::cobalt_media_get_audio_output_count()
 }
 
-// Gives the audio configuration of the audio output `output_index`. The
-// result is false if the device has no such output, or can't tell.
+// Writes the configuration of audio output `output_index` into
+// `configuration`. Returns false if the index is invalid or unavailable.
 // MODULE_IMPORT bool get_audio_configuration(
 //     int32_t output_index, AudioConfiguration* configuration);
 #[inline]
@@ -383,49 +369,47 @@ pub fn cobalt_media_get_audio_configuration(
     media_glue::cobalt_media_get_audio_configuration(output_index, configuration)
 }
 
-// The media stack allocates more memory for media buffers in units of this
-// many bytes. 0: it allocates as much as it needs each time.
+// Returns the allocation granularity in bytes for media buffers, or 0 if
+// buffers are allocated to exact requested sizes.
 // MODULE_IMPORT int32_t get_buffer_allocation_unit();
 #[inline]
 pub fn cobalt_media_get_buffer_allocation_unit() -> i32 {
     media_glue::cobalt_media_get_buffer_allocation_unit()
 }
 
-// The most memory, in bytes, that the audio buffers of a media source use
-// before buffers are evicted.
+// Returns the audio buffer memory budget (in bytes) before eviction begins.
 // MODULE_IMPORT int32_t get_audio_buffer_budget();
 #[inline]
 pub fn cobalt_media_get_audio_buffer_budget() -> i32 {
     media_glue::cobalt_media_get_audio_buffer_budget()
 }
 
-// When the buffers of a source buffer are longer than this, in microseconds,
-// buffers are evicted.
+// Returns the buffered duration threshold (in microseconds) above which source
+// buffers evict data.
 // MODULE_IMPORT int64_t get_buffer_garbage_collection_duration_threshold();
 #[inline]
 pub fn cobalt_media_get_buffer_garbage_collection_duration_threshold() -> i64 {
     media_glue::cobalt_media_get_buffer_garbage_collection_duration_threshold()
 }
 
-// The memory for media buffers, in bytes, that is allocated when the system
-// starts. It can be 0.
+// Returns the media buffer memory (in bytes) pre-allocated at startup (may be
+// 0).
 // MODULE_IMPORT int32_t get_initial_buffer_capacity();
 #[inline]
 pub fn cobalt_media_get_initial_buffer_capacity() -> i32 {
     media_glue::cobalt_media_get_initial_buffer_capacity()
 }
 
-// Whether the pool of media buffers is allocated when it is needed, and
-// given back to the system when no media buffer is in use.
+// Returns whether the media buffer pool is allocated on demand and released
+// when no buffers are in use.
 // MODULE_IMPORT bool is_buffer_pool_allocate_on_demand();
 #[inline]
 pub fn cobalt_media_is_buffer_pool_allocate_on_demand() -> bool {
     media_glue::cobalt_media_is_buffer_pool_allocate_on_demand()
 }
 
-// The most memory, in bytes, that the video buffers of a media source use
-// before buffers are evicted, for a video of this codec and resolution.
-// `bits_per_pixel` is larger for HDR video.
+// Returns the video buffer memory budget (in bytes) before eviction begins for
+// the given codec, resolution, and `bits_per_pixel` (higher for HDR).
 // MODULE_IMPORT int32_t get_video_buffer_budget(VideoCodec codec,
 //                                               int32_t resolution_width,
 //                                               int32_t resolution_height,

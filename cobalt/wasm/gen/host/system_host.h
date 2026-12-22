@@ -30,34 +30,32 @@
 
 namespace cobalt::wasm {
 
-// A point in time, in microseconds.
+// Point in time, in microseconds.
 using CobaltSystemTimestamp = int64_t;
 
-// What a timer runs. It has no parameters and no result: whatever it needs
-// is in the guest's closure.
+// Callback invoked when a timer fires.
 // typedef void TimerCallback();
 using CobaltSystemTimerCallback = base::RepeatingCallback<void()>;
 
 // Imports: the host implements these.
 
-// Gives the time on a clock that never goes back and does not jump when the
-// clock of the device is set. Its zero is not defined: use it to measure how
-// long something takes.
+// Writes the current monotonic clock time to `time`. Never moves backward and
+// is unaffected by wall-clock adjustments; its epoch is unspecified.
 // MODULE_IMPORT void monotonic_time(Timestamp* time);
 void cobalt_system_monotonic_time(const WasmEnvPtr& env,
                                   CobaltSystemTimestamp* time);
 
-// Gives the time of the wall clock: the time since 1970-01-01 00:00:00 UTC.
-// It can jump, in either direction, when the clock of the device is set.
+// Writes the current wall-clock time (microseconds since 1970-01-01 UTC) to
+// `time`. May jump forward or backward when the system clock changes.
 // MODULE_IMPORT void wall_time(Timestamp* time);
 void cobalt_system_wall_time(const WasmEnvPtr& env,
                              CobaltSystemTimestamp* time);
 
-// Runs `callback` on the instance's thread when at least `delay_ms`
-// milliseconds have passed: once, or with `repeat` again and again, with at
-// least `delay_ms` between two runs, until the timer is cancelled. The guest
-// keeps the callback until it has run, for a timer that runs once, or until
-// the timer is cancelled. The result is the handle of the timer.
+// Schedules `callback` on the instance's thread after at least `delay_ms`
+// milliseconds. If `repeat` is true, fires periodically with at least
+// `delay_ms` between invocations until cancelled. The callback remains
+// registered until it fires (one-shot) or is cancelled. Returns the timer
+// handle.
 // MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
 //                                TimerCallback callback);
 CobaltRuntimeHandle cobalt_system_set_timer(const WasmEnvPtr& env,
@@ -65,9 +63,8 @@ CobaltRuntimeHandle cobalt_system_set_timer(const WasmEnvPtr& env,
                                             bool repeat,
                                             CobaltSystemTimerCallback callback);
 
-// Cancels a timer: its callback will not run again. The callback of a timer
-// can cancel that timer. It does nothing if the timer has run, for a timer
-// that runs once, or is cancelled already.
+// Cancels `timer` so its callback will not run again. Safe to call from within
+// the timer's own callback; no-op if already fired or cancelled.
 // MODULE_IMPORT void cancel_timer(Handle timer);
 void cobalt_system_cancel_timer(const WasmEnvPtr& env,
                                 CobaltRuntimeHandle timer);

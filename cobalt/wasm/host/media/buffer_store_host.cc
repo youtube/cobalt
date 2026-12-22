@@ -12,11 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The host code of the interface `buffer_store` (idl/buffer_store.widl): the
-// functions of its imports, which gen/host/buffer_store_host.h declares.
-// Each finds the BufferStore of the guest's handle, and calls the function
-// of the same name on it: the buffers are in buffer_store.cc. An import with
-// a handle that is not one of a buffer store does nothing.
+// Host implementations of the `buffer_store` interface. Invalid handles are
+// no-ops.
 
 #include "cobalt/wasm/gen/host/buffer_store_host.h"
 
@@ -33,8 +30,6 @@
 
 namespace cobalt::wasm {
 
-// The env owns the buffer store. 0 if the platform does not allow a store of
-// `max_size` bytes: the object is destroyed here.
 CobaltRuntimeHandle cobalt_buffer_store_create(const WasmEnvPtr& env,
                                                int32_t max_size) {
   auto store = std::make_unique<BufferStore>(max_size);
@@ -44,7 +39,6 @@ CobaltRuntimeHandle cobalt_buffer_store_create(const WasmEnvPtr& env,
   return env->AddResource(std::move(store));
 }
 
-// Does nothing if `store_handle` is not the handle of a buffer store.
 void cobalt_buffer_store_destroy(const WasmEnvPtr& env,
                                  CobaltRuntimeHandle store_handle) {
   env->RemoveResource(store_handle, BufferStore::kType);

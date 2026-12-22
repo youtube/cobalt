@@ -16,8 +16,8 @@
 // constants and types, and the functions that host code implements (imports)
 // and calls (exports). Do not edit.
 //
-// What every interface shares, and the functions that carry callback
-// arguments between host and guest.
+// Shared types and runtime helpers for host/guest callback and payload
+// passing.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
@@ -32,14 +32,13 @@ namespace cobalt::wasm {
 inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MAJOR = 0;
 inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MINOR = 1;
 
-// The most parameters that a callback passes as Wasm values.
+// Maximum number of callback parameters passed directly as Wasm values.
 inline constexpr uint32_t COBALT_RUNTIME_MAX_CALLBACK_PARAMS = 5;
 
-// Names something that the host keeps for the instance, such as a timer. The
-// host gives a handle, and the guest passes it back. It is never 0.
+// Opaque non-zero handle identifying a host-owned resource for this instance.
 using CobaltRuntimeHandle = uint32_t;
 
-// Not the handle of anything.
+// Sentinel value representing no resource.
 inline constexpr uint32_t COBALT_RUNTIME_INVALID_HANDLE = 0;
 
 }  // namespace cobalt::wasm

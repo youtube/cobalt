@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The host code of the interface `drm` (idl/drm.widl): the functions of its
-// imports, which gen/host/drm_host.h declares. Each finds the DrmSystem of
-// the guest's handle, and calls the function of the same name on it: the
-// calls of Starboard are in drm_system.cc.
+// Host implementations of the `drm` interface. Invalid handles are no-ops.
 
 #include "cobalt/wasm/gen/host/drm_host.h"
 
@@ -36,9 +33,6 @@ namespace cobalt::wasm {
 
 namespace {
 
-// The DRM system with `drm_system_handle`, or null: the guest can give any
-// number. An import with a handle that is not one of a DRM system does
-// nothing.
 DrmSystem* GetDrmSystem(const WasmEnvPtr& env,
                         CobaltRuntimeHandle drm_system_handle) {
   auto* drm_system = static_cast<DrmSystem*>(
@@ -50,8 +44,6 @@ DrmSystem* GetDrmSystem(const WasmEnvPtr& env,
 
 }  // namespace
 
-// The env owns the DRM system. 0 if the platform does not have the key
-// system: the object is destroyed here.
 CobaltRuntimeHandle cobalt_drm_create_system(
     const WasmEnvPtr& env,
     std::string_view key_system,
@@ -125,7 +117,6 @@ int32_t cobalt_drm_get_metrics(const WasmEnvPtr& env,
   return drm_system ? drm_system->GetMetrics(metrics) : -1;
 }
 
-// Does nothing if `drm_system_handle` is not the handle of a DRM system.
 void cobalt_drm_destroy_system(const WasmEnvPtr& env,
                                CobaltRuntimeHandle drm_system_handle) {
   env->RemoveResource(drm_system_handle, DrmSystem::kType);

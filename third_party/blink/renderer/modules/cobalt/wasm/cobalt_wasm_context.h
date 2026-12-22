@@ -31,14 +31,9 @@ namespace blink {
 
 class ScriptState;
 
-// The owner of the env of a guest's instance, for one execution context.
-// That is a dedicated worker: only there does script have CobaltWebAssembly.
-// It is used on the thread of the context only.
-//
-// The env is created when script asks for an instance. It is destroyed when
-// the context is destroyed, which is when the worker ends, or when the
-// instantiation fails. The env keeps the instance alive, so the instance
-// lives until then: script does not end it by letting go of it.
+// Owns the V8WasmEnv for a single DedicatedWorker ExecutionContext. Created on
+// CobaltWebAssembly.instantiate() and kept alive (along with its Wasm instance)
+// until ContextDestroyed() or instantiation failure.
 class MODULES_EXPORT CobaltWasmContext final
     : public GarbageCollected<CobaltWasmContext>,
       public Supplement<ExecutionContext>,
@@ -53,16 +48,12 @@ class MODULES_EXPORT CobaltWasmContext final
   CobaltWasmContext& operator=(const CobaltWasmContext&) = delete;
   ~CobaltWasmContext() override;
 
-  // Creates the env of the instance that is about to be made in the context
-  // of `script_state`. Returns null, with an exception pending, if the
-  // context is destroyed, or if the thread has an env already: a thread has
-  // one at a time.
+  // Creates and stores a new V8WasmEnv. Throws a V8 exception and returns
+  // nullptr if the context is destroyed or the thread already has an env.
   cobalt::wasm::V8WasmEnv* CreateEnv(ScriptState* script_state);
 
-  // The env, or null if there is none.
   cobalt::wasm::V8WasmEnv* env() const { return env_.get(); }
 
-  // The instantiation has failed: destroys the env.
   void DestroyEnv();
 
   // ExecutionContextLifecycleObserver:

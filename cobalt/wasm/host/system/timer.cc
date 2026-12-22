@@ -31,13 +31,10 @@ Timer::Timer(const WasmEnvPtr& env,
       delay_(delay),
       repeat_(repeat),
       callback_(std::move(callback)) {
-  // The task of the timer runs on the task runner of the instance.
   timer_.SetTaskRunner(env->task_runner());
   Start();
 }
 
-// Destroying `timer_` stops it: OnFired() does not run again. The timer can
-// be running here: cancel_timer() removes a timer without stopping it.
 Timer::~Timer() = default;
 
 void Timer::OnWasmEnvShutdown() {
@@ -50,32 +47,20 @@ void Timer::Start() {
 
 void Timer::OnFired() {
   if (!env_) {
-    // The instance is dead, and the env has not shut down yet: no callback
-    // runs any more. The timer does not start again, and stays until the
-    // env destroys it.
     return;
   }
   if (repeat_) {
-    // Before the callback runs: the delay is from the start of one run to
-    // the start of the next. The callback can cancel this timer, which
-    // destroys it.
+    // Reschedule before running the callback so the interval is measured from
+    // callback start (the callback may cancel and destroy `this`).
     Start();
   } else {
-    // The timer has run for the only time. A task removes it from the env,
-    // after the callback has returned. The task has the env and the handle,
-    // and not `this`:
-    //   - if the guest cancels the timer first, the handle names nothing,
-    //     and RemoveResource() does nothing;
-    //   - if the instance dies first, `env_` is null and the task does
-    //     nothing. The env destroys the timer when it shuts down.
+    // Defer removal by handle so cancelling inside the callback or env shutdown
+    // safely turns this task into a no-op.
     env_->task_runner()->PostTask(
         FROM_HERE,
         base::BindOnce(&WasmEnv::RemoveResource, env_, handle(), kType));
   }
-  // Runs the guest's callback. It does nothing if the guest has dropped the
-  // callback. The guest can cancel the timer in it, which destroys `this`,
-  // and with it the callback that is running: Run() keeps what it needs of
-  // the callback by itself. Nothing of `this` is used after it.
+  // `this` may be destroyed during Run(); do not access members afterwards.
   callback_.Run();
 }
 

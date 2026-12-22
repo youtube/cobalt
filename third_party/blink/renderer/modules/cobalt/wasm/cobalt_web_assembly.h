@@ -26,13 +26,12 @@ namespace blink {
 class ExceptionState;
 class ScriptState;
 
-// The namespace CobaltWebAssembly of cobalt_web_assembly.idl.
+// Implements the CobaltWebAssembly WebIDL namespace.
 class MODULES_EXPORT CobaltWebAssembly final : public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  // {major, minor}: the constants ABI_VERSION_MAJOR and ABI_VERSION_MINOR of
-  // the interface `runtime`.
+  // Returns `{major, minor}` from the Cobalt Wasm runtime ABI version.
   static ScriptObject abiVersion(ScriptState* script_state);
 
   static ScriptPromise<IDLAny> instantiate(ScriptState* script_state,

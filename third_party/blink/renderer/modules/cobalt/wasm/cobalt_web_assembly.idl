@@ -12,22 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Instantiates a guest module of the Cobalt Wasm IDL. A guest runs in a
-// dedicated worker: a window does not have this.
+// Instantiates Cobalt Wasm guest modules (dedicated workers only).
 [
     Exposed=DedicatedWorker,
     SecureContext
 ] namespace CobaltWebAssembly {
-    // The version of the Cobalt Wasm ABI: {major, minor}.
+    // Cobalt Wasm ABI version as `{major, minor}`.
     [CallWith=ScriptState] readonly attribute object abiVersion;
 
-    // Like WebAssembly.instantiate(source, importObject), with the same
-    // results. It also binds every import of a "cobalt_" namespace.
-    // `importObject` has the other imports of the module: it must not have a
-    // property whose name starts with "cobalt_". A thread has one instance
-    // at a time: on a thread that has one, also a dead one, or that is
-    // instantiating one, this rejects with an InvalidStateError. After an
-    // instantiation that failed, script can call it again.
+    // Instantiates a module like WebAssembly.instantiate(), automatically
+    // binding all `cobalt_*` host namespaces (`importObject` must not define
+    // keys starting with `cobalt_`). Only one instance is allowed per thread;
+    // rejects with InvalidStateError if one already exists or is instantiating
+    // (retry is allowed after a failed instantiation).
     [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
         any source, optional object importObject);
 };

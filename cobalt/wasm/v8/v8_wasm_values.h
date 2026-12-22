@@ -24,15 +24,13 @@
 #include "v8/include/v8-primitive.h"
 #include "v8/include/v8-value.h"
 
-// How a Wasm value crosses between a raw function (R16.27 of
-// cobalt/wasm/cobalt_wasm_idl_spec.md) and V8, where V8 handles it as a
-// JavaScript value: an i32 as a Number, an i64 as a BigInt, an f32 and an f64
-// as a Number. Hand-written, for the generated binding.
+// Conversions between Wasm ABI scalar types and V8 JavaScript values (i32/f32/
+// f64 as Number, i64 as BigInt), used by the generated V8 bindings.
 
 namespace cobalt::wasm {
 
-// An argument of an import, in the slow function. Returns false if the
-// conversion throws: only for a value that does not come from Wasm.
+// Converts a slow-path import argument from V8. Returns false if conversion
+// throws (only possible for non-Wasm callers).
 inline bool ArgFromV8(v8::Local<v8::Context> context,
                       v8::Local<v8::Value> value,
                       uint32_t* out) {
@@ -67,7 +65,7 @@ inline bool ArgFromV8(v8::Local<v8::Context> context,
   return value->NumberValue(context).To(out);
 }
 
-// An argument of an export.
+// Converts an export argument to V8.
 inline v8::Local<v8::Value> ArgToV8(v8::Isolate* isolate, uint32_t value) {
   return v8::Integer::NewFromUnsigned(isolate, value);
 }
@@ -84,7 +82,7 @@ inline v8::Local<v8::Value> ArgToV8(v8::Isolate* isolate, double value) {
   return v8::Number::New(isolate, value);
 }
 
-// The result of an import, in the slow function.
+// Sets the return value of a slow-path import.
 inline void SetResult(const v8::FunctionCallbackInfo<v8::Value>& info,
                       uint32_t value) {
   info.GetReturnValue().Set(value);
@@ -106,10 +104,9 @@ inline void SetResult(const v8::FunctionCallbackInfo<v8::Value>& info,
   info.GetReturnValue().Set(value);
 }
 
-// The result of an export. Returns false, and leaves `*out` as it is, if the
-// value is not of the kind that the Wasm type has in JavaScript: the guest
-// module then has another type for the export than the IDL files give it
-// (R14.4), which nothing has checked before (R14.6).
+// Extracts an export return value, validating its JS type against the expected
+// Wasm type (export signatures are not checked at attach time). Leaves `*out`
+// unchanged and returns false on mismatch.
 inline bool ResultFromV8(v8::Local<v8::Value> value, uint32_t* out) {
   if (!value->IsInt32()) {
     return false;

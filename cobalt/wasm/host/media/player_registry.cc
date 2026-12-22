@@ -28,8 +28,7 @@ PlayerRegistry::WebPlayerClient::WebPlayerClient(uint32_t video_surface_id)
 }
 
 PlayerRegistry::WebPlayerClient::~WebPlayerClient() {
-  // The player has done it already. This only keeps the registry from having
-  // a pointer to a player that is gone.
+  // Defensive fallback in case the subclass forgot to call Unregister().
   Unregister();
 }
 
@@ -50,7 +49,7 @@ PlayerRegistry::HostPlayerClient::HostPlayerClient(uint32_t video_surface_id)
     : video_surface_id_(video_surface_id) {}
 
 PlayerRegistry::HostPlayerClient::~HostPlayerClient() {
-  // As ~WebPlayerClient().
+  // Defensive fallback in case the subclass forgot to call Unregister().
   Unregister();
 }
 
@@ -98,9 +97,7 @@ void PlayerRegistry::RegisterWebPlayer(uint32_t video_surface_id,
     entry.web_players.push_back(client);
     state = entry.state;
   }
-  // A host player came first: the web player gets what was said last. The
-  // caller is the player, so this is its own thread, and the lock is not
-  // needed to keep the player alive.
+  // Safe outside `lock_`: `client` is the caller on its own thread.
   if (state) {
     client->OnHostPlayerStateChanged(*state);
   }
@@ -116,8 +113,7 @@ void PlayerRegistry::RegisterHostPlayer(uint32_t video_surface_id,
     entry.host_players.push_back(client);
     bounds = entry.bounds;
   }
-  // A web player came first: the host player gets where the video is. As in
-  // RegisterWebPlayer(), the lock is not needed.
+  // Safe outside `lock_`: `client` is the caller on its own thread.
   if (bounds) {
     client->OnWebPlayerBoundsChanged(*bounds);
   }
@@ -131,8 +127,7 @@ void PlayerRegistry::UnregisterWebPlayer(uint32_t video_surface_id,
     return;
   }
   if (entry->web_players.empty()) {
-    // A later web player says its own bounds. The host players are not told:
-    // they stay where they are.
+    // Clear cached bounds for future registrations; host players keep theirs.
     entry->bounds.reset();
   }
   RemoveEntryIfUnused(video_surface_id);
@@ -146,9 +141,8 @@ void PlayerRegistry::UnregisterHostPlayer(uint32_t video_surface_id,
     return;
   }
   if (entry->host_players.empty() && entry->state) {
-    // The web players knew of a host player, and there is none any more:
-    // they get the default state. They are called with the lock held, which
-    // keeps them alive: a web player that unregisters waits for the lock.
+    // Hold `lock_` while notifying so peers cannot finish Unregister() and
+    // destroy themselves concurrently.
     entry->state.reset();
     for (WebPlayerClient* web_player : entry->web_players) {
       web_player->OnHostPlayerStateChanged(WasmPlayerState());
@@ -167,7 +161,7 @@ void PlayerRegistry::UpdateWebPlayerBounds(uint32_t video_surface_id,
     return;
   }
   entry->bounds = bounds;
-  // The host players are called with the lock held, which keeps them alive.
+  // Hold `lock_` to prevent concurrent Unregister() during notification.
   for (HostPlayerClient* host_player : entry->host_players) {
     host_player->OnWebPlayerBoundsChanged(bounds);
   }
@@ -183,7 +177,7 @@ void PlayerRegistry::UpdateHostPlayerState(uint32_t video_surface_id,
     return;
   }
   entry->state = state;
-  // The web players are called with the lock held, which keeps them alive.
+  // Hold `lock_` to prevent concurrent Unregister() during notification.
   for (WebPlayerClient* web_player : entry->web_players) {
     web_player->OnHostPlayerStateChanged(state);
   }

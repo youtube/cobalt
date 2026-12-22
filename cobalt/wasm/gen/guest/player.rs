@@ -18,21 +18,14 @@
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.
 
-// Players: the playback of the elementary streams of media.
+// Media elementary stream playback.
 //
-// A player is named by a handle, which create() gives. The app makes a
-// player for each playback, and destroys it afterwards. The callbacks of a
-// player run on the instance's thread, after the import that caused them has
-// returned.
+// Callbacks run on the instance's thread after the triggering import returns.
+// Samples reference data stored in a buffer_store; the guest writes samples
+// ahead of time and the player feeds its decoders as needed without pulling.
 //
-// A player plays samples whose data is in a buffer store
-// (buffer_store.widl). The app writes them ahead of time, with
-// write_audio_samples() and write_video_samples(), and the player gives
-// them to its decoders when they can take them: it does not ask the app for
-// samples.
-//
-// An import does nothing if its `player` is not the handle of a player. If
-// it has a result, the result is then false.
+// Imports with an invalid `player` handle are no-ops (returning false if they
+// have a boolean result).
 
 use crate::buffer_store::CobaltBufferStoreBufferId;
 use crate::drm::CobaltDrmSampleInfo;
@@ -40,39 +33,35 @@ use crate::media::{CobaltMediaAudioStreamInfo, CobaltMediaType, CobaltMediaVideo
 use crate::player_glue;
 use crate::runtime::CobaltRuntimeHandle;
 
-// The duration of media whose duration is not known, such as a live stream.
+// Duration sentinel when total duration is unknown (e.g., live streams).
 pub const COBALT_PLAYER_NO_DURATION: i64 = -1;
 
-// Whether a decoder can take more samples.
+// Decoder input readiness.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltPlayerDecoderState(pub u32);
 
 impl CobaltPlayerDecoderState {
-    // The decoder asks for more samples.
+    // Decoder is ready for more samples.
     pub const NEEDS_DATA: Self = Self(0);
 }
 
-// The state of the playback.
+// Playback lifecycle state.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltPlayerState(pub u32);
 
 impl CobaltPlayerState {
-    // The player has just been made. It expects a call of seek(), to start
-    // prerolling.
+    // Newly created; awaiting seek() to start prerolling.
     pub const INITIALIZED: Self = Self(0);
-    // The player collects enough data to fill its pipeline, before it starts
-    // to present. After the first preroll there is always a video frame to
-    // show, also when a seek makes the player preroll again.
+    // Buffering enough data to fill the pipeline before presenting. After the
+    // initial preroll, a video frame remains displayed during subsequent seeks.
     pub const PREROLLING: Self = Self(1);
-    // The player presents media: it plays, or it is paused. This state says
-    // that the preroll has ended.
+    // Preroll complete; actively playing or paused.
     pub const PRESENTING: Self = Self(2);
-    // The player presents media, and is paused at the end of the stream.
+    // Reached the end of the stream and paused.
     pub const END_OF_STREAM: Self = Self(3);
-    // The player is destroyed. The app is not told: no callback of a player
-    // runs after destroy().
+    // Destroyed (never reported; no callbacks run after destroy()).
     pub const DESTROYED: Self = Self(4);
 }
 
@@ -81,69 +70,59 @@ impl CobaltPlayerState {
 pub struct CobaltPlayerError(pub u32);
 
 impl CobaltPlayerError {
-    // The player can't decode the media. A player also says it when it can't
-    // go on for another reason, which the message of the callback says: its
-    // buffer store is destroyed, for example.
+    // Media decode failure or other fatal playback error described in the
+    // callback message (e.g., the player's buffer store was destroyed).
     pub const DECODE: Self = Self(0);
-    // What the player can play has changed, likely because the system has
-    // changed: an external GPU that decodes VP9 has been taken away, for
-    // example. The app can try the playback again, maybe with another codec.
-    // A player also says it when the app is concealed. From then on it plays
-    // nothing, and an import does nothing with it, as with a handle that is
-    // not one of a player. The app destroys it, and makes a new player when
-    // the app is shown again.
+    // Playback capabilities changed (e.g., hardware decoder removed or app
+    // concealed). The player stops and all subsequent imports become no-ops;
+    // destroy it and create a new player when ready to retry.
     pub const CAPABILITY_CHANGED: Self = Self(1);
 }
 
-// How the decoded video frames are output.
+// How decoded video frames are composited.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltPlayerOutputMode(pub u32);
 
 impl CobaltPlayerOutputMode {
-    // The player makes a texture that the client draws each frame.
+    // Player produces a texture that the client draws each frame.
     pub const DECODE_TO_TEXTURE: Self = Self(0);
-    // The platform shows the video on a layer far in the background, and puts
-    // the graphics plane on top of it. The client punches a hole of alpha out
-    // of the graphics plane, for the video to show through.
+    // Video renders on a background layer behind the graphics plane; the client
+    // punches a transparent hole for it to show through.
     pub const PUNCH_OUT: Self = Self(1);
-    // Not an output mode.
+    // No/invalid output mode.
     pub const INVALID: Self = Self(2);
 }
 
-// The state of a playback at one moment.
+// Snapshot of current playback state.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerInfo {
-    // The position of the playback, as exact as it can be, in microseconds.
+    // Current playback position in microseconds.
     pub current_media_timestamp: i64,
-    // The duration of the media, as far as it is known, in microseconds.
+    // Known media duration in microseconds (or NO_DURATION).
     pub duration: i64,
-    // The start date of the media, in microseconds since 1601-01-01 UTC.
+    // Media start date in microseconds since 1601-01-01 UTC.
     pub start_date: i64,
-    // The size of the frame that is shown, in pixels. 0 if the player does not
-    // give it.
+    // Displayed frame dimensions in pixels, or 0 if unavailable.
     pub frame_width: i32,
     pub frame_height: i32,
-    // Whether the playback is paused.
+    // True if playback is paused.
     pub is_paused: bool,
-    // The volume of the player, from 0 to 1.
+    // Current volume in [0.0, 1.0].
     pub volume: f64,
-    // The video frames that the player has got since it was made.
+    // Total video frames received since player creation.
     pub total_video_frames: i32,
-    // The video frames that were decoded but not shown since then.
+    // Decoded video frames dropped before presentation.
     pub dropped_video_frames: i32,
-    // The video frames that could not be decoded since then.
+    // Video frames that failed to decode.
     pub corrupted_video_frames: i32,
-    // The rate of the playback: 1.0 is the normal speed.
+    // Current playback rate (1.0 = normal speed).
     pub playback_rate: f64,
 }
 
-// A setting of the platform that is tried out, for one player: an
-// experimental feature. `key` is its name, such as
-// "Media.EnableFlushDuringSeek": the names are those of the platform, and
-// they come and go with its versions. `value` is 1 to turn on a feature that
-// is on or off, and else the number of the feature.
+// Platform-defined per-player experimental setting (e.g.,
+// "Media.EnableFlushDuringSeek"). Use `value = 1` to enable boolean features.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerExperimentalFeature<'a> {
@@ -151,19 +130,18 @@ pub struct CobaltPlayerExperimentalFeature<'a> {
     pub value: i64,
 }
 
-// Where the side data of a sample comes from.
+// Format of video sample side data.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CobaltPlayerSampleSideDataType(pub u32);
 
 impl CobaltPlayerSampleSideDataType {
-    // The BlockAdditional data of a Matroska or WebM container. Its first 8
-    // bytes are the BlockAddID, in big-endian order, and the content of the
-    // BlockAdditional follows.
+    // Matroska/WebM BlockAdditional: 8-byte big-endian BlockAddID followed by
+    // the BlockAdditional payload.
     pub const MATROSKA_BLOCK_ADDITIONAL: Self = Self(0);
 }
 
-// Side data of a video sample: binary data that comes with it.
+// Optional binary side data attached to a video sample.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerSampleSideData<'a> {
@@ -171,44 +149,39 @@ pub struct CobaltPlayerSampleSideData<'a> {
     pub data: &'a [u8],
 }
 
-// An audio sample: a whole audio frame.
+// Single encoded audio frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerAudioSample<'a> {
-    // The buffer that has the data of the sample, in the buffer store of the
-    // player.
+    // Buffer ID in the player's buffer store.
     pub buffer: CobaltBufferStoreBufferId,
-    // The timestamp of the sample, in microseconds.
+    // Presentation timestamp in microseconds.
     pub timestamp: i64,
-    // How much of the sample is not played, at its start and at its end, in
-    // microseconds.
+    // Microseconds to trim from the start and end of the sample.
     pub discarded_duration_from_front: i64,
     pub discarded_duration_from_back: i64,
-    // What decrypts the sample. There is none if the sample is not encrypted.
+    // Decryption metadata if encrypted.
     pub drm_info: Option<&'a CobaltDrmSampleInfo<'a>>,
 }
 
-// A video sample: a sequence of whole NAL units.
+// Video sample consisting of one or more complete NAL units.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CobaltPlayerVideoSample<'a> {
-    // The buffer that has the data of the sample, in the buffer store of the
-    // player.
+    // Buffer ID in the player's buffer store.
     pub buffer: CobaltBufferStoreBufferId,
-    // The timestamp of the sample, in microseconds.
+    // Presentation timestamp in microseconds.
     pub timestamp: i64,
-    // Whether the sample is a key frame. An AVC key frame starts with the SPS
-    // and PPS NAL units.
+    // True for key frames (AVC key frames must begin with SPS and PPS NALUs).
     pub is_key_frame: bool,
-    // The side data of the sample, if it has any. The player copies it in
-    // write_video_samples().
+    // Optional side data, copied during write_video_samples().
     pub side_data: Option<&'a CobaltPlayerSampleSideData<'a>>,
-    // What decrypts the sample. There is none if the sample is not encrypted.
+    // Decryption metadata if encrypted.
     pub drm_info: Option<&'a CobaltDrmSampleInfo<'a>>,
 }
 
-// Not used right now: the player never runs it. The player takes samples
-// ahead of time, and gives them to its decoders by itself when they ask.
+// Currently unused: the player pulls from its internal sample queue rather
+// than requesting samples from the guest.
 // typedef void DecoderStatusCallback(Handle player, media::Type media_type,
 //                                    DecoderState state);
 pub struct CobaltPlayerDecoderStatusCallback {
@@ -223,9 +196,9 @@ impl CobaltPlayerDecoderStatusCallback {
     }
 }
 
-// Says that the state of the playback has changed. After a call of seek(),
-// it says nothing more of the playback before that call, but for
-// INITIALIZED, which the app is always told.
+// Reports playback state transitions. After seek(), stale transitions from
+// before the seek are suppressed, except INITIALIZED which is always
+// delivered.
 // typedef void StatusCallback(Handle player, State state);
 pub struct CobaltPlayerStatusCallback {
     pub(crate) id: u32,
@@ -239,9 +212,8 @@ impl CobaltPlayerStatusCallback {
     }
 }
 
-// Says that the player has an error. `message` says more about it, for a
-// person to read: it can be empty. From the error on, the player plays
-// nothing, and an import does nothing with it: the app destroys it.
+// Reports a fatal player error with an optional human-readable `message`.
+// Playback stops and subsequent imports are no-ops; destroy the player.
 // typedef void ErrorCallback(Handle player, Error error, string message);
 pub struct CobaltPlayerErrorCallback {
     pub(crate) id: u32,
@@ -257,37 +229,24 @@ impl CobaltPlayerErrorCallback {
 
 // Imports: app code calls these.
 
-// Makes a player, with everything that it needs to work. The result is 0 if
-// a handle is not what it has to be, if the platform can't have one more
-// player, or if it can't make this one.
+// Creates a player. Returns 0 if any handle is invalid, a codec is invalid or
+// neither track is present, `output_mode` is unsupported, or the platform
+// cannot allocate another player.
 //
-// `buffer_store` is the buffer store that has the data of the samples that
-// the player plays.
-// `drm_system` is a DRM system of the interface drm if the stream has
-// encrypted parts, and 0 if it has none.
+// `buffer_store` holds sample data. `drm_system` is a drm handle for encrypted
+// streams, or 0 for clear streams.
 //
-// `video_surface_id` names the surface where the player shows its video. It
-// is not a handle: the app picks the number, and gives the same one to the
-// surface. The host pairs the player and the surface that have the same
-// number, and the player then shows its video where the surface is. The app
-// gives a number to one player and one surface at a time: the host does not
-// check that. 0 is no surface. A player of media that has video needs a
-// surface: the result is 0 if its `video_surface_id` is 0. A player of media
-// that has no video can have 0.
+// `video_surface_id` is an app-chosen non-zero ID matching the target video
+// surface (must be unique per active player/surface pair; not validated by the
+// host). Required (non-zero) when video is present; may be 0 for audio-only.
 //
-// `audio_stream_info` and `video_stream_info` are those of the first samples.
-// If the codec of one is NONE, the media has no such track: it has one track
-// at least. The result is 0 also if the codec of one is not a codec of the
-// enum. `output_mode` has to be PUNCH_OUT: no other mode is supported yet.
+// `audio_stream_info` and `video_stream_info` describe the initial tracks
+// (codec NONE omits a track; at least one track is required). Only PUNCH_OUT
+// is currently supported for `output_mode`.
 //
-// `experimental_features` are the experimental features of the player. They
-// are set when the player is made, and stay as they are for as long as it
-// exists. A feature that is not given has its default, so an empty array
-// gives a player with every default. The platform does nothing with a key
-// that it does not know. If a key is given more than once, its last value
-// counts. A platform without experimental features does nothing with them.
-//
-// The callbacks are those of the player for as long as it exists.
+// `experimental_features` apply for the player's lifetime. Omitted keys keep
+// their defaults, unknown keys are ignored, and duplicate keys use the last
+// value. Callbacks remain active until destroy().
 // MODULE_IMPORT Handle create(Handle buffer_store, Handle drm_system,
 //                             uint32_t video_surface_id,
 //                             media::AudioStreamInfo audio_stream_info,
@@ -324,12 +283,10 @@ pub fn cobalt_player_create(
     )
 }
 
-// Gives the output mode that the platform prefers for a playback.
-// `drm_system`, `audio_stream_info` and `video_stream_info` are as those of
-// create(). If `output_mode` is INVALID, the app has no wish. If not, the
-// result is that mode if the platform supports it, and else as with INVALID.
-// It does not say whether the media can be played. The result is INVALID if
-// `drm_system` or a stream info is not what create() takes.
+// Returns the platform's preferred output mode for the given configuration
+// (same argument rules as create()). If `output_mode` is not INVALID and is
+// supported, returns it; otherwise returns the platform default. Returns
+// INVALID if arguments are invalid. Does not check codec playability.
 // MODULE_IMPORT OutputMode get_preferred_output_mode(
 //     Handle drm_system, media::AudioStreamInfo audio_stream_info,
 //     media::VideoStreamInfo video_stream_info, OutputMode output_mode);
@@ -348,36 +305,27 @@ pub fn cobalt_player_get_preferred_output_mode(
     )
 }
 
-// Destroys a player, with everything that it has. No callback of the player
-// runs after it, and the handle is not one of a player any more.
+// Destroys `player`, invalidating its handle. No further callbacks will run.
 // MODULE_IMPORT void destroy(Handle player);
 #[inline]
 pub fn cobalt_player_destroy(player: CobaltRuntimeHandle) {
     player_glue::cobalt_player_destroy(player)
 }
 
-// Tells the player to stop the playback, if it has started, to empty its
-// decoders, and to go back to PREROLLING. The playback starts again when the
-// player can show the frame at `seek_to_timestamp`, in microseconds, or the
-// nearest that it can. The app calls it before it writes the first sample.
-// The player lets go of the samples that were written and that it has not
-// played: after the call, the app writes the samples of the new position.
-// Their buffers are still in the buffer store, if the app has not removed
-// them. A seek can come before an earlier one has ended. A timestamp below 0
-// counts as 0.
+// Stops playback, flushes decoders and queued unplayed samples, and transitions
+// to PREROLLING targeting `seek_to_timestamp` (microseconds; negative values
+// clamp to 0). Must be called before writing the first sample. Buffered data
+// remains in the buffer store. May be called while a previous seek is pending.
 // MODULE_IMPORT void seek(Handle player, int64_t seek_to_timestamp);
 #[inline]
 pub fn cobalt_player_seek(player: CobaltRuntimeHandle, seek_to_timestamp: i64) {
     player_glue::cobalt_player_seek(player, seek_to_timestamp)
 }
 
-// Tells the player that the audio samples that are written from now on are
-// of the stream `stream_info`, as when the app goes to another bitrate or
-// codec. media::can_change_type() says whether the platform allows the
-// change: the app asks it before it changes the codec. The samples that
-// were written before keep the stream info that the player had then. Nothing
-// changes if the codec of `stream_info` is NONE or is not a codec of the
-// enum, or if the player was made with no audio track.
+// Updates the stream configuration for subsequently written audio samples
+// (e.g., bitrate or codec switch; check media::can_change_type() before
+// changing codecs). Previously written samples keep their original info.
+// No-op if the player has no audio track or `codec` is NONE/invalid.
 // MODULE_IMPORT void update_audio_stream_info(
 //     Handle player, media::AudioStreamInfo stream_info);
 #[inline]
@@ -388,8 +336,8 @@ pub fn cobalt_player_update_audio_stream_info(
     player_glue::cobalt_player_update_audio_stream_info(player, stream_info)
 }
 
-// Tells the player the stream of the video samples that are written from now
-// on, as update_audio_stream_info() does for audio.
+// Updates the stream configuration for subsequently written video samples,
+// with the same semantics as update_audio_stream_info().
 // MODULE_IMPORT void update_video_stream_info(
 //     Handle player, media::VideoStreamInfo stream_info);
 #[inline]
@@ -400,17 +348,11 @@ pub fn cobalt_player_update_video_stream_info(
     player_glue::cobalt_player_update_video_stream_info(player, stream_info)
 }
 
-// Writes audio samples to the player. The player puts them after the audio
-// samples that it has still to play, in the order of `samples`. Each sample
-// is of the audio stream info that the player has now. The player plays a
-// sample when its turn comes, so the app can write far ahead. The buffer of
-// a sample stays in the store, and can be written again, with the same
-// sample or with another one, as after a seek(). The player has an error,
-// and its error callback runs with DECODE, if the buffer store is
-// destroyed, if the `buffer` of a sample is not the id of a buffer of the
-// store, if the `drm_info` of a sample is not valid, if the player has no
-// audio track, or if the end of the audio stream was written. The player
-// plays nothing after an error.
+// Appends audio `samples` using the player's current audio stream info. The
+// guest may queue samples ahead of playback, and buffers may be reused across
+// writes or seeks. Triggers ErrorCallback(DECODE) and halts playback if the
+// buffer store was destroyed, any buffer ID or `drm_info` is invalid, the
+// player has no audio track, or end-of-stream was already written.
 // MODULE_IMPORT void write_audio_samples(Handle player,
 //                                        ARRAY(AudioSample) samples);
 #[inline]
@@ -421,9 +363,9 @@ pub fn cobalt_player_write_audio_samples(
     player_glue::cobalt_player_write_audio_samples(player, samples)
 }
 
-// Writes video samples to the player, as write_audio_samples() does for
-// audio. The player also has an error if the type of the `side_data` of a
-// sample is not of the enum.
+// Appends video `samples`, with the same semantics as write_audio_samples().
+// Also triggers ErrorCallback(DECODE) if any sample has an invalid `side_data`
+// type.
 // MODULE_IMPORT void write_video_samples(Handle player,
 //                                        ARRAY(VideoSample) samples);
 #[inline]
@@ -434,9 +376,8 @@ pub fn cobalt_player_write_video_samples(
     player_glue::cobalt_player_write_video_samples(player, samples)
 }
 
-// Tells the player that the stream of `media_type` has no more samples
-// after those that were written: the player takes no more of them. A call
-// of seek() undoes it, as it does the samples that were written.
+// Marks the end of the `media_type` stream; no more samples may be written for
+// it until seek() resets the stream.
 // MODULE_IMPORT void write_end_of_stream(Handle player,
 //                                        media::Type media_type);
 #[inline]
@@ -444,14 +385,10 @@ pub fn cobalt_player_write_end_of_stream(player: CobaltRuntimeHandle, media_type
     player_glue::cobalt_player_write_end_of_stream(player, media_type)
 }
 
-// Sets where the player shows its video, in the coordinates of the graphics
-// plane: the upper left corner, and the size. It takes effect with the next
-// frame of the graphics. Of two players that overlap, the one with the
-// larger `z_index` is on top. Only a player with the output mode PUNCH_OUT
-// uses it. It can be called for every frame of the graphics. It does nothing
-// with a negative width or height, and nothing once the surface of the
-// player has said where the video is: the surface places the player from
-// then on.
+// Sets the video rectangle in graphics-plane coordinates for the next frame
+// (PUNCH_OUT only; higher `z_index` renders on top). Safe to call every frame.
+// No-op if `width` or `height` is negative, or once the paired surface takes
+// over positioning.
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,
 //                               int32_t y, int32_t width, int32_t height);
 #[inline]
@@ -466,27 +403,23 @@ pub fn cobalt_player_set_bounds(
     player_glue::cobalt_player_set_bounds(player, z_index, x, y, width, height)
 }
 
-// Sets the rate of the playback: 1.0 is the normal speed, and 0.0 pauses.
-// A rate below 0.0 counts as 0.0, and a rate above 16.0 as 16.0. The result
-// is false if the player can't play at that rate, or if the rate is not a
-// number (NaN): the rate then stays as it was.
+// Sets the playback speed (1.0 = normal, 0.0 = paused; clamped to
+// [0.0, 16.0]). Returns false without changing the rate if unsupported or NaN.
 // MODULE_IMPORT bool set_playback_rate(Handle player, double playback_rate);
 #[inline]
 pub fn cobalt_player_set_playback_rate(player: CobaltRuntimeHandle, playback_rate: f64) -> bool {
     player_glue::cobalt_player_set_playback_rate(player, playback_rate)
 }
 
-// Sets the volume of the player, from 0.0, which is silent, to 1.0. A
-// volume below 0.0 counts as 0.0, and a volume above 1.0 as 1.0. A volume
-// that is not a number (NaN) changes nothing.
+// Sets playback volume in [0.0, 1.0] (clamped; NaN is ignored).
 // MODULE_IMPORT void set_volume(Handle player, double volume);
 #[inline]
 pub fn cobalt_player_set_volume(player: CobaltRuntimeHandle, volume: f64) {
     player_glue::cobalt_player_set_volume(player, volume)
 }
 
-// Gives the state of the playback as it is now. It is cheap, and can be
-// called often. The info is all zeros if the player has had an error.
+// Writes the current playback state into `info` (cheap; safe to poll often).
+// Zero-fills `info` if the player is in an error state.
 // MODULE_IMPORT void get_info(Handle player, Info* info);
 #[inline]
 pub fn cobalt_player_get_info(player: CobaltRuntimeHandle, info: &mut CobaltPlayerInfo) {

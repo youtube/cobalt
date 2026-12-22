@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The host code of the interface `system` (idl/system.widl): the functions
-// of its imports, which gen/host/system_host.h declares.
+// Host implementations of the `system` interface.
 
 #include "cobalt/wasm/gen/host/system_host.h"
 
@@ -34,14 +33,11 @@ void cobalt_system_monotonic_time(const WasmEnvPtr& env,
   *time = base::TimeTicks::Now().since_origin().InMicroseconds();
 }
 
-// base::Time counts from 1601: the time since 1970 is the difference.
 void cobalt_system_wall_time(const WasmEnvPtr& env,
                              CobaltSystemTimestamp* time) {
   *time = (base::Time::Now() - base::Time::UnixEpoch()).InMicroseconds();
 }
 
-// The env owns the timer. If it can't take another resource, that is a
-// fault: the timer is destroyed, and the result is 0.
 CobaltRuntimeHandle cobalt_system_set_timer(
     const WasmEnvPtr& env,
     uint32_t delay_ms,
@@ -51,10 +47,6 @@ CobaltRuntimeHandle cobalt_system_set_timer(
       env, base::Milliseconds(delay_ms), repeat, std::move(callback)));
 }
 
-// Does nothing if `timer` is not the handle of a timer: it is cancelled
-// already, or it has run once and is removed. A timer that has run once and
-// is not removed yet is removed here: its callback does not run again
-// either way.
 void cobalt_system_cancel_timer(const WasmEnvPtr& env,
                                 CobaltRuntimeHandle timer) {
   env->RemoveResource(timer, Timer::kType);

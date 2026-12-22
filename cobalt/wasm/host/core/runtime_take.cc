@@ -20,17 +20,15 @@
 
 namespace cobalt::wasm::raw {
 
-// The raw function of the import `take` (R13.12 of
-// cobalt/wasm/cobalt_wasm_idl_spec.md). `runtime_raw.h` declares it.
+// Hand-written raw implementation of `cobalt_runtime.take`.
 uint32_t cobalt_runtime_take(WasmEnv& env,
                              uint32_t dst,
                              uint32_t size,
                              uint32_t capacity) {
-  // As the glue of every import does. After a fault this returns with no
-  // EndImport(): the instance is dead.
   DCHECK(env.BeginImport());
   if (!env.TakePayload(dst, size, capacity)) {
-    return 0;  // TakePayload() has reported the fault.
+    // EndImport() is intentionally skipped after a fault.
+    return 0;
   }
   DCHECK(env.EndImport());
   return 1;

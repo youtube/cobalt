@@ -14,68 +14,55 @@
 
 #include "cobalt/wasm/idl/runtime.widl"
 
-// Buffer stores: where the app keeps bytes in memory of the host, and not in
-// its own memory. The app adds buffers to a store, and names them by their
-// ids from then on. A store does not know what its buffers are for.
+// Host-managed byte buffer stores for keeping large data (such as media
+// samples) outside guest linear memory. Buffers are added via add_buffers()
+// and referenced by BufferId in player::write_audio_samples() and
+// player::write_video_samples(); a buffer may be submitted multiple times and
+// to multiple players.
 //
-// The samples of media are kept so: the app adds the data of each sample as
-// a buffer, and tells a player to play it, with write_audio_samples() and
-// write_video_samples() of the interface player. A buffer can be written to
-// a player more than once, and to more than one player.
-//
-// A buffer store is named by a handle, which create() gives.
-//
-// An import does nothing if its `buffer_store` is not the handle of a buffer
-// store. Its result is then 0.
+// Imports with an invalid `buffer_store` handle are no-ops and return 0.
 interface buffer_store {
 
-// Names a buffer of a buffer store. The store gives it when the buffer is
-// added, and it means nothing to another store. It is not a Handle. The id
-// of a buffer that was removed can be the id of a buffer that is added
-// later: at the soonest, the 4,095th buffer that takes its place.
+// Identifier for a buffer within its store (not a Handle, and meaningless to
+// other stores). Removed IDs are not reused for at least 4,095 insertions in
+// the same slot.
 typedef uint32_t BufferId;
 
-// Not the id of a buffer.
+// Sentinel value that never refers to a valid buffer.
 const BufferId INVALID_BUFFER_ID = 0;
 
-// A buffer that the app adds.
+// Input buffer passed to add_buffers().
 struct Buffer {
-  // The bytes of the buffer. The store copies them in add_buffers(): the app
-  // can free its data when the call returns.
+  // Buffer bytes. Copied during add_buffers(), so the caller may free the
+  // source memory once the call returns.
   ARRAY(uint8_t) data;
 };
 
-// Makes a buffer store that holds at most `max_size` bytes, and at most
-// 1,048,576 buffers. The result is 0 if `max_size` is not more than 0, or if
-// the platform does not allow a store of that size: the maximum sizes of the
-// stores that exist are, together, at most the buffer budget of the
-// platform, for the audio and for the largest video that it can play.
+// Creates a buffer store holding at most `max_size` bytes and 1,048,576
+// buffers. Returns 0 if `max_size` <= 0 or if the combined `max_size` of all
+// live stores would exceed the platform's audio + max-video buffer budget.
 MODULE_IMPORT Handle create(int32_t max_size);
 
-// Destroys a buffer store, with its buffers: the handle is not one of a
-// buffer store any more. A player that was made with the store plays the
-// samples that were written to it, and no more samples can be written to it.
+// Destroys `buffer_store` and all its buffers, invalidating the handle.
+// Players using this store finish playing already-written samples, but
+// subsequent writes will fail.
 MODULE_IMPORT void destroy(Handle buffer_store);
 
-// Adds buffers to the store, which copies them. `ids` gets the id of each
-// buffer that is added, in the order of `buffers`. The result is how many
-// buffers were added, from the first one. It is less than the count of
-// `buffers` if `ids` has no room for one more id, if the store has no room
-// for the next buffer or has 1,048,576 buffers, or if the next buffer is
-// empty.
+// Copies `buffers` into `buffer_store` and writes their assigned IDs into
+// `ids` in order. Returns the number of buffers added (from index 0). Stops
+// early if `ids` runs out of space, the store reaches `max_size` or 1,048,576
+// buffers, or a buffer is empty.
 MODULE_IMPORT uint32_t add_buffers(Handle buffer_store, ARRAY(Buffer) buffers,
                                    ARRAY(BufferId)* ids);
 
-// Takes buffers out of the store: the app has no more use for them. Their
-// ids are not the ids of buffers any more, and their bytes do not count for
-// the store any more. A player that a buffer was written to still plays it.
-// An id that is not the id of a buffer of the store is passed over.
+// Removes the given buffers from `buffer_store`, invalidating their IDs and
+// reclaiming their byte count. Players already holding a buffer continue
+// playing it. Unknown IDs are ignored.
 MODULE_IMPORT void remove_buffers(Handle buffer_store,
                                   ARRAY(BufferId) buffers);
 
-// Gives the bytes of the buffers that are in the store. The store has room
-// for a buffer that has at most `max_size` less this, if it has fewer than
-// 1,048,576 buffers.
+// Returns the total bytes currently stored in `buffer_store`. Remaining
+// capacity is `max_size` minus this value (up to 1,048,576 buffers).
 MODULE_IMPORT int32_t get_bytes_in_use(Handle buffer_store);
 
 }

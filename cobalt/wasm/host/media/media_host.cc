@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The host code of the interface `media` (idl/media.widl): the functions of
-// its imports, which gen/host/media_host.h declares. Each asks Starboard
-// media (starboard/media.h), through media::SbMediaInterface.
+// Host implementations of the `media` interface via media::SbMediaInterface.
 
 #include "cobalt/wasm/gen/host/media_host.h"
 
@@ -32,7 +30,7 @@ namespace cobalt::wasm {
 
 using ::media::GetSbMediaInterface;
 
-// "Maybe" counts as true: the device can't tell without playing the media.
+// Treats kSbMediaSupportTypeMaybe as supported.
 bool cobalt_media_can_play_mime_and_key_system(const WasmEnvPtr& env,
                                                std::string_view mime,
                                                std::string_view key_system) {
@@ -56,14 +54,10 @@ int32_t cobalt_media_get_audio_output_count(const WasmEnvPtr& env) {
   return GetSbMediaInterface()->GetAudioOutputCount();
 }
 
-// `configuration` is in the guest's memory. It is written only if Starboard
-// has a configuration to give.
 bool cobalt_media_get_audio_configuration(
     const WasmEnvPtr& env,
     int32_t output_index,
     CobaltMediaAudioConfiguration* configuration) {
-  // The guest can send any number, and Starboard takes an index that is not
-  // negative: no output has a negative index.
   if (output_index < 0) {
     return false;
   }

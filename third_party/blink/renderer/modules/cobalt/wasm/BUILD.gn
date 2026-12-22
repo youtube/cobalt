@@ -20,8 +20,7 @@ assert(use_starboard_media, "This file is only for use_starboard_media builds")
 
 import("//third_party/blink/renderer/modules/modules.gni")
 
-# The engine layer in Blink of the Cobalt Wasm IDL: CobaltWebAssembly, which
-# instantiates a guest module, and the owner of the env of a context.
+# Blink bindings for CobaltWebAssembly and per-context V8WasmEnv ownership.
 blink_modules_sources("wasm") {
   sources = [
     "cobalt_wasm_context.cc",

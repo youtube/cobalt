@@ -12,19 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Support code. A string or a variable-length array as it is stored in
-//! memory, and the check that a `&str` and a `&[T]` are stored so. And the
-//! check that an `Option<&T>` is stored as an optional value is
-//! (cobalt/wasm/cobalt_wasm_idl_spec.md).
+//! Wire-format types and compile-time layout assertions for `&str`, `&[T]`, and
+//! `Option<&T>` in guest linear memory.
 
-// An address is a `u32` here, and a pointer is cast to one. That is exact
-// only where a pointer has 32 bits, as in a guest module (R11.1). The support
-// code also relies on the guest having one thread (R14.1).
+// Guest support code casts pointers to `u32` and assumes single-threaded
+// execution without shared Wasm memory.
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 compile_error!("the guest binding is for 32-bit WebAssembly with one thread only");
 
-/// An address and a count: a string or a variable-length array as it is in
-/// memory, and so in a payload too (R13.11).
+/// Wire representation of a string or slice: guest address followed by count.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pair {
@@ -32,70 +28,56 @@ pub struct Pair {
     pub count: u32,
 }
 
-// The glue passes a `&str` and a `&[T]` to the host as they are in memory, and
-// the host reads each as an address and then a count. The host writes them so
-// into a payload too, and the glue reads them there as a `&str` and a `&[T]`
-// (R17.33). The Rust language does not promise that layout: it is what the
-// the compiler does. So it is checked here, and in the raw files, on values
-// that the compiler lays out. With a compiler that differs, the crate does
-// not compile.
+// Generated glue passes `&str` and `&[T]` directly across the ABI as
+// `(address, count)` pairs and reads them back from payloads in place. Rust
+// does not guarantee fat-pointer layout, so these `const` assertions fail the
+// build if the compiler's layout ever diverges.
 #[repr(C)]
-#[allow(dead_code)] // Made by `transmute` only.
+#[allow(dead_code)] // Constructed only via transmute.
 struct Words {
     address: *const u8,
     count: usize,
 }
 
-/// Checks that `text`, a `&str`, is in memory the address of its first byte
-/// and then its size in bytes. The compiler evaluates it: it is called from
-/// `const` blocks only.
-#[allow(dead_code)] // Called only while the crate is compiled.
+/// Compile-time check that `&str` is laid out as `(ptr, byte_len)`.
+#[allow(dead_code)] // Evaluated only in const blocks.
 pub const fn assert_str_layout(text: &str) {
-    // Two words of 4 bytes, and nothing else.
     assert!(size_of::<&str>() == 8 && align_of::<&str>() == 4);
-    // SAFETY: both types have 8 bytes.
+    // SAFETY: Both `&str` and `Words` are 8 bytes.
     let words = unsafe { core::mem::transmute::<&str, Words>(text) };
-    // The second word is the size. If it were an address, the compiler could
-    // not read it as a number, and reports an error.
+    // Reading the second word as `usize` also fails const eval if it were a
+    // pointer rather than the length.
     assert!(words.count == text.len());
-    // The first word is the address of the text.
-    // SAFETY: if it is, the two are the same address.
+    // SAFETY: Verifies the first word has the same provenance and address.
     assert!(unsafe { words.address.offset_from(text.as_ptr()) } == 0);
 }
 
-/// Checks that `elements`, a `&[T]`, is in memory the address of its first
-/// element and then the count of its elements. The compiler evaluates it: it
-/// is called from `const` blocks only. The raw files call it with `&[]` for
-/// each struct and each enum.
-#[allow(dead_code)] // Called only while the crate is compiled.
+/// Compile-time check that `&[T]` is laid out as `(ptr, len)`.
+/// Generated raw modules invoke this for every struct and enum type.
+#[allow(dead_code)] // Evaluated only in const blocks.
 pub const fn assert_slice_layout<T>(elements: &[T]) {
     assert!(size_of::<&[T]>() == 8 && align_of::<&[T]>() == 4);
-    // SAFETY: both types have 8 bytes.
+    // SAFETY: Both `&[T]` and `Words` are 8 bytes.
     let words = unsafe { core::mem::transmute::<&[T], Words>(elements) };
     assert!(words.count == elements.len());
-    // SAFETY: if the first word is the address, the two are the same address.
+    // SAFETY: Verifies the first word has the same provenance and address.
     assert!(unsafe { words.address.offset_from(elements.as_ptr() as *const u8) } == 0);
 }
 
-/// Checks that an `Option<&T>` is in memory one address, as an optional value
-/// is. The compiler evaluates it: it is called from `const` blocks only. The
-/// raw files call it for each type that an OPTIONAL names.
-#[allow(dead_code)] // Called only while the crate is compiled.
+/// Compile-time check that `Option<&T>` is a single 4-byte address.
+/// Generated raw modules invoke this for every `OPTIONAL` type.
+#[allow(dead_code)] // Evaluated only in const blocks.
 pub const fn assert_option_layout<T>() {
     assert!(size_of::<Option<&T>>() == 4 && align_of::<Option<&T>>() == 4);
 }
 
-// The glue passes an `Option<&T>` to the host as it is in memory, and the host
-// reads it as an address, which is 0 if there is no value. The host writes it
-// so into a payload too (R17.33). The Rust language promises that layout, and
-// layout, and that `None` is the address 0. It is checked here all the same,
-// as the layout of a `&str` is.
-// SAFETY: both types have 4 bytes.
+// Verify the null-pointer optimization for `Option<&T>` (None == 0), which the
+// ABI relies on for optional values in both directions.
+// SAFETY: Both `Option<&u8>` and `usize` are 4 bytes.
 const _: () = assert!(unsafe { core::mem::transmute::<Option<&u8>, usize>(None) } == 0);
 
-// The types that are not generated: text, the number types, `bool`, an array
-// of strings, and an array of arrays. With values, so that a count in bytes
-// is found too.
+// Check built-in primitive, string, and nested slice types with non-empty
+// values so element count vs. byte length mismatches are also caught.
 const _: () = {
     assert_str_layout("ab");
     assert_str_layout("");
