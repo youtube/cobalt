@@ -1,0 +1,78 @@
+# Copyright 2016 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Single source of truth for ProGuard / AppReduce keep rules packaged with the
+# CoAT snapshot library artifacts (exported as proguard-rules.pro). Keep these
+# rules portable across R8, ProGuard, and Google3 AppReduce.
+#
+# Proguard flags needed for the Android Starboard Java implementation to work
+# properly with its JNI native library.
+#
+# For more details, see
+#   http://developer.android.com/guide/developing/tools/proguard.html
+
+### JNI references ###
+# Annotations are implemented as attributes, so we have to explicitly keep them.
+-keepattributes *Annotation*
+
+-keep class org.jni_zero.** { *; }
+
+# Copied from third_party/jni_zero/proguard.flags,and removed allowoptimization, allowaccessmodification.
+# Keeps for method level annotations.
+-keepclasseswithmembers class ** {
+  @**org.jni_zero.AccessedByNative <fields>;
+}
+-keepclasseswithmembers,includedescriptorclasses class ** {
+  @**org.jni_zero.CalledByNative <methods>;
+}
+-keepclasseswithmembers,includedescriptorclasses class ** {
+  @**org.jni_zero.CalledByNativeUnchecked <methods>;
+}
+
+# Allow unused native methods to be removed, but prevent renaming on those that
+# are kept.
+# TODO(crbug.com/315973491): Restrict the broad scope of this rule.
+-keepclasseswithmembernames,includedescriptorclasses class ** {
+  native <methods>;
+}
+
+# Used when multiplexing. We don't package our own @UsedByReflection, so using this instead.
+-keepclasseswithmembers class !cr_allowunused,**J.N {
+  public long *_HASH;
+}
+# end of third_party/jni_zero/proguard.flags
+
+# TODO(b/461822291): Use jni zero annotations to keep the class and methods after M138 based Cobalt are in stable channel.
+-keep,allowoptimization class com.google.android.libraries.youtube.tv.services.cast.MdxReceiverOptionsProvider { *; }
+
+
+### Java bridge implementation for Cobalt PlatformService. ###
+-keepclasseswithmembers,includedescriptorclasses,allowoptimization class ** {
+  @dev.cobalt.coat.javabridge.CobaltJavaScriptInterface <methods>;
+}
+
+
+### Crash detection on JNI methods need to know the source code ###
+# Keep class and member names for cobalt and chromium packages we care about.
+-keepnames,allowoptimization class dev.cobalt.** { *; }
+-keepnames,allowoptimization class org.chromium.components.embedder_support.view.* { *; }
+-keepnames,allowoptimization class org.chromium.content.** { *; }
+-keepnames,allowoptimization class org.chromium.services.** { *; }
+
+# Keeps debugging information for stack traces for the ENTIRE app.
+# Without this dev.cobalt.coat.CobaltActivity.onStart() will be renamed to a.b.c.a()
+-keepattributes SourceFile,LineNumberTable
+
+### Disable Error[CrossReferenceValidator]: Unresolvable reference to androidx.appcompat.content.res.AppCompatResources
+-dontwarn androidx.appcompat.content.res.AppCompatResources
