@@ -32,7 +32,7 @@
 
 // Conversions between Cobalt Wasm IDL types and Starboard types. IDL enums
 // match their Starboard counterparts value-for-value and convert via
-// static_cast.
+// static_cast (validated with IsValid() for `guest::` struct fields).
 
 namespace cobalt::wasm {
 
@@ -48,16 +48,19 @@ std::string FromSbString(const char* text);
 // Copies `size` bytes from `data`, or returns empty if null or `size <= 0`.
 std::vector<uint8_t> FromSbBytes(const void* data, int size);
 
-// IDL to Starboard.
+// Map invalid codecs to NONE.
+SbMediaVideoCodec ToSbMediaVideoCodec(CobaltMediaVideoCodec codec);
+SbMediaAudioCodec ToSbMediaAudioCodec(CobaltMediaAudioCodec codec);
 
-// Defaults `bits_per_channel` to 8 unless it is 10 or 12.
+// Defaults `bits_per_channel` to 8 unless it is 10 or 12, and maps invalid
+// color enum values to UNKNOWN/UNSPECIFIED.
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
                             SbMediaColorMetadata* to);
 
 // Converts DRM sample info for a sample of `sample_size` bytes. Populates
 // `subsample_mapping` with non-empty subsamples referenced by `to` (which stays
 // valid while `subsample_mapping` is unchanged) and zero-pads short IVs to 16
-// bytes. Returns false if the encryption pattern exceeds int32_t, the IV or key
+// bytes. Returns false if the encryption scheme is invalid, the IV or key
 // ID is empty or > 16 bytes, any subsample count is negative, or the subsamples
 // do not sum to `sample_size` (which must be > 0).
 bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,

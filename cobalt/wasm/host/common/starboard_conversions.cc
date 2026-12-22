@@ -18,7 +18,6 @@
 
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
-#include "base/numerics/safe_conversions.h"
 #include "base/strings/string_util.h"
 
 namespace cobalt::wasm {
@@ -46,6 +45,16 @@ std::vector<uint8_t> FromSbBytes(const void* data, int size) {
   const base::span<const uint8_t> bytes = UNSAFE_BUFFERS(
       base::span(static_cast<const uint8_t*>(data), static_cast<size_t>(size)));
   return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
+
+SbMediaVideoCodec ToSbMediaVideoCodec(CobaltMediaVideoCodec codec) {
+  return IsValid(codec) ? static_cast<SbMediaVideoCodec>(codec)
+                        : kSbMediaVideoCodecNone;
+}
+
+SbMediaAudioCodec ToSbMediaAudioCodec(CobaltMediaAudioCodec codec) {
+  return IsValid(codec) ? static_cast<SbMediaAudioCodec>(codec)
+                        : kSbMediaAudioCodecNone;
 }
 
 void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
@@ -86,10 +95,19 @@ void ToSbMediaColorMetadata(const CobaltMediaColorMetadata& from,
   to->max_cll = from.max_cll;
   to->max_fall = from.max_fall;
 
-  to->primaries = static_cast<SbMediaPrimaryId>(from.primaries);
-  to->transfer = static_cast<SbMediaTransferId>(from.transfer);
-  to->matrix = static_cast<SbMediaMatrixId>(from.matrix);
-  to->range = static_cast<SbMediaRangeId>(from.range);
+  // Each id is read once: the struct is in the guest's memory.
+  const CobaltMediaPrimaryId primaries = from.primaries;
+  const CobaltMediaTransferId transfer = from.transfer;
+  const CobaltMediaMatrixId matrix = from.matrix;
+  const CobaltMediaRangeId range = from.range;
+  to->primaries = IsValid(primaries) ? static_cast<SbMediaPrimaryId>(primaries)
+                                     : kSbMediaPrimaryIdUnknown;
+  to->transfer = IsValid(transfer) ? static_cast<SbMediaTransferId>(transfer)
+                                   : kSbMediaTransferIdUnknown;
+  to->matrix = IsValid(matrix) ? static_cast<SbMediaMatrixId>(matrix)
+                               : kSbMediaMatrixIdUnspecified;
+  to->range = IsValid(range) ? static_cast<SbMediaRangeId>(range)
+                             : kSbMediaRangeIdUnspecified;
 
   base::span(to->custom_primary_matrix).copy_from(from.custom_primary_matrix);
 }
@@ -101,12 +119,8 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
   const base::span<const uint8_t> initialization_vector =
       from.initialization_vector.get();
   const base::span<const uint8_t> key_id = from.key_id.get();
-  // Starboard on Android passes encryption pattern counts as int32_t.
-  if (!base::IsValueInRangeForNumericType<int32_t>(
-          from.encryption_pattern.crypt_byte_block) ||
-      !base::IsValueInRangeForNumericType<int32_t>(
-          from.encryption_pattern.skip_byte_block) ||
-      initialization_vector.empty() ||
+  const CobaltDrmEncryptionScheme encryption_scheme = from.encryption_scheme;
+  if (!IsValid(encryption_scheme) || initialization_vector.empty() ||
       initialization_vector.size() > sizeof(to->initialization_vector) ||
       key_id.empty() || key_id.size() > sizeof(to->identifier)) {
     return false;
@@ -137,8 +151,7 @@ bool ToSbDrmSampleInfo(const guest::CobaltDrmSampleInfo& from,
   }
 
   *to = {};
-  to->encryption_scheme =
-      static_cast<SbDrmEncryptionScheme>(from.encryption_scheme);
+  to->encryption_scheme = static_cast<SbDrmEncryptionScheme>(encryption_scheme);
   to->encryption_pattern.crypt_byte_block =
       from.encryption_pattern.crypt_byte_block;
   to->encryption_pattern.skip_byte_block =

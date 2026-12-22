@@ -171,7 +171,6 @@ inline constexpr bool IsValid(CobaltDrmEncryptionScheme value) {
 
 // Sample encryption pattern per ISO/IEC 23001-7.
 struct CobaltDrmEncryptionPattern {
-  // Each value must be <= 2147483647.
   uint32_t crypt_byte_block;
   uint32_t skip_byte_block;
 };

@@ -46,7 +46,7 @@ namespace cobalt::wasm {
 // Owned host copy of a guest audio stream configuration.
 struct AudioStreamInfo {
   explicit AudioStreamInfo(const guest::CobaltMediaAudioStreamInfo& from)
-      : codec(static_cast<SbMediaAudioCodec>(from.codec)),
+      : codec(ToSbMediaAudioCodec(from.codec)),
         mime(ToCString(from.mime)),
         number_of_channels(
             base::saturated_cast<uint16_t>(from.number_of_channels)),
@@ -66,7 +66,7 @@ struct AudioStreamInfo {
 // Owned host copy of a guest video stream configuration.
 struct VideoStreamInfo {
   explicit VideoStreamInfo(const guest::CobaltMediaVideoStreamInfo& from)
-      : codec(static_cast<SbMediaVideoCodec>(from.codec)),
+      : codec(ToSbMediaVideoCodec(from.codec)),
         mime(ToCString(from.mime)),
         max_video_capabilities(ToCString(from.max_video_capabilities)),
         frame_width(from.frame_width),
