@@ -78,9 +78,9 @@ class WasmEnv {
 
   // In-place views into guest memory, valid only until the current import
   // returns (guest memory may relocate when guest code runs). Out-of-bounds
-  // accesses trigger Fault() and return nullptr or an empty view; callers must
-  // check is_dead() to distinguish a fault from a zero-length view. Alignment
-  // is DCHECK-only.
+  // accesses are guest bugs: they log an error, DCHECK, trigger Fault() and
+  // return nullptr or an empty view; callers must check is_dead() to
+  // distinguish a fault from a zero-length view. Alignment is DCHECK-only.
 
   template <typename T>
   T* GuestValue(uint32_t address) {
@@ -216,13 +216,17 @@ class WasmEnv {
   // memory. Kept out-of-line to avoid bloating inline import/export paths.
   void RefreshGuestMemory();
 
+  // Logs the out-of-bounds access, DCHECKs, and faults. Kept out-of-line to
+  // avoid bloating GuestBytes().
+  void FaultOutOfBounds(uint32_t address, uint64_t size);
+
   // Bounds-checks `[address, address + size)` against `guest_memory_` (`size`
   // must be non-zero). Faults and returns nullptr if out of bounds.
   uint8_t* GuestBytes(uint32_t address, uint64_t size) {
     DCHECK(is_import_running_);
     const base::span<uint8_t> memory = guest_memory_.bytes;
     if (size > memory.size() || address > memory.size() - size) {
-      Fault();
+      FaultOutOfBounds(address, size);
       return nullptr;
     }
     // SAFETY: bounds checked above.

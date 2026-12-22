@@ -21,6 +21,7 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/logging.h"
 
 namespace cobalt::wasm {
 
@@ -65,6 +66,15 @@ void WasmEnv::Fault() {
   task_runner_->PostTask(
       FROM_HERE,
       base::BindOnce(&WasmEnv::Shutdown, lifetime_weak_factory_.GetWeakPtr()));
+}
+
+void WasmEnv::FaultOutOfBounds(uint32_t address, uint64_t size) {
+  LOG(ERROR) << "wasm: the guest gave an address outside its memory: address "
+             << address << ", size " << size << ", memory size "
+             << guest_memory_.bytes.size() << ".";
+  // A guest bug: a guest built with the generated binding never does this.
+  DCHECK(false);
+  Fault();
 }
 
 void WasmEnv::Shutdown() {

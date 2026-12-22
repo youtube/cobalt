@@ -594,6 +594,11 @@ void Player::WriteAudioSamples(
       ReportError("the DRM info of an audio sample is not valid.");
       return;
     }
+    // Drop the sample if reading it faulted the env: a faulted `drm_info`
+    // reads as absent, and the sample would be queued as clear.
+    if (!WasmEnv::Current()) {
+      return;
+    }
     audio_stream_->AddSample(std::move(written));
   }
   WritePendingSamples();
@@ -632,6 +637,11 @@ void Player::WriteVideoSamples(
     auto written = std::make_unique<VideoSampleInfo>(sample, std::move(buffer));
     if (!SetDrmInfo(sample.drm_info.get(), written.get())) {
       ReportError("the DRM info of a video sample is not valid.");
+      return;
+    }
+    // Drop the sample if reading it faulted the env: a faulted `drm_info` or
+    // `side_data` reads as absent.
+    if (!WasmEnv::Current()) {
       return;
     }
     video_stream_->AddSample(std::move(written));

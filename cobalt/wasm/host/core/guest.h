@@ -32,6 +32,10 @@
 // code runs). Each get() validates against WasmEnv::Current() on every call
 // (faulting and returning empty/null on invalid addresses), so callers should
 // call get() once and work with the returned view or pointer.
+//
+// A fault is a guest bug and DCHECKs. In other builds a faulted get() looks
+// like an empty or absent value: where acting on that would be wrong (e.g. an
+// absent optional), check that WasmEnv::Current() is not null before acting.
 
 namespace cobalt::wasm::guest {
 
