@@ -213,6 +213,7 @@ FakeMediaCodecFactory::CreateVideoMediaCodec(
         color_metadata ? std::make_optional(*color_metadata) : std::nullopt;
   }
   video_codec_create_count_++;
+  last_video_codec_ = video_codec;
   const int64_t delay_us = video_codec_creation_delay_us_.load();
   if (delay_us > 0) {
     usleep(delay_us);
