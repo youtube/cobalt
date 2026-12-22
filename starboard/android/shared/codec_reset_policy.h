@@ -15,6 +15,9 @@
 #ifndef STARBOARD_ANDROID_SHARED_CODEC_RESET_POLICY_H_
 #define STARBOARD_ANDROID_SHARED_CODEC_RESET_POLICY_H_
 
+#include <cstdint>
+#include <string>
+
 namespace starboard {
 
 // Controls how an Android MediaCodec decoder resets its underlying codec
@@ -24,17 +27,48 @@ enum class CodecResetStrategy {
   kFlushInPlace,
 };
 
-// Resolved reset behavior for a MediaCodec decoder across seek and teardown
-// resets.
+const char* ToString(CodecResetStrategy strategy);
+
+// Plain-value inputs gathered by PlayerComponentsFactory to resolve the
+// playback's CodecResetPolicy without touching JNI or global feature state.
+//
+// Lifetime & Ownership: Stack-allocated value object passed by const reference
+// to ResolveCodecResetPolicy() and FormatCodecResetPolicyExplainPlan().
+//
+// Threading: Value type; safe to read concurrently once constructed.
+struct CodecResetInputs {
+  int api_level = 0;
+  bool require_secured_decoder = false;
+  bool force_flush_decoder_during_reset_sf = false;
+  bool enable_flush_during_seek_ef = false;
+  bool enable_flush_during_seek_mime = false;
+  bool skip_flush_on_teardown_ef = false;
+  int64_t raw_reset_delay_usec = 0;
+  int64_t raw_flush_delay_usec = 0;
+};
+
+// Resolved reset behavior and pre-API-34 delays for a MediaCodec decoder
+// across seek and teardown resets.
 //
 // Lifetime & Ownership: Plain immutable value object constructed by
-// PlayerComponentsFactory and copied into decoder configuration structs.
+// ResolveCodecResetPolicy() and copied into decoder configuration structs.
 //
 // Threading: Value type; safe to read concurrently once constructed.
 struct CodecResetPolicy {
   CodecResetStrategy on_seek = CodecResetStrategy::kTeardownAndRecreate;
   CodecResetStrategy on_teardown = CodecResetStrategy::kTeardownAndRecreate;
+  int64_t reset_delay_usec = 0;
+  int64_t flush_delay_usec = 0;
 };
+
+// Resolves the codec reset policy from |inputs|, preserving legacy precedence
+// and pre-API-34 delay clamping rules.
+CodecResetPolicy ResolveCodecResetPolicy(const CodecResetInputs& inputs);
+
+// Formats a single-line summary of |policy| and which inputs enabled,
+// suppressed, or clamped each field.
+std::string FormatCodecResetPolicyExplainPlan(const CodecResetInputs& inputs,
+                                              const CodecResetPolicy& policy);
 
 }  // namespace starboard
 
