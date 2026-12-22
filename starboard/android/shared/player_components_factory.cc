@@ -323,10 +323,13 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
             ? std::make_optional(tunnel_mode_config->audio_session_id)
             : std::nullopt;
 
+    const CodecResetStrategy seek_reset_strategy =
+        enable_flush_during_seek ? CodecResetStrategy::kFlushInPlace
+                                 : CodecResetStrategy::kTeardownAndRecreate;
     auto audio_renderer = AudioRendererPassthrough::Create(
         creation_parameters.job_queue(),
         creation_parameters.audio_stream_info(),
-        creation_parameters.drm_system(), enable_flush_during_seek,
+        creation_parameters.drm_system(), seek_reset_strategy,
         tunnel_mode_audio_session_id);
     if (!audio_renderer) {
       return Failure("Failed to create audio renderer.");
@@ -469,9 +472,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       SB_LOG_IF(INFO, pause_using_audio_track_state)
           << "pause_using_audio_track_state is set to true.";
 
+      const CodecResetStrategy seek_reset_strategy =
+          enable_flush_during_seek ? CodecResetStrategy::kFlushInPlace
+                                   : CodecResetStrategy::kTeardownAndRecreate;
       const bool force_platform_opus_decoder = force_platform_opus_decoder_;
       auto decoder_creator =
-          [enable_flush_during_seek, force_platform_opus_decoder, job_queue](
+          [seek_reset_strategy, force_platform_opus_decoder, job_queue](
               const AudioStreamInfo& audio_stream_info,
               SbDrmSystem drm_system) -> std::unique_ptr<AudioDecoder> {
         if (UseLibopusDecoder(audio_stream_info.codec, drm_system,
@@ -480,8 +486,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         } else if (audio_stream_info.codec == kSbMediaAudioCodecAac ||
                    audio_stream_info.codec == kSbMediaAudioCodecOpus) {
           auto audio_decoder_impl = MediaCodecAudioDecoder::Create(
-              job_queue, audio_stream_info, drm_system,
-              enable_flush_during_seek);
+              job_queue, audio_stream_info, drm_system, seek_reset_strategy);
           if (audio_decoder_impl) {
             return std::move(audio_decoder_impl.value());
           }

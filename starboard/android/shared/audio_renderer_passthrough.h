@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/ref_counted.h"
@@ -67,7 +68,7 @@ class AudioRendererPassthrough : public AudioRenderer,
       JobQueue* job_queue,
       const AudioStreamInfo& audio_stream_info,
       SbDrmSystem drm_system,
-      bool enable_flush_during_seek,
+      CodecResetStrategy seek_reset_strategy,
       std::optional<int> tunnel_mode_audio_session_id);
 
   static std::unique_ptr<AudioRendererPassthrough> CreateForTesting(

@@ -80,13 +80,13 @@ AudioRendererPassthrough::Create(
     JobQueue* job_queue,
     const AudioStreamInfo& audio_stream_info,
     SbDrmSystem drm_system,
-    bool enable_flush_during_seek,
+    CodecResetStrategy seek_reset_strategy,
     std::optional<int> tunnel_mode_audio_session_id) {
   std::unique_ptr<AudioDecoder> decoder;
   if (SbDrmSystemIsValid(drm_system)) {
     SB_LOG(INFO) << "Creating AudioDecoder as decryptor.";
     auto result = MediaCodecAudioDecoder::Create(
-        job_queue, audio_stream_info, drm_system, enable_flush_during_seek);
+        job_queue, audio_stream_info, drm_system, seek_reset_strategy);
     if (result) {
       decoder = std::move(result.value());
     } else {
