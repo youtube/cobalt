@@ -30,8 +30,8 @@ use crate::buffer_store_glue;
 use crate::runtime::CobaltRuntimeHandle;
 
 // Identifier for a buffer within its store (not a Handle, and meaningless to
-// other stores). Removed IDs are not reused for at least 4,095 insertions in
-// the same slot.
+// other stores). The ID of a removed buffer can be assigned again, as soon as
+// the next add_buffers() call.
 pub type CobaltBufferStoreBufferId = u32;
 
 // Sentinel value that never refers to a valid buffer.
@@ -48,11 +48,10 @@ pub struct CobaltBufferStoreBuffer<'a> {
 
 // Imports: app code calls these.
 
-// Creates a buffer store holding at most `max_size` bytes and 1,048,576
-// buffers. Returns 0 if `max_size` <= 0. The app chooses `max_size`: the host
-// does not check it against the platform's buffer budgets, which the app can
-// get from media::get_audio_buffer_budget() and
-// media::get_video_buffer_budget().
+// Creates a buffer store holding at most `max_size` bytes. Returns 0 if
+// `max_size` <= 0. The app chooses `max_size`: the host does not check it
+// against the platform's buffer budgets, which the app can get from
+// media::get_audio_buffer_budget() and media::get_video_buffer_budget().
 // MODULE_IMPORT Handle create(int32_t max_size);
 #[inline]
 pub fn cobalt_buffer_store_create(max_size: i32) -> CobaltRuntimeHandle {
@@ -70,8 +69,8 @@ pub fn cobalt_buffer_store_destroy(buffer_store: CobaltRuntimeHandle) {
 
 // Copies `buffers` into `buffer_store` and writes their assigned IDs into
 // `ids` in order. Returns the number of buffers added (from index 0). Stops
-// early if `ids` runs out of space, the store reaches `max_size` or 1,048,576
-// buffers, or a buffer is empty.
+// early if `ids` runs out of space, the store reaches `max_size`, or a buffer
+// is empty.
 // MODULE_IMPORT uint32_t add_buffers(Handle buffer_store,
 //                                    ARRAY(Buffer) buffers,
 //                                    ARRAY(BufferId)* ids);
@@ -98,7 +97,7 @@ pub fn cobalt_buffer_store_remove_buffers(
 }
 
 // Returns the total bytes currently stored in `buffer_store`. Remaining
-// capacity is `max_size` minus this value (up to 1,048,576 buffers).
+// capacity is `max_size` minus this value.
 // MODULE_IMPORT int32_t get_bytes_in_use(Handle buffer_store);
 #[inline]
 pub fn cobalt_buffer_store_get_bytes_in_use(buffer_store: CobaltRuntimeHandle) -> i32 {

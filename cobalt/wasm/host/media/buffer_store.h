@@ -85,30 +85,25 @@ class BufferStore final : public WasmResource {
   bool is_valid() const { return max_size_ > 0; }
 
   // Adds buffers in order, stopping at the first empty buffer, allocation
-  // failure, or when capacity / slot / `ids` limits are reached.
+  // failure, or when capacity / `ids` limits are reached.
   uint32_t AddBuffers(base::span<const guest::CobaltBufferStoreBuffer> buffers,
                       base::span<CobaltBufferStoreBufferId> ids);
-  void RemoveBuffers(base::span<const CobaltBufferStoreBufferId> buffers);
+  void RemoveBuffers(base::span<const CobaltBufferStoreBufferId> ids);
   int32_t GetBytesInUse() const;
 
   scoped_refptr<Buffer> GetBuffer(CobaltBufferStoreBufferId id) const;
 
  private:
-  // Buffer IDs pack a 12-bit non-zero generation (high bits) and a 20-bit slot
-  // index (low bits), capping each store at 2^20 live buffers.
-  struct Slot {
-    scoped_refptr<Buffer> buffer;
-    uint16_t generation = 1;
-  };
-
   bool HasRoomFor(size_t size) const;
   CobaltBufferStoreBufferId Insert(scoped_refptr<Buffer> buffer);
 
   // 0 if invalid.
   size_t max_size_ = 0;
   size_t bytes_in_use_ = 0;
-  std::vector<Slot> slots_;
-  std::vector<uint32_t> free_slots_;
+  // Indexed by buffer ID. Entry 0 is unused; other null entries are free and
+  // listed in `free_ids_`.
+  std::vector<scoped_refptr<Buffer>> buffers_;
+  std::vector<CobaltBufferStoreBufferId> free_ids_;
 
   base::WeakPtrFactory<BufferStore> weak_factory_{this};
 };

@@ -25,10 +25,6 @@ namespace cobalt::wasm {
 
 namespace {
 
-constexpr uint32_t kSlotIndexBits = 20;
-constexpr uint32_t kMaxSlotCount = 1u << kSlotIndexBits;
-constexpr uint32_t kMaxSlotGeneration = (1u << (32 - kSlotIndexBits)) - 1;
-
 // BufferStore does not know whether a buffer holds audio or video.
 constexpr ::media::DemuxerStream::Type kAllocatorStreamType =
     ::media::DemuxerStream::UNKNOWN;
@@ -82,7 +78,7 @@ base::WeakPtr<BufferStore> BufferStore::GetBufferStore(
   return store->weak_factory_.GetWeakPtr();
 }
 
-BufferStore::BufferStore(int32_t max_size) : WasmResource(kType) {
+BufferStore::BufferStore(int32_t max_size) : WasmResource(kType), buffers_(1) {
   if (max_size <= 0) {
     LOG(ERROR) << "buffer_store: the size of a store is more than 0, and not "
                << max_size << ".";
@@ -122,20 +118,16 @@ uint32_t BufferStore::AddBuffers(
 }
 
 void BufferStore::RemoveBuffers(
-    base::span<const CobaltBufferStoreBufferId> buffers) {
-  for (CobaltBufferStoreBufferId id : buffers) {
-    if (!GetBuffer(id)) {
+    base::span<const CobaltBufferStoreBufferId> ids) {
+  for (CobaltBufferStoreBufferId id : ids) {
+    if (id >= buffers_.size() || !buffers_[id]) {
       continue;
     }
-    const uint32_t index = id & (kMaxSlotCount - 1);
-    Slot& slot = slots_[index];
     // Account removal immediately; underlying memory stays alive while any
     // in-flight Player sample holds a reference.
-    bytes_in_use_ -= slot.buffer->size();
-    slot.buffer.reset();
-    slot.generation =
-        slot.generation == kMaxSlotGeneration ? 1 : slot.generation + 1;
-    free_slots_.push_back(index);
+    bytes_in_use_ -= buffers_[id]->size();
+    buffers_[id].reset();
+    free_ids_.push_back(id);
   }
 }
 
@@ -145,35 +137,27 @@ int32_t BufferStore::GetBytesInUse() const {
 
 scoped_refptr<BufferStore::Buffer> BufferStore::GetBuffer(
     CobaltBufferStoreBufferId id) const {
-  const size_t index = id & (kMaxSlotCount - 1);
-  if (index >= slots_.size()) {
+  if (id >= buffers_.size()) {
     return nullptr;
   }
-  const Slot& slot = slots_[index];
-  if (slot.generation != id >> kSlotIndexBits) {
-    return nullptr;
-  }
-  return slot.buffer;
+  return buffers_[id];
 }
 
 bool BufferStore::HasRoomFor(size_t size) const {
-  return size <= max_size_ - bytes_in_use_ &&
-         (!free_slots_.empty() || slots_.size() < kMaxSlotCount);
+  return size <= max_size_ - bytes_in_use_;
 }
 
 CobaltBufferStoreBufferId BufferStore::Insert(scoped_refptr<Buffer> buffer) {
-  uint32_t index;
-  if (!free_slots_.empty()) {
-    index = free_slots_.back();
-    free_slots_.pop_back();
-  } else {
-    index = static_cast<uint32_t>(slots_.size());
-    slots_.emplace_back();
+  if (!free_ids_.empty()) {
+    const CobaltBufferStoreBufferId id = free_ids_.back();
+    free_ids_.pop_back();
+    buffers_[id] = std::move(buffer);
+    bytes_in_use_ += buffers_[id]->size();
+    return id;
   }
-  Slot& slot = slots_[index];
-  bytes_in_use_ += buffer->size();
-  slot.buffer = std::move(buffer);
-  return uint32_t{slot.generation} << kSlotIndexBits | index;
+  buffers_.push_back(std::move(buffer));
+  bytes_in_use_ += buffers_.back()->size();
+  return static_cast<CobaltBufferStoreBufferId>(buffers_.size() - 1);
 }
 
 }  // namespace cobalt::wasm
