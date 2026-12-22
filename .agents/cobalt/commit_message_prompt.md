@@ -21,6 +21,10 @@ You must strictly adhere to the following rules:
     The format of the trailer is e.g. `Bug: 1234` or `Issue: 1234`, where
     1234 is the bug number (no b/). If no bug or issue number is referenced
     anywhere in the PR, output `Bug: None`.
+5.  **Public Text Hygiene:** Never include unreleased product or OS
+    versions, pre-release device codenames, dogfood or launch-blocker
+    status, internal shortlinks (go/), corp URLs, or secrets. Keep the
+    message concise and neutral, leaving internal context in the bug.
 
 **Tag Selection (Prefix the subject line with one of these):**
 
