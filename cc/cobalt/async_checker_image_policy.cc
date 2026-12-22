@@ -104,6 +104,8 @@ bool AsyncCheckerImagePolicy::ShouldRecheckerOnEviction(
 
   if (image_controller->HasCachedImageForDraw(draw_image)) {
     if (generation != 0) {
+      // Keyed only on PaintImage::Id, so a scale/filter/frame change on an
+      // already-SYNC image stays synchronous until the next eviction bump.
       verified_resident_images_.insert(image_id);
     }
     return false;

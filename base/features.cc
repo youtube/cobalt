@@ -260,7 +260,7 @@ BASE_FEATURE(kCobaltDirectTilingAsyncImageDecode,
 BASE_FEATURE_PARAM(int,
                    kCobaltDirectTilingAsyncImageDecodeMaxWorkers,
                    &kCobaltDirectTilingAsyncImageDecode,
-                   "max_workers",
+                   "CobaltDirectTilingAsyncImageDecode_max_workers",
                    0);
 
 #if BUILDFLAG(IS_ANDROID)
