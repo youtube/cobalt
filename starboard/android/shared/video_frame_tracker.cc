@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 
 #include "starboard/common/log.h"
 #include "starboard/common/time.h"
@@ -99,6 +100,7 @@ void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
   std::lock_guard lock(rendered_frames_mutex_);
   if (tracking_releases_) {
     if (frame_timestamp < 0 || pending_releases_.empty()) {
+      ++ignored_rendered_frames_on_decoder_thread_;
       return;
     }
     // A pre-seek render can overlap a post-seek PTS and even occur after the
@@ -113,6 +115,7 @@ void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
                          });
     if (distance(*release) > kMaxAllowedSkew ||
         (render_time_us > 0 && render_time_us < release->system_time_us)) {
+      ++ignored_rendered_frames_on_decoder_thread_;
       return;
     }
     // Earlier releases are now accounted for as rendered or dropped.
@@ -154,6 +157,8 @@ void VideoFrameTracker::UpdateDroppedFrames() {
   {
     std::lock_guard lock(rendered_frames_mutex_);
     rendered_frames_on_tracker_thread_.swap(rendered_frames_on_decoder_thread_);
+    ignored_rendered_frames_ +=
+        std::exchange(ignored_rendered_frames_on_decoder_thread_, 0);
   }
 
   while (!frames_to_be_rendered_.empty() &&
@@ -170,7 +175,8 @@ void VideoFrameTracker::UpdateDroppedFrames() {
   for (const auto& frame : rendered_frames_on_tracker_thread_) {
     if (frames_to_be_rendered_.empty()) {
       pending_post_seek_rendered_timestamp_.reset();
-      break;
+      ++ignored_rendered_frames_;
+      continue;
     }
     if (frame.timestamp < 0 ||
         frames_to_be_rendered_.front() - frame.timestamp > kMaxAllowedSkew ||
@@ -178,6 +184,7 @@ void VideoFrameTracker::UpdateDroppedFrames() {
         (frame.system_time_us > 0 &&
          frame.system_time_us < seek_system_time_us_)) {
       pending_post_seek_rendered_timestamp_.reset();
+      ++ignored_rendered_frames_;
       continue;
     }
     if (awaiting_first_frame_after_seek_ && !ConfirmTunnelFrame(frame)) {
@@ -186,6 +193,12 @@ void VideoFrameTracker::UpdateDroppedFrames() {
     AccountForRenderedFrame(frame.timestamp);
   }
   rendered_frames_on_tracker_thread_.clear();
+
+  if (ignored_rendered_frames_ > 0) {
+    SB_LOG(WARNING) << "Ignored " << ignored_rendered_frames_
+                    << " stale or unmatched OnFrameRendered callbacks.";
+    ignored_rendered_frames_ = 0;
+  }
 }
 
 bool VideoFrameTracker::ConfirmTunnelFrame(const TimedFrame& frame) {
@@ -221,6 +234,7 @@ bool VideoFrameTracker::ConfirmTunnelFrame(const TimedFrame& frame) {
     return true;
   }
   pending_post_seek_rendered_timestamp_.reset();
+  ++ignored_rendered_frames_;
   return false;
 }
 
