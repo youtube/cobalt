@@ -565,8 +565,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     auto experimental_features = creation_parameters.experimental_features();
 
 #if !BUILDFLAG(IS_STARBOARD)
-    int64_t flush_delay_usec = features::kFlushDelayUsec.Get();
-    int64_t reset_delay_usec = features::kResetDelayUsec.Get();
+    const bool apply_pre_android_u_delays =
+        android_get_device_api_level() < kAndroidApiLevelU;
+    int64_t flush_delay_usec =
+        apply_pre_android_u_delays ? features::kFlushDelayUsec.Get() : 0;
+    int64_t reset_delay_usec =
+        apply_pre_android_u_delays ? features::kResetDelayUsec.Get() : 0;
 #else
     int64_t flush_delay_usec = 0;
     int64_t reset_delay_usec = 0;
