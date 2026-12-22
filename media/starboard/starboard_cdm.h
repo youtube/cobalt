@@ -91,6 +91,10 @@ class MEDIA_EXPORT StarboardCdm : public ContentDecryptionModule,
   // are unsupported, or the payload size is invalid.
   std::optional<std::string> GetDrmMetrics();
 
+  // Resets the process-wide flag tracking whether the first successful
+  // SbDrmCreateSystem() has been recorded yet.
+  static void ResetFirstCreateForTesting();
+
  private:
   // Stores context of |GenerateSessionUpdateRequest|.
   struct SessionUpdateRequest {

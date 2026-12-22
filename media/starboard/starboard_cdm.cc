@@ -40,6 +40,15 @@ namespace {
 
 constexpr int kMaxMetricsSize = 1024 * 1024;
 
+// Returns the process-wide flag tracking whether no SbDrmSystem has completed
+// creation successfully yet. Read and cleared via exchange() in
+// CreateSbDrmSystem() and reset in ResetFirstCreateForTesting(). Atomic because
+// CDMs can be created on different sequences.
+std::atomic<bool>& FirstCreatePending() {
+  static std::atomic<bool> first_create_pending{true};
+  return first_create_pending;
+}
+
 // Records the latency of the SbDrm call |function_name| to |histogram_name|,
 // which has buckets from |min| to |max|.
 void RecordSbDrmLatency(std::string_view histogram_name,
@@ -341,18 +350,17 @@ std::optional<std::string> StarboardCdm::GetDrmMetrics() {
   return BytesToString(metrics_data, metrics_size);
 }
 
+// static
+void StarboardCdm::ResetFirstCreateForTesting() {
+  FirstCreatePending().store(true);
+}
+
 std::unique_ptr<CallbackRegistration> StarboardCdm::RegisterEventCB(
     EventCB event_cb) {
   return event_callbacks_.Register(std::move(event_cb));
 }
 
 SbDrmSystem StarboardCdm::CreateSbDrmSystem(const std::string& key_system) {
-  // Whether no SbDrmSystem has been created successfully in this process yet.
-  // The first successful create pays one-time platform DRM setup, so it is
-  // recorded separately. Atomic because CDMs can be created on different
-  // sequences.
-  static std::atomic<bool> first_create_pending{true};
-
   const base::ElapsedTimer timer;
   SbDrmSystem sb_drm = starboard_drm_api_->CreateSystem(
       key_system.c_str(), this, OnSessionUpdateRequestGeneratedFunc,
@@ -363,7 +371,7 @@ SbDrmSystem StarboardCdm::CreateSbDrmSystem(const std::string& key_system) {
   // Failed creates are usually unsupported key systems that are rejected
   // immediately; recording them would hide the cost of real creates.
   if (SbDrmSystemIsValid(sb_drm)) {
-    const bool is_first = first_create_pending.exchange(false);
+    const bool is_first = FirstCreatePending().exchange(false);
     RecordSbDrmLatency(
         is_first ? kSbDrmCreateSystemHistogram
                  : kSbDrmCreateSystemSubsequentHistogram,

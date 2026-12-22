@@ -599,11 +599,16 @@ Always run the pretty print utility on this file after editing:
     makes when StarboardCdm is constructed, i.e. once per MediaKeys. Runs
     synchronously and crosses JNI into MediaDrm (Android) or the platform DRM
     stack. Recorded only for calls that return a valid SbDrmSystem; failed
-    creates, usually unsupported key systems, are not recorded. Recorded for
+    creates, usually unsupported key systems, are not recorded. Because the
+    first-create flag is claimed only after a successful return, if two creates
+    run concurrently the first to finish is recorded in the base histogram,
+    which may not be the call that paid one-time setup. Recorded for
     {Occurrence}.
   </summary>
   <token key="Occurrence">
-    <variant name="" summary="only the first successful create in the process"/>
+    <variant name=""
+        summary="only the first create to complete successfully in the
+                 process"/>
     <variant name=".Subsequent"
         summary="every successful create after the first"/>
   </token>
