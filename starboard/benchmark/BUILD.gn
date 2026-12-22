@@ -110,6 +110,40 @@ test("player_benchmarks") {
   configs += [ "//starboard/build/config:starboard_implementation" ]
 }
 
+# The SbPlayer endurance test, which creates and destroys players in a loop.
+# It is disabled by default and takes its options from --endurance_* flags;
+# see player/README.md for how to run it.
+test("player_endurance_tests") {
+  testonly = true
+
+  sources = [
+    "player/endurance_player_driver.cc",
+    "player/endurance_player_driver.h",
+    "player/player_endurance_test.cc",
+  ]
+
+  deps = cobalt_platform_dependencies
+  deps += [
+    "//starboard:starboard_group",
+    "//starboard:starboard_test_main",
+    "//starboard/benchmark/player:endurance_support",
+    "//starboard/common",
+    "//starboard/shared/starboard/media:media_util",
+    "//starboard/shared/starboard/player:player_test_data",
+    "//starboard/shared/starboard/player:video_dmp",
+    "//starboard/testing:fake_graphics_context_provider",
+    "//testing/gtest",
+  ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
 # The SbAudioSink benchmarks.
 test("audio_sink_benchmarks") {
   testonly = true
