@@ -88,7 +88,9 @@
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/service_worker_context.h"
 #include "content/public/browser/service_worker_version_base_info.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "content/public/browser/shape_detection_service.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "content/public/browser/shared_worker_instance.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/storage_partition.h"
@@ -128,10 +130,12 @@
 #include "services/network/public/cpp/network_service_buildflags.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "services/network/public/mojom/restricted_cookie_manager.mojom.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "services/shape_detection/public/mojom/barcodedetection_provider.mojom.h"
 #include "services/shape_detection/public/mojom/facedetection_provider.mojom.h"
 #include "services/shape_detection/public/mojom/shape_detection_service.mojom.h"
 #include "services/shape_detection/public/mojom/textdetection.mojom.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_COBALT)
 #include "services/webnn/host/weights_file_creator_impl.h"        // nogncheck
 #include "services/webnn/public/mojom/features.mojom-features.h"  // nogncheck
@@ -223,7 +227,9 @@
 #include "third_party/blink/public/mojom/hid/hid.mojom.h"
 #include "third_party/blink/public/mojom/unhandled_tap_notifier/unhandled_tap_notifier.mojom.h"
 #else  // BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_COBALT)
 #include "content/browser/direct_sockets/direct_sockets_service_impl.h"
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "media/mojo/mojom/renderer_extensions.mojom.h"
 #include "media/mojo/mojom/speech_recognition.mojom.h"  // nogncheck
 #include "third_party/blink/public/mojom/hid/hid.mojom.h"
@@ -284,6 +290,7 @@ namespace internal {
 
 namespace {
 
+#if !BUILDFLAG(IS_COBALT)
 void BindBarcodeDetectionProvider(
     mojo::PendingReceiver<shape_detection::mojom::BarcodeDetectionProvider>
         receiver) {
@@ -300,6 +307,7 @@ void BindTextDetection(
     mojo::PendingReceiver<shape_detection::mojom::TextDetection> receiver) {
   GetShapeDetectionService()->BindTextDetection(std::move(receiver));
 }
+#endif  // !BUILDFLAG(IS_COBALT)
 
 #if !BUILDFLAG(IS_COBALT)
 void BindWebNNContextProviderForRenderFrame(
@@ -909,8 +917,10 @@ void PopulateBinderMapWithContext(
   map->Add<blink::mojom::DeclarativePerformanceObserverHost>(
       base::BindRepeating(&DeclarativePerformanceObserver::Bind));
 #if !BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_COBALT)
   map->Add<blink::mojom::DirectSocketsService>(
       &DirectSocketsServiceImpl::CreateForFrame);
+#endif  // !BUILDFLAG(IS_COBALT)
   map->Add<media::mojom::SpeechRecognitionContext>(
       &EmptyBinderForFrame<media::mojom::SpeechRecognitionContext>);
   map->Add<media::mojom::SpeechRecognitionClientBrowserInterface>(
@@ -1272,6 +1282,7 @@ void PopulateBinderMapWithContext(
       &BindRenderFrameHostImpl<
           &RenderFrameHostImpl::BindTrustTokenQueryAnswerer>);
 
+#if !BUILDFLAG(IS_COBALT)
   map->Add<shape_detection::mojom::BarcodeDetectionProvider>(
       base::BindRepeating(
           [](RenderFrameHost* host,
@@ -1289,6 +1300,7 @@ void PopulateBinderMapWithContext(
       [](RenderFrameHost* host,
          mojo::PendingReceiver<shape_detection::mojom::TextDetection>
              receiver) { BindTextDetection(std::move(receiver)); }));
+#endif  // !BUILDFLAG(IS_COBALT)
 
   auto* command_line = base::CommandLine::ForCurrentProcess();
   if (command_line->HasSwitch(switches::kEnableGpuBenchmarking)) {
@@ -1517,11 +1529,13 @@ void PopulateDedicatedWorkerBinders(DedicatedWorkerHost* host,
   map->Add<blink::mojom::FeatureObserver>(base::DoNothing());
 
   // static binders
+#if !BUILDFLAG(IS_COBALT)
   map->Add<shape_detection::mojom::BarcodeDetectionProvider>(
       &BindBarcodeDetectionProvider);
   map->Add<shape_detection::mojom::FaceDetectionProvider>(
       &BindFaceDetectionProvider);
   map->Add<shape_detection::mojom::TextDetection>(&BindTextDetection);
+#endif  // !BUILDFLAG(IS_COBALT)
   map->Add<ukm::mojom::UkmRecorderFactory>(&BindUkmRecorderFactory);
 
   // worker host binders
@@ -1555,11 +1569,13 @@ void PopulateDedicatedWorkerBinders(DedicatedWorkerHost* host,
   }
 #endif  // !BUILDFLAG(IS_COBALT)
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   map->Add<blink::mojom::DirectSocketsService>(
       base::BindRepeating(&DedicatedWorkerHost::CreateDirectSocketsService,
                           base::Unretained(host)));
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_COBALT)
   map->Add<blink::mojom::WebUsbService>(base::BindRepeating(
       &DedicatedWorkerHost::CreateWebUsbService, base::Unretained(host)));
@@ -1702,11 +1718,13 @@ void PopulateSharedWorkerBinders(SharedWorkerHost* host, mojo::BinderMap* map) {
   map->Add<blink::mojom::ContentSecurityNotifier>(base::DoNothing());
 
   // static binders
+#if !BUILDFLAG(IS_COBALT)
   map->Add<shape_detection::mojom::BarcodeDetectionProvider>(
       &BindBarcodeDetectionProvider);
   map->Add<shape_detection::mojom::FaceDetectionProvider>(
       &BindFaceDetectionProvider);
   map->Add<shape_detection::mojom::TextDetection>(&BindTextDetection);
+#endif  // !BUILDFLAG(IS_COBALT)
   map->Add<ukm::mojom::UkmRecorderFactory>(&BindUkmRecorderFactory);
 
   // worker host binders
@@ -1783,6 +1801,7 @@ void PopulateSharedWorkerBinders(SharedWorkerHost* host, mojo::BinderMap* map) {
           base::Unretained(host)));
 #endif  // !BUILDFLAG(IS_COBALT)
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
   map->Add<blink::mojom::DirectSocketsService>(base::BindRepeating(
       [](SharedWorkerHost* host,
@@ -1792,6 +1811,7 @@ void PopulateSharedWorkerBinders(SharedWorkerHost* host, mojo::BinderMap* map) {
       },
       base::Unretained(host)));
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
   // RenderProcessHost binders
   map->Add<media::mojom::VideoDecodePerfHistory>(BindWorkerReceiver(
@@ -1855,11 +1875,13 @@ void PopulateServiceWorkerBinders(ServiceWorkerHost* host,
   // static binders
   map->Add<blink::mojom::FileUtilitiesHost>(
       base::BindRepeating(&BindFileUtilitiesHost, host));
+#if !BUILDFLAG(IS_COBALT)
   map->Add<shape_detection::mojom::BarcodeDetectionProvider>(
       &BindBarcodeDetectionProvider);
   map->Add<shape_detection::mojom::FaceDetectionProvider>(
       &BindFaceDetectionProvider);
   map->Add<shape_detection::mojom::TextDetection>(&BindTextDetection);
+#endif  // !BUILDFLAG(IS_COBALT)
   map->Add<ukm::mojom::UkmRecorderFactory>(&BindUkmRecorderFactory);
 
   // worker host binders
@@ -1879,6 +1901,7 @@ void PopulateServiceWorkerBinders(ServiceWorkerHost* host,
   map->Add<blink::mojom::ReportingServiceProxy>(base::BindRepeating(
       &CreateReportingServiceProxyForServiceWorker, base::Unretained(host)));
 #if !BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_COBALT)
   map->Add<blink::mojom::DirectSocketsService>(base::BindRepeating(
       [](ServiceWorkerHost* host,
          mojo::PendingReceiver<blink::mojom::DirectSocketsService> receiver) {
@@ -1886,10 +1909,9 @@ void PopulateServiceWorkerBinders(ServiceWorkerHost* host,
                                                          std::move(receiver));
       },
       base::Unretained(host)));
-#if !BUILDFLAG(IS_COBALT)
   map->Add<blink::mojom::HidService>(base::BindRepeating(
       &ServiceWorkerHost::BindHidService, base::Unretained(host)));
-#endif
+#endif  // !BUILDFLAG(IS_COBALT)
 #endif
   map->Add<blink::mojom::BucketManagerHost>(base::BindRepeating(
       &ServiceWorkerHost::CreateBucketManagerHost, base::Unretained(host)));

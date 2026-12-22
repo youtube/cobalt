@@ -64,7 +64,9 @@
 #include "services/audio/audio_sandbox_hook_linux.h"
 #include "services/network/network_sandbox_hook_linux.h"
 #include "services/screen_ai/buildflags/buildflags.h"
-#include "services/shape_detection/shape_detection_sandbox_hook.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/shape_detection/shape_detection_sandbox_hook.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT)
 
 #if BUILDFLAG(USE_LINUX_VIDEO_ACCELERATION)
 #include "gpu/config/gpu_info_collector.h"
@@ -375,9 +377,13 @@ int UtilityMain(MainFunctionParams parameters) {
 #endif  // !BUILDFLAG(IS_STARBOARD)
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
     case sandbox::mojom::Sandbox::kShapeDetection:
+#if !BUILDFLAG(IS_COBALT)
       pre_sandbox_hook =
           base::BindOnce(&shape_detection::ShapeDetectionPreSandboxHook);
       break;
+#else
+      NOTREACHED();
+#endif
 #if BUILDFLAG(ALLOW_OOP_VIDEO_DECODER)
     case sandbox::mojom::Sandbox::kHardwareVideoDecoding:
       pre_sandbox_hook =
