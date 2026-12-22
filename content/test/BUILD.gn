@@ -2346,6 +2346,10 @@ test("content_browsertests") {
       "//media/mojo/mojom:web_speech_recognition",
     ]
 
+    if (is_cobalt) {
+      sources -= [ "../browser/speech/speech_recognition_browsertest.cc" ]
+    }
+
     if (enable_compute_pressure) {
       sources +=
           [ "../browser/compute_pressure/pressure_service_browsertest.cc" ]
@@ -3759,6 +3763,14 @@ test("content_unittests") {
       "//media/mojo/mojom:web_speech_recognition",
     ]
 
+    if (is_cobalt) {
+      sources -= [
+        "../browser/speech/network_speech_recognition_engine_impl_unittest.cc",
+        "../browser/speech/speech_recognizer_impl_unittest.cc",
+      ]
+      deps -= [ "//components/speech" ]
+    }
+
     if (!is_fuchsia) {
       sources += [
         "../browser/speech/on_device_speech_recognition_engine_unittest.cc",
@@ -3777,11 +3789,15 @@ test("content_unittests") {
       if (is_cobalt) {
         sources -= [
           "../browser/speech/on_device_speech_recognition_engine_unittest.cc",
+          "../browser/speech/soda_speech_recognition_engine_impl_unittest.cc",
+          "../browser/speech/speech_recognition_manager_impl_unittest.cc",
         ]
         deps -= [
           "//components/optimization_guide/core:ondevice",
           "//components/optimization_guide/proto:optimization_guide_proto",
           "//components/optimization_guide/public/mojom",
+          "//components/soda:constants",
+          "//components/soda:utils",
         ]
       }
     }
