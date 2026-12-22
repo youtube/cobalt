@@ -424,6 +424,8 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
     EXPECT_EQ(kDefaultOnlyCheckerWithGpuRaster,
               settings.only_checker_images_with_gpu_raster);
     EXPECT_EQ(kDefaultCreateLowResTiling, settings.create_low_res_tiling);
+    EXPECT_EQ(cc::kMaxConcurrentCobaltImageDecodes,
+              settings.max_concurrent_image_decodes);
     EXPECT_FLOAT_EQ(0.3f, settings.skewport_target_time_in_seconds);
     EXPECT_FLOAT_EQ(0.3f,
                     settings.gpu_rasterization_skewport_target_time_in_seconds);
@@ -561,9 +563,12 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeaturesAndParameters(
         {{base::features::kCobaltDirectTiling,
-          {{"holdoff_ms", "1000"}, {"disable_low_res_tiling", "false"}}},
+          {{"CobaltDirectTiling_holdoff_ms", "1000"},
+           {"CobaltDirectTiling_disable_low_res_tiling", "false"}}},
          {base::features::kCobaltDirectTilingAsyncImageDecode,
-          {{"min_image_bytes_to_checker", "262144"}, {"max_workers", "1"}}}},
+          {{"CobaltDirectTilingAsyncImageDecode_min_image_bytes_to_checker",
+            "262144"},
+           {"CobaltDirectTilingAsyncImageDecode_max_workers", "1"}}}},
         {});
     cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
         /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
@@ -579,9 +584,12 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
     scoped_command_line.GetProcessCommandLine()->AppendSwitch("single-process");
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeaturesAndParameters(
-        {{base::features::kCobaltDirectTiling, {{"holdoff_ms", "-50"}}},
+        {{base::features::kCobaltDirectTiling,
+          {{"CobaltDirectTiling_holdoff_ms", "-50"}}},
          {base::features::kCobaltDirectTilingAsyncImageDecode,
-          {{"min_image_bytes_to_checker", "-1"}, {"max_workers", "99"}}}},
+          {{"CobaltDirectTilingAsyncImageDecode_min_image_bytes_to_checker",
+            "-1"},
+           {"CobaltDirectTilingAsyncImageDecode_max_workers", "99"}}}},
         {});
     cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
         /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
@@ -598,7 +606,7 @@ TEST(LayerTreeSettings, CobaltDirectTilingFeatureFlags) {
     feature_list.InitWithFeaturesAndParameters(
         {{base::features::kCobaltDirectTiling, {}},
          {base::features::kCobaltDirectTilingAsyncImageDecode,
-          {{"max_workers", "2"}}}},
+          {{"CobaltDirectTilingAsyncImageDecode_max_workers", "2"}}}},
         {});
     cc::LayerTreeSettings settings = GenerateLayerTreeSettings(
         /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
