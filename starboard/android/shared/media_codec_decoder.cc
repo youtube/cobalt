@@ -1273,8 +1273,10 @@ void MediaCodecDecoder::OnMediaCodecOutputFormatChanged() {
   }
 }
 
-void MediaCodecDecoder::OnMediaCodecFrameRendered(int64_t frame_timestamp) {
-  frame_rendered_cb_(frame_timestamp);
+void MediaCodecDecoder::OnMediaCodecFrameRendered(
+    int64_t frame_timestamp,
+    int64_t render_at_system_time_ns) {
+  frame_rendered_cb_(frame_timestamp, render_at_system_time_ns);
 }
 
 void MediaCodecDecoder::OnMediaCodecFirstTunnelFrameReady() {

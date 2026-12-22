@@ -158,6 +158,12 @@ void FakeMediaCodec::SimulateFirstTunnelFrameReady() {
   handler_->OnMediaCodecFirstTunnelFrameReady();
 }
 
+void FakeMediaCodec::SimulateFrameRendered(int64_t presentation_time_us,
+                                           int64_t render_at_system_time_ns) {
+  handler_->OnMediaCodecFrameRendered(presentation_time_us,
+                                      render_at_system_time_ns);
+}
+
 bool FakeMediaCodec::WaitForInputQueue(size_t num_packets, int timeout_ms) {
   std::unique_lock<std::mutex> lock(mutex_);
   return cv_.wait_for(
