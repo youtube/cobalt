@@ -12,11 +12,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Vertex AI Reasoning Engine Service for Cobalt Chromium Rebase.
+"""In-process LLM engine for Cobalt Chromium Rebase.
 
-This module is packaged and deployed to Google Cloud Vertex AI to execute
-remote reasoning, prompt construction, and LLM calls.
-Local resolvers communicate with this hosted service via ReasoningEngineClient.
+Handles prompt construction, skill loading, and Vertex AI LLM calls (Gemini
+and Anthropic). Resolvers communicate with this engine via
+ReasoningEngineClient.
 """
 
 import contextvars
@@ -44,8 +44,7 @@ SKILLS_DIR = os.path.join(
 _SKILL_CACHE: Dict[str, str] = {}
 
 # Token usage of the model calls made while serving the current query(). A
-# ContextVar keeps concurrent queries on the hosted engine apart. It cannot be
-# pickled, so deploy.py re-creates it by name when the engine is deployed.
+# ContextVar keeps concurrent queries apart.
 _QUERY_USAGE: contextvars.ContextVar[List[Dict[str, Any]]] = (
     contextvars.ContextVar("query_usage"))
 
@@ -154,7 +153,7 @@ def _is_gemini_4(model_name: str) -> bool:
 
 
 class CobaltReasoningEngine:
-  """Hosted Vertex AI Reasoning Engine service for Cobalt rebase tasks."""
+  """In-process LLM engine for Cobalt rebase tasks."""
 
   def __init__(
       self,
@@ -425,7 +424,7 @@ class CobaltReasoningEngine:
     )
 
   def query(self, action: str = "resolve_conflict", **kwargs) -> Dict[str, Any]:
-    """Primary query dispatcher for Vertex AI Reasoning Engine.
+    """Primary query dispatcher for Cobalt rebase tasks.
 
     The result carries "usage": one entry per model call made for it.
     """

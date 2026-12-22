@@ -1165,49 +1165,13 @@ target("foo") {{}}
       self.assertIn("component(\"freetype\")", called_contexts[0])
       self.assertIn("150: component(\"freetype\")", called_contexts[0])
 
-  def test_reasoning_engine_client_dispatch(self):
-    """Tests that ReasoningEngineClient routes calls to remote mock engine."""
-    client = ReasoningEngineClient(
-        **_TEST_MODELS,
-        resource_id="projects/p/locations/l/reasoningEngines/123",
-        project_id="test-p",
-        location="us-central1",
-    )
-    mock_remote = mock.MagicMock()
-    mock_remote.query.return_value = {
-        "status": "SUCCESS",
-        "patch": "TEST_PATCH",
-        "model_used": "gemini-2.5-flash",
-    }
-    client._remote_engine = mock_remote  # pylint: disable=protected-access
-
-    res = client.heal_compiler_error(
-        target="cobalt",
-        diagnostics="error: foo",
-    )
-    self.assertEqual(res["status"], "SUCCESS")
-    self.assertEqual(res["patch"], "TEST_PATCH")
-    mock_remote.query.assert_called_once_with(
-        action="heal_compiler_error",
-        target="cobalt",
-        diagnostics="error: foo",
-        source_contexts="",
-        history="",
-        investigation_history="",
-        expert_guidance="",
-        use_expert=False,
-        **_TEST_MODELS,
-    )
-
-  def test_reasoning_engine_client_local_in_process(self):
-    """Tests ReasoningEngineClient with local=True uses in-process engine."""
+  def test_reasoning_engine_client_in_process_dispatch(self):
+    """Tests ReasoningEngineClient routes calls to the in-process engine."""
     client = ReasoningEngineClient(
         **_TEST_MODELS,
         project_id="test-p",
         location="us-central1",
-        local=True,
     )
-    self.assertTrue(client.local)
     mock_local = mock.MagicMock()
     mock_local.query.return_value = {
         "status": "SUCCESS",
@@ -1245,7 +1209,7 @@ target("foo") {{}}
         thoughts_token_count=50)
     genai_client = mock.MagicMock()
     genai_client.models.generate_content.return_value = fake_resp
-    client = ReasoningEngineClient(**_TEST_MODELS, project_id="p", local=True)
+    client = ReasoningEngineClient(**_TEST_MODELS, project_id="p")
     client._local_engine = engine  # pylint: disable=protected-access
     with mock.patch.object(engine, "_get_client", return_value=genai_client):
       res = client.heal_compiler_error(target="cobalt", diagnostics="error")
@@ -1259,14 +1223,14 @@ target("foo") {{}}
     self.assertEqual(client.token_usage.total_tokens, 2500)
 
   def test_client_models_override_engine_models(self):
-    """--model/--expert-model reach an engine deployed with other models."""
+    """Client --model/--expert-model override engine defaults per query."""
     engine = CobaltReasoningEngine(
         project_id="test-proj",
-        flash_model="deployed-flash",
-        expert_model="deployed-expert")
+        flash_model="other-flash",
+        expert_model="other-expert")
     engine._generate_content_with_retry = mock.MagicMock(  # pylint: disable=protected-access
         return_value=mock.MagicMock(text="patch"))
-    client = ReasoningEngineClient(**_TEST_MODELS, project_id="p", local=True)
+    client = ReasoningEngineClient(**_TEST_MODELS, project_id="p")
     client._local_engine = engine  # pylint: disable=protected-access
 
     res = client.heal_compiler_error(target="cobalt", diagnostics="error")
@@ -1926,17 +1890,16 @@ target("foo") {{}}
 
     client = ReasoningEngineClient(
         project_id="test-proj",
-        local=True,
         flash_model="gemini-3.7-flash",
         expert_model="gemini-3.8-flash")
     self.assertEqual(client.flash_model, "gemini-3.7-flash")
     self.assertEqual(client.expert_model, "gemini-3.8-flash")
     # Models must come from the caller; there are no built-in defaults.
     with self.assertRaises(TypeError):
-      ReasoningEngineClient(project_id="test-proj", local=True)  # pylint: disable=missing-kwoa
+      ReasoningEngineClient(project_id="test-proj")  # pylint: disable=missing-kwoa
     with self.assertRaises(ValueError):
       ReasoningEngineClient(
-          project_id="test-proj", local=True, flash_model="", expert_model="e")
+          project_id="test-proj", flash_model="", expert_model="e")
 
     captured_prompts = []
 

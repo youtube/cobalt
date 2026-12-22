@@ -11,16 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Local client agent for communicating with hosted Reasoning Engine."""
+"""In-process client for invoking CobaltReasoningEngine."""
 
 import logging
 import os
 import sys
-import time
 from typing import Any, Dict, Optional
-
-import vertexai
-from vertexai.preview import reasoning_engines
 
 from token_usage import TokenUsage
 
@@ -29,11 +25,10 @@ log = logging.getLogger(__name__)
 
 # pylint: disable=too-many-arguments,too-many-positional-arguments,unused-argument
 class ReasoningEngineClient:
-  """Client proxy that dispatches rebase tasks to hosted or local engine."""
+  """Client that dispatches rebase tasks to an in-process engine."""
 
   def __init__(
       self,
-      resource_id: Optional[str] = None,
       *,
       project_id: Optional[str] = None,
       location: str = "global",
@@ -41,14 +36,8 @@ class ReasoningEngineClient:
       expert_model: str,
       expert_location: Optional[str] = None,
       skills_dir: Optional[str] = None,
-      local: bool = False,
-      max_connect_retries: int = 3,
-      max_query_retries: int = 5,
       **kwargs,
   ):
-    self.resource_id = (
-        resource_id or os.environ.get("REASONING_ENGINE_ID") or
-        os.environ.get("REASONING_ENGINE_RESOURCE_ID"))
     self.project_id = (
         project_id or os.environ.get("GCP_PROJECT") or
         os.environ.get("GOOGLE_CLOUD_PROJECT"))
@@ -61,134 +50,45 @@ class ReasoningEngineClient:
     self.skills_dir = skills_dir
     # Token counts of every model call made through this client.
     self.token_usage = TokenUsage()
-    self.local = (
-        local or os.environ.get("REBASE_LOCAL", "").lower() in ("1", "true") or
-        not self.resource_id)
-    self.max_connect_retries = max_connect_retries
-    self.max_query_retries = max_query_retries
-    self._remote_engine: Any = None
     self._local_engine: Any = None
 
-    if not self.local and not self.resource_id:
-      raise ValueError(
-          "ReasoningEngineClient requires a valid Reasoning Engine resource "
-          "ID (e.g. '--reasoning-engine-id <REASONING_ENGINE_ID>') or "
-          "'--local' flag.")
-
   def _get_engine(self) -> Any:
-    """Returns local in-process or hosted remote Reasoning Engine."""
-    if self.local:
-      if self._local_engine is not None:
-        return self._local_engine
-      try:
-        from reasoning_engine.engine import CobaltReasoningEngine  # pylint: disable=import-outside-toplevel
-      except ImportError:
-        pkg_dir = os.path.dirname(os.path.abspath(__file__))
-        if pkg_dir not in sys.path:
-          sys.path.insert(0, pkg_dir)
-        from reasoning_engine.engine import CobaltReasoningEngine  # pylint: disable=import-outside-toplevel
-
-      log.info("  [REASONING_ENGINE_CLIENT] Running Reasoning Engine "
-               "locally (in-process)...")
-      self._local_engine = CobaltReasoningEngine(
-          project_id=self.project_id,
-          location=self.location,
-          flash_model=self.flash_model,
-          expert_model=self.expert_model,
-          expert_location=self.expert_location,
-          skills_dir=self.skills_dir,
-      )
+    """Returns the in-process CobaltReasoningEngine instance."""
+    if self._local_engine is not None:
       return self._local_engine
+    try:
+      from reasoning_engine.engine import CobaltReasoningEngine  # pylint: disable=import-outside-toplevel
+    except ImportError:
+      pkg_dir = os.path.dirname(os.path.abspath(__file__))
+      if pkg_dir not in sys.path:
+        sys.path.insert(0, pkg_dir)
+      from reasoning_engine.engine import CobaltReasoningEngine  # pylint: disable=import-outside-toplevel
 
-    return self._get_remote_engine()
-
-  def _get_remote_engine(self) -> Any:
-    """Connects to the hosted Vertex AI Reasoning Engine with retries."""
-    if self._remote_engine is not None:
-      return self._remote_engine
-
-    res_name = self.resource_id
-    loc = self.location
-    if res_name.startswith("projects/"):
-      if "/locations/" in res_name:
-        loc = res_name.split("/locations/", 1)[1].split("/", 1)[0]
-    else:
-      res_loc = "us-central1" if self.location == "global" else self.location
-      res_name = (f"projects/{self.project_id}/locations/{res_loc}/"
-                  f"reasoningEngines/{self.resource_id}")
-      loc = res_loc
-
-    backoff = 2.0
-    for attempt in range(1, self.max_connect_retries + 1):
-      try:
-        vertexai.init(project=self.project_id, location=loc)
-        log.info(
-            "  [REASONING_ENGINE_CLIENT] Connecting to hosted Reasoning "
-            "Engine: %s", res_name)
-        self._remote_engine = reasoning_engines.ReasoningEngine(res_name)
-        return self._remote_engine
-      except Exception as e:  # pylint: disable=broad-exception-caught
-        if attempt == self.max_connect_retries:
-          raise RuntimeError(
-              f"Failed to connect to hosted Reasoning Engine '{res_name}' "
-              f"after {attempt} attempt(s): {e}") from e
-        log.info(
-            "  [REASONING_ENGINE_CLIENT] Warning: Connection attempt "
-            "%s/%s failed: %s. Retrying in %.1fs...", attempt,
-            self.max_connect_retries, e, backoff)
-        time.sleep(backoff)
-        backoff *= 1.5
-
-    raise RuntimeError(f"Could not connect to Reasoning Engine: {res_name}")
+    log.info("  [REASONING_ENGINE_CLIENT] Initializing in-process engine...")
+    self._local_engine = CobaltReasoningEngine(
+        project_id=self.project_id,
+        location=self.location,
+        flash_model=self.flash_model,
+        expert_model=self.expert_model,
+        expert_location=self.expert_location,
+        skills_dir=self.skills_dir,
+    )
+    return self._local_engine
 
   def query(self, action: str, **kwargs) -> Any:
-    """Dispatches query to hosted or in-process Reasoning Engine.
+    """Dispatches query to the in-process engine.
 
     Token usage reported by the engine is added to self.token_usage and
     removed from the returned result.
-
-    This client's models are sent with every query, so --model and
-    --expert-model also apply to a hosted engine, which otherwise uses the
-    models it was deployed with.
     """
     kwargs["flash_model"] = kwargs.get("flash_model") or self.flash_model
     kwargs["expert_model"] = kwargs.get("expert_model") or self.expert_model
-    res = self._query(action, **kwargs)
+    res = self._get_engine().query(action=action, **kwargs)
     if isinstance(res, dict):
       for call in res.pop("usage", None) or []:
         self.token_usage.add(call["prompt_tokens"], call["completion_tokens"],
                              call["total_tokens"], call["model"])
     return res
-
-  def _query(self, action: str, **kwargs) -> Any:
-    engine = self._get_engine()
-    if self.local:
-      return engine.query(action=action, **kwargs)
-
-    backoff = 2.0
-    last_error: Optional[Exception] = None
-
-    for attempt in range(1, self.max_query_retries + 1):
-      try:
-        return engine.query(action=action, **kwargs)
-      except Exception as e:  # pylint: disable=broad-exception-caught
-        last_error = e
-        if attempt == self.max_query_retries:
-          log.info(
-              "  [REASONING_ENGINE_CLIENT] Error querying hosted "
-              "Reasoning Engine after %s attempt(s): %s", attempt, e)
-          raise RuntimeError("Hosted Reasoning Engine query failed after "
-                             f"{attempt} attempts: {e}") from e
-
-        log.info(
-            "  [REASONING_ENGINE_CLIENT] Notice: Remote query failed "
-            "(attempt %s/%s): %s. Retrying in %.1fs...", attempt,
-            self.max_query_retries, e, backoff)
-        time.sleep(backoff)
-        backoff *= 1.5
-
-    raise RuntimeError(
-        f"Hosted Reasoning Engine query failed: {last_error}") from last_error
 
   def generate_expert_guidance(
       self,
@@ -241,7 +141,7 @@ class ReasoningEngineClient:
       use_expert: bool = False,
       **kwargs,
   ) -> Dict[str, Any]:
-    """Resolves source/DEPS merge conflict via hosted Reasoning Engine."""
+    """Resolves source/DEPS merge conflict via the in-process engine."""
     return self.query(
         action="resolve_conflict",
         file_path=file_path,
@@ -268,7 +168,7 @@ class ReasoningEngineClient:
       use_expert: bool = False,
       **kwargs,
   ) -> Dict[str, Any]:
-    """Fixes GN build error via hosted Reasoning Engine."""
+    """Fixes GN build error via the in-process engine."""
     return self.query(
         action="heal_gn_error",
         error_trace=error_trace,
@@ -295,7 +195,7 @@ class ReasoningEngineClient:
       use_expert: bool = False,
       **kwargs,
   ) -> Dict[str, Any]:
-    """Fixes compiler / linker error via hosted Reasoning Engine."""
+    """Fixes compiler / linker error via the in-process engine."""
     eff_target = target or target_file or "cobalt"
     eff_diag = diagnostics or error_trace
     eff_ctx = source_contexts or file_context

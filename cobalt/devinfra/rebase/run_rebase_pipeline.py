@@ -245,18 +245,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
       "--project-id",
       default=os.environ.get("GCP_PROJECT") or
       os.environ.get("GOOGLE_CLOUD_PROJECT"),
-      help="GCP Project ID for Vertex AI Reasoning Engine.",
+      help="GCP Project ID for Vertex AI.",
   )
   parser.add_argument(
       "--location",
       default=os.environ.get("GCP_LOCATION", "global"),
       help="Vertex AI Region (default: global).",
-  )
-  parser.add_argument(
-      "--reasoning-engine-id",
-      default=os.environ.get("REASONING_ENGINE_ID") or
-      os.environ.get("REASONING_ENGINE_RESOURCE_ID"),
-      help="Hosted Vertex AI Reasoning Engine resource ID or full name.",
   )
   parser.add_argument(
       "--skills-dir",
@@ -314,12 +308,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
       help=("Execution mode: 'resolve-conflicts' (Phase 1 only, heals "
             "conflicts), 'gn-gen' (Phases 1-3), 'build-only' (Phase 4), "
             "or 'full-pipeline' (Phases 1-4)."),
-  )
-  parser.add_argument(
-      "--local",
-      action="store_true",
-      default=os.environ.get("REBASE_LOCAL", "").lower() in ("1", "true"),
-      help="Run Reasoning Engine in-process locally without hosted deployment.",
   )
   parser.add_argument(
       "--commit-per-fix",
@@ -410,11 +398,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
   autoroll_sha = head_sha(args.repo_path)
   log.info("=" * 80)
   log.info("[START] STARTING AUTOMATED COBALT CHROMIUM REBASE PIPELINE")
-  if args.reasoning_engine_id:
-    log.info("  - Reasoning Engine: %s", args.reasoning_engine_id)
-  else:
-    log.info("  - Workhorse Model: %s", args.model)
-    log.info("  - Expert Model:    %s", args.expert_model)
+  log.info("  - Workhorse Model: %s", args.model)
+  log.info("  - Expert Model:    %s", args.expert_model)
   log.info("  - Platform:   %s", args.platform)
   log.info("  - Config:     %s", args.build_type)
   log.info("  - Out Dir:    out/%s", out_dir)
@@ -426,13 +411,11 @@ def run_pipeline(args: argparse.Namespace) -> int:
   # REASONING ENGINE & RESOLVER SETUP
   # -------------------------------------------------------------------------
   reasoning_engine = ReasoningEngineClient(
-      resource_id=args.reasoning_engine_id,
       project_id=args.project_id,
       location=args.location,
       flash_model=args.model,
       expert_model=args.expert_model,
       skills_dir=args.skills_dir,
-      local=args.local,
   )
 
   # Omniscient change trajectory tracked across all phases

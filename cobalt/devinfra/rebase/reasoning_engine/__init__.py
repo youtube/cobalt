@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vertex AI Reasoning Engine package for Cobalt Chromium rebase."""
+"""In-process LLM reasoning engine package for Cobalt Chromium rebase."""
 
 from .engine import CobaltReasoningEngine, load_skill
 
