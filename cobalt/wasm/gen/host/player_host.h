@@ -317,8 +317,9 @@ using CobaltPlayerStatusCallback =
     base::RepeatingCallback<void(CobaltRuntimeHandle player,
                                  CobaltPlayerState state)>;
 
-// Reports a fatal player error with an optional human-readable `message`.
-// Playback stops and subsequent imports are no-ops; destroy the player.
+// Reports a fatal player error with an optional human-readable `message`, at
+// most once per player. Playback stops and subsequent imports are no-ops;
+// destroy the player.
 // typedef void ErrorCallback(Handle player, Error error, string message);
 using CobaltPlayerErrorCallback =
     base::RepeatingCallback<void(CobaltRuntimeHandle player,

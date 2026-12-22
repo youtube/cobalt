@@ -154,8 +154,9 @@ typedef void DecoderStatusCallback(Handle player, media::Type media_type,
 // delivered.
 typedef void StatusCallback(Handle player, State state);
 
-// Reports a fatal player error with an optional human-readable `message`.
-// Playback stops and subsequent imports are no-ops; destroy the player.
+// Reports a fatal player error with an optional human-readable `message`, at
+// most once per player. Playback stops and subsequent imports are no-ops;
+// destroy the player.
 typedef void ErrorCallback(Handle player, Error error, string message);
 
 // Creates a player. Returns 0 if any handle is invalid, a codec is invalid or

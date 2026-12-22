@@ -185,7 +185,7 @@ class Player final : public WasmResource,
   void WritePendingSamples();
 
   // Starboard callbacks (arbitrary threads). Post to `task_runner_`;
-  // OnSbPlayerError() also sets `has_error_`.
+  // OnSbPlayerError() also sets `has_error_` and drops all but the first error.
   static void OnSbDecoderStatus(SbPlayer sb_player,
                                 void* context,
                                 SbMediaType type,
@@ -211,7 +211,7 @@ class Player final : public WasmResource,
   void RunError(SbPlayerError error, const std::string& message);
 
   // Marks `has_error_` and posts RunError() so the guest callback runs after
-  // the current import returns.
+  // the current import returns. No-op if an error was already reported.
   void ReportError(const std::string& message);
 
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
@@ -222,7 +222,7 @@ class Player final : public WasmResource,
   const CobaltPlayerErrorCallback error_callback_;
   const raw_ptr<::media::SbPlayerInterface> sb_player_interface_;
   SbPlayer sb_player_ = kSbPlayerInvalid;
-  // Latched true on any Starboard or host-detected error.
+  // Latched true on the first Starboard or host-detected error.
   std::atomic<bool> has_error_{false};
   // Current seek ticket; callbacks with stale tickets are ignored.
   int ticket_ = SB_PLAYER_INITIAL_TICKET;
@@ -233,8 +233,8 @@ class Player final : public WasmResource,
   int video_height_ = 0;
   bool is_placed_by_web_player_ = false;
   // True from kSbPlayerStatePresenting until kSbPlayerStateEndOfStream (stays
-  // true across preroll after a seek). Combined with `playback_rate_ > 0` to
-  // report playing state to the web player.
+  // true across preroll after a seek). Combined with `playback_rate_ > 0` and
+  // `!has_error_` to report playing state to the web player.
   bool has_presented_ = false;
   // Present iff the player was created with that track; fixed for the
   // SbPlayer's lifetime.

@@ -212,8 +212,9 @@ impl CobaltPlayerStatusCallback {
     }
 }
 
-// Reports a fatal player error with an optional human-readable `message`.
-// Playback stops and subsequent imports are no-ops; destroy the player.
+// Reports a fatal player error with an optional human-readable `message`, at
+// most once per player. Playback stops and subsequent imports are no-ops;
+// destroy the player.
 // typedef void ErrorCallback(Handle player, Error error, string message);
 pub struct CobaltPlayerErrorCallback {
     pub(crate) id: u32,

@@ -458,7 +458,9 @@ void Player::OnWebPlayerBoundsChanged(const WasmPlayerBounds& bounds) {
 }
 
 void Player::PublishPlayerState() {
-  if (!is_valid()) {
+  // Check SbPlayerIsValid() rather than is_valid(): an errored player still
+  // publishes its state (as not playing).
+  if (!SbPlayerIsValid(sb_player_)) {
     return;
   }
   WasmPlayerState state;
@@ -466,7 +468,7 @@ void Player::PublishPlayerState() {
   state.has_video = video_stream_.has_value();
   state.video_width = video_width_;
   state.video_height = video_height_;
-  state.playing = has_presented_ && playback_rate_ > 0.0;
+  state.playing = !has_error_ && has_presented_ && playback_rate_ > 0.0;
   state.audible = state.has_audio && volume_ > 0.0;
   UpdateHostPlayerState(state);
 }
@@ -533,6 +535,9 @@ void Player::Seek(int64_t seek_to_timestamp) {
 
 void Player::UpdateAudioStreamInfo(
     const guest::CobaltMediaAudioStreamInfo& stream_info) {
+  if (!is_valid()) {
+    return;
+  }
   // Tracks are fixed at creation; codec compatibility is checked by the guest
   // via `can_change_type`.
   AudioStreamInfo info(stream_info);
@@ -546,6 +551,9 @@ void Player::UpdateAudioStreamInfo(
 
 void Player::UpdateVideoStreamInfo(
     const guest::CobaltMediaVideoStreamInfo& stream_info) {
+  if (!is_valid()) {
+    return;
+  }
   VideoStreamInfo info(stream_info);
   if (!video_stream_ || info.codec == kSbMediaVideoCodecNone) {
     LOG(ERROR) << "player: the player can't take the video stream info: it "
@@ -718,7 +726,9 @@ void Player::OnSbPlayerError(SbPlayer sb_player,
                              SbPlayerError error,
                              const char* message) {
   Player* self = static_cast<Player*>(context);
-  self->has_error_ = true;
+  if (self->has_error_.exchange(true)) {
+    return;
+  }
   self->task_runner_->PostTask(
       FROM_HERE, base::BindOnce(&Player::RunError, self->weak_this_, error,
                                 FromSbString(message)));
@@ -778,12 +788,15 @@ void Player::RunError(SbPlayerError error, const std::string& message) {
   if (!SbPlayerIsValid(sb_player_)) {
     return;
   }
+  PublishPlayerState();
   error_callback_.Run(handle(), static_cast<CobaltPlayerError>(error), message);
 }
 
 void Player::ReportError(const std::string& message) {
   LOG(ERROR) << "player: " << message;
-  has_error_ = true;
+  if (has_error_.exchange(true)) {
+    return;
+  }
   // Use kSbPlayerErrorDecode for host-detected sample errors (no dedicated
   // Starboard error code exists).
   task_runner_->PostTask(FROM_HERE,
