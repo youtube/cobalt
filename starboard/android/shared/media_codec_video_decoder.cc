@@ -402,12 +402,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                               static_cast<jobject>(stream_config.surface_view))
                         : nullptr),
       enable_flush_during_seek_(pipeline_config.enable_flush_during_seek),
-      reset_delay_usec_(android_get_device_api_level() < 34
-                            ? platform_options.reset_delay_usec
-                            : 0),
-      flush_delay_usec_(android_get_device_api_level() < 34
-                            ? platform_options.flush_delay_usec
-                            : 0),
+      reset_delay_usec_(platform_options.reset_delay_usec),
+      flush_delay_usec_(platform_options.flush_delay_usec),
       skip_flush_on_decoder_teardown_(
           pipeline_config.experimental_features.GetBool(
               kMediaSkipFlushOnDecoderTeardown)),
