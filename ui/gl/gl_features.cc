@@ -395,7 +395,8 @@ BASE_FEATURE(kCobaltBufferedSwapPacing,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 const base::FeatureParam<bool> kCobaltBufferedSwapPresentationPacer{
-    &kCobaltBufferedSwapPacing, "presentation_pacer", true};
+    &kCobaltBufferedSwapPacing, "CobaltBufferedSwapPacing_presentation_pacer",
+    true};
 
 BASE_FEATURE(kCobaltBufferedSwapReplaceChoreographer,
              "CobaltBufferedSwapReplaceChoreographer",

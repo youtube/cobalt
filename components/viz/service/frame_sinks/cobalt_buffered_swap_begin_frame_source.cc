@@ -350,6 +350,8 @@ void CobaltBufferedSwapBeginFrameSource::OnTimerTick() {
     for (BeginFrameObserver* obs : observers_) {
       if (!base::Contains(dispatch_observers, obs) &&
           !base::Contains(acking_observers_, obs)) {
+        // A newly attached acking observer that stalls past one fallback tick
+        // is classified here temporarily and self-heals on its first ack.
         non_acking_observers_.insert(obs);
       }
     }

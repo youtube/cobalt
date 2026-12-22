@@ -1551,14 +1551,15 @@ TEST_F(GLSurfacePresentationHelperTest,
 }
 
 // Covers experiment ablation arms where kCobaltBufferedSwapPacing is enabled
-// with presentation_pacer=false: GLSurfacePresentationHelper must not allocate
-// CobaltBufferedPresentationPacer so 3-buffer scheduling can be evaluated with
-// raw presentation timestamps.
+// with CobaltBufferedSwapPacing_presentation_pacer=false:
+// GLSurfacePresentationHelper must not allocate CobaltBufferedPresentationPacer
+// so 3-buffer scheduling can be evaluated with raw presentation timestamps.
 TEST_F(GLSurfacePresentationHelperTest,
        PresentationPacerFeatureParamFalseDisablesPacer) {
   base::test::ScopedFeatureList features;
   features.InitAndEnableFeatureWithParameters(
-      features::kCobaltBufferedSwapPacing, {{"presentation_pacer", "false"}});
+      features::kCobaltBufferedSwapPacing,
+      {{"CobaltBufferedSwapPacing_presentation_pacer", "false"}});
 
   GLSurfacePresentationHelper helper(nullptr /* vsync_provider */);
   EXPECT_EQ(nullptr, helper.buffered_pacer_for_testing());
