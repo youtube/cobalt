@@ -441,8 +441,8 @@ class RustEmitter:
       ]
     return file.text(
         'Generated from %s. The raw ABI of the interface `%s`: Wasm '
-        'values and layouts only.' %
-        (self._source(interface), interface.name), body)
+        'values and layouts only.' % (self._source(interface), interface.name),
+        body)
 
   # ---- <interface>_glue.rs: the glue ----
 

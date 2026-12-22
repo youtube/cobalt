@@ -68,8 +68,7 @@ def comment_lines(lines, prefix='// '):
 def paragraph(text, prefix='// ', width=78):
   """A sentence or two as comment lines, filled to `width` columns."""
   return [
-      prefix + line
-      for line in textwrap.wrap(
+      prefix + line for line in textwrap.wrap(
           text,
           width - len(prefix),
           break_long_words=False,
