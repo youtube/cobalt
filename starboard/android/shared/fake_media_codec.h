@@ -93,6 +93,8 @@ class FakeMediaCodec : public MediaCodec {
                                int64_t pts,
                                int size);
   void SimulateFirstTunnelFrameReady();
+  void SimulateFrameRendered(int64_t presentation_time_us,
+                             int64_t render_at_system_time_ns = 0);
   bool WaitForInputQueue(size_t num_packets, int timeout_ms);
   bool WaitForOutputReleased(size_t num_packets, int timeout_ms);
 

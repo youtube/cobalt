@@ -97,7 +97,8 @@ class NdkMediaCodec : public MediaCodec {
   void OnOutputBufferAvailable(int32_t index, AMediaCodecBufferInfo* info);
   void OnFormatChanged(AMediaFormat* format);
   void OnError(media_status_t error, int32_t action_code, const char* detail);
-  void OnFrameRendered(int64_t presentation_time_us);
+  void OnFrameRendered(int64_t presentation_time_us,
+                       int64_t render_at_system_time_ns);
 
  private:
   Handler* const handler_;

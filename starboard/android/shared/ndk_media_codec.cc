@@ -59,7 +59,7 @@ void OnFrameRenderedCallback(AMediaCodec* codec,
                              int64_t mediaTimeUs,
                              int64_t systemNano) {
   auto* bridge = reinterpret_cast<NdkMediaCodec*>(userdata);
-  bridge->OnFrameRendered(mediaTimeUs);
+  bridge->OnFrameRendered(mediaTimeUs, systemNano);
 }
 
 void OnInputBufferAvailableCallback(AMediaCodec* codec,
@@ -363,8 +363,10 @@ void NdkMediaCodec::OnError(media_status_t error,
                               detail ? detail : "NDK MediaCodec Error");
 }
 
-void NdkMediaCodec::OnFrameRendered(int64_t presentation_time_us) {
-  handler_->OnMediaCodecFrameRendered(presentation_time_us);
+void NdkMediaCodec::OnFrameRendered(int64_t presentation_time_us,
+                                    int64_t render_at_system_time_ns) {
+  handler_->OnMediaCodecFrameRendered(presentation_time_us,
+                                      render_at_system_time_ns);
 }
 
 }  // namespace starboard

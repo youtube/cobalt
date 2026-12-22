@@ -234,6 +234,9 @@ inline constexpr ExperimentalFeatureKey<bool> kMediaForceDualThreads(
 inline constexpr ExperimentalFeatureKey<bool> kMediaForceSoftwareVideoDecoder(
     "Media.ForceSoftwareVideoDecoder");
 
+// Overrides features::kIgnoreStaleRenderedFramesAfterSeek when explicitly set
+// via H5VCC (1 to enable, 0 to disable). When unset, falls back to the
+// base::Feature state.
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaIgnoreStaleRenderedFramesAfterSeek(
         "Media.IgnoreStaleRenderedFramesAfterSeek");

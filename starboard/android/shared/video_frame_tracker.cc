@@ -23,11 +23,17 @@
 #include <vector>
 
 #include "starboard/common/log.h"
+#include "starboard/common/time.h"
 
 namespace starboard {
 namespace {
 
 const int64_t kMaxAllowedSkew = 5'000;  // 5ms
+// Upper bound past |seek_to_time_| within which two consecutive increasing
+// OnFrameRendered callbacks unlock tunnel-mode post-seek tracking if the first
+// post-seek frame was dropped. Keeps stale pre-seek callbacks seconds ahead
+// from unlocking tracking on backward seeks.
+const int64_t kMaxTunnelUnlockWindowUs = 250'000;  // 250ms
 
 // TODO: b/409362474 - Add unit test once starboard unittests are enable on
 // Android.
@@ -111,8 +117,45 @@ void VideoFrameTracker::OnInputBuffer(int64_t timestamp) {
   frames_to_be_rendered_.emplace_front(timestamp);
 }
 
-void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp) {
+void VideoFrameTracker::OnFrameReleased(int64_t frame_timestamp,
+                                        int64_t release_system_time_us) {
   std::lock_guard lock(rendered_frames_mutex_);
+  if (!first_post_seek_release_us_.has_value()) {
+    first_post_seek_release_us_ = release_system_time_us;
+  }
+  if (!max_released_pts_after_seek_.has_value() ||
+      frame_timestamp > *max_released_pts_after_seek_) {
+    max_released_pts_after_seek_ = frame_timestamp;
+  }
+}
+
+void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
+                                        int64_t render_at_system_time_ns) {
+  std::lock_guard lock(rendered_frames_mutex_);
+  if (ignore_stale_rendered_frames_after_seek_ && has_seeked_) {
+    const int64_t render_at_system_time_us =
+        render_at_system_time_ns > 0 ? render_at_system_time_ns / 1'000 : 0;
+    if (track_frame_releases_) {
+      // Non-tunnel mode: reject callbacks that arrive before any post-seek
+      // frame was released, were rendered prior to the first post-seek release,
+      // or carry a PTS beyond the highest frame released since Seek().
+      if (!first_post_seek_release_us_.has_value() ||
+          !max_released_pts_after_seek_.has_value()) {
+        return;
+      }
+      if (render_at_system_time_us > 0 &&
+          render_at_system_time_us < *first_post_seek_release_us_) {
+        return;
+      }
+      if (frame_timestamp > *max_released_pts_after_seek_ + kMaxAllowedSkew) {
+        return;
+      }
+    } else if (render_at_system_time_us > 0 &&
+               render_at_system_time_us < seek_system_time_us_) {
+      // Tunnel mode: reject callbacks rendered before Seek().
+      return;
+    }
+  }
   rendered_frames_on_decoder_thread_.push_back(frame_timestamp);
 }
 
@@ -124,8 +167,22 @@ void VideoFrameTracker::Seek(int64_t seek_to_time) {
 
   frames_to_be_rendered_.clear();
   seek_to_time_ = seek_to_time;
-  if (ignore_stale_rendered_frames_after_seek_) {
+  pending_post_seek_rendered_timestamp_.reset();
+  {
+    std::lock_guard lock(rendered_frames_mutex_);
+    rendered_frames_on_decoder_thread_.clear();
+    has_seeked_ = true;
+    seek_system_time_us_ = CurrentMonotonicTime();
+    first_post_seek_release_us_.reset();
+    max_released_pts_after_seek_.reset();
+  }
+  // When |track_frame_releases_| is enabled, stale pre-seek callbacks are
+  // filtered directly in OnFrameRendered() using release timestamps and max
+  // released PTS, so tracking never wedges if frame 0 is dropped.
+  if (ignore_stale_rendered_frames_after_seek_ && !track_frame_releases_) {
     awaiting_first_frame_after_seek_ = true;
+  } else {
+    awaiting_first_frame_after_seek_ = false;
   }
 }
 
@@ -167,14 +224,46 @@ void VideoFrameTracker::UpdateDroppedFrames() {
           kMaxAllowedSkew) {
         // This frame was rendered, remove it from frames_to_be_rendered_.
         awaiting_first_frame_after_seek_ = false;
+        pending_post_seek_rendered_timestamp_.reset();
         to_render_timestamp = frames_to_be_rendered_.erase(to_render_timestamp);
       } else {
         // Here we know rendered_timestamp - *to_render_timestamp >
         // kMaxAllowedSkew, because the while loop condition guarantees
         // *to_render_timestamp - rendered_timestamp <= kMaxAllowedSkew.
         if (awaiting_first_frame_after_seek_) {
-          // Ignore stale rendered frame callbacks from flushed pre-seek
-          // frames until the first post-seek frame match is found.
+          // Tunnel-mode fallback: ignore stale pre-seek callbacks, but if the
+          // initial post-seek frame was dropped, unlock once two consecutive
+          // increasing callbacks arrive near |seek_to_time_| so stale pre-seek
+          // callbacks seconds ahead cannot falsely unlock tracking.
+          if (rendered_timestamp <= seek_to_time_ + kMaxTunnelUnlockWindowUs) {
+            if (pending_post_seek_rendered_timestamp_.has_value() &&
+                rendered_timestamp >
+                    *pending_post_seek_rendered_timestamp_ + kMaxAllowedSkew) {
+              const int64_t first_rendered =
+                  *pending_post_seek_rendered_timestamp_;
+              awaiting_first_frame_after_seek_ = false;
+              pending_post_seek_rendered_timestamp_.reset();
+              while (to_render_timestamp != frames_to_be_rendered_.end() &&
+                     *to_render_timestamp < first_rendered - kMaxAllowedSkew) {
+                SB_LOG(WARNING)
+                    << "Video frame dropped:" << *to_render_timestamp
+                    << ", current frame timestamp:" << first_rendered
+                    << ", frames in the backlog:"
+                    << frames_to_be_rendered_.size();
+                ++dropped_frames_;
+                to_render_timestamp =
+                    frames_to_be_rendered_.erase(to_render_timestamp);
+              }
+              if (to_render_timestamp != frames_to_be_rendered_.end() &&
+                  std::abs(*to_render_timestamp - first_rendered) <=
+                      kMaxAllowedSkew) {
+                to_render_timestamp =
+                    frames_to_be_rendered_.erase(to_render_timestamp);
+              }
+              continue;
+            }
+            pending_post_seek_rendered_timestamp_ = rendered_timestamp;
+          }
           break;
         }
         // The rendered frame is too far ahead. The to_render_timestamp frame

@@ -152,6 +152,14 @@ STARBOARD_FEATURE(kForceResetAudioDecoder, "ForceResetAudioDecoder", false)
 // enabling tunnel mode on all playbacks.
 STARBOARD_FEATURE(kForceTunnelMode, "ForceTunnelMode", false)
 
+// When enabled, VideoFrameTracker filters stale MediaCodec OnFrameRendered
+// callbacks from flushed pre-seek frames after Seek() using post-seek release
+// timestamps and max released PTS. Can also be overridden per playback via the
+// Media.IgnoreStaleRenderedFramesAfterSeek H5VCC flag.
+STARBOARD_FEATURE(kIgnoreStaleRenderedFramesAfterSeek,
+                  "IgnoreStaleRenderedFramesAfterSeek",
+                  true)
+
 // By default, when no max video size is provided, H264 MediaCodec is
 // configured with the decoder's maximum supported size as
 // KEY_MAX_WIDTH/KEY_MAX_HEIGHT. Set the following variable to true to cap it at
