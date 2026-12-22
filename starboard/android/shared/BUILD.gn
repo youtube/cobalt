@@ -117,6 +117,8 @@ static_library("starboard_platform") {
     "aaudio_audio_sink.h",
     "aaudio_loader.cc",
     "aaudio_loader.h",
+    "aaudio_stream_controller.cc",
+    "aaudio_stream_controller.h",
     "accessibility_extension.cc",
     "accessibility_extension.h",
     "accessibility_get_caption_settings.cc",
