@@ -190,26 +190,29 @@ BASE_FEATURE(kCobaltV8MemoryReducerTrackCppHeap,
 BASE_FEATURE_PARAM(int,
                    kCobaltV8MemoryReducerCppHeapDeltaMb,
                    &kCobaltV8MemoryReducerTrackCppHeap,
-                   "cpp_heap_delta_mb",
+                   "CobaltV8MemoryReducerTrackCppHeap_cpp_heap_delta_mb",
                    6);
 
-BASE_FEATURE_PARAM(int,
-                   kCobaltV8MemoryReducerCppHeapFragmentationSlackMb,
-                   &kCobaltV8MemoryReducerTrackCppHeap,
-                   "cpp_heap_fragmentation_slack_mb",
-                   6);
+BASE_FEATURE_PARAM(
+    int,
+    kCobaltV8MemoryReducerCppHeapFragmentationSlackMb,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_cpp_heap_fragmentation_slack_mb",
+    6);
 
-BASE_FEATURE_PARAM(bool,
-                   kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc,
-                   &kCobaltV8MemoryReducerTrackCppHeap,
-                   "skip_watchdog_on_high_alloc",
-                   true);
+BASE_FEATURE_PARAM(
+    bool,
+    kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_skip_watchdog_on_high_alloc",
+    true);
 
-BASE_FEATURE_PARAM(bool,
-                   kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc,
-                   &kCobaltV8MemoryReducerTrackCppHeap,
-                   "discard_cpp_heap_on_major_gc",
-                   true);
+BASE_FEATURE_PARAM(
+    bool,
+    kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_discard_cpp_heap_on_major_gc",
+    true);
 
 // Enabled by default, except on Android where the upstream Chromium defaults
 // are kept until a dedicated experiment has been run there. The memory and

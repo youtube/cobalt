@@ -928,8 +928,8 @@ TEST(CobaltMemoryReducerCppHeapTest,
 
 // Covers sustained foreground browsing with --no-decommit-pooled-pages where
 // MemoryReducer stays deferred and allocation-triggered normal major GCs run
-// instead: verifies the discard_cpp_heap_on_major_gc feature parameter defaults
-// to true, that normal non-forced major GCs complete cleanly with
+// instead: verifies the CobaltV8MemoryReducerTrackCppHeap_discard_cpp_heap_on_major_gc
+// feature parameter defaults to true, that normal non-forced major GCs complete cleanly with
 // --cppheap-discard-free-memory-on-major-gc enabled and disabled without
 // compacting a fragmented compactable space (> 512 KiB free list), and that a
 // subsequent memory-reducing GC does compact the same space.
@@ -938,7 +938,7 @@ TEST(CobaltMemoryReducerCppHeapTest,
   EXPECT_TRUE(
       base::features::kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc.Get());
   EXPECT_STREQ(
-      "discard_cpp_heap_on_major_gc",
+      "CobaltV8MemoryReducerTrackCppHeap_discard_cpp_heap_on_major_gc",
       base::features::kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc.name);
 
   auto run_normal_major_gc_scenario = [](const char* flags) {
