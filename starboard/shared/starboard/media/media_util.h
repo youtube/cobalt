@@ -120,7 +120,8 @@ std::ostream& operator<<(std::ostream& os, const VideoSampleInfo& stream_info);
 bool IsSDRColor(SbMediaPrimaryId primary_id,
                 SbMediaTransferId transfer_id,
                 SbMediaMatrixId matrix_id);
-// Returns true for 8-bit video with SDR color.
+// Returns true for 8-bit video with SDR color.  A `bit_depth` of 0 means that
+// the bit depth is unspecified, and is assumed to be 8-bit.
 bool Is8BitSDRVideo(int bit_depth,
                     SbMediaPrimaryId primary_id,
                     SbMediaTransferId transfer_id,
