@@ -75,12 +75,13 @@ class BufferStore final : public WasmResource {
       WasmEnv& env,
       CobaltRuntimeHandle store_handle);
 
-  // Reserves `max_size` bytes from the process-wide Starboard media buffer
-  // budget. If is_valid() is true, register with WasmEnv::AddResource().
+  // Makes a store that holds at most `max_size` bytes of buffers. The guest
+  // chooses `max_size`; it is not checked against the platform's buffer
+  // budgets. If is_valid() is true, register with WasmEnv::AddResource().
   explicit BufferStore(int32_t max_size);
   ~BufferStore() override;
 
-  // False if `max_size <= 0` or the process-wide budget was exceeded.
+  // False if `max_size <= 0`.
   bool is_valid() const { return max_size_ > 0; }
 
   // Adds buffers in order, stopping at the first empty buffer, allocation

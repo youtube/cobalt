@@ -49,8 +49,10 @@ pub struct CobaltBufferStoreBuffer<'a> {
 // Imports: app code calls these.
 
 // Creates a buffer store holding at most `max_size` bytes and 1,048,576
-// buffers. Returns 0 if `max_size` <= 0 or if the combined `max_size` of all
-// live stores would exceed the platform's audio + max-video buffer budget.
+// buffers. Returns 0 if `max_size` <= 0. The app chooses `max_size`: the host
+// does not check it against the platform's buffer budgets, which the app can
+// get from media::get_audio_buffer_budget() and
+// media::get_video_buffer_budget().
 // MODULE_IMPORT Handle create(int32_t max_size);
 #[inline]
 pub fn cobalt_buffer_store_create(max_size: i32) -> CobaltRuntimeHandle {

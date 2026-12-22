@@ -14,22 +14,16 @@
 
 #include "cobalt/wasm/host/media/buffer_store.h"
 
-#include <atomic>
 #include <utility>
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/logging.h"
 #include "media/base/demuxer_stream.h"
-#include "media/base/starboard/sbmedia_interface.h"
-#include "starboard/media.h"
 
 namespace cobalt::wasm {
 
 namespace {
-
-// Total bytes reserved across all live BufferStores in the process.
-std::atomic<int64_t> g_reserved_size{0};
 
 constexpr uint32_t kSlotIndexBits = 20;
 constexpr uint32_t kMaxSlotCount = 1u << kSlotIndexBits;
@@ -38,59 +32,6 @@ constexpr uint32_t kMaxSlotGeneration = (1u << (32 - kSlotIndexBits)) - 1;
 // BufferStore does not know whether a buffer holds audio or video.
 constexpr ::media::DemuxerStream::Type kAllocatorStreamType =
     ::media::DemuxerStream::UNKNOWN;
-
-struct VideoProbe {
-  const char* mime;
-  SbMediaVideoCodec codec;
-  int width;
-  int height;
-  int bits_per_pixel;
-};
-
-// Ordered largest-to-smallest budget; codec strings match
-// starboard/nplb/media_can_play_mime_and_key_system_test.cc.
-constexpr VideoProbe kVideoProbes[] = {
-    // 8K.
-    {"video/mp4; codecs=\"av01.0.17M.10.0.110.09.16.09.0\"; width=7680; "
-     "height=4320",
-     kSbMediaVideoCodecAv1, 7680, 4320, 10},
-    {"video/mp4; codecs=\"av01.0.16M.08\"; width=7680; height=4320",
-     kSbMediaVideoCodecAv1, 7680, 4320, 8},
-    // 4K 10-bit (HDR).
-    {"video/mp4; codecs=\"av01.0.13M.10.0.110.09.16.09.0\"; width=3840; "
-     "height=2160",
-     kSbMediaVideoCodecAv1, 3840, 2160, 10},
-    {"video/webm; codecs=\"vp09.02.51.10.01.09.16.09.00\"; width=3840; "
-     "height=2160",
-     kSbMediaVideoCodecVp9, 3840, 2160, 10},
-    // 4K 8-bit.
-    {"video/mp4; codecs=\"av01.0.12M.08\"; width=3840; height=2160",
-     kSbMediaVideoCodecAv1, 3840, 2160, 8},
-    {"video/webm; codecs=\"vp9\"; width=3840; height=2160",
-     kSbMediaVideoCodecVp9, 3840, 2160, 8},
-};
-
-// Returns Starboard's audio budget plus the video budget for the highest
-// supported profile in `kVideoProbes` (falling back to 1080p H.264).
-int64_t FindPlatformMaxSize() {
-  ::media::SbMediaInterface* sb_media = ::media::GetSbMediaInterface();
-  const int64_t audio_budget = sb_media->GetAudioBufferBudget();
-  for (const VideoProbe& probe : kVideoProbes) {
-    if (sb_media->CanPlayMimeAndKeySystem(probe.mime, "") ==
-        kSbMediaSupportTypeProbably) {
-      return audio_budget +
-             sb_media->GetVideoBufferBudget(probe.codec, probe.width,
-                                            probe.height, probe.bits_per_pixel);
-    }
-  }
-  return audio_budget +
-         sb_media->GetVideoBufferBudget(kSbMediaVideoCodecH264, 1920, 1080, 8);
-}
-
-int64_t GetPlatformMaxSize() {
-  static const int64_t platform_max_size = FindPlatformMaxSize();
-  return platform_max_size;
-}
 
 }  // namespace
 
@@ -147,22 +88,12 @@ BufferStore::BufferStore(int32_t max_size) : WasmResource(kType) {
                << max_size << ".";
     return;
   }
-  const int64_t platform_max_size = GetPlatformMaxSize();
-  const int64_t reserved = g_reserved_size.fetch_add(max_size);
-  if (reserved + max_size > platform_max_size) {
-    g_reserved_size.fetch_sub(max_size);
-    LOG(ERROR) << "buffer_store: no room for a store of " << max_size
-               << " bytes: the platform allows " << platform_max_size
-               << " bytes for all the stores together, and " << reserved
-               << " are taken.";
-    return;
-  }
+  // The guest chooses the size: the host does not hold it to the buffer
+  // budgets of the platform.
   max_size_ = static_cast<size_t>(max_size);
 }
 
-BufferStore::~BufferStore() {
-  g_reserved_size.fetch_sub(static_cast<int64_t>(max_size_));
-}
+BufferStore::~BufferStore() = default;
 
 uint32_t BufferStore::AddBuffers(
     base::span<const guest::CobaltBufferStoreBuffer> buffers,
