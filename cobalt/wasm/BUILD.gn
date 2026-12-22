@@ -16,6 +16,8 @@ import("//cobalt/wasm/gen/host/sources.gni")
 import("//cobalt/wasm/gen/v8/sources.gni")
 import("//media/media_options.gni")
 
+assert(use_starboard_media, "This file is only for use_starboard_media builds")
+
 # The host side of the Cobalt Wasm IDL (cobalt_wasm_idl_spec.md). The files of
 # the directory `gen` are generated from the IDL files of `idl`, by
 # tools/regen.py, and are checked in. Each `sources.gni` there has the list of
@@ -26,6 +28,8 @@ import("//media/media_options.gni")
 # files of every interface.
 source_set("host") {
   sources = [
+    "host/common/starboard_conversions.cc",
+    "host/common/starboard_conversions.h",
     "host/core/guest.h",
     "host/core/payload.h",
     "host/core/runtime_take.cc",
@@ -33,6 +37,18 @@ source_set("host") {
     "host/core/wasm_env.h",
     "host/core/wasm_resource.cc",
     "host/core/wasm_resource.h",
+    "host/media/buffer_store.cc",
+    "host/media/buffer_store.h",
+    "host/media/buffer_store_host.cc",
+    "host/media/drm_host.cc",
+    "host/media/drm_system.cc",
+    "host/media/drm_system.h",
+    "host/media/media_host.cc",
+    "host/media/player.cc",
+    "host/media/player.h",
+    "host/media/player_host.cc",
+    "host/media/player_registry.cc",
+    "host/media/player_registry.h",
     "host/system/system_host.cc",
     "host/system/timer.cc",
     "host/system/timer.h",
@@ -40,39 +56,10 @@ source_set("host") {
   sources += cobalt_wasm_gen_host_sources
 
   public_deps = [ "//base" ]
-  deps = []
-
-  if (use_starboard_media) {
-    # The host code that asks Starboard media.
-    sources += [
-      "host/common/starboard_conversions.cc",
-      "host/common/starboard_conversions.h",
-      "host/media/buffer_store.cc",
-      "host/media/buffer_store.h",
-      "host/media/buffer_store_host.cc",
-      "host/media/drm_host.cc",
-      "host/media/drm_system.cc",
-      "host/media/drm_system.h",
-      "host/media/media_host.cc",
-      "host/media/player.cc",
-      "host/media/player.h",
-      "host/media/player_host.cc",
-      "host/media/player_registry.cc",
-      "host/media/player_registry.h",
-    ]
-    deps += [
-      "//media",
-      "//starboard:starboard_group",
-    ]
-  } else {
-    # There is no Starboard media to ask: the imports are stubs.
-    sources += [
-      "host/stub/buffer_store_stub.cc",
-      "host/stub/drm_stub.cc",
-      "host/stub/media_stub.cc",
-      "host/stub/player_stub.cc",
-    ]
-  }
+  deps = [
+    "//media",
+    "//starboard:starboard_group",
+  ]
 }
 
 # The engine layer for V8, and the generated engine binding for V8
