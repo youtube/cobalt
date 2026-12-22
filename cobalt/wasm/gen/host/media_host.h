@@ -507,8 +507,8 @@ namespace guest {
 // `CobaltMediaVideoStreamInfo` as it is in the guest's memory and in a payload.
 struct CobaltMediaVideoStreamInfo {
   CobaltMediaVideoCodec codec;
-  string_view mime;
-  string_view max_video_capabilities;
+  guest::string_view mime;
+  guest::string_view max_video_capabilities;
   int32_t frame_width;
   int32_t frame_height;
   CobaltMediaColorMetadata color_metadata;
@@ -568,11 +568,11 @@ namespace guest {
 // `CobaltMediaAudioStreamInfo` as it is in the guest's memory and in a payload.
 struct CobaltMediaAudioStreamInfo {
   CobaltMediaAudioCodec codec;
-  string_view mime;
+  guest::string_view mime;
   uint32_t number_of_channels;
   uint32_t samples_per_second;
   uint32_t bits_per_sample;
-  span<const uint8_t> audio_specific_config;
+  guest::span<const uint8_t> audio_specific_config;
 };
 static_assert(sizeof(CobaltMediaAudioStreamInfo) == 32 &&
               alignof(CobaltMediaAudioStreamInfo) == 4);

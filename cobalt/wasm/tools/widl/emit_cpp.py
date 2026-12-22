@@ -77,23 +77,24 @@ def _type(t):
   return m.type_name(t.decl)
 
 
-def _guest_type(t, prefix='guest::'):
+def _guest_type(t):
   """The C++ type of a field or an element as host code reads it in the
     guest's memory (R16.10). It has the wire ABI layout: `guest::span` or
     `guest::string_view` for an array or a string, `guest::optional` for an
     optional type, and the `guest::` struct for an indirect struct. A plain
-    type is its own layout. `prefix` is empty for a type that is written
-    inside the namespace `guest`."""
+    type is its own layout. The names have the prefix `guest::` also inside
+    the namespace `guest`: a field of a struct there can have one of these
+    names, `span` for example, and would hide the type for the fields after
+    it."""
   stripped = m.strip(t)
   if m.is_string(t):
-    return prefix + 'string_view'
+    return 'guest::string_view'
   if isinstance(stripped, m.VarArray):
-    return '%sspan<const %s>' % (prefix, _guest_type(stripped.element, prefix))
+    return 'guest::span<const %s>' % _guest_type(stripped.element)
   if isinstance(stripped, m.Optional):
-    return '%soptional<const %s>' % (prefix, _guest_type(
-        stripped.inner, prefix))
+    return 'guest::optional<const %s>' % _guest_type(stripped.inner)
   if m.is_indirect_struct(t):
-    return prefix + m.type_name(stripped.decl)
+    return 'guest::' + m.type_name(stripped.decl)
   return _type(t)
 
 
@@ -498,7 +499,7 @@ class CppEmitter:
       return '%s %s' % (_type(field.type), field.name)
 
     def guest_member(field):
-      return _member(_guest_type(field.type, prefix=''), field.type, field.name)
+      return _member(_guest_type(field.type), field.type, field.name)
 
     lines = self._struct(decl, doc, host_member)
     # The comments of the declaration are on the struct above.

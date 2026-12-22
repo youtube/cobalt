@@ -59,7 +59,7 @@ namespace guest {
 
 // `CobaltBufferStoreBuffer` as it is in the guest's memory and in a payload.
 struct CobaltBufferStoreBuffer {
-  span<const uint8_t> data;
+  guest::span<const uint8_t> data;
 };
 static_assert(sizeof(CobaltBufferStoreBuffer) == 8 &&
               alignof(CobaltBufferStoreBuffer) == 4);

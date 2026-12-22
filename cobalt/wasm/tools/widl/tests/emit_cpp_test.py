@@ -276,7 +276,7 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         '// `CobaltDemoStructIn` as it is in the guest\'s memory and in a '
         'payload.\n'
         'struct CobaltDemoStructIn {\n'
-        'string_view a;\n'
+        'guest::string_view a;\n'
         '};\n'
         'static_assert(sizeof(CobaltDemoStructIn) == 8 && '
         'alignof(CobaltDemoStructIn) == 4);\n'
@@ -293,7 +293,7 @@ class CppFilesIncludesAndOrderTest(unittest.TestCase):
         '// `CobaltDemoStructOut` as it is in the guest\'s memory and in a '
         'payload.\n'
         'struct CobaltDemoStructOut {\n'
-        'string_view b;\n'
+        'guest::string_view b;\n'
         '};\n'
         'static_assert(sizeof(CobaltDemoStructOut) == 8 && '
         'alignof(CobaltDemoStructOut) == 4);\n'
@@ -1478,9 +1478,9 @@ class CppEnumChecksTest(unittest.TestCase):
         'payload.\n'
         'struct CobaltDemoHolder {\n'
         'CobaltDemoMode mode;\n'
-        'string_view tag;\n'
+        'guest::string_view tag;\n'
         'CobaltDemoPair2 pair;\n'
-        'span<const CobaltDemoPair2> pairs;\n'
+        'guest::span<const CobaltDemoPair2> pairs;\n'
         '};\n'
         'static_assert(sizeof(CobaltDemoHolder) == 32 && '
         'alignof(CobaltDemoHolder) == 4);\n', self.host)
@@ -1664,11 +1664,13 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
         host_h, 'struct CobaltDemoAllIndirect {', occurrence=1)
     self.assertEqual(len(ind_fields), 24)
     self._assert_w_vs_m_rule(ind_fields)
-    self.assertEqual(ind_fields['m_str'], 'string_view m_str;')
-    self.assertEqual(ind_fields['m_var_i64'], 'span<const int64_t> m_var_i64;')
+    self.assertEqual(ind_fields['m_str'], 'guest::string_view m_str;')
+    self.assertEqual(ind_fields['m_var_i64'],
+                     'guest::span<const int64_t> m_var_i64;')
     self.assertEqual(ind_fields['m_td_var_u64'],
-                     'span<const uint64_t> m_td_var_u64;')
-    self.assertEqual(ind_fields['m_wide_ind'], 'CobaltDemoWideInd m_wide_ind;')
+                     'guest::span<const uint64_t> m_td_var_u64;')
+    self.assertEqual(ind_fields['m_wide_ind'],
+                     'guest::CobaltDemoWideInd m_wide_ind;')
     self.assertIn('static_assert(sizeof(CobaltDemoAllIndirect) == ', host_h)
     # A callback and an export send `WideInd`: the struct that host code
     # fills comes first, and has no layout that matters.
@@ -1680,7 +1682,7 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
     self.assertEqual(
         _extract_struct_fields(
             host_h, 'struct CobaltDemoWideInd {', occurrence=1), {
-                'label': 'string_view label;',
+                'label': 'guest::string_view label;',
                 'score': 'alignas(8) double score;',
             })
     self.assertEqual(host_h.count('struct CobaltDemoWideInd {'), 2)
@@ -1770,7 +1772,7 @@ class CppAlignasAndTestdataTest(unittest.TestCase):
         _extract_struct_fields(
             cpp['demo_host.h'], 'struct CobaltDemoMatInd {', occurrence=1), {
                 'tag':
-                    'string_view tag;',
+                    'guest::string_view tag;',
                 'weights':
                     'alignas(8) std::array<std::array<double, 2>, 2> weights;',
             })
@@ -1875,10 +1877,10 @@ class CppOptionalTest(unittest.TestCase):
         "// `CobaltDemoTrack` as it is in the guest's memory and in a "
         'payload.\n'
         'struct CobaltDemoTrack {\n'
-        'string_view label;\n'
-        'optional<const CobaltDemoKeyInfo> key;\n'
-        'optional<const CobaltDemoConfig> config;\n'
-        'optional<const CobaltDemoMatrix> matrix;\n'
+        'guest::string_view label;\n'
+        'guest::optional<const guest::CobaltDemoKeyInfo> key;\n'
+        'guest::optional<const CobaltDemoConfig> config;\n'
+        'guest::optional<const CobaltDemoMatrix> matrix;\n'
         '};\n'
         'static_assert(sizeof(CobaltDemoTrack) == 20 && '
         'alignof(CobaltDemoTrack) == 4);\n'

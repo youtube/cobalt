@@ -185,7 +185,7 @@ namespace guest {
 // `CobaltPlayerExperimentalFeature` as it is in the guest's memory and in a
 // payload.
 struct CobaltPlayerExperimentalFeature {
-  string_view key;
+  guest::string_view key;
   alignas(8) int64_t value;
 };
 static_assert(sizeof(CobaltPlayerExperimentalFeature) == 16 &&
@@ -222,7 +222,7 @@ namespace guest {
 // `CobaltPlayerSampleSideData` as it is in the guest's memory and in a payload.
 struct CobaltPlayerSampleSideData {
   CobaltPlayerSampleSideDataType side_data_type;
-  span<const uint8_t> data;
+  guest::span<const uint8_t> data;
 };
 static_assert(sizeof(CobaltPlayerSampleSideData) == 12 &&
               alignof(CobaltPlayerSampleSideData) == 4);
@@ -252,7 +252,7 @@ struct CobaltPlayerAudioSample {
   alignas(8) int64_t timestamp;
   alignas(8) int64_t discarded_duration_from_front;
   alignas(8) int64_t discarded_duration_from_back;
-  optional<const CobaltDrmSampleInfo> drm_info;
+  guest::optional<const guest::CobaltDrmSampleInfo> drm_info;
 };
 static_assert(sizeof(CobaltPlayerAudioSample) == 40 &&
               alignof(CobaltPlayerAudioSample) == 8);
@@ -287,8 +287,8 @@ struct CobaltPlayerVideoSample {
   CobaltBufferStoreBufferId buffer;
   alignas(8) int64_t timestamp;
   bool is_key_frame;
-  optional<const CobaltPlayerSampleSideData> side_data;
-  optional<const CobaltDrmSampleInfo> drm_info;
+  guest::optional<const guest::CobaltPlayerSampleSideData> side_data;
+  guest::optional<const guest::CobaltDrmSampleInfo> drm_info;
 };
 static_assert(sizeof(CobaltPlayerVideoSample) == 32 &&
               alignof(CobaltPlayerVideoSample) == 8);

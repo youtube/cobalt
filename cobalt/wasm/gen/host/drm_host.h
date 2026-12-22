@@ -144,7 +144,7 @@ namespace guest {
 
 // `CobaltDrmKeyInfo` as it is in the guest's memory and in a payload.
 struct CobaltDrmKeyInfo {
-  span<const uint8_t> key_id;
+  guest::span<const uint8_t> key_id;
   CobaltDrmKeyStatus status;
 };
 static_assert(sizeof(CobaltDrmKeyInfo) == 12 && alignof(CobaltDrmKeyInfo) == 4);
@@ -199,9 +199,9 @@ namespace guest {
 struct CobaltDrmSampleInfo {
   CobaltDrmEncryptionScheme encryption_scheme;
   CobaltDrmEncryptionPattern encryption_pattern;
-  span<const uint8_t> initialization_vector;
-  span<const uint8_t> key_id;
-  span<const CobaltDrmSubSampleMapping> subsample_mapping;
+  guest::span<const uint8_t> initialization_vector;
+  guest::span<const uint8_t> key_id;
+  guest::span<const CobaltDrmSubSampleMapping> subsample_mapping;
 };
 static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
               alignof(CobaltDrmSampleInfo) == 4);

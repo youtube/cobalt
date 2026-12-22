@@ -1390,7 +1390,7 @@ Host code uses these names of the support code:
 | `ARRAY(T)` | `base::span<const T>` | `guest::span<const T>`, with `T` as this column has it |
 | `OPTIONAL(T)` | `std::optional<T>`, with `T` as this column has it | `guest::optional<const T>`, with `T` as this column has it |
 
-  `guest::string_view` and `guest::span<const T>` are types of the support code (`guest.h`, 16.2). Each is the pair of 11.3, an address and a count: 8 bytes, aligned to 4. `guest::optional<const T>` is a type of the support code too: the address of 11.5, 4 bytes, aligned to 4. An `OPTIONAL(S)` of an indirect struct `S` is a `std::optional<S>` in the struct that host code fills, and a `guest::optional<const guest::S>` in the guest's memory. So an `ARRAY(ARRAY(string))` is a `guest::span<const guest::span<const guest::string_view>>` in the guest's memory. The `const` says that host code does not write through it, as in `base::span<const T>`. R16.36 says how host code reads through them. Inside the namespace `guest`, the generated code writes these types, and `guest::S`, without the prefix.
+  `guest::string_view` and `guest::span<const T>` are types of the support code (`guest.h`, 16.2). Each is the pair of 11.3, an address and a count: 8 bytes, aligned to 4. `guest::optional<const T>` is a type of the support code too: the address of 11.5, 4 bytes, aligned to 4. An `OPTIONAL(S)` of an indirect struct `S` is a `std::optional<S>` in the struct that host code fills, and a `guest::optional<const guest::S>` in the guest's memory. So an `ARRAY(ARRAY(string))` is a `guest::span<const guest::span<const guest::string_view>>` in the guest's memory. The `const` says that host code does not write through it, as in `base::span<const T>`. R16.36 says how host code reads through them. Inside the namespace `guest`, the generated code writes these types, and `guest::S`, with the prefix too: a field can have the name of one of them, `span` for example, and would hide it for the fields after it.
 
 - **R16.11** A generated plain struct has exactly the layout of Part III. The header checks this at compile time: the size and alignment of the struct, and the offset of every field. So that this holds on every target, a member whose type is `int64_t`, `uint64_t` or `double`, a typedef of one of them, or a fixed-size array of them, is declared with `alignas(8)`: `alignas(8) int64_t latency;`. Part III aligns these types to 8 (6.12), and a C++ compiler for 32-bit x86 aligns them to 4 inside a struct. `alignas(8)` is not a part of the member's type, which is that of R16.10. A member whose type is a struct needs none: the struct has its alignment from its own members. The `guest::` struct of an indirect struct has the layout of Part III too, and the same checks (R16.31). The struct that host code fills for an indirect struct (R16.9) does not have that layout, and has no `alignas`.
 - **R16.12** An enum value that host code receives from the guest is a declared one if the guest keeps R6.10. The host binding checks this only with the `DCHECK` of R12.10, for the arguments of an import. Host code converts a received value with `static_cast` to a type whose values include the enum's values, such as the Starboard enum of the same name. A value in a `*` value, a value in a `guest::` struct or in an array whose elements are not plain (R16.35), and the result of an export or a callback are not checked, and the zero value of R15.4 can be undeclared: host code checks such a value with `IsValid` before it relies on it.
@@ -1440,9 +1440,9 @@ namespace guest {
 struct CobaltDrmSampleInfo {
   CobaltDrmEncryptionScheme encryption_scheme;
   CobaltDrmEncryptionPattern encryption_pattern;
-  span<const uint8_t> initialization_vector;
-  span<const uint8_t> key_id;
-  span<const CobaltDrmSubSampleMapping> subsample_mapping;
+  guest::span<const uint8_t> initialization_vector;
+  guest::span<const uint8_t> key_id;
+  guest::span<const CobaltDrmSubSampleMapping> subsample_mapping;
 };
 static_assert(sizeof(CobaltDrmSampleInfo) == 36 &&
               alignof(CobaltDrmSampleInfo) == 4);
@@ -1466,7 +1466,7 @@ namespace guest {
 
 // `CobaltDrmKeyInfo` as it is in the guest's memory and in a payload.
 struct CobaltDrmKeyInfo {
-  span<const uint8_t> key_id;
+  guest::span<const uint8_t> key_id;
   CobaltDrmKeyStatus status;
 };
 static_assert(sizeof(CobaltDrmKeyInfo) == 12 && alignof(CobaltDrmKeyInfo) == 4);
