@@ -42,7 +42,9 @@
 #include "third_party/blink/renderer/core/scheduler/task_attribution_tracker_impl.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
 #include "third_party/blink/renderer/modules/accessibility/inspector_accessibility_agent.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/app_banner/app_banner_controller.h"
+#endif
 #include "third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.h"
 #include "third_party/blink/renderer/modules/cache_storage/inspector_cache_storage_agent.h"
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h"
@@ -64,7 +66,9 @@
 #if BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/cobalt/cobalt_lifecycle_controller.h"
 #endif
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/document_metadata/document_metadata_server.h"
+#endif
 #include "third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.h"
 #include "third_party/blink/renderer/modules/encryptedmedia/html_media_element_encrypted_media.h"
 #include "third_party/blink/renderer/modules/event_interface_modules_names.h"
@@ -78,8 +82,10 @@
 #include "third_party/blink/renderer/modules/image_downloader/image_downloader_impl.h"
 #include "third_party/blink/renderer/modules/indexed_db_names.h"
 #include "third_party/blink/renderer/modules/indexeddb/inspector_indexed_db_agent.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/installation/installation_service_impl.h"
 #include "third_party/blink/renderer/modules/launch/launch_queue.h"
+#endif
 #include "third_party/blink/renderer/modules/manifest/manifest_manager.h"
 #include "third_party/blink/renderer/modules/media/audio/audio_renderer_sink_cache.h"
 #include "third_party/blink/renderer/modules/media_controls/media_controls_impl.h"
@@ -240,16 +246,16 @@ void ModulesInitializer::InitLocalFrame(LocalFrame& frame) const {
 #if BUILDFLAG(IS_COBALT)
     frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
         &CobaltLifecycleController::BindReceiver, WrapWeakPersistent(&frame)));
-#endif
+#else
     frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
         &DocumentMetadataServer::BindReceiver, WrapWeakPersistent(&frame)));
+#endif
   }
 #if !BUILDFLAG(IS_COBALT)
   if (frame.IsLocalRoot()) {
     frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
         &AIPageContentAgent::BindReceiver, WrapWeakPersistent(&frame)));
   }
-#endif
   frame.GetInterfaceRegistry()->AddAssociatedInterface(
       BindRepeating(&LaunchQueue::BindReceiver, WrapWeakPersistent(&frame)));
 
@@ -260,6 +266,7 @@ void ModulesInitializer::InitLocalFrame(LocalFrame& frame) const {
   // frame()->document().
   frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
       &AppBannerController::BindReceiver, WrapWeakPersistent(&frame)));
+#endif
   frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
       &TextSuggestionBackendImpl::Bind, WrapWeakPersistent(&frame)));
 #if BUILDFLAG(IS_ANDROID)

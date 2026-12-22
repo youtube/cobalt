@@ -1368,6 +1368,8 @@ if (is_cobalt) {
   _cobalt_unused_module_idls = filter_exclude(
           static_idl_files_in_modules,
           [
+            "//third_party/blink/renderer/modules/app_banner/*",
+            "//third_party/blink/renderer/modules/background_fetch/*",
             "//third_party/blink/renderer/modules/badging/*",
             "//third_party/blink/renderer/modules/contacts_picker/*",
             "//third_party/blink/renderer/modules/delegated_ink/*",
@@ -1376,8 +1378,10 @@ if (is_cobalt) {
             "//third_party/blink/renderer/modules/global_privacy_control/*",
             "//third_party/blink/renderer/modules/handwriting/*",
             "//third_party/blink/renderer/modules/idle/*",
+            "//third_party/blink/renderer/modules/launch/*",
             "//third_party/blink/renderer/modules/locked_mode/*",
             "//third_party/blink/renderer/modules/managed_device/*",
+            "//third_party/blink/renderer/modules/payments/*",
             "//third_party/blink/renderer/modules/shapedetection/*",
             "//third_party/blink/renderer/modules/spell_check_custom_dictionary/*",
             "//third_party/blink/renderer/modules/subapps/*",

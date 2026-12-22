@@ -50,7 +50,9 @@
 #include "services/network/public/mojom/url_loader_factory.mojom-blink.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom-blink.h"
+#include "third_party/blink/public/mojom/fetch/fetch_api_response.mojom-blink.h"
 #include "third_party/blink/public/mojom/notifications/notification.mojom-blink.h"
+#include "third_party/blink/public/mojom/payments/payment_app_events.mojom-blink.h"
 #include "third_party/blink/public/mojom/push_messaging/push_messaging.mojom-blink.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_fetch_response_callback.mojom-blink.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_stream_handle.mojom-blink.h"
@@ -64,10 +66,14 @@
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
 #include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/bindings/modules/v8/v8_background_fetch_event_init.h"
+#endif
 #include "third_party/blink/renderer/bindings/modules/v8/v8_content_index_event_init.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_notification_event_init.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/bindings/modules/v8/v8_payment_request_event_init.h"
+#endif
 #include "third_party/blink/renderer/core/core_initializer.h"
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
@@ -93,9 +99,11 @@
 #include "third_party/blink/renderer/core/workers/worker_clients.h"
 #include "third_party/blink/renderer/core/workers/worker_navigator.h"
 #include "third_party/blink/renderer/core/workers/worker_reporting_proxy.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/background_fetch/background_fetch_event.h"
 #include "third_party/blink/renderer/modules/background_fetch/background_fetch_registration.h"
 #include "third_party/blink/renderer/modules/background_fetch/background_fetch_update_ui_event.h"
+#endif
 #include "third_party/blink/renderer/modules/background_sync/periodic_sync_event.h"
 #include "third_party/blink/renderer/modules/background_sync/sync_event.h"
 #include "third_party/blink/renderer/modules/content_index/content_index_event.h"
@@ -107,6 +115,7 @@
 #endif
 #include "third_party/blink/renderer/modules/notifications/notification.h"
 #include "third_party/blink/renderer/modules/notifications/notification_event.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/payments/abort_payment_event.h"
 #include "third_party/blink/renderer/modules/payments/abort_payment_respond_with_observer.h"
 #include "third_party/blink/renderer/modules/payments/can_make_payment_event.h"
@@ -114,6 +123,7 @@
 #include "third_party/blink/renderer/modules/payments/payment_event_data_conversion.h"
 #include "third_party/blink/renderer/modules/payments/payment_request_event.h"
 #include "third_party/blink/renderer/modules/payments/payment_request_respond_with_observer.h"
+#endif
 #include "third_party/blink/renderer/modules/push_messaging/push_event.h"
 #include "third_party/blink/renderer/modules/push_messaging/push_message_data.h"
 #include "third_party/blink/renderer/modules/push_messaging/push_subscription_change_event.h"
@@ -1883,6 +1893,9 @@ void ServiceWorkerGlobalScope::DispatchBackgroundFetchAbortEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     DispatchBackgroundFetchAbortEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   background_fetch_abort_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -1892,11 +1905,15 @@ void ServiceWorkerGlobalScope::DispatchBackgroundFetchAbortEvent(
                WrapWeakPersistent(this), std::move(registration)),
       CreateAbortCallback(&background_fetch_abort_event_callbacks_),
       std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartBackgroundFetchAbortEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   TRACE_EVENT("ServiceWorker",
               "ServiceWorkerGlobalScope::DispatchBackgroundFetchAbortEvent",
@@ -1919,12 +1936,16 @@ void ServiceWorkerGlobalScope::StartBackgroundFetchAbortEvent(
       event_type_names::kBackgroundfetchabort, init, observer);
 
   DispatchExtendableEvent(event, observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchBackgroundFetchClickEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     DispatchBackgroundFetchClickEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   background_fetch_click_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -1934,11 +1955,15 @@ void ServiceWorkerGlobalScope::DispatchBackgroundFetchClickEvent(
                WrapWeakPersistent(this), std::move(registration)),
       CreateAbortCallback(&background_fetch_click_event_callbacks_),
       std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartBackgroundFetchClickEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   TRACE_EVENT("ServiceWorker",
               "ServiceWorkerGlobalScope::DispatchBackgroundFetchClickEvent",
@@ -1956,12 +1981,16 @@ void ServiceWorkerGlobalScope::StartBackgroundFetchClickEvent(
       event_type_names::kBackgroundfetchclick, init, observer);
 
   DispatchExtendableEvent(event, observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchBackgroundFetchFailEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     DispatchBackgroundFetchFailEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   background_fetch_fail_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -1971,11 +2000,15 @@ void ServiceWorkerGlobalScope::DispatchBackgroundFetchFailEvent(
                WrapWeakPersistent(this), std::move(registration)),
       CreateAbortCallback(&background_fetch_fail_event_callbacks_),
       std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartBackgroundFetchFailEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   TRACE_EVENT("ServiceWorker",
               "ServiceWorkerGlobalScope::DispatchBackgroundFetchFailEvent",
@@ -1999,12 +2032,16 @@ void ServiceWorkerGlobalScope::StartBackgroundFetchFailEvent(
       event_type_names::kBackgroundfetchfail, init, observer, registration_);
 
   DispatchExtendableEvent(event, observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchBackgroundFetchSuccessEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     DispatchBackgroundFetchSuccessEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   background_fetched_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -2013,11 +2050,15 @@ void ServiceWorkerGlobalScope::DispatchBackgroundFetchSuccessEvent(
       BindOnce(&ServiceWorkerGlobalScope::StartBackgroundFetchSuccessEvent,
                WrapWeakPersistent(this), std::move(registration)),
       CreateAbortCallback(&background_fetched_event_callbacks_), std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartBackgroundFetchSuccessEvent(
     mojom::blink::BackgroundFetchRegistrationPtr registration,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   TRACE_EVENT("ServiceWorker",
               "ServiceWorkerGlobalScope::DispatchBackgroundFetchSuccessEvent",
@@ -2041,6 +2082,7 @@ void ServiceWorkerGlobalScope::StartBackgroundFetchSuccessEvent(
       event_type_names::kBackgroundfetchsuccess, init, observer, registration_);
 
   DispatchExtendableEvent(event, observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchExtendableMessageEvent(
@@ -2337,6 +2379,9 @@ void ServiceWorkerGlobalScope::DispatchAbortPaymentEvent(
         response_callback,
     DispatchAbortPaymentEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   abort_payment_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -2345,12 +2390,16 @@ void ServiceWorkerGlobalScope::DispatchAbortPaymentEvent(
       BindOnce(&ServiceWorkerGlobalScope::StartAbortPaymentEvent,
                WrapWeakPersistent(this), std::move(response_callback)),
       CreateAbortCallback(&abort_payment_event_callbacks_), std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartAbortPaymentEvent(
     mojo::PendingRemote<payments::mojom::blink::PaymentHandlerResponseCallback>
         response_callback,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   HeapMojoRemote<payments::mojom::blink::PaymentHandlerResponseCallback> remote(
       this);
@@ -2379,6 +2428,7 @@ void ServiceWorkerGlobalScope::StartAbortPaymentEvent(
 
   DispatchExtendableEventWithRespondWith(event, wait_until_observer,
                                          respond_with_observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchCanMakePaymentEvent(
@@ -2387,6 +2437,9 @@ void ServiceWorkerGlobalScope::DispatchCanMakePaymentEvent(
         response_callback,
     DispatchCanMakePaymentEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   can_make_payment_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -2396,6 +2449,7 @@ void ServiceWorkerGlobalScope::DispatchCanMakePaymentEvent(
                WrapWeakPersistent(this), std::move(event_data),
                std::move(response_callback)),
       CreateAbortCallback(&can_make_payment_event_callbacks_), std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartCanMakePaymentEvent(
@@ -2403,6 +2457,9 @@ void ServiceWorkerGlobalScope::StartCanMakePaymentEvent(
     mojo::PendingRemote<payments::mojom::blink::PaymentHandlerResponseCallback>
         response_callback,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   HeapMojoRemote<payments::mojom::blink::PaymentHandlerResponseCallback> remote(
       this);
@@ -2433,6 +2490,7 @@ void ServiceWorkerGlobalScope::StartCanMakePaymentEvent(
 
   DispatchExtendableEventWithRespondWith(event, wait_until_observer,
                                          respond_with_observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchPaymentRequestEvent(
@@ -2441,6 +2499,9 @@ void ServiceWorkerGlobalScope::DispatchPaymentRequestEvent(
         response_callback,
     DispatchPaymentRequestEventCallback callback) {
   DCHECK(IsContextThread());
+#if BUILDFLAG(IS_COBALT)
+  std::move(callback).Run(mojom::blink::ServiceWorkerEventStatus::ABORTED);
+#else
   const int event_id = event_queue_->NextEventId();
   payment_request_event_callbacks_.Set(event_id, std::move(callback));
 
@@ -2450,6 +2511,7 @@ void ServiceWorkerGlobalScope::DispatchPaymentRequestEvent(
                WrapWeakPersistent(this), std::move(event_data),
                std::move(response_callback)),
       CreateAbortCallback(&payment_request_event_callbacks_), std::nullopt);
+#endif
 }
 
 void ServiceWorkerGlobalScope::StartPaymentRequestEvent(
@@ -2457,6 +2519,9 @@ void ServiceWorkerGlobalScope::StartPaymentRequestEvent(
     mojo::PendingRemote<payments::mojom::blink::PaymentHandlerResponseCallback>
         response_callback,
     int event_id) {
+#if BUILDFLAG(IS_COBALT)
+  NOTREACHED();
+#else
   DCHECK(IsContextThread());
   HeapMojoRemote<payments::mojom::blink::PaymentHandlerResponseCallback> remote(
       this);
@@ -2514,6 +2579,7 @@ void ServiceWorkerGlobalScope::StartPaymentRequestEvent(
 
   DispatchExtendableEventWithRespondWith(event, wait_until_observer,
                                          respond_with_observer);
+#endif
 }
 
 void ServiceWorkerGlobalScope::DispatchCookieChangeEvent(
