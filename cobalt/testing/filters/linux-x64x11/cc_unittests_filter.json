@@ -1,5 +1,5 @@
 {
-  "comment": "TODO(b/399743678): Re-enable once we commit to SW or HW rendering for tests.",
+  "comment": "LayerTreeHost/BackdropFilter/GpuRaster tests: TODO(b/399743678): Re-enable once we commit to SW or HW rendering for tests. BrowserControls*SnapAnimation* tests: disabled due to a flaky crash where base::ScopedMockClockOverride's non-thread-safe global TimeTicks override races with ThreadPool worker thread startup (SetThreadType -> ScopedBlockingCall -> IO jank monitor reading the clock on a background thread). See b/501391526, crbug/555766816. The new BrowserControlsSnapAnimationControllerTest is the post-M159 upstream home of the same tests and is excluded for the same reason.",
   "failing_tests": [
     "*LayerTreeHost*",
     "All/BackdropFilter*",
@@ -8,6 +8,9 @@
     "P/GpuRasterClearPixelTest.*",
     "P/GpuRasterPathPixelTest.*",
     "P/GpuRasterTextBlobPixelTest.*",
-    "P/GpuRasterYUVToRGBPixelTest.*"
+    "P/GpuRasterYUVToRGBPixelTest.*",
+    "BrowserControlsOffsetManagerSnapAnimationTest.*",
+    "BrowserControlsOffsetManagerScrollSpeedTest.*",
+    "BrowserControlsSnapAnimationControllerTest.*"
   ]
 }
