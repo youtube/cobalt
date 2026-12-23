@@ -49,9 +49,9 @@ class AudioSinkAndroid : public SbAudioSinkImpl {
 
   // Sets the media start time used for presentation timestamps in tunnel mode.
   virtual void SetStartTime(int64_t start_time_us) = 0;
-  // Flushes buffered audio on seek (and pauses consumption if needed).
-  // Returns true if the sink supports reuse via Resume(); false falls back
-  // to Stop() + Start().
+  // Synchronously flushes buffered audio and suspends sink callbacks until
+  // Resume() is called. Returns false if the sink cannot be reused and the
+  // caller must fall back to Stop() + Start().
   virtual bool Flush() = 0;
   // Signals that seek setup is complete and consumption may resume after a
   // successful Flush().
