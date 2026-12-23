@@ -321,6 +321,24 @@ TEST(LayerTreeSettings, CobaltMaxMemoryForPrepaintGatesCutoff) {
     EXPECT_GT(generate_settings().max_memory_for_prepaint_percentage, 0u);
   }
 }
-#endif
+
+// User journey: Occlusion-based tile prioritization stays off by default on
+// Cobalt until ramped via Finch/Kimono, and enabling
+// CobaltUseOcclusionForTilePrioritization activates it in LayerTreeSettings.
+TEST(LayerTreeSettings, CobaltOcclusionForTilePrioritizationFeature) {
+  cc::LayerTreeSettings default_settings = GenerateLayerTreeSettings(
+      /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+      /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+  EXPECT_FALSE(default_settings.use_occlusion_for_tile_prioritization);
+
+  base::test::ScopedFeatureList enabled_feature;
+  enabled_feature.InitAndEnableFeature(
+      base::features::kCobaltUseOcclusionForTilePrioritization);
+  cc::LayerTreeSettings enabled_settings = GenerateLayerTreeSettings(
+      /*is_threaded=*/true, /*is_for_embedded_frame=*/false,
+      /*is_for_scalable_page=*/false, gfx::Size(1920, 1080), 1.f);
+  EXPECT_TRUE(enabled_settings.use_occlusion_for_tile_prioritization);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace blink

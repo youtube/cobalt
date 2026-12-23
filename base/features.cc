@@ -249,6 +249,15 @@ BASE_FEATURE_PARAM(double,
                    "max_viewport_fraction",
                    0.4);
 
+// Enables occlusion-based tile prioritization in cc::LayerTreeSettings so
+// occluded tiles behind opaque foreground overlays are deprioritized and
+// freed via TileManager::FreeResourcesForOccludedTiles() under Cobalt's
+// CUTOFF_ALLOW_REQUIRED_ONLY memory policy. Disabled by default for staged
+// Finch/Kimono rollout.
+BASE_FEATURE(kCobaltUseOcclusionForTilePrioritization,
+             "CobaltUseOcclusionForTilePrioritization",
+             FEATURE_DISABLED_BY_DEFAULT);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
