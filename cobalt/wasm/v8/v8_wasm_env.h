@@ -83,8 +83,9 @@ class V8WasmEnv final : public WasmEnv {
     double RunF64(base::span<v8::Local<v8::Value>> args);
 
    private:
-    // Invokes `function_`, faulting on V8 exceptions. Callers must still check
-    // `env_` on return because an import may have faulted or destroyed the env.
+    // Invokes `function_`, faulting on V8 exceptions, except when V8 terminates
+    // execution on this thread. Callers must still check `env_` on return
+    // because an import may have faulted or destroyed the env.
     v8::MaybeLocal<v8::Value> Call(base::span<v8::Local<v8::Value>> args);
     void WrongResult();
 
