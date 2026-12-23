@@ -51,11 +51,11 @@ class FilePath;
 
 namespace cobalt {
 
-#if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#if BUILDFLAG(IS_STARBOARD)
 namespace memory {
 class CobaltSystemMemoryPressureEvaluator;
 }  // namespace memory
-#endif  // BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROIDTV)
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 class CobaltContentBrowserClient;
 class CobaltMetricsServiceClient;
