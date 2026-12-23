@@ -139,6 +139,10 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
       base::OnceCallback<void(gfx::GpuFenceHandle)> return_release_fence_cb,
       const gfx::Rect& update_rect,
       bool is_overlay) override;
+#if BUILDFLAG(IS_COBALT)
+  void RetainCobaltDirectPictureImagesForCurrentPaint(
+      CobaltDirectPictureRetainedImages images) override;
+#endif
   void MakePromiseSkImage(ImageContext* image_context,
                           const gfx::ColorSpace& color_space,
                           bool force_rgbx) override;
@@ -249,6 +253,9 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
                       bool need_framebuffer);
   void ScheduleOrRetainGpuTask(base::OnceClosure callback,
                                std::vector<gpu::SyncToken> tokens);
+#if BUILDFLAG(IS_COBALT)
+  GpuTask WrapCobaltDirectPicturePaintTask(GpuTask task);
+#endif
 
   enum class SyncMode {
     kNoWait = 0,
@@ -284,6 +291,13 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
   // Images for current frame or render pass.
   std::vector<raw_ptr<ImageContextImpl, VectorExperimental>>
       images_in_current_paint_;
+#if BUILDFLAG(IS_COBALT)
+  // Declared before |root_ddl_recorder_|, |current_paint_|, and
+  // |overdraw_surface_ddl_recorder_| so any recorded GrDeferredDisplayList is
+  // destroyed while these handles keep SkImage refs alive.
+  CobaltDirectPictureRetainedImages
+      cobalt_direct_picture_images_in_current_paint_;
+#endif
 
   SEQUENCE_CHECKER(sequence_checker_);
 

@@ -11,6 +11,7 @@
 #include "base/functional/callback_forward.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
+#include "build/build_config.h"
 #include "cc/test/fake_output_surface_client.h"
 #include "cc/test/pixel_test_utils.h"
 #include "components/viz/common/display/renderer_settings.h"
@@ -27,6 +28,28 @@
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/gpu_fence_handle.h"
 #include "ui/gl/gl_implementation.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+
+#include "base/threading/platform_thread.h"
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#include "cc/paint/display_item_list.h"
+#include "cc/paint/paint_image_builder.h"
+#include "cc/paint/paint_image_generator.h"
+#include "cc/paint/paint_op_buffer.h"
+#include "components/viz/common/quads/cobalt_direct_picture_payload.h"
+#include "components/viz/common/quads/cobalt_direct_picture_renderer.h"
+#include "components/viz/common/quads/picture_draw_quad.h"
+#include "components/viz/common/quads/shared_quad_state.h"
+#include "gpu/command_buffer/service/shared_context_state.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkImage.h"
+#include "third_party/skia/include/core/SkPixmap.h"
+#include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
+#include "third_party/skia/include/gpu/ganesh/SkImageGanesh.h"
+#include "ui/gl/gl_context.h"
+#endif
 
 namespace viz {
 namespace {
@@ -388,5 +411,332 @@ TEST_F(SkiaOutputSurfaceImplTest, CopyOutputBitmapUnsupportedColorSpace) {
 
   EXPECT_EQ(gfx::ColorSpace::CreateSRGB(), result->GetRGBAColorSpace());
 }
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// Minimal lazy PaintImageGenerator used to force DirectPictureImageProvider to
+// resolve an image from CobaltInProcessImageRegistry.
+class StubCobaltLazyGenerator final : public cc::PaintImageGenerator {
+ public:
+  explicit StubCobaltLazyGenerator(const SkImageInfo& info)
+      : cc::PaintImageGenerator(info) {}
+
+  sk_sp<SkData> GetEncodedData() const override { return nullptr; }
+  bool GetPixels(SkPixmap,
+                 size_t,
+                 cc::PaintImage::GeneratorClientId,
+                 uint32_t) override {
+    return false;
+  }
+  bool QueryYUVA(const SkYUVAPixmapInfo::SupportedDataTypes&,
+                 SkYUVAPixmapInfo*) const override {
+    return false;
+  }
+  bool GetYUVAPlanes(const SkYUVAPixmaps&,
+                     size_t,
+                     uint32_t,
+                     cc::PaintImage::GeneratorClientId) override {
+    return false;
+  }
+};
+
+// Tracks which thread dropped the final reference to a test SkImage.
+struct CobaltImageReleaseTracker {
+  std::atomic<base::PlatformThreadId> release_thread_id{base::kInvalidThreadId};
+  base::WaitableEvent released;
+  std::unique_ptr<uint32_t[]> pixels = std::make_unique<uint32_t[]>(4 * 4);
+};
+
+void OnCobaltTestImageReleased(const void* /*pixels*/, void* context) {
+  auto* tracker = static_cast<CobaltImageReleaseTracker*>(context);
+  tracker->release_thread_id.store(base::PlatformThread::CurrentId(),
+                                   std::memory_order_release);
+  tracker->released.Signal();
+}
+
+void DrawBoundCobaltPictureQuad(uint32_t entry_id,
+                                SkCanvas* canvas,
+                                SkiaOutputSurface* output_surface) {
+  cc::PaintImage lazy_image =
+      cc::PaintImageBuilder::WithDefault()
+          .set_id(cc::PaintImage::GetNextId())
+          .set_paint_image_generator(sk_make_sp<StubCobaltLazyGenerator>(
+              SkImageInfo::MakeN32Premul(4, 4)))
+          .TakePaintImage();
+  auto display_list = base::MakeRefCounted<cc::DisplayItemList>();
+  display_list->StartPaint();
+  display_list->push<cc::DrawImageOp>(lazy_image, 0.f, 0.f);
+  display_list->EndPaintOfUnpaired(gfx::Rect(0, 0, 16, 16));
+  display_list->Finalize();
+
+  auto payload = base::MakeRefCounted<CobaltDirectPictureImagePayload>();
+  CobaltDirectPictureImageBinding binding;
+  binding.transfer_cache_id = entry_id;
+  payload->image_bindings.emplace(lazy_image.stable_id(), binding);
+
+  SharedQuadState sqs;
+  PictureDrawQuad quad;
+  quad.SetNew(&sqs, gfx::Rect(0, 0, 16, 16), gfx::Rect(0, 0, 16, 16),
+              /*needs_blending=*/false, gfx::RectF(0.f, 0.f, 16.f, 16.f),
+              gfx::Size(16, 16), /*nearest_neighbor=*/false,
+              gfx::Rect(0, 0, 16, 16), /*scale=*/1.f,
+              PictureDrawQuad::ImageAnimationMap(), display_list,
+              cc::ScrollOffsetMap());
+  quad.direct_picture_images = payload;
+
+  CobaltDirectPictureRetainedImages retained;
+  DrawCobaltDirectPictureQuad(&quad, canvas, &retained);
+  ASSERT_FALSE(retained.empty());
+  output_surface->RetainCobaltDirectPictureImagesForCurrentPaint(
+      std::move(retained));
+}
+
+}  // namespace
+
+// Verifies that when a direct-mode PictureDrawQuad is recorded into a real
+// GrDeferredDisplayListRecorder (including an active overdraw recorder),
+// finished with EndPaint(), evicted on the GPU thread, and
+// SkiaOutputSurfaceImpl is destroyed before Flush(), the final SkImage drop
+// completes synchronously on the GPU thread before the destructor returns.
+TEST_F(SkiaOutputSurfaceImplTest,
+       CobaltDirectPictureRetainedImagesReleaseOnGpuThreadOnDestroy) {
+  gpu::GrContextType gr_context_type =
+      GetGpuService()->gpu_preferences().gr_context_type;
+  if (gr_context_type == gpu::GrContextType::kGraphiteDawn ||
+      gr_context_type == gpu::GrContextType::kGraphiteMetal) {
+    GTEST_SKIP();
+  }
+  OutputSurface::ReshapeParams reshape_params;
+  reshape_params.size = kSurfaceRect.size();
+  output_surface_->Reshape(reshape_params);
+
+  auto gpu_runner =
+      TestGpuServiceHolder::GetInstance()->gpu_main_thread_task_runner();
+  constexpr uint32_t kEntryId = 8001u;
+  auto tracker = std::make_unique<CobaltImageReleaseTracker>();
+  base::PlatformThreadId gpu_tid = base::kInvalidThreadId;
+  const SkImage* raw_ptr = nullptr;
+  base::WaitableEvent registered;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t id, CobaltImageReleaseTracker* t,
+             base::PlatformThreadId* out_tid, const SkImage** out_raw,
+             base::WaitableEvent* done) {
+            *out_tid = base::PlatformThread::CurrentId();
+            SkPixmap pixmap(SkImageInfo::MakeN32Premul(4, 4), t->pixels.get(),
+                            4 * 4);
+            sk_sp<SkImage> img = SkImages::RasterFromPixmap(
+                pixmap, &OnCobaltTestImageReleased, t);
+            *out_raw = img.get();
+            ASSERT_TRUE(
+                cc::CobaltInProcessImageRegistry::GetInstance().Register(
+                    id, std::move(img)));
+            done->Signal();
+          },
+          kEntryId, tracker.get(), &gpu_tid, &raw_ptr, &registered));
+  registered.Wait();
+
+  debug_settings_.show_overdraw_feedback = true;
+  SkCanvas* root_canvas = output_surface_->BeginPaintCurrentFrame();
+  ASSERT_NE(root_canvas, nullptr);
+  root_canvas = output_surface_->RecordOverdrawForCurrentPaint();
+  ASSERT_NE(root_canvas, nullptr);
+  ASSERT_NO_FATAL_FAILURE(
+      DrawBoundCobaltPictureQuad(kEntryId, root_canvas, output_surface_.get()));
+  output_surface_->EndPaint(base::DoNothing(), base::NullCallback(),
+                            kSurfaceRect, /*is_overlay=*/false);
+
+  base::WaitableEvent evicted;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t id, const SkImage* expected, base::WaitableEvent* done) {
+            cc::CobaltInProcessImageRegistry::GetInstance().Unregister(
+                id, expected);
+            done->Signal();
+          },
+          kEntryId, base::Unretained(raw_ptr), &evicted));
+  evicted.Wait();
+  EXPECT_FALSE(tracker->released.IsSignaled());
+
+  // Destroying SkiaOutputSurfaceImpl before Flush() must flush the queued
+  // paint/release task synchronously onto the GPU thread.
+  output_surface_.reset();
+  EXPECT_TRUE(tracker->released.IsSignaled());
+  EXPECT_EQ(gpu_tid,
+            tracker->release_thread_id.load(std::memory_order_acquire));
+}
+
+// Verifies that after EndPaint() wraps the GPU paint task with retained
+// direct-picture images and the transfer-cache entry is evicted before Flush(),
+// the final SkImage drop runs on the GPU thread once flushed.
+TEST_F(SkiaOutputSurfaceImplTest,
+       CobaltDirectPictureRetainedImagesReleaseOnGpuThreadOnEndPaint) {
+  gpu::GrContextType gr_context_type =
+      GetGpuService()->gpu_preferences().gr_context_type;
+  if (gr_context_type == gpu::GrContextType::kGraphiteDawn ||
+      gr_context_type == gpu::GrContextType::kGraphiteMetal) {
+    GTEST_SKIP();
+  }
+  OutputSurface::ReshapeParams reshape_params;
+  reshape_params.size = kSurfaceRect.size();
+  output_surface_->Reshape(reshape_params);
+
+  auto gpu_runner =
+      TestGpuServiceHolder::GetInstance()->gpu_main_thread_task_runner();
+  constexpr uint32_t kEntryId = 8002u;
+  auto tracker = std::make_unique<CobaltImageReleaseTracker>();
+  base::PlatformThreadId gpu_tid = base::kInvalidThreadId;
+  const SkImage* raw_ptr = nullptr;
+  base::WaitableEvent registered;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t id, CobaltImageReleaseTracker* t,
+             base::PlatformThreadId* out_tid, const SkImage** out_raw,
+             base::WaitableEvent* done) {
+            *out_tid = base::PlatformThread::CurrentId();
+            SkPixmap pixmap(SkImageInfo::MakeN32Premul(4, 4), t->pixels.get(),
+                            4 * 4);
+            sk_sp<SkImage> img = SkImages::RasterFromPixmap(
+                pixmap, &OnCobaltTestImageReleased, t);
+            *out_raw = img.get();
+            ASSERT_TRUE(
+                cc::CobaltInProcessImageRegistry::GetInstance().Register(
+                    id, std::move(img)));
+            done->Signal();
+          },
+          kEntryId, tracker.get(), &gpu_tid, &raw_ptr, &registered));
+  registered.Wait();
+
+  SkCanvas* root_canvas = output_surface_->BeginPaintCurrentFrame();
+  ASSERT_NE(root_canvas, nullptr);
+  ASSERT_NO_FATAL_FAILURE(
+      DrawBoundCobaltPictureQuad(kEntryId, root_canvas, output_surface_.get()));
+  output_surface_->EndPaint(base::DoNothing(), base::NullCallback(),
+                            kSurfaceRect, /*is_overlay=*/false);
+
+  base::WaitableEvent evicted;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](uint32_t id, const SkImage* expected, base::WaitableEvent* done) {
+            cc::CobaltInProcessImageRegistry::GetInstance().Unregister(
+                id, expected);
+            done->Signal();
+          },
+          kEntryId, base::Unretained(raw_ptr), &evicted));
+  evicted.Wait();
+  EXPECT_FALSE(tracker->released.IsSignaled());
+
+  output_surface_->SwapBuffersSkipped(kSurfaceRect);
+  output_surface_->Flush();
+  tracker->released.Wait();
+  EXPECT_EQ(gpu_tid,
+            tracker->release_thread_id.load(std::memory_order_acquire));
+}
+
+// Verifies that when an evicted texture-backed Ganesh SkImage is dropped on the
+// Viz thread while no GL context is current on the GPU main thread,
+// CobaltInProcessImageRegistry invokes the registered MakeCurrentCallback on
+// the GPU thread before releasing the texture.
+TEST_F(SkiaOutputSurfaceImplTest,
+       CobaltDirectPictureMakeCurrentCallbackRunsOnEvictedTextureRelease) {
+  auto gpu_runner =
+      TestGpuServiceHolder::GetInstance()->gpu_main_thread_task_runner();
+  constexpr uint32_t kEntryId = 8003u;
+  std::atomic<int> make_current_calls{0};
+  std::atomic<base::PlatformThreadId> make_current_tid{base::kInvalidThreadId};
+  base::PlatformThreadId gpu_tid = base::kInvalidThreadId;
+  bool created_texture = false;
+  const SkImage* raw_ptr = nullptr;
+  base::WaitableEvent registered;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](GpuServiceImpl* gpu_service, uint32_t id, std::atomic<int>* calls,
+             std::atomic<base::PlatformThreadId>* out_cb_tid,
+             base::PlatformThreadId* out_gpu_tid, bool* out_created,
+             const SkImage** out_raw, base::WaitableEvent* done) {
+            *out_gpu_tid = base::PlatformThread::CurrentId();
+            auto context_state = gpu_service->GetContextState();
+            if (context_state && context_state->gr_context() &&
+                context_state->IsUsingGL() &&
+                context_state->MakeCurrent(nullptr)) {
+              SkBitmap bitmap;
+              bitmap.allocN32Pixels(4, 4);
+              bitmap.eraseColor(SK_ColorGREEN);
+              sk_sp<SkImage> tex_image = SkImages::TextureFromImage(
+                  context_state->gr_context(),
+                  SkImages::RasterFromBitmap(bitmap).get(),
+                  skgpu::Mipmapped::kNo, skgpu::Budgeted::kNo);
+              if (tex_image && tex_image->isTextureBacked()) {
+                *out_raw = tex_image.get();
+                auto make_current_cb = base::BindRepeating(
+                    [](scoped_refptr<gpu::SharedContextState> state,
+                       std::atomic<int>* call_count,
+                       std::atomic<base::PlatformThreadId>* cb_tid) {
+                      call_count->fetch_add(1, std::memory_order_relaxed);
+                      cb_tid->store(base::PlatformThread::CurrentId(),
+                                    std::memory_order_release);
+                      return state->IsCurrent(nullptr) ||
+                             state->context_lost() ||
+                             state->MakeCurrent(nullptr);
+                    },
+                    context_state, base::Unretained(calls),
+                    base::Unretained(out_cb_tid));
+                *out_created =
+                    cc::CobaltInProcessImageRegistry::GetInstance().Register(
+                        id, std::move(tex_image), std::move(make_current_cb));
+              }
+            }
+            done->Signal();
+          },
+          base::Unretained(GetGpuService()), kEntryId, &make_current_calls,
+          &make_current_tid, &gpu_tid, &created_texture, &raw_ptr,
+          &registered));
+  registered.Wait();
+  if (!created_texture) {
+    GTEST_SKIP() << "Test GPU service does not expose a Ganesh GL context.";
+  }
+
+  auto scoped =
+      cc::CobaltInProcessImageRegistry::GetInstance().Acquire(kEntryId);
+  ASSERT_TRUE(scoped);
+
+  base::WaitableEvent evicted;
+  gpu_runner->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](GpuServiceImpl* gpu_service, uint32_t id, const SkImage* expected,
+             base::WaitableEvent* done) {
+            cc::CobaltInProcessImageRegistry::GetInstance().Unregister(
+                id, expected);
+            auto context_state = gpu_service->GetContextState();
+            if (context_state && context_state->context()) {
+              context_state->ReleaseCurrent(nullptr);
+            }
+            done->Signal();
+          },
+          base::Unretained(GetGpuService()), kEntryId,
+          base::Unretained(raw_ptr), &evicted));
+  evicted.Wait();
+
+  const int calls_before_drop =
+      make_current_calls.load(std::memory_order_acquire);
+  scoped.Reset();
+
+  base::WaitableEvent flushed;
+  gpu_runner->PostTask(FROM_HERE, base::BindOnce(&base::WaitableEvent::Signal,
+                                                 base::Unretained(&flushed)));
+  flushed.Wait();
+
+  EXPECT_GT(make_current_calls.load(std::memory_order_acquire),
+            calls_before_drop);
+  EXPECT_EQ(gpu_tid, make_current_tid.load(std::memory_order_acquire));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace viz

@@ -41,6 +41,9 @@ void PictureDrawQuad::SetNew(
   image_animation_map = std::move(animation_map);
   display_item_list = std::move(display_items);
   raster_inducing_scroll_offsets = std::move(raster_inducing_scrolls);
+#if BUILDFLAG(IS_COBALT)
+  direct_picture_images.reset();
+#endif
 }
 
 const PictureDrawQuad* PictureDrawQuad::MaterialCast(const DrawQuad* quad) {
