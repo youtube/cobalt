@@ -110,6 +110,36 @@ test("player_benchmarks") {
   configs += [ "//starboard/build/config:starboard_implementation" ]
 }
 
+# The SbDecodeTarget benchmarks.
+test("decode_target_benchmarks") {
+  testonly = true
+
+  sources = [
+    "decode_target/decode_target_release_benchmark.cc",
+    "player/player_benchmark_helper.cc",
+    "player/player_benchmark_helper.h",
+  ]
+
+  deps = cobalt_platform_dependencies + [
+           ":gtest_wrapper",
+           "//starboard:starboard_group",
+           "//starboard:starboard_test_main",
+           "//starboard/shared/starboard/media:media_util",
+           "//starboard/shared/starboard/player:player_test_data",
+           "//starboard/shared/starboard/player:video_dmp",
+           "//starboard/testing:fake_graphics_context_provider",
+           "//third_party/google_benchmark",
+         ]
+
+  if (is_android) {
+    deps += [ "//cobalt/android:cobalt_testing_java" ]
+    android_manifest_template =
+        "//starboard/android/shared/testing/AndroidManifest.xml.jinja2"
+  }
+
+  configs += [ "//starboard/build/config:starboard_implementation" ]
+}
+
 # The SbAudioSink benchmarks.
 test("audio_sink_benchmarks") {
   testonly = true
