@@ -62,7 +62,8 @@ class VideoFrameImpl final : public VideoFrame {
   // Called with |rendered| set to true right before the frame is released to
   // the surface for rendering, or with false when it's released without
   // rendering.
-  typedef std::function<void(bool rendered)> VideoFrameReleaseCallback;
+  typedef std::function<void(int64_t frame_timestamp, bool rendered)>
+      VideoFrameReleaseCallback;
 
   VideoFrameImpl(const DequeueOutputResult& dequeue_output_result,
                  MediaCodec* media_codec_bridge,
@@ -84,7 +85,7 @@ class VideoFrameImpl final : public VideoFrame {
       media_codec_bridge_->ReleaseOutputBuffer(dequeue_output_result_.index,
                                                false);
       if (!is_end_of_stream()) {
-        release_callback_(/*rendered=*/false);
+        release_callback_(timestamp(), /*rendered=*/false);
       }
     }
   }
@@ -96,7 +97,7 @@ class VideoFrameImpl final : public VideoFrame {
     // Called before the buffer is queued to the surface, so that a change
     // attached to the next frame of the surface by the callback is displayed
     // together with this frame.
-    release_callback_(/*rendered=*/true);
+    release_callback_(timestamp(), /*rendered=*/true);
     media_codec_bridge_->ReleaseOutputBufferAtTimestamp(
         dequeue_output_result_.index, release_time_in_nanoseconds);
   }
@@ -208,6 +209,21 @@ bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
 #else
   return false;
 #endif
+}
+
+bool ShouldIgnoreStaleRenderedFramesAfterSeek(
+    const ExperimentalFeatures& experimental_features) {
+  if (const auto h5vcc_override =
+          experimental_features.Get(kMediaIgnoreStaleRenderedFramesAfterSeek);
+      h5vcc_override.has_value()) {
+    return *h5vcc_override;
+  }
+#if !BUILDFLAG(IS_STARBOARD)
+  return features::FeatureList::IsEnabled(
+      features::kIgnoreStaleRenderedFramesAfterSeek);
+#else   // !BUILDFLAG(IS_STARBOARD)
+  return false;
+#endif  // !BUILDFLAG(IS_STARBOARD)
 }
 
 }  // namespace
@@ -419,8 +435,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
           pipeline_config.experimental_features.GetBool(
               kMediaSkipVideoFramesOver60Fps)),
       ignore_stale_rendered_frames_after_seek_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaIgnoreStaleRenderedFramesAfterSeek)),
+          ShouldIgnoreStaleRenderedFramesAfterSeek(
+              pipeline_config.experimental_features)),
       initialize_video_codec_with_color_metadata_(
           pipeline_config.experimental_features.GetBool(
               kMediaInitializeVideoCodecWithColorMetadata)),
@@ -494,7 +510,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
 
   if (is_video_frame_tracker_enabled_) {
     video_frame_tracker_ = std::make_unique<VideoFrameTracker>(
-        kVideoFrameTrackerCapacity, ignore_stale_rendered_frames_after_seek_);
+        kVideoFrameTrackerCapacity, ignore_stale_rendered_frames_after_seek_,
+        /*track_frame_releases=*/!tunnel_mode_audio_session_id_.has_value());
   }
 
   if (require_software_codec_) {
@@ -1146,7 +1163,7 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
       video_fps_, j_output_surface, drm_system_,
       color_metadata_ ? &*color_metadata_ : nullptr, require_software_codec_,
       video_stream_info.color_metadata.bits_per_channel > 8,
-      std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1),
+      std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1, _2),
       std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this),
       tunnel_mode_audio_session_id_, is_video_frame_tracker_enabled_,
       max_video_input_size_, flush_delay_usec_, use_dual_threads_,
@@ -1356,11 +1373,11 @@ void MediaCodecVideoDecoder::ProcessOutputBuffer(
 
   bool need_more_input =
       !is_end_of_stream && number_of_pending_inputs < kMaxPendingInputsSize;
-  decoder_status_cb_(
-      need_more_input ? kNeedMoreInput : kBufferFull,
-      make_scoped_refptr<VideoFrameImpl>(
-          dequeue_output_result, media_codec_bridge,
-          std::bind(&MediaCodecVideoDecoder::OnVideoFrameRelease, this, _1)));
+  decoder_status_cb_(need_more_input ? kNeedMoreInput : kBufferFull,
+                     make_scoped_refptr<VideoFrameImpl>(
+                         dequeue_output_result, media_codec_bridge,
+                         std::bind(&MediaCodecVideoDecoder::OnVideoFrameRelease,
+                                   this, _1, _2)));
 }
 
 void MediaCodecVideoDecoder::OnEndOfStreamWritten(
@@ -1463,11 +1480,13 @@ void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
   }
 }
 
-void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
+void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp,
+                                             int64_t render_at_system_time_ns) {
   SB_DCHECK(is_video_frame_tracker_enabled_);
   SB_CHECK(video_frame_tracker_);
 
-  video_frame_tracker_->OnFrameRendered(frame_timestamp);
+  video_frame_tracker_->OnFrameRendered(frame_timestamp,
+                                        render_at_system_time_ns);
 }
 
 void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {
@@ -1506,7 +1525,14 @@ void MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput() {
            kNeedMoreInputCheckIntervalInTunnelMode);
 }
 
-void MediaCodecVideoDecoder::OnVideoFrameRelease(bool rendered) {
+void MediaCodecVideoDecoder::OnVideoFrameRelease(int64_t frame_timestamp,
+                                                 bool rendered) {
+  if (rendered && is_video_frame_tracker_enabled_ &&
+      ignore_stale_rendered_frames_after_seek_) {
+    SB_CHECK(video_frame_tracker_);
+    video_frame_tracker_->OnFrameReleased(frame_timestamp,
+                                          CurrentMonotonicTime());
+  }
   // Check the const flag first to avoid an atomic exchange on every frame when
   // the feature is disabled. This is called before the first frame is queued
   // to the surface, so the surface is shown together with it.

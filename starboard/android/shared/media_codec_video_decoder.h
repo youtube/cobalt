@@ -234,13 +234,14 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       const scoped_refptr<InputBuffer>& input_buffer) override;
 
   void TryToSignalPrerollForTunnelMode();
-  void OnFrameRendered(int64_t frame_timestamp);
+  void OnFrameRendered(int64_t frame_timestamp,
+                       int64_t render_at_system_time_ns);
   void OnFirstTunnelFrameReady();
   void OnTunnelModeCheckForNeedMoreInput();
 
   // Called with |rendered| set to true right before a frame is released to the
   // surface for rendering, or with false when it's released without rendering.
-  void OnVideoFrameRelease(bool rendered);
+  void OnVideoFrameRelease(int64_t frame_timestamp, bool rendered);
   void MaybeHideVideoSurfaceOnTeardown();
 
   void ReportError(SbPlayerError error, const std::string& error_message);

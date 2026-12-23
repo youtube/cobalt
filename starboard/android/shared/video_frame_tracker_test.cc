@@ -16,6 +16,7 @@
 
 #include <string>
 
+#include "starboard/common/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace starboard {
@@ -213,6 +214,266 @@ TEST(VideoFrameTrackerTest,
   video_frame_tracker.OnFrameRendered(0);
   video_frame_tracker.OnFrameRendered(10000);
   EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+}
+
+TEST(VideoFrameTrackerTest,
+     ReleaseTrackingIgnoresStaleBackwardSeekBurstAndCountsDroppedFirstFrame) {
+  VideoFrameTracker video_frame_tracker(
+      /*max_pending_frames_size=*/612,
+      /*ignore_stale_rendered_frames_after_seek=*/true,
+      /*track_frame_releases=*/true);
+
+  video_frame_tracker.Seek(0);
+
+  // Queue 6s of 60fps post-seek input buffers starting at 0.
+  for (int i = 0; i < 360; ++i) {
+    video_frame_tracker.OnInputBuffer(i * 16'667);
+  }
+
+  // Stale callbacks arriving before any post-seek frame is released are
+  // ignored.
+  video_frame_tracker.OnFrameRendered(4'200'000,
+                                      /*render_at_system_time_ns=*/50'000'000);
+  video_frame_tracker.OnFrameRendered(4'216'667,
+                                      /*render_at_system_time_ns=*/66'667'000);
+
+  // Release the initial post-seek burst (frames 0..3) starting at t=100ms.
+  video_frame_tracker.OnFrameReleased(0, /*release_system_time_us=*/100'000);
+  video_frame_tracker.OnFrameReleased(16'667, 100'100);
+  video_frame_tracker.OnFrameReleased(33'334, 100'200);
+  video_frame_tracker.OnFrameReleased(50'001, 100'300);
+
+  // Reject a PTS inside the input window but beyond all releases, even with
+  // a recent render time or no system timestamp.
+  video_frame_tracker.OnFrameRendered(4'200'000,
+                                      /*render_at_system_time_ns=*/120'000'000);
+  video_frame_tracker.OnFrameRendered(4'216'667);
+
+  // A burst of stale callbacks from before the first release follows.
+  for (int i = 0; i < 9; ++i) {
+    video_frame_tracker.OnFrameRendered(
+        4'200'000 + i * 16'667,
+        /*render_at_system_time_ns=*/(70'000 + i * 2'000) * 1'000);
+  }
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // SurfaceFlinger drops frame 0 (lead=1) and renders frame 1, then drops
+  // frame 2 and renders frame 3. Tracking must NOT wedge on dropped frame 0.
+  video_frame_tracker.OnFrameRendered(16'667,
+                                      /*render_at_system_time_ns=*/117'000'000);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 1);
+
+  video_frame_tracker.OnFrameRendered(50'001,
+                                      /*render_at_system_time_ns=*/150'000'000);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 2);
+}
+
+TEST(VideoFrameTrackerTest,
+     ReleaseTrackingRejectsOverlappingPtsRenderedBeforePostSeekRelease) {
+  VideoFrameTracker video_frame_tracker(
+      /*max_pending_frames_size=*/100,
+      /*ignore_stale_rendered_frames_after_seek=*/true,
+      /*track_frame_releases=*/true);
+
+  video_frame_tracker.Seek(0);
+  video_frame_tracker.OnInputBuffer(0);
+  video_frame_tracker.OnInputBuffer(16'667);
+  video_frame_tracker.OnInputBuffer(33'334);
+
+  // Post-seek frames 0..2 are released at t=200ms.
+  video_frame_tracker.OnFrameReleased(0, /*release_system_time_us=*/200'000);
+  video_frame_tracker.OnFrameReleased(16'667, 200'100);
+  video_frame_tracker.OnFrameReleased(33'334, 200'200);
+
+  // Neither callback can be for this frame: the first predates all releases
+  // and the second falls between the releases of frames 1 and 2.
+  video_frame_tracker.OnFrameRendered(33'334,
+                                      /*render_at_system_time_ns=*/180'000'000);
+  video_frame_tracker.OnFrameRendered(33'334,
+                                      /*render_at_system_time_ns=*/200'150'000);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // Real post-seek frames render at >= 200ms without false drops.
+  video_frame_tracker.OnFrameRendered(0,
+                                      /*render_at_system_time_ns=*/216'000'000);
+  video_frame_tracker.OnFrameRendered(16'667,
+                                      /*render_at_system_time_ns=*/233'000'000);
+  video_frame_tracker.OnFrameRendered(33'334,
+                                      /*render_at_system_time_ns=*/250'000'000);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+}
+
+TEST(VideoFrameTrackerTest, ReleaseTrackingRequiresAReleaseSinceLastSeek) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true,
+                            /*track_frame_releases=*/true);
+  tracker.Seek(0);
+  tracker.OnFrameReleased(20'000, 100'000);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(20'000);
+  tracker.OnInputBuffer(40'000);
+  tracker.OnFrameReleased(0, 200'000);
+  tracker.OnFrameReleased(40'000, 200'100);
+
+  // The old callback is below the latest release but has no matching release.
+  tracker.OnFrameRendered(20'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(40'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, ReleaseTrackingBoundsReleaseHistoryToCapacity) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/2,
+                            /*ignore_stale_rendered_frames_after_seek=*/true,
+                            /*track_frame_releases=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(10'000);
+  tracker.OnInputBuffer(20'000);
+
+  // The third release evicts the oldest one from the bounded history.
+  tracker.OnFrameReleased(0, /*release_system_time_us=*/100'000);
+  tracker.OnFrameReleased(10'000, /*release_system_time_us=*/100'100);
+  tracker.OnFrameReleased(20'000, /*release_system_time_us=*/100'200);
+
+  // A callback for the evicted release no longer matches a release.
+  tracker.OnFrameRendered(0, /*render_at_system_time_ns=*/116'000'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // Callbacks for the retained releases still match, so frame 0 is dropped.
+  tracker.OnFrameRendered(10'000, /*render_at_system_time_ns=*/133'000'000);
+  tracker.OnFrameRendered(20'000, /*render_at_system_time_ns=*/150'000'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeRecoversAfterFirstDropAtFiveFps) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(200'000);
+  tracker.OnInputBuffer(400'000);
+  tracker.OnInputBuffer(600'000);
+  tracker.OnInputBuffer(800'000);
+
+  tracker.OnFrameRendered(200'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(400'000);
+  tracker.OnFrameRendered(800'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 2);  // 0 and 600 ms.
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeWindowAdvancesWithRenderTime) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  const int64_t now_us = CurrentMonotonicTime();
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(200'000);
+  tracker.OnInputBuffer(300'000);
+  tracker.OnInputBuffer(400'000);
+
+  // Both callbacks are past the initial window, but not ahead of playback.
+  tracker.OnFrameRendered(300'000, (now_us + 300'000) * 1'000);
+  tracker.OnFrameRendered(400'000, (now_us + 400'000) * 1'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 3);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeIgnoresCallbacksBetweenQueuedFrames) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(200'000);
+
+  tracker.OnFrameRendered(20'000);
+  tracker.OnFrameRendered(40'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(200'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeRequiresConsecutiveMatches) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/100,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(50'000);
+  tracker.OnInputBuffer(100'000);
+  tracker.OnInputBuffer(150'000);
+  tracker.OnInputBuffer(4'000'000);
+
+  tracker.OnFrameRendered(50'000);
+  tracker.OnFrameRendered(4'000'000);  // Queued but too far ahead.
+  tracker.OnFrameRendered(100'000);
+  tracker.OnFrameRendered(5'000'000);  // Outside the queue.
+  tracker.OnFrameRendered(150'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+  tracker.OnFrameRendered(0);
+  tracker.OnFrameRendered(100'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest, TunnelModeDiscardsCandidateEvictedByCapacity) {
+  VideoFrameTracker tracker(/*max_pending_frames_size=*/3,
+                            /*ignore_stale_rendered_frames_after_seek=*/true);
+  tracker.Seek(0);
+  tracker.OnInputBuffer(0);
+  tracker.OnInputBuffer(10'000);
+  tracker.OnInputBuffer(20'000);
+  tracker.OnInputBuffer(30'000);
+
+  // Frame 0 is dropped, so frame 10'000 only becomes a candidate.
+  tracker.OnFrameRendered(10'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // Exceeding the capacity evicts frames 0 and 10'000, including the
+  // candidate.
+  tracker.OnInputBuffer(40'000);
+  tracker.OnInputBuffer(50'000);
+
+  // The evicted candidate must not pair with the next match.
+  tracker.OnFrameRendered(30'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // A second increasing match unlocks tracking; frame 20'000 is dropped.
+  tracker.OnFrameRendered(40'000);
+  EXPECT_EQ(tracker.UpdateAndGetDroppedFrames(), 1);
+}
+
+TEST(VideoFrameTrackerTest,
+     TunnelModeFallbackIgnoresFarStaleBurstAndUnlocksOnDroppedFirstFrame) {
+  VideoFrameTracker video_frame_tracker(
+      /*max_pending_frames_size=*/612,
+      /*ignore_stale_rendered_frames_after_seek=*/true,
+      /*track_frame_releases=*/false);
+
+  video_frame_tracker.Seek(0);
+  for (int i = 0; i < 360; ++i) {
+    video_frame_tracker.OnInputBuffer(i * 16'667);
+  }
+
+  // Consecutive stale pre-seek callbacks far ahead of seek_to_time_ (4.2s+)
+  // must NOT unlock tracking.
+  for (int i = 0; i < 9; ++i) {
+    video_frame_tracker.OnFrameRendered(4'200'000 + i * 16'667);
+  }
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 0);
+
+  // If frame 0 is dropped in tunnel mode, two consecutive increasing callbacks
+  // near seek_to_time_ unlock tracking and count frame 0 as dropped.
+  video_frame_tracker.OnFrameRendered(16'667);
+  video_frame_tracker.OnFrameRendered(33'334);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 1);
+
+  // Subsequent interior drops are tracked normally.
+  video_frame_tracker.OnFrameRendered(66'668);
+  EXPECT_EQ(video_frame_tracker.UpdateAndGetDroppedFrames(), 2);
 }
 
 }  // namespace

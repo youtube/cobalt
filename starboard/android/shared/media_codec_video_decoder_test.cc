@@ -2348,5 +2348,121 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_FALSE(error_called_);
 }
 
+TEST_F(MediaCodecVideoDecoderTest, MatchesRenderTimeToPostSeekRelease) {
+  if (android_get_device_api_level() < 34) {
+    GTEST_SKIP() << "Non-tunnel frame tracking requires API 34.";
+  }
+  ExperimentalFeatures features(ExperimentalFeatures::Map{
+      {std::string(kMediaIgnoreStaleRenderedFramesAfterSeek.key()),
+       int64_t{1}}});
+  CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                std::move(features));
+  InitializeDecoderWithDrawing();
+  auto algorithm = decoder_->GetRenderAlgorithm();
+  algorithm->Seek(0);
+  ASSERT_THAT(DecodeFrame(/*index=*/0, /*timestamp=*/0), Optional(true));
+  const int64_t before_second_release_ns = (CurrentMonotonicTime() - 1) * 1'000;
+  ASSERT_THAT(DecodeFrame(/*index=*/1, /*timestamp=*/16'667), Optional(true));
+  FakeMediaCodec* codec = GetFakeVideoCodec();
+  ASSERT_NE(codec, nullptr);
+
+  codec->SimulateFrameRendered(16'667, before_second_release_ns);
+  EXPECT_EQ(algorithm->GetDroppedFrames(), 0);
+  codec->SimulateFrameRendered(16'667, CurrentMonotonicTime() * 1'000);
+  EXPECT_EQ(algorithm->GetDroppedFrames(), 1);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, TunnelModeRejectsFramesRenderedBeforeSeek) {
+  ExperimentalFeatures features(ExperimentalFeatures::Map{
+      {std::string(kMediaIgnoreStaleRenderedFramesAfterSeek.key()),
+       int64_t{1}}});
+  CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                std::move(features), /*enable_flush_during_seek=*/false,
+                /*tunnel_mode_audio_session_id=*/1);
+  InitializeDecoder();
+  auto algorithm = decoder_->GetRenderAlgorithm();
+  const int64_t before_seek_ns = (CurrentMonotonicTime() - 1) * 1'000;
+  algorithm->Seek(0);
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(0, 1024, &kDefaultVideoStreamInfo,
+                                   /*is_key_frame=*/true),
+       CreateDummyVideoInputBuffer(16'667, 1024),
+       CreateDummyVideoInputBuffer(33'334, 1024)});
+  FakeMediaCodec* codec = GetFakeVideoCodec();
+  ASSERT_NE(codec, nullptr);
+
+  codec->SimulateFrameRendered(16'667, before_seek_ns);
+  codec->SimulateFrameRendered(33'334, before_seek_ns);
+  EXPECT_EQ(algorithm->GetDroppedFrames(), 0);
+
+  const int64_t after_seek_ns = CurrentMonotonicTime() * 1'000;
+  codec->SimulateFrameRendered(16'667, after_seek_ns);
+  codec->SimulateFrameRendered(33'334, after_seek_ns);
+  EXPECT_EQ(algorithm->GetDroppedFrames(), 1);
+}
+
+#if !BUILDFLAG(IS_STARBOARD)
+TEST_F(MediaCodecVideoDecoderTest,
+       IgnoreStaleRenderedFramesAfterSeekFeatureAndH5vccOverride) {
+  auto run_stale_callback_case = [this](ExperimentalFeatures exp_features) {
+    CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                  std::move(exp_features), /*enable_flush_during_seek=*/false,
+                  /*tunnel_mode_audio_session_id=*/1);
+    InitializeDecoder();
+    auto algorithm = decoder_->GetRenderAlgorithm();
+    algorithm->Seek(0);
+
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(0, 1024, &kDefaultVideoStreamInfo,
+                                     /*is_key_frame=*/true),
+         CreateDummyVideoInputBuffer(16'667, 1024, &kDefaultVideoStreamInfo,
+                                     /*is_key_frame=*/false),
+         CreateDummyVideoInputBuffer(33'334, 1024, &kDefaultVideoStreamInfo,
+                                     /*is_key_frame=*/false)});
+
+    FakeMediaCodec* fake_codec = GetFakeVideoCodec();
+    EXPECT_NE(fake_codec, nullptr);
+    if (!fake_codec) {
+      return -1;
+    }
+    // Simulate a single stale pre-seek callback ahead of frames 0 and 16'667.
+    fake_codec->SimulateFrameRendered(33'334);
+    const int dropped = algorithm->GetDroppedFrames();
+    algorithm.reset();
+    decoder_.reset();
+    return dropped;
+  };
+
+  // Default: base::Feature kIgnoreStaleRenderedFramesAfterSeek is enabled.
+  EXPECT_EQ(run_stale_callback_case(ExperimentalFeatures()), 0);
+
+  // Disabling the base::Feature disables stale-frame filtering when H5VCC is
+  // unset.
+  {
+    features::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndDisableFeature(
+        features::kIgnoreStaleRenderedFramesAfterSeek);
+    EXPECT_EQ(run_stale_callback_case(ExperimentalFeatures()), 2);
+
+    // Explicit H5VCC=1 overrides the disabled base::Feature.
+    ExperimentalFeatures h5vcc_enable(ExperimentalFeatures::Map{
+        {std::string(kMediaIgnoreStaleRenderedFramesAfterSeek.key()),
+         int64_t{1}}});
+    EXPECT_EQ(run_stale_callback_case(std::move(h5vcc_enable)), 0);
+  }
+
+  // Explicit H5VCC=0 overrides the default-enabled base::Feature.
+  {
+    features::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kIgnoreStaleRenderedFramesAfterSeek);
+    ExperimentalFeatures h5vcc_disable(ExperimentalFeatures::Map{
+        {std::string(kMediaIgnoreStaleRenderedFramesAfterSeek.key()),
+         int64_t{0}}});
+    EXPECT_EQ(run_stale_callback_case(std::move(h5vcc_disable)), 2);
+  }
+}
+#endif  // !BUILDFLAG(IS_STARBOARD)
+
 }  // namespace
 }  // namespace starboard

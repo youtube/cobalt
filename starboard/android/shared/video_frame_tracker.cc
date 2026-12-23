@@ -18,57 +18,20 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <list>
 #include <mutex>
-#include <vector>
+#include <utility>
 
 #include "starboard/common/log.h"
+#include "starboard/common/time.h"
 
 namespace starboard {
 namespace {
 
 const int64_t kMaxAllowedSkew = 5'000;  // 5ms
+// Allow some lead over elapsed playback time, but not a burst seconds ahead
+// immediately after a backward seek.
+constexpr int64_t kTunnelRenderLeadUs = 250'000;
 
-// TODO: b/409362474 - Add unit test once starboard unittests are enable on
-// Android.
-void RemoveUnexpectedRenderedFrames(const std::list<int64_t>& frames_to_render,
-                                    std::vector<int64_t>* rendered_frames) {
-  SB_CHECK(rendered_frames);
-  if (rendered_frames->empty()) {
-    return;
-  }
-  if (frames_to_render.empty()) {
-    SB_LOG(WARNING) << "There should be no frames to render, though there are "
-                       "rendered frames: count="
-                    << rendered_frames->size();
-    rendered_frames->clear();
-    return;
-  }
-
-  const int64_t min_valid_rendered_frame =
-      std::max<int64_t>(0, frames_to_render.front() - kMaxAllowedSkew);
-  const int64_t max_valid_rendered_frame =
-      frames_to_render.back() + kMaxAllowedSkew;
-  auto is_not_expected = [min_valid_rendered_frame,
-                          max_valid_rendered_frame](int64_t timestamp) {
-    return timestamp < min_valid_rendered_frame ||
-           max_valid_rendered_frame < timestamp;
-  };
-
-  auto to_remove = std::remove_if(rendered_frames->begin(),
-                                  rendered_frames->end(), is_not_expected);
-  const int removed_rendered_frames =
-      std::distance(to_remove, rendered_frames->end());
-  rendered_frames->erase(to_remove, rendered_frames->end());
-
-  if (removed_rendered_frames > 0) {
-    SB_LOG(WARNING)
-        << "Removed unexpected timestamps. This can happen during "
-           "seek, since flushed frames are reported to be as rendered frames "
-           "on Android 14+: # of removed timestamps="
-        << removed_rendered_frames;
-  }
-}
 }  // namespace
 
 int64_t VideoFrameTracker::seek_to_time() const {
@@ -91,6 +54,10 @@ void VideoFrameTracker::OnInputBuffer(int64_t timestamp) {
                     << max_pending_frames_size_
                     << " frames). Evicting oldest frame with timestamp: "
                     << frames_to_be_rendered_.front();
+    if (pending_post_seek_rendered_timestamp_ ==
+        frames_to_be_rendered_.front()) {
+      pending_post_seek_rendered_timestamp_.reset();
+    }
     frames_to_be_rendered_.pop_front();
   }
 
@@ -111,9 +78,51 @@ void VideoFrameTracker::OnInputBuffer(int64_t timestamp) {
   frames_to_be_rendered_.emplace_front(timestamp);
 }
 
-void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp) {
+void VideoFrameTracker::OnFrameReleased(int64_t frame_timestamp,
+                                        int64_t release_system_time_us) {
   std::lock_guard lock(rendered_frames_mutex_);
-  rendered_frames_on_decoder_thread_.push_back(frame_timestamp);
+  if (!tracking_releases_ || frame_timestamp < 0) {
+    return;
+  }
+  // Some releases never get a callback. Bound the history even when the
+  // platform stops reporting rendered frames entirely.
+  pending_releases_.push_back({frame_timestamp, release_system_time_us});
+  if (pending_releases_.size() >
+      static_cast<size_t>(max_pending_frames_size_)) {
+    pending_releases_.erase(pending_releases_.begin());
+  }
+}
+
+void VideoFrameTracker::OnFrameRendered(int64_t frame_timestamp,
+                                        int64_t render_at_system_time_ns) {
+  const int64_t render_time_us =
+      render_at_system_time_ns > 0 ? render_at_system_time_ns / 1'000 : 0;
+  std::lock_guard lock(rendered_frames_mutex_);
+  if (tracking_releases_) {
+    if (frame_timestamp < 0 || pending_releases_.empty()) {
+      ++ignored_rendered_frames_on_decoder_thread_;
+      return;
+    }
+    // A pre-seek render can overlap a post-seek PTS and even occur after the
+    // first release. Compare it to the release of that particular frame.
+    auto distance = [frame_timestamp](const TimedFrame& frame) {
+      return std::abs(frame.timestamp - frame_timestamp);
+    };
+    auto release =
+        std::min_element(pending_releases_.begin(), pending_releases_.end(),
+                         [distance](const TimedFrame& a, const TimedFrame& b) {
+                           return distance(a) < distance(b);
+                         });
+    if (distance(*release) > kMaxAllowedSkew ||
+        (render_time_us > 0 && render_time_us < release->system_time_us)) {
+      ++ignored_rendered_frames_on_decoder_thread_;
+      return;
+    }
+    // Earlier releases are now accounted for as rendered or dropped.
+    pending_releases_.erase(pending_releases_.begin(), release + 1);
+  }
+  rendered_frames_on_decoder_thread_.push_back(
+      {frame_timestamp, render_time_us});
 }
 
 void VideoFrameTracker::Seek(int64_t seek_to_time) {
@@ -124,9 +133,16 @@ void VideoFrameTracker::Seek(int64_t seek_to_time) {
 
   frames_to_be_rendered_.clear();
   seek_to_time_ = seek_to_time;
-  if (ignore_stale_rendered_frames_after_seek_) {
-    awaiting_first_frame_after_seek_ = true;
-  }
+  pending_post_seek_rendered_timestamp_.reset();
+  awaiting_first_frame_after_seek_ =
+      ignore_stale_rendered_frames_after_seek_ && !track_frame_releases_;
+  std::lock_guard lock(rendered_frames_mutex_);
+  rendered_frames_on_decoder_thread_.clear();
+  pending_releases_.clear();
+  tracking_releases_ =
+      ignore_stale_rendered_frames_after_seek_ && track_frame_releases_;
+  seek_system_time_us_ =
+      awaiting_first_frame_after_seek_ ? CurrentMonotonicTime() : 0;
 }
 
 int VideoFrameTracker::UpdateAndGetDroppedFrames() {
@@ -141,6 +157,8 @@ void VideoFrameTracker::UpdateDroppedFrames() {
   {
     std::lock_guard lock(rendered_frames_mutex_);
     rendered_frames_on_tracker_thread_.swap(rendered_frames_on_decoder_thread_);
+    ignored_rendered_frames_ +=
+        std::exchange(ignored_rendered_frames_on_decoder_thread_, 0);
   }
 
   while (!frames_to_be_rendered_.empty() &&
@@ -152,44 +170,89 @@ void VideoFrameTracker::UpdateDroppedFrames() {
     frames_to_be_rendered_.pop_front();
   }
 
-  RemoveUnexpectedRenderedFrames(frames_to_be_rendered_,
-                                 &rendered_frames_on_tracker_thread_);
-
-  // Loop over all timestamps from OnFrameRendered and compare against ones from
-  // OnInputBuffer.
-  for (auto rendered_timestamp : rendered_frames_on_tracker_thread_) {
-    auto to_render_timestamp = frames_to_be_rendered_.begin();
-    // Loop over all frames to render until we've caught up to the timestamp of
-    // the last rendered frame.
-    while (to_render_timestamp != frames_to_be_rendered_.end() &&
-           !(*to_render_timestamp - rendered_timestamp > kMaxAllowedSkew)) {
-      if (std::abs(*to_render_timestamp - rendered_timestamp) <=
-          kMaxAllowedSkew) {
-        // This frame was rendered, remove it from frames_to_be_rendered_.
-        awaiting_first_frame_after_seek_ = false;
-        to_render_timestamp = frames_to_be_rendered_.erase(to_render_timestamp);
-      } else {
-        // Here we know rendered_timestamp - *to_render_timestamp >
-        // kMaxAllowedSkew, because the while loop condition guarantees
-        // *to_render_timestamp - rendered_timestamp <= kMaxAllowedSkew.
-        if (awaiting_first_frame_after_seek_) {
-          // Ignore stale rendered frame callbacks from flushed pre-seek
-          // frames until the first post-seek frame match is found.
-          break;
-        }
-        // The rendered frame is too far ahead. The to_render_timestamp frame
-        // was dropped.
-        SB_LOG(WARNING) << "Video frame dropped:" << *to_render_timestamp
-                        << ", current frame timestamp:" << rendered_timestamp
-                        << ", frames in the backlog:"
-                        << frames_to_be_rendered_.size();
-        ++dropped_frames_;
-        to_render_timestamp = frames_to_be_rendered_.erase(to_render_timestamp);
-      }
+  // Validate in callback order: filtering a whole batch up front could make
+  // two tunnel candidates look consecutive across a stale callback.
+  for (const auto& frame : rendered_frames_on_tracker_thread_) {
+    if (frames_to_be_rendered_.empty()) {
+      pending_post_seek_rendered_timestamp_.reset();
+      ++ignored_rendered_frames_;
+      continue;
     }
+    if (frame.timestamp < 0 ||
+        frames_to_be_rendered_.front() - frame.timestamp > kMaxAllowedSkew ||
+        frame.timestamp - frames_to_be_rendered_.back() > kMaxAllowedSkew ||
+        (frame.system_time_us > 0 &&
+         frame.system_time_us < seek_system_time_us_)) {
+      pending_post_seek_rendered_timestamp_.reset();
+      ++ignored_rendered_frames_;
+      continue;
+    }
+    if (awaiting_first_frame_after_seek_ && !ConfirmTunnelFrame(frame)) {
+      continue;
+    }
+    AccountForRenderedFrame(frame.timestamp);
   }
-
   rendered_frames_on_tracker_thread_.clear();
+
+  if (ignored_rendered_frames_ > 0) {
+    SB_LOG(WARNING) << "Ignored " << ignored_rendered_frames_
+                    << " stale or unmatched OnFrameRendered callbacks.";
+    ignored_rendered_frames_ = 0;
+  }
+}
+
+bool VideoFrameTracker::ConfirmTunnelFrame(const TimedFrame& frame) {
+  // The codec renders tunnel frames itself. A match at the front is enough;
+  // otherwise require two increasing matches to distinct queued inputs.
+  const int64_t elapsed_us =
+      std::max<int64_t>(0, frame.system_time_us - seek_system_time_us_);
+  int index = 0;
+  for (int64_t pts : frames_to_be_rendered_) {
+    // Always allow the first three inputs so dropping frame zero can be
+    // confirmed even when two frame intervals exceed the normal window.
+    if (index >= 3 && pts - frames_to_be_rendered_.front() >
+                          elapsed_us + kTunnelRenderLeadUs) {
+      break;
+    }
+    if (pts - frame.timestamp > kMaxAllowedSkew) {
+      break;
+    }
+    if (frame.timestamp - pts > kMaxAllowedSkew) {
+      ++index;
+      continue;
+    }
+    if (index != 0) {
+      if (!pending_post_seek_rendered_timestamp_ ||
+          pts <= *pending_post_seek_rendered_timestamp_) {
+        pending_post_seek_rendered_timestamp_ = pts;
+        return false;
+      }
+      AccountForRenderedFrame(*pending_post_seek_rendered_timestamp_);
+    }
+    pending_post_seek_rendered_timestamp_.reset();
+    awaiting_first_frame_after_seek_ = false;
+    return true;
+  }
+  pending_post_seek_rendered_timestamp_.reset();
+  ++ignored_rendered_frames_;
+  return false;
+}
+
+void VideoFrameTracker::AccountForRenderedFrame(int64_t timestamp) {
+  while (!frames_to_be_rendered_.empty()) {
+    const int64_t pts = frames_to_be_rendered_.front();
+    if (pts - timestamp > kMaxAllowedSkew) {
+      break;
+    }
+    if (timestamp - pts > kMaxAllowedSkew) {
+      SB_LOG(WARNING) << "Video frame dropped:" << pts
+                      << ", current frame timestamp:" << timestamp
+                      << ", frames in the backlog:"
+                      << frames_to_be_rendered_.size();
+      ++dropped_frames_;
+    }
+    frames_to_be_rendered_.pop_front();
+  }
 }
 
 }  // namespace starboard

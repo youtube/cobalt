@@ -234,7 +234,7 @@ class MediaCodecDecoderVideoDualThreadsTest
         jni_zero::JavaRef<jobject>(), kSbDrmSystemInvalid,
         /*color_metadata=*/nullptr, /*require_software_codec=*/false,
         /*is_high_bit_depth=*/false,
-        /*frame_rendered_cb=*/[](int64_t) {},
+        /*frame_rendered_cb=*/[](int64_t, int64_t) {},
         /*first_tunnel_frame_ready_cb=*/[]() {},
         /*tunnel_mode_audio_session_id=*/std::nullopt,
         /*enable_frame_renderer_listener=*/false,

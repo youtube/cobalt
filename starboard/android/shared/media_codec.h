@@ -107,7 +107,9 @@ class MediaCodec {
     virtual void OnMediaCodecError(bool is_recoverable,
                                    bool is_transient,
                                    const std::string& error_message) = 0;
-    virtual void OnMediaCodecFrameRendered(int64_t presentation_time_us) = 0;
+    virtual void OnMediaCodecFrameRendered(
+        int64_t presentation_time_us,
+        int64_t render_at_system_time_ns) = 0;
     virtual void OnMediaCodecFirstTunnelFrameReady() = 0;
   };
 
