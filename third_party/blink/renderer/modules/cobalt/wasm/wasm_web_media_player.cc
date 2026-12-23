@@ -364,10 +364,9 @@ void WasmWebMediaPlayer::OnHostPlayerStateChanged(
       client_->PausePlayback(PauseReason::kPauseRequestedInternally);
     }
   }
-  if (!paused_) {
-    // Re-report metadata if tracks or audibility changed while playing.
-    ReportMetadata();
-  }
+  // Also while paused, so the browser drops the media session once the host
+  // player is gone.
+  ReportMetadata();
 }
 
 void WasmWebMediaPlayer::OnVideoGeometryChange(
