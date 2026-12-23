@@ -134,6 +134,10 @@ int GLSurface::GetBufferCount() const {
   return 2;
 }
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+void GLSurface::SetNominalVSyncInterval(base::TimeDelta interval) {}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
 bool GLSurface::SupportsPlaneGpuFences() const {
   return false;
 }

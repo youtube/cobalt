@@ -505,6 +505,14 @@ void Display::SetOutputIsSecure(bool secure) {
   }
 }
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+void Display::SetNominalVSyncInterval(base::TimeDelta interval) {
+  if (output_surface_) {
+    output_surface_->SetNominalVSyncInterval(interval);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
 void Display::InitializeRenderer() {
   if (skia_output_surface_) {
     auto resource_provider = std::make_unique<DisplayResourceProviderSkia>();

@@ -15,8 +15,12 @@
 #include "ui/gl/gl_surface.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <memory>
+
 #include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/tick_clock.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace gfx {
@@ -29,6 +33,9 @@ class GLContext;
 class GLFence;
 class GPUTimingClient;
 class GPUTimer;
+#if BUILDFLAG(IS_COBALT)
+class CobaltBufferedPresentationPacer;
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Helper class for managering and invoke presentation callbacks for GLSurface
 // implementations.
@@ -70,6 +77,19 @@ class GL_EXPORT GLSurfacePresentationHelper {
   void OnMakeCurrent(GLContext* context, GLSurface* surface);
   void PreSwapBuffers(GLSurface::PresentationCallback callback, int frame_id);
   void PostSwapBuffers(gfx::SwapResult result);
+#if BUILDFLAG(IS_COBALT)
+  void DisableBufferedPacing();
+#if BUILDFLAG(IS_ANDROID)
+  void SetNominalVSyncInterval(base::TimeDelta interval);
+#endif  // BUILDFLAG(IS_ANDROID)
+  void SetClockAndTaskRunnerForTesting(
+      const base::TickClock* tick_clock,
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+  void SetNominalVSyncIntervalForTesting(base::TimeDelta interval);
+  const CobaltBufferedPresentationPacer* buffered_pacer_for_testing() const {
+    return buffered_pacer_.get();
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
  private:
 #if BUILDFLAG(IS_COBALT)
@@ -98,6 +118,7 @@ class GL_EXPORT GLSurfacePresentationHelper {
     std::unique_ptr<GLFence> fence;
 #if BUILDFLAG(IS_COBALT)
     scoped_refptr<FenceWaitState> fence_wait_state;
+    base::TimeTicks cached_gpu_done_timestamp;
 #endif  // BUILDFLAG(IS_COBALT)
     int frame_id = -1;
     GLSurface::PresentationCallback callback;
@@ -122,7 +143,9 @@ class GL_EXPORT GLSurfacePresentationHelper {
 
   void ScheduleCheckPendingFrames(bool align_with_next_vsync);
 #if BUILDFLAG(IS_COBALT)
+  void HandleBufferedPacerDisjointOrNoFence();
   void OnFenceWaitCompleted(scoped_refptr<FenceWaitState> fence_wait_state);
+  void OnDeferredPresentationTimerFired();
 #endif  // BUILDFLAG(IS_COBALT)
 
   const raw_ptr<gfx::VSyncProvider> vsync_provider_;
@@ -142,6 +165,13 @@ class GL_EXPORT GLSurfacePresentationHelper {
 #endif  // BUILDFLAG(IS_COBALT)
   raw_ptr<EGLTimestampClient> egl_timestamp_client_ = nullptr;
   bool update_vsync_pending_ = false;
+#if BUILDFLAG(IS_COBALT)
+  // Allocated only when features::kCobaltBufferedSwapPacing is enabled without
+  // a VSyncProvider or fixed VSync interval, and reset if hardware EGL
+  // timestamps are supported. Declared after |pending_frames_| so teardown
+  // cancels deferred checks before frame callbacks run.
+  std::unique_ptr<CobaltBufferedPresentationPacer> buffered_pacer_;
+#endif  // BUILDFLAG(IS_COBALT)
 
   base::WeakPtrFactory<GLSurfacePresentationHelper> weak_ptr_factory_{this};
 };

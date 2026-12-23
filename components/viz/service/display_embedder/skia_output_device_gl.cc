@@ -322,4 +322,10 @@ SkSurface* SkiaOutputDeviceGL::BeginPaint(
 
 void SkiaOutputDeviceGL::EndPaint() {}
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+void SkiaOutputDeviceGL::SetNominalVSyncInterval(base::TimeDelta interval) {
+  gl_surface_->SetNominalVSyncInterval(interval);
+}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
 }  // namespace viz
