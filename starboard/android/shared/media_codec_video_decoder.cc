@@ -22,7 +22,6 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
-#include <list>
 
 #include "build/build_config.h"
 #include "build/buildflag.h"
@@ -107,15 +106,10 @@ class VideoFrameImpl final : public VideoFrame {
   const VideoFrameReleaseCallback release_callback_;
 };
 
-const int64_t kInitialPrerollTimeout = 250'000;                  // 250ms
-const int64_t kNeedMoreInputCheckIntervalInTunnelMode = 50'000;  // 50ms
+const int64_t kInitialPrerollTimeout = 250'000;  // 250ms
 
 const int kInitialPrerollFrameCount = 8;
 const int kNonInitialPrerollFrameCount = 1;
-// According to b/487397946#comment3, after the first non-DECODE_ONLY frame is
-// rendered, the rest of the playback should play without frame drops. So,
-// tunnel mode prerolling only needs 1 frame.
-const int kTunnelModePrerollFrameCount = 1;
 // The maximum number of pending inputs allowed in the decoder queue.
 // This value should be large enough to provide a buffer safety cushion that
 // helps survive V8 JavaScript main-thread congestion without video starvation,
@@ -210,33 +204,6 @@ bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
 }
 
 }  // namespace
-
-// TODO: Merge this with VideoFrameTracker, maybe?
-class VideoRenderAlgorithmTunneled : public VideoRenderAlgorithm {
- public:
-  explicit VideoRenderAlgorithmTunneled(VideoFrameTracker* frame_tracker)
-      : frame_tracker_(frame_tracker) {
-    SB_DCHECK(frame_tracker_);
-  }
-
-  void Render(MediaTimeProvider* media_time_provider,
-              std::list<scoped_refptr<VideoFrame>>* frames,
-              VideoRendererSink::DrawFrameCB draw_frame_cb) override {
-    // Clear output frames.
-    while (!frames->empty() && !frames->front()->is_end_of_stream()) {
-      frames->pop_front();
-    }
-  }
-  void Seek(int64_t seek_to_time) override {
-    frame_tracker_->Seek(seek_to_time);
-  }
-  int GetDroppedFrames() override {
-    return frame_tracker_->UpdateAndGetDroppedFrames();
-  }
-
- private:
-  VideoFrameTracker* frame_tracker_;
-};
 
 class MediaCodecVideoDecoder::Sink : public VideoRendererSink {
  public:
@@ -495,6 +462,18 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
         kVideoFrameTrackerCapacity, ignore_stale_rendered_frames_after_seek_);
   }
 
+  if (tunnel_mode_audio_session_id_) {
+    tunnel_mode_preroll_controller_ =
+        std::make_unique<TunnelModePrerollController>(
+            job_queue, video_frame_tracker_.get(), kMaxPendingInputsSize,
+            [this]() -> std::optional<size_t> {
+              if (!media_decoder_) {
+                return std::nullopt;
+              }
+              return media_decoder_->GetNumberOfPendingInputs();
+            });
+  }
+
   if (require_software_codec_) {
     SB_DCHECK_EQ(output_mode_, kSbPlayerOutputModeDecodeToTexture);
   }
@@ -579,12 +558,11 @@ scoped_refptr<VideoRendererSink> MediaCodecVideoDecoder::GetSink() {
 
 std::unique_ptr<VideoRenderAlgorithm>
 MediaCodecVideoDecoder::GetRenderAlgorithm() {
-  if (!tunnel_mode_audio_session_id_) {
+  if (!tunnel_mode_preroll_controller_) {
     return std::make_unique<VideoRenderAlgorithmAndroid>(
         this, video_frame_tracker_.get());
   }
-  return std::make_unique<VideoRenderAlgorithmTunneled>(
-      video_frame_tracker_.get());
+  return tunnel_mode_preroll_controller_->CreateRenderAlgorithm();
 }
 
 void MediaCodecVideoDecoder::Initialize(
@@ -598,6 +576,9 @@ void MediaCodecVideoDecoder::Initialize(
 
   decoder_status_cb_ = decoder_status_cb;
   error_cb_ = error_cb;
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->SetDecoderStatusCB(decoder_status_cb);
+  }
 
   // There's a race condition when suspending the app. If surface view is
   // destroyed before this function is called, |media_decoder_| could be null
@@ -1145,25 +1126,12 @@ void MediaCodecVideoDecoder::WriteInputBuffersInternal(
   if (media_decoder_->GetNumberOfPendingInputs() <
       static_cast<size_t>(kMaxPendingInputsSize)) {
     decoder_status_cb_(kNeedMoreInput, NULL);
-  } else if (tunnel_mode_audio_session_id_) {
-    // In tunnel mode playback when need data is not signaled above, it is
-    // possible that the VideoDecoder won't get a chance to send kNeedMoreInput
-    // to the renderer again.  Schedule a task to check back.
-    Schedule(
-        std::bind(&MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput,
-                  this),
-        kNeedMoreInputCheckIntervalInTunnelMode);
+  } else if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->ScheduleNeedMoreInputCheck();
   }
 
-  if (tunnel_mode_audio_session_id_ && tunnel_mode_prerolling_.load()) {
-    for (const auto& input_buffer : input_buffers) {
-      if (input_buffer->timestamp() >= video_frame_tracker_->seek_to_time()) {
-        tunnel_mode_prerolled_frames_++;
-      }
-    }
-    if (tunnel_mode_prerolled_frames_ >= kTunnelModePrerollFrameCount) {
-      TryToSignalPrerollForTunnelMode();
-    }
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->OnInputBuffersWritten(input_buffers);
   }
 }
 
@@ -1286,23 +1254,6 @@ bool MediaCodecVideoDecoder::IsBufferDecodeOnly(
   return input_buffer->timestamp() < video_frame_tracker_->seek_to_time();
 }
 
-void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
-  if (!tunnel_mode_first_frame_rendered_ ||
-      tunnel_mode_prerolled_frames_ < kTunnelModePrerollFrameCount) {
-    return;
-  }
-
-  if (tunnel_mode_prerolling_.exchange(false)) {
-    SB_LOG(INFO) << "Tunnel mode preroll finished.";
-    // TODO: Currently the decoder sends a dummy frame to the renderer to signal
-    //       preroll finish.  We should investigate a better way for prerolling
-    //       when the video is rendered directly by the decoder, maybe by always
-    //       sending placeholder frames.
-    decoder_status_cb_(kNeedMoreInput,
-                       new VideoFrame(video_frame_tracker_->seek_to_time()));
-  }
-}
-
 void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
   SB_DCHECK(is_video_frame_tracker_enabled_);
   SB_CHECK(video_frame_tracker_);
@@ -1311,39 +1262,14 @@ void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
 }
 
 void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {
-  SB_DCHECK(tunnel_mode_audio_session_id_);
+  SB_DCHECK(tunnel_mode_preroll_controller_);
   if (apply_transaction_to_frame_on_surface_cleanup_) {
     // A previous non-tunnel playback may have hidden the surface. The codec
     // renders tunnel mode frames itself, so show the surface right away.
     video_surface_->SetVisible(true);
   }
 
-  tunnel_mode_first_frame_rendered_.store(true);
-  TryToSignalPrerollForTunnelMode();
-}
-
-void MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput() {
-  SB_CHECK(BelongsToCurrentThread());
-  SB_DCHECK(tunnel_mode_audio_session_id_);
-
-  // There's a race condition when suspending the app. If surface view is
-  // destroyed before this function is called, |media_decoder_| could be null
-  // here, in such case |media_decoder_| will be null.
-  if (!media_decoder_) {
-    SB_LOG(INFO) << "Trying to call OnTunnelModeCheckForNeedMoreInput() when"
-                 << " media_decoder_ is null.";
-    return;
-  }
-
-  if (media_decoder_->GetNumberOfPendingInputs() <
-      static_cast<size_t>(kMaxPendingInputsSize)) {
-    decoder_status_cb_(kNeedMoreInput, NULL);
-    return;
-  }
-
-  Schedule(std::bind(&MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput,
-                     this),
-           kNeedMoreInputCheckIntervalInTunnelMode);
+  tunnel_mode_preroll_controller_->OnFirstFrameReady();
 }
 
 void MediaCodecVideoDecoder::OnVideoFrameRelease(bool rendered) {
@@ -1478,9 +1404,9 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   decoded_output_frames_ = 0;
   output_format_ = std::nullopt;
 
-  tunnel_mode_prerolling_.store(true);
-  tunnel_mode_first_frame_rendered_.store(false);
-  tunnel_mode_prerolled_frames_.store(0);
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->Reset();
+  }
   end_of_stream_written_ = false;
   pending_input_buffers_.clear();
   // Subsequent seeks start a new preroll cycle and should use a fresh

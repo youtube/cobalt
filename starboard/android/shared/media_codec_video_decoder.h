@@ -31,6 +31,7 @@
 #include "starboard/android/shared/max_media_codec_output_buffers_lookup_table.h"
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
+#include "starboard/android/shared/tunnel_mode_preroll_controller.h"
 #include "starboard/android/shared/video_frame_tracker.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/pass_key.h"
@@ -229,10 +230,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool IsBufferDecodeOnly(
       const scoped_refptr<InputBuffer>& input_buffer) override;
 
-  void TryToSignalPrerollForTunnelMode();
   void OnFrameRendered(int64_t frame_timestamp);
   void OnFirstTunnelFrameReady();
-  void OnTunnelModeCheckForNeedMoreInput();
 
   // Called with |rendered| set to true right before a frame is released to the
   // surface for rendering, or with false when it's released without rendering.
@@ -309,10 +308,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   const bool is_video_frame_tracker_enabled_;
   std::unique_ptr<VideoFrameTracker> video_frame_tracker_;
 
-  // Preroll in tunnel mode is handled in this class instead of in the renderer.
-  std::atomic_bool tunnel_mode_prerolling_{true};
-  std::atomic_bool tunnel_mode_first_frame_rendered_{false};
-  std::atomic_int tunnel_mode_prerolled_frames_{0};
+  // Non-null only in tunnel mode.
+  std::unique_ptr<TunnelModePrerollController> tunnel_mode_preroll_controller_;
 
   // Non-null only in decode-to-texture mode.
   const std::unique_ptr<DecodeTargetManager> decode_target_manager_;
