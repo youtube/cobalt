@@ -282,6 +282,8 @@ viz_component("common") {
 
   if (enable_vulkan) {
     public_deps += [ ":vulkan_context_provider" ]
+  } else if (is_android) {
+    public_deps += [ "//gpu/vulkan" ]
   }
 }
 

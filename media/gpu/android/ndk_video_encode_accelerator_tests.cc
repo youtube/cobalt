@@ -535,8 +535,12 @@ class NdkVideoEncoderAcceleratorTest
 
     backing_factory_ =
         std::make_unique<gpu::AHardwareBufferImageBackingFactory>(
-            context_state_->feature_info(), gpu_preferences,
-            context_state_->vk_context_provider());
+            context_state_->feature_info(), gpu_preferences
+#if BUILDFLAG(ENABLE_VULKAN)
+            ,
+            context_state_->vk_context_provider()
+#endif
+        );
 
     auto runner = task_environment_.GetMainThreadTaskRunner();
     auto command_buffer_helper =

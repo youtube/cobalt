@@ -256,7 +256,7 @@ group("gn_all") {
         if (!is_castos && !is_fuchsia) {
           deps += [ "//chrome/test:telemetry_perf_unittests" ]
         }
-      } else {
+      } else if (!is_cobalt) {
         import("//tools/perf/chrome_telemetry_build/android_browser_types.gni")
         foreach(_target_suffix, telemetry_android_browser_target_suffixes) {
           deps += [ "//chrome/test:telemetry_perf_unittests${_target_suffix}" ]
@@ -382,9 +382,6 @@ group("gn_all") {
         "//build/android/stacktrace:java_deobfuscate",
         "//build/config/android/test/proto:test_build_protos",
         "//build/private_code_test:private_paths",
-        "//chrome/android/webapk/shell_apk:webapk",
-        "//chrome/android/webapk/shell_apk/prepare_upload_dir:prepare_webapk_shell_upload_dir",
-        "//chrome/test:android_browsertests",
         "//components:components_junit_tests",
         "//content/public/android:content_junit_tests",
         "//content/shell/android:content_shell_apk",
@@ -402,12 +399,19 @@ group("gn_all") {
         "//tools/pgo:generate_profile_android_trichrome_chrome_bundle",
         "//ui:ui_junit_tests",
       ]
+      if (!is_cobalt) {
+        deps += [
+          "//chrome/android/webapk/shell_apk:webapk",
+          "//chrome/android/webapk/shell_apk/prepare_upload_dir:prepare_webapk_shell_upload_dir",
+          "//chrome/test:android_browsertests",
+        ]
+      }
       deps -= [
         "//net:net_perftests",
         "//url:url_unittests",
       ]
 
-      if (!is_cast_android) {
+      if (!is_cast_android && !is_cobalt) {
         deps += [
           "//android_webview:empty_group",
           "//android_webview/test",
@@ -918,7 +922,7 @@ if (is_chromeos) {
   }
 }
 
-if (is_android && !is_cronet_build) {
+if (is_android && !is_cronet_build && !is_cobalt) {
   # On CQ, run the Traffic Annotation Auditor when a change affects one of these
   # targets.
   group("traffic_annotation_auditor_dependencies") {
@@ -1106,12 +1110,12 @@ if (use_blink && !is_cronet_build) {
     if (is_fuchsia || is_android) {
       # On Fuchsia and non-Cast Android, ChromeDriver runs on the host, not the
       # device.
-      if (!is_cast_android) {
+      if (!is_cast_android && !is_cobalt) {
         deps = [
           "//chrome/test/chromedriver:chromedriver_server($host_toolchain)",
         ]
       }
-      if (is_android && !is_cast_android) {
+      if (is_android && !is_cast_android && !is_cobalt) {
         deps += [ "//chrome/test/chromedriver/test/webview_shell:chromedriver_webview_shell_apk" ]
       }
     } else if (!is_castos && !is_ios) {
@@ -1635,7 +1639,7 @@ if (!is_ios && !is_android && !is_castos && !is_cronet_build) {
   }
 }
 
-if (is_android && !is_cronet_build) {
+if (is_android && !is_cronet_build && !is_cobalt) {
   group("optimize_gn_gen") {
     deps = [
       # These run expensive scripts in non-default toolchains. Generally, host

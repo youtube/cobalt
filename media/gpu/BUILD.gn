@@ -186,7 +186,7 @@ component("gpu") {
       libs += [ "aaudio" ]
     }
     deps += [ "//third_party/libgav1:libgav1_parser" ]
-    if (enable_vulkan) {
+    if (enable_vulkan || is_android) {
       deps += [ "//gpu/vulkan" ]
     }
   }
