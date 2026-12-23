@@ -84,6 +84,7 @@ Integration Test Guidelines:
   4. Verify `.github/AUTOROLL` cursor file content matches expected state.
 """
 
+import contextlib
 import io
 import json
 import os
@@ -167,7 +168,7 @@ class TestAutorollIntegration(unittest.TestCase):
     """Returns the current HEAD SHA."""
     return self.git('rev-parse', 'HEAD').stdout.strip()
 
-  def commit_file(self, filepath, content, message):
+  def commit_file(self, filepath, content, message, author=None):
     """Creates or overwrites a file, stages it, and commits."""
     dirname = os.path.dirname(filepath)
     if dirname:
@@ -175,8 +176,31 @@ class TestAutorollIntegration(unittest.TestCase):
     with open(filepath, 'w', encoding='utf-8') as f:
       f.write(content)
     self.git('add', filepath)
-    self.git('commit', '-m', message)
+    args = ['commit']
+    if author:
+      args.append(f'--author={author}')
+    args.extend(['-m', message])
+    self.git(*args)
     return self.get_head_sha()
+
+  @contextlib.contextmanager
+  def stub_gh(self, responses):
+    """Intercepts `gh pr view <pr_num>` calls in lib.get_out."""
+    orig_get_out = lib.get_out
+    calls = []
+
+    def fake_get_out(cmd):
+      if cmd[:3] == ['gh', 'pr', 'view']:
+        pr_num = cmd[3]
+        calls.append(pr_num)
+        resp = responses[pr_num]
+        if isinstance(resp, Exception):
+          raise resp
+        return json.dumps(resp)
+      return orig_get_out(cmd)
+
+    with patch.object(lib, 'get_out', side_effect=fake_get_out):
+      yield calls
 
   def init_target_branch(self, branch_name):
     """Creates target branch from start_sha with AUTOROLL initialized."""
@@ -235,29 +259,48 @@ class TestAutorollIntegration(unittest.TestCase):
   def test_cuj1_clean_roll_full_mode(self):
     """CUJ 1: Clean Roll (Full Mode) rolls all commits and updates cursor."""
     self.init_target_branch('staging')
-    self.commit_file('a.txt', 'content a\n', 'Add feature A (#101)')
+    self.commit_file(
+        'a.txt',
+        'content a\n',
+        'Add feature A (#101)',
+        author='External User <12345+extuser@users.noreply.github.com>',
+    )
     sha2 = self.commit_file('b.txt', 'content b\n', 'Direct commit without PR')
 
     self.git('checkout', 'staging')
     self.git('checkout', '-b', 'autoroll-main-to-staging')
 
-    exit_code, stdout, _ = self.run_autoroll([
-        '--source-branch',
-        'main',
-        '--target-branch',
-        'staging',
-        '--autoroll-file',
-        '.github/AUTOROLL',
-        '--max-commits',
-        '10',
-        '--existing-pr-sha',
-        '',
-        '--mode',
-        'full',
-    ])
+    pr_payload = {
+        'author': {
+            'login': 'extuser'
+        },
+        'commits': [{
+            'authors': [{
+                'login': 'extuser',
+                'name': 'External User',
+                'email': 'extuser@corp.com',
+            }]
+        }],
+    }
+    with self.stub_gh({'101': pr_payload}) as gh_calls:
+      exit_code, stdout, _ = self.run_autoroll([
+          '--source-branch',
+          'main',
+          '--target-branch',
+          'staging',
+          '--autoroll-file',
+          '.github/AUTOROLL',
+          '--max-commits',
+          '10',
+          '--existing-pr-sha',
+          '',
+          '--mode',
+          'full',
+      ])
 
     self.assertEqual(exit_code, 0)
     self.assertEqual(stdout.strip(), f'- #101\n- {sha2}')
+    self.assertEqual(gh_calls, ['101'])
     self.assertTrue(os.path.exists('a.txt'))
     self.assertTrue(os.path.exists('b.txt'))
 
@@ -268,6 +311,15 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertTrue(commit_titles[0].startswith('Cherry pick PR #101:'))
     self.assertEqual(commit_titles[1],
                      f'Cherry pick commit {sha2}: Direct commit without PR')
+    authors = self.git('log', '--reverse', 'staging..HEAD',
+                       '--format=%an <%ae>').stdout.splitlines()
+    self.assertEqual(
+        authors,
+        [
+            'External User <extuser@corp.com>',
+            'Test Author <author@example.com>'
+        ],
+    )
     autoroll_content = self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip()
     self.assertEqual(autoroll_content, sha2)
 
@@ -1274,6 +1326,120 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(cb, self.git('branch', '--list', cb).stdout)
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
+
+  def test_get_cherry_pick_metadata_author_resolution(self):
+    """Tests noreply PR author lookup, edge-case filtering, and fail-fast."""
+    noreply = 'External User <12345+extuser@users.noreply.github.com>'
+    sha_noreply = self.commit_file(
+        'n.txt', 'n\n', 'Noreply (#201)', author=noreply)
+    sha_mixed = self.commit_file(
+        'm.txt',
+        'm\n',
+        'Mixed case (#202)',
+        author='Mixed <12345+extuser@Users.NoReply.GitHub.Com>',
+    )
+    sha_corp = self.commit_file(
+        'c.txt', 'c\n', 'Corp (#203)', author='Corp User <corp@example.com>')
+    sha_direct = self.commit_file('d.txt', 'd\n', 'Direct', author=noreply)
+
+    responses = {
+        '201': {
+            'author': {
+                'login': 'extuser'
+            },
+            'commits': [
+                {
+                    'authors': [
+                        {
+                            'login': 'other',
+                            'name': 'Other',
+                            'email': 'o@corp.com',
+                        },
+                        {
+                            'login': 'extuser',
+                            'name': '',
+                            'email': 'a@corp.com',
+                        },
+                        {
+                            'login': 'extuser',
+                            'name': 'Ext',
+                            'email': None,
+                        },
+                        {
+                            'login': 'extuser',
+                            'name': 'Ext',
+                            'email': '123+extuser@users.noreply.github.com',
+                        },
+                    ]
+                },
+                {
+                    'authors': [
+                        {
+                            'login': 'extuser',
+                            'name': 'Ext',
+                            'email': '123+extuser@USERS.NOREPLY.GITHUB.COM',
+                        },
+                        {
+                            'login': 'extuser',
+                            'name': 'External User',
+                            'email': 'extuser@corp.com',
+                        },
+                        {
+                            'login': 'extuser',
+                            'name': 'Second',
+                            'email': 'second@corp.com',
+                        },
+                    ]
+                },
+            ],
+        },
+        '202': {
+            'author':
+                None,
+            'commits': [{
+                'authors': [{
+                    'login': None,
+                    'name': 'Unlinked',
+                    'email': 'u@corp.com',
+                }]
+            }],
+        },
+        '203': subprocess.CalledProcessError(1, 'gh'),
+    }
+
+    with self.stub_gh(responses) as gh_calls:
+      _, author, _ = lib.get_cherry_pick_metadata(sha_noreply, 'Noreply', '201')
+      self.assertEqual(author, 'External User <extuser@corp.com>')
+
+      _, author, _ = lib.get_cherry_pick_metadata(sha_mixed, 'Mixed case',
+                                                  '202')
+      self.assertEqual(author, 'Mixed <12345+extuser@Users.NoReply.GitHub.Com>')
+
+      responses['202'] = {
+          'author': {
+              'login': 'extuser'
+          },
+          'commits': [{
+              'authors': [{
+                  'login': 'extuser',
+                  'name': 'Ext',
+                  'email': '123+extuser@users.noreply.github.com',
+              }]
+          }],
+      }
+      _, author, _ = lib.get_cherry_pick_metadata(sha_mixed, 'Mixed case',
+                                                  '202')
+      self.assertEqual(author, 'Mixed <12345+extuser@Users.NoReply.GitHub.Com>')
+
+      _, author, _ = lib.get_cherry_pick_metadata(sha_corp, 'Corp', '203')
+      self.assertEqual(author, 'Corp User <corp@example.com>')
+      _, author, _ = lib.get_cherry_pick_metadata(sha_direct, 'Direct', None)
+      self.assertEqual(author, noreply)
+      self.assertEqual(gh_calls, ['201', '202', '202'])
+
+      responses['201'] = subprocess.CalledProcessError(1, 'gh')
+      with self.assertRaises(subprocess.CalledProcessError):
+        lib.get_cherry_pick_metadata(sha_noreply, 'Noreply', '201')
 
 
 if __name__ == '__main__':

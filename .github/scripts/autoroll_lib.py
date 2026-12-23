@@ -156,6 +156,19 @@ def get_cherry_pick_metadata(sha, title, pr_num):
   parts = log_output.split('\x00', 2)
   date = parts[0]
   author = parts[1]
+  if pr_num and author.lower().endswith('@users.noreply.github.com>'):
+    pr = json.loads(
+        get_out(['gh', 'pr', 'view',
+                 str(pr_num), '--json', 'author,commits']))
+    login = (pr.get('author') or {}).get('login')
+    author = next(
+        (f"{a['name']} <{a['email']}>" for c in pr.get('commits', [])
+         for a in c.get('authors', [])
+         if (login and a.get('login') == login and a.get('name') and
+             a.get('email') and
+             not a['email'].lower().endswith('@users.noreply.github.com'))),
+        author,
+    )
   body = ''.join(parts[2:])
   body_section = f'{body}\n\n' if body else ''
 
