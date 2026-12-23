@@ -88,7 +88,14 @@ CobaltRuntimeHandle cobalt_player_create(
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // Safe: Player::is_valid() guarantees `env` did not fault during creation.
-  return env->AddResource(std::move(player));
+  const CobaltRuntimeHandle player_handle = env->AddResource(std::move(player));
+  // The SbPlayer uses the SbDrmSystem until the player is destroyed. `env` is
+  // null if AddResource() faulted, so check the handle first.
+  if (player_handle != COBALT_RUNTIME_INVALID_HANDLE &&
+      drm_system_handle != COBALT_RUNTIME_INVALID_HANDLE) {
+    env->AddResourceDependency(player_handle, drm_system_handle);
+  }
+  return player_handle;
 }
 
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(

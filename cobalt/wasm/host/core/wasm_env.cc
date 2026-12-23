@@ -126,19 +126,26 @@ uint32_t WasmEnv::AddResource(std::unique_ptr<WasmResource> resource) {
   return handle;
 }
 
-WasmResource* WasmEnv::GetResource(uint32_t handle, WasmResourceType type) {
-  DCHECK(IsOnInstanceThread());
-  CHECK(type != WasmResourceType::kUnknown);
+WasmEnv::ResourceSlot* WasmEnv::FindResourceSlot(uint32_t handle) {
   const size_t index = handle & 0xFFFF;
   if (index >= resource_slots_.size()) {
     return nullptr;
   }
-  const ResourceSlot& slot = resource_slots_[index];
-  if (!slot.resource || slot.generation != handle >> 16 ||
-      slot.resource->type_ != type) {
+  ResourceSlot& slot = resource_slots_[index];
+  if (!slot.resource || slot.generation != handle >> 16) {
     return nullptr;
   }
-  return slot.resource.get();
+  return &slot;
+}
+
+WasmResource* WasmEnv::GetResource(uint32_t handle, WasmResourceType type) {
+  DCHECK(IsOnInstanceThread());
+  CHECK(type != WasmResourceType::kUnknown);
+  const ResourceSlot* slot = FindResourceSlot(handle);
+  if (!slot || slot->resource->type_ != type) {
+    return nullptr;
+  }
+  return slot->resource.get();
 }
 
 void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
@@ -147,11 +154,46 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
   }
   const uint16_t index = handle & 0xFFFF;
   ResourceSlot& slot = resource_slots_[index];
-  // Release the slot before `resource` is destroyed at scope exit so its
-  // destructor sees the updated table.
+  if (slot.dependent_count > 0) {
+    // The resource stays in its slot: Shutdown() destroys it after the
+    // resources that use it have let go of it.
+    Fault(base::StringPrintf(
+        "the guest removed the resource %u of type %d while %u resources "
+        "depend on it",
+        handle, static_cast<int>(type), slot.dependent_count));
+    return;
+  }
+  // Release the slot before `resource` is destroyed so its destructor sees the
+  // updated table.
   std::unique_ptr<WasmResource> resource = std::move(slot.resource);
+  // Moving leaves `slot.dependencies` empty; its memory is freed with the
+  // local at the end of this function.
+  std::vector<uint32_t> dependencies = std::move(slot.dependencies);
   slot.generation = slot.generation == 0xFFFF ? 1 : slot.generation + 1;
   free_resource_slots_.push_back(index);
+  // Destroy the resource before letting go of its dependencies: they cannot
+  // be removed while it still exists.
+  resource.reset();
+  for (uint32_t dependency : dependencies) {
+    ResourceSlot* dependency_slot = FindResourceSlot(dependency);
+    DCHECK(dependency_slot);
+    DCHECK(dependency_slot->dependent_count > 0);
+    --dependency_slot->dependent_count;
+  }
+}
+
+void WasmEnv::AddResourceDependency(uint32_t dependent, uint32_t dependency) {
+  DCHECK(IsOnInstanceThread());
+  ResourceSlot* dependent_slot = FindResourceSlot(dependent);
+  ResourceSlot* dependency_slot = FindResourceSlot(dependency);
+  if (!dependent_slot || !dependency_slot ||
+      dependent_slot == dependency_slot) {
+    Fault(base::StringPrintf("the resource %u can't depend on the resource %u",
+                             dependent, dependency));
+    return;
+  }
+  dependent_slot->dependencies.push_back(dependency);
+  ++dependency_slot->dependent_count;
 }
 
 void WasmEnv::RefreshGuestMemory() {
