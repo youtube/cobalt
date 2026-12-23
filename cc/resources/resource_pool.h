@@ -46,6 +46,12 @@ class RasterContextProvider;
 
 namespace cc {
 
+#if BUILDFLAG(IS_COBALT)
+namespace cobalt {
+class DirectTilingController;
+}  // namespace cobalt
+#endif
+
 class CC_EXPORT ResourcePool : public base::trace_event::MemoryDumpProvider {
   class PoolResource;
 
@@ -332,6 +338,9 @@ class CC_EXPORT ResourcePool : public base::trace_event::MemoryDumpProvider {
 #endif
 
  private:
+#if BUILDFLAG(IS_COBALT)
+  friend class cobalt::DirectTilingController;
+#endif
   FRIEND_TEST_ALL_PREFIXES(ResourcePoolTest, ReuseResource);
   FRIEND_TEST_ALL_PREFIXES(ResourcePoolTest, ExactRequestsRespected);
   class PoolResource {

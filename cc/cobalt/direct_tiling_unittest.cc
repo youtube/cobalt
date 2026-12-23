@@ -21,12 +21,14 @@
 #include <utility>
 #include <vector>
 
+#include "base/features.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/null_task_runner.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_mock_time_task_runner.h"
 #include "base/time/time.h"
@@ -6069,6 +6071,254 @@ TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
       host_impl()->tile_manager()->HasCheckerImagesPendingSyncTreeActivation());
   host_impl()->ActivateSyncTree();
   UpdateDrawProperties(host_impl()->active_tree());
+}
+
+// Verifies the default-OFF invariant for CobaltEvictUnusedTileResources:
+// releasing a rasterized tile, cancelling direct-tiling holdoff, and idling for
+// 1 second all retain unused tile resources in ResourcePool until the stock
+// 5-second ResourcePool::kDefaultExpirationDelay elapses.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       EvictUnusedTileResourcesDefaultOffPreservesResourcePoolReuse) {
+  ASSERT_FALSE(base::FeatureList::IsEnabled(
+      base::features::kCobaltEvictUnusedTileResources));
+
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  settings.direct_picture_quad_cache_holdoff = base::Milliseconds(1000);
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  ResourcePool* pool = local_host.resource_pool();
+  ASSERT_NE(nullptr, pool);
+  pool->SetClockForTesting(runner->GetMockTickClock());
+
+  const viz::BeginFrameArgs frame_1_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks());
+  local_host.WillBeginImplFrame(frame_1_args);
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(256, 256);
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  auto* pending_root = AddLayer<FakePictureLayerImpl>(
+      pending, CreateNonSolidRasterSource(kSize));
+  pending_root->SetBounds(kSize);
+  pending_root->SetDrawsContent(true);
+  pending_root->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int root_id = pending_root->id();
+  SetupRootProperties(pending_root);
+  TransformNode& node = CreateTransformNode(pending_root);
+  node.has_potential_animation = true;
+  CreateEffectNode(pending_root);
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  auto* active = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(root_id));
+  ASSERT_NE(nullptr, active);
+  active->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  ASSERT_GT(pool->memory_usage_bytes(), 0u);
+  ASSERT_GT(pool->GetTotalMemoryUsageForTesting(), 0u);
+  ASSERT_GT(pool->GetTotalResourceCountForTesting(), 0u);
+
+  // Releasing the tile returns its resource to unused_resources_ instead of
+  // evicting it immediately when CobaltEvictUnusedTileResources is disabled.
+  active->picture_layer_tiling_set()->RemoveAllTiles();
+  EXPECT_EQ(0u, pool->memory_usage_bytes());
+  EXPECT_GT(pool->GetTotalMemoryUsageForTesting(), 0u);
+  EXPECT_GT(pool->GetTotalResourceCountForTesting(), 0u);
+
+  // CancelHoldoff(mark_tiles_dirty=true) leaves unused resources intact when
+  // disabled.
+  DirectTilingController* controller = local_host.direct_tiling_controller();
+  ASSERT_NE(nullptr, controller);
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+  controller->CancelHoldoff(/*mark_tiles_dirty=*/true);
+  EXPECT_GT(pool->GetTotalMemoryUsageForTesting(), 0u);
+
+  // Default 5 s expiration delay retains the unused resource at 1 s and evicts
+  // it at 5 s.
+  runner->FastForwardBy(base::Seconds(1));
+  EXPECT_GT(pool->GetTotalMemoryUsageForTesting(), 0u);
+  runner->FastForwardBy(base::Seconds(4));
+  EXPECT_EQ(0u, pool->GetTotalMemoryUsageForTesting());
+  EXPECT_EQ(0u, pool->GetTotalResourceCountForTesting());
+
+  local_host.DidFinishImplFrame(frame_1_args);
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
+}
+
+// Verifies the user experience when CobaltEvictUnusedTileResources is enabled
+// on low-VRAM TV devices: releasing a tile immediately evicts its GPU resource
+// instead of parking it in unused_resources_, cancelling direct-tiling holdoff
+// immediately evicts and flushes any remaining unused pool resources, and
+// InitializeFrameSink shortens ResourcePool's idle expiration delay to 1 s.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       EvictUnusedTileResourcesImmediatelyReclaimsOnReleaseCancelAnd1sIdle) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      base::features::kCobaltEvictUnusedTileResources);
+
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  settings.direct_picture_quad_cache_holdoff = base::Milliseconds(1000);
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  ResourcePool* pool = local_host.resource_pool();
+  ASSERT_NE(nullptr, pool);
+  pool->SetClockForTesting(runner->GetMockTickClock());
+
+  const viz::BeginFrameArgs frame_1_args = viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks());
+  local_host.WillBeginImplFrame(frame_1_args);
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(256, 256);
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  auto* pending_root = AddLayer<FakePictureLayerImpl>(
+      pending, CreateNonSolidRasterSource(kSize));
+  pending_root->SetBounds(kSize);
+  pending_root->SetDrawsContent(true);
+  pending_root->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int root_id = pending_root->id();
+  SetupRootProperties(pending_root);
+  TransformNode& node = CreateTransformNode(pending_root);
+  node.has_potential_animation = true;
+  CreateEffectNode(pending_root);
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  auto* active = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(root_id));
+  ASSERT_NE(nullptr, active);
+  active->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  ASSERT_GT(pool->memory_usage_bytes(), 0u);
+  ASSERT_GT(pool->GetTotalMemoryUsageForTesting(), 0u);
+  ASSERT_GT(pool->GetTotalResourceCountForTesting(), 0u);
+
+  // 1. TileManager::Release() immediately evicts released tile resources.
+  active->picture_layer_tiling_set()->RemoveAllTiles();
+  EXPECT_EQ(0u, pool->memory_usage_bytes());
+  EXPECT_EQ(0u, pool->GetTotalMemoryUsageForTesting());
+  EXPECT_EQ(0u, pool->GetTotalResourceCountForTesting());
+
+  // 2. DirectTilingController::CancelHoldoff(mark_tiles_dirty=true) immediately
+  // evicts and flushes any unused resources sitting in ResourcePool.
+  ResourcePool::InUsePoolResource unused_for_cancel = pool->AcquireResource(
+      gfx::Size(64, 64), viz::SinglePlaneFormat::kRGBA_8888, gfx::ColorSpace());
+  pool->ReleaseResource(std::move(unused_for_cancel));
+  ASSERT_EQ(0u, pool->resource_count());
+  ASSERT_EQ(1u, pool->GetTotalResourceCountForTesting());
+
+  DirectTilingController* controller = local_host.direct_tiling_controller();
+  ASSERT_NE(nullptr, controller);
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+  controller->CancelHoldoff(/*mark_tiles_dirty=*/true);
+  EXPECT_EQ(0u, pool->GetTotalResourceCountForTesting());
+
+  // 3. InitializeFrameSink() configures a 1 s ResourcePool expiration delay so
+  // any unused resource expires at 1 s rather than 5 s.
+  ResourcePool::InUsePoolResource unused_for_timer = pool->AcquireResource(
+      gfx::Size(64, 64), viz::SinglePlaneFormat::kRGBA_8888, gfx::ColorSpace());
+  pool->ReleaseResource(std::move(unused_for_timer));
+  ASSERT_EQ(1u, pool->GetTotalResourceCountForTesting());
+
+  runner->FastForwardBy(base::Milliseconds(999));
+  EXPECT_EQ(1u, pool->GetTotalResourceCountForTesting());
+
+  runner->FastForwardBy(base::Milliseconds(1));
+  EXPECT_EQ(0u, pool->GetTotalResourceCountForTesting());
+
+  local_host.DidFinishImplFrame(frame_1_args);
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
 }
 
 }  // namespace

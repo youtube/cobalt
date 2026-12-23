@@ -10,6 +10,7 @@
 #include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/loader/resource/image_resource.h"
@@ -29,6 +30,15 @@
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "ui/gfx/geometry/size.h"
 #include "v8/include/v8.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+
+#include <algorithm>
+
+#include "base/feature_list.h"
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
@@ -467,6 +477,11 @@ ImageResourceContent::UpdateImageResult ImageResourceContent::UpdateImage(
       break;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  const Image::SizeAvailability previous_size_available = size_available_;
+  const gfx::Size previous_size = image_ ? image_->Size() : gfx::Size();
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Updates the image, if instructed by |updateImageOption|.
   switch (update_image_option) {
     case kClearImageAndNotifyObservers:
@@ -538,7 +553,29 @@ ImageResourceContent::UpdateImageResult ImageResourceContent::UpdateImage(
     UpdateToLoadedContentStatus(status);
     NotifyObservers(kShouldNotifyFinish, CanDeferInvalidation::kNo);
   } else {
+#if BUILDFLAG(IS_COBALT)
+    const bool suppress_partial_invalidation =
+        update_image_option == kUpdateImage && !all_data_received &&
+        !is_multipart && previous_size_available == Image::kSizeAvailable &&
+        size_available_ == Image::kSizeAvailable && image_ &&
+        IsA<BitmapImage>(image_.get()) && !image_->MaybeAnimated() &&
+        !previous_size.IsEmpty() && image_->Size() == previous_size &&
+        base::FeatureList::IsEnabled(
+            base::features::kCobaltDirectTilingAsyncImageDecode) &&
+        base::FeatureList::IsEnabled(
+            base::features::kCobaltSuppressPartialImagePaintInvalidation) &&
+        static_cast<uint64_t>(previous_size.width()) *
+                static_cast<uint64_t>(previous_size.height()) * 4u >=
+            static_cast<uint64_t>(std::max(
+                0, base::features::
+                       kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker
+                           .Get()));
+    if (!suppress_partial_invalidation) {
+      NotifyObservers(kDoNotNotifyFinish, CanDeferInvalidation::kNo);
+    }
+#else
     NotifyObservers(kDoNotNotifyFinish, CanDeferInvalidation::kNo);
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
   return UpdateImageResult::kNoDecodeError;

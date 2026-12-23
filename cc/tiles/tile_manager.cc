@@ -631,11 +631,19 @@ void TileManager::Release(Tile* tile) {
   DCHECK_GE(num_of_tiles_with_checker_images_, 0);
   CHECK(tile->deleted());
 
-  FreeResourcesForTile(tile);
 #if BUILDFLAG(IS_COBALT)
+  if (direct_picture_coordinator_ &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltEvictUnusedTileResources)) {
+    FreeAndEvictResourcesForTile(tile);
+  } else {
+    FreeResourcesForTile(tile);
+  }
   if (direct_picture_coordinator_) {
     direct_picture_coordinator_->OnTileReleased(tile->id());
   }
+#else
+  FreeResourcesForTile(tile);
 #endif
   client_->NotifyTileStateChanged(tile, /*update_damage=*/false);
   tiles_.erase(tile->id());
