@@ -38,6 +38,10 @@ class CobaltContentGpuClient : public content::ContentGpuClient {
   // content::ContentGpuClient:
   using content::ContentGpuClient::GpuServiceInitialized;
   void GpuServiceInitialized(gpu::GpuChannelManager* channel_manager) override;
+  void ExposeInterfacesToBrowser(
+      const gpu::GpuPreferences& gpu_preferences,
+      const gpu::GpuDriverBugWorkarounds& gpu_workarounds,
+      mojo::BinderMap* binders) override;
   void PostSandboxInitialized() override;
   void PostCompositorThreadCreated(
       base::SingleThreadTaskRunner* task_runner) override;

@@ -37,14 +37,10 @@
     // resolution. Does not affect output mode/decode-to-texture behavior.
     // Format is the same as max_video_capabilities.
     [RaisesException] void setMaxVideoResolution(DOMString max_video_resolution);
-    // Makes the element show the video of a Wasm host player: a player that a
-    // guest module of the Cobalt Wasm IDL makes, with create() of player.widl
-    // and the same video surface id. The id is used when the element loads:
-    // the element then plays nothing of its URL, which can be any URL that an
-    // element may load, such as the URL of an empty Blob. This function must
-    // be called *before* the src attribute is set on the element, otherwise
-    // an InvalidStateError exception is raised. 0 takes the id away. Only an
-    // element of the top-level document can show such a video: the load of
-    // another element fails.
+    // Pairs this element with a Wasm host player using the same video surface
+    // id (0 clears it). When non-zero, loading any valid src (e.g., an empty
+    // Blob URL) attaches a placeholder player instead of playing the URL. Must
+    // be called before `src` is set (throws InvalidStateError otherwise). Only
+    // supported in the top-level document.
     [RaisesException] void setVideoSurfaceId(unsigned long video_surface_id);
 };

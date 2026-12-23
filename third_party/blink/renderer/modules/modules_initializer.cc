@@ -371,11 +371,9 @@ std::unique_ptr<WebMediaPlayer> ModulesInitializer::CreateWebMediaPlayer(
     const WebMediaPlayerSource& source,
     WebMediaPlayerClient* media_player_client) const {
 #if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
-  // An element that has a video surface id, of setVideoSurfaceId(), shows
-  // the video of a Wasm host player: a player that a guest module of the
-  // Cobalt Wasm IDL makes. Its web player plays nothing, and needs nothing of
-  // the embedder. An element that can't have one gets no other web player:
-  // null fails its load.
+  // Elements paired with a Wasm host player via setVideoSurfaceId() use
+  // WasmWebMediaPlayer; returning nullptr (e.g. from a subframe) fails the
+  // load rather than falling back to a normal player.
   if (media_player_client->GetWasmVideoSurfaceId() != 0) {
     return WasmWebMediaPlayer::Create(html_media_element, media_player_client);
   }

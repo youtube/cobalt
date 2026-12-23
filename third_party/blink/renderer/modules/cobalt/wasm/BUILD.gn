@@ -31,16 +31,14 @@ blink_modules_sources("wasm") {
   deps = [ "//cobalt/wasm:v8" ]
 
   if (is_cobalt && use_starboard_media) {
-    # The web player of a <video> element that shows the video of a Wasm host
-    # player. ModulesInitializer makes it.
+    # WebMediaPlayer pairing <video> elements with Wasm host players.
     sources += [
       "wasm_web_media_player.cc",
       "wasm_web_media_player.h",
     ]
     deps += [
       "//cc",
-      "//cobalt/media/service",
-      "//cobalt/media/service/mojom",
+      "//cobalt/media/service/mojom:mojom_blink",
       "//components/viz/common",
       "//media",
     ]

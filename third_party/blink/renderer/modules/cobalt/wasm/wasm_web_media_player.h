@@ -26,7 +26,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/unguessable_token.h"
-#include "cobalt/media/service/mojom/video_geometry_setter.mojom.h"
+#include "cobalt/media/service/mojom/video_geometry_setter.mojom-blink.h"
 #include "cobalt/wasm/host/media/player_registry.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -44,47 +44,30 @@ class MediaPlayerClient;
 class WebMediaPlayerClient;
 class WebMediaPlayerSource;
 
-// The web player of a <video> element that shows the video of a Wasm host
-// player: a player that a guest module of the Cobalt Wasm IDL makes, with
-// create() of player.widl. The app gives the element and the host player the
-// same number, the video surface id, and the two are paired by it, through
-// the player registry of //cobalt/wasm: the player is a WebPlayerClient. The
-// element gets its number with setVideoSurfaceId(), before it loads. Its URL
-// is not used.
+// WebMediaPlayer for a <video> element paired with a Wasm host player by
+// `video_surface_id` (via setVideoSurfaceId() and
+// cobalt::wasm::PlayerRegistry).
 //
-// The web player plays nothing. It puts a video hole where the element is,
-// for as long as a host player has a video for it, and tells the host player
-// where the hole is. The video geometry service of the process tells it that,
-// as it tells a StarboardRenderer where the hole of a regular element is: the
-// player is the client of the service for its hole. Cobalt runs in a single
-// process, and the player needs that: in a process without the service, the
-// host player is told no bounds.
+// Plays no media of its own. Instead it attaches a punch-through video hole
+// while the host player has video, subscribes to hole geometry via Mojo to
+// forward bounds to the host player, and mirrors host playback state (tracks,
+// natural size, playing/audible) back to the element for MediaSession and audio
+// focus. Element controls (pause, seek, volume) do not affect the host player,
+// and CurrentTime() stays 0.
 //
-// The web player gives the element what the host player says of the
-// playback: its tracks, the size of the video, and whether it plays and can
-// be heard, which is what the media session of the browser follows. Nothing
-// goes from the element to the host player but the bounds: a pause of the
-// element, or its volume, does not reach it. The time of the element stays 0.
-//
-// The player lives on the main thread. The player registry calls
-// OnHostPlayerStateChanged() on the thread of a host player: the function
-// then only posts itself to the main thread.
+// Lives on the Blink main thread; OnHostPlayerStateChanged() may be called from
+// any thread and posts back to the main thread.
 class WasmWebMediaPlayer final
     : public WebMediaPlayer,
       public cobalt::wasm::PlayerRegistry::WebPlayerClient,
-      public cobalt::media::mojom::VideoGeometryChangeClient {
+      public cobalt::media::mojom::blink::VideoGeometryChangeClient {
  public:
-  // The web player of `element`, which has a video surface id that is not
-  // 0. Only an element of the top-level document gets one, so that an
-  // embedded frame can't take the video of another document: for another
-  // element this is null. `client` is `element`, as the player talks to it:
-  // it gives the video surface id.
+  // Returns nullptr for non-outermost-main-frame elements so subframes cannot
+  // claim another document's video surface.
   static std::unique_ptr<WebMediaPlayer> Create(HTMLMediaElement& element,
                                                 WebMediaPlayerClient* client);
 
-  // `video_surface_id` is not 0. `main_task_runner` is that of the thread
-  // where the player lives, and `compositor_task_runner` that of the thread
-  // where the video layer asks for the frame of the hole.
+  // `video_surface_id` must be non-zero.
   WasmWebMediaPlayer(
       MediaPlayerClient* client,
       uint32_t video_surface_id,
@@ -147,74 +130,59 @@ class WasmWebMediaPlayer final
   int GetPlayerId() override;
 
  private:
-  // Gives the video layer its one frame: the hole.
+  // Provides a static video-hole frame to `video_layer_` on the compositor
+  // thread.
   class HoleFrameProvider;
 
-  // cobalt::wasm::PlayerRegistry::WebPlayerClient: the host player has
-  // said its state, or there is no host player any more: `state` is then the
-  // default one. The registry calls it on any thread: on another thread than
-  // the main one, it only posts itself to the main thread.
+  // cobalt::wasm::PlayerRegistry::WebPlayerClient:
+  // Called on any thread; hops to `main_task_runner_` if needed.
   void OnHostPlayerStateChanged(
       const cobalt::wasm::WasmPlayerState& state) override;
 
-  // cobalt::media::mojom::VideoGeometryChangeClient: the compositor has put
-  // the hole at `rect_f`.
+  // cobalt::media::mojom::blink::VideoGeometryChangeClient:
   void OnVideoGeometryChange(const gfx::RectF& rect_f,
-                             gfx::OverlayTransform transform,
+                             gfx::mojom::blink::OverlayTransform transform,
                              int32_t z_index) override;
 
-  // Tells the browser whether the playback has video, and whether it counts
-  // as one with audio. As with WebMediaPlayerImpl, it does once it has
-  // played unmuted, so that a muted playback takes no audio focus.
+  // Reports audio/video metadata to the browser. Audio is only reported once
+  // playback has been audible, matching WebMediaPlayerImpl so muted playback
+  // does not take audio focus.
   void ReportMetadata();
 
-  // The second half of Load(), in a task of its own. It registers the
-  // player.
+  // Completes Load() asynchronously and registers with PlayerRegistry.
   void FinishLoad();
 
-  // Gives the element the layer of the hole if a host player has a video
-  // for it, and takes it away if none has: the element then shows nothing.
+  // Attaches or detaches `video_layer_` based on `has_host_video_`.
   void UpdateVideoLayer();
 
   const raw_ptr<MediaPlayerClient> client_;
   const scoped_refptr<base::SingleThreadTaskRunner> main_task_runner_;
-  // The overlay plane of the hole: what the compositor names the hole by
-  // when it says where it is. Each player has its own, as each regular
-  // player has (media::VideoOverlayFactory).
+  // Identifies this player's video hole in Viz.
   const base::UnguessableToken overlay_plane_id_ =
       base::UnguessableToken::Create();
   // Used and destroyed on the compositor thread.
   const std::unique_ptr<HoleFrameProvider, base::OnTaskRunnerDeleter> provider_;
   scoped_refptr<cc::VideoLayer> video_layer_;
-  mojo::Remote<cobalt::media::mojom::VideoGeometryChangeSubscriber>
+  mojo::Remote<cobalt::media::mojom::blink::VideoGeometryChangeSubscriber>
       geometry_subscriber_;
-  mojo::Receiver<cobalt::media::mojom::VideoGeometryChangeClient>
+  mojo::Receiver<cobalt::media::mojom::blink::VideoGeometryChangeClient>
       geometry_receiver_{this};
-  // Until the host player says the size of its video, a size whose aspect
-  // ratio is a common one.
   gfx::Size natural_size_;
   NetworkState network_state_ = kNetworkStateEmpty;
   ReadyState ready_state_ = kReadyStateHaveNothing;
   bool paused_ = true;
-  // The browser keys the player of the element by this id, so it is unique
-  // in the frame, as that of WebMediaPlayerImpl is.
+  // Frame-unique ID used by the browser to track this player.
   const int player_id_;
-  // The tracks of the host player, as it said last: HasAudio() and
-  // HasVideo(). The hole is there while it has a video. The default state,
-  // that of no host player, has no track.
+  // Last state reported by the paired host player.
   bool has_host_audio_ = false;
   bool has_host_video_ = false;
-  // Whether the host player plays, as it said last.
   bool host_playing_ = false;
-  // Whether the host player has played with a volume above 0.
+  // Latched true once the host player plays with volume > 0.
   bool was_audible_ = false;
-  // What ReportMetadata() reported last, if anything.
+  // Last metadata sent by ReportMetadata().
   std::optional<bool> reported_has_audio_;
   std::optional<bool> reported_has_video_;
-  // Set in the constructor, and the same from then on:
-  // OnHostPlayerStateChanged() copies it on the thread of a host player. A
-  // weak pointer may be copied on any thread. The factory may not be asked
-  // for one there.
+  // Cached for thread-safe copies in OnHostPlayerStateChanged().
   base::WeakPtr<WasmWebMediaPlayer> weak_this_;
   base::WeakPtrFactory<WasmWebMediaPlayer> weak_factory_{this};
 };

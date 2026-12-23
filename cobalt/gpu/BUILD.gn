@@ -27,6 +27,7 @@ source_set("gpu") {
     "//components/viz/service",
     "//content/public/child",
     "//content/public/gpu",
+    "//mojo/public/cpp/bindings",
     "//ui/gl",
   ]
 }

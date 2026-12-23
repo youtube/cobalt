@@ -190,14 +190,10 @@ class CORE_EXPORT HTMLVideoElement final
 
   bool HasMaxVideoCapabilities() const { return !max_video_capabilities_.empty(); }
 
-  // The video surface id of the element, of setVideoSurfaceId(). An element
-  // whose id is not 0 shows the video of a Wasm host player that has the same
-  // id: when it loads, it gets a web player for that, whatever its URL is.
-  // 0 is no id.
+  // Pairs this element with a Wasm host player using `video_surface_id`
+  // (0 clears it). Must be called before `src` is set.
   void SetVideoSurfaceId(uint32_t video_surface_id,
                          ExceptionState& exception_state);
-  // Overrides the function in web_media_player_client.h, so that the code
-  // that makes the web player of the element can read the id.
   uint32_t GetWasmVideoSurfaceId() const override { return video_surface_id_; }
 #endif // BUILDFLAG(USE_STARBOARD_MEDIA)
 

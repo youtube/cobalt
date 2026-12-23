@@ -840,8 +840,6 @@ void HTMLVideoElement::SetMaxVideoResolution(const String& max_video_resolution,
 
 void HTMLVideoElement::SetVideoSurfaceId(uint32_t video_surface_id,
                                          ExceptionState& exception_state) {
-  // The id is used when the element loads: it is set before src, as the
-  // maximum capabilities are.
   if (!FastGetAttribute(html_names::kSrcAttr).empty()) {
     exception_state.ThrowDOMException(
         DOMExceptionCode::kInvalidStateError,

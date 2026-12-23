@@ -24,6 +24,7 @@
 #include "cobalt/media/service/video_geometry_setter_service.h"
 #include "components/viz/service/display/starboard/video_geometry_setter.h"
 #include "content/public/child/child_thread.h"
+#include "mojo/public/cpp/bindings/binder_map.h"
 #include "ui/gl/gl_display.h"
 #include "ui/gl/gl_utils.h"
 
@@ -74,6 +75,16 @@ void CobaltContentGpuClient::GpuServiceInitialized(
   MaybeApplyGpuMemoryAblation(channel_manager);
 }
 
+void CobaltContentGpuClient::ExposeInterfacesToBrowser(
+    const gpu::GpuPreferences& gpu_preferences,
+    const gpu::GpuDriverBugWorkarounds& gpu_workarounds,
+    mojo::BinderMap* binders) {
+  // Bind on this thread, where VideoGeometrySetterService lives.
+  binders->Add<media::mojom::VideoGeometryChangeSubscriber>(
+      GetVideoGeometrySetterService()->GetBindSubscriberCallback(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+}
+
 void CobaltContentGpuClient::PostSandboxInitialized() {
   // Arm a sequence-local guard so the default EGLDisplay is terminated on the
   // GPU thread during shutdown if it is still initialized (for example when
@@ -120,11 +131,6 @@ void CobaltContentGpuClient::CreateVideoGeometrySetterService() {
           new media::VideoGeometrySetterService,
           base::OnTaskRunnerDeleter(
               base::SingleThreadTaskRunner::GetCurrentDefault()));
-  // Cobalt runs in a single process. This lets the web player of a <video>
-  // that shows the video of a Wasm host player, which lives in the renderer,
-  // subscribe to the geometry of its video hole, the same way a
-  // StarboardRenderer does for a regular <video>.
-  video_geometry_setter_service_->SetAsInProcessService();
 }
 
 }  // namespace cobalt
