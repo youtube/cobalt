@@ -352,6 +352,7 @@ void GLSurfacePresentationHelper::OnMakeCurrent(GLContext* context,
 
   surface_ = surface;
 #if BUILDFLAG(IS_COBALT)
+  paint_start_time_ = base::TimeTicks();
   if (buffered_pacer_) {
     buffered_pacer_->ResetOnMakeCurrent();
   }
@@ -434,6 +435,11 @@ void GLSurfacePresentationHelper::OnMakeCurrent(GLContext* context,
 void GLSurfacePresentationHelper::PreSwapBuffers(
     GLSurface::PresentationCallback callback,
     int frame_id) {
+#if BUILDFLAG(IS_COBALT)
+  if (buffered_pacer_ && paint_start_time_.is_null()) {
+    paint_start_time_ = buffered_pacer_->CurrentTimeTicks();
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   if (egl_timestamp_client_) {
     pending_frames_.emplace_back(frame_id, std::move(callback));
 #if BUILDFLAG(IS_COBALT)
@@ -471,7 +477,14 @@ void GLSurfacePresentationHelper::PostSwapBuffers(gfx::SwapResult result) {
   frame.result = result;
 #if BUILDFLAG(IS_COBALT)
   if (result == gfx::SwapResult::SWAP_ACK && buffered_pacer_) {
-    buffered_pacer_->ObserveSwapAck(buffered_pacer_->CurrentTimeTicks());
+    const base::TimeTicks now = buffered_pacer_->CurrentTimeTicks();
+    const base::TimeDelta gpu_busy_time =
+        paint_start_time_.is_null() ? base::TimeDelta()
+                                    : (now - paint_start_time_);
+    paint_start_time_ = base::TimeTicks();
+    buffered_pacer_->ObserveSwapAck(now, gpu_busy_time);
+  } else {
+    paint_start_time_ = base::TimeTicks();
   }
   if (frame.fence_wait_state) {
     if (result != gfx::SwapResult::SWAP_ACK) {
@@ -725,7 +738,20 @@ void GLSurfacePresentationHelper::CheckPendingFrames() {
 
 #if BUILDFLAG(IS_COBALT)
 void GLSurfacePresentationHelper::DisableBufferedPacing() {
+  paint_start_time_ = base::TimeTicks();
   buffered_pacer_.reset();
+}
+
+void GLSurfacePresentationHelper::OnBeginPaint() {
+  if (buffered_pacer_) {
+    paint_start_time_ = buffered_pacer_->CurrentTimeTicks();
+  }
+}
+
+void GLSurfacePresentationHelper::SetSwapInterval(int swap_interval) {
+  if (buffered_pacer_) {
+    buffered_pacer_->SetSwapInterval(swap_interval);
+  }
 }
 
 #if BUILDFLAG(IS_ANDROID)

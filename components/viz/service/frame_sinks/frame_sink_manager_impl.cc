@@ -241,6 +241,13 @@ void FrameSinkManagerImpl::CreateRootCompositorFrameSink(
       hint_session_factory_);
 
   if (root_compositor_frame_sink) {
+#if BUILDFLAG(IS_COBALT)
+    if (global_throttle_interval_ &&
+        !captured_frame_sink_ids_.contains(frame_sink_id)) {
+      root_compositor_frame_sink->SetGlobalThrottleInterval(
+          global_throttle_interval_);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     root_sink_map_[frame_sink_id] = std::move(root_compositor_frame_sink);
     if (GetInputManager()) {
       GetInputManager()->OnCreateCompositorFrameSink(
@@ -1047,6 +1054,14 @@ void FrameSinkManagerImpl::StopThrottlingAllFrameSinks() {
 }
 
 void FrameSinkManagerImpl::UpdateThrottling() {
+#if BUILDFLAG(IS_COBALT)
+  for (const auto& [root_id, root_sink] : root_sink_map_) {
+    const std::optional<base::TimeDelta> interval =
+        captured_frame_sink_ids_.contains(root_id) ? std::nullopt
+                                                   : global_throttle_interval_;
+    root_sink->SetGlobalThrottleInterval(interval);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   // Clear previous throttling effect on all frame sinks.
   for (auto& support_map_item : support_map_) {
     support_map_item.second->ThrottleBeginFrame(base::TimeDelta());
@@ -1078,6 +1093,11 @@ void FrameSinkManagerImpl::UpdateThrottling() {
 }
 
 void FrameSinkManagerImpl::ClearThrottling(const FrameSinkId& id) {
+#if BUILDFLAG(IS_COBALT)
+  if (auto it = root_sink_map_.find(id); it != root_sink_map_.end()) {
+    it->second->SetGlobalThrottleInterval(std::nullopt);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   UpdateThrottlingRecursively(id, base::TimeDelta());
 }
 

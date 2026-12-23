@@ -25,15 +25,15 @@
 namespace gl {
 namespace {
 
-constexpr size_t kCadenceWindowSize = 16;
+constexpr size_t kCadenceWindowSize = 8;
 constexpr base::TimeDelta kMinBlockingInterval = base::Microseconds(15200);
-constexpr base::TimeDelta kMaxBlockingInterval = base::Microseconds(21500);
+constexpr base::TimeDelta kMaxBlockingInterval = base::Microseconds(48000);
 constexpr base::TimeDelta kMinSteadyCadenceInterval = base::Milliseconds(4);
-constexpr base::TimeDelta kMaxSteadyCadenceInterval = base::Milliseconds(50);
+constexpr base::TimeDelta kMaxSteadyCadenceInterval = base::Milliseconds(100);
 constexpr base::TimeDelta kMaxAllowedSpread = base::Milliseconds(2);
-constexpr base::TimeDelta k50HzThreshold = base::Microseconds(18350);
+constexpr int64_t kMinBackpressureBusyPercent = 55;
 
-std::optional<base::TimeDelta> TryComputeSteadyMedian(
+std::optional<base::TimeDelta> TryComputeSteadyCadence(
     const base::circular_deque<base::TimeDelta>& deltas) {
   if (deltas.size() != kCadenceWindowSize) {
     return std::nullopt;
@@ -41,10 +41,47 @@ std::optional<base::TimeDelta> TryComputeSteadyMedian(
   std::array<base::TimeDelta, kCadenceWindowSize> sorted;
   std::copy(deltas.begin(), deltas.end(), sorted.begin());
   std::sort(sorted.begin(), sorted.end());
-  if (sorted.back() - sorted.front() > kMaxAllowedSpread) {
+  // Average the middle 6 of 8 samples (dropping the single lowest and highest
+  // outliers) so transient scheduling or driver wakeup jitter cancels across the
+  // burst while separating 60/50/48 Hz (< 25 ms, tight 2 ms spread) from
+  // 30/25/24 Hz (>= 25 ms, proportional 25% spread on Mali/Westeros).
+  base::TimeDelta trimmed_sum;
+  for (size_t i = 1; i < kCadenceWindowSize - 1; ++i) {
+    trimmed_sum += sorted[i];
+  }
+  const base::TimeDelta trimmed_mean = trimmed_sum / (kCadenceWindowSize - 2);
+  const base::TimeDelta max_spread =
+      trimmed_mean < base::Milliseconds(25) ? kMaxAllowedSpread
+                                            : trimmed_mean / 4;
+  if (sorted[kCadenceWindowSize - 2] - sorted[1] > max_spread) {
     return std::nullopt;
   }
-  return sorted[kCadenceWindowSize / 2];
+  return trimmed_mean;
+}
+
+base::TimeDelta SnapToStandardVSyncInterval(base::TimeDelta per_vsync_median) {
+  constexpr base::TimeDelta k60vs50Midpoint = base::Microseconds(18350);
+  constexpr base::TimeDelta k50vs48Midpoint = base::Microseconds(20417);
+  constexpr base::TimeDelta k48vs30Midpoint = base::Microseconds(27083);
+  constexpr base::TimeDelta k30vs25Midpoint = base::Microseconds(36683);
+  constexpr base::TimeDelta k25vs24Midpoint = base::Microseconds(40833);
+
+  if (per_vsync_median < k60vs50Midpoint) {
+    return base::Seconds(1) / 60;
+  }
+  if (per_vsync_median <= k50vs48Midpoint) {
+    return base::Milliseconds(20);
+  }
+  if (per_vsync_median <= k48vs30Midpoint) {
+    return base::Seconds(1) / 48;
+  }
+  if (per_vsync_median <= k30vs25Midpoint) {
+    return base::Seconds(1) / 30;
+  }
+  if (per_vsync_median <= k25vs24Midpoint) {
+    return base::Milliseconds(40);
+  }
+  return base::Seconds(1) / 24;
 }
 
 }  // namespace
@@ -60,64 +97,126 @@ void CobaltBufferedPresentationPacer::SetAuthoritativeVSyncInterval(
   authoritative_vsync_interval_ =
       interval.is_positive() ? interval : base::TimeDelta();
   if (!authoritative_vsync_interval_.is_zero()) {
+    last_blocking_swap_ack_time_ = base::TimeTicks();
+    consecutive_fast_swaps_ = 0;
     recent_swap_deltas_.clear();
     recent_unsupported_deltas_.clear();
     cadence_unsupported_ = false;
   }
-  if (IsDeferredCheckRunning() && !last_presented_timestamp_.is_null() &&
-      deferred_callback_) {
-    const base::TimeTicks new_target =
-        last_presented_timestamp_ + EffectiveNominalVSyncInterval();
-    if (new_target < deferred_target_time_) {
-      base::OnceClosure callback = std::move(deferred_callback_);
-      CancelDeferredCheck();
-      ScheduleDeferredCheck(new_target, std::move(callback));
-    }
+  ReclampDeferredCheckIfNeeded();
+}
+
+void CobaltBufferedPresentationPacer::SetSwapInterval(int swap_interval) {
+  const int clamped = std::max(1, swap_interval);
+  if (swap_interval_ == clamped) {
+    return;
   }
+  swap_interval_ = clamped;
+  last_blocking_swap_ack_time_ = base::TimeTicks();
+  consecutive_fast_swaps_ = 0;
+  recent_swap_deltas_.clear();
+  recent_unsupported_deltas_.clear();
+  estimated_vsync_interval_ = base::TimeDelta();
+  cadence_unsupported_ = false;
+  ReclampDeferredCheckIfNeeded();
 }
 
 void CobaltBufferedPresentationPacer::ObserveSwapAck(
-    base::TimeTicks swap_ack_time) {
+    base::TimeTicks swap_ack_time,
+    base::TimeDelta gpu_busy_time) {
   if (!authoritative_vsync_interval_.is_zero()) {
     return;
   }
 
   if (!last_swap_ack_time_.is_null()) {
-    const base::TimeDelta swap_delta = swap_ack_time - last_swap_ack_time_;
-    if (swap_delta >= kMinBlockingInterval &&
-        swap_delta <= kMaxBlockingInterval) {
-      recent_unsupported_deltas_.clear();
-      recent_swap_deltas_.push_back(swap_delta);
-      if (recent_swap_deltas_.size() > kCadenceWindowSize) {
-        recent_swap_deltas_.pop_front();
+    const base::TimeDelta inter_swap_delta =
+        swap_ack_time - last_swap_ack_time_;
+    const base::TimeDelta per_vsync_inter_swap =
+        inter_swap_delta / swap_interval_;
+    // Only sample intervals where the GPU thread spent most of the inter-swap
+    // period blocked in draw/dequeueBuffer or eglSwapBuffers. That separates
+    // true hardware VSync back-pressure (24-60 Hz) from source-limited overlays
+    // (such as 30 fps video+UI on a 60 Hz TV) and idle gaps without discarding
+    // valid samples already collected during brief navigation bursts.
+    const bool in_cadence_range =
+        inter_swap_delta >= kMinSteadyCadenceInterval &&
+        inter_swap_delta <= kMaxSteadyCadenceInterval * swap_interval_;
+    const bool is_backpressured =
+        in_cadence_range && gpu_busy_time.is_positive() &&
+        gpu_busy_time.InMicroseconds() * 100 >=
+            inter_swap_delta.InMicroseconds() * kMinBackpressureBusyPercent;
+
+    if (per_vsync_inter_swap < kMinBlockingInterval) {
+      // On 24/25/30 Hz multi-buffered Wayland-EGL surfaces, two swaps can finish
+      // ~8-14 ms apart after a VSync release. Preserve the preceding VSync
+      // anchor across a single fast swap so the next stalled swap measures the
+      // full hardware VSync period, while clearing on >= 2 consecutive fast
+      // swaps so high-refresh displays (90/120 Hz) still record unsupported
+      // fast cadences accurately.
+      ++consecutive_fast_swaps_;
+      if (consecutive_fast_swaps_ >= 2) {
+        last_blocking_swap_ack_time_ = base::TimeTicks();
       }
-      if (const std::optional<base::TimeDelta> median =
-              TryComputeSteadyMedian(recent_swap_deltas_)) {
-        cadence_unsupported_ = false;
-        estimated_vsync_interval_ = (*median >= k50HzThreshold)
-                                        ? base::Milliseconds(20)
-                                        : (base::Seconds(1) / 60);
+      if (is_backpressured) {
+        recent_unsupported_deltas_.push_back(per_vsync_inter_swap);
+        if (recent_unsupported_deltas_.size() > kCadenceWindowSize) {
+          recent_unsupported_deltas_.pop_front();
+        }
+        if (TryComputeSteadyCadence(recent_unsupported_deltas_).has_value()) {
+          recent_swap_deltas_.clear();
+          cadence_unsupported_ = true;
+          estimated_vsync_interval_ = base::TimeDelta();
+          last_presented_timestamp_ = base::TimeTicks();
+          CancelDeferredCheck();
+        }
       }
-    } else if (swap_delta >= kMinSteadyCadenceInterval &&
-               swap_delta <= kMaxSteadyCadenceInterval) {
-      // A steady blocking swap cadence outside [50, 60] Hz (for example 24/25/
-      // 30 Hz output or swap-interval >= 2) would be mispaced at 60 Hz without
-      // an authoritative display interval. Disable deferral until cadence
-      // returns to 50/60 Hz or an authoritative interval is supplied.
-      recent_swap_deltas_.clear();
-      recent_unsupported_deltas_.push_back(swap_delta);
-      if (recent_unsupported_deltas_.size() > kCadenceWindowSize) {
-        recent_unsupported_deltas_.pop_front();
-      }
-      if (TryComputeSteadyMedian(recent_unsupported_deltas_).has_value()) {
-        cadence_unsupported_ = true;
-        estimated_vsync_interval_ = base::TimeDelta();
-        last_presented_timestamp_ = base::TimeTicks();
-        CancelDeferredCheck();
+    } else if (is_backpressured) {
+      const base::TimeDelta blocking_delta =
+          last_blocking_swap_ack_time_.is_null()
+              ? inter_swap_delta
+              : (swap_ack_time - last_blocking_swap_ack_time_);
+      const base::TimeDelta per_vsync_delta = blocking_delta / swap_interval_;
+      consecutive_fast_swaps_ = 0;
+      last_blocking_swap_ack_time_ = swap_ack_time;
+      if (per_vsync_delta >= kMinBlockingInterval &&
+          per_vsync_delta <= kMaxBlockingInterval) {
+        recent_unsupported_deltas_.clear();
+        recent_swap_deltas_.push_back(per_vsync_delta);
+        if (recent_swap_deltas_.size() > kCadenceWindowSize) {
+          recent_swap_deltas_.pop_front();
+        }
+        if (const std::optional<base::TimeDelta> cadence =
+                TryComputeSteadyCadence(recent_swap_deltas_)) {
+          cadence_unsupported_ = false;
+          estimated_vsync_interval_ =
+              SnapToStandardVSyncInterval(*cadence) * swap_interval_;
+          ReclampDeferredCheckIfNeeded();
+        }
+      } else if (per_vsync_delta > kMaxBlockingInterval &&
+                 per_vsync_delta <= kMaxSteadyCadenceInterval) {
+        recent_unsupported_deltas_.push_back(per_vsync_delta);
+        if (recent_unsupported_deltas_.size() > kCadenceWindowSize) {
+          recent_unsupported_deltas_.pop_front();
+        }
+        if (TryComputeSteadyCadence(recent_unsupported_deltas_).has_value()) {
+          recent_swap_deltas_.clear();
+          cadence_unsupported_ = true;
+          estimated_vsync_interval_ = base::TimeDelta();
+          last_presented_timestamp_ = base::TimeTicks();
+          CancelDeferredCheck();
+        }
       }
     } else {
-      recent_swap_deltas_.clear();
-      recent_unsupported_deltas_.clear();
+      consecutive_fast_swaps_ = 0;
+      // If the very first post-idle frame blocked directly on VSync for a full
+      // blocking period despite a preceding idle gap, anchor it for the next
+      // VSync without pushing the idle gap as a delta. Otherwise reset.
+      if (gpu_busy_time >= kMinBlockingInterval * swap_interval_ &&
+          inter_swap_delta <= kMaxSteadyCadenceInterval * swap_interval_) {
+        last_blocking_swap_ack_time_ = swap_ack_time;
+      } else {
+        last_blocking_swap_ack_time_ = base::TimeTicks();
+      }
     }
   }
   last_swap_ack_time_ = swap_ack_time;
@@ -126,6 +225,8 @@ void CobaltBufferedPresentationPacer::ObserveSwapAck(
 void CobaltBufferedPresentationPacer::ResetOnMakeCurrent() {
   CancelDeferredCheck();
   last_swap_ack_time_ = base::TimeTicks();
+  last_blocking_swap_ack_time_ = base::TimeTicks();
+  consecutive_fast_swaps_ = 0;
   recent_swap_deltas_.clear();
   recent_unsupported_deltas_.clear();
   estimated_vsync_interval_ = base::TimeDelta();
@@ -210,12 +311,26 @@ base::TimeTicks CobaltBufferedPresentationPacer::CurrentTimeTicks() const {
 base::TimeDelta CobaltBufferedPresentationPacer::EffectiveNominalVSyncInterval()
     const {
   if (!authoritative_vsync_interval_.is_zero()) {
-    return authoritative_vsync_interval_;
+    return authoritative_vsync_interval_ * swap_interval_;
   }
   if (!estimated_vsync_interval_.is_zero()) {
     return estimated_vsync_interval_;
   }
-  return base::Seconds(1) / 60;
+  return (base::Seconds(1) / 60) * swap_interval_;
+}
+
+void CobaltBufferedPresentationPacer::ReclampDeferredCheckIfNeeded() {
+  if (!IsDeferredCheckRunning() || last_presented_timestamp_.is_null() ||
+      !deferred_callback_) {
+    return;
+  }
+  const base::TimeTicks new_target =
+      last_presented_timestamp_ + EffectiveNominalVSyncInterval();
+  if (new_target < deferred_target_time_) {
+    base::OnceClosure callback = std::move(deferred_callback_);
+    CancelDeferredCheck();
+    ScheduleDeferredCheck(new_target, std::move(callback));
+  }
 }
 
 void CobaltBufferedPresentationPacer::SetClockAndTaskRunnerForTesting(
