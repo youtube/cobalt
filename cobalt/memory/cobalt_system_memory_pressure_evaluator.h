@@ -52,8 +52,8 @@ inline constexpr char kProcessMemoryBudgetMB[] = "process-memory-budget-mb";
 //      override is present.
 //
 // Lifetime and Ownership:
-// Owned by memory_pressure::MultiSourceMemoryPressureMonitor via
-// SetSystemEvaluator() (which in turn is owned by CobaltBrowserMainParts).
+// Owned by CobaltBrowserMainParts, which resets it in PostMainMessageLoopRun()
+// before BrowserMainLoop resets MultiSourceMemoryPressureMonitor.
 // Its lifetime matches that of the browser process.
 //
 // Threading Model:
@@ -122,7 +122,7 @@ class CobaltSystemMemoryPressureEvaluator
   // Resolves the baseline process memory budget in bytes based on command-line
   // switches or device hardware RAM tiering. If total_physical_memory_bytes is
   // 0, it queries SbSystemGetTotalCPUMemory() (falling back to
-  // base::SysInfo::AmountOfPhysicalMemory()).
+  // base::SysInfo::AmountOfActualPhysicalMemoryMB()).
   static uint64_t ResolveProcessMemoryBudget(
       uint64_t total_physical_memory_bytes = 0);
 

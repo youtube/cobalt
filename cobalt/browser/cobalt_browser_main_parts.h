@@ -51,6 +51,12 @@ class FilePath;
 
 namespace cobalt {
 
+#if BUILDFLAG(IS_STARBOARD)
+namespace memory {
+class CobaltSystemMemoryPressureEvaluator;
+}  // namespace memory
+#endif  // BUILDFLAG(IS_STARBOARD)
+
 class CobaltContentBrowserClient;
 class CobaltMetricsServiceClient;
 class CobaltMetricsServicesManagerClient;
@@ -92,7 +98,7 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
   CobaltBrowserMainParts(const CobaltBrowserMainParts&) = delete;
   CobaltBrowserMainParts& operator=(const CobaltBrowserMainParts&) = delete;
 
-  ~CobaltBrowserMainParts() override = default;
+  ~CobaltBrowserMainParts() override;
 
   // ShellBrowserMainParts overrides.
   int PreEarlyInitialization() override;
@@ -131,6 +137,11 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
 
   bool migration_finished_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
   base::OnceClosure pending_task_ GUARDED_BY_CONTEXT(sequence_checker_);
+
+#if BUILDFLAG(IS_STARBOARD)
+  std::unique_ptr<cobalt::memory::CobaltSystemMemoryPressureEvaluator>
+      memory_pressure_evaluator_;
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   base::WeakPtrFactory<CobaltBrowserMainParts> weak_ptr_factory_{this};
 };
