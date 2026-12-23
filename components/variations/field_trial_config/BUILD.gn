@@ -7,11 +7,20 @@ action("field_trial_testing_config_action") {
   visibility = [ ":field_trial_config" ]
   script = "//tools/variations/fieldtrial_to_struct.py"
 
+<<<<<<< ours
   source = "//testing/variations/fieldtrial_testing_config.json"
   inputs = JSON_TO_STRUCT_FILES + [
              source,
              "field_trial_testing_config_schema.json",
            ]
+=======
+  if (is_cobalt) {
+    source = "//cobalt/testing/variations/fieldtrial_testing_config.json"
+  } else {
+    source = "//testing/variations/fieldtrial_testing_config.json"
+  }
+  inputs = JSON_TO_STRUCT_FILES + [ source ]
+>>>>>>> theirs
   out_name = "fieldtrial_testing_config"
   outputs = [
     "$target_gen_dir/$out_name.cc",

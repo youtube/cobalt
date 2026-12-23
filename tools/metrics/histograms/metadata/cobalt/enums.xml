@@ -103,13 +103,18 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="37" label="PlatformErrorRaised"/>
 </enum>
 
+<!-- LINT.IfChange(FinchConfigOutcome) -->
+
 <enum name="FinchConfigOutcome">
   <int value="0" label="Regular config loaded"/>
   <int value="1" label="Safe config loaded"/>
   <int value="2" label="Empty config loaded due to crash streak"/>
   <int value="3" label="Empty config loaded due to expiration"/>
   <int value="4" label="Empty config loaded due to rollback"/>
+  <int value="5" label="Field trial testing config applied"/>
 </enum>
+
+<!-- LINT.ThenChange(//cobalt/browser/experiments/experiment_config_manager.h:FinchConfigOutcome) -->
 
 <enum name="GpuMemoryAblationResult">
   <int value="0" label="Success"/>
