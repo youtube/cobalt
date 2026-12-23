@@ -26,13 +26,12 @@
 #include <string>
 #include <vector>
 
-#include "starboard/android/shared/decode_target.h"
+#include "starboard/android/shared/decode_target_manager.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/max_media_codec_output_buffers_lookup_table.h"
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
 #include "starboard/android/shared/video_frame_tracker.h"
-#include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/ref_counted.h"
@@ -84,7 +83,6 @@ inline bool IsAndroidVideoDecoderImprovementEnabled(
 
 class MediaCodecVideoDecoder : public VideoDecoder,
                                public MediaCodecDecoder::Host,
-                               public VideoSurfaceTextureBridge::Host,
                                private JobQueue::JobOwner,
                                private VideoSurfaceHolder {
  public:
@@ -187,10 +185,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void ResetForTeardown() override;
   SbDecodeTarget GetCurrentDecodeTarget() override;
 
-  void UpdateDecodeTargetSizeAndContentRegion_Locked();
   void SetPlaybackRate(double playback_rate);
 
-  void OnFrameAvailable() override;
   void OnSurfaceDestroyed() override;
 
  private:
@@ -318,22 +314,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   std::atomic_bool tunnel_mode_first_frame_rendered_{false};
   std::atomic_int tunnel_mode_prerolled_frames_{0};
 
-  // Since GetCurrentDecodeTarget() needs to be called from an arbitrary thread
-  // to obtain the current decode target (which ultimately ends up being a
-  // copy of |decode_target_|), we need to safe-guard access to |decode_target_|
-  // and we do so through this mutex.
-  std::mutex decode_target_mutex_;
-
-  // If decode-to-texture is enabled, then we store the decode target texture
-  // inside of this |decode_target_| member.
-  DecodeTarget* decode_target_ = nullptr;
-
-  // The size infos of the frames in use, i.e. the frames being displayed, and
-  // the frames recently decoded frames and pending display.
-  // They are the same at most of the time, but they can be different when there
-  // is a format change. For example, when the newly decoded frames are at
-  // 1080p, and the frames being played are still at 480p.
-  std::vector<FrameSize> frame_sizes_;
+  // Non-null only in decode-to-texture mode.
+  const std::unique_ptr<DecodeTargetManager> decode_target_manager_;
 
   double playback_rate_ = 1.0;
 
@@ -359,10 +341,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   bool is_flushed_ = false;
 
   int input_buffer_written_ = 0;
-  bool first_texture_received_ = false;
   bool end_of_stream_written_ = false;
   volatile int64_t first_buffer_timestamp_;  // microseconds
-  std::atomic_bool has_new_texture_available_{false};
   // Set when the first frame is drawn, or when the surface is hidden on
   // teardown, so that the surface is shown at most once per decoder.
   std::atomic_bool has_drawn_first_frame_{false};
@@ -425,8 +405,6 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       const TunnelModeConfig& tunnel_mode_config,
       const PipelineConfig& pipeline_config,
       const PlatformOptions& platform_options);
-
-  const std::unique_ptr<VideoSurfaceTextureBridge> surface_texture_bridge_;
 };
 
 }  // namespace starboard
