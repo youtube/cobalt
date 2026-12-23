@@ -14,6 +14,7 @@
 
 #include "cobalt/wasm/host/core/wasm_env.h"
 
+#include <inttypes.h>
 #include <stddef.h>
 
 #include <utility>
@@ -22,6 +23,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/strings/stringprintf.h"
 
 namespace cobalt::wasm {
 
@@ -52,13 +54,17 @@ WasmEnv::~WasmEnv() {
   Shutdown();
 }
 
-void WasmEnv::Fault() {
+void WasmEnv::Fault(std::string message) {
   DCHECK(IsOnInstanceThread());
   if (is_dead_) {
     return;
   }
+  LOG(ERROR) << "wasm: fault: " << message;
+  // A fault is a guest bug, and the guest is first-party code: builds with
+  // DCHECKs stop here.
+  DCHECK(false);
   is_dead_ = true;
-  DCHECK(current_ == this);
+  fault_message_ = std::move(message);
   current_ = nullptr;
   weak_factory_.InvalidateWeakPtrs();
   pending_payload_write_.Reset();
@@ -69,12 +75,10 @@ void WasmEnv::Fault() {
 }
 
 void WasmEnv::FaultOutOfBounds(uint32_t address, uint64_t size) {
-  LOG(ERROR) << "wasm: the guest gave an address outside its memory: address "
-             << address << ", size " << size << ", memory size "
-             << guest_memory_.bytes.size() << ".";
-  // A guest bug: a guest built with the generated binding never does this.
-  DCHECK(false);
-  Fault();
+  Fault(base::StringPrintf(
+      "the guest gave an address outside its memory: address %u, size %" PRIu64
+      ", memory size %zu",
+      address, size, guest_memory_.bytes.size()));
 }
 
 void WasmEnv::Shutdown() {
@@ -108,7 +112,8 @@ uint32_t WasmEnv::AddResource(std::unique_ptr<WasmResource> resource) {
     free_resource_slots_.pop_back();
   } else {
     if (resource_slots_.size() > 0xFFFF) {
-      Fault();  // Slot index is 16 bits.
+      // Slot index is 16 bits.
+      Fault("the instance has 65,536 resources, and the guest added one more");
       return 0;
     }
     index = static_cast<uint16_t>(resource_slots_.size());
@@ -170,9 +175,15 @@ void WasmEnv::KeepPayloadForTake(size_t size, PayloadWriteCallback write) {
 bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
   // Payloads must be 8-byte aligned for all wire types.
   DCHECK(dst % 8 == 0);
-  if (!pending_payload_write_ || size != pending_payload_size_ ||
-      (capacity != 0 && capacity < size)) {
-    Fault();
+  if (!pending_payload_write_) {
+    Fault("the guest called take() with no payload waiting");
+    return false;
+  }
+  if (size != pending_payload_size_ || (capacity != 0 && capacity < size)) {
+    Fault(base::StringPrintf(
+        "the guest called take() with size %u and capacity %u for a payload "
+        "of %u bytes",
+        size, capacity, pending_payload_size_));
     return false;
   }
   // Validate the full registered buffer now so subsequent direct writes
