@@ -1622,6 +1622,78 @@ bool GpuImageDecodeCache::HasCachedImageForDraw(
   const auto& registry = CobaltInProcessImageRegistry::GetInstance();
   return !registry.IsActive() || registry.Contains(*transfer_cache_id);
 }
+
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+GpuImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& draw_image) const {
+  if (!use_transfer_cache_ || !UseCacheForDrawImage(draw_image) ||
+      SkipImage(draw_image)) {
+    return std::nullopt;
+  }
+
+  DirectPictureImageBinding binding;
+  int upload_scale_mip_level = 0;
+  {
+    base::AutoLock lock(lock_);
+    const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+    const ImageData* image_data = nullptr;
+    auto found_in_use = in_use_cache_.find(cache_key);
+    if (found_in_use != in_use_cache_.end()) {
+      image_data = found_in_use->second.image_data.get();
+    } else {
+      auto found_persistent = persistent_cache_.Peek(draw_image.frame_key());
+      if (found_persistent != persistent_cache_.end() &&
+          IsCompatible(found_persistent->second.get(), draw_image)) {
+        image_data = found_persistent->second.get();
+      }
+    }
+    if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+        !image_data->HasUploadedData() ||
+        !image_data->upload.transfer_cache_id().has_value()) {
+      return std::nullopt;
+    }
+    binding.transfer_cache_id = *image_data->upload.transfer_cache_id();
+    upload_scale_mip_level = image_data->upload_scale_mip_level;
+  }
+  if (!CobaltInProcessImageRegistry::GetInstance().Contains(
+          binding.transfer_cache_id)) {
+    return std::nullopt;
+  }
+
+  binding.scale_adjustment = CalculateScaleFactorForMipLevel(
+      draw_image, AuxImage::kDefault, upload_scale_mip_level);
+  binding.filter_quality = CalculateDesiredFilterQuality(draw_image);
+  return binding;
+}
+
+std::optional<uint32_t> GpuImageDecodeCache::GetPendingTransferCacheUploadId(
+    const DrawImage& draw_image) const {
+  const auto& registry = CobaltInProcessImageRegistry::GetInstance();
+  if (!use_transfer_cache_ || !registry.IsActive() ||
+      !UseCacheForDrawImage(draw_image) || SkipImage(draw_image)) {
+    return std::nullopt;
+  }
+
+  std::optional<uint32_t> transfer_cache_id;
+  {
+    base::AutoLock lock(lock_);
+    const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+    auto found_in_use = in_use_cache_.find(cache_key);
+    if (found_in_use == in_use_cache_.end()) {
+      return std::nullopt;
+    }
+    const ImageData* image_data = found_in_use->second.image_data.get();
+    if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+        !image_data->HasUploadedData()) {
+      return std::nullopt;
+    }
+    transfer_cache_id = image_data->upload.transfer_cache_id();
+  }
+  if (!transfer_cache_id.has_value() || registry.Contains(*transfer_cache_id)) {
+    return std::nullopt;
+  }
+  return transfer_cache_id;
+}
 #endif  // BUILDFLAG(IS_COBALT)
 
 DecodedDrawImage GpuImageDecodeCache::GetDecodedImageForDraw(

@@ -32,6 +32,29 @@
 
 namespace cc {
 
+#if BUILDFLAG(IS_COBALT)
+bool PictureLayerTilingClient::IsSingleTileVisibleInterestAreaEnabled() const {
+  return false;
+}
+
+bool PictureLayerTilingClient::IsSingleTileVisibleOnlyEnabled() const {
+  return false;
+}
+
+bool PictureLayerTilingClient::IsDirectPictureQuadModeEnabled() const {
+  return false;
+}
+
+bool PictureLayerTilingClient::ShouldCacheTileInTexture() const {
+  return true;
+}
+
+gfx::Rect PictureLayerTilingClient::GetAnimatedTargetVisibleRectInLayerSpace()
+    const {
+  return gfx::Rect();
+}
+#endif
+
 PictureLayerTiling::PictureLayerTiling(
     WhichTree tree,
     const gfx::AxisTransform2d& raster_transform,
@@ -47,6 +70,10 @@ PictureLayerTiling::PictureLayerTiling(
       min_preraster_distance_(min_preraster_distance),
       max_preraster_distance_(max_preraster_distance),
       can_use_lcd_text_(can_use_lcd_text) {
+#if BUILDFLAG(IS_COBALT)
+  single_tile_visible_interest_area_ =
+      client->IsSingleTileVisibleInterestAreaEnabled();
+#endif  // BUILDFLAG(IS_COBALT)
   DCHECK(!raster_source->IsSolidColor());
   DCHECK_GE(raster_transform.translation().x(), 0.f);
   DCHECK_LT(raster_transform.translation().x(), 1.f);
@@ -70,6 +97,12 @@ PictureLayerTiling::PictureLayerTiling(
       << " Raster transform: " << raster_transform_.ToString();
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsDirectPictureQuadModeEnabled()) {
+    is_caching_in_texture_ = client_->ShouldCacheTileInTexture();
+  }
+#endif
+
   gfx::Rect tiling_rect = ComputeTilingRect();
   SetTilingRect(tiling_rect);
   tiling_data_.SetMaxTextureSize(
@@ -77,6 +110,33 @@ PictureLayerTiling::PictureLayerTiling(
 }
 
 PictureLayerTiling::~PictureLayerTiling() = default;
+
+#if BUILDFLAG(IS_COBALT)
+void PictureLayerTiling::SetIsCachingInTexture(bool caching_in_texture) {
+  if (is_caching_in_texture_ == caching_in_texture) {
+    return;
+  }
+  is_caching_in_texture_ = caching_in_texture;
+  if (is_caching_in_texture_) {
+    for (auto& [index, tile] : tiles_) {
+      if (tile->draw_info().mode() == TileDrawInfo::PICTURE_QUAD_MODE) {
+        tile->draw_info().set_needs_resource_raster();
+      }
+    }
+  }
+  all_tiles_done_ = false;
+}
+
+bool PictureLayerTiling::IsTileInVisibleOrPendingVisibleRect(
+    const Tile* tile) const {
+  gfx::Rect tile_bounds =
+      tiling_data_.TileBounds(tile->tiling_i_index(), tile->tiling_j_index());
+  return current_visible_rect_.Intersects(tile_bounds) ||
+         pending_visible_rect().Intersects(tile_bounds) ||
+         (single_tile_visible_interest_area_ &&
+          current_animated_target_rect_.Intersects(tile_bounds));
+}
+#endif
 
 Tile* PictureLayerTiling::CreateTile(const Tile::CreateInfo& info) {
   const int i = info.tiling_i_index;
@@ -92,6 +152,12 @@ Tile* PictureLayerTiling::CreateTile(const Tile::CreateInfo& info) {
 
   std::unique_ptr<Tile> tile = client_->CreateTile(info);
   Tile* tile_ptr = tile.get();
+#if BUILDFLAG(IS_COBALT)
+  if (tile_ptr && client_->IsDirectPictureQuadModeEnabled() &&
+      !is_caching_in_texture_) {
+    tile_ptr->draw_info().set_use_picture_quad();
+  }
+#endif
   tiles_[index] = std::move(tile);
   return tile_ptr;
 }
@@ -140,6 +206,13 @@ void PictureLayerTiling::CreateMissingTilesInLiveTilesRect() {
 void PictureLayerTiling::TakeTilesAndPropertiesFrom(
     PictureLayerTiling* pending_twin,
     const Region& layer_invalidation) {
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsDirectPictureQuadModeEnabled()) {
+    SetIsCachingInTexture(pending_twin->is_caching_in_texture_);
+  } else if (!is_caching_in_texture_) {
+    SetIsCachingInTexture(true);
+  }
+#endif
   SetRasterSourceAndResize(pending_twin->raster_source_);
 
   RemoveTilesInRegion(layer_invalidation, false /* recreate tiles */);
@@ -165,6 +238,23 @@ void PictureLayerTiling::TakeTilesAndPropertiesFrom(
   if (all_tiles_done_ && !pending_twin->all_tiles_done_) {
     all_tiles_done_ = false;
   }
+#if BUILDFLAG(IS_COBALT)
+  // Keep `is_caching_in_texture_` as copied from `pending_twin` above: during
+  // activation `LayerImpl::PushPropertiesTo()` does not copy
+  // `draw_properties_`, so a newly created or previously offscreen active layer
+  // still has an empty `visible_layer_rect()` until `UpdateDrawProperties()`
+  // runs. Re-querying `ShouldCacheTileInTexture()` here would flip the tiling
+  // out of texture mode and let `CheckIfMoreTilesNeedToBePrepared()` evict the
+  // freshly rasterized tile before `PrepareToDraw()` flips it back.
+  ComputeTilePriorityRects(
+      pending_twin->current_visible_rect_in_layer_space_,
+      pending_twin->current_skewport_rect_in_layer_space_,
+      pending_twin->current_soon_border_rect_in_layer_space_,
+      pending_twin->current_eventually_rect_in_layer_space_,
+      pending_twin->current_content_to_screen_scale_ * contents_scale_key(),
+      pending_twin->current_occlusion_in_layer_space_,
+      /*update_caching_in_texture=*/false);
+#else
   ComputeTilePriorityRects(
       pending_twin->current_visible_rect_in_layer_space_,
       pending_twin->current_skewport_rect_in_layer_space_,
@@ -172,6 +262,7 @@ void PictureLayerTiling::TakeTilesAndPropertiesFrom(
       pending_twin->current_eventually_rect_in_layer_space_,
       pending_twin->current_content_to_screen_scale_ * contents_scale_key(),
       pending_twin->current_occlusion_in_layer_space_);
+#endif  // BUILDFLAG(IS_COBALT)
 
   DCHECK(pending_twin->tiles_.empty());
   pending_twin->all_tiles_done_ = true;
@@ -384,6 +475,13 @@ bool PictureLayerTiling::ShouldCreateTileAt(
       raster_transform() != active_twin->raster_transform())
     return true;
 
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsDirectPictureQuadModeEnabled() && is_caching_in_texture_ &&
+      !active_twin->is_caching_in_texture_) {
+    return true;
+  }
+#endif
+
   // If the active tree can't create a tile, because of its raster source, then
   // the pending tree should create one.
   if (!active_twin->raster_source()->IntersectsRect(
@@ -466,9 +564,22 @@ void PictureLayerTiling::Reset() {
 #if BUILDFLAG(IS_COBALT)
   skewport_lookahead_allowed_ = false;
   was_using_skewport_lookahead_ = false;
+  animated_target_rect_in_layer_space_ = gfx::Rect();
+  current_animated_target_rect_ = gfx::Rect();
+  has_cached_animated_target_rect_in_layer_space_ = false;
 #endif  // BUILDFLAG(IS_COBALT)
 }
 
+#if BUILDFLAG(IS_COBALT)
+void PictureLayerTiling::ComputeTilePriorityRects(
+    const gfx::Rect& visible_rect_in_layer_space,
+    const gfx::Rect& skewport_rect_in_layer_space,
+    const gfx::Rect& soon_border_rect_in_layer_space,
+    const gfx::Rect& eventually_rect_in_layer_space,
+    float ideal_contents_scale,
+    const Occlusion& occlusion_in_layer_space,
+    bool update_caching_in_texture) {
+#else
 void PictureLayerTiling::ComputeTilePriorityRects(
     const gfx::Rect& visible_rect_in_layer_space,
     const gfx::Rect& skewport_rect_in_layer_space,
@@ -476,6 +587,7 @@ void PictureLayerTiling::ComputeTilePriorityRects(
     const gfx::Rect& eventually_rect_in_layer_space,
     float ideal_contents_scale,
     const Occlusion& occlusion_in_layer_space) {
+#endif  // BUILDFLAG(IS_COBALT)
   // If we have, or had occlusions, mark the tiles as 'not done' to ensure that
   // we reiterate the tiles for rasterization.
   if (occlusion_in_layer_space.HasOcclusion() ||
@@ -499,6 +611,29 @@ void PictureLayerTiling::ComputeTilePriorityRects(
   SetPriorityRect(eventually_rect_in_layer_space, EVENTUALLY_RECT,
                   /*evicts_tiles=*/true);
 
+#if BUILDFLAG(IS_COBALT)
+  if (update_caching_in_texture) {
+    if (client_->IsDirectPictureQuadModeEnabled()) {
+      const bool target_cache_in_texture = client_->ShouldCacheTileInTexture();
+      const PictureLayerTiling* active_twin =
+          tree_ == PENDING_TREE ? client_->GetPendingOrActiveTwinTiling(this)
+                                : nullptr;
+      const bool twin_needs_texture_tiles =
+          active_twin && target_cache_in_texture &&
+          !active_twin->is_caching_in_texture_;
+      if (target_cache_in_texture != is_caching_in_texture_) {
+        SetIsCachingInTexture(target_cache_in_texture);
+      }
+      if (twin_needs_texture_tiles && tiles_.empty()) {
+        live_tiles_rect_ = gfx::Rect();
+        all_tiles_done_ = false;
+      }
+    } else if (!is_caching_in_texture_) {
+      SetIsCachingInTexture(true);
+    }
+  }
+#endif
+
   // Note that we use the largest skewport extent from the viewport as the
   // "skewport extent". Also note that this math can't produce negative numbers,
   // since skewport.Contains(visible_rect) is always true.
@@ -512,6 +647,45 @@ void PictureLayerTiling::ComputeTilePriorityRects(
 
   gfx::Rect live_tiles_rect;
 #if BUILDFLAG(IS_COBALT)
+  if (client_->IsSingleTileVisibleInterestAreaEnabled()) {
+    gfx::Rect interest_rect = current_visible_rect_;
+    if (!client_->IsSingleTileVisibleOnlyEnabled() &&
+        !interest_rect.IsEmpty()) {
+      // Content-pixel margin retained around the visible rect when
+      // single_tile_visible_only is disabled (one standard 256 px tile width,
+      // clamped to current_eventually_rect_).
+      constexpr int kSingleModeInterestPadding = 256;
+      interest_rect.Inset(-kSingleModeInterestPadding);
+      interest_rect.Intersect(current_eventually_rect_);
+    }
+    interest_rect.Intersect(tiling_rect());
+    const gfx::Rect target_layer_rect =
+        has_cached_animated_target_rect_in_layer_space_
+            ? animated_target_rect_in_layer_space_
+            : client_->GetAnimatedTargetVisibleRectInLayerSpace();
+    has_cached_animated_target_rect_in_layer_space_ = false;
+    gfx::Rect animated_target_rect =
+        EnclosingContentsRectFromLayerRect(target_layer_rect);
+    animated_target_rect.Intersect(tiling_rect());
+    current_animated_target_rect_ = animated_target_rect;
+    if (!animated_target_rect.IsEmpty()) {
+      interest_rect.Union(animated_target_rect);
+      if (!current_skewport_rect_.Contains(animated_target_rect)) {
+        gfx::Rect expanded_skewport = skewport_rect_in_layer_space;
+        expanded_skewport.Union(target_layer_rect);
+        SetPriorityRect(expanded_skewport, SKEWPORT_RECT);
+      }
+    }
+    if (!interest_rect.IsEmpty()) {
+      live_tiles_rect = interest_rect;
+    } else {
+      all_tiles_done_ = true;
+    }
+    SetLiveTilesRect(live_tiles_rect);
+    return;
+  }
+  current_animated_target_rect_ = gfx::Rect();
+
   // Do not gate on `client_->HasValidTilePriorities()` here: during
   // `ActivateSyncTree()` -> `TakeTilesAndPropertiesFrom()`, a newly created or
   // previously undrawn active layer still has `HasValidTilePriorities() ==
@@ -662,6 +836,17 @@ void PictureLayerTiling::SetLiveTilesRect(
     VerifyTiles();
     return;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  if (client_->IsSingleTileVisibleInterestAreaEnabled() &&
+      !live_tiles_rect_.IsEmpty()) {
+    for (TilingData::DifferenceIterator iter(&tiling_data_, live_tiles_rect_,
+                                             new_live_tiles_rect);
+         iter; ++iter) {
+      TakeTileAt(iter.index_x(), iter.index_y());
+    }
+  }
+#endif
 
   // Iterate to allocate new tiles for all regions with newly exposed area.
   for (TilingData::DifferenceIterator iter(&tiling_data_, new_live_tiles_rect,
@@ -849,8 +1034,17 @@ bool PictureLayerTiling::UsesSkewportLookahead() const {
              TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM;
 }
 
+bool PictureLayerTiling::UsesDirectAnimatedTargetLookahead() const {
+  return single_tile_visible_interest_area_ &&
+         !current_animated_target_rect_.IsEmpty() &&
+         resolution_ == HIGH_RESOLUTION && client_->HasValidTilePriorities() &&
+         client_->global_tile_state().memory_limit_policy ==
+             TileMemoryLimitPolicy::ALLOW_ABSOLUTE_MINIMUM;
+}
+
 bool PictureLayerTiling::IsSkewportLookaheadTile(const Tile* tile) const {
-  if (!UsesSkewportLookahead() || !has_skewport_rect_tiles_) {
+  if ((!UsesSkewportLookahead() && !UsesDirectAnimatedTargetLookahead()) ||
+      !has_skewport_rect_tiles_) {
     return false;
   }
   gfx::Rect tile_bounds =
@@ -890,7 +1084,8 @@ TilePriority PictureLayerTiling::ComputePriorityForTile(
       // skewport tiles during active 2D translation animations to NOW with
       // distance > 0 schedules them strictly behind visible tiles without
       // blocking activation/draw or evicting cached tiles.
-      if (UsesSkewportLookahead() && !is_tile_occluded) {
+      if ((UsesSkewportLookahead() || UsesDirectAnimatedTargetLookahead()) &&
+          !is_tile_occluded) {
         priority_bin = TilePriority::NOW;
         break;
       }

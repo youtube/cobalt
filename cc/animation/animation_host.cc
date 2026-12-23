@@ -16,6 +16,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/trace_event/trace_event.h"
 #include "base/trace_event/traced_value.h"
+#include "build/build_config.h"
 #include "cc/animation/animation.h"
 #include "cc/animation/animation_delegate.h"
 #include "cc/animation/animation_events.h"
@@ -743,6 +744,71 @@ float AnimationHost::MaximumScale(ElementId element_id,
   }
   return kInvalidScale;
 }
+
+#if BUILDFLAG(IS_COBALT)
+bool AnimationHost::GetTransformAnimationTarget(
+    ElementId element_id,
+    ElementListType list_type,
+    gfx::Transform* out_target_transform) const {
+  if (!element_id) {
+    return false;
+  }
+  if (const auto* element_animations =
+          GetElementAnimationsForElementId(element_id)) {
+    if (element_animations->GetTransformAnimationTarget(
+            element_id, list_type, out_target_transform)) {
+      return true;
+    }
+  }
+  // In Blink property trees, Animations attach to ElementAnimations using the
+  // kPrimaryEffect ElementId while TransformNode carries the per-property
+  // kPrimaryTransform/kTranslate/kScale/kRotate ElementId stored on each
+  // KeyframeModel. Scan only ticking animations rather than the full map.
+  for (const auto& animation : ticking_animations_.Read(*this)) {
+    const KeyframeEffect* effect =
+        animation ? animation->keyframe_effect() : nullptr;
+    if (!effect || effect->element_id() == element_id) {
+      continue;
+    }
+    if (effect->GetTransformAnimationTarget(element_id, list_type,
+                                            out_target_transform)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool AnimationHost::HasOnlyInfiniteActiveAnimations(
+    ElementId element_id,
+    ElementListType list_type) const {
+  if (!element_id) {
+    return false;
+  }
+  bool has_finite = false;
+  bool has_infinite = false;
+  if (const auto* element_animations =
+          GetElementAnimationsForElementId(element_id)) {
+    element_animations->ClassifyActiveAnimations(element_id, list_type,
+                                                 &has_finite, &has_infinite);
+    if (has_finite) {
+      return false;
+    }
+  }
+  for (const auto& animation : ticking_animations_.Read(*this)) {
+    const KeyframeEffect* effect =
+        animation ? animation->keyframe_effect() : nullptr;
+    if (!effect || effect->element_id() == element_id) {
+      continue;
+    }
+    effect->ClassifyActiveAnimations(element_id, list_type, &has_finite,
+                                     &has_infinite);
+    if (has_finite) {
+      return false;
+    }
+  }
+  return has_infinite;
+}
+#endif
 
 bool AnimationHost::IsElementAnimating(ElementId element_id) const {
   const auto* element_animations = GetElementAnimationsForElementId(element_id);
