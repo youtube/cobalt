@@ -10,6 +10,7 @@
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_forward.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/metrics/frame_sequence_tracker_collection.h"
 #include "cc/scheduler/scheduler.h"
 #include "cc/trees/presentation_time_callback_buffer.h"
@@ -108,6 +109,12 @@ class LayerTreeHostImplClient {
   virtual void ReturnResource(viz::ReturnedResource returned_resource) {}
 
   virtual size_t CommitDurationSampleCountForTesting() const = 0;
+
+#if BUILDFLAG(IS_COBALT)
+  // Returns true when the compositor scheduler has a BeginMainFrame or commit
+  // in flight with the main thread.
+  virtual bool IsCommitPending() const = 0;
+#endif
 
  protected:
   virtual ~LayerTreeHostImplClient() = default;

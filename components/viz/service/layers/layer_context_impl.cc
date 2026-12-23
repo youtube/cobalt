@@ -1338,6 +1338,12 @@ size_t LayerContextImpl::CommitDurationSampleCountForTesting() const {
   return 0;
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool LayerContextImpl::IsCommitPending() const {
+  return false;
+}
+#endif
+
 void LayerContextImpl::ReturnResource(ReturnedResource returned_resource) {
   resources_to_return_.emplace_back(std::move(returned_resource));
 }

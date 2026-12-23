@@ -1038,6 +1038,13 @@ size_t ProxyImpl::CommitDurationSampleCountForTesting() const {
   return scheduler_->CommitDurationSampleCountForTesting();  // IN-TEST
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool ProxyImpl::IsCommitPending() const {
+  DCHECK(IsImplThread());
+  return scheduler_ && scheduler_->CommitPending();
+}
+#endif
+
 void ProxyImpl::SetRenderFrameObserver(
     std::unique_ptr<RenderFrameMetadataObserver> observer) {
   host_impl_->SetRenderFrameObserver(std::move(observer));

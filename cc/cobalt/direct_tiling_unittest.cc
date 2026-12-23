@@ -48,6 +48,7 @@
 #include "cc/paint/image_transfer_cache_entry.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/paint/paint_op_writer.h"
+#include "cc/scheduler/commit_earlyout_reason.h"
 #include "cc/test/animation_test_common.h"
 #include "cc/test/fake_impl_task_runner_provider.h"
 #include "cc/test/fake_layer_tree_frame_sink.h"
@@ -72,6 +73,7 @@
 #include "cc/tiles/tiling_set_raster_queue_all.h"
 #include "cc/tiles/tiling_set_raster_queue_required.h"
 #include "cc/trees/layer_tree_impl.h"
+#include "cc/trees/swap_promise.h"
 #include "components/viz/common/quads/draw_quad.h"
 #include "components/viz/common/quads/picture_draw_quad.h"
 #include "components/viz/common/surfaces/frame_sink_id.h"
@@ -3082,6 +3084,10 @@ class CobaltDirectPictureQuadDeferredTimerTest
     : public CobaltDirectPictureQuadCheckerTest {
  protected:
   void TearDown() override {
+    if (mock_task_runner_) {
+      mock_task_runner_->RunUntilIdle();
+    }
+    base::RunLoop().RunUntilIdle();
     CobaltDirectPictureQuadCheckerTest::TearDown();
     mock_task_runner_provider_.reset();
     mock_task_runner_.reset();
@@ -4217,6 +4223,469 @@ TEST_F(CobaltDirectPictureQuadModeTest,
   host_impl()->DidUpdateDirectPictureImages(PaintImageIdFlatSet{image_a_id});
   EXPECT_FALSE(layer_a->GetDamageRect().IsEmpty());
   EXPECT_TRUE(layer_b->GetDamageRect().IsEmpty());
+}
+
+// Verifies the user experience when the direct-tiling texture holdoff window
+// expires while a main-thread navigation commit is still in flight: holdoff
+// expiry is deferred so cached shelf textures stay pinned without a mid-commit
+// teardown redraw, an abort with another BeginMainFrame queued keeps holdoff
+// deferred, a final abort (next_bmf=false) defers flushing past
+// BeginMainFrameAborted() and reclaims VRAM once CommitPending clears, tree
+// activation flushes a deferred expiry cleanly, and an active visible video
+// layer still takes priority and evicts immediately even during a pending
+// commit.
+TEST_F(CobaltDirectPictureQuadHoldoffTest,
+       HoldoffExpiryDeferredWhileCommitPendingAndFlushedOnAbortAndActivate) {
+  const gfx::Size kViewportSize(1920, 1080);
+  const gfx::Size kShelfSize(1920, 300);
+  const gfx::Size kFocusSize(320, 180);
+
+  auto shelf_raster = CreateNonSolidRasterSource(kShelfSize);
+  auto focus_raster = CreateNonSolidRasterSource(kFocusSize);
+
+  SetupPendingTree(shelf_raster);
+  LayerTreeImpl* pending_tree = host_impl()->pending_tree();
+  pending_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  pending_tree->set_source_frame_number(1);
+  pending_layer()->SetBounds(kShelfSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+
+  auto* pending_focus =
+      AddLayer<FakePictureLayerImpl>(pending_tree, focus_raster);
+  pending_focus->SetBounds(kFocusSize);
+  pending_focus->SetDrawsContent(true);
+  pending_focus->set_gpu_raster_max_texture_size(kViewportSize);
+  const int focus_id = pending_focus->id();
+
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  CopyProperties(pending_layer(), pending_focus);
+  CreateTransformNode(pending_focus);
+  CreateEffectNode(pending_focus);
+
+  UpdateDrawProperties(pending_tree);
+  ActivateTree();
+
+  LayerTreeImpl* active_tree = host_impl()->active_tree();
+  active_tree->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  auto* focus_layer =
+      static_cast<FakePictureLayerImpl*>(active_tree->LayerById(focus_id));
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+  UpdateDrawProperties(active_tree);
+
+  ManagedMemoryPolicy policy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64);
+  host_impl()->SetMemoryPolicy(policy);
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  auto arm_holdoff = [&]() -> size_t {
+    TransformTree& transforms =
+        active_tree->property_trees()->transform_tree_mutable();
+    TransformNode* node = GetTransformNode(focus_layer);
+    node->has_potential_animation = true;
+    node->is_currently_animating = true;
+    transforms.set_needs_update(true);
+    active_tree->set_needs_update_draw_properties();
+    UpdateDrawProperties(active_tree);
+    host_impl()->PrepareTiles();
+    task_graph_runner()->RunTasksUntilIdleForTest();
+    host_impl()->tile_manager()->PrepareToDraw();
+
+    node = GetTransformNode(focus_layer);
+    node->has_potential_animation = false;
+    node->is_currently_animating = false;
+    transforms.set_needs_update(true);
+    active_tree->set_needs_update_draw_properties();
+    UpdateDrawProperties(active_tree);
+    host_impl()->PrepareTiles();
+    EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+    const size_t bytes = host_impl()->resource_pool()->memory_usage_bytes();
+    EXPECT_GT(bytes, 0u);
+    return bytes;
+  };
+
+  // 1. Holdoff expires while CommitPending is true: deferred, textures stay
+  // held, next_bmf=true abort is ignored, and next_bmf=false flushes only
+  // asynchronously after CommitPending clears.
+  const size_t burst_vram_bytes = arm_holdoff();
+  host_impl()->client()->set_is_commit_pending(true);
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(400));
+
+  EXPECT_TRUE(controller->is_holdoff_expiry_deferred_for_testing());
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(controller->ShouldHoldDirectPictureTilesInTexture(active_tree));
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(burst_vram_bytes,
+            host_impl()->resource_pool()->memory_usage_bytes());
+
+  host_impl()->BeginMainFrameAborted(
+      CommitEarlyOutReason::kFinishedNoUpdates, {},
+      viz::CreateBeginFrameArgsForTesting(BEGINFRAME_FROM_HERE, 0, 1,
+                                          holdoff_task_runner_->NowTicks()),
+      /*next_bmf=*/true, /*scroll_and_viewport_changes_synced=*/true);
+  EXPECT_FALSE(controller->is_post_abort_flush_armed_for_testing());
+  holdoff_task_runner_->RunUntilIdle();
+  EXPECT_TRUE(controller->is_holdoff_expiry_deferred_for_testing());
+  EXPECT_EQ(burst_vram_bytes,
+            host_impl()->resource_pool()->memory_usage_bytes());
+
+  host_impl()->BeginMainFrameAborted(
+      CommitEarlyOutReason::kFinishedNoUpdates, {},
+      viz::CreateBeginFrameArgsForTesting(BEGINFRAME_FROM_HERE, 0, 2,
+                                          holdoff_task_runner_->NowTicks()),
+      /*next_bmf=*/false, /*scroll_and_viewport_changes_synced=*/true);
+  // Flush must not run synchronously while CommitPending is still true.
+  EXPECT_TRUE(controller->is_post_abort_flush_armed_for_testing());
+  EXPECT_TRUE(controller->is_holdoff_expiry_deferred_for_testing());
+
+  host_impl()->client()->set_is_commit_pending(false);
+  holdoff_task_runner_->RunUntilIdle();
+  EXPECT_FALSE(controller->is_post_abort_flush_armed_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_expiry_deferred_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  EXPECT_FALSE(controller->ShouldHoldDirectPictureTilesInTexture(active_tree));
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 2. Pending commit activates after deferred holdoff expiry:
+  // OnActivateSyncTree flushes the expiry and reclaims VRAM cleanly.
+  arm_holdoff();
+  host_impl()->client()->set_is_commit_pending(true);
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(400));
+  ASSERT_TRUE(controller->is_holdoff_expiry_deferred_for_testing());
+
+  SetupPendingTree(shelf_raster);
+  host_impl()->pending_tree()->SetDeviceViewportRect(gfx::Rect(kViewportSize));
+  host_impl()->pending_tree()->set_source_frame_number(2);
+  host_impl()->client()->set_is_commit_pending(false);
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(kViewportSize);
+  focus_layer->set_gpu_raster_max_texture_size(kViewportSize);
+
+  EXPECT_FALSE(controller->is_holdoff_expiry_deferred_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+
+  // 3. Active visible video layer takes priority over commit-pending deferral
+  // and evicts holdoff textures immediately when the holdoff timer fires.
+  arm_holdoff();
+  host_impl()->client()->set_is_commit_pending(true);
+  SurfaceLayerImpl* active_video = AddLayer<SurfaceLayerImpl>(active_tree);
+  active_video->SetBounds(kViewportSize);
+  active_video->SetDrawsContent(true);
+  active_video->SetMayContainVideo(true);
+  const viz::SurfaceId video_surface_id(
+      viz::FrameSinkId(1, 7),
+      viz::LocalSurfaceId(1, base::UnguessableToken::Create()));
+  active_video->SetRange(viz::SurfaceRange(std::nullopt, video_surface_id),
+                         std::nullopt);
+  CopyProperties(active_layer(), active_video);
+  UpdateDrawProperties(active_tree);
+
+  holdoff_task_runner_->FastForwardBy(base::Milliseconds(400));
+  EXPECT_FALSE(controller->is_holdoff_expiry_deferred_for_testing());
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  host_impl()->PrepareTiles();
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
+  host_impl()->client()->set_is_commit_pending(false);
+}
+
+// Verifies the user experience when background thumbnail decodes or direct-mode
+// tile state transitions finish while a main-thread commit is already in
+// flight: checker invalidations stay deferred without entering a 0 ms timer
+// spin loop past the deferral cap, DidUpdateDirectPictureImages() suppresses
+// premature compositor-only redraws and carries image damage onto the newly
+// activated tree without an extra redraw, and a NotifyTileStateChanged()
+// PICTURE_QUAD_MODE transition with empty updated images stays deferred until a
+// non-pipelined BeginMainFrameAborted() flushes the redraw asynchronously.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       DirectPictureUpdatesAndCheckerInvalidationsDeferredDuringCommitPending) {
+  RecordingHostImplClient recording_client;
+  FakeRenderingStatsInstrumentation stats;
+  LayerTreeSettings settings = CreateSettings();
+  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+  runner->AdvanceMockTickClock(base::Seconds(1));
+  FakeImplTaskRunnerProvider runner_provider(runner);
+  TestTaskGraphRunner local_graph_runner;
+  struct LocalHostImpl : public LayerTreeHostImpl {
+    LocalHostImpl(const LayerTreeSettings& s,
+                  LayerTreeHostImplClient* c,
+                  TaskRunnerProvider* trp,
+                  RenderingStatsInstrumentation* rsi,
+                  TaskGraphRunner* tgr,
+                  scoped_refptr<base::SequencedTaskRunner> img_runner)
+        : LayerTreeHostImpl(
+              s,
+              c,
+              trp,
+              rsi,
+              tgr,
+              AnimationHost::CreateForTesting(ThreadInstance::kImpl),
+              nullptr,
+              0,
+              std::move(img_runner),
+              nullptr) {}
+    ~LocalHostImpl() override {
+      if (layer_tree_frame_sink()) {
+        ReleaseLayerTreeFrameSink();
+      }
+    }
+  };
+  auto sink = FakeLayerTreeFrameSink::Create3dForGpuRasterization();
+  LocalHostImpl local_host(settings, &recording_client, &runner_provider,
+                           &stats, &local_graph_runner, runner);
+  local_host.SetDirectTileCacheHoldoffTickClockForTesting(
+      runner->GetMockTickClock());
+  local_host.SetVisible(true);
+  ASSERT_TRUE(local_host.InitializeFrameSink(sink.get()));
+  local_host.WillBeginImplFrame(viz::CreateBeginFrameArgsForTesting(
+      BEGINFRAME_FROM_HERE, 0, 1, runner->NowTicks()));
+  local_host.active_tree()->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  local_host.SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  local_host.SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  const gfx::Size kSize(640, 360);
+  const PaintImage::Id image_id = PaintImage::GetNextId();
+  PaintImage thumbnail =
+      PaintImageBuilder::WithDefault()
+          .set_id(image_id)
+          .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .TakePaintImage();
+  FakeRecordingSource recording(kSize);
+  recording.add_draw_image(thumbnail, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  local_host.CreatePendingTree();
+  LayerTreeImpl* pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending->set_source_frame_number(1);
+  auto* root = AddLayer<FakePictureLayerImpl>(pending, raster_source);
+  root->SetBounds(kSize);
+  root->SetDrawsContent(true);
+  root->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  const int root_id = root->id();
+  SetupRootProperties(root);
+  CreateTransformNode(root);
+  CreateEffectNode(root);
+  UpdateDrawProperties(pending);
+  local_host.ActivateSyncTree();
+
+  auto* active = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(root_id));
+  ASSERT_NE(nullptr, active);
+  active->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+  const DirectTilingController* controller =
+      local_host.direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+
+  // 1. Async checker decode completes while CommitPending is true: no impl-side
+  // invalidation, no PrepareTiles request, and no 0-ms timer busy-loop even
+  // well past GetCheckerInvalidationMaxDeferral().
+  recording_client.set_is_commit_pending(true);
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  ASSERT_TRUE(local_host.tile_manager()->HasPendingCheckerInvalidations());
+
+  recording_client.reset_counts();
+  recording_client.reset_did_request_impl_side_invalidation();
+  runner->FastForwardBy(base::Milliseconds(2500));
+  local_host.PrepareTiles();
+  runner->RunUntilIdle();
+
+  EXPECT_FALSE(controller->is_checker_invalidation_timer_armed_for_testing());
+  EXPECT_FALSE(recording_client.did_request_impl_side_invalidation());
+  EXPECT_EQ(0u, recording_client.prepare_tiles_requests());
+  EXPECT_TRUE(local_host.tile_manager()->HasPendingCheckerInvalidations());
+  if (runner->HasPendingTask()) {
+    EXPECT_GT(runner->NextPendingTaskDelay(), base::TimeDelta());
+  }
+
+  // 2. DidUpdateDirectPictureImages() during CommitPending suppresses redraws
+  // and applies image damage onto the newly activated tree on ActivateSyncTree
+  // with allow_redraw=false.
+  active->ResetChangeTracking();
+  recording_client.reset_counts();
+  local_host.DidUpdateDirectPictureImages(PaintImageIdFlatSet{image_id});
+  EXPECT_EQ(0u, recording_client.redraw_requests());
+  EXPECT_TRUE(controller->has_deferred_direct_picture_redraw_for_testing());
+  EXPECT_TRUE(active->GetDamageRect().IsEmpty());
+
+  local_host.CreatePendingTree();
+  pending = local_host.pending_tree();
+  pending->SetDeviceViewportRect(gfx::Rect(1920, 1080));
+  pending->set_source_frame_number(2);
+  auto* pending_root =
+      static_cast<FakePictureLayerImpl*>(pending->LayerById(root_id));
+  ASSERT_NE(nullptr, pending_root);
+  pending_root->ResetChangeTracking();
+  UpdateDrawProperties(pending);
+
+  recording_client.set_is_commit_pending(false);
+  recording_client.reset_counts();
+  local_host.ActivateSyncTree();
+  active = static_cast<FakePictureLayerImpl*>(
+      local_host.active_tree()->LayerById(root_id));
+  ASSERT_NE(nullptr, active);
+  EXPECT_FALSE(controller->has_deferred_direct_picture_redraw_for_testing());
+  EXPECT_EQ(0u, recording_client.redraw_requests());
+  EXPECT_FALSE(active->GetDamageRect().IsEmpty());
+  EXPECT_GT(recording_client.prepare_tiles_requests(), 0u);
+
+  // Drain settled checker invalidation cleanly before testing abort flush.
+  active->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(local_host.active_tree());
+  local_host.PrepareTiles();
+  local_graph_runner.RunTasksUntilIdleForTest();
+  local_host.tile_manager()->PrepareToDraw();
+  runner->RunUntilIdle();
+  EXPECT_FALSE(local_host.tile_manager()->HasPendingCheckerInvalidations());
+
+  // 3. NotifyTileStateChanged() for a required PICTURE_QUAD_MODE tile plus an
+  // empty updated_images set defers SetNeedsRedraw() while CommitPending is
+  // true and flushes the redraw asynchronously on BeginMainFrameAborted
+  // (next_bmf=false).
+  active->HighResTiling()->UpdateAllRequiredStateForTesting();
+  Tile* tile = active->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, tile);
+  ASSERT_EQ(TileDrawInfo::PICTURE_QUAD_MODE, tile->draw_info().mode());
+  ASSERT_TRUE(tile->required_for_draw());
+
+  active->ResetChangeTracking();
+  recording_client.reset_counts();
+  recording_client.set_is_commit_pending(true);
+  local_host.NotifyTileStateChanged(tile, /*update_damage=*/true);
+  local_host.DidUpdateDirectPictureImages(PaintImageIdFlatSet{});
+  EXPECT_EQ(0u, recording_client.redraw_requests());
+  EXPECT_TRUE(controller->has_deferred_direct_picture_redraw_for_testing());
+  EXPECT_FALSE(active->GetDamageRect().IsEmpty());
+
+  local_host.BeginMainFrameAborted(
+      CommitEarlyOutReason::kFinishedNoUpdates, {},
+      viz::CreateBeginFrameArgsForTesting(BEGINFRAME_FROM_HERE, 0, 2,
+                                          runner->NowTicks()),
+      /*next_bmf=*/false, /*scroll_and_viewport_changes_synced=*/true);
+  EXPECT_EQ(0u, recording_client.redraw_requests());
+  EXPECT_TRUE(controller->is_post_abort_flush_armed_for_testing());
+
+  recording_client.set_is_commit_pending(false);
+  runner->RunUntilIdle();
+  EXPECT_GT(recording_client.redraw_requests(), 0u);
+  EXPECT_FALSE(controller->has_deferred_direct_picture_redraw_for_testing());
+  EXPECT_FALSE(controller->is_post_abort_flush_armed_for_testing());
+
+  base::RunLoop().RunUntilIdle();
+  local_host.ReleaseLayerTreeFrameSink();
+}
+
+class CobaltDirectPictureQuadLongHoldoffCheckerTest
+    : public CobaltDirectPictureQuadDeferredTimerTest {
+ protected:
+  LayerTreeSettings CreateSettings() override {
+    LayerTreeSettings settings =
+        CobaltDirectPictureQuadDeferredTimerTest::CreateSettings();
+    settings.direct_picture_quad_cache_holdoff = base::Milliseconds(1000);
+    return settings;
+  }
+};
+
+// Verifies the user experience when direct_picture_quad_cache_holdoff is
+// configured to 1000 ms (giving a 1500 ms checker-invalidation deferral cap):
+// a thumbnail that finishes decoding right after a shelf animation stops stays
+// deferred past the 500 ms mark without tripping an impl-side invalidation
+// while holdoff is active, then drains cleanly through the direct-picture path
+// when holdoff expires at 1000 ms and reclaims VRAM to 0 B.
+TEST_F(CobaltDirectPictureQuadLongHoldoffCheckerTest,
+       CheckerInvalidationDeferralCapScalesWithHoldoffSetting) {
+  const gfx::Size kSize(640, 360);
+  PaintImage thumbnail =
+      PaintImageBuilder::WithDefault()
+          .set_id(PaintImage::GetNextId())
+          .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .TakePaintImage();
+  FakeRecordingSource recording(kSize);
+  recording.add_draw_image(thumbnail, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  pending_layer()->SetBounds(kSize);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  TransformNode& node = CreateTransformNode(pending_layer());
+  node.has_potential_animation = true;
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+
+  const DirectTilingController* controller =
+      host_impl()->direct_tiling_controller_for_testing();
+  ASSERT_NE(nullptr, controller);
+  ASSERT_TRUE(controller->is_holdoff_active_for_testing());
+  ASSERT_GT(host_impl()->resource_pool()->memory_usage_bytes(), 0u);
+  ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+  ASSERT_TRUE(controller->is_checker_invalidation_timer_armed_for_testing());
+
+  // Stop the animation so the 1000 ms holdoff window owns texture retention.
+  GetTransformNode(active_layer())->has_potential_animation = false;
+  SetLocalTransformChanged(active_layer());
+  UpdateDrawProperties(host_impl()->active_tree());
+  host_impl()->PrepareTiles();
+
+  // At 500 ms (and 800 ms), holdoff is still active and the 1500 ms deferral
+  // cap must not trip impl-side invalidation.
+  host_impl()->client()->reset_did_request_impl_side_invalidation();
+  mock_task_runner_->FastForwardBy(base::Milliseconds(500));
+  EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+  EXPECT_TRUE(controller->is_checker_invalidation_timer_armed_for_testing());
+
+  mock_task_runner_->FastForwardBy(base::Milliseconds(300));
+  EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
+  EXPECT_TRUE(controller->is_holdoff_active_for_testing());
+  EXPECT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // At 1000 ms, holdoff expires and drains the pending checker invalidation via
+  // direct-picture PrepareTiles() without impl-side invalidation.
+  mock_task_runner_->FastForwardBy(base::Milliseconds(200));
+  EXPECT_FALSE(controller->is_holdoff_active_for_testing());
+  EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
+  EXPECT_TRUE(host_impl()->prepare_tiles_needed());
+
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  mock_task_runner_->RunUntilIdle();
+  EXPECT_FALSE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+  EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
+  EXPECT_EQ(0u, host_impl()->resource_pool()->memory_usage_bytes());
 }
 
 }  // namespace

@@ -44,9 +44,11 @@ namespace cobalt {
 // Owns Cobalt's configurable direct-tiling burst holdoff timer
 // (LayerTreeSettings::direct_picture_quad_cache_holdoff, suppressed immediately
 // while an unoccluded video layer is visible), direct-settled checker-image
-// invalidation fast path (500 ms max deferral cap), and worker-raster GPU
-// SyncToken completion bridge on behalf of LayerTreeHostImpl. Allocated only
-// when LayerTreeSettings::use_direct_picture_quads_when_static is true.
+// invalidation fast path (bounded by a holdoff-aware max deferral cap),
+// commit-pending deferral of compositor-only redraws and holdoff expiry, and
+// worker-raster GPU SyncToken completion bridge on behalf of LayerTreeHostImpl.
+// Allocated only when LayerTreeSettings::use_direct_picture_quads_when_static
+// is true.
 class CC_EXPORT DirectTilingController {
  public:
   // Caches per-tree video and animation scan results for the lifetime of a
@@ -92,23 +94,40 @@ class CC_EXPORT DirectTilingController {
 
   void NotifyWhenWorkerRasterCommandsComplete(base::OnceClosure callback);
   void DidUpdateDirectPictureImages(const PaintImageIdFlatSet& updated_images);
+  bool DeferDirectPictureRedrawIfNeeded();
+  void OnActivateSyncTree(bool had_pending_commit);
+  void OnBeginMainFrameAborted();
 
   void SetHoldoffTickClockForTesting(const base::TickClock* tick_clock);
   bool is_holdoff_active_for_testing() const {
     return !holdoff_until_.is_null();
   }
   bool is_holdoff_timer_armed_for_testing() const { return timer_armed_; }
+  bool is_holdoff_expiry_deferred_for_testing() const {
+    return deferred_holdoff_expiry_;
+  }
   bool is_checker_invalidation_timer_armed_for_testing() const {
     return checker_invalidation_timer_armed_;
+  }
+  bool has_deferred_direct_picture_redraw_for_testing() const {
+    return deferred_direct_picture_redraw_;
+  }
+  bool is_post_abort_flush_armed_for_testing() const {
+    return post_abort_flush_armed_;
   }
   size_t tree_scan_count_for_testing() const { return tree_scan_count_; }
 
  private:
+  base::TimeDelta GetCheckerInvalidationMaxDeferral() const;
+  bool IsMainFrameOrPendingTreeInFlight() const;
   base::SingleThreadTaskRunner* GetTaskRunner() const;
   void ScheduleHoldoffTimer(base::TimeDelta delay);
   void ScheduleCheckerInvalidationDeferralTimerIfNeeded();
   void CancelCheckerInvalidationDeferralTimer();
   void OnCheckerInvalidationDeferralTimerFired();
+  void ApplyDirectPictureImageUpdates(const PaintImageIdFlatSet& updated_images,
+                                      bool allow_redraw);
+  void OnPostAbortFlush();
 
   raw_ptr<LayerTreeHostImpl> host_impl_;
   raw_ptr<const base::TickClock> tick_clock_ =
@@ -116,9 +135,14 @@ class CC_EXPORT DirectTilingController {
   base::TimeTicks holdoff_until_;
   base::TimeTicks max_holdoff_until_;
   bool timer_armed_ = false;
+  bool deferred_holdoff_expiry_ = false;
   base::CancelableOnceClosure holdoff_closure_;
   bool checker_invalidation_timer_armed_ = false;
   base::CancelableOnceClosure checker_invalidation_deferral_closure_;
+  bool deferred_direct_picture_redraw_ = false;
+  PaintImageIdFlatSet deferred_updated_direct_images_;
+  bool post_abort_flush_armed_ = false;
+  base::CancelableOnceClosure post_abort_flush_closure_;
   mutable int tree_scan_cache_depth_ = 0;
   mutable std::optional<bool> cached_active_video_;
   mutable std::optional<bool> cached_active_animation_;

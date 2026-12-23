@@ -42,8 +42,12 @@
 namespace cc::cobalt {
 namespace {
 
-constexpr base::TimeDelta kDirectCheckerInvalidationMaxDeferral =
+constexpr base::TimeDelta kMinCheckerInvalidationMaxDeferral =
     base::Milliseconds(500);
+constexpr base::TimeDelta kCheckerInvalidationDeferralHeadroom =
+    base::Milliseconds(500);
+constexpr base::TimeDelta kMaxCheckerInvalidationMaxDeferral =
+    base::Milliseconds(2000);
 
 }  // namespace
 
@@ -69,6 +73,23 @@ DirectTilingController::DirectTilingController(LayerTreeHostImpl* host_impl)
 DirectTilingController::~DirectTilingController() {
   holdoff_closure_.Cancel();
   checker_invalidation_deferral_closure_.Cancel();
+  post_abort_flush_closure_.Cancel();
+  post_abort_flush_armed_ = false;
+  deferred_holdoff_expiry_ = false;
+  deferred_direct_picture_redraw_ = false;
+  deferred_updated_direct_images_.clear();
+}
+
+base::TimeDelta DirectTilingController::GetCheckerInvalidationMaxDeferral()
+    const {
+  return std::clamp(host_impl_->settings_.direct_picture_quad_cache_holdoff +
+                        kCheckerInvalidationDeferralHeadroom,
+                    kMinCheckerInvalidationMaxDeferral,
+                    kMaxCheckerInvalidationMaxDeferral);
+}
+
+bool DirectTilingController::IsMainFrameOrPendingTreeInFlight() const {
+  return host_impl_->HasPendingTree() || host_impl_->client_->IsCommitPending();
 }
 
 void DirectTilingController::InvalidateTreeScanCache() const {
@@ -194,7 +215,14 @@ bool DirectTilingController::ShouldHoldDirectPictureTilesInTexture(
   if (HasAnyActiveTreeAnimationForDirectMode(target_tree)) {
     return true;
   }
-  return !holdoff_until_.is_null() && tick_clock_->NowTicks() < holdoff_until_;
+  if (holdoff_until_.is_null()) {
+    return false;
+  }
+  if (tick_clock_->NowTicks() < holdoff_until_) {
+    return true;
+  }
+  return tree == host_impl_->active_tree_.get() &&
+         IsMainFrameOrPendingTreeInFlight();
 }
 
 base::SingleThreadTaskRunner* DirectTilingController::GetTaskRunner() const {
@@ -228,10 +256,10 @@ void DirectTilingController::
   const base::TimeTicks oldest_pending =
       host_impl_->tile_manager_.checker_image_tracker()
           .oldest_pending_invalidation_time();
-  base::TimeDelta delay = kDirectCheckerInvalidationMaxDeferral;
+  const base::TimeDelta max_deferral = GetCheckerInvalidationMaxDeferral();
+  base::TimeDelta delay = max_deferral;
   if (!oldest_pending.is_null()) {
-    delay = kDirectCheckerInvalidationMaxDeferral -
-            (tick_clock_->NowTicks() - oldest_pending);
+    delay = max_deferral - (tick_clock_->NowTicks() - oldest_pending);
     if (delay.is_negative()) {
       delay = base::TimeDelta();
     }
@@ -266,6 +294,7 @@ void DirectTilingController::RefreshHoldoff(bool schedule_prepare_tiles) {
   }
   const base::TimeTicks now = tick_clock_->NowTicks();
   const bool was_holding = !holdoff_until_.is_null() && now < holdoff_until_;
+  deferred_holdoff_expiry_ = false;
   holdoff_until_ = now + holdoff;
   max_holdoff_until_ = holdoff_until_ + holdoff;
   if (!timer_armed_) {
@@ -295,6 +324,7 @@ void DirectTilingController::ExtendActiveHoldoff() {
   // Keep single-frame commits arriving mid-burst from triggering a teardown
   // redraw via a stale timer, while capping total non-animated extension at
   // twice the holdoff window so periodic commits cannot pin textures forever.
+  deferred_holdoff_expiry_ = false;
   const base::TimeTicks extended = std::min(now + holdoff, max_holdoff_until_);
   if (extended > holdoff_until_) {
     holdoff_until_ = extended;
@@ -306,13 +336,19 @@ void DirectTilingController::ExtendActiveHoldoff() {
 
 void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty,
                                            bool cancel_checker_deferral) {
-  const bool had_holdoff = !holdoff_until_.is_null() || timer_armed_;
+  const bool had_holdoff =
+      !holdoff_until_.is_null() || timer_armed_ || deferred_holdoff_expiry_;
   holdoff_closure_.Cancel();
   timer_armed_ = false;
+  deferred_holdoff_expiry_ = false;
   holdoff_until_ = base::TimeTicks();
   max_holdoff_until_ = base::TimeTicks();
   if (cancel_checker_deferral) {
     CancelCheckerInvalidationDeferralTimer();
+    post_abort_flush_closure_.Cancel();
+    post_abort_flush_armed_ = false;
+    deferred_direct_picture_redraw_ = false;
+    deferred_updated_direct_images_.clear();
   }
   if (had_holdoff && mark_tiles_dirty) {
     if (host_impl_->active_tree_) {
@@ -328,6 +364,7 @@ void DirectTilingController::CancelHoldoff(bool mark_tiles_dirty,
 void DirectTilingController::OnHoldoffTimerFired() {
   ScopedTreeScanCache scan_cache(this);
   timer_armed_ = false;
+  deferred_holdoff_expiry_ = false;
   if (!host_impl_->settings_.direct_picture_quad_cache_holdoff.is_positive() ||
       !host_impl_->visible() || !host_impl_->use_gpu_rasterization()) {
     holdoff_until_ = base::TimeTicks();
@@ -340,11 +377,18 @@ void DirectTilingController::OnHoldoffTimerFired() {
   } else if (HasAnyActiveTreeAnimationForDirectMode(
                  host_impl_->active_tree_.get())) {
     RefreshHoldoff(/*schedule_prepare_tiles=*/false);
+    MaybeFlushCheckerImageInvalidation();
     return;
   } else {
     const base::TimeTicks now = tick_clock_->NowTicks();
     if (!holdoff_until_.is_null() && now < holdoff_until_) {
       ScheduleHoldoffTimer(holdoff_until_ - now);
+      MaybeFlushCheckerImageInvalidation();
+      return;
+    }
+    if (!holdoff_until_.is_null() && IsMainFrameOrPendingTreeInFlight()) {
+      deferred_holdoff_expiry_ = true;
+      CancelCheckerInvalidationDeferralTimer();
       return;
     }
     holdoff_until_ = base::TimeTicks();
@@ -382,11 +426,12 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
   PaintImageIdFlatSet direct_settled_checker_images;
   if (host_impl_->settings_.checker_images_without_async_hint &&
       host_impl_->tile_manager_.HasPendingCheckerInvalidations()) {
-    if (HasActiveAnimationForDirectCheckerInvalidation()) {
+    if (IsMainFrameOrPendingTreeInFlight()) {
+      CancelCheckerInvalidationDeferralTimer();
+    } else if (HasActiveAnimationForDirectCheckerInvalidation()) {
       ScheduleCheckerInvalidationDeferralTimerIfNeeded();
     } else if (host_impl_->use_gpu_rasterization() &&
                host_impl_->tile_manager_.HasTileTaskManager() &&
-               !host_impl_->HasPendingTree() &&
                !host_impl_->tile_manager_
                     .HasCheckerImagesPendingSyncTreeActivation() &&
                AffectedActivePictureLayersUseDirectQuads()) {
@@ -399,8 +444,7 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
       }
     } else {
       CancelCheckerInvalidationDeferralTimer();
-      if (!host_impl_->HasPendingTree() &&
-          !host_impl_->tile_manager_
+      if (!host_impl_->tile_manager_
                .HasCheckerImagesPendingSyncTreeActivation()) {
         host_impl_->client_->SetNeedsImplSideInvalidation(
             /*needs_first_draw_on_activation=*/false);
@@ -436,7 +480,7 @@ bool DirectTilingController::HasActiveAnimationForDirectCheckerInvalidation()
   const base::TimeTicks oldest_pending =
       tracker.oldest_pending_invalidation_time();
   if (!oldest_pending.is_null() && (tick_clock_->NowTicks() - oldest_pending) >=
-                                       kDirectCheckerInvalidationMaxDeferral) {
+                                       GetCheckerInvalidationMaxDeferral()) {
     return false;
   }
   if (ShouldHoldDirectPictureTilesInTexture(host_impl_->active_tree_.get())) {
@@ -492,6 +536,10 @@ void DirectTilingController::MaybeFlushCheckerImageInvalidation() {
     CancelCheckerInvalidationDeferralTimer();
     return;
   }
+  if (IsMainFrameOrPendingTreeInFlight()) {
+    CancelCheckerInvalidationDeferralTimer();
+    return;
+  }
   if (HasActiveAnimationForDirectCheckerInvalidation()) {
     ScheduleCheckerInvalidationDeferralTimerIfNeeded();
     return;
@@ -499,7 +547,6 @@ void DirectTilingController::MaybeFlushCheckerImageInvalidation() {
   CancelCheckerInvalidationDeferralTimer();
   if (host_impl_->use_gpu_rasterization() &&
       host_impl_->tile_manager_.HasTileTaskManager() &&
-      !host_impl_->HasPendingTree() &&
       !host_impl_->tile_manager_.HasCheckerImagesPendingSyncTreeActivation() &&
       ((host_impl_->active_tree_ &&
         host_impl_->active_tree_->needs_update_draw_properties()) ||
@@ -542,21 +589,103 @@ void DirectTilingController::NotifyWhenWorkerRasterCommandsComplete(
                                                       std::move(callback));
 }
 
-void DirectTilingController::DidUpdateDirectPictureImages(
-    const PaintImageIdFlatSet& updated_images) {
+void DirectTilingController::ApplyDirectPictureImageUpdates(
+    const PaintImageIdFlatSet& updated_images,
+    bool allow_redraw) {
   if (!host_impl_->active_tree_) {
     return;
   }
   ScopedTreeScanCache scan_cache(this);
   bool has_damage = false;
   for (PictureLayerImpl* layer : host_impl_->active_tree_->picture_layers()) {
-    if (layer->DidUpdateDirectPictureImages(updated_images) ||
+    if ((!updated_images.empty() &&
+         layer->DidUpdateDirectPictureImages(updated_images)) ||
         !layer->GetDamageRect().IsEmpty()) {
       has_damage = true;
     }
   }
-  if (has_damage && !host_impl_->client_->IsInsideDraw()) {
+  if (allow_redraw && has_damage && !host_impl_->client_->IsInsideDraw()) {
     host_impl_->SetNeedsRedraw();
+  }
+}
+
+void DirectTilingController::DidUpdateDirectPictureImages(
+    const PaintImageIdFlatSet& updated_images) {
+  if (!host_impl_->active_tree_) {
+    return;
+  }
+  if (IsMainFrameOrPendingTreeInFlight()) {
+    deferred_direct_picture_redraw_ = true;
+    deferred_updated_direct_images_.insert(updated_images.begin(),
+                                           updated_images.end());
+    return;
+  }
+  ApplyDirectPictureImageUpdates(updated_images, /*allow_redraw=*/true);
+}
+
+bool DirectTilingController::DeferDirectPictureRedrawIfNeeded() {
+  if (!IsMainFrameOrPendingTreeInFlight()) {
+    return false;
+  }
+  deferred_direct_picture_redraw_ = true;
+  return true;
+}
+
+void DirectTilingController::OnActivateSyncTree(bool had_pending_commit) {
+  post_abort_flush_closure_.Cancel();
+  post_abort_flush_armed_ = false;
+  PaintImageIdFlatSet deferred_images;
+  deferred_images.swap(deferred_updated_direct_images_);
+  deferred_direct_picture_redraw_ = false;
+  if (!deferred_images.empty()) {
+    ApplyDirectPictureImageUpdates(deferred_images, /*allow_redraw=*/false);
+  }
+  if (had_pending_commit) {
+    ExtendActiveHoldoff();
+  }
+  if (deferred_holdoff_expiry_) {
+    OnHoldoffTimerFired();
+  } else {
+    MaybeFlushCheckerImageInvalidation();
+  }
+}
+
+void DirectTilingController::OnBeginMainFrameAborted() {
+  if (!deferred_holdoff_expiry_ && !deferred_direct_picture_redraw_ &&
+      deferred_updated_direct_images_.empty() &&
+      (!host_impl_->settings_.checker_images_without_async_hint ||
+       !host_impl_->tile_manager_.HasPendingCheckerInvalidations())) {
+    return;
+  }
+  if (post_abort_flush_armed_) {
+    return;
+  }
+  base::SingleThreadTaskRunner* task_runner = GetTaskRunner();
+  if (!task_runner) {
+    return;
+  }
+  post_abort_flush_closure_.Reset(base::BindOnce(
+      &DirectTilingController::OnPostAbortFlush, weak_factory_.GetWeakPtr()));
+  post_abort_flush_armed_ = true;
+  task_runner->PostTask(FROM_HERE, post_abort_flush_closure_.callback());
+}
+
+void DirectTilingController::OnPostAbortFlush() {
+  post_abort_flush_armed_ = false;
+  if (IsMainFrameOrPendingTreeInFlight()) {
+    return;
+  }
+  if (deferred_direct_picture_redraw_ ||
+      !deferred_updated_direct_images_.empty()) {
+    PaintImageIdFlatSet deferred_images;
+    deferred_images.swap(deferred_updated_direct_images_);
+    deferred_direct_picture_redraw_ = false;
+    ApplyDirectPictureImageUpdates(deferred_images, /*allow_redraw=*/true);
+  }
+  if (deferred_holdoff_expiry_) {
+    OnHoldoffTimerFired();
+  } else {
+    MaybeFlushCheckerImageInvalidation();
   }
 }
 

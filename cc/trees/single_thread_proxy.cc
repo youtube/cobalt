@@ -992,6 +992,13 @@ size_t SingleThreadProxy::CommitDurationSampleCountForTesting() const {
       ->CommitDurationSampleCountForTesting();  // IN-TEST
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool SingleThreadProxy::IsCommitPending() const {
+  return scheduler_on_impl_thread_ &&
+         scheduler_on_impl_thread_->CommitPending();
+}
+#endif
+
 void SingleThreadProxy::SetRenderFrameObserver(
     std::unique_ptr<RenderFrameMetadataObserver> observer) {
   DCHECK(task_runner_provider_->IsMainThread());
