@@ -125,6 +125,10 @@ std::unique_ptr<WebMediaPlayer> WasmWebMediaPlayer::Create(
   frame->GetBrowserInterfaceBroker().GetInterface(
       player->geometry_subscriber_.BindNewPipeAndPassReceiver(
           player->main_task_runner_));
+  player->geometry_subscriber_.set_disconnect_handler(base::BindOnce([] {
+    LOG(WARNING) << "WasmWebMediaPlayer: the video geometry subscriber is "
+                    "disconnected.";
+  }));
   return player;
 }
 
@@ -166,6 +170,11 @@ WebMediaPlayer::LoadTiming WasmWebMediaPlayer::Load(
         overlay_plane_id_,
         geometry_receiver_.BindNewPipeAndPassRemote(main_task_runner_),
         base::DoNothing());
+    geometry_receiver_.set_disconnect_handler(base::BindOnce([] {
+      LOG(WARNING) << "WasmWebMediaPlayer: the video geometry subscription "
+                      "is disconnected; the video no longer follows its "
+                      "element.";
+    }));
   }
   main_task_runner_->PostTask(
       FROM_HERE, base::BindOnce(&WasmWebMediaPlayer::FinishLoad, weak_this_));
