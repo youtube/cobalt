@@ -19,6 +19,11 @@
 #include "third_party/skia/include/core/SkImage.h"
 
 #if BUILDFLAG(IS_COBALT)
+#include <stddef.h>
+
+#include <limits>
+
+#include "base/functional/function_ref.h"
 #include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #include "cc/tiles/tile_manager_settings.h"
@@ -124,18 +129,30 @@ class CC_EXPORT CheckerImageTracker {
   bool HasImagesOnCurrentSyncTreePendingActivation() const {
     return !invalidated_images_on_current_sync_tree_.empty();
   }
-  // Drains `images_pending_invalidation_` for direct-picture layers only,
-  // bypassing `invalidated_images_on_current_sync_tree_` (so tiled layers will
-  // not receive those invalidations). Callers must pass every returned image ID
-  // to `ReleaseDirectPictureSettledDecodes()` once the direct-picture frame
+  // Drains up to `max_count` entries from `images_pending_invalidation_` for
+  // direct-picture layers only, bypassing
+  // `invalidated_images_on_current_sync_tree_` (so tiled layers will not
+  // receive those invalidations). Callers must pass every returned image ID to
+  // `ReleaseDirectPictureSettledDecodes()` once the direct-picture frame
   // settles; otherwise their `ScopedDecodeHolder` locks remain held in
   // `image_id_to_decode_` until `ClearTracker()`.
-  PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture();
+  PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture(
+      size_t max_count = std::numeric_limits<size_t>::max());
   // Releases `ScopedDecodeHolder` locks for IDs previously returned by
   // `TakePendingInvalidationsForDirectPicture()`, skipping any ID that has
   // since re-entered pending or sync-tree invalidation tracking.
   void ReleaseDirectPictureSettledDecodes(
       const PaintImageIdFlatSet& settled_images);
+  // Removes pending invalidations for images no longer referenced by any drawn
+  // picture layer, releasing their decode holders (unless also tracked on the
+  // current sync tree) and clearing their decode policy so they can be
+  // re-checkered if scrolled back into view.
+  void PruneUnreferencedPendingInvalidations(
+      base::FunctionRef<bool(PaintImage::Id)> is_referenced);
+  void SetAsyncDecodesPaused(bool paused);
+  void ResumeAsyncDecodesIfPauseExpired();
+  bool IsAsyncDecodePaused() const;
+  base::TimeDelta RemainingAsyncDecodePause() const;
   size_t max_concurrent_image_decodes_for_testing() const;
   void SetTickClockForTesting(const base::TickClock* tick_clock);
   const cobalt::AsyncCheckerImagePolicy* async_policy_for_testing() const {

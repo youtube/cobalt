@@ -208,11 +208,18 @@ CheckerImageTracker::TakeImagesToInvalidateOnSyncTree() {
   DCHECK_EQ(invalidated_images_on_current_sync_tree_.size(), 0u)
       << "Sync tree can not be invalidated more than once";
 
+#if BUILDFLAG(IS_COBALT)
+  const size_t previous_pending_count = images_pending_invalidation_.size();
+#endif  // BUILDFLAG(IS_COBALT)
   invalidated_images_on_current_sync_tree_.swap(images_pending_invalidation_);
   images_pending_invalidation_.clear();
 #if BUILDFLAG(IS_COBALT)
   if (async_policy_) {
     async_policy_->ResetPendingInvalidationStart();
+    if (previous_pending_count >=
+        cobalt::AsyncCheckerImagePolicy::kMaxPendingCheckerInvalidations) {
+      ScheduleNextImageDecode();
+    }
   }
 #endif  // BUILDFLAG(IS_COBALT)
   return invalidated_images_on_current_sync_tree_;
@@ -233,11 +240,31 @@ base::TimeTicks CheckerImageTracker::oldest_pending_invalidation_time() const {
 }
 
 PaintImageIdFlatSet
-CheckerImageTracker::TakePendingInvalidationsForDirectPicture() {
+CheckerImageTracker::TakePendingInvalidationsForDirectPicture(
+    size_t max_count) {
+  if (max_count == 0u || images_pending_invalidation_.empty()) {
+    return {};
+  }
+  const size_t previous_pending_count = images_pending_invalidation_.size();
   PaintImageIdFlatSet settled;
-  settled.swap(images_pending_invalidation_);
-  if (async_policy_) {
-    async_policy_->ResetPendingInvalidationStart();
+  if (images_pending_invalidation_.size() <= max_count) {
+    settled.swap(images_pending_invalidation_);
+    if (async_policy_) {
+      async_policy_->ResetPendingInvalidationStart();
+    }
+  } else {
+    auto erase_end = images_pending_invalidation_.begin() +
+                     static_cast<ptrdiff_t>(max_count);
+    settled.insert(images_pending_invalidation_.begin(), erase_end);
+    images_pending_invalidation_.erase(images_pending_invalidation_.begin(),
+                                       erase_end);
+  }
+  if (async_policy_ &&
+      previous_pending_count >=
+          cobalt::AsyncCheckerImagePolicy::kMaxPendingCheckerInvalidations &&
+      images_pending_invalidation_.size() <
+          cobalt::AsyncCheckerImagePolicy::kMaxPendingCheckerInvalidations) {
+    ScheduleNextImageDecode();
   }
   return settled;
 }
@@ -250,6 +277,60 @@ void CheckerImageTracker::ReleaseDirectPictureSettledDecodes(
       image_id_to_decode_.erase(image_id);
     }
   }
+}
+
+void CheckerImageTracker::PruneUnreferencedPendingInvalidations(
+    base::FunctionRef<bool(PaintImage::Id)> is_referenced) {
+  if (images_pending_invalidation_.empty()) {
+    return;
+  }
+  bool pruned_any = false;
+  for (auto it = images_pending_invalidation_.begin();
+       it != images_pending_invalidation_.end();) {
+    const PaintImage::Id image_id = *it;
+    if (is_referenced(image_id)) {
+      ++it;
+      continue;
+    }
+    it = images_pending_invalidation_.erase(it);
+    if (!invalidated_images_on_current_sync_tree_.contains(image_id)) {
+      image_id_to_decode_.erase(image_id);
+    }
+    image_async_decode_state_.erase(image_id);
+    pruned_any = true;
+  }
+  if (images_pending_invalidation_.empty() && async_policy_) {
+    async_policy_->ResetPendingInvalidationStart();
+  }
+  if (pruned_any) {
+    ScheduleNextImageDecode();
+  }
+}
+
+void CheckerImageTracker::SetAsyncDecodesPaused(bool paused) {
+  if (!async_policy_) {
+    return;
+  }
+  const bool was_blocked = async_policy_->IsAsyncDecodePauseActive();
+  async_policy_->SetAsyncDecodesPaused(paused);
+  if (!async_policy_->IsAsyncDecodePauseActive() && (was_blocked || !paused)) {
+    ScheduleNextImageDecode();
+  }
+}
+
+void CheckerImageTracker::ResumeAsyncDecodesIfPauseExpired() {
+  if (async_policy_ && !async_policy_->IsAsyncDecodePauseActive()) {
+    ScheduleNextImageDecode();
+  }
+}
+
+bool CheckerImageTracker::IsAsyncDecodePaused() const {
+  return async_policy_ && async_policy_->IsAsyncDecodePauseActive();
+}
+
+base::TimeDelta CheckerImageTracker::RemainingAsyncDecodePause() const {
+  return async_policy_ ? async_policy_->RemainingAsyncDecodePause()
+                       : base::TimeDelta();
 }
 
 size_t CheckerImageTracker::max_concurrent_image_decodes_for_testing() const {
@@ -562,7 +643,8 @@ void CheckerImageTracker::ScheduleNextImageDecode() {
                "CheckerImageTracker::ScheduleNextImageDecode");
 #if BUILDFLAG(IS_COBALT)
   if (async_policy_) {
-    while (async_policy_->CanScheduleMoreDecodes() &&
+    while (async_policy_->CanScheduleMoreDecodes(
+               images_pending_invalidation_.size()) &&
            !image_decode_queue_.empty() &&
            image_decode_queue_.front().type <= decode_priority_allowed_) {
       auto candidate = std::move(image_decode_queue_.front().paint_image);
@@ -570,8 +652,8 @@ void CheckerImageTracker::ScheduleNextImageDecode() {
 
       PaintImage::Id image_id = candidate.stable_id();
       auto it = image_async_decode_state_.find(image_id);
-      CHECK(it != image_async_decode_state_.end());
-      if (it->second.policy != DecodePolicy::ASYNC ||
+      if (it == image_async_decode_state_.end() ||
+          it->second.policy != DecodePolicy::ASYNC ||
           async_policy_->IsDecodeInFlight(image_id)) {
         continue;
       }

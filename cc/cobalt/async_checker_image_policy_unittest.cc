@@ -832,5 +832,292 @@ TEST_F(AsyncCheckerImagePolicyTest,
       tracker_->ShouldCheckerImage(default_off_done, WhichTree::PENDING_TREE));
 }
 
+// Verifies the user experience during a TV shelf scroll animation when cold
+// 640x360 CSS thumbnails are queued for async decoding: pausing async decode
+// dispatch blocks new background decodes while the animation is active (and is
+// a no-op when async checkering is disabled), then unpausing when the animation
+// settles immediately dispatches the queued thumbnails without waiting for a
+// new frame.
+TEST_F(AsyncCheckerImagePolicyTest,
+       AsyncDecodePauseBlocksNewDecodesAndResumesImmediatelyOnUnpause) {
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(10));
+
+  // Default-off mode ignores pause requests cleanly.
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/false,
+               /*size_to_checker=*/128 * 1024);
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_FALSE(tracker_->IsAsyncDecodePaused());
+  EXPECT_TRUE(tracker_->RemainingAsyncDecodePause().is_zero());
+
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/2u);
+  tracker_->SetTickClockForTesting(&clock);
+
+  DrawImage thumb_1 = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  DrawImage thumb_2 = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  CheckerImageTracker::ImageDecodeQueue queue =
+      BuildImageDecodeQueue({thumb_1, thumb_2}, WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(2u, queue.size());
+
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_TRUE(tracker_->IsAsyncDecodePaused());
+  EXPECT_EQ(AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration,
+            tracker_->RemainingAsyncDecodePause());
+
+  tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+
+  clock.Advance(base::Milliseconds(200));
+  EXPECT_TRUE(tracker_->IsAsyncDecodePaused());
+  EXPECT_EQ(base::Milliseconds(550), tracker_->RemainingAsyncDecodePause());
+  tracker_->ResumeAsyncDecodesIfPauseExpired();
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+
+  // Unpausing when the animation settles immediately dispatches queued decodes.
+  tracker_->SetAsyncDecodesPaused(false);
+  EXPECT_FALSE(tracker_->IsAsyncDecodePaused());
+  EXPECT_TRUE(tracker_->RemainingAsyncDecodePause().is_zero());
+  EXPECT_EQ(2u, image_controller_.decodes_requested().size());
+
+  base::RunLoop().RunUntilIdle();
+  PaintImageIdFlatSet settled =
+      tracker_->TakePendingInvalidationsForDirectPicture();
+  EXPECT_EQ(2u, settled.size());
+  tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+}
+
+// Verifies the user experience during a long or back-to-back TV navigation
+// animation: repeated SetAsyncDecodesPaused(true) calls never extend the pause
+// window beyond the 750 ms safety cap, so queued thumbnails automatically
+// become eligible to decode at 750 ms even if animations remain active.
+TEST_F(AsyncCheckerImagePolicyTest,
+       AsyncDecodePauseAutoExpiresAt750MsEvenIfRepeatedlyPaused) {
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(20));
+
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/1u);
+  tracker_->SetTickClockForTesting(&clock);
+
+  DrawImage thumb = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  CheckerImageTracker::ImageDecodeQueue queue =
+      BuildImageDecodeQueue({thumb}, WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(1u, queue.size());
+
+  tracker_->SetAsyncDecodesPaused(true);
+  tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+
+  // Re-calling SetAsyncDecodesPaused(true) mid-window must not refresh start.
+  clock.Advance(base::Milliseconds(300));
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_TRUE(tracker_->IsAsyncDecodePaused());
+  EXPECT_EQ(base::Milliseconds(450), tracker_->RemainingAsyncDecodePause());
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+
+  // Just before 750 ms, pause is still active.
+  clock.Advance(base::Milliseconds(449));
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_TRUE(tracker_->IsAsyncDecodePaused());
+  EXPECT_EQ(base::Milliseconds(1), tracker_->RemainingAsyncDecodePause());
+  tracker_->ResumeAsyncDecodesIfPauseExpired();
+  EXPECT_TRUE(image_controller_.decodes_requested().empty());
+
+  // At exactly 750 ms, pause expires and further true calls do not re-arm it.
+  clock.Advance(base::Milliseconds(1));
+  EXPECT_FALSE(tracker_->IsAsyncDecodePaused());
+  EXPECT_TRUE(tracker_->RemainingAsyncDecodePause().is_zero());
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_FALSE(tracker_->IsAsyncDecodePaused());
+  EXPECT_TRUE(tracker_->RemainingAsyncDecodePause().is_zero());
+
+  tracker_->ResumeAsyncDecodesIfPauseExpired();
+  EXPECT_EQ(1u, image_controller_.decodes_requested().size());
+  base::RunLoop().RunUntilIdle();
+
+  PaintImageIdFlatSet settled =
+      tracker_->TakePendingInvalidationsForDirectPicture();
+  EXPECT_EQ(1u, settled.size());
+  tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+
+  // ClearTracker(true) clears pause state so a new animation gets a fresh cap.
+  tracker_->ClearTracker(/*can_clear_decode_policy_tracking=*/true);
+  tracker_->SetAsyncDecodesPaused(true);
+  EXPECT_TRUE(tracker_->IsAsyncDecodePaused());
+  EXPECT_EQ(AsyncCheckerImagePolicy::kMaxAsyncDecodePauseDuration,
+            tracker_->RemainingAsyncDecodePause());
+}
+
+// Verifies the user experience when multiple decoded thumbnails finish on a
+// stationary TV browse screen and settle one per frame: bounded
+// TakePendingInvalidationsForDirectPicture(max_count) drains oldest-first FIFO,
+// keeps oldest_pending_invalidation_time() non-null until the last image drains
+// so deferral caps remain accurate, and preserves ScopedDecodeHolder locks for
+// images still queued for subsequent frames.
+TEST_F(
+    AsyncCheckerImagePolicyTest,
+    TakePendingInvalidationsForDirectPictureRespectsMaxCountAndPreservesLocks) {
+  base::SimpleTestTickClock clock;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(30);
+  clock.SetNowTicks(t0);
+
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/3u);
+  tracker_->SetTickClockForTesting(&clock);
+
+  DrawImage thumb_1 = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  DrawImage thumb_2 = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  DrawImage thumb_3 = MakeCssImage(640, 360, PaintImage::DecodingMode::kSync);
+  const PaintImage::Id id_1 = thumb_1.paint_image().stable_id();
+  const PaintImage::Id id_2 = thumb_2.paint_image().stable_id();
+  const PaintImage::Id id_3 = thumb_3.paint_image().stable_id();
+  ASSERT_LT(id_1, id_2);
+  ASSERT_LT(id_2, id_3);
+
+  tracker_->ScheduleImageDecodeQueue(BuildImageDecodeQueue(
+      {thumb_1, thumb_2, thumb_3}, WhichTree::ACTIVE_TREE));
+  base::RunLoop().RunUntilIdle();
+
+  ASSERT_EQ(3u, tracker_->images_pending_invalidation().size());
+  ASSERT_EQ(3, image_controller_.num_of_locked_images());
+  EXPECT_EQ(t0, tracker_->oldest_pending_invalidation_time());
+
+  // Zero cap is a no-op and preserves pending images, timestamp, and locks.
+  EXPECT_TRUE(tracker_->TakePendingInvalidationsForDirectPicture(0u).empty());
+  EXPECT_EQ(3u, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(t0, tracker_->oldest_pending_invalidation_time());
+  EXPECT_EQ(3, image_controller_.num_of_locked_images());
+
+  // Drain image 1 of 3: oldest timestamp and remaining 2 locks stay intact.
+  PaintImageIdFlatSet batch_1 =
+      tracker_->TakePendingInvalidationsForDirectPicture(1u);
+  ASSERT_EQ(1u, batch_1.size());
+  EXPECT_EQ(id_1, *batch_1.begin());
+  EXPECT_EQ(2u, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(t0, tracker_->oldest_pending_invalidation_time());
+  tracker_->ReleaseDirectPictureSettledDecodes(batch_1);
+  EXPECT_EQ(2, image_controller_.num_of_locked_images());
+
+  // Drain image 2 of 3: oldest timestamp and final lock stay intact.
+  PaintImageIdFlatSet batch_2 =
+      tracker_->TakePendingInvalidationsForDirectPicture(1u);
+  ASSERT_EQ(1u, batch_2.size());
+  EXPECT_EQ(id_2, *batch_2.begin());
+  EXPECT_EQ(1u, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(t0, tracker_->oldest_pending_invalidation_time());
+  tracker_->ReleaseDirectPictureSettledDecodes(batch_2);
+  EXPECT_EQ(1, image_controller_.num_of_locked_images());
+
+  // Drain final image 3 of 3: pending set empties, timestamp resets, lock
+  // frees.
+  PaintImageIdFlatSet batch_3 =
+      tracker_->TakePendingInvalidationsForDirectPicture(1u);
+  ASSERT_EQ(1u, batch_3.size());
+  EXPECT_EQ(id_3, *batch_3.begin());
+  EXPECT_FALSE(tracker_->HasPendingInvalidations());
+  EXPECT_TRUE(tracker_->oldest_pending_invalidation_time().is_null());
+  tracker_->ReleaseDirectPictureSettledDecodes(batch_3);
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+}
+
+// Verifies the user experience during a burst of cold thumbnails on YouTube TV
+// (such as rapid shelf loads or PNG floods): once decoded images awaiting
+// invalidation reach kMaxPendingCheckerInvalidations (8), new async decodes
+// pause so ScopedDecodeHolder locks stay bounded, and resume automatically when
+// draining via direct-picture settlement, sync-tree invalidation, or pruning
+// drops the pending count below the cap. Also verifies pruning releases locks,
+// resets decode policy so scrolled-back images can be re-checkered, ignores
+// stale duplicates remaining in the decode queue, and resets the oldest pending
+// timestamp once emptied.
+TEST_F(AsyncCheckerImagePolicyTest,
+       PendingInvalidationCapPausesAndResumesDecodesAndPrunesUnreferenced) {
+  base::SimpleTestTickClock clock;
+  clock.SetNowTicks(base::TimeTicks() + base::Seconds(40));
+
+  constexpr size_t kCap =
+      AsyncCheckerImagePolicy::kMaxPendingCheckerInvalidations;
+  SetUpTracker(/*checker_images_enabled=*/true,
+               /*checker_images_without_async_hint=*/true,
+               /*size_to_checker=*/128 * 1024,
+               /*max_concurrent_decodes=*/1u);
+  tracker_->SetTickClockForTesting(&clock);
+
+  std::vector<DrawImage> thumbs;
+  thumbs.reserve(kCap + 3u);
+  for (size_t i = 0; i < kCap + 3u; ++i) {
+    thumbs.push_back(MakeCssImage(640, 360, PaintImage::DecodingMode::kSync));
+  }
+  CheckerImageTracker::ImageDecodeQueue queue =
+      BuildImageDecodeQueue(thumbs, WhichTree::ACTIVE_TREE);
+  ASSERT_EQ(kCap + 3u, queue.size());
+  // Add a duplicate entry for the second image before the tail so pruning its
+  // policy entry exercises skipping a stale entry still in the decode queue.
+  queue.insert(
+      queue.begin() + static_cast<ptrdiff_t>(kCap + 1u),
+      CheckerImageTracker::ImageDecodeRequest(
+          thumbs[1].paint_image(), CheckerImageTracker::DecodeType::kRaster));
+
+  tracker_->ScheduleImageDecodeQueue(std::move(queue));
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(kCap, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(static_cast<int>(kCap), image_controller_.num_of_locked_images());
+  EXPECT_EQ(kCap, image_controller_.decodes_requested().size());
+
+  // Draining 1 image via direct-picture settlement drops below the cap and
+  // immediately resumes decoding the next queued image (back up to kCap).
+  PaintImageIdFlatSet settled =
+      tracker_->TakePendingInvalidationsForDirectPicture(1u);
+  ASSERT_EQ(1u, settled.size());
+  tracker_->ReleaseDirectPictureSettledDecodes(settled);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(kCap, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(static_cast<int>(kCap), image_controller_.num_of_locked_images());
+  EXPECT_EQ(kCap + 1u, image_controller_.decodes_requested().size());
+
+  // Pruning an unreferenced pending image drops its lock, clears its policy so
+  // it can be re-checkered if scrolled back, and resumes the next decode.
+  const PaintImage::Id pruned_id = thumbs[1].paint_image().stable_id();
+  tracker_->PruneUnreferencedPendingInvalidations(
+      [pruned_id](PaintImage::Id id) { return id != pruned_id; });
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(tracker_->images_pending_invalidation().contains(pruned_id));
+  EXPECT_EQ(kCap, tracker_->images_pending_invalidation().size());
+  EXPECT_EQ(kCap + 2u, image_controller_.decodes_requested().size());
+  EXPECT_TRUE(tracker_->ShouldCheckerImage(thumbs[1], WhichTree::PENDING_TREE));
+
+  // Draining all remaining pending invalidations on the sync tree drops below
+  // the cap and resumes the final queued decode.
+  const PaintImageIdFlatSet sync_invalidated =
+      tracker_->TakeImagesToInvalidateOnSyncTree();
+  EXPECT_EQ(kCap, sync_invalidated.size());
+  tracker_->DidActivateSyncTree();
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(kCap + 3u, image_controller_.decodes_requested().size());
+  EXPECT_EQ(1u, tracker_->images_pending_invalidation().size());
+
+  // Pruning the final image clears oldest_pending_invalidation_time() and
+  // releases the last lock.
+  tracker_->PruneUnreferencedPendingInvalidations(
+      [](PaintImage::Id) { return false; });
+  EXPECT_FALSE(tracker_->HasPendingInvalidations());
+  EXPECT_TRUE(tracker_->oldest_pending_invalidation_time().is_null());
+  EXPECT_EQ(0, image_controller_.num_of_locked_images());
+}
+
 }  // namespace
 }  // namespace cc::cobalt

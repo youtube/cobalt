@@ -51,6 +51,11 @@
 #include "third_party/blink/renderer/platform/scheduler/public/widget_scheduler.h"
 #include "ui/gfx/presentation_feedback.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/threading/platform_thread.h"
+#include "base/threading/thread.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 class Layer;
 }
@@ -104,6 +109,39 @@ void LayerTreeView::Initialize(
   params.mutator_host = animation_host_.get();
   params.dark_mode_filter = &RasterDarkModeFilterImpl::Instance();
   params.ukm_recorder_factory = std::make_unique<UkmRecorderFactoryImpl>();
+#if BUILDFLAG(IS_COBALT)
+  if (settings.checker_images_without_async_hint) {
+    // Use a dedicated kBackground base::Thread so image decodes run at lowered
+    // OS scheduling priority even when ThreadPool lacks a background group,
+    // while permitting base::SyncPrimitives for discardable shared memory
+    // allocation waits.
+    cobalt_image_worker_thread_ =
+        std::make_unique<base::Thread>("CobaltImageWorker");
+    if (cobalt_image_worker_thread_->StartWithOptions(
+            base::Thread::Options(base::ThreadType::kBackground))) {
+      params.image_worker_task_runner =
+          cobalt_image_worker_thread_->task_runner();
+    } else {
+      cobalt_image_worker_thread_.reset();
+      if (base::ThreadPoolInstance::Get()) {
+        params.image_worker_task_runner =
+            base::ThreadPool::CreateSequencedTaskRunner(
+                {base::WithBaseSyncPrimitives(),
+                 base::TaskPriority::BEST_EFFORT,
+                 base::ThreadPolicy::PREFER_BACKGROUND,
+                 base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN});
+      }
+    }
+  } else if (base::ThreadPoolInstance::Get()) {
+    // The image worker thread needs to allow waiting since it makes discardable
+    // shared memory allocations which need to make synchronous calls to the
+    // IO thread.
+    params.image_worker_task_runner =
+        base::ThreadPool::CreateSequencedTaskRunner(
+            {base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
+             base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN});
+  }
+#else
   if (base::ThreadPoolInstance::Get()) {
     // The image worker thread needs to allow waiting since it makes discardable
     // shared memory allocations which need to make synchronous calls to the
@@ -113,6 +151,7 @@ void LayerTreeView::Initialize(
             {base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
              base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN});
   }
+#endif
   if (!is_threaded) {
     // Single-threaded web tests, and unit tests.
     layer_tree_host_ =

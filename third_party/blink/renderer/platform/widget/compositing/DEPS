@@ -3,6 +3,7 @@ include_rules = [
     "+base/task/task_traits.h",
     "+base/task/post_job.h",
     "+base/task/thread_pool/thread_pool_instance.h",
+    "+base/threading/thread.h",
     "+cc",
     "+components/viz/client",
     "+components/viz/common",
