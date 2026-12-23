@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         branch: [
-          {source: chromium/main, target: staging, autoroll: .github/AUTOROLL_CHROMIUM},
+          {source: chromium/main, target: staging, autoroll: .github/AUTOROLL_CHROMIUM, bug: '567176671'},
         ]
     steps:
       - name: Checkout code
@@ -143,8 +143,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
           PR_LINKS: ${{ steps.autoroll.outputs.pr_links }}
           AUTOROLL_FILE: ${{ matrix.branch.autoroll }}
+          BUG: ${{ matrix.branch.bug }}
         run: |
           set -x
+          : "${BUG:?matrix.branch.bug is required}"
 
           git push origin "autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}"
 
@@ -180,6 +182,11 @@ jobs:
               echo '```'
             } >> "${PR_BODY_FILE}"
           fi
+
+          {
+            echo ""
+            echo "Bug: ${BUG}"
+          } >> "${PR_BODY_FILE}"
 
           PR_STATE=$(gh pr view "autoroll-${SOURCE_BRANCH}-to-${TARGET_BRANCH}" --json state --template '{{.state}}' 2>/dev/null || echo "NOT_FOUND")
 
