@@ -604,6 +604,29 @@ public class AudioTrackBridge {
     }
   }
 
+  // Returns the start threshold in effect afterwards, or -1 if it can't be set.
+  @CalledByNative
+  private int setStartThresholdInFrames(int startThresholdInFrames) {
+    if (Build.VERSION.SDK_INT < 31) {
+      return -1;
+    }
+    return setStartThresholdInFramesV31(startThresholdInFrames);
+  }
+
+  @RequiresApi(31)
+  private int setStartThresholdInFramesV31(int startThresholdInFrames) {
+    if (mAudioTrack == null) {
+      Log.e(TAG, "Unable to call setStartThresholdInFrames() with NULL audio track.");
+      return -1;
+    }
+    try {
+      return mAudioTrack.setStartThresholdInFrames(startThresholdInFrames);
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      Log.e(TAG, "Unable to set AudioTrack start threshold: %s", e.toString());
+      return -1;
+    }
+  }
+
   @RequiresApi(31)
   private int getStartThresholdInFramesV31() {
     if (mAudioTrack == null) {
