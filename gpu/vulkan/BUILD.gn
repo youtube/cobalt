@@ -274,4 +274,19 @@ if (enable_vulkan) {
       configs += [ "//build/config/compiler:no_exit_time_destructors" ]
     }
   }
+} else if (is_android) {
+  component("vulkan") {
+    output_name = "vulkan_wrapper"
+
+    sources = [
+      "vulkan_ycbcr_info.cc",
+      "vulkan_ycbcr_info.h",
+    ]
+
+    defines = [ "IS_VULKAN_IMPL" ]
+
+    configs += [ "//build/config/compiler:wexit_time_destructors" ]
+
+    deps = [ "//base" ]
+  }
 }

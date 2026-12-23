@@ -607,8 +607,6 @@ target(link_target_type, "gles2_sources") {
       "shared_image/gl_texture_android_image_representation.h",
       "shared_image/gl_texture_passthrough_android_image_representation.cc",
       "shared_image/gl_texture_passthrough_android_image_representation.h",
-      "shared_image/skia_vk_android_image_representation.cc",
-      "shared_image/skia_vk_android_image_representation.h",
       "shared_image/video_image_reader_image_backing.cc",
       "shared_image/video_image_reader_image_backing.h",
       "stream_texture_shared_image_interface.h",
@@ -636,9 +634,15 @@ target(link_target_type, "gles2_sources") {
     # platform specific define here to be able to include android specific
     # functions.
     defines += [ "VK_USE_PLATFORM_ANDROID_KHR" ]
-    deps += [ "//third_party/libsync" ]
+    deps += [
+      "//gpu/vulkan",
+      "//third_party/libsync",
+    ]
     if (enable_vulkan) {
-      deps += [ "//gpu/vulkan" ]
+      sources += [
+        "shared_image/skia_vk_android_image_representation.cc",
+        "shared_image/skia_vk_android_image_representation.h",
+      ]
     }
   }
 

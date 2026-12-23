@@ -18,8 +18,11 @@
 #include "base/threading/thread.h"
 #include "base/time/time.h"
 #include "gpu/config/gpu_driver_bug_workarounds.h"
+#include "gpu/vulkan/buildflags.h"
+#if BUILDFLAG(ENABLE_VULKAN)
 #include "gpu/vulkan/vulkan_device_queue.h"
 #include "gpu/vulkan/vulkan_implementation.h"
+#endif
 #include "gpu/vulkan/vulkan_ycbcr_info.h"
 #include "media/capture/capture_export.h"
 #include "media/capture/video/video_capture_device.h"

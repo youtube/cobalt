@@ -12,6 +12,7 @@
 #include "gpu/command_buffer/service/shared_image/shared_image_backing_factory.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_format_service_utils.h"
 #include "gpu/gpu_gles2_export.h"
+#include "gpu/vulkan/buildflags.h"
 #include "ui/gl/gl_bindings.h"
 
 namespace gfx {
@@ -38,8 +39,12 @@ class GPU_GLES2_EXPORT AHardwareBufferImageBackingFactory
  public:
   explicit AHardwareBufferImageBackingFactory(
       const gles2::FeatureInfo* feature_info,
-      const GpuPreferences& gpu_preferences,
-      const scoped_refptr<viz::VulkanContextProvider>& vulkan_context_provider);
+      const GpuPreferences& gpu_preferences
+#if BUILDFLAG(ENABLE_VULKAN)
+      ,
+      const scoped_refptr<viz::VulkanContextProvider>& vulkan_context_provider
+#endif
+  );
 
   AHardwareBufferImageBackingFactory(
       const AHardwareBufferImageBackingFactory&) = delete;
@@ -93,7 +98,9 @@ class GPU_GLES2_EXPORT AHardwareBufferImageBackingFactory
       bool is_thread_safe,
       base::span<const uint8_t> pixel_data);
 
+#if BUILDFLAG(ENABLE_VULKAN)
   scoped_refptr<viz::VulkanContextProvider> vulkan_context_provider_;
+#endif
 
   base::flat_set<viz::SharedImageFormat> supported_gl_formats_;
 

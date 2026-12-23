@@ -186,7 +186,7 @@ component("gpu") {
       libs += [ "aaudio" ]
     }
     deps += [ "//third_party/libgav1:libgav1_parser" ]
-    if (enable_vulkan) {
+    if (enable_vulkan || is_android) {
       deps += [ "//gpu/vulkan" ]
     }
   }
@@ -614,6 +614,7 @@ source_set("android_video_decode_accelerator_unittests") {
       "//base/test:test_support",
       "//gpu:test_support",
       "//gpu/command_buffer/service:android_texture_owner_test_support",
+      "//gpu/vulkan:buildflags",
       "//media",
       "//media:test_support",
       "//testing/gmock",
