@@ -604,6 +604,23 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Cobalt.Media.LatencyTiming.SbDrmCloseSession"
+    units="microseconds" expires_after="never">
+<!-- expires-never: Needed for long-term tracking of Starboard DRM session close latency. -->
+
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Wall-clock time taken by the SbDrmCloseSession() Starboard call that
+    StarboardCdm makes for MediaKeySession.close(), once per closed EME session.
+    Only the synchronous call is timed, on the CDM sequence. On Android it
+    crosses JNI into MediaDrm.closeSession() and runs the session closed
+    callback inside the call; Widevine-based ports close the CDM session inside
+    the call. Not recorded when the session is unknown to StarboardCdm, since no
+    Starboard call is made then.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.LatencyTiming.SbDrmCreateSystem{Occurrence}"
     units="microseconds" expires_after="never">
 <!-- expires-never: Needed for long-term tracking of Starboard DRM system creation latency. -->
