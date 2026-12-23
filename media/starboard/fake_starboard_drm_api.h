@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "media/starboard/starboard_drm_api.h"
@@ -25,11 +26,11 @@
 namespace media {
 
 // Fake StarboardDrmApi for StarboardCdm unit tests. Hands out distinct dummy
-// SbDrmSystem handles that are not backed by a Starboard DRM system, never
-// invokes the callbacks passed to CreateSystem(), and lets tests configure the
-// result of CreateSystem() and GetMetrics(). It tracks which handles are live
-// and CHECKs that every call is given one, so that a double, unknown or
-// use-after-destroy call fails the test.
+// SbDrmSystem handles that are not backed by a Starboard DRM system, lets tests
+// configure the result of CreateSystem() and GetMetrics(), and only invokes a
+// DRM callback when a test asks it to (see RunSessionUpdateRequestCallback()).
+// It tracks which handles are live and CHECKs that every call is given one, so
+// that a double, unknown or use-after-destroy call fails the test.
 //
 // Lifetime and ownership: Owned by the test fixture; must outlive every
 // StarboardCdm created with it. Every DRM system it creates must be passed to
@@ -99,6 +100,13 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     return static_cast<int>(live_systems_.size());
   }
   int get_metrics_count() const { return get_metrics_count_; }
+  int close_session_count() const { return close_session_count_; }
+
+  // Answers the last GenerateSessionUpdateRequest() call as a real DRM system
+  // would: invokes its update request callback with a successful license
+  // request for |session_id|. The request must have been made on the most
+  // recently created DRM system, whose callback and context are stored.
+  void RunSessionUpdateRequestCallback(std::string_view session_id);
 
  private:
   // CHECKs that |drm_system| was created by this object and not destroyed yet.
@@ -111,6 +119,15 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
   int create_count_ = 0;
   int destroy_count_ = 0;
   int get_metrics_count_ = 0;
+  int close_session_count_ = 0;
+  // The DRM system, context and update request callback of the most recent
+  // successful CreateSystem() call.
+  SbDrmSystem last_created_drm_system_ = kSbDrmSystemInvalid;
+  void* context_ = nullptr;
+  SbDrmSessionUpdateRequestFunc update_request_callback_ = nullptr;
+  // The DRM system and ticket of the last GenerateSessionUpdateRequest() call.
+  SbDrmSystem last_request_drm_system_ = kSbDrmSystemInvalid;
+  int last_request_ticket_ = kSbDrmTicketInvalid;
   std::set<SbDrmSystem> live_systems_;
 };
 
