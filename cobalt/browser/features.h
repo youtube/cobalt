@@ -344,6 +344,14 @@ BASE_DECLARE_FEATURE_PARAM(std::string, kCobaltRollbackExtraNamespaces);
 // Comma-separated extra localStorage key suffixes classified as security/safety
 // keys and mirrored atomically alongside identity keys.
 BASE_DECLARE_FEATURE_PARAM(std::string, kCobaltRollbackExtraKeySuffixes);
+
+// Makes the Evergreen updater sign its update checks with the Client Update
+// Protocol (CUP) and reject responses that the production update server didn't
+// sign, so that an update check response is authenticated independently of
+// TLS. Only applies to update checks sent to the production update server.
+// Disabling acts as a kill switch: update checks are then sent unsigned, as
+// before.
+BASE_DECLARE_FEATURE(kCobaltUpdaterCupSigning);
 #endif  // BUILDFLAG(IS_STARBOARD)
 
 }  // namespace features
