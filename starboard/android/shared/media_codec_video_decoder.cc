@@ -30,7 +30,6 @@
 #include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/video_render_algorithm_android.h"
-#include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
@@ -442,13 +441,16 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
           ShouldApplyTransactionToFrameOnSurfaceCleanup()),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
+      decode_target_manager_(output_mode_ == kSbPlayerOutputModeDecodeToTexture
+                                 ? std::make_unique<DecodeTargetManager>(
+                                       decode_target_graphics_context_provider_)
+                                 : nullptr),
       media_codec_factory_(std::move(media_codec_factory)),
       video_surface_holder_adapter_(
           video_surface ? nullptr
                         : std::make_unique<VideoSurfaceHolderAdapter>(this)),
       video_surface_(video_surface ? video_surface
                                    : video_surface_holder_adapter_.get()),
-      has_new_texture_available_(false),
       stream_info_(stream_config.video_stream_info),
       initial_number_of_preroll_frames_(
           pipeline_config.experimental_features
@@ -465,11 +467,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                    pipeline_config.experimental_features
                        .Get(kMediaVideoCodecCreationRetryDelayMs)
                        .value_or(0)) *
-          1'000LL),
-      surface_texture_bridge_(
-          output_mode_ == kSbPlayerOutputModeDecodeToTexture
-              ? std::make_unique<VideoSurfaceTextureBridge>(this)
-              : nullptr) {
+          1'000LL) {
   SB_CHECK(error_message);
   SB_CHECK(media_codec_factory_);
   SB_CHECK(video_surface_);
@@ -864,104 +862,8 @@ void MediaCodecVideoDecoder::ResetForTeardown() {
 // When in decode-to-texture mode, this returns the current decoded video frame.
 SbDecodeTarget MediaCodecVideoDecoder::GetCurrentDecodeTarget() {
   SB_DCHECK_EQ(output_mode_, kSbPlayerOutputModeDecodeToTexture);
-  // We must take a lock here since this function can be called from a separate
-  // thread.
-  std::lock_guard lock(decode_target_mutex_);
-  if (decode_target_ != nullptr) {
-    bool has_new_texture = has_new_texture_available_.exchange(false);
-    if (has_new_texture) {
-      VideoSurfaceTextureBridge::UpdateTexImage(
-          AttachCurrentThread(), decode_target_->surface_texture());
-      UpdateDecodeTargetSizeAndContentRegion_Locked();
-
-      if (!first_texture_received_) {
-        first_texture_received_ = true;
-      }
-    }
-
-    if (first_texture_received_) {
-      decode_target_->AddRef();
-      return decode_target_;
-    }
-  }
-  return kSbDecodeTargetInvalid;
-}
-
-void MediaCodecVideoDecoder::UpdateDecodeTargetSizeAndContentRegion_Locked() {
-  SB_DCHECK(!frame_sizes_.empty());
-
-  JNIEnv* env = AttachCurrentThread();
-
-  while (!frame_sizes_.empty()) {
-    const auto& frame_size = frame_sizes_.front();
-    if (frame_size.has_crop_values) {
-      auto matrix4x4 = VideoSurfaceTextureBridge::GetTransformMatrix(
-          env, decode_target_->surface_texture());
-      auto [content_region, coded_size] =
-          GetDecodeTargetGeometryFromMatrix(matrix4x4, frame_size.display_size);
-
-      decode_target_->set_dimension(coded_size);
-      decode_target_->set_content_region(content_region);
-
-      // Now we have two crop rectangles, one from the MediaFormat, one from the
-      // transform of the surface texture.  Their sizes should match.
-      // Note that we cannot compare individual corners directly, as the values
-      // retrieving from the surface texture can be flipped.
-      int content_region_width =
-          std::abs(content_region.left - content_region.right);
-      int content_region_height =
-          std::abs(content_region.bottom - content_region.top);
-      // Using 2 as epsilon, as the texture may get clipped by one pixel from
-      // each side.
-      const auto display_size = frame_size.display_size;
-      bool are_crop_values_matching =
-          std::abs(content_region_width - display_size.width) <= 2 &&
-          std::abs(content_region_height - display_size.height) <= 2;
-      if (are_crop_values_matching) {
-        return;
-      }
-
-#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-      // If we failed to find any matching clip regions, the crop values
-      // returned from the platform may be inconsistent.
-      // Crash in non-gold mode, and fallback to the old logic in gold mode to
-      // avoid terminating the app in production.
-      SB_LOG_IF(WARNING, frame_sizes_.size() <= 1)
-          << frame_size << " - (" << content_region.left << ", "
-          << content_region.top << ", " << content_region.right << ", "
-          << content_region.bottom << ")";
-#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-    } else {
-      SB_LOG(WARNING) << "Crop values not set.";
-    }
-
-    if (frame_sizes_.size() == 1) {
-      SB_LOG(WARNING) << "Setting content region frame width/height failed,"
-                      << " fallback to the legacy logic.";
-      break;
-    }
-
-    frame_sizes_.erase(frame_sizes_.begin());
-  }
-
-  SB_DCHECK(!frame_sizes_.empty());
-  if (frame_sizes_.empty()) {
-    // This should never happen.  Appending a default value so it aligns to the
-    // legacy behavior, where a single value (instead of an std::vector<>) is
-    // used.
-    frame_sizes_.resize(1);
-  }
-
-  // The legacy logic works when the crop rectangle has the same aspect ratio as
-  // the video texture, which is true for most of the playbacks.
-  // Leaving the legacy logic in place in case the new logic above doesn't work
-  // on some devices, so at least the majority of playbacks still work.
-  auto matrix4x4 = VideoSurfaceTextureBridge::GetTransformMatrix(
-      env, decode_target_->surface_texture());
-  auto [content_region, coded_size] = GetDecodeTargetGeometryFromMatrix(
-      matrix4x4, frame_sizes_.back().display_size);
-  decode_target_->set_dimension(coded_size);
-  decode_target_->set_content_region(content_region);
+  SB_DCHECK(decode_target_manager_);
+  return decode_target_manager_->GetCurrentDecodeTarget();
 }
 
 void MediaCodecVideoDecoder::SetPlaybackRate(double playback_rate) {
@@ -973,10 +875,6 @@ void MediaCodecVideoDecoder::SetPlaybackRate(double playback_rate) {
   if (media_decoder_) {
     media_decoder_->SetPlaybackRate(playback_rate);
   }
-}
-
-void MediaCodecVideoDecoder::OnFrameAvailable() {
-  has_new_texture_available_.store(true);
 }
 
 Result<MediaCodecVideoDecoder::CodecInitStatus>
@@ -1065,45 +963,13 @@ MediaCodecVideoDecoder::PrepareOutputSurface() {
       }
     } break;
     case kSbPlayerOutputModeDecodeToTexture: {
-      // A decode target kept from a failed attempt only exists with codec
-      // creation retries enabled.
-      if (max_codec_creation_retries_ > 0) {
-        std::lock_guard lock(decode_target_mutex_);
-        if (decode_target_) {
-          j_output_surface = jni_zero::ScopedJavaLocalRef<jobject>(
-              env, decode_target_->surface());
-          break;
-        }
+      SB_DCHECK(decode_target_manager_);
+      auto result = decode_target_manager_->AcquireOutputSurface(
+          /*reuse_existing=*/max_codec_creation_retries_ > 0);
+      if (!result) {
+        return Unexpected(std::move(result).error());
       }
-      // A width and height of (0, 0) is provided here because Android doesn't
-      // actually allocate any memory into the texture at this time.  That is
-      // done behind the scenes, the acquired texture is not actually backed
-      // by texture data until UpdateTexImage() is called on it.
-      if (!decode_target_graphics_context_provider_) {
-        return Failure("Invalid decode target graphics context provider.");
-      }
-      scoped_refptr<DecodeTarget> decode_target =
-          DecodeTarget::Create(decode_target_graphics_context_provider_);
-      if (!SbDecodeTargetIsValid(decode_target.get())) {
-        // Either the provider is unusable or the GLES context runner could
-        // not run the creation closure (b/565889635). Fail the codec
-        // initialization; the player reports a decode error and the web app
-        // can retry.
-        return Failure("Could not acquire a decode target from provider.");
-      }
-      j_output_surface =
-          jni_zero::ScopedJavaLocalRef<jobject>(env, decode_target->surface());
-
-      surface_texture_bridge_->SetOnFrameAvailableListener(
-          env, decode_target->surface_texture());
-
-      std::lock_guard lock(decode_target_mutex_);
-      SB_CHECK(!decode_target_);
-      // Transfer the reference into the raw `decode_target_` pointer. Starboard
-      // keeps this initial ownership so that handing out references to
-      // Chromium (GetCurrentDecodeTarget()) cannot delete the texture
-      // prematurely during TeardownCodec().
-      decode_target.swap(&decode_target_);
+      j_output_surface = std::move(*result);
     } break;
     case kSbPlayerOutputModeInvalid: {
       SB_NOTREACHED();
@@ -1249,34 +1115,8 @@ void MediaCodecVideoDecoder::TeardownCodec() {
   color_metadata_ = std::nullopt;
   initial_preroll_deadline_us_.reset();
 
-  SbDecodeTarget decode_target_to_release = kSbDecodeTargetInvalid;
-  {
-    std::lock_guard lock(decode_target_mutex_);
-    if (decode_target_ != nullptr) {
-      // Remove OnFrameAvailableListener to make sure the callback
-      // would not be called.
-      JNIEnv* env = AttachCurrentThread();
-      surface_texture_bridge_->RemoveOnFrameAvailableListener(
-          env, decode_target_->surface_texture());
-
-      decode_target_to_release = decode_target_;
-      decode_target_ = nullptr;
-      first_texture_received_ = false;
-      has_new_texture_available_.store(false);
-    } else {
-      // If |decode_target_| is not created, |first_texture_received_| and
-      // |has_new_texture_available_| should always be false.
-      SB_DCHECK(!first_texture_received_);
-      SB_DCHECK(!has_new_texture_available_.load());
-    }
-  }
-  // Release SbDecodeTarget on renderer thread. As |decode_target_mutex_| may
-  // be required in renderer thread, SbDecodeTargetReleaseInGlesContext() must
-  // be called when |decode_target_mutex_| is not locked, or we may get
-  // deadlock.
-  if (SbDecodeTargetIsValid(decode_target_to_release)) {
-    SbDecodeTargetReleaseInGlesContext(decode_target_graphics_context_provider_,
-                                       decode_target_to_release);
+  if (decode_target_manager_) {
+    decode_target_manager_->Release();
   }
 }
 
@@ -1382,7 +1222,6 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
   SB_CHECK(media_codec_bridge);
   SB_DLOG(INFO) << "Output format changed, trying to dequeue again.";
 
-  std::lock_guard lock(decode_target_mutex_);
   std::optional<FrameSize> output_size = media_codec_bridge->GetOutputSize();
   if (!output_size) {
     SB_LOG(WARNING)
@@ -1394,7 +1233,9 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
   }
 
   // Record the latest dimensions of the decoded input.
-  frame_sizes_.push_back(*output_size);
+  if (decode_target_manager_) {
+    decode_target_manager_->RecordOutputSize(*output_size);
+  }
 
   if (tunnel_mode_audio_session_id_) {
     return;
@@ -1407,9 +1248,8 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
     output_format_ = std::nullopt;
     return;
   }
-  output_format_ =
-      VideoOutputFormat(video_codec_, frame_sizes_.back().display_size,
-                        color_metadata_.has_value());
+  output_format_ = VideoOutputFormat(video_codec_, output_size->display_size,
+                                     color_metadata_.has_value());
   first_output_format_changed_ = true;
   auto max_output_buffers =
       MaxMediaCodecOutputBuffersLookupTable::GetInstance()

@@ -157,6 +157,8 @@ static_library("starboard_platform") {
     "crash_handler.h",
     "decode_target.cc",
     "decode_target.h",
+    "decode_target_manager.cc",
+    "decode_target_manager.h",
     "display_util.cc",
     "display_util.h",
     "drm_create_system.cc",
