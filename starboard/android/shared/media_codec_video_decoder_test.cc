@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "base/android/jni_string.h"
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/fake_media_codec.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/video_window.h"
@@ -54,6 +55,7 @@ namespace starboard {
 namespace {
 
 using ::jni_zero::AttachCurrentThread;
+using ::testing::ElementsAre;
 using ::testing::Optional;
 
 const VideoStreamInfo kDefaultVideoStreamInfo = [] {
@@ -238,6 +240,13 @@ class ScopedGlobalVideoSurface {
 // uses it.
 class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
  public:
+  using EventCallback = std::function<void(const std::string&)>;
+
+  void set_event_callback(EventCallback event_cb) {
+    std::lock_guard lock(mutex_);
+    event_cb_ = std::move(event_cb);
+  }
+
   // Simulates another decoder holding the surface.
   void set_held_by_another_holder(bool held_by_another_holder) {
     held_by_another_holder_.store(held_by_another_holder);
@@ -260,23 +269,49 @@ class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
       return {};
     }
     held_.store(true);
+    RecordEvent("Surface::Acquire");
     return surface_.AsLocalRef(AttachCurrentThread());
   }
-  void Release() override { held_.store(false); }
+  void Release() override {
+    held_.store(false);
+    RecordEvent("Surface::Release");
+  }
   bool IsHeldByAnotherHolder() const override {
     return held_by_another_holder_.load();
   }
   void CleanUp(SbDecodeTargetGraphicsContextProvider* gpu_provider) override {
     clean_up_count_++;
+    RecordEvent("Surface::CleanUp");
   }
-  void Reset() override { reset_count_++; }
+  void Reset() override {
+    reset_count_++;
+    RecordEvent("Surface::Reset");
+  }
   void SetVisible(bool visible) override {
-    std::lock_guard lock(mutex_);
-    visibility_changes_.push_back(visible);
+    {
+      std::lock_guard lock(mutex_);
+      visibility_changes_.push_back(visible);
+    }
+    RecordEvent(visible ? "Surface::SetVisible(true)"
+                        : "Surface::SetVisible(false)");
   }
-  void ShowWithNextFrame() override { show_with_next_frame_count_++; }
+  void ShowWithNextFrame() override {
+    show_with_next_frame_count_++;
+    RecordEvent("Surface::ShowWithNextFrame");
+  }
 
  private:
+  void RecordEvent(const std::string& event) {
+    EventCallback cb;
+    {
+      std::lock_guard lock(mutex_);
+      cb = event_cb_;
+    }
+    if (cb) {
+      cb(event);
+    }
+  }
+
   const jni_zero::ScopedJavaGlobalRef<jstring> surface_{
       base::android::ConvertUTF8ToJavaString(AttachCurrentThread(),
                                              "fake_video_surface")};
@@ -287,6 +322,7 @@ class FakeVideoSurface : public MediaCodecVideoDecoder::VideoSurface {
   std::atomic<int> show_with_next_frame_count_{0};
   mutable std::mutex mutex_;
   std::vector<bool> visibility_changes_;  // Guarded by |mutex_|.
+  EventCallback event_cb_;                // Guarded by |mutex_|.
 };
 
 class MediaCodecVideoDecoderTest : public ::testing::Test {
@@ -304,7 +340,8 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
       bool enable_flush_during_seek = false,
       std::optional<int> tunnel_mode_audio_session_id = {},
       bool use_android_overlay = true,
-      int codec_creation_failures = 0) {
+      int codec_creation_failures = 0,
+      bool skip_flush_on_teardown = false) {
     auto factory = std::make_unique<FakeMediaCodecFactory>();
     fake_factory_ = factory.get();  // Save raw pointer before moving!
     fake_factory_->set_video_codec_creation_failures_remaining(
@@ -324,13 +361,18 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     tunnel_config.audio_session_id = tunnel_mode_audio_session_id;
     MediaCodecVideoDecoder::PipelineConfig pipeline_config;
     pipeline_config.experimental_features = std::move(experimental_features);
-    pipeline_config.enable_flush_during_seek = enable_flush_during_seek;
-    MediaCodecVideoDecoder::PlatformOptions platform_options;
+    pipeline_config.reset_policy.on_seek =
+        enable_flush_during_seek ? CodecResetStrategy::kFlushInPlace
+                                 : CodecResetStrategy::kTeardownAndRecreate;
+    pipeline_config.reset_policy.on_teardown =
+        (enable_flush_during_seek && !skip_flush_on_teardown)
+            ? CodecResetStrategy::kFlushInPlace
+            : CodecResetStrategy::kTeardownAndRecreate;
 
     return MediaCodecVideoDecoder::CreateForTesting(
         std::move(factory),  // Transfer ownership
         use_fake_video_surface_ ? &fake_video_surface_ : nullptr, &job_queue_,
-        stream_config, tunnel_config, pipeline_config, platform_options);
+        stream_config, tunnel_config, pipeline_config);
   }
 
   // Like TryCreateDecoder(), but asserts success and sets up the sink.
@@ -340,12 +382,13 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
                      bool enable_flush_during_seek = false,
                      std::optional<int> tunnel_mode_audio_session_id = {},
                      bool use_android_overlay = true,
-                     int codec_creation_failures = 0) {
-    auto result =
-        TryCreateDecoder(max_video_capabilities, initial_stream_info,
-                         std::move(experimental_features),
-                         enable_flush_during_seek, tunnel_mode_audio_session_id,
-                         use_android_overlay, codec_creation_failures);
+                     int codec_creation_failures = 0,
+                     bool skip_flush_on_teardown = false) {
+    auto result = TryCreateDecoder(
+        max_video_capabilities, initial_stream_info,
+        std::move(experimental_features), enable_flush_during_seek,
+        tunnel_mode_audio_session_id, use_android_overlay,
+        codec_creation_failures, skip_flush_on_teardown);
 
     ASSERT_TRUE(result);
     decoder_ = std::move(result.value());
@@ -1489,12 +1532,11 @@ TEST_F(MediaCodecVideoDecoderTest,
   pipeline_config.experimental_features = MakeVideoDecoderImprovementsFeatures(
       android_video_decoder_improvements::
           kGuardSurfaceResetAndCleanupByOwnership);
-  MediaCodecVideoDecoder::PlatformOptions platform_options;
 
   auto first_decoder = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, global_surface_stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, global_surface_stream_config, tunnel_config,
+      pipeline_config);
   ASSERT_TRUE(first_decoder);
   EXPECT_FALSE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
 
@@ -1503,8 +1545,8 @@ TEST_F(MediaCodecVideoDecoderTest,
   // destroyed.
   auto second_decoder = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, global_surface_stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, global_surface_stream_config, tunnel_config,
+      pipeline_config);
   EXPECT_FALSE(second_decoder);
   EXPECT_EQ(gles_context_runner_count_, 0);
 
@@ -1534,12 +1576,10 @@ TEST_F(MediaCodecVideoDecoderTest,
       /*surface_view=*/nullptr};
   MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
   MediaCodecVideoDecoder::PipelineConfig pipeline_config;
-  MediaCodecVideoDecoder::PlatformOptions platform_options;
 
   auto decoder_with_fake_surface = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), &fake_video_surface_,
-      &job_queue_, stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, stream_config, tunnel_config, pipeline_config);
   ASSERT_TRUE(decoder_with_fake_surface);
   decoder_with_fake_surface.value().reset();
   EXPECT_EQ(fake_video_surface_.clean_up_count(), 1);
@@ -1548,8 +1588,7 @@ TEST_F(MediaCodecVideoDecoderTest,
   // context provider clears the video surface on the calling thread.
   auto decoder_with_global_surface = MediaCodecVideoDecoder::CreateForTesting(
       std::make_unique<FakeMediaCodecFactory>(), /*video_surface=*/nullptr,
-      &job_queue_, stream_config, tunnel_config, pipeline_config,
-      platform_options);
+      &job_queue_, stream_config, tunnel_config, pipeline_config);
   ASSERT_TRUE(decoder_with_global_surface);
   decoder_with_global_surface.value().reset();
   EXPECT_TRUE(VideoSurfaceHolder::IsVideoSurfaceAvailable());
@@ -2309,6 +2348,606 @@ TEST_F(MediaCodecVideoDecoderTest,
   EXPECT_EQ(color_metadata->transfer, kSbMediaTransferIdSmpteSt2084);
   EXPECT_FALSE(error_called_);
 }
+
+// Parameterized characterization suite locking down MediaCodecVideoDecoder
+// seek, reset, teardown, surface-destruction, retry, and preroll behaviors
+// across both `enable_flush_during_seek` arms.
+//
+// Lifetime & Ownership: Instantiated per test case by GTest; owns the event
+// trace log and inherits decoder ownership from MediaCodecVideoDecoderTest.
+//
+// Threading: Test actions run on the test thread (which owns |job_queue_|);
+// |trace_mutex_| guards |trace_| against callbacks from decoder threads.
+class MediaCodecVideoDecoderSeekResetTest
+    : public MediaCodecVideoDecoderTest,
+      public ::testing::WithParamInterface<bool> {
+ protected:
+  void TearDown() override {
+    ResetTestState();
+    MediaCodecVideoDecoderTest::TearDown();
+  }
+
+  bool enable_flush_during_seek() const { return GetParam(); }
+
+  void RecordTraceEvent(const std::string& event) {
+    std::lock_guard lock(trace_mutex_);
+    trace_.push_back(event);
+  }
+
+  void ClearTrace() {
+    std::lock_guard lock(trace_mutex_);
+    trace_.clear();
+  }
+
+  std::vector<std::string> TakeTrace() {
+    std::lock_guard lock(trace_mutex_);
+    std::vector<std::string> events;
+    events.swap(trace_);
+    return events;
+  }
+
+  // Installs a shared event callback on |fake_video_surface_| and
+  // |fake_factory_|, and initializes |decoder_| to record DecoderStatusCB and
+  // ErrorCB events into |trace_|.
+  void AttachTracingCallbacks() {
+    auto record = [this](const std::string& event) { RecordTraceEvent(event); };
+    fake_video_surface_.set_event_callback(record);
+    if (fake_factory_) {
+      fake_factory_->set_event_callback(record);
+    }
+    if (FakeMediaCodec* codec = GetFakeVideoCodec()) {
+      codec->set_event_callback(record);
+    }
+    decoder_->Initialize(
+        [this](VideoDecoder::Status status,
+               const scoped_refptr<VideoFrame>& frame) {
+          switch (status) {
+            case VideoDecoder::kNeedMoreInput:
+              RecordTraceEvent("DecoderStatus::kNeedMoreInput");
+              break;
+            case VideoDecoder::kBufferFull:
+              RecordTraceEvent("DecoderStatus::kBufferFull");
+              break;
+            case VideoDecoder::kReleaseAllFrames:
+              RecordTraceEvent("DecoderStatus::kReleaseAllFrames");
+              break;
+          }
+          std::lock_guard lock(callback_mutex_);
+          if (status == VideoDecoder::kNeedMoreInput) {
+            need_more_input_count_++;
+          }
+          if (frame && frame->is_end_of_stream()) {
+            eos_frame_count_++;
+          }
+        },
+        [this](SbPlayerError error, const std::string& msg) {
+          if (error == kSbPlayerErrorCapabilityChanged) {
+            RecordTraceEvent("Error::kSbPlayerErrorCapabilityChanged");
+          } else {
+            RecordTraceEvent("Error::kSbPlayerErrorDecode");
+          }
+          error_called_ = true;
+          error_count_++;
+          last_error_ = error;
+        });
+  }
+
+  void ResetTestState() {
+    fake_video_surface_.set_event_callback({});
+    if (fake_factory_) {
+      fake_factory_->set_event_callback({});
+    }
+    if (FakeMediaCodec* codec = GetFakeVideoCodec()) {
+      codec->set_event_callback({});
+    }
+    decoder_.reset();
+    fake_factory_ = nullptr;
+    error_called_ = false;
+    error_count_ = 0;
+    last_error_ = kSbPlayerErrorMax;
+    {
+      std::lock_guard lock(callback_mutex_);
+      need_more_input_count_ = 0;
+      eos_frame_count_ = 0;
+      render_count_ = 0;
+    }
+    ClearTrace();
+  }
+
+ private:
+  mutable std::mutex trace_mutex_;
+  std::vector<std::string> trace_;  // Guarded by |trace_mutex_|.
+};
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest, DoubleReset) {
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  FakeMediaCodec* initial_codec = GetFakeVideoCodec();
+  ASSERT_NE(initial_codec, nullptr);
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_TRUE(fake_video_surface_.held());
+
+  decoder_->Reset();
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(GetFakeVideoCodec(), initial_codec);
+    EXPECT_EQ(initial_codec->flush_count(), 1);
+    EXPECT_EQ(initial_codec->restart_count(), 1);
+    EXPECT_TRUE(fake_video_surface_.held());
+  } else {
+    EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+    EXPECT_FALSE(fake_video_surface_.held());
+  }
+
+  // A second consecutive Reset() while already flushed/torn down must flush in
+  // place again on the flush path without tearing down, and stay torn down on
+  // the teardown path.
+  decoder_->Reset();
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(GetFakeVideoCodec(), initial_codec);
+    EXPECT_EQ(initial_codec->flush_count(), 2);
+    EXPECT_EQ(initial_codec->restart_count(), 2);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_TRUE(fake_video_surface_.held());
+  } else {
+    EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_FALSE(fake_video_surface_.held());
+  }
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_EQ(GetFakeVideoCodec(), initial_codec);
+  } else {
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  }
+  EXPECT_TRUE(fake_video_surface_.held());
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       ResetFollowedByResetForTeardownRespectsSkipFlush) {
+  for (bool skip_flush_on_teardown : {false, true}) {
+    SCOPED_TRACE(::testing::Message()
+                 << "skip_flush_on_teardown=" << skip_flush_on_teardown);
+    CreateDecoder(/*max_video_capabilities=*/"",
+                  /*initial_stream_info=*/nullptr,
+                  /*experimental_features=*/{}, enable_flush_during_seek(),
+                  /*tunnel_mode_audio_session_id=*/std::nullopt,
+                  /*use_android_overlay=*/false, /*codec_creation_failures=*/0,
+                  skip_flush_on_teardown);
+    InitializeDecoder();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+    FakeMediaCodec* initial_codec = GetFakeVideoCodec();
+    ASSERT_NE(initial_codec, nullptr);
+
+    decoder_->Reset();
+    if (enable_flush_during_seek()) {
+      ASSERT_EQ(GetFakeVideoCodec(), initial_codec);
+      ASSERT_EQ(initial_codec->restart_count(), 1);
+    } else {
+      ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+    }
+
+    decoder_->ResetForTeardown();
+    if (enable_flush_during_seek() && !skip_flush_on_teardown) {
+      EXPECT_EQ(GetFakeVideoCodec(), initial_codec);
+      EXPECT_EQ(initial_codec->flush_count(), 2);
+      EXPECT_EQ(initial_codec->restart_count(), 2);
+      EXPECT_TRUE(fake_video_surface_.held());
+    } else {
+      EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+      EXPECT_FALSE(fake_video_surface_.held());
+    }
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+  }
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       PostResetSameConfigAndHdrColorTransitions) {
+  for (bool init_with_color_metadata : {false, true}) {
+    SCOPED_TRACE(::testing::Message()
+                 << "init_with_color_metadata=" << init_with_color_metadata);
+    auto make_features = [init_with_color_metadata] {
+      return MakeInitializeVideoCodecWithColorMetadataFeatures(
+          init_with_color_metadata);
+    };
+
+    // Case 1: SDR -> Reset() -> SDR (same config).
+    CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                  make_features(), enable_flush_during_seek());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+    int created = fake_factory_->video_codec_create_count();
+    ASSERT_EQ(created, 1);
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(),
+              enable_flush_during_seek() ? created : created + 1);
+    EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+
+    // Case 2: SDR -> Reset() -> HDR transition.
+    CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                  make_features(), enable_flush_during_seek());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+    created = fake_factory_->video_codec_create_count();
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(20'000, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), created + 1);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdSmpteSt2084);
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+
+    // Case 3: HDR -> Reset() -> same HDR config.
+    CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                  make_features(), enable_flush_during_seek());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(10'000, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    created = fake_factory_->video_codec_create_count();
+    ASSERT_EQ(created, init_with_color_metadata ? 1 : 2);
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(20'000, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(),
+              enable_flush_during_seek() ? created : created + 1);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdSmpteSt2084);
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+
+    // Case 4: HDR -> Reset() -> SDR transition.
+    CreateDecoder(/*max_video_capabilities=*/"", &kHdrVideoStreamInfo,
+                  make_features(), enable_flush_during_seek());
+    InitializeDecoder();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(10'000, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    created = fake_factory_->video_codec_create_count();
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(20'000, 1024, &kDefaultVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), created + 1);
+    EXPECT_FALSE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+  }
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       CtorCreatedCodecZeroInputEosAndInitialHdrWrite) {
+  // Part 1: Ctor-created codec receives 0-input EOS, then Reset() and input.
+  CreateDecoder(/*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+                /*experimental_features=*/{}, enable_flush_during_seek());
+  InitializeDecoder();
+  FakeMediaCodec* initial_codec = GetFakeVideoCodec();
+  ASSERT_NE(initial_codec, nullptr);
+
+  decoder_->WriteEndOfStream();
+  EXPECT_EQ(eos_frame_count(), 1);
+  {
+    std::lock_guard lock(callback_mutex_);
+    EXPECT_EQ(render_count_, 1);
+  }
+  // 0-input EOS must not enqueue an EOS sample onto the MediaCodec.
+  initial_codec->SimulateInputBufferAvailable(0);
+  EXPECT_FALSE(initial_codec->WaitForInputQueue(1, 50));
+
+  decoder_->Reset();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(),
+            enable_flush_during_seek() ? 1 : 2);
+  EXPECT_FALSE(error_called_);
+  ResetTestState();
+
+  // Part 2: Ctor-created SDR codec -> Reset() before any input -> first input
+  // carries HDR metadata (both flag settings rebuild with HDR metadata).
+  for (bool init_with_color_metadata : {false, true}) {
+    SCOPED_TRACE(::testing::Message()
+                 << "init_with_color_metadata=" << init_with_color_metadata);
+    CreateDecoder(
+        /*max_video_capabilities=*/"", &kDefaultVideoStreamInfo,
+        MakeInitializeVideoCodecWithColorMetadataFeatures(
+            init_with_color_metadata),
+        enable_flush_during_seek());
+    InitializeDecoder();
+    ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+
+    decoder_->Reset();
+    decoder_->WriteInputBuffers(
+        {CreateDummyVideoInputBuffer(10'000, 1024, &kHdrVideoStreamInfo,
+                                     /*is_key_frame=*/true)});
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    ASSERT_TRUE(fake_factory_->last_video_color_metadata().has_value());
+    EXPECT_EQ(fake_factory_->last_video_color_metadata()->transfer,
+              kSbMediaTransferIdSmpteSt2084);
+    EXPECT_FALSE(error_called_);
+    ResetTestState();
+  }
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       SurfaceDestroyedTrailingWriteBehavior) {
+  // Case 1: OnSurfaceDestroyed() while codec is active -> trailing write is a
+  // silent no-op (no reinit, no error).
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  ASSERT_NE(GetFakeVideoCodec(), nullptr);
+
+  DestroyVideoSurface();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+  ResetTestState();
+
+  // Case 2: OnSurfaceDestroyed() right after Reset(). On the flush path, the
+  // codec was flushed with input_buffer_written_ > 0 so trailing writes stay a
+  // silent no-op; on the teardown path, Reset() already zeroed
+  // input_buffer_written_ so a write with a new surface recreates the codec.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  decoder_->Reset();
+  DestroyVideoSurface();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+    EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  } else {
+    EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+    EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  }
+  EXPECT_FALSE(error_called_);
+  ResetTestState();
+
+  // Case 3: OnSurfaceDestroyed() while a codec creation retry is pending after
+  // input was written -> cancels retry silently and trailing write is a no-op.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures(/*retry_count=*/3, /*delay_ms=*/10),
+                enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false, /*codec_creation_failures=*/1);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+  ASSERT_TRUE(fake_video_surface_.held());
+
+  DestroyVideoSurface();
+  EXPECT_FALSE(fake_video_surface_.held());
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  PumpJobQueueFor(100);
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       ResetDuringPendingCodecCreationRetryCancelsAndRefillsBudget) {
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                CodecCreationRetryFeatures(/*retry_count=*/1, /*delay_ms=*/0),
+                enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false, /*codec_creation_failures=*/1);
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  ASSERT_EQ(fake_factory_->video_codec_create_count(), 1);
+  ASSERT_EQ(GetFakeVideoCodec(), nullptr);
+
+  // Reset() cancels the scheduled retry and releases the surface.
+  decoder_->Reset();
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 1);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(fake_video_surface_.held());
+  EXPECT_FALSE(error_called_);
+
+  // Next input gets a refilled retry budget of 1: fails once, then succeeds on
+  // retry.
+  fake_factory_->set_video_codec_creation_failures_remaining(1);
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+
+  job_queue_.RunUntilIdle();
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 3);
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       PrerollFrameCountAndDeadlineAcrossSeek) {
+  // Case 1: first_buffer_timestamp == 0. Because flush-seek retains
+  // input_buffer_written_ > 0 without updating first_buffer_timestamp_, the
+  // initial preroll frame count (8) and deadline persist across flush seeks.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek());
+  InitializeDecoder();
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(0, 1024)});
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+
+  decoder_->Reset();
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+  EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(50'000, 1024)});
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+    EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+  } else {
+    EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+    EXPECT_FALSE(decoder_->GetPrerollDeadlineUs().has_value());
+  }
+  ResetTestState();
+
+  // Case 2: first_buffer_timestamp > 0. Flush-seek keeps non-initial preroll
+  // (1 frame, no deadline); teardown-seek restores initial preroll until the
+  // next input arrives.
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek());
+  InitializeDecoder();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+  EXPECT_FALSE(decoder_->GetPrerollDeadlineUs().has_value());
+
+  decoder_->Reset();
+  if (enable_flush_during_seek()) {
+    EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+    EXPECT_FALSE(decoder_->GetPrerollDeadlineUs().has_value());
+  } else {
+    EXPECT_EQ(decoder_->GetPrerollFrameCount(), 8U);
+    EXPECT_TRUE(decoder_->GetPrerollDeadlineUs().has_value());
+  }
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(50'000, 1024)});
+  EXPECT_EQ(decoder_->GetPrerollFrameCount(), 1U);
+  EXPECT_FALSE(decoder_->GetPrerollDeadlineUs().has_value());
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest,
+       OrderedCallTraceForResetCapabilityCheckAndTeardown) {
+  // Trace 1: Reset() ordering.
+  VideoStreamInfo initial_info = kDefaultVideoStreamInfo;
+  initial_info.frame_size = {1280, 720};
+  CreateDecoder("width=1280; height=720", &initial_info,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  AttachTracingCallbacks();
+  decoder_->WriteInputBuffers(
+      {CreateDummyVideoInputBuffer(10'000, 1024, &initial_info)});
+  ClearTrace();
+
+  decoder_->Reset();
+  if (enable_flush_during_seek()) {
+    EXPECT_THAT(TakeTrace(),
+                ElementsAre("DecoderStatus::kReleaseAllFrames",
+                            "MediaCodec::Flush", "MediaCodec::Restart"));
+  } else {
+    EXPECT_THAT(
+        TakeTrace(),
+        ElementsAre("Surface::Release", "DecoderStatus::kReleaseAllFrames",
+                    "MediaCodec::Flush", "MediaCodec::Destroy"));
+  }
+
+  // Trace 2: An oversized HDR keyframe right after Reset() must trigger
+  // kSbPlayerErrorCapabilityChanged before any post-flush codec teardown.
+  VideoStreamInfo oversized_hdr_info = kHdrVideoStreamInfo;
+  oversized_hdr_info.frame_size = {1920, 1080};
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(
+      20'000, 1024, &oversized_hdr_info, /*is_key_frame=*/true)});
+  EXPECT_THAT(TakeTrace(),
+              ElementsAre("Error::kSbPlayerErrorCapabilityChanged"));
+  ResetTestState();
+
+  // Trace 3: ResetForTeardown() with teardown policy set to tear down.
+#if !BUILDFLAG(IS_STARBOARD)
+  features::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kApplyTransactionToFrameOnSurfaceCleanup);
+#endif  // !BUILDFLAG(IS_STARBOARD)
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false, /*codec_creation_failures=*/0,
+                /*skip_flush_on_teardown=*/true);
+  AttachTracingCallbacks();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  ClearTrace();
+
+  decoder_->ResetForTeardown();
+  std::vector<std::string> expected_teardown_trace;
+#if !BUILDFLAG(IS_STARBOARD)
+  if (android_get_device_api_level() >= 34) {
+    expected_teardown_trace.push_back("Surface::SetVisible(false)");
+  }
+#endif  // !BUILDFLAG(IS_STARBOARD)
+  expected_teardown_trace.push_back("Surface::Release");
+  expected_teardown_trace.push_back("DecoderStatus::kReleaseAllFrames");
+  expected_teardown_trace.push_back("MediaCodec::Flush");
+  expected_teardown_trace.push_back("MediaCodec::Destroy");
+  EXPECT_EQ(TakeTrace(), expected_teardown_trace);
+  ResetTestState();
+}
+
+TEST_P(MediaCodecVideoDecoderSeekResetTest, FlushFailureFallsBackToTeardown) {
+  if (!enable_flush_during_seek()) {
+    GTEST_SKIP() << "Flush failure fallback only applies when flush is enabled";
+  }
+  CreateDecoder(/*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
+                /*experimental_features=*/{}, enable_flush_during_seek(),
+                /*tunnel_mode_audio_session_id=*/std::nullopt,
+                /*use_android_overlay=*/false);
+  AttachTracingCallbacks();
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(10'000, 1024)});
+  FakeMediaCodec* initial_codec = GetFakeVideoCodec();
+  ASSERT_NE(initial_codec, nullptr);
+  initial_codec->set_flush_status(-1);
+  ClearTrace();
+
+  decoder_->Reset();
+  EXPECT_EQ(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(fake_video_surface_.held());
+  EXPECT_THAT(
+      TakeTrace(),
+      ElementsAre("DecoderStatus::kReleaseAllFrames", "MediaCodec::Flush",
+                  "Surface::Release", "DecoderStatus::kReleaseAllFrames",
+                  "MediaCodec::Flush", "MediaCodec::Destroy"));
+
+  decoder_->WriteInputBuffers({CreateDummyVideoInputBuffer(20'000, 1024)});
+  EXPECT_EQ(fake_factory_->video_codec_create_count(), 2);
+  EXPECT_NE(GetFakeVideoCodec(), nullptr);
+  EXPECT_FALSE(error_called_);
+}
+
+INSTANTIATE_TEST_SUITE_P(FlushDuringSeekModes,
+                         MediaCodecVideoDecoderSeekResetTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "FlushEnabled" : "FlushDisabled";
+                         });
 
 }  // namespace
 }  // namespace starboard

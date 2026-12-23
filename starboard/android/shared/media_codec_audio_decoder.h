@@ -23,6 +23,7 @@
 #include <queue>
 #include <string>
 
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/media_codec.h"
 #include "starboard/android/shared/media_codec_decoder.h"
@@ -46,13 +47,13 @@ class MediaCodecAudioDecoder : public AudioDecoder,
       JobQueue* job_queue,
       const AudioStreamInfo& audio_stream_info,
       SbDrmSystem drm_system,
-      bool enable_flush_during_seek);
+      CodecResetStrategy seek_reset_strategy);
 
   MediaCodecAudioDecoder(PassKey<MediaCodecAudioDecoder>,
                          JobQueue* job_queue,
                          const AudioStreamInfo& audio_stream_info,
                          SbDrmSystem drm_system,
-                         bool enable_flush_during_seek,
+                         CodecResetStrategy seek_reset_strategy,
                          std::string* error_message);
 
   ~MediaCodecAudioDecoder() override;
@@ -86,7 +87,7 @@ class MediaCodecAudioDecoder : public AudioDecoder,
 
   const AudioStreamInfo audio_stream_info_;
   const SbMediaAudioSampleType sample_type_;
-  const bool enable_flush_during_seek_;
+  const CodecResetStrategy seek_reset_strategy_;
 
   jint output_sample_rate_;
   jint output_channel_count_;

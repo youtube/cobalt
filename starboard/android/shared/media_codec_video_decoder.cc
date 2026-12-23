@@ -317,12 +317,11 @@ NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>>
 MediaCodecVideoDecoder::Create(JobQueue* job_queue,
                                const StreamConfig& stream_config,
                                const TunnelModeConfig& tunnel_mode_config,
-                               const PipelineConfig& pipeline_config,
-                               const PlatformOptions& platform_options) {
+                               const PipelineConfig& pipeline_config) {
   auto default_factory = std::make_unique<DefaultMediaCodecFactory>();
   return CreateInternal(std::move(default_factory), /*video_surface=*/nullptr,
                         job_queue, stream_config, tunnel_mode_config,
-                        pipeline_config, platform_options);
+                        pipeline_config);
 }
 
 // static
@@ -333,12 +332,11 @@ MediaCodecVideoDecoder::CreateForTesting(
     JobQueue* job_queue,
     const StreamConfig& stream_config,
     const TunnelModeConfig& tunnel_mode_config,
-    const PipelineConfig& pipeline_config,
-    const PlatformOptions& platform_options) {
+    const PipelineConfig& pipeline_config) {
   SB_CHECK(media_codec_factory);
   return CreateInternal(std::move(media_codec_factory), video_surface,
                         job_queue, stream_config, tunnel_mode_config,
-                        pipeline_config, platform_options);
+                        pipeline_config);
 }
 
 // static
@@ -349,20 +347,18 @@ MediaCodecVideoDecoder::CreateInternal(
     JobQueue* job_queue,
     const StreamConfig& stream_config,
     const TunnelModeConfig& tunnel_mode_config,
-    const PipelineConfig& pipeline_config,
-    const PlatformOptions& platform_options) {
+    const PipelineConfig& pipeline_config) {
   std::string error_message;
   auto video_decoder = std::make_unique<MediaCodecVideoDecoder>(
       PassKey<MediaCodecVideoDecoder>(), std::move(media_codec_factory),
       video_surface, job_queue, stream_config, tunnel_mode_config,
-      pipeline_config, platform_options, &error_message);
+      pipeline_config, &error_message);
 
   if (!error_message.empty()) {
     return Failure(error_message);
   }
   if (stream_config.video_stream_info.codec != kSbMediaVideoCodecAv1 &&
-      !video_decoder->media_decoder_ &&
-      !video_decoder->codec_creation_retry_job_) {
+      video_decoder->codec_state() == CodecState::kNoCodec) {
     return Failure(
         "Video decoder was not created, but no error message was provided.");
   }
@@ -376,7 +372,6 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     const StreamConfig& stream_config,
     const TunnelModeConfig& tunnel_mode_config,
     const PipelineConfig& pipeline_config,
-    const PlatformOptions& platform_options,
     std::string* error_message)
     : JobOwner(job_queue),
       video_codec_(stream_config.video_stream_info.codec),
@@ -402,16 +397,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                               jni_zero::AttachCurrentThread(),
                               static_cast<jobject>(stream_config.surface_view))
                         : nullptr),
-      enable_flush_during_seek_(pipeline_config.enable_flush_during_seek),
-      reset_delay_usec_(android_get_device_api_level() < 34
-                            ? platform_options.reset_delay_usec
-                            : 0),
-      flush_delay_usec_(android_get_device_api_level() < 34
-                            ? platform_options.flush_delay_usec
-                            : 0),
-      skip_flush_on_decoder_teardown_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaSkipFlushOnDecoderTeardown)),
+      reset_policy_(pipeline_config.reset_policy),
       needs_fps_to_initialize_codec_(
           video_codec_ == kSbMediaVideoCodecAv1 &&
           MediaCapabilitiesCache::GetInstance()->IsAv18kCappedAt30()),
@@ -669,22 +655,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     }
   }
 
-  // A flushed codec keeps its configuration across a seek, so check the first
-  // input after the flush in case the codec needs to be rebuilt.
-  if (is_flushed_) {
-    if (NeedsCodecTransition(input_buffers.front())) {
-      SB_LOG(INFO) << "Codec configuration changed at "
-                   << input_buffers.front()->timestamp()
-                   << " after a reset; rebuilding the codec.";
-      TeardownCodec();
-      if (reset_delay_usec_ > 0) {
-        usleep(reset_delay_usec_);
-      }
-      input_buffer_written_ = 0;
-      video_fps_ = 0;
-    }
-    is_flushed_ = false;
-  }
+  HandlePostFlushTransition(input_buffers.front());
 
   if (input_buffer_written_ == 0) {
     SB_DCHECK_EQ(video_fps_, 0);
@@ -697,8 +668,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       if (NeedsCodecTransition(input_buffers.front())) {
         SB_LOG(INFO) << "Reinitializing codec due to color metadata change.";
         TeardownCodec();
-        if (reset_delay_usec_ > 0) {
-          usleep(reset_delay_usec_);
+        if (reset_policy_.reset_delay_usec > 0) {
+          usleep(reset_policy_.reset_delay_usec);
         }
       }
       if (!media_decoder_) {
@@ -716,7 +687,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
       // While a codec creation retry is pending there is no codec to rebuild;
       // keep the prepared surface for the retry, which picks up
       // |color_metadata_|.
-      if (!codec_creation_retry_job_) {
+      if (codec_state() != CodecState::kRetryPending) {
         TeardownCodec();
       }
       color_metadata_ = color_metadata;
@@ -725,8 +696,8 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
     // Re-initialize the codec now if it was torn down either in |Reset| or
     // because we need to change the color metadata. Skip this when a codec
     // creation retry is already pending; the retry job will create it.
-    if (!needs_fps_to_initialize_codec_ && media_decoder_ == nullptr &&
-        !codec_creation_retry_job_) {
+    if (!needs_fps_to_initialize_codec_ &&
+        codec_state() == CodecState::kNoCodec) {
       auto result = InitializeCodec(input_buffers.front()->video_stream_info());
       if (!result) {
         std::string error_message =
@@ -743,7 +714,7 @@ void MediaCodecVideoDecoder::WriteInputBuffers(
 
   // A retry may already have been pending (e.g. from the constructor) or just
   // scheduled by InitializeCodec() above. Buffer the inputs until it succeeds.
-  if (codec_creation_retry_job_) {
+  if (codec_state() == CodecState::kRetryPending) {
     pending_input_buffers_.insert(pending_input_buffers_.end(),
                                   input_buffers.begin(), input_buffers.end());
     NotifyNeedMoreInputForPendingRetry();
@@ -810,7 +781,7 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
     return;
   }
 
-  if (codec_creation_retry_job_) {
+  if (codec_state() == CodecState::kRetryPending) {
     // RetryCodecCreation() forwards the end of stream once it creates the
     // codec.
     return;
@@ -853,12 +824,12 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
 }
 
 void MediaCodecVideoDecoder::Reset() {
-  ResetInternal(/*skip_flush=*/false);
+  ResetInternal(ResetReason::kSeek);
 }
 
 void MediaCodecVideoDecoder::ResetForTeardown() {
   MaybeHideVideoSurfaceOnTeardown();
-  ResetInternal(skip_flush_on_decoder_teardown_);
+  ResetInternal(ResetReason::kTeardown);
 }
 
 // When in decode-to-texture mode, this returns the current decoded video frame.
@@ -1149,7 +1120,7 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
       std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1),
       std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this),
       tunnel_mode_audio_session_id_, is_video_frame_tracker_enabled_,
-      max_video_input_size_, flush_delay_usec_, use_dual_threads_,
+      max_video_input_size_, reset_policy_.flush_delay_usec, use_dual_threads_,
       MediaCodecDecoder::VideoExperimentalOptions{
           /*skip_video_frames_over_60_fps=*/skip_video_frames_over_60_fps_,
           /*enable_ndk_video=*/enable_ndk_video_,
@@ -1246,6 +1217,7 @@ void MediaCodecVideoDecoder::TeardownCodec() {
   // OnSurfaceDestroyed().
   j_acquired_video_surface_.Reset();
   media_decoder_.reset();
+  is_flushed_ = false;
   color_metadata_ = std::nullopt;
   initial_preroll_deadline_us_.reset();
 
@@ -1534,9 +1506,10 @@ void MediaCodecVideoDecoder::MaybeHideVideoSurfaceOnTeardown() {
   bool should_hide_surface = owns_video_surface_;
   if (!should_hide_surface && has_drawn_first_frame_.load()) {
     // The decoder released the surface after rendering to it, e.g. on a seek
-    // with |enable_flush_during_seek_| disabled, so its last frame may still be
-    // displayed. Hide it, unless the surface has been destroyed since, or has
-    // been acquired by another decoder that may be rendering to it already.
+    // when |reset_policy_.on_seek| tears down the codec, so its last frame may
+    // still be displayed. Hide it, unless the surface has been destroyed since,
+    // or has been acquired by another decoder that may be rendering to it
+    // already.
     // Note that |surface_destroy_mutex_| must not be held while acquiring the
     // video surface mutex, see JNI_VideoSurfaceView_OnVideoSurfaceChanged().
     {
@@ -1599,18 +1572,21 @@ void MediaCodecVideoDecoder::ReportError(SbPlayerError error,
   error_cb_(error, error_message);
 }
 
-void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
+void MediaCodecVideoDecoder::ResetInternal(ResetReason reason) {
   SB_CHECK(BelongsToCurrentThread());
 
+  const CodecResetStrategy strategy = reason == ResetReason::kSeek
+                                          ? reset_policy_.on_seek
+                                          : reset_policy_.on_teardown;
   // If fail to flush |media_decoder_| or |media_decoder_| is null, then
   // re-create |media_decoder_|. If |needs_fps_to_initialize_codec_| is true,
   // set video_fps_ to 0 will call InitializeCodec(),
   // which we do not need if flush the codec.
-  if (!enable_flush_during_seek_ || skip_flush || !media_decoder_ ||
+  if (strategy != CodecResetStrategy::kFlushInPlace || !HasLiveCodec() ||
       !media_decoder_->Flush()) {
     TeardownCodec();
-    if (reset_delay_usec_ > 0) {
-      usleep(reset_delay_usec_);
+    if (reset_policy_.reset_delay_usec > 0) {
+      usleep(reset_policy_.reset_delay_usec);
     }
 
     // Note that |input_buffer_written_| may not be strictly accurate after
@@ -1651,6 +1627,28 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   //       VideoRenderer::Seek() after calling MediaCodecVideoDecoder::Reset()
   //       to update the seek status of |video_frame_tracker_|.  This is
   //       slightly flaky as it depends on the behavior of the video renderer.
+}
+
+void MediaCodecVideoDecoder::HandlePostFlushTransition(
+    const scoped_refptr<InputBuffer>& input_buffer) {
+  SB_CHECK(BelongsToCurrentThread());
+  if (codec_state() != CodecState::kFlushed) {
+    return;
+  }
+  // A flushed codec keeps its configuration across a seek, so check the first
+  // input after the flush in case the codec needs to be rebuilt.
+  if (NeedsCodecTransition(input_buffer)) {
+    SB_LOG(INFO) << "Codec configuration changed at "
+                 << input_buffer->timestamp()
+                 << " after a reset; rebuilding the codec.";
+    TeardownCodec();
+    if (reset_policy_.reset_delay_usec > 0) {
+      usleep(reset_policy_.reset_delay_usec);
+    }
+    input_buffer_written_ = 0;
+    video_fps_ = 0;
+  }
+  is_flushed_ = false;
 }
 
 // Returns true if |input_buffer| uses a configuration the current codec can't

@@ -74,11 +74,11 @@ NonNullResult<std::unique_ptr<MediaCodecAudioDecoder>>
 MediaCodecAudioDecoder::Create(JobQueue* job_queue,
                                const AudioStreamInfo& audio_stream_info,
                                SbDrmSystem drm_system,
-                               bool enable_flush_during_seek) {
+                               CodecResetStrategy seek_reset_strategy) {
   std::string error_message;
   auto audio_decoder = std::make_unique<MediaCodecAudioDecoder>(
       PassKey<MediaCodecAudioDecoder>(), job_queue, audio_stream_info,
-      drm_system, enable_flush_during_seek, &error_message);
+      drm_system, seek_reset_strategy, &error_message);
   if (audio_decoder->media_decoder_) {
     return audio_decoder;
   }
@@ -90,12 +90,12 @@ MediaCodecAudioDecoder::MediaCodecAudioDecoder(
     JobQueue* job_queue,
     const AudioStreamInfo& audio_stream_info,
     SbDrmSystem drm_system,
-    bool enable_flush_during_seek,
+    CodecResetStrategy seek_reset_strategy,
     std::string* error_message)
     : JobOwner(job_queue),
       audio_stream_info_(audio_stream_info),
       sample_type_(GetSupportedSampleType()),
-      enable_flush_during_seek_(enable_flush_during_seek),
+      seek_reset_strategy_(seek_reset_strategy),
       output_sample_rate_(audio_stream_info.samples_per_second),
       output_channel_count_(audio_stream_info.number_of_channels),
       drm_system_(static_cast<DrmSystem*>(drm_system)) {
@@ -194,8 +194,8 @@ void MediaCodecAudioDecoder::Reset() {
 
   // If fail to flush |media_decoder_| or |media_decoder_| is null, then
   // re-create |media_decoder_|.
-  if (!enable_flush_during_seek_ || !media_decoder_ ||
-      !media_decoder_->Flush()) {
+  if (seek_reset_strategy_ != CodecResetStrategy::kFlushInPlace ||
+      !media_decoder_ || !media_decoder_->Flush()) {
     media_decoder_.reset();
 
     auto result = InitializeCodec();

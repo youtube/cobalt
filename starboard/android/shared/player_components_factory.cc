@@ -27,6 +27,7 @@
 #include "starboard/android/shared/audio_renderer_passthrough.h"
 #include "starboard/android/shared/audio_renderer_sink_android.h"
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/codec_reset_policy.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
@@ -76,25 +77,6 @@ bool IsFeatureEnabledOrDefaultOnAndroidU(
          experimental_features.GetBool(experimental_feature_key);
 }
 #endif
-
-bool ShouldEnableFlushDuringSeek(
-    const ExperimentalFeatures& experimental_features,
-    SbDrmSystem drm_system) {
-  // A secure codec can keep its surface connected while it releases, so a
-  // codec recreated right away on the same surface fails to configure.
-  if (SbDrmSystemIsValid(drm_system) &&
-      static_cast<DrmSystem*>(drm_system)->require_secured_decoder()) {
-    return true;
-  }
-#if !BUILDFLAG(IS_STARBOARD)
-  return IsFeatureEnabledOrDefaultOnAndroidU(
-      features::kForceFlushDecoderDuringReset, experimental_features,
-      kMediaEnableFlushDuringSeek);
-#else
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
-         experimental_features.GetBool(kMediaEnableFlushDuringSeek);
-#endif
-}
 
 bool ShouldEnableResetAudioDecoder(
     const ExperimentalFeatures& experimental_features) {
@@ -275,13 +257,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     }
     const VideoMimeParams video_mime_params = video_mime_params_result.value();
 
-    bool enable_flush_during_seek =
-        ShouldEnableFlushDuringSeek(experimental_features,
-                                    creation_parameters.drm_system()) ||
-        video_mime_params.enable_flush_during_seek;
-    SB_LOG_IF(INFO, enable_flush_during_seek)
-        << "`enable_flush_during_seek` is set to true, force flushing audio"
-        << " passthrough decoder during Reset().";
+    const CodecResetPolicy reset_policy =
+        ResolvePlaybackCodecResetPolicy(creation_parameters, video_mime_params);
 
     bool enable_tunnel_mode = false;
     // The audio codec is always e/ac3 here, so only the video codec is checked.
@@ -325,7 +302,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     auto audio_renderer = AudioRendererPassthrough::Create(
         creation_parameters.job_queue(),
         creation_parameters.audio_stream_info(),
-        creation_parameters.drm_system(), enable_flush_during_seek,
+        creation_parameters.drm_system(), reset_policy.on_seek,
         tunnel_mode_audio_session_id);
     if (!audio_renderer) {
       return Failure("Failed to create audio renderer.");
@@ -342,7 +319,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     if (creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
       auto video_decoder =
           CreateVideoDecoder(creation_parameters, tunnel_mode_config,
-                             max_video_input_size, enable_flush_during_seek);
+                             max_video_input_size, reset_policy);
       if (video_decoder) {
         auto video_decoder_impl = std::move(video_decoder.value());
         auto video_render_algorithm = video_decoder_impl->GetRenderAlgorithm();
@@ -425,13 +402,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         << "`enable_reset_audio_decoder` is set to true, force resetting"
         << " audio decoder during Reset().";
 
-    bool enable_flush_during_seek =
-        ShouldEnableFlushDuringSeek(experimental_features,
-                                    creation_parameters.drm_system()) ||
-        video_mime_params.enable_flush_during_seek;
-    SB_LOG_IF(INFO, enable_flush_during_seek)
-        << "`enable_flush_during_seek` is set to true, force flushing"
-        << " audio decoder during Reset().";
+    const CodecResetPolicy reset_policy =
+        ResolvePlaybackCodecResetPolicy(creation_parameters, video_mime_params);
 
 #if !BUILDFLAG(IS_STARBOARD)
     bool allow_flush_audio_track_during_seek =
@@ -468,9 +440,10 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       SB_LOG_IF(INFO, pause_using_audio_track_state)
           << "pause_using_audio_track_state is set to true.";
 
+      const CodecResetStrategy seek_reset_strategy = reset_policy.on_seek;
       const bool force_platform_opus_decoder = force_platform_opus_decoder_;
       auto decoder_creator =
-          [enable_flush_during_seek, force_platform_opus_decoder, job_queue](
+          [seek_reset_strategy, force_platform_opus_decoder, job_queue](
               const AudioStreamInfo& audio_stream_info,
               SbDrmSystem drm_system) -> std::unique_ptr<AudioDecoder> {
         if (UseLibopusDecoder(audio_stream_info.codec, drm_system,
@@ -479,8 +452,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         } else if (audio_stream_info.codec == kSbMediaAudioCodecAac ||
                    audio_stream_info.codec == kSbMediaAudioCodecOpus) {
           auto audio_decoder_impl = MediaCodecAudioDecoder::Create(
-              job_queue, audio_stream_info, drm_system,
-              enable_flush_during_seek);
+              job_queue, audio_stream_info, drm_system, seek_reset_strategy);
           if (audio_decoder_impl) {
             return std::move(audio_decoder_impl.value());
           }
@@ -536,7 +508,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
       auto video_decoder_result =
           CreateVideoDecoder(creation_parameters, tunnel_mode_config,
-                             max_video_input_size, enable_flush_during_seek);
+                             max_video_input_size, reset_policy);
       if (video_decoder_result) {
         auto video_decoder_impl = std::move(video_decoder_result.value());
         components.video.render_algorithm =
@@ -561,26 +533,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
       const CreationParameters& creation_parameters,
       std::optional<TunnelModeConfig> tunnel_mode_config,
       int max_video_input_size,
-      bool enable_flush_during_seek) {
+      const CodecResetPolicy& reset_policy) {
     auto experimental_features = creation_parameters.experimental_features();
-
-#if !BUILDFLAG(IS_STARBOARD)
-    int64_t flush_delay_usec = features::kFlushDelayUsec.Get();
-    int64_t reset_delay_usec = features::kResetDelayUsec.Get();
-#else
-    int64_t flush_delay_usec = 0;
-    int64_t reset_delay_usec = 0;
-#endif
-
-    SB_LOG_IF(INFO, enable_flush_during_seek)
-        << "`enable_flush_during_seek` is set to true, force flushing video"
-        << " decoder during Reset().";
-    SB_LOG_IF(INFO, flush_delay_usec > 0)
-        << "`kFlushDelayUsec` is set to > 0, force a delay of "
-        << flush_delay_usec << "us during Flush().";
-    SB_LOG_IF(INFO, reset_delay_usec > 0)
-        << "`kResetDelayUsec` is set to > 0, force a delay of "
-        << reset_delay_usec << "us during Reset().";
 
     bool use_dual_threads = ShouldUseDualThreads(
         creation_parameters.audio_codec(), creation_parameters.drm_system(),
@@ -603,9 +557,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
          creation_parameters.max_video_capabilities(),
          creation_parameters.max_video_resolution()},
         decoder_tunnel_mode_config,
-        {max_video_input_size, enable_flush_during_seek, use_dual_threads,
-         experimental_features},
-        {reset_delay_usec, flush_delay_usec});
+        {max_video_input_size, reset_policy, use_dual_threads,
+         experimental_features});
   }
 
   bool IsTunnelModeSupported(const CreationParameters& creation_parameters,
@@ -704,6 +657,46 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     bool enable_flush_during_seek = false;
     bool enable_reset_audio_decoder = false;
   };
+
+  // Resolves and logs the playback's CodecResetPolicy from platform, DRM,
+  // feature, and MIME inputs.
+  static CodecResetPolicy ResolvePlaybackCodecResetPolicy(
+      const CreationParameters& creation_parameters,
+      const VideoMimeParams& video_mime_params) {
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    const SbDrmSystem drm_system = creation_parameters.drm_system();
+    const bool require_secured_decoder =
+        SbDrmSystemIsValid(drm_system) &&
+        static_cast<DrmSystem*>(drm_system)->require_secured_decoder();
+#if !BUILDFLAG(IS_STARBOARD)
+    const bool force_flush_sf =
+        FeatureList::IsEnabled(features::kForceFlushDecoderDuringReset);
+    const int64_t raw_reset_delay_usec = features::kResetDelayUsec.Get();
+    const int64_t raw_flush_delay_usec = features::kFlushDelayUsec.Get();
+#else   // !BUILDFLAG(IS_STARBOARD)
+    const bool force_flush_sf = false;
+    const int64_t raw_reset_delay_usec = 0;
+    const int64_t raw_flush_delay_usec = 0;
+#endif  // !BUILDFLAG(IS_STARBOARD)
+
+    const CodecResetInputs inputs{
+        /*api_level=*/android_get_device_api_level(),
+        /*require_secured_decoder=*/require_secured_decoder,
+        /*force_flush_decoder_during_reset_sf=*/force_flush_sf,
+        /*enable_flush_during_seek_ef=*/
+        experimental_features.GetBool(kMediaEnableFlushDuringSeek),
+        /*enable_flush_during_seek_mime=*/
+        video_mime_params.enable_flush_during_seek,
+        /*skip_flush_on_teardown_ef=*/
+        experimental_features.GetBool(kMediaSkipFlushOnDecoderTeardown),
+        /*raw_reset_delay_usec=*/raw_reset_delay_usec,
+        /*raw_flush_delay_usec=*/raw_flush_delay_usec,
+    };
+    const CodecResetPolicy policy = ResolveCodecResetPolicy(inputs);
+    SB_LOG(INFO) << FormatCodecResetPolicyExplainPlan(inputs, policy);
+    return policy;
+  }
 
   // Returns the default params when there is no video, and a failure when the
   // video MIME or any of the params is invalid.
