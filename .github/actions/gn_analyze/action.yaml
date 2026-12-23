@@ -1,0 +1,54 @@
+name: GN Analyze
+description: Evaluates target dependency impact using native gn analyze
+inputs:
+  working_directory:
+    description: Working directory for git and GN operations
+    default: '.'
+  out_dir:
+    description: GN output directory containing build configuration
+    required: true
+  targets:
+    description: JSON array of GN targets to analyze
+    required: true
+  test_targets_json:
+    description: Optional path to test_targets.json for test target analysis
+    required: false
+    default: ''
+  changed_files:
+    description: Path to file containing list of modified repository files
+    required: true
+  always_run:
+    description: Additional regex pattern of files that always trigger a build
+    required: false
+    default: ''
+outputs:
+  affected:
+    description: True if changed files affect any specified targets
+    value: ${{ steps.analyze.outputs.affected }}
+runs:
+  using: composite
+  steps:
+    - name: Run GN Analyze
+      id: analyze
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        OUT_DIR: ${{ inputs.out_dir }}
+        TARGETS: ${{ inputs.targets }}
+        TEST_TARGETS_JSON: ${{ inputs.test_targets_json }}
+        CHANGED_FILES: ${{ inputs.changed_files }}
+        ALWAYS_RUN: ${{ inputs.always_run }}
+        DEFAULT_ALWAYS_RUN: >-
+          ^(DEPS$|\.gn$|\.github/|build/|build_overrides/|cobalt/build/|
+          cobalt/devinfra/|cobalt/docker/|cobalt/testing/filters/|
+          cobalt/tools/|docker-compose\.yaml$|starboard/build/|
+          starboard/tools/|testing/|tools/)
+      shell: bash
+      run: |
+        set -euo pipefail
+        pattern="${DEFAULT_ALWAYS_RUN}${ALWAYS_RUN:+|${ALWAYS_RUN}}"
+        affected=$(python3 cobalt/devinfra/github/gn/gn_analyze.py \
+          --out-dir "${OUT_DIR}" --changed-files "${CHANGED_FILES}" \
+          --targets "${TARGETS}" \
+          --test-targets-json "${TEST_TARGETS_JSON}" --always-run "${pattern}")
+        [[ "${affected}" == "true" || "${affected}" == "false" ]]
+        echo "affected=${affected}" >> "${GITHUB_OUTPUT}"
