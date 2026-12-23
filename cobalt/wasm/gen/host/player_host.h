@@ -333,7 +333,8 @@ using CobaltPlayerErrorCallback =
 // cannot allocate another player.
 //
 // `buffer_store` holds sample data. `drm_system` is a drm handle for encrypted
-// streams, or 0 for clear streams.
+// streams, or 0 for clear streams. The player uses `drm_system` until
+// destroy(): destroy the player before the DRM system.
 //
 // `video_surface_id` is an app-chosen non-zero ID matching the target video
 // surface (must be unique per active player/surface pair; not validated by the

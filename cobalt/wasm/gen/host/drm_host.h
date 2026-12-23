@@ -350,7 +350,8 @@ int32_t cobalt_drm_get_metrics(const WasmEnvPtr& env,
                                base::span<uint8_t> metrics);
 
 // Destroys `drm_system` and its keys; no further callbacks will run. Destroy
-// any players or decoders using it first.
+// any players or decoders using it first: destroying a DRM system that a player
+// still uses is a fault.
 // MODULE_IMPORT void destroy_system(Handle drm_system);
 void cobalt_drm_destroy_system(const WasmEnvPtr& env,
                                CobaltRuntimeHandle drm_system);
