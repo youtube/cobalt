@@ -237,17 +237,24 @@ component("modules") {
   if (is_cobalt) {
     sub_modules -= [
       "//third_party/blink/renderer/modules/ai",
+      "//third_party/blink/renderer/modules/app_banner",
+      "//third_party/blink/renderer/modules/background_fetch",
       "//third_party/blink/renderer/modules/badging",
       "//third_party/blink/renderer/modules/contacts_picker",
       "//third_party/blink/renderer/modules/content_extraction",
       "//third_party/blink/renderer/modules/delegated_ink",
+      "//third_party/blink/renderer/modules/document_metadata",
       "//third_party/blink/renderer/modules/eyedropper",
       "//third_party/blink/renderer/modules/font_access",
       "//third_party/blink/renderer/modules/global_privacy_control",
       "//third_party/blink/renderer/modules/handwriting",
       "//third_party/blink/renderer/modules/idle",
+      "//third_party/blink/renderer/modules/installation",
+      "//third_party/blink/renderer/modules/launch",
       "//third_party/blink/renderer/modules/locked_mode",
       "//third_party/blink/renderer/modules/managed_device",
+      "//third_party/blink/renderer/modules/payments",
+      "//third_party/blink/renderer/modules/payments/goods",
       "//third_party/blink/renderer/modules/shapedetection",
       "//third_party/blink/renderer/modules/spell_check_custom_dictionary",
       "//third_party/blink/renderer/modules/subapps",
@@ -956,15 +963,43 @@ source_set("unit_tests") {
       "//third_party/blink/renderer/modules/webgpu:unit_tests",
     ]
     sources -= [
+      "background_fetch/background_fetch_icon_loader_test.cc",
+      "background_fetch/background_fetch_manager_test.cc",
       "bluetooth/bluetooth_unittest.cc",
       "bluetooth/bluetooth_uuid_unittest.cc",
       "delegated_ink/delegated_ink_trail_presenter_unittest.cc",
+      "document_metadata/document_metadata_extractor_test.cc",
+      "document_metadata/document_metadata_server_test.cc",
       "handwriting/handwriting_type_converters_unittest.cc",
       "nfc/nfc_proxy_test.cc",
+      "payments/abort_test.cc",
+      "payments/can_make_payment_test.cc",
+      "payments/complete_test.cc",
+      "payments/goods/digital_goods_type_converters_unittest.cc",
+      "payments/on_payment_response_test.cc",
+      "payments/payment_address_test.cc",
+      "payments/payment_event_data_conversion_test.cc",
+      "payments/payment_request_details_test.cc",
+      "payments/payment_request_event_test.cc",
+      "payments/payment_request_for_invalid_origin_or_ssl_test.cc",
+      "payments/payment_request_optional_total_test.cc",
+      "payments/payment_request_secure_payment_confirmation_capabilities_test.cc",
+      "payments/payment_request_test.cc",
+      "payments/payment_request_update_event_test.cc",
+      "payments/payment_response_test.cc",
+      "payments/payment_test_helper.cc",
+      "payments/payment_test_helper.h",
+      "payments/payments_validators_test.cc",
       "xr/xr_rigid_transform_test.cc",
       "xr/xr_test_utils.cc",
       "xr/xr_view_test.cc",
     ]
+    if (enable_privacy_sandbox_apis) {
+      sources -= [
+        "payments/payment_request_secure_payment_confirmation_availability_test.cc",
+        "payments/secure_payment_confirmation_helper_test.cc",
+      ]
+    }
   }
 
   if (!use_webrtc_peer_connection) {
