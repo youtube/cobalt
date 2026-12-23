@@ -34,7 +34,6 @@
 #include "media/base/stream_parser_buffer.h"
 #include "media/base/video_decoder_config.h"
 #include "media/filters/source_buffer_range.h"
-#include "media/media_buildflags.h"
 
 namespace media {
 
@@ -72,7 +71,11 @@ class MEDIA_EXPORT SourceBufferStream {
   SourceBufferStream(const SourceBufferStream&) = delete;
   SourceBufferStream& operator=(const SourceBufferStream&) = delete;
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   virtual ~SourceBufferStream();
+#else
+  ~SourceBufferStream();
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Signals that the next buffers appended are part of a new coded frame group
   // starting at |coded_frame_group_start_pts|.
@@ -96,8 +99,12 @@ class MEDIA_EXPORT SourceBufferStream {
 
   // Frees up space if the SourceBufferStream is taking up too much memory.
   // |media_time| is current playback position.
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   virtual bool GarbageCollectIfNeeded(base::TimeDelta media_time,
                                       size_t newDataSize);
+#else
+  bool GarbageCollectIfNeeded(base::TimeDelta media_time, size_t newDataSize);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Gets invoked when the system is experiencing memory pressure, i.e. there's
   // not enough free memory. The |media_time| is the media playback position at
@@ -112,7 +119,11 @@ class MEDIA_EXPORT SourceBufferStream {
 
   // Changes the SourceBufferStream's state so that it will start returning
   // buffers starting from the closest keyframe before |timestamp|.
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   virtual void Seek(base::TimeDelta timestamp);
+#else
+  void Seek(base::TimeDelta timestamp);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Returns true if the SourceBufferStream has seeked to a time without
   // buffered data and is waiting for more data to be appended.
@@ -172,8 +183,13 @@ class MEDIA_EXPORT SourceBufferStream {
   // future Append() calls should be associated with this new config.
   // If the codec is allowed to change, the caller should set
   // |allow_codec_change| to true.
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
   virtual bool UpdateVideoConfig(const VideoDecoderConfig& config,
                                  bool allow_codec_change);
+#else
+  bool UpdateVideoConfig(const VideoDecoderConfig& config,
+                         bool allow_codec_change);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Returns the largest distance between two adjacent buffers in this stream,
   // or an estimate if no two adjacent buffers have been appended to the stream

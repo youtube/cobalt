@@ -32,8 +32,21 @@
 
 namespace media {
 
-// Video-only SourceBufferStream subclass implementing Cobalt's adaptive MSE
-// eviction policy (CobaltMseEviction) and Perfetto buffer tracing.
+// Video-only SourceBufferStream subclass that isolates Cobalt's adaptive MSE
+// eviction policy (CobaltMseEviction) and Perfetto video buffer tracing from
+// upstream SourceBufferStream. Proactive eviction applies only to video
+// SourceBuffers that opt in via MIME type; all other streams keep stock
+// eviction behavior.
+//
+// Expected lifetime and ownership: Created lazily and owned by
+// ChunkDemuxerStream for video tracks when kCobaltMseEviction is enabled, and
+// destroyed with that ChunkDemuxerStream. The |media_log| passed to the
+// constructor is non-owning and must outlive this stream.
+//
+// Threading model: Not thread-safe, and not Thread/TaskRunner-affine. Matching
+// SourceBufferStream, it may be used from any Thread/TaskRunner with external
+// synchronization (ChunkDemuxerStream::lock_ in production), and destroyed once
+// concurrent accesses have stopped.
 class MEDIA_EXPORT CobaltSourceBufferStream : public SourceBufferStream {
  public:
   struct PoolMemoryStats {

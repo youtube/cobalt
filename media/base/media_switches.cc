@@ -620,9 +620,6 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltVideoBufferBudgetAbove4k,
                    "CobaltVideoBufferBudgetAbove4k_budget_mb",
                    0);
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
-
-#if BUILDFLAG(IS_COBALT)
 // When enabled, instantiates CobaltSourceBufferStream for video tracks to
 // activate adaptive MSE video buffer eviction policies (quantized
 // {31 s, 21 s, 11 s} back-horizon ladder with 12 MiB small-video retention
@@ -671,7 +668,7 @@ BASE_FEATURE_PARAM(int,
 BASE_FEATURE(kCobaltMediaPoolBlockRelease,
              "CobaltMediaPoolBlockRelease",
              base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_COBALT)
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 #if BUILDFLAG(IS_CHROMEOS)
 // To control running audio communication effect on Chrome OS Audio Server.
