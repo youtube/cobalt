@@ -63,32 +63,7 @@ runs:
         CONFIG: ${{ inputs.config }}
         XVFB_SERVER_ARGS: "-screen 0 1920x1080x24i +render +extension GLX -noreset"
         ASAN_OPTIONS: "detect_leaks=0"
-      run: |
-        set -euxo pipefail
-        mkdir -p "${GITHUB_WORKSPACE}/results"
-
-        # Determine source tree root
-        SRC_DIR="${GITHUB_WORKSPACE}"
-        if [[ -d "${GITHUB_WORKSPACE}/cobalt/src" ]]; then
-          SRC_DIR="${GITHUB_WORKSPACE}/cobalt/src"
-        fi
-        cd "${SRC_DIR}"
-
-        # Ensure binaries have executable permissions
-        out_dir="${SRC_DIR}/out/${PLATFORM}_${CONFIG}"
-        chmod +x "${out_dir}/cobalt_loader" 2>/dev/null || true
-        chmod +x "${out_dir}/loader_app" 2>/dev/null || true
-        chmod +x "${out_dir}/elf_loader_sandbox" 2>/dev/null || true
-
-        set +e
-        xvfb-run -a --server-args="${XVFB_SERVER_ARGS}" \
-          python3 cobalt/tools/test_lifecycle_e2e.py \
-            --platform "${PLATFORM}" \
-            --config "${CONFIG}" \
-            --out-dir "${out_dir}" 2>&1 | tee "${GITHUB_WORKSPACE}/results/e2e_${PLATFORM}_${CONFIG}_log.txt"
-        test_exit_code=${PIPESTATUS[0]}
-        cp preload_run.log lifecycle_run.log "${GITHUB_WORKSPACE}/results/" 2>/dev/null || true
-        exit "${test_exit_code}"
+      run: python3 "${GITHUB_WORKSPACE}/.github/actions/linux_e2e_tests/run_linux_e2e_tests.py"
 
 
     - name: Archive E2E Test Results
