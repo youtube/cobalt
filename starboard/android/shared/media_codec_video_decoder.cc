@@ -210,6 +210,15 @@ bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
 #endif
 }
 
+bool ShouldUseNonInitialPrerollAfterSeek() {
+#if !BUILDFLAG(IS_STARBOARD)
+  return features::FeatureList::IsEnabled(
+      features::kUseNonInitialPrerollAfterSeek);
+#else   // !BUILDFLAG(IS_STARBOARD)
+  return false;
+#endif  // !BUILDFLAG(IS_STARBOARD)
+}
+
 }  // namespace
 
 // TODO: Merge this with VideoFrameTracker, maybe?
@@ -427,6 +436,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       start_preroll_deadline_at_codec_creation_(
           pipeline_config.experimental_features.GetBool(
               kMediaStartPrerollDeadlineAtCodecCreation)),
+      use_non_initial_preroll_after_seek_(
+          ShouldUseNonInitialPrerollAfterSeek()),
       enable_trivial_optimizations_(
           pipeline_config.experimental_features.GetBool(
               kMediaEnableTrivialOptimizations)),
@@ -537,6 +548,8 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(initialize_video_codec_with_color_metadata_)
                << ", start_preroll_deadline_at_codec_creation="
                << ToString(start_preroll_deadline_at_codec_creation_)
+               << ", use_non_initial_preroll_after_seek="
+               << ToString(use_non_initial_preroll_after_seek_)
                << ", decoder_improvements_flags=" << decoder_improvements_flags_
                << ", apply_transaction_to_frame_on_surface_cleanup="
                << ToString(apply_transaction_to_frame_on_surface_cleanup_)
@@ -617,7 +630,7 @@ size_t MediaCodecVideoDecoder::GetPrerollFrameCount() const {
   if (tunnel_mode_audio_session_id_) {
     return 0;
   }
-  if (input_buffer_written_ > 0 && first_buffer_timestamp_ != 0) {
+  if (!IsInitialPreroll()) {
     return kNonInitialPrerollFrameCount;
   }
   return number_of_preroll_frames_;
@@ -628,7 +641,7 @@ std::optional<int64_t> MediaCodecVideoDecoder::GetPrerollDeadlineUs() const {
   if (tunnel_mode_audio_session_id_) {
     return std::nullopt;
   }
-  if (input_buffer_written_ > 0 && first_buffer_timestamp_ != 0) {
+  if (!IsInitialPreroll()) {
     return std::nullopt;
   }
   if (start_preroll_deadline_at_codec_creation_ && input_buffer_written_ == 0 &&
@@ -1599,8 +1612,27 @@ void MediaCodecVideoDecoder::ReportError(SbPlayerError error,
   error_cb_(error, error_message);
 }
 
+bool MediaCodecVideoDecoder::IsInitialPreroll() const {
+  // GetPrerollFrameCount() and GetPrerollDeadlineUs() must stay consistent:
+  // without the timeout, waiting for the initial preroll frames never ends on
+  // codecs that have fewer output buffers than that.
+  if (use_non_initial_preroll_after_seek_ && has_reset_after_input_.load()) {
+    return false;
+  }
+  // Legacy heuristic, which treats a playback starting at a non-zero timestamp
+  // as a seek. |first_buffer_timestamp_| is only updated on the first input
+  // after a codec teardown, so it stays at its initial value across flushes.
+  return input_buffer_written_ == 0 || first_buffer_timestamp_ == 0;
+}
+
 void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   SB_CHECK(BelongsToCurrentThread());
+
+  // A reset after any input is a seek during playback, so the next preroll
+  // isn't the initial one, whether the codec is flushed or torn down below.
+  if (input_buffer_written_ > 0) {
+    has_reset_after_input_.store(true);
+  }
 
   // If fail to flush |media_decoder_| or |media_decoder_| is null, then
   // re-create |media_decoder_|. If |needs_fps_to_initialize_codec_| is true,
@@ -1615,9 +1647,8 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
 
     // Note that |input_buffer_written_| may not be strictly accurate after
     // Flush() since it counts all buffers written since codec initialization.
-    // This is acceptable because it is used to estimate pre-roll frames, and
-    // retaining its accumulated value correctly signals that we are past the
-    // initial pre-roll phase after a Flush().
+    // This is acceptable because it is used to estimate pre-roll frames, see
+    // IsInitialPreroll().
     input_buffer_written_ = 0;
     video_fps_ = 0;
     is_flushed_ = false;
