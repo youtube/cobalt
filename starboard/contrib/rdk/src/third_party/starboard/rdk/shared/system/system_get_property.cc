@@ -69,6 +69,12 @@ bool GetFriendlyName(char* out_value, int value_length) {
     return CopyStringAndTestIfSuccess(out_value, value_length, prop.c_str());
   }
 
+  if (auto friendly_name = platform::device().friendly_name();
+      friendly_name.has_value() && !friendly_name->empty()) {
+    return CopyStringAndTestIfSuccess(out_value, value_length,
+                                      friendly_name->c_str());
+  }
+
 #if defined(SB_PLATFORM_FRIENDLY_NAME)
   return CopyStringAndTestIfSuccess(out_value, value_length,
                                     SB_PLATFORM_FRIENDLY_NAME);
