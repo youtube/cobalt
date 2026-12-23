@@ -86,6 +86,7 @@ runs:
         if [ ! -f .gclient ]; then
           gclient config \
             --name=src \
+            --unmanaged \
             --custom-var="rbe_instance=\"${RBE_INSTANCE}\"" \
             "${REPOSITORY}"
         else
@@ -161,25 +162,27 @@ runs:
       if: inputs.run_sync == 'true' && steps.check-deps.outputs.deps_match != 'true'
       working-directory: cobalt
       env:
-        REF: ${{ github.sha }}
         # Prevent `git fetch` from scanning historical `<commit>:.gitmodules` blobs;
         # gclient syncs all sub-repositories directly.
         GIT_CONFIG_COUNT: 1
         GIT_CONFIG_KEY_0: fetch.recurseSubmodules
         GIT_CONFIG_VALUE_0: "false"
       run: |
+        # Ensure .gclient from older Golden Workspace snapshots is also unmanaged
+        # so gclient does not re-fetch or overwrite top-level `src`.
+        sed 's/"managed": True/"managed": False/g' .gclient > .gclient.tmp && mv .gclient.tmp .gclient
+
         # Synchronize sub-repositories with minimal disk footprint and network transfer:
         # --shallow / --no-history: fetch only latest commits without full commit history
         # --nohooks: defer hooks so they run as an explicit, separately timed workflow step
-        # --force / --delete_unversioned_trees: clean up untracked or mismatched trees left by prior builds
-        # --revision: pin checkout to the exact triggering commit SHA
+        # --reset / --delete_unversioned_trees: clean up untracked or mismatched sub-repo trees
+        #   left by prior builds (note: unlike --force, --reset respects unmanaged `src`)
         gclient sync \
           --shallow \
           --no-history \
           --nohooks \
-          --force \
-          --delete_unversioned_trees \
-          --revision "${REF}"
+          --reset \
+          --delete_unversioned_trees
 
     - name: Publish Golden Workspace Snapshot
       # Publish only when a sync actually happened (DEPS or .gclient changed, or
