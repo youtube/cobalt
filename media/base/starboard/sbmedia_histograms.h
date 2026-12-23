@@ -74,9 +74,17 @@ inline constexpr char kSbDrmCreateSystemHistogram[] =
 inline constexpr char kSbDrmCreateSystemSubsequentHistogram[] =
     "Cobalt.Media.LatencyTiming.SbDrmCreateSystem.Subsequent";
 
+// Latency of SbDrmGenerateSessionUpdateRequest().
+inline constexpr char kSbDrmGenerateSessionUpdateRequestHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmGenerateSessionUpdateRequest";
+
 // Latency of SbDrmGetMetrics().
 inline constexpr char kSbDrmGetMetricsHistogram[] =
     "Cobalt.Media.LatencyTiming.SbDrmGetMetrics";
+
+// Latency of SbDrmUpdateSession().
+inline constexpr char kSbDrmUpdateSessionHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmUpdateSession";
 
 // Latency of SbMediaCanPlayMimeAndKeySystem(). Subsampled at 10% to target ~1
 // sample per video load/switch while keeping hot-path overhead negligible.
