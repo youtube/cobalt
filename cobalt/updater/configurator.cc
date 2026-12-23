@@ -18,10 +18,12 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/version.h"
+#include "cobalt/browser/features.h"
 #include "cobalt/updater/network_fetcher.h"
 #include "cobalt/updater/patcher.h"
 #include "cobalt/updater/prefs.h"
@@ -257,7 +259,15 @@ bool Configurator::EnabledBackgroundDownloader() const {
 }
 
 bool Configurator::EnabledCupSigning() const {
-  return false;
+  if (!base::FeatureList::IsEnabled(features::kCobaltUpdaterCupSigning)) {
+    return false;
+  }
+  // Only the production update server signs its responses with the key that
+  // update_client verifies them with. An update check sent to any other update
+  // server stays unsigned, as its response would be rejected.
+  const std::vector<GURL> update_urls = UpdateUrl();
+  return update_urls.size() == 1 &&
+         update_urls.front() == GURL(kUpdaterJSONDefaultUrl);
 }
 
 PrefService* Configurator::GetPrefService() const {
