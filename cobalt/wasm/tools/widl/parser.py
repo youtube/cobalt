@@ -11,8 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The parser of the IDL: the tokens of a file as a tree (Appendix A of the
-specification). It checks the syntax only. `widl.analyzer` checks the rest."""
+"""The parser of the IDL: the tokens of a file as a tree
+(cobalt_wasm_idl_spec.md). It checks the syntax only. `widl.analyzer` checks
+the rest."""
 
 # Messages are formatted with `%`, as in the other files of the generators.
 # pylint: disable=consider-using-f-string
@@ -28,20 +29,21 @@ _UPPER_NAME = re.compile(r'[A-Z][A-Z0-9]*(_[A-Z0-9]+)*\Z')
 # then lower-case letters and digits: `VideoCodec`, not `HTTPServer` (R5.2).
 _CAMEL_NAME = re.compile(r'([A-Z][a-z0-9]+)+\Z')
 
-# The built-in names (4.6 of the specification).
+# The built-in names (cobalt_wasm_idl_spec.md).
 NUMBER_TYPES = ('int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'float', 'double')
 BUILTIN_TYPES = NUMBER_TYPES + ('uint8_t', 'bool', 'string', 'void')
-BUILTIN_NAMES = BUILTIN_TYPES + ('ARRAY', 'MODULE_IMPORT', 'MODULE_EXPORT',
-                                 'interface', 'typedef', 'struct', 'enum',
-                                 'const')
+BUILTIN_NAMES = BUILTIN_TYPES + ('ARRAY', 'OPTIONAL', 'MODULE_IMPORT',
+                                 'MODULE_EXPORT', 'interface', 'typedef',
+                                 'struct', 'enum', 'const')
 
-# The levels of parentheses and of arrays that the generator accepts.
+# The levels of parentheses, of arrays and of optional types that the
+# generator accepts.
 MAX_DEPTH = 64
 
 
 def name_error(name, form, what):
   """Why `name` can't be the declared name of `what`, or None. `form` is
-    'lower', 'upper' or 'camel' (5.1 of the specification)."""
+    'lower', 'upper' or 'camel' (R5.1, R5.2)."""
   if name in BUILTIN_NAMES:
     return "'%s' is a built-in name: it can't be the name of %s" % (name, what)
   if form == 'camel':
@@ -125,16 +127,23 @@ class Param(Node):  # type, stars, name, name_pos
 
 class TypeRef(Node):
   """A type as it is written. One of:
-      name:  `parts` is ['handle'] or ['player', 'handle']
-      array: `element` is a TypeRef, `size` an expression or None
+      name:     `parts` is ['handle'] or ['player', 'handle']
+      array:    `element` is a TypeRef, `size` an expression or None
+      optional: `optional` is a TypeRef, the type in `OPTIONAL(...)`
     """
 
-  def __init__(self, pos, parts=None, element=None, size=None):
-    super().__init__(pos, parts=parts, element=element, size=size)
+  def __init__(self, pos, parts=None, element=None, size=None, optional=None):
+    # pylint: disable=too-many-positional-arguments
+    super().__init__(
+        pos, parts=parts, element=element, size=size, optional=optional)
 
   @property
   def is_array(self):
     return self.element is not None
+
+  @property
+  def is_optional(self):
+    return self.optional is not None
 
   def is_builtin(self, name):
     return self.parts == [name]
@@ -172,7 +181,8 @@ class Parser:
     self.lexer = lexer.Lexer(source)
     self.tokens = self.lexer.tokens()
     self.index = 0
-    self.depth = 0  # of parentheses and of arrays that are open
+    # Of the parentheses, the arrays and the optional types that are open.
+    self.depth = 0
 
   # -- Tokens --
 
@@ -219,11 +229,12 @@ class Parser:
     return token
 
   def _enter(self, token):
-    """One more level of parentheses or of arrays."""
+    """One more level of parentheses, of arrays or of optional types."""
     self.depth += 1
     if self.depth > MAX_DEPTH:
-      self._fail('G5.7', 'more than %d levels of parentheses and '
-                 'arrays' % MAX_DEPTH, token)
+      self._fail(
+          'G5.7', 'more than %d levels of parentheses, arrays and '
+          'optional types' % MAX_DEPTH, token)
 
   def _doc(self, line):
     """The comment lines right above `line`, with no blank line between."""
@@ -585,6 +596,15 @@ class Parser:
       self._expect(')', 'R6.20')
       self.depth -= 1
       type_ref = TypeRef(token.pos, element=element, size=size)
+    elif token.text == 'OPTIONAL':
+      self._expect('(', 'R6.49')
+      self._enter(token)
+      inner, stars = self._type()
+      if stars:
+        self._fail('R6.36', "the type in 'OPTIONAL(...)' can't have a '*'")
+      self._expect(')', 'R6.49')
+      self.depth -= 1
+      type_ref = TypeRef(token.pos, optional=inner)
     else:
       parts = [token.text]
       if self._accept('::'):

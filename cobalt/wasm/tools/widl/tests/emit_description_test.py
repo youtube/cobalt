@@ -44,7 +44,8 @@ class EmitDescriptionTest(unittest.TestCase):
              'const uint32_t ABI_VERSION_MAJOR = 1;\n'
              'const uint32_t ABI_VERSION_MINOR = 0;\n'
              'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
-             'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+             'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+             '                        uint32_t capacity);\n'
              '}\n'),
         'empty.widl':
             'interface empty {}\n',
@@ -98,9 +99,9 @@ class EmitDescriptionTest(unittest.TestCase):
             'imports': [{
                 'name': 'take',
                 'raw_function': 'cobalt_runtime_take',
-                'params': ['i32', 'i32'],
+                'params': ['i32', 'i32', 'i32'],
                 'results': ['i32'],
-                'raw_params': ['dst', 'size'],
+                'raw_params': ['dst', 'size', 'capacity'],
             }],
             'exports': [],
         })

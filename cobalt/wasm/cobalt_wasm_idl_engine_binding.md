@@ -110,14 +110,10 @@ This document uses the terms of the specification (2.2 of the specification), am
 ### 4.1 The env
 
 - **E4.1** The engine layer defines one class that is derived from `WasmEnv` (16.2 of the specification): the *env class*. There is one object of it, the *env*, for each instance. The `WasmEnv&` of a raw function is that object: the engine layer and the engine binding MAY cast it.
-- **E4.2** The env class defines `GetMemory(address, size)`: it returns the guest's bytes from `address` to `address + size`, or a span of another size if they are not all inside the memory. The support code defines every other member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`).
+- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
-- **E4.4** A span that `GetMemory` returns is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). An engine layer MAY keep the place and the size of the memory between calls of `GetMemory`. Unless the memory can't grow, it MUST then look them up again when an import starts, and after a call from host to guest.
-- **E4.5** An instance becomes dead (chapter 15 of the specification) in one of two ways, each a call on the instance's thread:
-  - a fault: the engine layer or the engine binding calls `Fault()` of `WasmEnv`;
-  - the engine has collected the instance, which is no fault: the engine layer calls `MarkDead()` of `WasmEnv`.
-
-  Either way every `WasmEnvPtr` to the instance is null from then on (R16.6), and the payload of a call in progress is dropped. Both can be called inside an import, inside a call from host to guest, and while the engine collects garbage: they call nothing of the engine, and the resources of the instance are told later, in a task (R15.7).
+- **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), and each time the glue starts a payload in the guest's buffer (R16.38), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave, and at no more than the part of it below 2 GiB (R14.1). Each time the support code has asked, it also tells the writer of payloads where the guest's buffer is now (`RefreshGuestMemory()`, R16.38 of the specification), so the writer is right also once the memory is fixed. Nothing else reads or writes the guest's memory outside an import.
+- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread. Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
 - **E4.6** *The life of the env.* The env is created before its instance, exists for as long as the instance runs, and can outlive it:
 
 | When | The env |
@@ -125,31 +121,30 @@ This document uses the terms of the specification (2.2 of the specification), am
 | before the engine instantiates the module (E4.7) | is created |
 | the instantiation fails (E4.9) | is destroyed: host code never gets it |
 | the instance runs | exists: every import and every call from host to guest uses it |
-| the instance dies, by a fault or because the engine has collected it (E4.5) | is dead, and still exists: no import of the instance runs any more, and no export is called |
+| the instance dies, by a fault (E4.5) | is dead, and still exists: no import of the instance runs any more, and no export is called |
 | its owner destroys it | is destroyed, on the instance's thread. An instance that was not dead ends now (R15.7). |
 
-  The death of the instance does not destroy the env: its owner decides when it is destroyed (chapter 15 for Cobalt). Until then, the env class MAY keep what it holds of the instance in the engine.
+  The death of the instance does not destroy the env: its owner decides when it is destroyed (chapter 15 for Cobalt). The env class MUST keep the instance alive in the engine for as long as the instance is not dead: nothing tells the env that the engine has collected an instance. It MAY keep it until the env is destroyed, as the env class for V8 does (chapter 9).
 
 ### 4.2 Instantiation
 
 - **E4.7** To instantiate a guest module, the engine layer does these steps, in this order:
   1. It creates the env (E4.1).
   2. It has the engine instantiate the module, and gives it the binding functions of the import binding for the module's imports in the `cobalt_` namespaces. If the module has a start function, the engine runs it now.
-  3. It looks up the module's memory, which is the export `memory` (R14.1), and the function of every export that the export binding lists (E6.1), and keeps them in the env. If one is missing, the instantiation fails (R14.6).
-  4. It marks the instance *ready*. From now on its imports run (E5.2), and host code can call its exports.
+  3. It looks up the module's memory, which is the export `memory` (R14.1), and the function of every export that the export binding lists (E6.1), and keeps them in the env. If one is missing, the instantiation fails (R14.6). It fails also if the memory is shared, or 2 GiB or larger (R14.1).
+  4. The instance is *ready*: the guest may call its imports from now on (R14.7), and host code can call its exports.
 - **E4.8** The exports are looked up once, in step 3. A raw export function looks nothing up by name (R16.30).
 - **E4.9** If a step fails, the instantiation fails: the env is destroyed, and host code never gets it. The engine layer need not compare the Wasm types of the guest module's imports and exports with those of the IDL files (R14.6).
-- **E4.10** If a guest module calls an import of a `cobalt_` namespace while it is instantiated, which R14.7 forbids, the import does nothing (E5.2), and the instantiation fails.
+- **E4.10** A guest module does not call an import of a `cobalt_` namespace while it is instantiated (R14.7). The engine layer does not check this: such an import would run on an env that has no memory and no exports yet.
 - **E4.11** How host code asks for an instance, which imports outside the `cobalt_` namespaces a guest module can have, and how long an instance lives, are not rules of this document (chapter 3 of the specification). Part IV describes them for Cobalt.
 
 ## 5. The import binding
 - **E5.1** For each import of the binding description, the import binding has the *binding function* that the engine calls when the guest calls the import. An engine can need more than one function for an import (as V8 does: chapter 10). The import binding also has a table that lists the binding functions by Wasm namespace and name. The engine layer gives them to the engine when it instantiates a guest module (E4.7).
 - **E5.2** A binding function does these steps:
-  1. It finds the env of the instance whose guest code made the call.
-  2. If there is none, or if the instance is dead, it does not call the raw function, and returns the zero value (R15.4, R15.5).
-  3. If the instance is not ready (E4.7), it does not call the raw function, and returns the zero value. The instantiation then fails (E4.10).
-  4. Otherwise it calls the import's raw function (R16.29) with the env and the Wasm arguments, and returns its result.
-- **E5.3** A binding function passes each Wasm value as it is, in the C++ type that R16.27 gives. It checks no value. All checks of an import are in its raw function (R12.9).
+  1. It finds the env of the instance whose guest code made the call: `WasmEnv::ForImport()` of the support code gives it. That is the env of the current thread whose instance is alive, `WasmEnv::Current()`: a thread has one at a time. If the memory of the instance is not fixed, `ForImport()` also asks where it is now (E4.4).
+  2. If there is none, it does not call the raw function, and returns the zero value (R15.4, R15.5). There is none if the thread has no env, and once the instance is dead or the env is destroyed.
+  3. Otherwise it calls the import's raw function (R16.29) with the env and the Wasm arguments, and returns its result.
+- **E5.3** A binding function passes each Wasm value as it is, in the C++ type that R16.27 gives. It checks no value. The checks of the arguments of an import are in its raw function (R12.9).
 - **E5.4** While a binding function runs, the engine is in the middle of a call that the guest made. A binding function, and what it calls, MUST NOT run guest code (R7.15). An engine can limit further what may run then (as V8 does: chapter 10).
 
 *Example.* The binding function that V8 calls from the guest's compiled code for the import `set_timer` of `system`, from `cobalt/wasm/gen/v8/v8_import_binding.cc`, with comments added:
@@ -158,17 +153,16 @@ This document uses the terms of the specification (2.2 of the specification), am
 uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
-                                 uint32_t callback,
-                                 v8::FastApiCallbackOptions& options_) {
-  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);  // steps 1 to 3
+                                 uint32_t callback) {
+  WasmEnv* env_ = WasmEnv::ForImport();  // steps 1 and 2
   if (!env_) {
     return 0;  // the zero value
   }
-  return raw::cobalt_system_set_timer(*env_, delay_ms, repeat, callback);  // step 4
+  return raw::cobalt_system_set_timer(*env_, delay_ms, repeat, callback);  // step 3
 }
 ```
 
-`FromOptions`, of the engine layer, finds the env, and gives null for an instance that is dead, gone or not ready. Chapter 10 shows the second function that V8 needs for this import.
+`ForImport`, of the support code, finds the env, and gives null for an instance that is dead or gone. Chapter 10 shows the second function that V8 needs for this import.
 
 ## 6. The export binding
 - **E6.1** For each export of the binding description, the export binding defines the export's raw function (R16.27, R16.30). The export binding also has a table of the export names, which the engine layer uses to look the exports up (E4.7).
@@ -218,7 +212,7 @@ The engine layer for V8 is written by hand, in these files:
 
 | File | Content |
 |---|---|
-| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), with `FromOptions` and `FromV8Info` for the import binding, and with `trap_message()`; `V8WasmEnv::ExportCall`, for the export binding |
+| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), with `GetGuestMemory()` for the support code, and with `trap_message()`; `V8WasmEnv::ExportCall`, for the export binding |
 | `cobalt/wasm/v8/v8_wasm_values.h` | how each Wasm type crosses: four overloaded functions for each direction |
 | `v8/include/v8-wasm.h`, `v8/src/api/api.cc` | a patch for V8: `WasmMemoryObject::IsAtMaximum()`, which tells whether a memory can grow |
 
@@ -248,11 +242,11 @@ The exports are in the order of the binding description. The engine layer looks 
 
 ## 9. V8 WasmEnv
 
-`V8WasmEnv` is the env class for V8. It defines `GetMemory()`, and no other member of `WasmEnv`. It has the steps of an instantiation (E4.7) as three functions, for an embedder that has V8 instantiate the module itself, as Blink does (chapter 13): `Create` makes the env, `AddImports` adds the import binding to the import object, and `Attach` takes the memory and the function of each export from the instance, and marks the instance ready. `Attach` looks each export up by its name, once, and keeps its function at the index of the export.
+`V8WasmEnv` is the env class for V8. It defines `GetGuestMemory()`, and no other member of `WasmEnv` (E4.2). It has the steps of an instantiation (E4.7) as three functions, for an embedder that has V8 instantiate the module itself, as Blink does (chapter 13): `Create` makes the env, `AddImports` adds the import binding to the import object, and `Attach` takes the memory and the function of each export from the instance, and marks the instance ready. `Attach` looks each export up by its name, once, and keeps its function at the index of the export.
 
-- **The instance.** The env does not keep the instance alive: its handles to the instance and to the functions of the exports are weak. Whoever holds the instance, its exports object or one of its exported functions keeps the guest alive; the memory alone does not. When V8 has collected the instance, the env calls `MarkDead()`, and the instance is dead (E4.5). During a call from host to guest, the raw export function holds the function of the export, so V8 does not collect the instance in the middle of a call.
-- **One instance for each thread.** A thread has one instance in its life: `Create` gives no env if the thread has an env, or has had one. For a new instance the thread is made again: a page ends its worker and starts another (chapter 14). A thread-local pointer names the env of the thread, and `FromOptions` and `FromV8Info` take it. So the function of an import, which can outlive its env, can only ever meet its own env.
-- **The memory.** A memory that is at its maximum size can't grow, and never moves. For such a memory the env keeps where it is, and how large, for its whole life, and `GetMemory` is one comparison. For any other memory, `GetMemory` asks V8 at each call where the memory is (E4.4). So a guest that is linked with a maximum memory size equal to the initial one is faster. The env asks V8 with `WasmMemoryObject::IsAtMaximum()`, which a patch adds to V8 (`v8/include/v8-wasm.h`).
+- **The instance.** The env keeps the instance alive: it holds the instance and the function of each export until it is destroyed (E4.6). So the guest lives as long as its env, whether or not script holds the instance. During a call from host to guest, the raw export function holds the function of the export too, so the instance stays alive to the end of the call, also if the env is destroyed during the call.
+- **One instance for each thread.** A thread has one instance at a time: `Create` gives no env while the thread has one, also one whose instance is dead or whose instantiation is in progress. The support code has a thread-local pointer to the env of the thread whose instance is alive, `WasmEnv::Current()`: the env sets it when it is created, and clears it when its instance dies, or when it is destroyed. `WasmEnv::ForImport()` takes it. The function of an import has no data of its own, so it does not know which env it was made for: a function that is left of an instantiation that failed finds the env of a later instance of the thread. Script is not given such a function (chapter 13), and is trusted not to call one.
+- **The memory.** A memory that is at its maximum size can't grow, and never moves. For such a memory `GetGuestMemory()` says that it is fixed: the support code calls it once, and a check of an address calls nothing of V8. For any other memory, `GetGuestMemory()` asks V8 where the memory is, each time an import starts (E4.4), also for an import that reads no memory. So a guest that is linked with a maximum memory size equal to the initial one is faster. The env asks V8 with `WasmMemoryObject::IsAtMaximum()`, which a patch adds to V8 (`v8/include/v8-wasm.h`).
 - **The end.** The env keeps its handles until it is destroyed (E4.6). On a dead instance nothing uses them: no import of the instance runs any more (E5.2), and the glue calls no raw export function of a dead instance.
 
 ## 10. The import binding
@@ -292,9 +286,8 @@ For each import the engine generator writes two functions, which do the steps of
 uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
                                  uint32_t delay_ms,
                                  uint32_t repeat,
-                                 uint32_t callback,
-                                 v8::FastApiCallbackOptions& options_) {
-  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);
+                                 uint32_t callback) {
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return 0;
   }
@@ -318,7 +311,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint32_t{0});
     return;
@@ -328,7 +321,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 }
 ```
 
-`V8WasmEnv::FromOptions` and `V8WasmEnv::FromV8Info` are hand-written (`v8_wasm_env.cc`): the first is for the fast function, the second for the slow one. Each does steps 1 to 3 of E5.2: it takes the env of the thread, and returns null if there is none, if the instance is dead, or if it is not ready (chapter 9).
+`WasmEnv::ForImport` is in the support code (`wasm_env.h`): the fast function and the slow one both call it. It does steps 1 and 2 of E5.2: it gives the env of the thread whose instance is alive, or null (chapter 9). For a memory that is not fixed, it also asks the engine layer where the memory is now (E4.4).
 
 *The table of the imports* has the two functions of each import, with the fast one declared to V8. The engine layer reads it to make the JavaScript functions of the imports, as the section above describes. `v8_binding_table.h` declares `GetV8Imports()`, and `v8_import_binding.cc` defines it, because the binding functions are there. It is a function, and not a constant: V8 makes a `v8::CFunction` when the program runs (`v8::CFunction::Make` is not `constexpr`). From `cobalt/wasm/gen/v8/v8_import_binding.cc`, with the first two and the last four of its 41 rows:
 
@@ -358,7 +351,7 @@ base::span<const V8Import> GetV8Imports() {
 
 The generated functions, in detail:
 
-- **The parameters have the names of the raw function's parameters** (R16.28), which the binding description carries. Every name that the binding adds ends in an underscore: `receiver_`, `options_`, `info_`, `context_`, `env_` (E3.3). No IDL name ends in one, so the two can't clash. The import `get_info(Handle player, Info* info)` of `player` (`cobalt/wasm/idl/player.widl`) has a parameter `info`. Without the underscores it would clash with the `info` of the slow function, and the function would not compile. From the namespace `slow` of `cobalt/wasm/gen/v8/v8_import_binding.cc`:
+- **The parameters have the names of the raw function's parameters** (R16.28), which the binding description carries. Every name that the binding adds ends in an underscore: `receiver_`, `info_`, `context_`, `env_` (E3.3). No IDL name ends in one, so the two can't clash. The import `get_info(Handle player, Info* info)` of `player` (`cobalt/wasm/idl/player.widl`) has a parameter `info`. Without the underscores it would clash with the `info` of the slow function, and the function would not compile. From the namespace `slow` of `cobalt/wasm/gen/v8/v8_import_binding.cc`:
 
 ```cpp
 // cobalt_player.get_info: [i32 i32] -> []
@@ -372,7 +365,7 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -380,6 +373,7 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 }
 ```
 
+- **The fast function has no `v8::FastApiCallbackOptions&` parameter.** V8 passes one, with the isolate and the data of the function, to a fast function that declares it as its last parameter. The binding uses neither, and finds the env through the thread (chapter 14), so its fast functions declare none.
 - **The slow function finds the env after it has converted the arguments.** A conversion of a value that does not come from Wasm can run a script, which can shut the instance down.
 - **A 64-bit integer.** An `i64` is a `uint64_t` in the fast function and a BigInt in the slow one. The import `seek(Handle player, int64_t seek_to_timestamp)` of `player` has one. Its slow function converts the argument with the `ArgFromV8` for a `uint64_t`, which takes a BigInt (chapter 8). Its fast function, from the namespace `fast` of the same file:
 
@@ -387,9 +381,8 @@ void cobalt_player_get_info(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 // cobalt_player.seek: [i32 i64] -> []
 void cobalt_player_seek(v8::Local<v8::Object> receiver_,
                         uint32_t player,
-                        uint64_t seek_to_timestamp,
-                        v8::FastApiCallbackOptions& options_) {
-  V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);
+                        uint64_t seek_to_timestamp) {
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     return;
   }
@@ -397,7 +390,7 @@ void cobalt_player_seek(v8::Local<v8::Object> receiver_,
 }
 ```
 
-- **Every Wasm type**, from `zeta`, the interface of the test data (`cobalt/wasm/tools/v8_binding/testdata/matrix_description.json`). Its import `mix_i64` has a parameter of each Wasm type, and its result is an `i64`. The parameters are named after things that the binding uses itself, `info`, `v8`, `options` and `receiver`, to show that they do not clash. A parameter named `v8` does not hide the namespace `v8`: C++ looks only for namespaces and types in front of `::`. The test data gives the raw function of `mix_i64` the name `cobalt_zeta_raw_mix_i64`, and the binding functions have that name (E3.2). From the import binding that the engine generator writes for the test data, the function in the namespace `slow`:
+- **Every Wasm type**, from `zeta`, the interface of the test data (`cobalt/wasm/tools/v8_binding/testdata/matrix_description.json`). Its import `mix_i64` has a parameter of each Wasm type, and its result is an `i64`. Three of its parameters are named after things that the binding uses itself, `info`, `v8` and `receiver`, to show that they do not clash. A parameter named `v8` does not hide the namespace `v8`: C++ looks only for namespaces and types in front of `::`. The test data gives the raw function of `mix_i64` the name `cobalt_zeta_raw_mix_i64`, and the binding functions have that name (E3.2). From the import binding that the engine generator writes for the test data, the function in the namespace `slow`:
 
 ```cpp
 // cobalt_zeta.mix_i64: [i32 i64 f32 f64] -> [i64]
@@ -415,7 +408,7 @@ void cobalt_zeta_raw_mix_i64(const v8::FunctionCallbackInfo<v8::Value>& info_) {
   }
   // After the conversions: they can run a script, which can shut the
   // instance down.
-  V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);
+  WasmEnv* env_ = WasmEnv::ForImport();
   if (!env_) {
     SetResult(info_, uint64_t{0});
     return;
@@ -535,8 +528,9 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
     // results. It also binds every import of a "cobalt_" namespace.
     // `importObject` has the other imports of the module: it must not have a
     // property whose name starts with "cobalt_". A thread has one instance
-    // in its life: on a thread that has had one, this rejects with an
-    // InvalidStateError.
+    // at a time: on a thread that has one, also a dead one, or that is
+    // instantiating one, this rejects with an InvalidStateError. After an
+    // instantiation that failed, script can call it again.
     [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
         any source, optional object importObject);
 };
@@ -555,42 +549,40 @@ Cobalt keeps the rules of this document for the imports of the `cobalt_` namespa
 ## 13. What `instantiate()` does
 
 1. It copies the imports of the page from `importObject` into a new import object. It rejects the promise with a `TypeError` if one of them has a name that starts with `cobalt_`.
-2. It creates the env, with `V8WasmEnv::Create` (E4.7, step 1). The `CobaltWasmContext` of the context owns it. If the thread has an env, or has had one, also one whose instantiation is in progress or has failed (chapter 14), it creates none, and rejects the promise with an `InvalidStateError`, whose message is "A thread has one Cobalt Wasm instance in its life, and this thread has its instance, or has had it." The env that the thread has, and its instance, stay as they are.
+2. It creates the env, with `V8WasmEnv::Create` (E4.7, step 1). The `CobaltWasmContext` of the context owns it. If the thread has an env already, also one whose instance is dead or whose instantiation is in progress (chapter 14), `Create` gives none, and it rejects the promise with an `InvalidStateError`, whose message is "A thread has one Cobalt Wasm instance at a time, and this thread has its instance, or is instantiating it." The env that the thread has, and its instance, stay as they are.
 3. It adds the import binding to the import object, with `AddImports`: one object for each `cobalt_` namespace, with a function for each row of `GetV8Imports()` (chapter 8).
-4. It calls `WebAssembly.instantiate(source, imports)` of V8, which compiles and instantiates the module (E4.7, step 2). A start function runs here. If it calls an import of a `cobalt_` namespace, the instantiation fails in the next step (E4.10).
-5. When V8 is done, it attaches the instance, with `Attach`: the env takes the memory, and the function of each name of `kV8ExportNames`, from the exports of the instance, starts to watch the instance, and marks it ready (E4.7, steps 3 and 4). If the memory or an export is missing, or if a start function has called an import of a `cobalt_` namespace, it rejects the promise with a `WebAssembly.LinkError`.
+4. It calls `WebAssembly.instantiate(source, imports)` of V8, which compiles and instantiates the module (E4.7, step 2). A start function runs here. It does not call an import of a `cobalt_` namespace (R14.7, E4.10).
+5. When V8 is done, it attaches the instance, with `Attach`: the env takes the memory, and the function of each name of `kV8ExportNames`, from the exports of the instance, keeps the instance alive from then on, and marks it ready (E4.7, steps 3 and 4). If the memory or an export is missing, it rejects the promise with a `WebAssembly.LinkError`.
 6. It resolves the promise with what V8 gave. Script gets the instance only now, so script can't call the guest before step 5.
 
-If the instantiation fails, the env is destroyed, and the promise is rejected. If the env was created by then, the thread has had its instance.
+If the instantiation fails, the env is destroyed, and the promise is rejected. Script can then call `instantiate()` again on the same thread.
 
-Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` calls `WebAssembly.instantiate` of the context, and reads the `exports` of the instance, and script can replace both. The host stays safe either way: it checks every address that the guest passes (R12.9), and the kind of every result that it reads (E6.2).
+Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` calls `WebAssembly.instantiate` of the context, and reads the `exports` of the instance, and script can replace both. The host stays safe either way: it checks every address of the guest before it reads or writes there (R12.9), and the kind of every result that it reads (E6.2).
 
 ## 14. One instance for each thread
 
-A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly`, for two reasons. Guest code would block the page while it runs. And a thread has one instance in its life (chapter 9): the main thread lives as long as the app, so it could never get a new instance, not after a reload, a navigation, or a fault.
+A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly`, for two reasons. Guest code would block the page while it runs. And a context keeps its env until it is destroyed, also when the instance is dead (chapter 15): a window could get a new instance after a fault only with a reload or a navigation.
 
-The thread of a worker ends with the worker. A page that needs a new instance, after a fault or after an instantiation that failed, ends the worker and starts another.
+The thread of a worker ends with the worker. A page that needs a new instance after a fault ends the worker and starts another. After an instantiation that failed, the worker can call `instantiate()` again.
 
-So an import finds its env through the thread: `V8WasmEnv::FromOptions` and `V8WasmEnv::FromV8Info` take the env of the thread, which a thread-local pointer names. The thread never gets a second env, so a function of an import that has outlived its instance never reaches another instance: its import does nothing.
+So an import finds its env through the thread: `WasmEnv::ForImport` takes the env of the thread, which a thread-local pointer of the support code names. A function of an import that has outlived its env finds none, and its import does nothing, unless the thread has a later instance (chapter 9).
 
 ## 15. How long an instance lives
 
-Script decides how long an instance lives. It lives for as long as script can reach the `instance` object, its `exports` object, or one of its exported functions. The memory of the instance alone does not keep it. The env does not keep the instance alive (chapter 9). The env itself belongs to the context: `CobaltWasmContext` owns it.
+An instance lives as long as its env. The env keeps the instance alive (chapter 9), and the env belongs to the context: `CobaltWasmContext` owns it. Script does not decide how long the instance lives: it lives on when script has let go of the `instance` object.
 
 The env stops in these cases:
 
 | When | What happens |
 |---|---|
-| V8 has collected the instance | Script no longer holds it. The env is marked dead at once, and the resources of the instance are destroyed in a task that follows (R15.7). The env is destroyed when the worker ends. |
-| The worker ends: the page ends it or goes away, or the worker closes itself | The context of the worker is destroyed. Script can't run in it any more, so the guest can't either. The env is destroyed at once, and the resources of the instance with it, even if V8 has not collected the instance. |
+| The worker ends: the page ends it or goes away, or the worker closes itself | The context of the worker is destroyed. Script can't run in it any more, so the guest can't either. The env is destroyed at once, and the resources of the instance with it. V8 frees the instance afterwards. |
 | The instantiation fails | See chapter 13. |
 
-When the env stops, every `WasmEnvPtr` to it is null, as for a dead instance (R16.6). The thread gets no new instance (chapter 14).
+When the env stops, every `WasmEnvPtr` to it is null, as for a dead instance (R16.6).
 
-> [!WARNING]
-> Script has to keep `instance` reachable for as long as the guest is to run, for example in a global variable. Cobalt calls the exports and the callbacks of the guest without script. If script drops `instance`, V8 can collect the instance at any time, and these calls then stop, with no error.
+Script need not keep `instance` reachable. Cobalt calls the exports and the callbacks of the guest without script, and goes on calling them until the worker ends, or until a fault. To stop a guest, the page ends its worker.
 
-After a fault the instance is dead (chapter 15 of the specification), and its resources are destroyed in a task that follows (R15.7). Its env stays until the worker ends. For a new instance the page starts over, with a new worker.
+After a fault the instance is dead (chapter 15 of the specification), and its resources are destroyed in a task that follows (R15.7). Its env stays until the worker ends, and keeps the dead instance until then. For a new instance the page starts over, with a new worker.
 
 ## 16. An example
 
@@ -598,19 +590,16 @@ The guest runs in a dedicated worker (chapter 14). The script of the worker:
 
 ```js
 // guest_worker.js
-// The worker keeps the instance reachable: see the warning of chapter 15.
-let guest = null;
-
 async function startGuest(url) {
   const response = await fetch(url);
   const bytes = await response.arrayBuffer();
 
   // Cobalt binds the imports of the cobalt_ namespaces. The worker gives the
-  // other imports of the module, if it has any.
-  const result = await CobaltWebAssembly.instantiate(bytes, {
+  // other imports of the module, if it has any. Cobalt keeps the instance
+  // alive: the worker need not hold what this gives (chapter 15).
+  await CobaltWebAssembly.instantiate(bytes, {
     page: {log_number: (value) => console.log(value)},
   });
-  guest = result.instance;
 }
 
 startGuest('app.wasm').then(
@@ -626,8 +615,8 @@ function startGuestWorker() {
   worker.onmessage = (event) => {
     if (!event.data.started) {
       // The module is not valid, or it does not export what the IDL files
-      // declare. This worker can't have another instance: for a new try,
-      // the page ends it and starts a new worker.
+      // declare. This page gives up, and ends the worker. The worker could
+      // also call instantiate() again, with another module.
       console.error(event.data.reason);
       worker.terminate();
     }
@@ -655,7 +644,7 @@ From `cobalt/wasm/gen/host/binding_description.json`, which the IDL generator wr
       "namespace": "cobalt_runtime",
       "raw_header": "cobalt/wasm/gen/host/runtime_raw.h",
       "imports": [
-        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size"]}
+        {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size", "capacity"]}
       ],
       "exports": [
         {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
@@ -711,7 +700,7 @@ The files of the host side, and who writes each. The paths are those of the `#in
 
 | Path | Content | Written by | Defined in |
 |---|---|---|---|
-| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `Arena`, `Payload`, the checked access to the guest's memory, `wire::Pair`, and the raw function of the import `take` | hand | 16.2 of the specification |
+| `cobalt/wasm/host/core/` | the support code of the host binding, for every engine: `WasmEnv`, `WasmEnvPtr`, `WasmResource`, `PayloadWriter`, the checked access to the guest's memory, the `guest::` types of a string and an array, and the raw function of the import `take` | hand | 16.2 of the specification |
 | `cobalt/wasm/gen/host/` | the generated host binding: `<interface>_host.h`, `<interface>_raw.h` and `<interface>_glue.cc` of each interface, and `sources.gni`, the list of these files | the IDL generator | 16.1 of the specification |
 | `cobalt/wasm/gen/host/binding_description.json` | the binding description | the IDL generator | chapter 3 |
 | `cobalt/wasm/v8/` | the engine layer for V8: `v8_wasm_env.h`, `v8_wasm_env.cc` and `v8_wasm_values.h` | hand | chapters 8 to 11 |

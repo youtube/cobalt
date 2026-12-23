@@ -1,0 +1,11 @@
+// R5.18: an OPTIONAL parameter of an import has the variable `p_`, as a struct
+// has. If it names a fixed-size array that holds an enum, the loop of its
+// DCHECKs has the variables `e0_`, `e1_` and so on.
+// expect: 9: error: [R5.18]
+// expect: 10: error: [R5.18]
+interface r5_18_import_optional_locals {
+enum Mode { A = 0 };
+struct Box { int32_t x; };
+MODULE_IMPORT bool f(OPTIONAL(Box) result);
+MODULE_IMPORT void g(OPTIONAL(ARRAY(Mode, 2)) modes, string e0);
+}

@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.50]
+interface r6_50_optional_of_optional {
+struct Box { int32_t x; };
+struct Bad { OPTIONAL(OPTIONAL(Box)) b; };
+}

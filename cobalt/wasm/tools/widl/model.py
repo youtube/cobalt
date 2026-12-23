@@ -14,7 +14,7 @@
 """The resolved model of a set of IDL files: what the emitters read.
 
 `widl.analyzer` builds it. Every name is resolved, every constant has its
-value, and every layout number of Part III of the specification is worked
+value, and every wire ABI layout number (cobalt_wasm_idl_spec.md) is worked
 out: the emitters decide nothing about the IDL, they only write it down.
 """
 
@@ -92,6 +92,13 @@ class VarArray(Type):
     self.element = element
 
 
+class Optional(Type):
+  """OPTIONAL(T): `inner` is T, a struct or a fixed-size array."""
+
+  def __init__(self, inner):
+    self.inner = inner
+
+
 class Alias(Type):
   """A type that is written as the name of a typedef."""
 
@@ -125,7 +132,7 @@ def is_enum(t):
 
 
 def is_scalar(t):
-  """An integer type, a float type, `bool` or an enum (6.1)."""
+  """An integer type, a float type, `bool` or an enum."""
   t = strip(t)
   return isinstance(t, EnumType) or (isinstance(t, Prim) and
                                      t.name in WASM_TYPE)
@@ -143,6 +150,10 @@ def is_struct(t):
   return isinstance(strip(t), StructType)
 
 
+def is_optional(t):
+  return isinstance(strip(t), Optional)
+
+
 def is_callback(t):
   return isinstance(strip(t), CallbackRef)
 
@@ -155,12 +166,26 @@ def is_plain(t):
   return is_scalar(t) or isinstance(t, FixedArray) or is_prim(t, 'uint8_t')
 
 
+def holds_enum(t):
+  """An enum, or a fixed-size array or a plain struct that holds an enum at
+      any depth: a plain value that IsValid checks (R16.9)."""
+  t = strip(t)
+  if isinstance(t, EnumType):
+    return True
+  if isinstance(t, FixedArray):
+    return holds_enum(t.element)
+  if isinstance(t, StructType) and t.decl.is_plain:
+    return any(holds_enum(field.type) for field in t.decl.fields)
+  return False
+
+
 def is_indirect(t):
-  """`string`, a variable-length array or an indirect struct."""
+  """`string`, a variable-length array, an optional type or an indirect
+    struct."""
   t = strip(t)
   if isinstance(t, StructType):
     return not t.decl.is_plain
-  return is_string(t) or isinstance(t, VarArray)
+  return is_string(t) or isinstance(t, (VarArray, Optional))
 
 
 def is_indirect_struct(t):
@@ -169,7 +194,7 @@ def is_indirect_struct(t):
 
 
 def size_align(t):
-  """The size and the alignment of a value in memory (6.12)."""
+  """The size and the alignment of a value in memory."""
   t = strip(t)
   if isinstance(t, Prim):
     if t.name in ('int32_t', 'uint32_t', 'float'):
@@ -184,6 +209,8 @@ def size_align(t):
     return 4, 4
   if isinstance(t, VarArray):
     return 8, 4
+  if isinstance(t, Optional):
+    return 4, 4
   if isinstance(t, FixedArray):
     size, align = size_align(t.element)
     return size * t.count, align
@@ -251,10 +278,6 @@ class Enumerator:
 class EnumDecl(Decl):
   kind = 'enum'
   enumerators = ()
-  # Whether generated code checks a value of this enum that the host sent
-  # (R17.12): a result of an import, or a scalar parameter of an export or
-  # a callback type.
-  is_checked = False
 
 
 class Field:
@@ -341,13 +364,14 @@ class Interface:
     self.has_bad_name = False
     self.decls = []  # in the order of the IDL file
     self.symbols = {}  # name -> Decl
-    # For the C++ glue (R16.36, R16.39, R16.41), in the order of `order`:
-    # the indirect structs that an import receives, the callback types
-    # that an import takes, and the indirect structs that an export or
-    # one of these callback types passes.
-    self.received_structs = []
+    # For the C++ glue (R16.39, R16.41), in the order of `order`: the
+    # callback types that an import takes, and the indirect structs that an
+    # export or one of these callback types passes.
     self.taken_callbacks = []
     self.passed_structs = []
+    # For the Rust layout checks (R17.27): the types that an OPTIONAL of the
+    # interface names, each once, in the order in which they are first used.
+    self.optional_types = []
 
   def of_kind(self, kind):
     return [d for d in self.decls if d.kind == kind]
@@ -399,7 +423,7 @@ class Model:
     return None
 
 
-# ---- Generated names (5.5) ----
+# ---- Generated names ----
 
 
 def camel_words(name):
@@ -425,7 +449,7 @@ def type_name(decl):
 
 def function_name(decl):
   """The generated name of an import or an export. For a callback type it
-    is the name that its glue function is built from (R17.39): the words of
+    is the name that its glue function is built from (R17.38): the words of
     the type's name in lower case."""
   name = decl.name
   if decl.kind == 'callback type':
@@ -441,11 +465,6 @@ def enumerator_name(decl, enumerator):
   """The name of an enumerator in C++."""
   return 'COBALT_%s_%s_%s' % (decl.interface.name.upper(), '_'.join(
       word.upper() for word in camel_words(decl.name)), enumerator.name)
-
-
-def variant_name(enumerator):
-  """The name of an enumerator in Rust, under its enum's type."""
-  return camel(enumerator.name)
 
 
 def exports_trait_name(interface):

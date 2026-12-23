@@ -1,0 +1,26 @@
+#include "runtime.widl"
+interface r6_50_all_valid_optional_forms {
+enum Mode { A = 0 };
+typedef ARRAY(float, 12) Matrix;
+struct Plain { int32_t x; int64_t y; };
+struct Indirect { string name; };
+// A struct that has an optional field is indirect, and can be named
+// by an OPTIONAL itself.
+struct Holder {
+  OPTIONAL(Plain) plain;
+  OPTIONAL(Indirect) indirect;
+  OPTIONAL(Matrix) matrix;
+  OPTIONAL(ARRAY(Mode, 2)) modes;
+  OPTIONAL(Size) size;
+};
+typedef void HolderCallback(OPTIONAL(Holder) holder, Holder always,
+                            OPTIONAL(Plain) plain);
+MODULE_IMPORT void f(OPTIONAL(Plain) plain, OPTIONAL(Indirect) indirect,
+                     OPTIONAL(Holder) holder, OPTIONAL(Matrix) matrix,
+                     OPTIONAL(ARRAY(Mode, 2)) modes, ARRAY(Holder) all,
+                     HolderCallback callback);
+MODULE_EXPORT void g(OPTIONAL(Holder) holder, OPTIONAL(Matrix) matrix);
+// The names that the glue has for an array are free for an OPTIONAL
+// of an export: it has no variable of its own (R5.18).
+MODULE_EXPORT void h(OPTIONAL(Holder) header, OPTIONAL(Plain) i0);
+}

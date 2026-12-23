@@ -1,0 +1,37 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <stdint.h>
+
+#include "base/check.h"
+#include "cobalt/wasm/gen/host/runtime_raw.h"
+#include "cobalt/wasm/host/core/wasm_env.h"
+
+namespace cobalt::wasm::raw {
+
+// Hand-written raw implementation of `cobalt_runtime.take`.
+uint32_t cobalt_runtime_take(WasmEnv& env,
+                             uint32_t dst,
+                             uint32_t size,
+                             uint32_t capacity) {
+  DCHECK(env.BeginImport());
+  if (!env.TakePayload(dst, size, capacity)) {
+    // EndImport() is intentionally skipped after a fault.
+    return 0;
+  }
+  DCHECK(env.EndImport());
+  return 1;
+}
+
+}  // namespace cobalt::wasm::raw

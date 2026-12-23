@@ -279,8 +279,8 @@ class RuleCasesAreThereTest(unittest.TestCase):
     def count(cls, prefix):
       return len([name for name in dir(cls) if name.startswith(prefix)])
 
-    self.assertGreaterEqual(count(ErrorRuleCasesTest, 'test_error_'), 277)
-    self.assertGreaterEqual(count(OkRuleCasesTest, 'test_ok_'), 23)
+    self.assertGreaterEqual(count(ErrorRuleCasesTest, 'test_error_'), 294)
+    self.assertGreaterEqual(count(OkRuleCasesTest, 'test_ok_'), 24)
 
 
 if __name__ == '__main__':

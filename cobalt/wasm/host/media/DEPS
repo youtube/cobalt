@@ -1,0 +1,7 @@
+include_rules = [
+  # Host media implementations call Starboard (via SbMediaInterface /
+  # SbPlayerInterface or directly) and allocate sample buffers via //media.
+  "+media/base",
+  "+media/starboard/sbplayer_interface.h",
+  "+starboard",
+]

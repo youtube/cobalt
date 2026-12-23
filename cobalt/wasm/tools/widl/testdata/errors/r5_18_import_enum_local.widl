@@ -1,0 +1,11 @@
+#include "runtime.widl"
+// R5.18: the raw function of an import has a variable for an enum argument,
+// and one for each depth of the loops of the DCHECKs of an array of enums.
+// expect: 9: error: [R5.18]
+// expect: 10: error: [R5.18]
+interface r5_18_import_enum_local {
+enum Mode { A = 0 };
+struct Box { Mode mode; };
+MODULE_IMPORT bool f(Mode result);
+MODULE_IMPORT void g(ARRAY(Box) boxes, string e0);
+}

@@ -1,0 +1,76 @@
+# Copyright 2026 The Cobalt Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//cobalt/wasm/gen/host/sources.gni")
+import("//cobalt/wasm/gen/v8/sources.gni")
+import("//media/media_options.gni")
+
+assert(use_starboard_media, "This file is only for use_starboard_media builds")
+
+# Checked-in bindings under `gen/` are generated from `idl/` via tools/regen.py
+# and listed in their respective `sources.gni` files.
+
+# Engine-independent host support, interface implementations, and generated
+# host glue.
+source_set("host") {
+  sources = [
+    "host/common/starboard_conversions.cc",
+    "host/common/starboard_conversions.h",
+    "host/core/guest.h",
+    "host/core/payload.h",
+    "host/core/runtime_take.cc",
+    "host/core/wasm_env.cc",
+    "host/core/wasm_env.h",
+    "host/core/wasm_resource.cc",
+    "host/core/wasm_resource.h",
+    "host/media/buffer_store.cc",
+    "host/media/buffer_store.h",
+    "host/media/buffer_store_host.cc",
+    "host/media/drm_host.cc",
+    "host/media/drm_system.cc",
+    "host/media/drm_system.h",
+    "host/media/media_host.cc",
+    "host/media/player.cc",
+    "host/media/player.h",
+    "host/media/player_host.cc",
+    "host/media/player_registry.cc",
+    "host/media/player_registry.h",
+    "host/system/system_host.cc",
+    "host/system/timer.cc",
+    "host/system/timer.h",
+  ]
+  sources += cobalt_wasm_gen_host_sources
+
+  public_deps = [ "//base" ]
+  deps = [
+    "//media",
+    "//starboard:starboard_group",
+  ]
+}
+
+# V8 engine layer and generated V8 import/export bindings.
+source_set("v8") {
+  sources = [
+    "v8/v8_wasm_env.cc",
+    "v8/v8_wasm_env.h",
+    "v8/v8_wasm_values.h",
+  ]
+  sources += cobalt_wasm_gen_v8_sources
+
+  public_deps = [
+    ":host",
+    "//base",
+    "//v8",
+  ]
+}

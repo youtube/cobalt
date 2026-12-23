@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Tests for v8_binding/v8_binding_gen.py: the command line of the engine
-generator for V8 (G10.1 and G10.2 of the generators document)."""
+generator for V8 (G10.1 and G10.2 of cobalt_wasm_idl_generators.md)."""
 
 import json
 import collections
@@ -175,11 +175,14 @@ class V8BindingGenTest(unittest.TestCase):
       for cc_name in ('v8_import_binding.cc', 'v8_export_binding.cc'):
         self.assertIn('#include "cobalt/wasm/gen/v8/v8_binding_table.h"',
                       files[cc_name])
-        self.assertIn('#include "cobalt/wasm/v8/v8_wasm_env.h"', files[cc_name])
         self.assertIn('#include "cobalt/wasm/v8/v8_wasm_values.h"',
                       files[cc_name])
-      self.assertIn('#include "cobalt/wasm/host/core/wasm_env.h"',
+        self.assertIn('#include "cobalt/wasm/host/core/wasm_env.h"',
+                      files[cc_name])
+      # Only the export binding uses the env class of the engine layer.
+      self.assertIn('#include "cobalt/wasm/v8/v8_wasm_env.h"',
                     files['v8_export_binding.cc'])
+      self.assertNotIn('v8_wasm_env.h', files['v8_import_binding.cc'])
 
       custom_out = os.path.join(tmp, 'custom_out')
       rc2, out2, err2, custom = _run_from_path(
@@ -206,18 +209,16 @@ class V8BindingGenTest(unittest.TestCase):
       for cc_name in ('v8_import_binding.cc', 'v8_export_binding.cc'):
         self.assertIn('#include "alt/gen-v8/v8_binding_table.h"',
                       custom[cc_name])
-        self.assertIn('#include "alt/engine_v8/v8_wasm_env.h"', custom[cc_name])
         self.assertIn('#include "alt/engine_v8/v8_wasm_values.h"',
                       custom[cc_name])
+        self.assertIn('#include "alt/core_support/wasm_env.h"', custom[cc_name])
+        self.assertNotIn('cobalt/wasm/host/core/wasm_env.h', custom[cc_name])
         self.assertNotIn('cobalt/wasm/gen/v8/v8_binding_table.h',
                          custom[cc_name])
         self.assertNotIn('cobalt/wasm/v8/', custom[cc_name])
-      self.assertIn('#include "alt/core_support/wasm_env.h"',
+      self.assertIn('#include "alt/engine_v8/v8_wasm_env.h"',
                     custom['v8_export_binding.cc'])
-      self.assertNotIn('alt/core_support/wasm_env.h',
-                       custom['v8_import_binding.cc'])
-      self.assertNotIn('cobalt/wasm/host/core/wasm_env.h',
-                       custom['v8_export_binding.cc'])
+      self.assertNotIn('v8_wasm_env.h', custom['v8_import_binding.cc'])
 
   def test_clang_format_and_style_options(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -707,14 +708,14 @@ class V8BindingGenTest(unittest.TestCase):
       for cc_name in ('v8_import_binding.cc', 'v8_export_binding.cc'):
         self.assertIn('#include "alt/my-gen.v2/v8_binding_table.h"',
                       files[cc_name])
-        self.assertIn('#include "alt/engine_v8/v8_wasm_env.h"', files[cc_name])
         self.assertIn('#include "alt/engine_v8/v8_wasm_values.h"',
                       files[cc_name])
+        self.assertIn('#include "alt/core.v1/wasm_env.h"', files[cc_name])
         self.assertNotIn('alt/my-gen.v2//', files[cc_name])
         self.assertNotIn('alt/engine_v8//', files[cc_name])
-      self.assertIn('#include "alt/core.v1/wasm_env.h"',
+        self.assertNotIn('alt/core.v1//', files[cc_name])
+      self.assertIn('#include "alt/engine_v8/v8_wasm_env.h"',
                     files['v8_export_binding.cc'])
-      self.assertNotIn('alt/core.v1//', files['v8_export_binding.cc'])
       with open(ok_gni, encoding='utf-8') as f:
         gni_text = f.read()
       self.assertIn('\nalt_my_gen_v2_sources = [\n', gni_text)

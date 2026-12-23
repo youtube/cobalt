@@ -11,9 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Writes the engine binding for V8 (Part III of the engine binding document;
-G12.1 to G12.6 of the generators document) from the imports and the exports
-of a binding description:
+"""Writes the engine binding for V8 (cobalt_wasm_idl_engine_binding.md;
+G12.1 to G12.6 of cobalt_wasm_idl_generators.md) from the imports and the
+exports of a binding description:
 
   binding_table()   v8_binding_table.h
   import_binding()  v8_import_binding.cc
@@ -96,17 +96,16 @@ def sources_gni(gen_dir):
   return '\n'.join(lines) + '\n'
 
 
-# The names of the engine layer for V8 that the generated code uses (chapters
-# 10 and 11 of the engine binding document). They are here, and nowhere else
-# in this generator, so that a change of the engine layer is a change of these
-# lines.
+# The names of the support code and of the engine layer for V8 that the
+# generated code uses (cobalt_wasm_idl_engine_binding.md).
+# They are here, and nowhere else in this generator, so that a change of
+# either is a change of these lines.
 #
 # How a binding function finds the env of the instance whose guest code made
-# the call (E5.2, steps 1 to 3): one function for the fast function of an
-# import, which gets `options_` from V8, and one for the slow function, which
-# gets `info_`.
-_FIND_ENV_FAST = 'V8WasmEnv* env_ = V8WasmEnv::FromOptions(options_);'
-_FIND_ENV_SLOW = 'V8WasmEnv* env_ = V8WasmEnv::FromV8Info(info_);'
+# the call (E5.2, steps 1 and 2). The fast function of an import and the slow
+# one find it in the same way: it is the env of the thread, which the support
+# code has.
+_FIND_ENV = 'WasmEnv* env_ = WasmEnv::ForImport();'
 # The class that makes one call of one export (E6.2).
 _EXPORT_CALL = 'V8WasmEnv::ExportCall'
 
@@ -203,9 +202,11 @@ def _fast_function(function):
   """V8 calls it straight from the guest's code, with the Wasm values."""
   result = _result_type(function)
   params = _raw_params(function)
+  # V8 can also pass a v8::FastApiCallbackOptions& as the last parameter.
+  # The function has none: it would get the isolate and the data of the
+  # function there, and it uses neither.
   fast_params = (['v8::Local<v8::Object> receiver_'] +
-                 ['%s %s' % param for param in params] +
-                 ['v8::FastApiCallbackOptions& options_'])
+                 ['%s %s' % param for param in params])
   call = 'raw::%s(%s);' % (function['raw_function'],
                            ', '.join(['*env_'] + [name for _, name in params]))
   return [
@@ -213,7 +214,7 @@ def _fast_function(function):
       (function['namespace'], function['name'], _wasm_type(function)),
       '%s %s(%s) {' %
       (result, function['raw_function'], ', '.join(fast_params)),
-      _FIND_ENV_FAST,
+      _FIND_ENV,
       'if (!env_) {',
       'return%s;' % ('' if result == 'void' else ' 0'),
       '}',
@@ -249,7 +250,7 @@ def _slow_function(function):
         'shut the',
         '// instance down.',
     ]
-  out += [_FIND_ENV_SLOW, 'if (!env_) {']
+  out += [_FIND_ENV, 'if (!env_) {']
   if result != 'void':
     out.append('SetResult(info_, %s{0});' % result)
   out += ['return;', '}']
@@ -260,7 +261,7 @@ def _slow_function(function):
   return out + ['}']
 
 
-def import_binding(imports, gen_dir, engine_dir):
+def import_binding(imports, gen_dir, engine_dir, core_dir):
   out = _HEADER + [
       '// The import binding for V8: the two binding functions of each '
       'import, and',
@@ -273,8 +274,8 @@ def import_binding(imports, gen_dir, engine_dir):
       '',
   ]
   out += _includes(imports, [
+      core_dir + '/wasm_env.h',
       gen_dir + '/v8_binding_table.h',
-      engine_dir + '/v8_wasm_env.h',
       engine_dir + '/v8_wasm_values.h',
       'v8/include/v8-context.h',
       'v8/include/v8-fast-api-calls.h',

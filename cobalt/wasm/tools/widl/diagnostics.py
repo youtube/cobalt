@@ -14,7 +14,8 @@
 """Diagnostics of the IDL generator: positions, errors and warnings.
 
 A message has the form that compilers use, so that an editor can jump to the
-place, and it cites the rule of the specification that the IDL file breaks:
+place, and it cites the rule of cobalt_wasm_idl_spec.md that the IDL file
+breaks:
 
     player.widl:12:3: error: [R6.31] a field can't have a callback type
        12 |   error_callback on_error;
