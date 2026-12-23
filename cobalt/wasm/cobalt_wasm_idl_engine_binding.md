@@ -170,7 +170,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
   1. It takes what the engine layer has looked up for the export (E4.8).
   2. It calls the guest's export with the Wasm arguments, each as it is.
   3. If the instance is dead or gone when the call has returned, it returns the zero value, whatever the guest returned (R15.3). This covers a fault in an import that the guest called, and host code that shut the instance down or destroyed its env during the call. The raw function MUST NOT use the env after the call until it knows that the env still exists.
-  4. If the guest trapped, or the engine could not make the call, it reports a fault (E4.5), and returns the zero value.
+  4. If the guest trapped, or the engine could not make the call, it reports a fault (E4.5), and returns the zero value. If the engine ended the call because it stops the instance's thread, that is no bug of the guest: the raw function reports no fault, and returns the zero value. The instance ends when its env is destroyed.
   5. If the export has a result (R11.9), and what the guest returned is not of the Wasm type that the IDL files give the export, it reports a fault, and returns the zero value. An engine layer that checks the Wasm types when it instantiates a guest module (R14.6) need not look. For an export with no result, the raw function need not look at what the guest returned.
   6. Otherwise it returns the result of the guest's export, as it is.
 - **E6.3** From the moment a raw export function is called to the moment it returns, only guest code runs, and the imports that it calls. In an engine that also runs scripts, the raw function MUST NOT run a script itself then, and MUST NOT let a pending microtask run: for the support code a call from host to guest is still in progress, and a script could start another one (R16.25). An import outside the `cobalt_` namespaces is not part of the engine binding (E4.11): what it runs when the guest calls it is up to whoever gave it.
@@ -428,7 +428,7 @@ For V8 an export is a JavaScript function. The engine layer looks it up by its n
 
 - It calls the function that was looked up for the export. No script runs during the call, and no pending microtask is let run (E6.3).
 - If the instance is dead or gone after the call, it gives the zero value.
-- If the call ended with an exception, it reports a fault, and gives the zero value. The exception is a trap of the guest, or an argument that V8 could not convert.
+- If the call ended with an exception, it reports a fault, and gives the zero value. The exception is a trap of the guest, or an argument that V8 could not convert. If V8 ended the call because it terminates the execution of the thread, as it does for a worker that is terminated while guest code runs, it reports no fault, and gives the zero value.
 - It looks at the result before it reads it: an `i32` has to be a 32-bit integer, an `i64` a BigInt, and an `f32` or an `f64` a Number. If it is not, it reports a fault, and gives the zero value. What an export with no result returns is not looked at.
 
 ### 11.2 What the engine generator writes

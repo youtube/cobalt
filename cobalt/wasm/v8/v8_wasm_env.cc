@@ -224,7 +224,9 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
       function_->Call(isolate_, context_, v8::Undefined(isolate_),
                       static_cast<int>(args.size()), args.data());
   if (try_catch.HasCaught()) {
-    if (env_) {
+    // V8 stopping this thread, for example because the worker is being
+    // terminated, is not a guest bug: the env is destroyed with the worker.
+    if (env_ && !try_catch.HasTerminated()) {
       // A trap of the guest, or an argument that V8 could not convert.
       env_->Fault(base::StrCat({"a call to the guest ended with an exception: ",
                                 ExceptionText(isolate_, try_catch)}));
