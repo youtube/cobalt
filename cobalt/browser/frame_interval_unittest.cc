@@ -47,6 +47,14 @@ TEST(FrameIntervalTest, MinimumFrameIntervalCapsFrameRate) {
       GraphicsExtension([] { return 50.0f; });
   EXPECT_EQ(GetThrottledFrameInterval(&capped_at_20, kRefreshInterval),
             kRefreshInterval * 3);
+
+  // On a 50 Hz display (20 ms), a 33 ms minimum frame interval rounds to two
+  // refreshes (40 ms = 25 fps), whereas a 30 Hz display (33.33 ms) needs no
+  // extra throttling.
+  EXPECT_EQ(GetThrottledFrameInterval(&capped_at_30, base::Milliseconds(20)),
+            base::Milliseconds(40));
+  EXPECT_EQ(GetThrottledFrameInterval(&capped_at_30, base::Hertz(30)),
+            std::nullopt);
 }
 
 // A platform whose minimum frame interval is shorter than a display refresh,

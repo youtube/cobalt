@@ -203,11 +203,17 @@ class GL_EXPORT GLSurface : public base::RefCounted<GLSurface> {
   // triple-buffered surfaces this would return 3, etc.
   virtual int GetBufferCount() const;
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT)
+  // Notifies the surface when GPU-side drawing to the back buffer starts so
+  // presentation helpers can measure back-pressure across draw and swap.
+  virtual void OnBeginPaint();
+
+#if BUILDFLAG(IS_ANDROID)
   // Forwards the platform display's authoritative VSync interval to the
   // surface's presentation helper when hardware EGL timestamps are unavailable.
   virtual void SetNominalVSyncInterval(base::TimeDelta interval);
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Return the interface used for querying EGL timestamps.
   virtual EGLTimestampClient* GetEGLTimestampClient();

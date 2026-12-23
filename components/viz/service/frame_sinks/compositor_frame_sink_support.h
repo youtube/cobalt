@@ -518,6 +518,12 @@ class VIZ_SERVICE_EXPORT CompositorFrameSinkSupport
   // represents the duration of time in between sending two consecutive frames.
   // If zero, no throttling would be applied.
   base::TimeDelta begin_frame_interval_;
+#if BUILDFLAG(IS_COBALT)
+  // Unrounded forced throttling interval (set when simple_cadence_only is
+  // false) so changes in detected VSync interval re-snap instead of dropping
+  // the platform throttle.
+  base::TimeDelta forced_begin_frame_interval_;
+#endif  // BUILDFLAG(IS_COBALT)
 
   base::TimeDelta last_known_vsync_interval_;
 

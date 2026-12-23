@@ -93,9 +93,10 @@ TEST(CobaltBufferedPresentationPacerTest,
   CobaltBufferedPresentationPacer pacer;
   pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
 
-  // 17 swaps spaced by 20 ms produce 16 blocking intervals -> 50 Hz.
-  for (int i = 0; i < 17; ++i) {
-    pacer.ObserveSwapAck(runner->NowTicks());
+  // 9 swaps spaced by 20 ms with 18 ms GPU busy time produce 8 back-pressured
+  // intervals -> 50 Hz.
+  for (int i = 0; i < 9; ++i) {
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(18));
     runner->AdvanceMockTickClock(base::Milliseconds(20));
   }
   EXPECT_EQ(base::Milliseconds(20), pacer.EffectiveNominalVSyncInterval());
@@ -105,8 +106,8 @@ TEST(CobaltBufferedPresentationPacerTest,
   const base::TimeDelta k24Hz = base::Hertz(24);
   pacer.SetAuthoritativeVSyncInterval(k24Hz);
   EXPECT_EQ(k24Hz, pacer.EffectiveNominalVSyncInterval());
-  for (int i = 0; i < 20; ++i) {
-    pacer.ObserveSwapAck(runner->NowTicks());
+  for (int i = 0; i < 12; ++i) {
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(15));
     runner->AdvanceMockTickClock(base::Seconds(1) / 60);
   }
   EXPECT_EQ(k24Hz, pacer.EffectiveNominalVSyncInterval());
@@ -261,14 +262,13 @@ TEST(CobaltBufferedPresentationPacerTest,
   EXPECT_FALSE(pacer.IsDeferredCheckRunning());
 }
 
-// Covers Starboard/TV devices running at a 30 Hz (swap-interval-2) or 24 Hz
-// output mode without an authoritative VSync interval: once blocking swaps
-// settle on a steady non-50/60 Hz cadence, the pacer disables deferral and
-// reports raw GPU completion timestamps instead of emitting 60 Hz slots, and
-// resumes pacing once cadence returns to 60 Hz or an authoritative interval is
-// supplied.
+// Covers Starboard/TV devices running at an unsupported high/low cadence
+// (such as 120 Hz or 15 Hz) without an authoritative VSync interval: once
+// back-pressured swaps settle on a steady non-TV cadence outside [24, 60] Hz,
+// the pacer disables deferral and reports raw GPU completion timestamps, then
+// recovers cleanly once cadence returns to 60 Hz.
 TEST(CobaltBufferedPresentationPacerTest,
-     DisablesPacingOnSteadySwapIntervalTwoCadenceAndRecovers) {
+     DisablesPacingOnSteadyUnsupportedCadenceAndRecovers) {
   auto runner = CreateMockRunner(base::Seconds(2));
   CobaltBufferedPresentationPacer pacer;
   pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
@@ -286,11 +286,11 @@ TEST(CobaltBufferedPresentationPacerTest,
       base::BindLambdaForTesting([&]() { callback_ran = true; }));
   ASSERT_TRUE(pacer.IsDeferredCheckRunning());
 
-  // 17 swaps spaced by 33.3 ms (30 Hz / swap-interval-2 on 60 Hz) trigger
+  // 9 swaps spaced by 66.7 ms (~15 Hz, outside [24, 60] Hz) trigger
   // unsupported-cadence detection.
-  for (int i = 0; i < 17; ++i) {
-    pacer.ObserveSwapAck(runner->NowTicks());
-    runner->AdvanceMockTickClock(base::Microseconds(33333));
+  for (int i = 0; i < 9; ++i) {
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(60));
+    runner->AdvanceMockTickClock(base::Microseconds(66667));
   }
   EXPECT_FALSE(pacer.IsDeferredCheckRunning());
   runner->RunUntilIdle();
@@ -311,9 +311,9 @@ TEST(CobaltBufferedPresentationPacerTest,
   EXPECT_EQ(f2, writes_done);
   EXPECT_TRUE(interval.is_zero());
 
-  // Supplying 17 steady 60 Hz blocking swaps re-enables deferral.
-  for (int i = 0; i < 17; ++i) {
-    pacer.ObserveSwapAck(runner->NowTicks());
+  // Supplying 9 steady 60 Hz back-pressured swaps re-enables deferral.
+  for (int i = 0; i < 9; ++i) {
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(15));
     runner->AdvanceMockTickClock(base::Seconds(1) / 60);
   }
   const base::TimeTicks f3 = runner->NowTicks();
@@ -324,6 +324,231 @@ TEST(CobaltBufferedPresentationPacerTest,
   EXPECT_TRUE(pacer.EvaluateOrDeferPresentation(
       runner->NowTicks(), &ts, &interval, &writes_done, &defer_until));
   EXPECT_EQ(f3 + base::Seconds(1) / 60, defer_until);
+}
+
+// Covers Starboard/RDK TVs running at 50 Hz, 48 Hz, 30/29.97 Hz, 25 Hz, or
+// 24/23.976 Hz across short 200-300 ms D-pad navigation bursts separated by idle
+// gaps: back-pressured deltas accumulate across idle periods without clearing,
+// lock within 8 intervals (tolerating a single transient outlier), and emit the
+// snapped TV refresh interval instead of disabling pacing.
+TEST(CobaltBufferedPresentationPacerTest,
+     LocksMultiVsyncRatesAcrossShortBurstsAndIdleGaps) {
+  auto runner = CreateMockRunner(base::Seconds(5));
+  CobaltBufferedPresentationPacer pacer;
+  pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
+
+  struct RateCase {
+    base::TimeDelta observed_delta;
+    base::TimeDelta expected_snapped;
+  };
+  const RateCase kCases[] = {
+      {base::Milliseconds(20), base::Milliseconds(20)},
+      {base::Hertz(48), base::Seconds(1) / 48},
+      {base::Microseconds(33367), base::Seconds(1) / 30},  // 29.97 Hz NTSC
+      {base::Milliseconds(40), base::Milliseconds(40)},
+      {base::Microseconds(41708), base::Seconds(1) / 24},  // 23.976 Hz cinema
+      {base::Microseconds(16683), base::Seconds(1) / 60},  // 59.94 Hz NTSC
+  };
+
+  for (const auto& test_case : kCases) {
+    pacer.ResetOnMakeCurrent();
+    // Burst 1: first swap anchors last_swap_ack_time_, next 4 swaps collect
+    // 4 back-pressured samples (plus 1 transient fast outlier mid-burst).
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(2));
+    for (int i = 0; i < 4; ++i) {
+      const base::TimeDelta delta =
+          (i == 2) ? (test_case.observed_delta - base::Milliseconds(3))
+                   : test_case.observed_delta;
+      runner->AdvanceMockTickClock(delta);
+      pacer.ObserveSwapAck(runner->NowTicks(), delta - base::Milliseconds(1));
+    }
+
+    // Idle gap (500 ms) followed by resume swap must not wipe Burst 1 samples.
+    runner->AdvanceMockTickClock(base::Milliseconds(500));
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(3));
+
+    // Burst 2: 4 more back-pressured swaps complete the 8-sample window.
+    for (int i = 0; i < 4; ++i) {
+      runner->AdvanceMockTickClock(test_case.observed_delta);
+      pacer.ObserveSwapAck(
+          runner->NowTicks(),
+          test_case.observed_delta - base::Milliseconds(1));
+    }
+
+    EXPECT_EQ(test_case.expected_snapped,
+              pacer.EffectiveNominalVSyncInterval());
+    base::TimeTicks ts;
+    base::TimeDelta interval;
+    base::TimeTicks writes_done;
+    base::TimeTicks defer_until;
+    EXPECT_FALSE(pacer.EvaluateOrDeferPresentation(
+        runner->NowTicks(), &ts, &interval, &writes_done, &defer_until));
+    EXPECT_EQ(test_case.expected_snapped, interval);
+  }
+}
+
+// Covers the YouTube TV 30 fps / 25 fps video+UI overlay journey on a 60 Hz or
+// 50 Hz TV: non-back-pressured swaps (short GPU busy time relative to swap
+// delta) are ignored instead of tripping cadence_unsupported_ or resetting the
+// active VSync lock, so immediate post-video UI scrolling stays smoothly paced.
+TEST(CobaltBufferedPresentationPacerTest,
+     IgnoresSourceLimitedVideoOverlaysWithoutDroppingActiveVsyncLock) {
+  auto runner = CreateMockRunner(base::Seconds(10));
+  CobaltBufferedPresentationPacer pacer;
+  pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
+
+  // First lock to 50 Hz via 9 back-pressured swaps.
+  for (int i = 0; i < 9; ++i) {
+    runner->AdvanceMockTickClock(base::Milliseconds(20));
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(18));
+  }
+  ASSERT_EQ(base::Milliseconds(20), pacer.EffectiveNominalVSyncInterval());
+
+  // Simulate 20 frames of 25 fps (40 ms) / 30 fps (33.33 ms) video+UI overlay
+  // where GPU draw+swap takes only 4 ms (< 55% back-pressure threshold).
+  for (int i = 0; i < 20; ++i) {
+    runner->AdvanceMockTickClock(base::Microseconds(i % 2 == 0 ? 33333 : 40000));
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(4));
+  }
+  EXPECT_EQ(base::Milliseconds(20), pacer.EffectiveNominalVSyncInterval());
+
+  base::TimeTicks ts;
+  base::TimeDelta interval;
+  base::TimeTicks writes_done;
+  base::TimeTicks defer_until;
+  const base::TimeTicks origin = runner->NowTicks();
+  EXPECT_FALSE(pacer.EvaluateOrDeferPresentation(origin, &ts, &interval,
+                                                 &writes_done, &defer_until));
+  EXPECT_EQ(base::Milliseconds(20), interval);
+
+  runner->AdvanceMockTickClock(base::Milliseconds(3));
+  EXPECT_TRUE(pacer.EvaluateOrDeferPresentation(
+      runner->NowTicks(), &ts, &interval, &writes_done, &defer_until));
+  EXPECT_EQ(origin + base::Milliseconds(20), defer_until);
+}
+
+// Covers platforms configuring eglSwapInterval >= 2 (e.g., 30 Hz via swap
+// interval 2 on 60 Hz, or 25 Hz via swap interval 2 on 50 Hz): nominal
+// pacing intervals scale proportionally, back-pressured deltas normalize by
+// swap interval, and dynamic increases back to 60 Hz re-clamp armed timers.
+TEST(CobaltBufferedPresentationPacerTest,
+     SupportsSwapIntervalAboveOneAndReclampsEstimatedModeUpshift) {
+  auto runner = CreateMockRunner(base::Seconds(5));
+  CobaltBufferedPresentationPacer pacer;
+  pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
+
+  // Swap interval 2 defaults to 33.33 ms (2 * 60 Hz slot) before samples,
+  // scales authoritative intervals, and locks cleanly to 40 ms on 50 Hz TVs.
+  pacer.SetSwapInterval(2);
+  EXPECT_EQ((base::Seconds(1) / 60) * 2, pacer.EffectiveNominalVSyncInterval());
+
+  for (int i = 0; i < 9; ++i) {
+    runner->AdvanceMockTickClock(base::Milliseconds(40));
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(36));
+  }
+  EXPECT_EQ(base::Milliseconds(40), pacer.EffectiveNominalVSyncInterval());
+
+  pacer.SetAuthoritativeVSyncInterval(base::Hertz(24));
+  EXPECT_EQ(base::Hertz(24) * 2, pacer.EffectiveNominalVSyncInterval());
+
+  // Reset and verify dynamic estimated 24 Hz -> 60 Hz upshift re-clamps an
+  // already-armed deferred timer.
+  pacer.SetAuthoritativeVSyncInterval(base::TimeDelta());
+  pacer.SetSwapInterval(1);
+  pacer.ResetOnMakeCurrent();
+  for (int i = 0; i < 9; ++i) {
+    runner->AdvanceMockTickClock(base::Seconds(1) / 24);
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(38));
+  }
+  ASSERT_EQ(base::Seconds(1) / 24, pacer.EffectiveNominalVSyncInterval());
+
+  base::TimeTicks ts;
+  base::TimeDelta interval;
+  base::TimeTicks writes_done;
+  base::TimeTicks defer_until;
+  const base::TimeTicks t0 = runner->NowTicks();
+  EXPECT_FALSE(pacer.EvaluateOrDeferPresentation(t0, &ts, &interval,
+                                                 &writes_done, &defer_until));
+  runner->AdvanceMockTickClock(base::Milliseconds(2));
+  EXPECT_TRUE(pacer.EvaluateOrDeferPresentation(
+      runner->NowTicks(), &ts, &interval, &writes_done, &defer_until));
+  bool deferred_fired = false;
+  pacer.ScheduleDeferredCheck(defer_until, base::BindLambdaForTesting([&]() {
+                                deferred_fired = true;
+                              }));
+  ASSERT_EQ(t0 + base::Seconds(1) / 24, pacer.deferred_target_time_for_testing());
+
+  // 8 back-pressured 60 Hz swaps lock to 60 Hz and re-clamp the armed timer.
+  for (int i = 0; i < 8; ++i) {
+    runner->AdvanceMockTickClock(base::Seconds(1) / 60);
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(15));
+  }
+  EXPECT_EQ(base::Seconds(1) / 60, pacer.EffectiveNominalVSyncInterval());
+  EXPECT_LE(pacer.deferred_target_time_for_testing(),
+            t0 + base::Seconds(1) / 60);
+  EXPECT_FALSE(deferred_fired);
+}
+
+// Covers Starboard/Mali multi-buffered Wayland-EGL displays at 24/25/30 Hz
+// where pre-lock 60 Hz submissions produce [blocking, ~8-11 ms fast] swap
+// pairs with +-3 ms wakeup jitter, plus verifies 120 Hz consecutive fast swaps
+// still disable pacing cleanly.
+TEST(CobaltBufferedPresentationPacerTest,
+     LocksDoubleSwapLowHzPairsWithoutFalse60HzOr120HzConfusion) {
+  auto runner = CreateMockRunner(base::Seconds(20));
+  CobaltBufferedPresentationPacer pacer;
+  pacer.SetClockAndTaskRunnerForTesting(runner->GetMockTickClock(), runner);
+
+  // 24 Hz (41.67 ms) with [~32 ms stalled, ~9.5 ms fast] Mali double-swaps
+  // and +-3 ms wakeup jitter must span full VSync cycles and lock to 24 Hz
+  // rather than mis-snapping the ~32 ms half-gaps to 30 Hz.
+  pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(28));
+  const int jitter_us[] = {2400, 2600, -1800, 1200, -2200, 2700, -1500, -800};
+  for (int i = 0; i < 8; ++i) {
+    const base::TimeDelta fast_swap = base::Microseconds(9500);
+    runner->AdvanceMockTickClock(fast_swap);
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(8));
+
+    const base::TimeDelta stalled_swap =
+        (base::Seconds(1) / 24) - fast_swap + base::Microseconds(jitter_us[i]);
+    runner->AdvanceMockTickClock(stalled_swap);
+    pacer.ObserveSwapAck(runner->NowTicks(),
+                         stalled_swap - base::Milliseconds(1));
+  }
+  EXPECT_EQ(base::Seconds(1) / 24, pacer.EffectiveNominalVSyncInterval());
+
+  // Same double-swap behavior on 25 Hz (40 ms) locks to 25 Hz, not 30 Hz.
+  pacer.ResetOnMakeCurrent();
+  pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(28));
+  for (int i = 0; i < 8; ++i) {
+    const base::TimeDelta fast_swap = base::Milliseconds(9);
+    runner->AdvanceMockTickClock(fast_swap);
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(7));
+
+    const base::TimeDelta stalled_swap =
+        base::Milliseconds(40) - fast_swap + base::Microseconds(jitter_us[i]);
+    runner->AdvanceMockTickClock(stalled_swap);
+    pacer.ObserveSwapAck(runner->NowTicks(),
+                         stalled_swap - base::Milliseconds(1));
+  }
+  EXPECT_EQ(base::Milliseconds(40), pacer.EffectiveNominalVSyncInterval());
+
+  // 120 Hz (8.33 ms) consecutive fast swaps must still trip unsupported
+  // cadence instead of coalescing pairs into 16.67 ms (60 Hz).
+  pacer.ResetOnMakeCurrent();
+  for (int i = 0; i < 10; ++i) {
+    runner->AdvanceMockTickClock(base::Hertz(120));
+    pacer.ObserveSwapAck(runner->NowTicks(), base::Milliseconds(7));
+  }
+  base::TimeTicks ts;
+  base::TimeDelta interval;
+  base::TimeTicks writes_done;
+  base::TimeTicks defer_until;
+  const base::TimeTicks raw = runner->NowTicks();
+  EXPECT_FALSE(pacer.EvaluateOrDeferPresentation(raw, &ts, &interval,
+                                                 &writes_done, &defer_until));
+  EXPECT_EQ(raw, ts);
+  EXPECT_TRUE(interval.is_zero());
 }
 
 }  // namespace
