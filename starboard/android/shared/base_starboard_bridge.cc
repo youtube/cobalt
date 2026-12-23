@@ -438,6 +438,31 @@ void StarboardBridge::SetVideoSurfaceBounds(JNIEnv* env,
       env, j_starboard_bridge_, x, y, width, height);
 }
 
+jni_zero::ScopedJavaLocalRef<jobject> StarboardBridge::CreateExtraVideoSurface(
+    JNIEnv* env,
+    int id) {
+  SB_DCHECK(env);
+  return Java_BaseStarboardBridge_createExtraVideoSurface(
+      env, j_starboard_bridge_, id);
+}
+
+void StarboardBridge::SetExtraVideoSurfaceBounds(JNIEnv* env,
+                                                 int id,
+                                                 int x,
+                                                 int y,
+                                                 int width,
+                                                 int height) {
+  SB_DCHECK(env);
+  Java_BaseStarboardBridge_setExtraVideoSurfaceBounds(env, j_starboard_bridge_,
+                                                      id, x, y, width, height);
+}
+
+void StarboardBridge::ReleaseExtraVideoSurface(JNIEnv* env, int id) {
+  SB_DCHECK(env);
+  Java_BaseStarboardBridge_releaseExtraVideoSurface(env, j_starboard_bridge_,
+                                                    id);
+}
+
 void StarboardBridge::AddActivePlayer(JNIEnv* env, SbPlayer player) {
   SB_CHECK(env);
   Java_BaseStarboardBridge_addActivePlayer(env, j_starboard_bridge_,
