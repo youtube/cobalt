@@ -17,10 +17,9 @@
 #include <sys/stat.h>
 
 #include <string>
-#include <vector>
 
+#include "starboard/common/paths.h"
 #include "starboard/configuration_constants.h"
-#include "starboard/system.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace elf_loader {
@@ -35,36 +34,14 @@ namespace {
 constexpr char kUncompressedData[] =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-// Returns the absolute path to the requested test data file.
-//
-// In `is_starboard` build configurations, the build copies the test data to a
-// starboard subdirectory under the executable directory. In other build
-// configurations, the test data is copied directly to the content directory.
-// This helper checks both locations.
+// Returns the absolute path to the requested test data file, which the build
+// stages under the content directory.
 std::string GetTestFilePath(const std::string& filename) {
-  std::vector<char> content_path(kSbFileMaxPath + 1);
-  if (!SbSystemGetPath(kSbSystemPathContentDirectory, content_path.data(),
-                       kSbFileMaxPath + 1)) {
-    return "";
-  }
-  std::string base = content_path.data();
-  std::string suffix = std::string("test") + kSbFileSepChar + "starboard" +
-                       kSbFileSepChar + "elf_loader" + kSbFileSepChar +
-                       "testdata" + kSbFileSepChar + filename;
-
-  std::string path = base + kSbFileSepChar + suffix;
+  std::string path = starboard::PrependContentPath(
+      std::string("test") + kSbFileSepChar + "starboard" + kSbFileSepChar +
+      "elf_loader" + kSbFileSepChar + "testdata" + kSbFileSepChar + filename);
   struct stat info;
-  if (stat(path.c_str(), &info) == 0) {
-    return path;
-  }
-
-  // Fallback for modular Starboard toolchain builds.
-  path = base + kSbFileSepChar + "starboard" + kSbFileSepChar + suffix;
-  if (stat(path.c_str(), &info) == 0) {
-    return path;
-  }
-
-  return "";
+  return stat(path.c_str(), &info) == 0 ? path : "";
 }
 
 TEST(ZstdFileImplTest, OpenNonExistentFileFails) {

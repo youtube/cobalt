@@ -1,0 +1,4 @@
+// expect: 4: error: [R6.5]
+interface r6_5_enum_missing_semicolon {
+enum State { OK = 0 }
+}

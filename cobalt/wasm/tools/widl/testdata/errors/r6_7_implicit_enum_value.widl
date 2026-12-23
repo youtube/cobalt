@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.7]
+interface r6_7_implicit_enum_value {
+enum State { FIRST };
+}

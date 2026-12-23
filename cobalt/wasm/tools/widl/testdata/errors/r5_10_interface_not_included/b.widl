@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.10]
+interface b {
+MODULE_IMPORT void f(a::Id x);
+}

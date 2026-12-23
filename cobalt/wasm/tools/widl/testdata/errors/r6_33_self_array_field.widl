@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.33]
+interface r6_33_self_array_field {
+struct Node { ARRAY(Node) children; };
+}

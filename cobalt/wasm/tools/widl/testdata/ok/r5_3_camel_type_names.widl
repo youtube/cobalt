@@ -1,0 +1,9 @@
+#include "runtime.widl"
+interface r5_3_camel_type_names {
+enum VideoCodec { H264 = 0, VP9 = 1 };
+struct Info { uint32_t code; };
+struct H264Config { VideoCodec codec; uint32_t bitrate; };
+typedef ARRAY(uint8_t, 2) Size2d;
+typedef bool A1();
+MODULE_IMPORT void configure(Info info, H264Config config, Size2d size, A1 cb);
+}

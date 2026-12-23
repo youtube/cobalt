@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.1]
+interface r4_1_del_in_comment {
+// comment with DEL 
+}

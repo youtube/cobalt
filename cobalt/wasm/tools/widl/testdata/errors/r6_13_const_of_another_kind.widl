@@ -1,0 +1,11 @@
+#include "runtime.widl"
+// expect: 8: error: [R6.13]
+// expect: 9: error: [R6.13]
+// expect: 10: error: [R6.13]
+interface r6_13_const_of_another_kind {
+const double F = 1.5;
+const string S = "s";
+const uint32_t X = F;
+const uint32_t Y = S;
+const double Z = S;
+}

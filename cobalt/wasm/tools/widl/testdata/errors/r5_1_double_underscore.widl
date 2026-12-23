@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.3]
+interface r5_1_double_underscore {
+MODULE_IMPORT void key__id();
+}
