@@ -500,6 +500,7 @@ robolectric_binary("cobalt_coat_junit_tests") {
     "//content/public/android:content_java",
     "//net/android:net_java",
     "//services/media_session/public/cpp/android:media_session_java",
+    "//services/media_session/public/mojom:mojom_java",
     "//third_party/androidx:androidx_media_media_java",
     "//third_party/androidx:androidx_test_runner_java",
     "//third_party/google-truth:google_truth_java",

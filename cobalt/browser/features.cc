@@ -229,6 +229,16 @@ BASE_FEATURE_PARAM(int,
                    &kCobaltDelayMediaSessionDeactivation,
                    "CobaltDelayMediaSessionDeactivation_delay_ms",
                    3000);
+
+BASE_FEATURE(kCobaltDeduplicateMediaSessionUpdates,
+             "CobaltDeduplicateMediaSessionUpdates",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltMediaSessionPositionToleranceMs,
+                   &kCobaltDeduplicateMediaSessionUpdates,
+                   "CobaltDeduplicateMediaSessionUpdates_position_tolerance_ms",
+                   1000);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kCobaltStabilityMetricsDeduplication,

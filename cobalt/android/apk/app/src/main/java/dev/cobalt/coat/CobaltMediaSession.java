@@ -28,6 +28,7 @@ import androidx.annotation.VisibleForTesting;
 import dev.cobalt.browser.CobaltContentBrowserClient;
 import dev.cobalt.util.Log;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.chromium.base.FeatureList;
@@ -73,6 +74,123 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
   // getDeactivationDelayMs(), or null if no deactivation is pending. Only accessed on the main
   // looper.
   @Nullable private Runnable mDeactivateMediaSessionRunnable;
+  // Snapshots of the metadata and playback state most recently pushed to |mMediaSession|, used to
+  // suppress redundant Binder IPCs when CobaltDeduplicateMediaSessionUpdates is enabled. Cleared
+  // whenever |mMediaSession| is activated or deactivated. Only accessed on the main looper.
+  @Nullable private PublishedMetadata mLastPublishedMetadata;
+  @Nullable private PublishedPlaybackState mLastPublishedPlaybackState;
+
+  private static final class PublishedMetadata {
+    static final PublishedMetadata EMPTY =
+        new PublishedMetadata(
+            /* isEmpty= */ true,
+            /* title= */ null,
+            /* artist= */ null,
+            /* album= */ null,
+            /* artwork= */ null,
+            /* durationMs= */ null);
+
+    final boolean isEmpty;
+    @Nullable final String title;
+    @Nullable final String artist;
+    @Nullable final String album;
+    @Nullable final Bitmap artwork;
+    @Nullable final Long durationMs;
+
+    PublishedMetadata(
+        boolean isEmpty,
+        @Nullable String title,
+        @Nullable String artist,
+        @Nullable String album,
+        @Nullable Bitmap artwork,
+        @Nullable Long durationMs) {
+      this.isEmpty = isEmpty;
+      this.title = title;
+      this.artist = artist;
+      this.album = album;
+      this.artwork = artwork;
+      this.durationMs = durationMs;
+    }
+
+    @Override
+    public boolean equals(@Nullable Object obj) {
+      if (this == obj) {
+        return true;
+      }
+      if (!(obj instanceof PublishedMetadata)) {
+        return false;
+      }
+      PublishedMetadata other = (PublishedMetadata) obj;
+      return isEmpty == other.isEmpty
+          && Objects.equals(title, other.title)
+          && Objects.equals(artist, other.artist)
+          && Objects.equals(album, other.album)
+          && artwork == other.artwork
+          && Objects.equals(durationMs, other.durationMs);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(
+          isEmpty, title, artist, album, System.identityHashCode(artwork), durationMs);
+    }
+  }
+
+  private static final class PublishedPlaybackState {
+    final int state;
+    final long actions;
+    final boolean hasPosition;
+    final long positionMs;
+    final float playbackSpeed;
+    final long lastUpdatedTimeMs;
+
+    PublishedPlaybackState(
+        int state,
+        long actions,
+        boolean hasPosition,
+        long positionMs,
+        float playbackSpeed,
+        long lastUpdatedTimeMs) {
+      this.state = state;
+      this.actions = actions;
+      this.hasPosition = hasPosition;
+      this.positionMs = positionMs;
+      this.playbackSpeed = playbackSpeed;
+      this.lastUpdatedTimeMs = lastUpdatedTimeMs;
+    }
+
+    boolean isEquivalentTo(@Nullable PublishedPlaybackState other, long positionToleranceMs) {
+      if (other == null) {
+        return false;
+      }
+      if (state != other.state || actions != other.actions || hasPosition != other.hasPosition) {
+        return false;
+      }
+      if (!hasPosition) {
+        return true;
+      }
+      if (Float.compare(playbackSpeed, other.playbackSpeed) != 0) {
+        return false;
+      }
+      if (positionMs == PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+          || other.positionMs == PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN) {
+        return positionMs == other.positionMs;
+      }
+      // While playing, Android MediaControllers extrapolate the position linearly from
+      // lastUpdatedTimeMs, so a position within the tolerance of that extrapolation is skipped.
+      // Otherwise the position does not advance, and a skipped update would stay stale until
+      // the next state change, e.g. after a short seek while paused, so only exact duplicates
+      // are skipped.
+      boolean isAdvancing =
+          other.state == PlaybackStateCompat.STATE_PLAYING && other.playbackSpeed != 0f;
+      if (!isAdvancing) {
+        return positionMs == other.positionMs;
+      }
+      double elapsedMs = (double) (lastUpdatedTimeMs - other.lastUpdatedTimeMs);
+      double expectedPositionMs = other.positionMs + elapsedMs * other.playbackSpeed;
+      return Math.abs(positionMs - expectedPositionMs) <= positionToleranceMs;
+    }
+  }
 
   // TODO: decouple LifecycleCallback and CobaltMediaSession implementation.
   /** LifecycleCallback to notify listeners when |mediaSession| becomes active or inactive. */
@@ -107,6 +225,30 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
       return 0L;
     }
     return Math.max(0, CobaltContentBrowserClient.getMediaSessionDeactivationDelayMs());
+  }
+
+  /**
+   * Returns whether redundant MediaSessionCompat metadata and playback state updates should be
+   * suppressed. Finch state lives in native, so this is false until native is initialized.
+   */
+  @VisibleForTesting
+  protected boolean isDeduplicateMediaSessionUpdatesEnabled() {
+    return FeatureList.isNativeInitialized()
+        && CobaltContentBrowserClient.isDeduplicateMediaSessionUpdatesEnabled();
+  }
+
+  /**
+   * Returns the maximum position drift in milliseconds tolerated before re-sending a playback state
+   * update when {@link #isDeduplicateMediaSessionUpdatesEnabled()} is true.
+   *
+   * <p>Only applies while playing. A paused or zero-speed position must match exactly.
+   */
+  @VisibleForTesting
+  protected long getMediaSessionPositionToleranceMs() {
+    if (!FeatureList.isNativeInitialized()) {
+      return 0L;
+    }
+    return Math.max(0, CobaltContentBrowserClient.getMediaSessionPositionToleranceMs());
   }
 
   /**
@@ -249,8 +391,15 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     deactivateMediaSession();
   }
 
+  @VisibleForTesting
+  MediaSessionCompat createMediaSessionCompat() {
+    return new MediaSessionCompat(mContext, TAG);
+  }
+
   private void activateMediaSession() {
-    mMediaSession = new MediaSessionCompat(mContext, TAG);
+    mMediaSession = createMediaSessionCompat();
+    mLastPublishedMetadata = null;
+    mLastPublishedPlaybackState = null;
     mMediaSession.setFlags(MEDIA_SESSION_FLAG_HANDLES_TRANSPORT_CONTROLS);
     mMediaSession.setCallback(mMediaSessionCallback);
     mMediaSession.setActive(true);
@@ -276,6 +425,8 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     mMediaSession.setActive(false);
     mMediaSession.release();
     mMediaSession = null;
+    mLastPublishedMetadata = null;
+    mLastPublishedPlaybackState = null;
 
     Log.i(TAG, "MediaSession has been deactivated.");
   }
@@ -332,31 +483,22 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
 
       @Override
       public void mediaSessionMetadataChanged(MediaMetadata metadata) {
-        mMetadata = metadata;
-        updateMetadata();
+        onMediaSessionMetadataChanged(metadata);
       }
 
       @Override
       public void mediaSessionActionsChanged(Set<Integer> actions) {
-        mActions = actions;
-        updatePlaybackState();
+        onMediaSessionActionsChanged(actions);
       }
 
       @Override
       public void mediaSessionArtworkChanged(List<MediaImage> images) {
-        if (!images.isEmpty()) {
-          Bitmap bitmap = mArtworkLoader.getOrLoadArtwork(images);
-          if (bitmap != null) {
-            onArtworkLoaded(bitmap);
-          }
-        }
+        onMediaSessionArtworkChanged(images);
       }
 
       @Override
       public void mediaSessionPositionChanged(@Nullable MediaPosition position) {
-        mPosition = position;
-        updateMetadata();
-        updatePlaybackState();
+        onMediaSessionPositionChanged(position);
       }
     };
   }
@@ -387,6 +529,35 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     updatePlaybackState();
   }
 
+  @VisibleForTesting
+  void onMediaSessionMetadataChanged(@Nullable MediaMetadata metadata) {
+    mMetadata = metadata;
+    updateMetadata();
+  }
+
+  @VisibleForTesting
+  void onMediaSessionActionsChanged(@Nullable Set<Integer> actions) {
+    mActions = actions;
+    updatePlaybackState();
+  }
+
+  @VisibleForTesting
+  void onMediaSessionArtworkChanged(List<MediaImage> images) {
+    if (!images.isEmpty()) {
+      Bitmap bitmap = mArtworkLoader.getOrLoadArtwork(images);
+      if (bitmap != null) {
+        onArtworkLoaded(bitmap);
+      }
+    }
+  }
+
+  @VisibleForTesting
+  void onMediaSessionPositionChanged(@Nullable MediaPosition position) {
+    mPosition = position;
+    updateMetadata();
+    updatePlaybackState();
+  }
+
   private void updatePlaybackState() {
     if (!mIsControllable) {
       // Chromium removes a player from the web MediaSession once it reaches the end of stream, so
@@ -402,14 +573,42 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
       activateMediaSession();
     }
 
-    PlaybackStateCompat.Builder playbackStateBuilder =
-        new PlaybackStateCompat.Builder().setActions(computeMediaSessionActions());
-
+    long actions = computeMediaSessionActions();
     int state = PlaybackStateCompat.STATE_NONE;
     if (mMetadata != null) {
       state = mIsPaused ? PlaybackStateCompat.STATE_PAUSED : PlaybackStateCompat.STATE_PLAYING;
     }
 
+    boolean deduplicate = isDeduplicateMediaSessionUpdatesEnabled();
+    PublishedPlaybackState nextPublishedState = null;
+    if (deduplicate) {
+      if (mPosition != null) {
+        nextPublishedState =
+            new PublishedPlaybackState(
+                state,
+                actions,
+                /* hasPosition= */ true,
+                mPosition.getPosition(),
+                mPosition.getPlaybackRate(),
+                mPosition.getLastUpdatedTime());
+      } else {
+        nextPublishedState =
+            new PublishedPlaybackState(
+                state,
+                actions,
+                /* hasPosition= */ false,
+                PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
+                1.0f,
+                /* lastUpdatedTimeMs= */ 0L);
+      }
+      if (nextPublishedState.isEquivalentTo(
+          mLastPublishedPlaybackState, getMediaSessionPositionToleranceMs())) {
+        return;
+      }
+    }
+
+    PlaybackStateCompat.Builder playbackStateBuilder =
+        new PlaybackStateCompat.Builder().setActions(actions);
     if (mPosition != null) {
       playbackStateBuilder.setState(
           state,
@@ -422,6 +621,9 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
 
     PlaybackStateCompat playbackState = playbackStateBuilder.build();
     mMediaSession.setPlaybackState(playbackState);
+    if (deduplicate) {
+      mLastPublishedPlaybackState = nextPublishedState;
+    }
 
     Log.i(
         TAG,
@@ -439,8 +641,16 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
       return;
     }
 
+    boolean deduplicate = isDeduplicateMediaSessionUpdatesEnabled();
+    if (deduplicate && PublishedMetadata.EMPTY.equals(mLastPublishedMetadata)) {
+      return;
+    }
+
     MediaMetadataCompat.Builder metadataBuilder = new MediaMetadataCompat.Builder();
     mMediaSession.setMetadata(metadataBuilder.build());
+    if (deduplicate) {
+      mLastPublishedMetadata = PublishedMetadata.EMPTY;
+    }
   }
 
   private void updateMetadata() {
@@ -451,6 +661,22 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     if (mMetadata == null) {
       resetMetaData();
       return;
+    }
+
+    boolean deduplicate = isDeduplicateMediaSessionUpdatesEnabled();
+    PublishedMetadata nextPublishedMetadata = null;
+    if (deduplicate) {
+      nextPublishedMetadata =
+          new PublishedMetadata(
+              /* isEmpty= */ false,
+              mMetadata.getTitle(),
+              mMetadata.getArtist(),
+              mMetadata.getAlbum(),
+              mArtworkImage,
+              mPosition != null ? mPosition.getDuration() : null);
+      if (nextPublishedMetadata.equals(mLastPublishedMetadata)) {
+        return;
+      }
     }
 
     MediaMetadataCompat.Builder metadataBuilder = new MediaMetadataCompat.Builder();
@@ -467,6 +693,9 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
     // Set mediaSession's metadata to update the "Now Playing Card".
     MediaMetadataCompat metadata = metadataBuilder.build();
     mMediaSession.setMetadata(metadata);
+    if (deduplicate) {
+      mLastPublishedMetadata = nextPublishedMetadata;
+    }
 
     Log.i(
         TAG,
@@ -501,6 +730,12 @@ public class CobaltMediaSession implements ArtworkLoader.Callback {
 
   @Override
   public void onArtworkLoaded(Bitmap bitmap) {
+    if (isDeduplicateMediaSessionUpdatesEnabled()
+        && mArtworkImage == bitmap
+        && mLastPublishedMetadata != null
+        && mLastPublishedMetadata.artwork == bitmap) {
+      return;
+    }
     mArtworkImage = bitmap;
     // Reset the metadata to make sure the artwork update correctly.
     resetMetaData();
