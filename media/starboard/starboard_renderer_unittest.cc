@@ -49,6 +49,7 @@ using ::base::test::RunOnceCallback;
 using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::DoAll;
+using ::testing::ElementsAre;
 using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Return;
@@ -90,7 +91,13 @@ size_t GetTotalCountAcrossOccurrences(
 
 class StarboardRendererTest : public testing::Test {
  protected:
-  StarboardRendererTest() {
+  StarboardRendererTest()
+      : StarboardRendererTest(
+            base::test::TaskEnvironment::TimeSource::DEFAULT) {}
+
+  explicit StarboardRendererTest(
+      base::test::TaskEnvironment::TimeSource time_source)
+      : task_environment_(time_source) {
     renderer_ = std::make_unique<StarboardRenderer>(
         task_environment_.GetMainThreadTaskRunner(),
         std::make_unique<NullMediaLog>(),
@@ -596,6 +603,141 @@ TEST_F(StarboardRendererTest, GetMediaTimeReportsSeekTimeAfterBackwardSeek) {
   player_status_cb_(player, context_, kSbPlayerStatePresenting, ticket);
   task_environment_.RunUntilIdle();
   EXPECT_EQ(renderer_->GetMediaTime(), base::Milliseconds(20500));
+}
+
+// Uses mock time to control when the delayed audio reads scheduled by
+// OnNeedData() (every kMediaTimeCheckInterval, i.e. 100ms) run relative to
+// Flush() and StartPlayingFrom().
+class StarboardRendererMockTimeTest : public StarboardRendererTest {
+ protected:
+  StarboardRendererMockTimeTest()
+      : StarboardRendererTest(
+            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+
+  static scoped_refptr<DecoderBuffer> CreateAudioBuffer(
+      base::TimeDelta timestamp) {
+    scoped_refptr<DecoderBuffer> buffer =
+        DecoderBuffer::CopyFrom(std::vector<uint8_t>(16, 0xab));
+    buffer->set_timestamp(timestamp);
+    return buffer;
+  }
+};
+
+// Regression test for b/599109819: a delayed audio read that OnNeedData()
+// scheduled before Flush() must not run between Flush() and
+// StartPlayingFrom(). Otherwise it reads a post-seek buffer, writes it to the
+// SbPlayer before SbPlayerSeek(), and leaves a negative
+// |last_audio_sample_interval_| that trips a DCHECK in
+// GetEstimatedMaxBuffers() on the next audio request.
+TEST_F(StarboardRendererMockTimeTest, FlushCancelsDelayedAudioRead) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  ASSERT_NO_FATAL_FAILURE(StartPlayback(player));
+  const int first_seek_ticket = seek_ticket_;
+
+  int audio_reads = 0;
+  DemuxerStream::ReadCB audio_read_cb;
+  EXPECT_CALL(*streams_[0], OnRead(_))
+      .WillRepeatedly(Invoke([&](DemuxerStream::ReadCB& cb) {
+        ++audio_reads;
+        audio_read_cb = std::move(cb);
+      }));
+  std::vector<base::TimeDelta> written_audio_timestamps;
+  EXPECT_CALL(mock_sbplayer_interface_,
+              WriteSamples(player, kSbMediaTypeAudio, _, _))
+      .WillRepeatedly(Invoke([&](SbPlayer /*player*/, SbMediaType /*type*/,
+                                 const SbPlayerSampleInfo* sample_infos,
+                                 int number_of_sample_infos) {
+        for (int i = 0; i < number_of_sample_infos; ++i) {
+          written_audio_timestamps.push_back(
+              base::Microseconds(sample_infos[i].timestamp));
+        }
+      }));
+
+  // The SbPlayer asks for audio and the renderer writes a buffer at 1.216s,
+  // the last audio written before the seek in the bug.
+  decoder_status_cb_(player, context_, kSbMediaTypeAudio,
+                     kSbPlayerDecoderStateNeedsData, first_seek_ticket);
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(audio_reads, 1);
+  std::move(audio_read_cb)
+      .Run(DemuxerStream::kOk, {CreateAudioBuffer(base::Milliseconds(1216))});
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(written_audio_timestamps.size(), 1u);
+
+  // The SbPlayer asks for more audio. The written audio is more than the 1s
+  // audio write duration plus kMediaTimeCheckInterval ahead of playback, so
+  // the renderer schedules a delayed read instead of reading now.
+  decoder_status_cb_(player, context_, kSbMediaTypeAudio,
+                     kSbPlayerDecoderStateNeedsData, first_seek_ticket);
+  task_environment_.RunUntilIdle();
+  ASSERT_EQ(audio_reads, 1);
+
+  // Seek to 0. Flush() completes immediately as no read is in progress.
+  bool flushed = false;
+  renderer_->Flush(base::BindOnce([](bool* out) { *out = true; }, &flushed));
+  ASSERT_TRUE(flushed);
+
+  // The demuxer has seeked, but StartPlayingFrom() hasn't been called yet.
+  // Give the delayed read time to run.
+  task_environment_.FastForwardBy(base::Milliseconds(250));
+  EXPECT_EQ(audio_reads, 1) << "A delayed audio read ran after Flush().";
+  if (audio_read_cb) {
+    // The demuxer already returns post-seek audio.
+    std::move(audio_read_cb)
+        .Run(DemuxerStream::kOk, {CreateAudioBuffer(base::TimeDelta())});
+    task_environment_.RunUntilIdle();
+  }
+  EXPECT_EQ(written_audio_timestamps.size(), 1u)
+      << "Audio was written to the SbPlayer between Flush() and Seek().";
+
+  int second_seek_ticket = first_seek_ticket;
+  EXPECT_CALL(mock_sbplayer_interface_, Seek(player, base::TimeDelta(), _))
+      .WillOnce(SaveArg<2>(&second_seek_ticket));
+  renderer_->StartPlayingFrom(base::TimeDelta());
+  task_environment_.RunUntilIdle();
+  ASSERT_NE(second_seek_ticket, first_seek_ticket);
+
+  // The SbPlayer asks for audio after the seek. Before the fix, this hit
+  // DCHECK_GT(last_audio_sample_interval_.InMicroseconds(), 0) in
+  // GetEstimatedMaxBuffers() with -1216000.
+  decoder_status_cb_(player, context_, kSbMediaTypeAudio,
+                     kSbPlayerDecoderStateNeedsData, second_seek_ticket);
+  task_environment_.RunUntilIdle();
+  ASSERT_FALSE(audio_read_cb.is_null());
+  std::move(audio_read_cb)
+      .Run(DemuxerStream::kOk, {CreateAudioBuffer(base::TimeDelta())});
+  task_environment_.RunUntilIdle();
+  EXPECT_THAT(written_audio_timestamps,
+              ElementsAre(base::Milliseconds(1216), base::TimeDelta()));
+}
+
+// An audio read that is in flight when Flush() is called is discarded, so
+// pre-seek audio can't be written after the seek.
+TEST_F(StarboardRendererMockTimeTest, FlushDiscardsInFlightAudioRead) {
+  SbPlayer player = InitializeWithAudioAndVideo();
+  ASSERT_NO_FATAL_FAILURE(StartPlayback(player));
+
+  DemuxerStream::ReadCB audio_read_cb;
+  EXPECT_CALL(*streams_[0], OnRead(_))
+      .WillOnce(Invoke(
+          [&](DemuxerStream::ReadCB& cb) { audio_read_cb = std::move(cb); }));
+  EXPECT_CALL(mock_sbplayer_interface_,
+              WriteSamples(player, kSbMediaTypeAudio, _, _))
+      .Times(0);
+
+  decoder_status_cb_(player, context_, kSbMediaTypeAudio,
+                     kSbPlayerDecoderStateNeedsData, seek_ticket_);
+  task_environment_.RunUntilIdle();
+  ASSERT_FALSE(audio_read_cb.is_null());
+
+  bool flushed = false;
+  renderer_->Flush(base::BindOnce([](bool* out) { *out = true; }, &flushed));
+  EXPECT_FALSE(flushed);
+
+  std::move(audio_read_cb)
+      .Run(DemuxerStream::kOk, {CreateAudioBuffer(base::Milliseconds(1216))});
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(flushed);
 }
 
 TEST_F(StarboardRendererTest, StatisticsReportBytesDecodedAsDeltas) {
