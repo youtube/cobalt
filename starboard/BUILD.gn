@@ -97,7 +97,13 @@ if (is_cobalt_hermetic_build) {
     public_deps = [ ":starboard_headers_only" ]
 
     if (current_toolchain == default_toolchain) {
-      data_deps = [ ":starboard($starboard_toolchain)" ]
+      if (sb_is_evergreen) {
+        # The ELF loader resolves the Starboard symbols of Evergreen libraries.
+        data_deps = [ ":starboard($starboard_toolchain)" ]
+      } else {
+        # Android resolves a library's symbols only from its dependencies.
+        deps += [ ":starboard($starboard_toolchain)" ]
+      }
     } else if (current_toolchain == starboard_toolchain &&
                starboard_target_type == "shared_library") {
       # Standalone starboard_toolchain targets (e.g. starboard_unittests,
