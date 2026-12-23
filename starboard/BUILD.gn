@@ -221,6 +221,7 @@ if (current_toolchain == starboard_toolchain) {
     deps = [
       ":starboard_test_main",
       "//starboard:starboard_headers_only",
+      "//starboard/benchmark/player:endurance_result_test",
       "//starboard/common:common_test",
       "//starboard/shared/starboard:starboard_test",
       "//starboard/testing:testing_test",
