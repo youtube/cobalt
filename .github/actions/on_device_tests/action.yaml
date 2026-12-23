@@ -100,7 +100,7 @@ runs:
           --test_type "${TEST_TYPE}" \
           --device_family "${TEST_DEVICE_FAMILY}" \
           --targets "${TEST_TARGETS_JSON}" \
-          --filter_json_dir "${FILTER_DIR}" \
+          --filter_dir "${FILTER_DIR}" \
           --label "chrobalt_on_device_test" \
           --label "github_${GITHUB_PR_NUMBER:-postsubmit}" \
           --label "builder-${PLATFORM}" \

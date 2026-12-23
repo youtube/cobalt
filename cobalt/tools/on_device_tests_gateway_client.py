@@ -28,19 +28,9 @@ _REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..'))
 if _REPO_ROOT not in sys.path:
   sys.path.insert(0, _REPO_ROOT)
-_DEVINFRA_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), '..', 'devinfra', 'github'))
-if _DEVINFRA_DIR not in sys.path:
-  sys.path.insert(0, _DEVINFRA_DIR)
 
 # pylint: disable=wrong-import-position
-try:
-  from cobalt.devinfra.github.test_filter import get_gtest_filter
-except ImportError:
-  try:
-    from cobalt.tools.test_filter import get_gtest_filter
-  except ImportError:
-    from test_filter import get_gtest_filter
+from cobalt.devinfra.github.test_filter import get_gtest_filter
 
 import on_device_tests_gateway_pb2
 import on_device_tests_gateway_pb2_grpc
@@ -255,14 +245,14 @@ def _parse_num_shards(target_data: Dict[str, Any], test_target: str) -> int:
   return num_shards
 
 
-def _has_shard_retry_filter(filter_json_dir: Optional[str], target_name: str,
+def _has_shard_retry_filter(filter_dir: Optional[str], target_name: str,
                             shard_index: int, gtest_filter: str) -> bool:
   """Returns True when retrying explicit failed tests from a shard filter."""
-  if not filter_json_dir:
+  if not filter_dir:
     return False
-  shard_filter_file = os.path.join(filter_json_dir,
-                                   f'{target_name}_{shard_index}_filter.json')
-  return (os.path.exists(shard_filter_file) and
+  shard_filter_file = os.path.join(filter_dir,
+                                   f'{target_name}_{shard_index}.filter')
+  return (os.path.isfile(shard_filter_file) and
           not gtest_filter.startswith('-') and gtest_filter != '*')
 
 
@@ -324,7 +314,7 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
         elif target_gtest_filter:
           gtest_filter = target_gtest_filter
         else:
-          gtest_filter = get_gtest_filter(args.filter_json_dir, target_name)
+          gtest_filter = get_gtest_filter(args.filter_dir, target_name)
           if gtest_filter == '-*':
             print(f'Skipping {target_name} due to test filter.')
             continue
@@ -361,14 +351,14 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
           elif target_gtest_filter:
             gtest_filter = target_gtest_filter
           else:
-            gtest_filter = get_gtest_filter(args.filter_json_dir, target_name,
+            gtest_filter = get_gtest_filter(args.filter_dir, target_name,
                                             shard_index)
             if gtest_filter == '-*':
               print(f'Skipping {target_name} (shard {shard_index} of '
                     f'{num_shards}) due to test filter.')
               continue
             use_shard_retry_filter = _has_shard_retry_filter(
-                args.filter_json_dir, target_name, shard_index, gtest_filter)
+                args.filter_dir, target_name, shard_index, gtest_filter)
 
           xml_path_on_device = f'{dir_on_device}/{target_name}_testoutput.xml'
           cmd_args = [
@@ -421,8 +411,8 @@ def process_test_requests(args: argparse.Namespace) -> List[Dict[str, Any]]:
                                                     target_test_attempts)
       target_name = test_target.split(':')[-1]
 
-      if args.filter_json_dir:
-        test_filter = get_gtest_filter(args.filter_json_dir, target_name)
+      if args.filter_dir:
+        test_filter = get_gtest_filter(args.filter_dir, target_name)
         if test_filter == '-*':
           print(f'Skipping {target_name} due to test filter.')
           continue
@@ -530,9 +520,11 @@ def main() -> int:
       help='The maximum number of times a test can retry.',
   )
   trigger_args.add_argument(
+      '--filter_dir',
       '--filter_json_dir',
+      dest='filter_dir',
       type=str,
-      help='Directory containing filter JSON files for test selection.',
+      help='Directory containing filter files for test selection.',
   )
   trigger_args.add_argument(
       '--gcs_result_path',
@@ -630,9 +622,8 @@ def main() -> int:
         if not args.gcs_result_path:
           raise ValueError(
               f'--gcs_result_path is required for {args.test_type}')
-        if not args.filter_json_dir:
-          raise ValueError(
-              f'--filter_json_dir is required for {args.test_type}')
+        if not args.filter_dir:
+          raise ValueError(f'--filter_dir is required for {args.test_type}')
 
       test_requests = process_test_requests(args)
       if not test_requests:
