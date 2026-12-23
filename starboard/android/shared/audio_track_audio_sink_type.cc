@@ -116,7 +116,9 @@ std::ostream& operator<<(std::ostream& os,
             << ", pause_using_audio_track_state="
             << ToString(options.pause_using_audio_track_state)
             << ", restart_on_audio_threshold_growth="
-            << ToString(options.restart_on_audio_threshold_growth) << "}";
+            << ToString(options.restart_on_audio_threshold_growth)
+            << ", hold_writes_until_seek_start_time="
+            << ToString(options.hold_writes_until_seek_start_time) << "}";
 }
 
 class AudioTrackAudioSink::AudioTrackOutThread : public Thread {
@@ -222,6 +224,12 @@ AudioTrackAudioSink::AudioTrackAudioSink(
           options.restart_on_audio_threshold_growth),
       audio_track_(std::move(audio_track)),
       last_start_threshold_(audio_track_->GetStartThresholdInFrames()),
+      // Tunnel mode only: the audio HAL syncs to the presentation time of the
+      // first write after a flush, so a write stamped with the pre-seek start
+      // time desyncs the seek. Non-tunneled playback is left as is.
+      hold_writes_until_seek_start_time_(
+          tunnel_mode_audio_session_id.has_value() &&
+          options.hold_writes_until_seek_start_time),
       audio_out_thread_(std::make_unique<AudioTrackOutThread>(this)) {
   SB_DCHECK(callbacks_.update_source_status);
   SB_DCHECK(callbacks_.consume_frames);
@@ -268,13 +276,26 @@ int AudioTrackAudioSink::GetStartThresholdInFrames() {
 }
 
 bool AudioTrackAudioSink::Flush() {
+  if (hold_writes_until_seek_start_time_) {
+    // Set before |flush_requested_|: once the audio thread processes this
+    // flush, it doesn't write until Resume().
+    writes_held_until_resume_.store(true);
+  }
   flush_requested_ = true;
   return true;
 }
 
 void AudioTrackAudioSink::Resume() {
-  // AudioThreadFunc() automatically resumes playback once UpdateSourceStatus()
-  // reports is_playing with new frames after Flush().
+  // Without |hold_writes_until_seek_start_time_|, AudioThreadFunc() resumes
+  // playback on its own once UpdateSourceStatus() reports is_playing with new
+  // frames after Flush().
+  //
+  // With |hold_writes_until_seek_start_time_|, releases the write hold set by
+  // Flush(). AudioRendererSinkAndroid::Start() calls this after SetStartTime()
+  // on the renderer's thread, after the renderer has reset its frame buffer for
+  // the seek, so the first write after the hold comes from after the seek and
+  // carries the new start time.
+  writes_held_until_resume_.store(false);
 }
 
 // TODO: Break down the function into manageable pieces.
@@ -310,6 +331,7 @@ void AudioTrackAudioSink::AudioThreadFunc() {
     was_playing = false;
   };
 
+  bool logged_writes_held = false;
   while (!quit_) {
     if (flush_requested_) {
       reset_and_flush();
@@ -337,6 +359,25 @@ void AudioTrackAudioSink::AudioThreadFunc() {
       reset_and_flush();
       continue;
     }
+
+    // Between a seek flush and Resume(), the source status may still describe
+    // frames from before the seek (with |allow_audio_writing_on_pause_| they
+    // would be written while paused, stamped with the pre-seek start time).
+    // The AudioTrack was paused and flushed when the flush was processed; do
+    // nothing until the hold is released, not even reading the source status
+    // (the renderer is resetting it). Checked before the source status is read
+    // below: once the hold is released, the renderer has reset its frame buffer
+    // for the seek and set the new start time.
+    if (writes_held_until_resume_.load()) {
+      if (!logged_writes_held) {
+        SB_LOG(INFO) << "Holding audio writes after the seek flush until the "
+                        "sink is resumed.";
+        logged_writes_held = true;
+      }
+      usleep(10'000);
+      continue;
+    }
+    logged_writes_held = false;
 
     if (pause_using_audio_track_state_) {
       // The audio data at the returned position by

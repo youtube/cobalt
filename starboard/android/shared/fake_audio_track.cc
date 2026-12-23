@@ -53,6 +53,7 @@ void FakeAudioTrack::PauseAndFlush() {
   play_state_ = PlayState::kPaused;
   written_frames_ = 0;
   consumed_frames_ = 0;
+  first_sync_time_since_flush_.reset();
   ++pause_and_flush_count_;
 }
 
@@ -77,6 +78,9 @@ int FakeAudioTrack::WriteSample(span<const uint16_t> samples,
   SB_CHECK_EQ(sample_type_, kSbMediaAudioSampleTypeInt16Deprecated);
   SB_CHECK_EQ(samples.size() % channels_, 0u);
 
+  if (!first_sync_time_since_flush_) {
+    first_sync_time_since_flush_ = sync_time;
+  }
   written_frames_ += samples.size() / channels_;
   return static_cast<int>(samples.size());
 }
@@ -85,6 +89,9 @@ int FakeAudioTrack::WriteSample(span<const uint8_t> buffer, int64_t sync_time) {
   std::lock_guard lock(mutex_);
   if (write_error_code_ != 0) {
     return write_error_code_;
+  }
+  if (!first_sync_time_since_flush_) {
+    first_sync_time_since_flush_ = sync_time;
   }
   written_frames_ += buffer.size() / channels_;
   return static_cast<int>(buffer.size());
@@ -158,6 +165,11 @@ AudioTrack::PlayState FakeAudioTrack::play_state() const {
 int FakeAudioTrack::pause_and_flush_count() const {
   std::lock_guard lock(mutex_);
   return pause_and_flush_count_;
+}
+
+std::optional<int64_t> FakeAudioTrack::first_sync_time_since_flush() const {
+  std::lock_guard lock(mutex_);
+  return first_sync_time_since_flush_;
 }
 
 void FakeAudioTrack::set_consumed_frames(int64_t consumed) {

@@ -204,6 +204,13 @@ inline constexpr ExperimentalFeatureKey<int>
     kMediaAndroidVideoDecoderImprovements(
         "Media.AndroidVideoDecoderImprovements");
 
+// Tunnel mode only: after a seek that reuses the audio sink, hold AudioTrack
+// writes until the sink is resumed with the new start time (same as the
+// Starboard feature kAudioSinkHoldWritesUntilSeekStartTime).
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaAudioSinkHoldWritesUntilSeekStartTime(
+        "Media.AudioSinkHoldWritesUntilSeekStartTime");
+
 inline constexpr ExperimentalFeatureKey<bool>
     kMediaEnableAv1StartupOptimization("Media.EnableAv1StartupOptimization");
 

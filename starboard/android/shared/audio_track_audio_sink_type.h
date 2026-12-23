@@ -56,6 +56,11 @@ class AudioTrackAudioSinkType : public SbAudioSinkPrivate::Type {
     bool allow_audio_writing_on_pause = false;
     bool pause_using_audio_track_state = false;
     bool restart_on_audio_threshold_growth = false;
+    // Tunnel mode only. After Flush() (a seek with the sink reused), write
+    // nothing until Resume(), which AudioRendererSinkAndroid::Start() calls
+    // after SetStartTime(), so no frame from before the seek is written and no
+    // write is stamped with the pre-seek start time.
+    bool hold_writes_until_seek_start_time = false;
   };
 
   SbAudioSink Create(
@@ -205,6 +210,10 @@ class AudioTrackAudioSink : public AudioSinkAndroid {
 
   volatile bool quit_ = false;
   std::atomic_bool flush_requested_{false};
+  const bool hold_writes_until_seek_start_time_;
+  // Set by Flush() (before |flush_requested_|) when
+  // |hold_writes_until_seek_start_time_|, cleared by Resume().
+  std::atomic_bool writes_held_until_resume_{false};
   std::atomic_bool is_flushed_{false};
   // Guaranteed to be non-null.
   const std::unique_ptr<Thread> audio_out_thread_;

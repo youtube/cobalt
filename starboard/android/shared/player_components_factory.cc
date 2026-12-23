@@ -439,11 +439,21 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         experimental_features.GetBool(kMediaFlushAudioTrackDuringSeek);
     const bool restart_on_audio_threshold_growth = FeatureList::IsEnabled(
         features::kRestartPlaybackOnAudioThresholdGrowth);
+    const bool hold_writes_until_seek_start_time =
+        FeatureList::IsEnabled(
+            features::kAudioSinkHoldWritesUntilSeekStartTime) ||
+        experimental_features.GetBool(
+            kMediaAudioSinkHoldWritesUntilSeekStartTime);
 #else
     bool allow_flush_audio_track_during_seek =
         experimental_features.GetBool(kMediaFlushAudioTrackDuringSeek);
     const bool restart_on_audio_threshold_growth = false;
+    const bool hold_writes_until_seek_start_time =
+        experimental_features.GetBool(
+            kMediaAudioSinkHoldWritesUntilSeekStartTime);
 #endif
+    SB_LOG_IF(INFO, hold_writes_until_seek_start_time)
+        << "`kAudioSinkHoldWritesUntilSeekStartTime` is enabled.";
     SB_LOG_IF(INFO, allow_flush_audio_track_during_seek)
         << "`kForceFlushAudioTrackDuringReset` is set to true, force flushing"
         << " audio track during Reset().";
@@ -505,6 +515,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
           pause_using_audio_track_state;
       sink_options.audio_track_options.restart_on_audio_threshold_growth =
           restart_on_audio_threshold_growth;
+      sink_options.audio_track_options.hold_writes_until_seek_start_time =
+          hold_writes_until_seek_start_time;
 
       auto renderer_sink = std::make_unique<AudioRendererSinkAndroid>(
           creation_parameters.audio_stream_info(), sink_options);
