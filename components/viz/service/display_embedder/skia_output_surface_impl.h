@@ -103,6 +103,9 @@ class VIZ_SERVICE_EXPORT SkiaOutputSurfaceImpl : public SkiaOutputSurface {
   void SetUpdateVSyncParametersCallback(
       UpdateVSyncParametersCallback callback) override;
   void SetVSyncDisplayID(int64_t display_id) override;
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  void SetNominalVSyncInterval(base::TimeDelta interval) override;
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
   void SetDisplayTransformHint(gfx::OverlayTransform transform) override;
   gfx::OverlayTransform GetDisplayTransform() override;
   void SwapBuffers(OutputSurfaceFrame frame) override;

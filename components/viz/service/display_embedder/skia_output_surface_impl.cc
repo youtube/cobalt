@@ -529,6 +529,15 @@ void SkiaOutputSurfaceImpl::SetVSyncDisplayID(int64_t display_id) {
   gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(task), {});
 }
 
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+void SkiaOutputSurfaceImpl::SetNominalVSyncInterval(base::TimeDelta interval) {
+  auto task =
+      base::BindOnce(&SkiaOutputSurfaceImplOnGpu::SetNominalVSyncInterval,
+                     base::Unretained(impl_on_gpu_.get()), interval);
+  gpu_task_scheduler_->ScheduleOrRetainGpuTask(std::move(task), {});
+}
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+
 void SkiaOutputSurfaceImpl::SetDisplayTransformHint(
     gfx::OverlayTransform transform) {
   display_transform_ = transform;
