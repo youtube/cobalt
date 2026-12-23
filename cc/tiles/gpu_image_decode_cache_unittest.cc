@@ -18,6 +18,8 @@
 #include "base/feature_list.h"
 #if BUILDFLAG(IS_COBALT)
 #include "base/features.h"
+#include "base/test/scoped_command_line.h"
+#include "cc/tiles/image_decode_cache_utils.h"
 #endif
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
@@ -4650,6 +4652,57 @@ TEST_P(GpuImageDecodeCacheTest, GainmapImageFailsDecode) {
   FlushRunLoop();
 #endif
 }
+
+#if BUILDFLAG(IS_COBALT)
+TEST(ImageDecodeCacheUtilsTest, CobaltWorkingSetBudgetFeatureAndSwitch) {
+  constexpr size_t kMiB = 1024 * 1024;
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndDisableFeature(
+        base::features::kCobaltDecodedImageWorkingSetBudget);
+    EXPECT_EQ(128u * kMiB,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndEnableFeature(
+        base::features::kCobaltDecodedImageWorkingSetBudget);
+    EXPECT_EQ(16u * kMiB,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDecodedImageWorkingSetBudget, {{"mb", "32"}});
+    EXPECT_EQ(32u * kMiB,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDecodedImageWorkingSetBudget, {{"mb", "0"}});
+    EXPECT_EQ(1u * kMiB,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDecodedImageWorkingSetBudget, {{"mb", "512"}});
+    EXPECT_EQ(256u * kMiB,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+  {
+    base::test::ScopedFeatureList features;
+    features.InitAndEnableFeatureWithParameters(
+        base::features::kCobaltDecodedImageWorkingSetBudget, {{"mb", "32"}});
+    base::test::ScopedCommandLine command_line;
+    command_line.GetProcessCommandLine()->AppendSwitchASCII(
+        switches::kDecodedImageWorkingSetBudgetBytes, "4194304");
+    EXPECT_EQ(4194304u,
+              ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode(true));
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

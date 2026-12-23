@@ -184,6 +184,15 @@ BASE_EXPORT BASE_DECLARE_FEATURE(
 // (--enable-features=CobaltReduceStarboardThreadStackSize).
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltReduceStarboardThreadStackSize);
 #endif  // BUILDFLAG(IS_STARBOARD)
+
+// When enabled, overrides the decoded image working set budget (in MiB)
+// returned by ImageDecodeCacheUtils::GetWorkingSetBytesForImageDecode()
+// instead of the 128 MiB Cobalt default. Disabled by default so staging
+// behavior is unchanged until ramped via Finch/Mendel.
+// --decoded-image-working-set-budget-bytes still takes precedence if set.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDecodedImageWorkingSetBudget);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
+                                       kCobaltDecodedImageWorkingSetBudgetMb);
 #endif  // BUILDFLAG(IS_COBALT)
 
 BASE_EXPORT BASE_DECLARE_FEATURE(kFeatureParamWithCache);
