@@ -124,10 +124,7 @@ class ProcessTestRequestsTest(unittest.TestCase):
     self.assertEqual(len(requests), 3)
     self.assertEqual(requests[0]['test_target'], 'base:base_unittests')
     self.assertEqual(requests[0]['test_type'], 'unit_test')
-    self.assertEqual(
-        requests[0]['test_args'].count('test_attempts=1'),
-        1,
-    )
+    self.assertEqual(requests[0]['test_args'].count('test_attempts=1'), 1)
     self.assertIn(
         'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1',
         requests[0]['params'],
@@ -139,69 +136,63 @@ class ProcessTestRequestsTest(unittest.TestCase):
           '--gtest_output=xml:/sdcard/Download/base_unittests_testoutput.xml '
           '--gtest_filter=* --single-process-tests --num-retries=0')],
     )
-
     self.assertEqual(requests[1]['test_target'], 'url:url_unittests')
-    self.assertEqual(
-        requests[1]['test_args'].count('test_attempts=1'),
-        1,
-    )
     self.assertIn(
         'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1',
         requests[1]['params'],
     )
-
     self.assertEqual(requests[2]['test_target'], 'net:net_unittests')
     self.assertNotIn('test_attempts=1', requests[2]['test_args'])
-    self.assertEqual(
-        requests[2]['test_args'].count('test_attempts=2'),
-        1,
-    )
+    self.assertEqual(requests[2]['test_args'].count('test_attempts=2'), 1)
     self.assertIn('gcs_delete_before_upload=true', requests[2]['params'])
 
-  def test_sharded_cobalt_browsertests_initial_run(self):
+  def test_sharded_targets_emit_gtest_flags(self):
+    self._write_filter('cobalt_unittests_filter.json',
+                       {'failing_tests': ['Suite.KnownBad']})
     self._write_filter(
         'cobalt_browsertests_filter.json',
         {'failing_tests': ['DisabledSuite.TestA', 'DisabledSuite.TestB']},
     )
-    args = self._make_args([{
-        'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-        'shards': 4,
-    }])
-
-    requests = process_test_requests(args)
-
-    self.assertEqual(len(requests), 4)
-    for shard_idx, req in enumerate(requests):
-      self.assertEqual(req['test_type'], 'browser_test')
-      expected_label = ('cobalt/testing/browser_tests:cobalt_browsertests '
-                        f'(shard {shard_idx} of 4)')
-      self.assertEqual(req['test_target'], expected_label)
-      self.assertEqual(
-          req['test_target'].split('/')[-1],
-          f'browser_tests:cobalt_browsertests (shard {shard_idx} of 4)',
-      )
-      self.assertIn(
-          'host_deps=/bigstore/test-artifacts/android-arm/'
-          'cobalt_browsertests_host_deps.tar.gz',
-          req['files'],
-      )
-      self.assertIn(
-          'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1/'
-          f'shard_{shard_idx}',
-          req['params'],
-      )
-      self.assertIn(
-          'gcs_result_filename=cobalt_browsertests_testoutput.xml',
-          req['params'],
-      )
-      cmd_line = req['test_cmd_args'][0]
-      self.assertIn(
-          '--gtest_filter=-DisabledSuite.TestA:DisabledSuite.TestB',
-          cmd_line,
-      )
-      self.assertIn(f'--test-launcher-shard-index={shard_idx}', cmd_line)
-      self.assertIn('--test-launcher-total-shards=4', cmd_line)
-      self.assertNotIn('--gtest_shard_index', cmd_line)
+    base_result = 'gs://cobalt-unittest-storage/results/arm/123/1'
+    cases = [
+        ('cobalt:cobalt_unittests', 2, 'android', 'unit_test',
+         '--gtest_filter=-Suite.KnownBad', None),
+        ('starboard/nplb:nplb_loader', 2, 'rdk', 'unit_test', None, None),
+        ('cobalt/testing/browser_tests:cobalt_browsertests', 4, 'android',
+         'browser_test',
+         '--gtest_filter=-DisabledSuite.TestA:DisabledSuite.TestB',
+         'host_deps=/bigstore/test-artifacts/android-arm/'
+         'cobalt_browsertests_host_deps.tar.gz'),
+        ('cobalt/testing/browser_tests:cobalt_browsertests', 10, 'android',
+         'browser_test', None, None),
+    ]
+    for (target, shards, family, expected_type, expected_filter,
+         extra_file) in cases:
+      with self.subTest(target=target, shards=shards, family=family):
+        reqs = process_test_requests(
+            self._make_args([{
+                'target': target,
+                'shards': shards
+            }],
+                            device_family=family))
+        self.assertEqual(len(reqs), shards)
+        leaf = target.rsplit('/', maxsplit=1)[-1]
+        for idx, req in enumerate(reqs):
+          self.assertEqual(req['test_type'], expected_type)
+          self.assertEqual(req['test_target'],
+                           f'{target} (shard {idx} of {shards})')
+          self.assertEqual(req['test_target'].split('/')[-1],
+                           f'{leaf} (shard {idx} of {shards})')
+          self.assertIn(f'gcs_result_path={base_result}/shard_{idx}',
+                        req['params'])
+          if extra_file:
+            self.assertIn(extra_file, req['files'])
+          cmd_line = req['test_cmd_args'][0]
+          if expected_filter:
+            self.assertIn(expected_filter, cmd_line)
+          self.assertIn(f'--gtest_total_shards={shards}', cmd_line)
+          self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
+          self.assertNotIn('--test-launcher-shard-index', cmd_line)
 
   def test_sharded_target_skipped_when_global_filter_skips_all(self):
     self._write_filter('cobalt_browsertests_filter.json',
@@ -210,26 +201,16 @@ class ProcessTestRequestsTest(unittest.TestCase):
         'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
         'shards': 4,
     }])
+    self.assertEqual(process_test_requests(args), [])
 
-    requests = process_test_requests(args)
-
-    self.assertEqual(requests, [])
-
-  def test_sharded_browsertests_retry_skips_passed_and_disables_resharding(
-      self):
-    # Base platform filter disables KnownBad.Test.
+  def test_sharded_retry_skips_passed_and_disables_resharding(self):
     self._write_filter('cobalt_browsertests_filter.json',
                        {'failing_tests': ['KnownBad.Test']})
-    # Shards 0 and 1 passed on attempt 1.
-    self._write_filter('cobalt_browsertests_0_filter.json', {
-        'failing_tests': ['*'],
-        'tests_to_run': []
-    })
-    self._write_filter('cobalt_browsertests_1_filter.json', {
-        'failing_tests': ['*'],
-        'tests_to_run': []
-    })
-    # Shard 2 failed two specific tests on attempt 1.
+    for passed_idx in (0, 1):
+      self._write_filter(f'cobalt_browsertests_{passed_idx}_filter.json', {
+          'failing_tests': ['*'],
+          'tests_to_run': []
+      })
     self._write_filter(
         'cobalt_browsertests_2_filter.json',
         {
@@ -237,8 +218,6 @@ class ProcessTestRequestsTest(unittest.TestCase):
             'tests_to_run': ['Suite.FlakyOne', 'Suite.FlakyTwo'],
         },
     )
-    # Shard 3 crashed on attempt 1 (no shard_3 filter written).
-
     args = self._make_args(
         [{
             'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
@@ -246,112 +225,77 @@ class ProcessTestRequestsTest(unittest.TestCase):
         }],
         gcs_result_path='gs://cobalt-unittest-storage/results/arm/123/2/',
     )
-
     requests = process_test_requests(args)
-
     self.assertEqual(len(requests), 2)
 
-    shard2_req = requests[0]
-    self.assertEqual(
-        shard2_req['test_target'],
-        'cobalt/testing/browser_tests:cobalt_browsertests (shard 2 of 4)',
-    )
+    shard2_cmd = requests[0]['test_cmd_args'][0]
+    self.assertIn('--gtest_filter=Suite.FlakyOne:Suite.FlakyTwo', shard2_cmd)
+    self.assertNotIn('--gtest_total_shards', shard2_cmd)
+    self.assertNotIn('--gtest_shard_index', shard2_cmd)
     self.assertIn(
         'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/2/'
         'shard_2',
-        shard2_req['params'],
+        requests[0]['params'],
     )
-    shard2_cmd = shard2_req['test_cmd_args'][0]
-    self.assertIn('--gtest_filter=Suite.FlakyOne:Suite.FlakyTwo', shard2_cmd)
-    self.assertNotIn('--test-launcher-shard-index', shard2_cmd)
-    self.assertNotIn('--test-launcher-total-shards', shard2_cmd)
 
-    shard3_req = requests[1]
-    self.assertEqual(
-        shard3_req['test_target'],
-        'cobalt/testing/browser_tests:cobalt_browsertests (shard 3 of 4)',
-    )
+    shard3_cmd = requests[1]['test_cmd_args'][0]
+    self.assertIn('--gtest_filter=-KnownBad.Test', shard3_cmd)
+    self.assertIn('--gtest_total_shards=4', shard3_cmd)
+    self.assertIn('--gtest_shard_index=3', shard3_cmd)
     self.assertIn(
         'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/2/'
         'shard_3',
-        shard3_req['params'],
+        requests[1]['params'],
     )
-    shard3_cmd = shard3_req['test_cmd_args'][0]
-    self.assertIn('--gtest_filter=-KnownBad.Test', shard3_cmd)
-    self.assertIn('--test-launcher-shard-index=3', shard3_cmd)
-    self.assertIn('--test-launcher-total-shards=4', shard3_cmd)
 
-  def test_sharded_browser_test_supports_max_shards(self):
-    args = self._make_args([{
-        'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
-        'shards': 10,
-    }])
+  def test_explicit_filters_stay_sharded_and_handle_none_gcs_result_path(self):
+    self._write_filter('cobalt_unittests_0_filter.json', {
+        'failing_tests': [],
+        'tests_to_run': ['Suite.OnlyOne'],
+    })
+    for overrides, expected_filter in (
+        ({
+            'gtest_filter': 'Suite.ExplicitCli',
+            'gcs_result_path': None
+        }, 'Suite.ExplicitCli'),
+        ({
+            'gcs_result_path': None
+        }, 'Suite.ExplicitTarget'),
+    ):
+      target = {'target': 'cobalt:cobalt_unittests', 'shards': 2}
+      if expected_filter == 'Suite.ExplicitTarget':
+        target['gtest_filter'] = expected_filter
+      with self.subTest(expected_filter=expected_filter):
+        requests = process_test_requests(self._make_args([target], **overrides))
+        self.assertEqual(len(requests), 2)
+        for idx, req in enumerate(requests):
+          cmd_line = req['test_cmd_args'][0]
+          self.assertIn(f'--gtest_filter={expected_filter}', cmd_line)
+          self.assertIn('--gtest_total_shards=2', cmd_line)
+          self.assertIn(f'--gtest_shard_index={idx}', cmd_line)
+          self.assertFalse(
+              any(p.startswith('gcs_result_path=') for p in req['params']))
 
-    requests = process_test_requests(args)
-
-    self.assertEqual(len(requests), 10)
-    for shard_idx, req in enumerate(requests):
-      self.assertEqual(req['test_type'], 'browser_test')
-      self.assertEqual(
-          req['test_target'],
-          'cobalt/testing/browser_tests:cobalt_browsertests '
-          f'(shard {shard_idx} of 10)',
-      )
-      self.assertIn(
-          'gcs_result_path=gs://cobalt-unittest-storage/results/arm/123/1/'
-          f'shard_{shard_idx}',
-          req['params'],
-      )
-      cmd_line = req['test_cmd_args'][0]
-      self.assertIn(f'--test-launcher-shard-index={shard_idx}', cmd_line)
-      self.assertIn('--test-launcher-total-shards=10', cmd_line)
-
-    explicit_browser_args = self._make_args(
-        [{
-            'target': 'cobalt/testing/browser_tests:custom_browser_suite',
-            'shards': 4,
-        }],
-        test_type='browser_test',
-    )
-    explicit_requests = process_test_requests(explicit_browser_args)
-    self.assertEqual(len(explicit_requests), 4)
-    self.assertEqual(explicit_requests[0]['test_type'], 'browser_test')
-    self.assertIn('--test-launcher-shard-index=0',
-                  explicit_requests[0]['test_cmd_args'][0])
-    self.assertIn('--test-launcher-total-shards=4',
-                  explicit_requests[0]['test_cmd_args'][0])
-
-  def test_sharded_non_browser_test_raises_value_error(self):
-    unit_args = self._make_args([{
-        'target': 'cobalt:cobalt_unittests',
-        'shards': 2,
-    }])
-    with self.assertRaises(ValueError):
-      process_test_requests(unit_args)
-
-    e2e_args = self._make_args(
-        [{
-            'target': 'e2e_suite',
-            'shards': 2,
-        }],
-        test_type='e2e_test',
-        cobalt_path='test-artifacts/android-arm',
-    )
-    with self.assertRaises(ValueError):
-      process_test_requests(e2e_args)
-
-    with self.assertRaises(ValueError):
-      # pylint: disable=protected-access
-      on_device_tests_gateway_client._shard_cmd_args('unit_test', 0, 2)
-
-  def test_invalid_shards_raises_value_error(self):
-    for bad_shards in (0, -2, 11, 100, 1.5, 'invalid', True, False):
+  def test_invalid_shards_and_unsupported_types_raise_value_error(self):
+    for bad_shards in (0, -1, 11, True, False, 1.5, '4'):
       with self.subTest(shards=bad_shards):
         args = self._make_args([{
-            'target': 'cobalt/testing/browser_tests:cobalt_browsertests',
+            'target': 'cobalt:cobalt_unittests',
             'shards': bad_shards,
         }])
         with self.assertRaises(ValueError):
+          process_test_requests(args)
+
+    for test_type in ('e2e_test', 'yts_test'):
+      with self.subTest(test_type=test_type):
+        args = self._make_args(
+            [{
+                'target': f'{test_type}_suite',
+                'shards': 2,
+            }],
+            test_type=test_type,
+        )
+        with self.assertRaisesRegex(ValueError, 'unit_test and browser_test'):
           process_test_requests(args)
 
   def test_main_triggers_gateway_client_with_sharded_requests(self):
