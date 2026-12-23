@@ -14,6 +14,7 @@
 
 #include "cobalt/updater/configurator.h"
 
+#include <optional>
 #include <vector>
 
 #include "base/command_line.h"
@@ -34,12 +35,14 @@ constexpr char kProductionUpdateUrl[] =
     "https://tools.google.com/service/update2/json";
 constexpr char kUseQAUpdateServerSwitch[] = "use_qa_update_server";
 
-// The feature list is set up before the task environment starts its threads.
 class ConfiguratorCupSigningTest : public testing::TestWithParam<bool> {
  protected:
   ConfiguratorCupSigningTest() {
+    // The feature list is set up before the task environment starts its
+    // threads.
     feature_list_.InitWithFeatureState(features::kCobaltUpdaterCupSigning,
                                        IsCupSigningFeatureEnabled());
+    task_environment_.emplace();
   }
 
   bool IsCupSigningFeatureEnabled() const { return GetParam(); }
@@ -49,7 +52,7 @@ class ConfiguratorCupSigningTest : public testing::TestWithParam<bool> {
   }
 
   base::test::ScopedFeatureList feature_list_;
-  base::test::TaskEnvironment task_environment_;
+  std::optional<base::test::TaskEnvironment> task_environment_;
   base::test::ScopedCommandLine scoped_command_line_;
 };
 
