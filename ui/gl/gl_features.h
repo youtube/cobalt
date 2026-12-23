@@ -13,6 +13,10 @@
 #include "ui/gl/buildflags.h"
 #include "ui/gl/gl_export.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/metrics/field_trial_params.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace features {
 
 // Controls if GPU should synchronize presentation with vsync.
@@ -77,6 +81,27 @@ GL_EXPORT bool IsSoftwareGLFallbackDueToCrashesAllowed(
 // Query the delay we add to glCompileShader.
 // Default is 0 if kAddDelayToGLCompileShader is off.
 GL_EXPORT base::TimeDelta GetGLCompileShaderDelay();
+
+#if BUILDFLAG(IS_COBALT)
+// Enables 3-buffer EGL swap pacing (max_pending_swaps = 2) on EGL window
+// surfaces without a VSyncProvider (including non-SurfaceControl Android
+// surfaces), deferred FIFO VSync-slot presentation feedback fallback when
+// hardware timestamps are unavailable, and buffered swap BeginFrame pacing on
+// non-Android platforms.
+GL_EXPORT BASE_DECLARE_FEATURE(kCobaltBufferedSwapPacing);
+
+// Controls whether CobaltBufferedPresentationPacer defers presentation
+// feedback onto FIFO VSync slots when kCobaltBufferedSwapPacing is enabled.
+// Defaults to true; set to false to ablate 3-buffer scheduling without
+// synthetic deferred presentation timestamps.
+GL_EXPORT extern const base::FeatureParam<bool>
+    kCobaltBufferedSwapPresentationPacer;
+
+// On non-SurfaceControl Android surfaces with kCobaltBufferedSwapPacing
+// enabled, replaces ExternalBeginFrameSourceAndroid with
+// CobaltBufferedSwapBeginFrameSource.
+GL_EXPORT BASE_DECLARE_FEATURE(kCobaltBufferedSwapReplaceChoreographer);
+#endif  // BUILDFLAG(IS_COBALT)
 }  // namespace features
 
 #endif  // UI_GL_GL_FEATURES_H_
