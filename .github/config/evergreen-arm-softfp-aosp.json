@@ -12,7 +12,6 @@
   "test_on_device": true,
   "test_device_family": "android",
   "test_e2e": true,
-  "test_root_target": "//cobalt/android:cobalt_apk",
   "test_artifact_name": "cobalt.apk",
   "test_dimensions": {
     "device_type": "aosp_devices",
