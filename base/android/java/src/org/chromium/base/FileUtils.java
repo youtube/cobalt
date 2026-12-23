@@ -10,6 +10,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore.Downloads;
@@ -208,6 +209,12 @@ public class FileUtils {
             copyFileToDownloadsCollection(
                     @JniType("std::string") String sourceFilePath,
                     @JniType("std::string") String mimeType) {
+        // The MediaStore.Downloads scoped-storage collection (EXTERNAL_CONTENT_URI,
+        // IS_PENDING, RELATIVE_PATH) is API 29+. Cobalt targets API 28; fail the
+        // copy there (the native caller handles a null return).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null;
+        }
         File sourceFile = new File(sourceFilePath);
         if (!sourceFile.exists()) {
             Log.e(TAG, "Source file does not exist: " + sourceFilePath);
