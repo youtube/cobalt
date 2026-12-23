@@ -98,7 +98,6 @@
                 "obj/content/public/android/content_main_dex_jni_java.javac.jar",
                 "obj/content/public/android/content_util_java.javac.jar",
                 "obj/content/public/common/common_java.javac.jar",
-                "obj/device/bluetooth/java.javac.jar",
                 "obj/device/gamepad/java.javac.jar",
                 "obj/device/vr/public/java.javac.jar",
                 "obj/media/base/android/display_java.javac.jar",
@@ -552,10 +551,6 @@
                 {
                     "from_file": "obj/content/public/common/common_java.javac.jar",
                     "to_file": "jar/content_public_common_common_java.jar"
-                },
-                {
-                    "from_file": "obj/device/bluetooth/java.javac.jar",
-                    "to_file": "jar/device_bluetooth_java.jar"
                 },
                 {
                     "from_file": "obj/device/gamepad/java.javac.jar",
