@@ -98,10 +98,6 @@ class V8WasmEnv final : public WasmEnv {
     v8::Local<v8::Function> function_;
   };
 
-  // Error message recorded on a Wasm trap or export return-type mismatch; empty
-  // for other faults.
-  const std::string& trap_message() const { return trap_message_; }
-
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
             scoped_refptr<base::SingleThreadTaskRunner> task_runner);
@@ -119,7 +115,6 @@ class V8WasmEnv final : public WasmEnv {
   // re-querying V8.
   std::shared_ptr<v8::BackingStore> memory_store_;
   std::array<v8::Global<v8::Function>, kV8ExportNames.size()> exports_;
-  std::string trap_message_;
 };
 
 }  // namespace cobalt::wasm

@@ -19,6 +19,7 @@
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "base/strings/strcat.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-exception.h"
@@ -224,9 +225,9 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
                       static_cast<int>(args.size()), args.data());
   if (try_catch.HasCaught()) {
     if (env_) {
-      V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-      env.trap_message_ = ExceptionText(isolate_, try_catch);
-      env.Fault();
+      // A trap of the guest, or an argument that V8 could not convert.
+      env_->Fault(base::StrCat({"a call to the guest ended with an exception: ",
+                                ExceptionText(isolate_, try_catch)}));
     }
     return {};
   }
@@ -234,10 +235,8 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
 }
 
 void V8WasmEnv::ExportCall::WrongResult() {
-  V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-  env.trap_message_ =
-      "an export returned a value of another type than the IDL files give it";
-  env.Fault();
+  env_->Fault(
+      "an export returned a value of another type than the IDL files give it");
 }
 
 void V8WasmEnv::ExportCall::Run(base::span<v8::Local<v8::Value>> args) {
