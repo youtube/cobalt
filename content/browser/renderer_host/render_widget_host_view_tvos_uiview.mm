@@ -25,6 +25,8 @@
 #if BUILDFLAG(IS_COBALT)
 #import <GameController/GameController.h>
 
+#include <set>
+
 #include "components/input/web_input_event_builders_ios.h"
 #endif
 
@@ -137,6 +139,13 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
            std::variant<std::unique_ptr<base::OneShotTimer>,
                         std::unique_ptr<base::RepeatingTimer>>>
       _keyRepeatTimers;
+#if BUILDFLAG(IS_COBALT)
+  // Buttons whose initial kKeyDown has already been balanced by a kKeyUp
+  // when auto-repeat began (see `beginRepeatingKeyForButton:`). Every
+  // following repeat is a kKeyDown/kKeyUp pair, so the kKeyUp for the
+  // physical release is suppressed for these buttons.
+  std::set<RemoteButton> _buttonsReleasedByKeyRepeat;
+#endif
 }
 @end
 
@@ -376,7 +385,14 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
       // physical press ends. Auto-repeat must track whether the button
       // is physically held.
       // No-op if `button` has no in-flight repeat.
+#if BUILDFLAG(IS_COBALT)
+      if ([self stopKeyRepeatForButton:button]) {
+        // Auto-repeat has already balanced every kKeyDown for `button`.
+        continue;
+      }
+#else
       [self stopKeyRepeatForButton:button];
+#endif
     }
     if (button == kNone) {
       // Since UIPress has key information from the physical keyboard,
@@ -417,6 +433,31 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
 - (void)beginRepeatingKeyForButton:(RemoteButton)button {
   // Replaces the one-shot delay timer scheduled by `startKeyRepeatForButton:`
   // for this button.
+#if BUILDFLAG(IS_COBALT)
+  // First balance the initial kKeyDown sent from `handlePresses:` with a
+  // kKeyUp, then send a kKeyDown/kKeyUp pair on each repeat tick, so the
+  // sequence is `down ... up (down, up) x N` and every keydown has a keyup.
+  [self sendKeyEventWithRemoteButton:button
+                           eventType:blink::WebInputEvent::Type::kKeyUp];
+  _buttonsReleasedByKeyRepeat.insert(button);
+  auto timer = std::make_unique<base::RepeatingTimer>();
+  __weak RenderWidgetUIView* weakSelf = self;
+  timer->Start(
+      FROM_HERE, kKeyRepeatInterval, base::BindRepeating(^{
+        RenderWidgetUIView* strongSelf = weakSelf;
+        if (!strongSelf) {
+          return;
+        }
+        [strongSelf
+            sendKeyEventWithRemoteButton:button
+                               eventType:blink::WebInputEvent::Type::kKeyDown
+                            isAutoRepeat:YES];
+        [strongSelf
+            sendKeyEventWithRemoteButton:button
+                               eventType:blink::WebInputEvent::Type::kKeyUp
+                            isAutoRepeat:YES];
+      }));
+#else
   auto timer = std::make_unique<base::RepeatingTimer>();
   __weak RenderWidgetUIView* weakSelf = self;
   const blink::WebInputEvent::Type type = blink::WebInputEvent::Type::kKeyDown;
@@ -425,15 +466,28 @@ BOOL RemoteButtonSupportsAutoRepeat(RemoteButton button) {
                                               eventType:type
                                            isAutoRepeat:YES];
                }));
+#endif
   _keyRepeatTimers[button] = std::move(timer);
 }
 
+#if BUILDFLAG(IS_COBALT)
+// Stops any in-flight auto-repeat for `button`. Returns YES if auto-repeat
+// had already begun, i.e. the initial kKeyDown has already been balanced.
+- (BOOL)stopKeyRepeatForButton:(RemoteButton)button {
+  _keyRepeatTimers.erase(button);
+  return _buttonsReleasedByKeyRepeat.erase(button) > 0;
+}
+#else
 - (void)stopKeyRepeatForButton:(RemoteButton)button {
   _keyRepeatTimers.erase(button);
 }
+#endif
 
 - (void)stopAllKeyRepeats {
   _keyRepeatTimers.clear();
+#if BUILDFLAG(IS_COBALT)
+  _buttonsReleasedByKeyRepeat.clear();
+#endif
 }
 
 - (void)pressesBegan:(NSSet<UIPress*>*)presses
