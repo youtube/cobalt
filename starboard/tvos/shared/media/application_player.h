@@ -48,12 +48,6 @@ enum HdcpProtectionState {
 @property(nonatomic, readonly) NSInteger duration;
 
 /**
- *  @brief The current time of the playback as the number of seconds since 1970.
- *      If playback is not mapped to a date, 0 is returned.
- */
-@property(nonatomic, readonly) NSTimeInterval currentDate;
-
-/**
  *  @brief The width of the player's current frame.
  */
 @property(nonatomic, readonly) NSInteger frameWidth;

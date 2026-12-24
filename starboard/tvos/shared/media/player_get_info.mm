@@ -17,22 +17,11 @@
 #include <cstdint>
 #include <limits>
 
-#include "starboard/configuration.h"
 #include "starboard/player.h"
 #include "starboard/shared/starboard/player/player_internal.h"
 #import "starboard/tvos/shared/media/application_player.h"
 #import "starboard/tvos/shared/media/player_manager.h"
 #import "starboard/tvos/shared/starboard_application.h"
-
-namespace {
-
-// Converts a POSIX microseconds timestamp to a Windows microseconds timestamp.
-SB_C_FORCE_INLINE int64_t PosixTimeToWindowsTime(int64_t posix_time) {
-  // Add number of microseconds since Jan 1, 1601 (UTC) until Jan 1, 1970 (UTC).
-  return posix_time + 11644473600000000ULL;
-}
-
-}  // namespace
 
 void SbPlayerGetInfo(SbPlayer player, SbPlayerInfo* out_player_info) {
   if (!player) {
@@ -68,18 +57,9 @@ void SbPlayerGetInfo(SbPlayer player, SbPlayerInfo* out_player_info) {
           applicationPlayer.totalDroppedFrames;
       out_player_info->total_video_frames = applicationPlayer.totalFrames;
 
-      NSTimeInterval currentDate = applicationPlayer.currentDate;
-      if (currentDate > 0) {
-        int64_t posixTime = currentDate * 1000000;
-        int64_t startDate = PosixTimeToWindowsTime(posixTime);
-        int64_t currentMediaTime = out_player_info->current_media_timestamp;
-        if (currentMediaTime > 0) {
-          startDate -= currentMediaTime;
-        }
-        out_player_info->start_date = startDate;
-      } else {
-        out_player_info->start_date = 0;
-      }
+      // AVPlayerItem.currentDate is not read: it can block for tens of ms, and
+      // nothing reads start_date.
+      out_player_info->start_date = 0;
 
       // Unfilled fields
       out_player_info->corrupted_video_frames = 0;
