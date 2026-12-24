@@ -141,7 +141,7 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitInvalidInputs) {
 
 // NVIDIA SHIELD devices with a 4K UI, using the RAM they report (b/586564688).
 TEST(LayerTreeSettings, CobaltDefaultGpuMemoryLimitShield4k) {
-  // darcy_nova: 4 GB.
+  // 4 GB device.
   EXPECT_EQ(256u,
             GetCobaltDefaultGpuMemoryLimitMB(gfx::Size(3840, 2160), 1.f,
                                              /*physical_memory_mb=*/3808));
@@ -168,7 +168,7 @@ TEST(LayerTreeSettings, CobaltDefaultGpuMemoryPolicy) {
   scoped_command_line.GetProcessCommandLine()->AppendSwitch(
       ::switches::kEnableLowEndDeviceMode);
   {
-    // darcy_nova: 4 GB, 4K UI.
+    // 4 GB device, 4K UI.
     base::test::ScopedAmountOfPhysicalMemoryOverride memory_override(3808);
     auto policy = GetGpuMemoryPolicy(cc::ManagedMemoryPolicy(256),
                                      gfx::Size(3840, 2160), 1.f);
