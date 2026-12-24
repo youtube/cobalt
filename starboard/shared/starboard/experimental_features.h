@@ -282,6 +282,15 @@ inline constexpr ExperimentalFeatureKey<bool>
     kMediaStartPrerollDeadlineAtCodecCreation(
         "Media.StartPrerollDeadlineAtCodecCreation");
 
+// Android tunnel mode: when set to a positive number of frames (e.g. 2048),
+// lowers the start threshold of the tunneled PCM AudioTrack that
+// AudioTrackAudioSink creates. AudioFlinger restarts a resumed or underrun
+// track only once it holds the start threshold, which defaults to the whole
+// buffer. Off when unset or 0.
+inline constexpr ExperimentalFeatureKey<int>
+    kMediaTunnelModeAudioStartThresholdFrames(
+        "Media.TunnelModeAudioStartThresholdFrames");
+
 // Number of times MediaCodecVideoDecoder re-attempts creating the platform
 // MediaCodec after a creation failure, which can be transient on devices whose
 // vendor HAL releases the previous codec instance asynchronously. While a retry

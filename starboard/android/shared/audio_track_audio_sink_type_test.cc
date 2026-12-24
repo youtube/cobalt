@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -38,6 +39,8 @@ using ::testing::DoAll;
 using ::testing::InSequence;
 using ::testing::Return;
 using ::testing::SetArgPointee;
+
+constexpr int kTunnelModeAudioSessionId = 1;
 
 AudioTrackAudioSinkType::Options ThresholdGrowthOptions() {
   AudioTrackAudioSinkType::Options options;
@@ -773,6 +776,216 @@ TEST_F(AudioTrackAudioSinkTest,
 
   usleep(1'500'000);
 
+  EXPECT_FALSE(error_reported_);
+}
+
+TEST_F(AudioTrackAudioSinkTest, TunnelModeStartThresholdLoweredOnCreation) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated,
+      kTunnelModeAudioSessionId);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_start_threshold(1024);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  AudioTrackAudioSinkType::Options options;
+  options.tunnel_mode_audio_start_threshold_in_frames = 512;
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_, 1024,
+      512, callbacks, 0, kTunnelModeAudioSessionId, options,
+      std::move(fake_track), /*context=*/this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_EQ(track_ptr->set_start_threshold_call_count(), 1);
+  EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 512);
+  EXPECT_EQ(sink->GetStartThresholdInFrames(), 512);
+  EXPECT_FALSE(error_reported_);
+}
+
+TEST_F(AudioTrackAudioSinkTest, TunnelModeStartThresholdUnchangedWhenDisabled) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated,
+      kTunnelModeAudioSessionId);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_start_threshold(1024);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_, 1024,
+      512, callbacks, 0, kTunnelModeAudioSessionId,
+      AudioTrackAudioSinkType::Options{}, std::move(fake_track),
+      /*context=*/this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_EQ(track_ptr->set_start_threshold_call_count(), 0);
+  EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 1024);
+  EXPECT_FALSE(error_reported_);
+}
+
+TEST_F(AudioTrackAudioSinkTest, NonTunnelModeStartThresholdUnchanged) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      2, 48000, kSbMediaAudioSampleTypeFloat32);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_start_threshold(1024);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  AudioTrackAudioSinkType::Options options;
+  options.tunnel_mode_audio_start_threshold_in_frames = 512;
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      2, 48000, kSbMediaAudioSampleTypeFloat32, frame_buffers_, 1024, 512,
+      callbacks, 0, /*tunnel_mode_audio_session_id=*/std::nullopt, options,
+      std::move(fake_track), /*context=*/this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_EQ(track_ptr->set_start_threshold_call_count(), 0);
+  EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 1024);
+  EXPECT_FALSE(error_reported_);
+}
+
+TEST_F(AudioTrackAudioSinkTest, TunnelModeStartThresholdNotRaised) {
+  for (int requested_threshold : {1024, 4096}) {
+    SCOPED_TRACE(requested_threshold);
+    auto fake_track = std::make_unique<FakeAudioTrack>(
+        2, 48000, kSbMediaAudioSampleTypeInt16Deprecated,
+        kTunnelModeAudioSessionId);
+    FakeAudioTrack* track_ptr = fake_track.get();
+    track_ptr->set_start_threshold(1024);
+
+    AudioTrackAudioSinkType::Callbacks callbacks{
+        UpdateSourceStatusCB,
+        ConsumeFramesCB,
+        ErrorCB,
+    };
+
+    AudioTrackAudioSinkType::Options options;
+    options.tunnel_mode_audio_start_threshold_in_frames = requested_threshold;
+
+    auto sink = AudioTrackAudioSink::CreateForTesting(
+        2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_, 1024,
+        512, callbacks, 0, kTunnelModeAudioSessionId, options,
+        std::move(fake_track), /*context=*/this);
+
+    ASSERT_NE(sink, nullptr);
+    EXPECT_EQ(track_ptr->set_start_threshold_call_count(), 0);
+    EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 1024);
+    EXPECT_FALSE(error_reported_);
+  }
+}
+
+TEST_F(AudioTrackAudioSinkTest, TunnelModeStartThresholdSetFailureContinues) {
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated,
+      kTunnelModeAudioSessionId);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_start_threshold(1024);
+  track_ptr->set_start_threshold_settable(false);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  // With threshold growth checks on, a failed set must leave the sink
+  // comparing against the track's actual threshold, not the setter's result.
+  AudioTrackAudioSinkType::Options options = ThresholdGrowthOptions();
+  options.tunnel_mode_audio_start_threshold_in_frames = 512;
+
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_, 1024,
+      512, callbacks, 0, kTunnelModeAudioSessionId, options,
+      std::move(fake_track), /*context=*/this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_EQ(track_ptr->set_start_threshold_call_count(), 1);
+  EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 1024);
+
+  int elapsed_ms = 0;
+  while (track_ptr->written_frames() == 0 && elapsed_ms < 1000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+  EXPECT_GT(track_ptr->written_frames(), 0);
+
+  // The fake track never consumes, so the sink sees a stall and checks the
+  // start threshold; it hasn't grown, so nothing is flushed.
+  usleep(800'000);
+  EXPECT_EQ(track_ptr->pause_and_flush_count(), 0);
+  EXPECT_FALSE(error_reported_);
+}
+
+// After lowering a tunneled track's start threshold at creation,
+// |last_start_threshold_| tracks the lowered value so a later track recreation
+// back to a larger threshold within the sink buffer flushes and re-feeds
+// instead of ignoring the growth or restarting playback.
+TEST_F(AudioTrackAudioSinkTest,
+       TunnelModeLoweredStartThresholdGrowsWithinSinkBufferContinues) {
+  constexpr int kFramesPerChannel = 8192;
+  frame_buffer_.resize(kFramesPerChannel * 2 * sizeof(int16_t), 0);
+  frame_buffers_[0] = frame_buffer_.data();
+
+  auto fake_track = std::make_unique<FakeAudioTrack>(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated,
+      kTunnelModeAudioSessionId);
+  FakeAudioTrack* track_ptr = fake_track.get();
+  track_ptr->set_start_threshold(1024);
+
+  AudioTrackAudioSinkType::Callbacks callbacks{
+      UpdateSourceStatusCB,
+      ConsumeFramesCB,
+      ErrorCB,
+  };
+
+  AudioTrackAudioSinkType::Options options = ThresholdGrowthOptions();
+  options.tunnel_mode_audio_start_threshold_in_frames = 512;
+
+  // Fill the sink buffer up to max_frames_in_audio_track (8192 - 1024 = 7168).
+  constexpr int kFramesInBuffer = kFramesPerChannel - 1024;
+  frames_in_buffer_ = kFramesInBuffer;
+  auto sink = AudioTrackAudioSink::CreateForTesting(
+      2, 48000, kSbMediaAudioSampleTypeInt16Deprecated, frame_buffers_,
+      kFramesPerChannel, 512, callbacks, 0, kTunnelModeAudioSessionId, options,
+      std::move(fake_track), /*context=*/this);
+
+  ASSERT_NE(sink, nullptr);
+  EXPECT_EQ(track_ptr->GetStartThresholdInFrames(), 512);
+
+  int elapsed_ms = 0;
+  while (track_ptr->written_frames() < kFramesInBuffer && elapsed_ms < 1000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+  EXPECT_EQ(track_ptr->written_frames(), kFramesInBuffer);
+
+  // Simulate the platform recreating the track with its original 1024-frame
+  // threshold (a growth from the lowered 512 that still fits in the 7168-frame
+  // sink buffer) and dropping queued frames.
+  track_ptr->simulate_track_recreation(1024);
+
+  elapsed_ms = 0;
+  while (track_ptr->written_frames() < 1024 && elapsed_ms < 3000) {
+    usleep(10'000);
+    elapsed_ms += 10;
+  }
+
+  EXPECT_GE(track_ptr->pause_and_flush_count(), 1);
+  EXPECT_GE(track_ptr->written_frames(), 1024);
   EXPECT_FALSE(error_reported_);
 }
 
