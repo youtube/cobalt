@@ -94,8 +94,9 @@ group("gn_all") {
   }
 }
 
-# Target containing the SbEventHandle implementation, kept separate from ":common"
-# so tests defining their own entry point/mock can omit it or link it as needed.
+# Target containing the SbEventHandle implementation, kept separate from
+# ":common" so tests defining their own entry point/mock can omit it or link it
+# as needed.
 static_library("sb_event_handle") {
   sources = [ "app/sb_event_handle.cc" ]
   deps = [
@@ -157,8 +158,9 @@ if (is_ios && target_platform == "tvos") {
     info_plist = cobalt_info_plist
   }
 
-  # Bundles the browser engine and starboard dependencies into a unified, non-thin
-  # static library for custom Apple TV application integration and CI packaging.
+  # Bundles the browser engine and starboard dependencies into a unified,
+  # non-thin static library for custom Apple TV application integration and CI
+  # packaging.
   static_library("cobalt_archive") {
     complete_static_lib = true
 
@@ -448,7 +450,10 @@ test("cobalt_unittests") {
   }
 
   if (use_evergreen) {
-    sources += [ "//cobalt/browser/loader_app_metrics_unittest.cc" ]
+    sources += [
+      "//cobalt/browser/h5vcc_updater_binder_unittest.cc",
+      "//cobalt/browser/loader_app_metrics_unittest.cc",
+    ]
   }
 
   sources += [ "//cobalt/shell/browser/shell_test_support.h" ]
@@ -557,6 +562,13 @@ test("cobalt_unittests") {
 
   if (is_starboard || (is_ios && target_platform == "tvos")) {
     deps += [ "//cobalt/browser/media_session:unit_tests" ]
+  }
+
+  if (use_evergreen) {
+    deps += [
+      "//cobalt/browser:features",
+      "//cobalt/browser/h5vcc_updater/public/mojom",
+    ]
   }
 
   if (is_android) {
