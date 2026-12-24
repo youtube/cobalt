@@ -301,6 +301,12 @@ BASE_DECLARE_FEATURE(kCobaltDeferAfterStartupTasks);
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kCobaltDeferAfterStartupTasksFailsafeDelay);
 
+// Restricts the Cobalt-specific Mojo interfaces of a frame, e.g., those
+// backing window.h5vcc, to the main frame and the frames that are same-origin
+// with it. Requests from other frames are dropped. Disabling acts as a kill
+// switch: every frame can then use these interfaces, as before.
+BASE_DECLARE_FEATURE(kCobaltFirstPartyFrameInterfaces);
+
 // Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
 // allocator with a local-memory 128 KiB PMA on !BUILDFLAG(IS_IOS) (tvOS lacks
 // pause/resume lifecycle wiring). Persists atomic snapshots via
