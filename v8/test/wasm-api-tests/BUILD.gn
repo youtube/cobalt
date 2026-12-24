@@ -29,6 +29,7 @@ v8_executable("wasm_api_tests") {
   sources = [
     "../../testing/gmock-support.h",
     "../../testing/gtest-support.h",
+    "c-api-test.cc",
     "callbacks.cc",
     "finalize.cc",
     "globals.cc",
