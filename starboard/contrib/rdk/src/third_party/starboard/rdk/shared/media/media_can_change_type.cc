@@ -20,6 +20,14 @@
 #include "starboard/common/media.h"
 #include "starboard/shared/starboard/media/parsed_mime_info.h"
 
+namespace {
+
+bool IsAacOrOpus(SbMediaAudioCodec codec) {
+  return codec == kSbMediaAudioCodecAac || codec == kSbMediaAudioCodecOpus;
+}
+
+} // namespace
+
 bool SbMediaCanChangeType(const char* current_mime, const char* new_mime) {
   if (!current_mime) {
     SB_LOG(ERROR) << "current_mime cannot be NULL.";
@@ -71,9 +79,13 @@ bool SbMediaCanChangeType(const char* current_mime, const char* new_mime) {
     return false;
   }
 
-  // TODO(b/597276518): Reject audio codec switches due to missing
-  // RDK implementation.
+  // Reject cross-family audio codec switches (e.g. AAC3 -> AC-3).
+  // except between AAC and Opus.
   if (current_mime_info->has_audio_info()) {
+    const SbMediaAudioCodec current_codec = current_mime_info->audio_info().codec;
+    const SbMediaAudioCodec new_codec = new_mime_info->audio_info().codec;
+    if (current_codec != new_codec &&
+        !(IsAacOrOpus(current_codec) && IsAacOrOpus(new_codec))) {
       SB_DLOG(INFO) << "Cannot change audio codec family from "
                   << starboard::GetMediaAudioCodecName(
                          current_mime_info->audio_info().codec)
@@ -81,6 +93,7 @@ bool SbMediaCanChangeType(const char* current_mime, const char* new_mime) {
                   << starboard::GetMediaAudioCodecName(
                          new_mime_info->audio_info().codec);
       return false;
+    }
   }
 
   return true;
