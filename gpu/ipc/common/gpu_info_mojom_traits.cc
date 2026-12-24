@@ -211,6 +211,20 @@ EnumTraits<gpu::mojom::VideoCodecProfile, gpu::VideoCodecProfile>::ToMojom(
       return gpu::mojom::VideoCodecProfile::VVCPROFILE_MAIN12_444_STILL_PICTURE;
     case gpu::VideoCodecProfile::VVCPROFILE_MAIN16_444_STILL_PICTURE:
       return gpu::mojom::VideoCodecProfile::VVCPROFILE_MAIN12_444_STILL_PICTURE;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP0:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP0;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP1:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP1;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP2:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP2;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_422_10_IP1:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_422_10_IP1;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_444_10_IP1:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_444_10_IP1;
+    case gpu::VideoCodecProfile::AV2PROFILE_MAIN_444C_12_IP2:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_444C_12_IP2;
+    case gpu::VideoCodecProfile::AV2PROFILE_CONFIGURABLE:
+      return gpu::mojom::VideoCodecProfile::AV2PROFILE_CONFIGURABLE;
   }
   NOTREACHED() << "Invalid VideoCodecProfile:" << video_codec_profile;
 }
@@ -377,6 +391,27 @@ bool EnumTraits<gpu::mojom::VideoCodecProfile, gpu::VideoCodecProfile>::
       return true;
     case gpu::mojom::VideoCodecProfile::VVCPROFILE_MAIN16_444_STILL_PICTURE:
       *out = gpu::VideoCodecProfile::VVCPROFILE_MAIN12_444_STILL_PICTURE;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP0:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP0;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP1:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP1;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP2:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_420_10_IP2;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_422_10_IP1:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_422_10_IP1;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_444_10_IP1:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_444_10_IP1;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_MAIN_444C_12_IP2:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_MAIN_444C_12_IP2;
+      return true;
+    case gpu::mojom::VideoCodecProfile::AV2PROFILE_CONFIGURABLE:
+      *out = gpu::VideoCodecProfile::AV2PROFILE_CONFIGURABLE;
       return true;
   }
   NOTREACHED() << "Invalid VideoCodecProfile: " << input;
