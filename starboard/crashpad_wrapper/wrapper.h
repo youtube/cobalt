@@ -41,8 +41,10 @@ void InstallCrashpadHandler(const std::string& ca_certificates_path);
 
 // The implementation of InstallCrashpadHandler() shared by all platforms. A
 // platform that needs some setup first runs it in InstallCrashpadHandler(),
-// then calls this.
-void InstallCrashpadHandlerImpl(const std::string& ca_certificates_path);
+// then calls this. With `uploads_enabled` false the handler still writes
+// minidumps to the database but never uploads them.
+void InstallCrashpadHandlerImpl(const std::string& ca_certificates_path,
+                                bool uploads_enabled);
 
 bool AddEvergreenInfoToCrashpad(EvergreenInfo evergreen_info);
 
