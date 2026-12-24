@@ -30,6 +30,7 @@
 
 #include "third_party/blink/renderer/modules/mediasource/html_video_element_media_source.h"
 
+#include "build/build_config.h"
 #include "third_party/blink/renderer/core/html/media/html_video_element.h"
 #include "third_party/blink/renderer/modules/mediasource/video_playback_quality.h"
 
@@ -37,18 +38,32 @@ namespace blink {
 
 VideoPlaybackQuality* HTMLVideoElementMediaSource::getVideoPlaybackQuality(
     HTMLVideoElement& video_element) {
-  unsigned total = 0;
-  unsigned dropped = 0;
-  unsigned corrupted = 0;
-  WebMediaPlayer* web_media_player = video_element.GetWebMediaPlayer();
-  if (web_media_player) {
-    total = web_media_player->DecodedFrameCount();
-    dropped = web_media_player->DroppedFrameCount();
-    corrupted = web_media_player->CorruptedFrameCount();
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  WebMediaPlayer::VideoPlaybackQualityMetrics metrics;
+  if (WebMediaPlayer* web_media_player = video_element.GetWebMediaPlayer()) {
+    metrics = web_media_player->GetVideoPlaybackQualityMetrics();
   }
 
-  return MakeGarbageCollected<VideoPlaybackQuality>(video_element.GetDocument(),
-                                                    total, dropped, corrupted);
+  return MakeGarbageCollected<VideoPlaybackQuality>(
+      video_element.GetDocument(), metrics.total_video_frames,
+      metrics.dropped_video_frames, metrics.corrupted_video_frames,
+      metrics.starboard_decoded_video_frames,
+      metrics.starboard_presented_video_frames,
+      metrics.starboard_presented_video_frames_accuracy);
+#else
+  unsigned total_video_frames = 0;
+  unsigned dropped_video_frames = 0;
+  unsigned corrupted_video_frames = 0;
+  if (WebMediaPlayer* web_media_player = video_element.GetWebMediaPlayer()) {
+    total_video_frames = web_media_player->DecodedFrameCount();
+    dropped_video_frames = web_media_player->DroppedFrameCount();
+    corrupted_video_frames = web_media_player->CorruptedFrameCount();
+  }
+
+  return MakeGarbageCollected<VideoPlaybackQuality>(
+      video_element.GetDocument(), total_video_frames, dropped_video_frames,
+      corrupted_video_frames);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 }
 
 }  // namespace blink

@@ -50,18 +50,17 @@ SbPlayerPrivateImpl::SbPlayerPrivateImpl(
     : sample_deallocate_func_(sample_deallocate_func),
       context_(context),
       media_time_updated_at_(CurrentMonotonicTime()),
-      worker_(std::make_unique<PlayerWorker>(
-          audio_codec,
-          video_codec,
-          std::move(player_worker_handler),
-          [this](auto&&... args) {
-            UpdateMediaInfo(std::forward<decltype(args)>(args)...);
-          },
-          decoder_status_func,
-          player_status_func,
-          player_error_func,
-          /*player=*/this,
-          context)) {
+      has_video_(video_codec != kSbMediaVideoCodecNone) {
+  if (player_worker_handler) {
+    player_worker_handler->SetPlayerMetricsState(&metrics_state_);
+  }
+  worker_ = std::make_unique<PlayerWorker>(
+      audio_codec, video_codec, std::move(player_worker_handler),
+      [this](auto&&... args) {
+        UpdateMediaInfo(std::forward<decltype(args)>(args)...);
+      },
+      decoder_status_func, player_status_func, player_error_func,
+      /*player=*/this, context);
   ++number_of_players_;
   SB_LOG(INFO) << "Creating SbPlayerPrivateImpl. There are "
                << number_of_players_ << " players.";
@@ -204,6 +203,19 @@ bool SbPlayerPrivateImpl::GetAudioConfiguration(
   }
 
   return false;
+}
+
+std::optional<PlayerMetricsState::Snapshot>
+SbPlayerPrivateImpl::GetVideoFrameMetrics() const {
+  if (!has_video_) {
+    return std::nullopt;
+  }
+  const PlayerMetricsState::Snapshot metrics = metrics_state_.Read();
+  if (!metrics.has_decoded_video_frames &&
+      !metrics.has_presented_video_frames) {
+    return std::nullopt;
+  }
+  return metrics;
 }
 
 SbPlayerPrivateImpl::~SbPlayerPrivateImpl() {
