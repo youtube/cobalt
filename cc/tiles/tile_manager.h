@@ -370,6 +370,7 @@ class CC_EXPORT TileManager : CheckerImageTrackerClient,
 
  public:
   static base::TimeDelta GetTrimPrepaintTilesDelay();
+  static base::TimeDelta GetDelayBeforeTimeReclaim();
   static constexpr base::TimeDelta kDelayBeforeTimeReclaim = base::Minutes(5);
 
  private:

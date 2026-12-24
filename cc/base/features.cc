@@ -20,6 +20,17 @@ std::atomic<bool> s_is_eligible_for_throttle_main_frame_to_60hz = false;
 BASE_FEATURE(kCobaltMainFrameBeforeActivation,
              "CobaltMainFrameBeforeActivation",
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCobaltTileReclaim,
+             "CobaltTileReclaim",
+#if BUILDFLAG(IS_ANDROID)
+             // Android is excluded pending Android TV verification.
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+const base::FeatureParam<int> kCobaltDelayBeforeTimeReclaimSeconds{
+    &kCobaltTileReclaim, "delay_before_time_reclaim_s", 3};
 BASE_FEATURE(kCobaltEagerRasterFlush,
              "CobaltEagerRasterFlush",
 #if !BUILDFLAG(IS_ANDROID)
