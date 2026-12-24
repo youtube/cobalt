@@ -387,11 +387,23 @@ static NSTimeInterval kAccessLogTimerInterval = 1;
 }
 
 - (void)playbackStalled:(NSNotification*)notification {
-  [self updatePlayerState:kSbPlayerStatePrerolling];
+  [self updatePlayerStateOnMainThread:kSbPlayerStatePrerolling];
 }
 
 - (void)playerItemDidReachEnd:(NSNotification*)notification {
-  [self updatePlayerState:kSbPlayerStateEndOfStream];
+  [self updatePlayerStateOnMainThread:kSbPlayerStateEndOfStream];
+}
+
+- (void)updatePlayerStateOnMainThread:(SbPlayerState)state {
+  // Run in place on main to keep the order relative to queued seeks.
+  if ([NSThread isMainThread]) {
+    [self updatePlayerState:state];
+    return;
+  }
+  __weak SBDApplicationPlayer* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf updatePlayerState:state];
+  });
 }
 
 - (void)playerStatusDidChange:(AVPlayer*)player {
