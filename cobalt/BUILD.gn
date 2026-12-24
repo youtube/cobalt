@@ -94,8 +94,9 @@ group("gn_all") {
   }
 }
 
-# Target containing the SbEventHandle implementation, kept separate from ":common"
-# so tests defining their own entry point/mock can omit it or link it as needed.
+# Target containing the SbEventHandle implementation, kept separate from
+# ":common" so tests defining their own entry point/mock can omit it or link it
+# as needed.
 static_library("sb_event_handle") {
   sources = [ "app/sb_event_handle.cc" ]
   deps = [
@@ -157,8 +158,9 @@ if (is_ios && target_platform == "tvos") {
     info_plist = cobalt_info_plist
   }
 
-  # Bundles the browser engine and starboard dependencies into a unified, non-thin
-  # static library for custom Apple TV application integration and CI packaging.
+  # Bundles the browser engine and starboard dependencies into a unified,
+  # non-thin static library for custom Apple TV application integration and CI
+  # packaging.
   static_library("cobalt_archive") {
     complete_static_lib = true
 
@@ -369,6 +371,7 @@ test("cobalt_unittests") {
 
   sources = [
     "//cobalt/browser/client_hint_headers/cobalt_header_value_provider_test.cc",
+    "//cobalt/browser/cobalt_browser_interface_binders_unittest.cc",
     "//cobalt/browser/cobalt_content_browser_client_unittest.cc",
     "//cobalt/browser/cobalt_crash_annotations_unittest.cc",
     "//cobalt/browser/cobalt_secure_navigation_throttle_unittest.cc",
@@ -477,19 +480,30 @@ test("cobalt_unittests") {
     "//cobalt/browser",
     "//cobalt/browser:cobalt_crash_annotations",
     "//cobalt/browser:command_line_logger",
+    "//cobalt/browser:features",
     "//cobalt/browser:global_features",
     "//cobalt/browser:metrics",
     "//cobalt/browser/client_hint_headers",
     "//cobalt/browser/constants:cobalt_experiment_names",
     "//cobalt/browser/constants:cobalt_pref_names",
+    "//cobalt/browser/crash_annotator/public/mojom",
+    "//cobalt/browser/h5vcc_accessibility/public/mojom",
+    "//cobalt/browser/h5vcc_experiments/public/mojom",
     "//cobalt/browser/h5vcc_memory",
     "//cobalt/browser/h5vcc_memory:low_memory_manager",
+    "//cobalt/browser/h5vcc_memory/public/mojom",
     "//cobalt/browser/h5vcc_metrics/public/mojom",
     "//cobalt/browser/h5vcc_native_stability:unit_tests",
+    "//cobalt/browser/h5vcc_native_stability/public/mojom",
     "//cobalt/browser/h5vcc_platform_service",
     "//cobalt/browser/h5vcc_platform_service/public/mojom",
     "//cobalt/browser/h5vcc_runtime",
     "//cobalt/browser/h5vcc_runtime:deep_link_manager",
+    "//cobalt/browser/h5vcc_runtime/public/mojom",
+    "//cobalt/browser/h5vcc_settings/public/mojom",
+    "//cobalt/browser/h5vcc_storage/public/mojom",
+    "//cobalt/browser/h5vcc_system/public/mojom",
+    "//cobalt/browser/performance/public/mojom",
     "//cobalt/browser/user_agent",
     "//cobalt/common/libc:libc_test",
     "//cobalt/gpu:unit_tests",

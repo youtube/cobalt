@@ -283,6 +283,10 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    "CobaltDeferAfterStartupTasks_failsafe_delay",
                    base::Milliseconds(8500));
 
+BASE_FEATURE(kCobaltFirstPartyFrameInterfaces,
+             "CobaltFirstPartyFrameInterfaces",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kCobaltStabilityPmaPeriodicFlush,
              "CobaltStabilityPmaPeriodicFlush",
              base::FEATURE_DISABLED_BY_DEFAULT);

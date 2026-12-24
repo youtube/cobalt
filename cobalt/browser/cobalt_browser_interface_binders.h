@@ -25,7 +25,15 @@ class RenderFrameHost;
 
 namespace cobalt {
 
+// Whether `render_frame_host` may use the Cobalt-specific Mojo interfaces
+// registered by PopulateCobaltFrameBinders(): it is the outermost main frame,
+// or it is same-origin with it.
+bool MayUseCobaltInterfaces(content::RenderFrameHost* render_frame_host);
+
 // Registers binders for Cobalt-specific, document-scoped Mojo interfaces.
+// Requests for first-party-gated interfaces from frames that may not use them
+// are dropped. (H5vccUpdater / H5vccUpdaterSideloading are gated separately;
+// media::mojom::PlatformWindowProvider remains open to all frames.)
 void PopulateCobaltFrameBinders(
     std::optional<int64_t> app_startup_timestamp,
     content::RenderFrameHost* render_frame_host,

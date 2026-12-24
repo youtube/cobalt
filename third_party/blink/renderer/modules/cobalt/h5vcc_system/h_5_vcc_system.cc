@@ -110,8 +110,11 @@ void H5vccSystem::OnGetLimitAdTracking(
 
 absl::optional<bool> H5vccSystem::limitAdTracking() {
   EnsureReceiverIsBound();
-  bool limit_ad_tracking;
-  remote_h5vcc_system_->GetLimitAdTrackingSync(&limit_ad_tracking);
+  bool limit_ad_tracking = false;
+  // The call fails if the browser dropped the request for the interface.
+  if (!remote_h5vcc_system_->GetLimitAdTrackingSync(&limit_ad_tracking)) {
+    return absl::nullopt;
+  }
   return limit_ad_tracking;
 }
 
@@ -217,7 +220,10 @@ void H5vccSystem::exit() {
 // TODO(b/385357645): consider caching value. Will need to be updated when
 //     cobalt is updated on evergreen devices.
 uint32_t H5vccSystem::userOnExitStrategy() {
-  h5vcc_system::mojom::blink::UserOnExitStrategy strategy;
+  // The value used if the call fails, i.e., if the browser dropped the request
+  // for the interface: exit() does nothing then.
+  h5vcc_system::mojom::blink::UserOnExitStrategy strategy =
+      h5vcc_system::mojom::blink::UserOnExitStrategy::kNoExit;
   EnsureReceiverIsBound();
   remote_h5vcc_system_->GetUserOnExitStrategy(&strategy);
   switch (strategy) {
