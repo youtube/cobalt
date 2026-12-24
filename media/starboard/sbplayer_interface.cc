@@ -15,9 +15,13 @@
 #include "media/starboard/sbplayer_interface.h"
 
 #include <atomic>
+#include <cstring>
 #include <string>
 
 #include "base/logging.h"
+#include "base/metrics/histogram_functions.h"
+#include "build/build_config.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/system.h"
 
 namespace media {
@@ -126,6 +130,72 @@ void DefaultSbPlayerInterface::GetInfo(SbPlayer player,
   media_metrics_provider_.StartTrackingAction(MediaAction::SBPLAYER_GET_INFO);
   SbPlayerGetInfo(player, out_player_info);
   media_metrics_provider_.EndTrackingAction(MediaAction::SBPLAYER_GET_INFO);
+}
+
+// static
+bool DefaultSbPlayerInterface::ValidatePlayerMetricsApi(
+    const StarboardExtensionPlayerMetricsApi* api) {
+  return api && api->name &&
+         std::strcmp(api->name, kStarboardExtensionPlayerMetricsName) == 0 &&
+         api->version >= 1 && api->GetVideoFrameMetrics;
+}
+
+// static
+std::optional<VideoFrameMetrics>
+DefaultSbPlayerInterface::InvokePlayerMetricsApi(
+    const StarboardExtensionPlayerMetricsApi* api,
+    SbPlayer player) {
+  StarboardExtensionVideoFrameMetrics sb_metrics = {};
+  if (!api || !api->GetVideoFrameMetrics ||
+      !api->GetVideoFrameMetrics(player, &sb_metrics)) {
+    return std::nullopt;
+  }
+  VideoFrameMetrics metrics;
+  if (sb_metrics.has_decoded_video_frames) {
+    metrics.decoded_video_frames = sb_metrics.decoded_video_frames;
+  }
+  if (sb_metrics.has_presented_video_frames) {
+    metrics.presented_video_frames = sb_metrics.presented_video_frames;
+    // Translate Starboard C-ABI accuracy once at the boundary so downstream
+    // Chromium layers operate exclusively on StarboardPresentedFramesAccuracy.
+    switch (sb_metrics.presented_video_frames_accuracy) {
+      case kStarboardExtensionPresentedFramesAccuracyUnknown:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kUnknown;
+        break;
+      case kStarboardExtensionPresentedFramesAccuracyExact:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kExact;
+        break;
+      case kStarboardExtensionPresentedFramesAccuracyLowerBound:
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kLowerBound;
+        break;
+      default:
+        base::UmaHistogramSparse(
+            "Cobalt.Media.PlayerMetrics.InvalidPresentedFramesAccuracy",
+            sb_metrics.presented_video_frames_accuracy);
+        metrics.presented_video_frames_accuracy =
+            StarboardPresentedFramesAccuracy::kUnknown;
+        break;
+    }
+  }
+  return metrics;
+}
+
+std::optional<VideoFrameMetrics> DefaultSbPlayerInterface::GetVideoFrameMetrics(
+    SbPlayer player) {
+#if BUILDFLAG(IS_ANDROID)
+  static const StarboardExtensionPlayerMetricsApi* const kPlayerMetricsApi =
+      []() -> const StarboardExtensionPlayerMetricsApi* {
+    const auto* api = static_cast<const StarboardExtensionPlayerMetricsApi*>(
+        SbSystemGetExtension(kStarboardExtensionPlayerMetricsName));
+    return ValidatePlayerMetricsApi(api) ? api : nullptr;
+  }();
+  return InvokePlayerMetricsApi(kPlayerMetricsApi, player);
+#else
+  return std::nullopt;
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 SbDecodeTarget DefaultSbPlayerInterface::GetCurrentFrame(SbPlayer player) {

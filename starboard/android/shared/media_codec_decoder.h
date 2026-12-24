@@ -44,6 +44,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
                                 protected JobQueue::JobOwner {
  public:
   using FrameRenderedCB = std::function<void(int64_t)>;
+  using FramesPresentedCB = std::function<void(uint32_t)>;
   using FirstTunnelFrameReadyCB = std::function<void(void)>;
 
   // Experimental features of the video decoder, one per h5vcc setting
@@ -58,6 +59,13 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
   };
 
   MediaCodec* media_codec() const { return media_codec_bridge_.get(); }
+  bool IsFrameRenderedCallbackEnabled() const {
+    return media_codec_bridge_ &&
+           media_codec_bridge_->IsFrameRenderedCallbackEnabled();
+  }
+  std::string GetCanonicalName() const {
+    return media_codec_bridge_ ? media_codec_bridge_->GetCanonicalName() : "";
+  }
 
   // This class should be implemented by the users of MediaCodecDecoder to
   // receive various notifications.  Note that all such functions are called on
@@ -109,9 +117,10 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       bool require_software_codec,
       bool is_high_bit_depth,
       const FrameRenderedCB& frame_rendered_cb,
+      const FramesPresentedCB& frames_presented_cb,
       const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
       std::optional<int> tunnel_mode_audio_session_id,
-      bool enable_frame_renderer_listener,
+      FrameRenderedCallbackMode frame_rendered_callback_mode,
       int max_video_input_size,
       int64_t flush_delay_usec,
       bool use_dual_threads,
@@ -141,9 +150,10 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       bool require_software_codec,
       bool is_high_bit_depth,
       const FrameRenderedCB& frame_rendered_cb,
+      const FramesPresentedCB& frames_presented_cb,
       const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
       std::optional<int> tunnel_mode_audio_session_id,
-      bool enable_frame_renderer_listener,
+      FrameRenderedCallbackMode frame_rendered_callback_mode,
       int max_video_input_size,
       int64_t flush_delay_usec,
       bool use_dual_threads,
@@ -241,6 +251,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
                                          int32_t size) override;
   void OnMediaCodecOutputFormatChanged() override;
   void OnMediaCodecFrameRendered(int64_t presentation_time_us) override;
+  void OnMediaCodecFramesPresented(uint32_t delta) override;
   void OnMediaCodecFirstTunnelFrameReady() override;
 
   ThreadChecker thread_checker_;
@@ -249,6 +260,7 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
   Host* const host_;
   DrmSystem* const drm_system_;
   const FrameRenderedCB frame_rendered_cb_;
+  const FramesPresentedCB frames_presented_cb_;
   const FirstTunnelFrameReadyCB first_tunnel_frame_ready_cb_;
   const bool tunnel_mode_enabled_;
   const int64_t flush_delay_usec_;

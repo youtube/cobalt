@@ -50,6 +50,9 @@ void MockSbPlayerInterface::SetupDefaultExpectations() {
   EXPECT_CALL(*this, GetCurrentFrame(_))
       .Times(AnyNumber())
       .WillRepeatedly(Return(kSbDecodeTargetInvalid));
+  EXPECT_CALL(*this, GetVideoFrameMetrics(_))
+      .Times(AnyNumber())
+      .WillRepeatedly(Return(std::nullopt));
 #if BUILDFLAG(IS_IOS_TVOS)
   EXPECT_CALL(*this, GetUrlPlayerOutputModeSupported(_))
       .Times(AnyNumber())

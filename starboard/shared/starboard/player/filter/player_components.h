@@ -44,6 +44,7 @@
 namespace starboard {
 
 class JobQueue;
+class PlayerMetricsState;
 
 // This class holds necessary media stack components required by
 // by |FilterBasedPlayerWorkerHandler| to function.  It owns the components, and
@@ -142,6 +143,13 @@ class PlayerComponents {
 
       SbDrmSystem drm_system() const { return drm_system_; }
 
+      void set_player_metrics_state(PlayerMetricsState* state) {
+        player_metrics_state_ = state;
+      }
+      PlayerMetricsState* player_metrics_state() const {
+        return player_metrics_state_;
+      }
+
      private:
       // |audio_stream_info_.codec| can be set to kSbMediaAudioCodecNone for
       // audioless video.
@@ -166,6 +174,7 @@ class PlayerComponents {
       SbDrmSystem drm_system_ = kSbDrmSystemInvalid;
 
       const std::string max_video_resolution_;
+      PlayerMetricsState* player_metrics_state_ = nullptr;
     };
 
     virtual ~Factory() {}

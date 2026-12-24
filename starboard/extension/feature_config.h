@@ -127,8 +127,21 @@ STARBOARD_FEATURE(kEnableAv1StartupOptimization,
                   "EnableAv1StartupOptimization",
                   false)
 
+// Enables counter-only frame-rendered counting for punch-out playbacks where
+// VideoFrameTracker is inactive (such as non-tunneled pre-API-34 devices):
+// coalesced on a dedicated background HandlerThread in Java MediaCodecBridge,
+// or lock-free native increments in NdkMediaCodec on API 33+.
+STARBOARD_FEATURE(kEnableBatchedFrameRenderedCounter,
+                  "EnableBatchedFrameRenderedCounter",
+                  false)
+
 // Enables the ExoPlayer-based SbPlayer for playback.
 STARBOARD_FEATURE(kEnableExoPlayer, "EnableExoPlayer", false)
+
+// Enables native PlayerMetrics decoded and presented video frame counters.
+STARBOARD_FEATURE(kEnablePlayerMetricsFrameCounters,
+                  "EnablePlayerMetricsFrameCounters",
+                  false)
 
 // By default, Cobalt destroys and recreates AudioTrack during Seek().
 // Set the following variable to true to force it to Flush() AudioTrack
