@@ -45,12 +45,19 @@
 #include "cobalt/media/service/platform_window_provider_service.h"
 
 #if BUILDFLAG(USE_EVERGREEN)
+#include <utility>
+
+#include "base/feature_list.h"
+#include "base/logging.h"
+#include "cobalt/browser/features.h"
 #include "cobalt/browser/h5vcc_updater/h5vcc_updater_impl.h"
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 #include "cobalt/browser/h5vcc_updater/h5vcc_updater_sideloading_impl.h"
 #endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
 #include "cobalt/browser/h5vcc_updater/public/mojom/h5vcc_updater.mojom.h"
+#include "content/public/browser/render_frame_host.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 #endif  // BUILDFLAG(USE_EVERGREEN)
 
 #if BUILDFLAG(IS_ANDROIDTV)
@@ -89,6 +96,22 @@ void BindPlatformWindowProvider(
   }
 #endif
 }
+
+#if BUILDFLAG(USE_EVERGREEN)
+template <typename Interface>
+void BindForPrimaryMainFrame(void (*binder)(content::RenderFrameHost*,
+                                            mojo::PendingReceiver<Interface>),
+                             content::RenderFrameHost* render_frame_host,
+                             mojo::PendingReceiver<Interface> receiver) {
+  if (base::FeatureList::IsEnabled(features::kCobaltUpdaterMainFrameOnly) &&
+      !render_frame_host->IsInPrimaryMainFrame()) {
+    VLOG(1) << "Ignoring " << Interface::Name_
+            << " request from a non-primary-main frame.";
+    return;
+  }
+  binder(render_frame_host, std::move(receiver));
+}
+#endif  // BUILDFLAG(USE_EVERGREEN)
 
 }  // namespace
 
@@ -130,8 +153,9 @@ void PopulateCobaltFrameBinders(
   binder_map->Add<performance::mojom::CobaltPerformance>(base::BindRepeating(
       &performance::PerformanceImpl::Create, app_startup_timestamp));
 #if BUILDFLAG(USE_EVERGREEN)
-  binder_map->Add<h5vcc_updater::mojom::H5vccUpdater>(
-      base::BindRepeating(&h5vcc_updater::H5vccUpdaterImpl::Create));
+  binder_map->Add<h5vcc_updater::mojom::H5vccUpdater>(base::BindRepeating(
+      &BindForPrimaryMainFrame<h5vcc_updater::mojom::H5vccUpdater>,
+      &h5vcc_updater::H5vccUpdaterImpl::Create));
 #else
   // Always register a binder for H5vccUpdater to prevent the browser
   // from killing the Mojo connection if the renderer probes for this interface.
@@ -149,8 +173,10 @@ void PopulateCobaltFrameBinders(
   // If this is not registered, it disconnects the overall
   // BrowserInterfaceBroker for the frame.
 #if BUILDFLAG(USE_EVERGREEN) && !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-  binder_map->Add<h5vcc_updater::mojom::H5vccUpdaterSideloading>(
-      base::BindRepeating(&h5vcc_updater::H5vccUpdaterSideloadingImpl::Create));
+  binder_map->Add<
+      h5vcc_updater::mojom::H5vccUpdaterSideloading>(base::BindRepeating(
+      &BindForPrimaryMainFrame<h5vcc_updater::mojom::H5vccUpdaterSideloading>,
+      &h5vcc_updater::H5vccUpdaterSideloadingImpl::Create));
 #else
   binder_map->Add<
       h5vcc_updater::mojom::H5vccUpdaterSideloading>(base::BindRepeating(

@@ -301,6 +301,11 @@ BASE_DECLARE_FEATURE(kCobaltDeferAfterStartupTasks);
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
                            kCobaltDeferAfterStartupTasksFailsafeDelay);
 
+// Restricts Evergreen updater Mojo interfaces (H5vccUpdater and
+// H5vccUpdaterSideloading) to the primary main frame. Requests from other
+// frames are dropped. Disabling acts as a kill switch.
+BASE_DECLARE_FEATURE(kCobaltUpdaterMainFrameOnly);
+
 // Replaces the continuous MAP_SHARED file-backed BrowserStabilityMetrics .pma
 // allocator with a local-memory 128 KiB PMA on !BUILDFLAG(IS_IOS) (tvOS lacks
 // pause/resume lifecycle wiring). Persists atomic snapshots via
