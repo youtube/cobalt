@@ -119,6 +119,10 @@ BASE_FEATURE(kHideMainPageDuringVideoSplashScreen,
              "HideMainPageDuringVideoSplashScreen",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kLimitVideoSplashScreenDecoderTo1080p,
+             "LimitVideoSplashScreenDecoderTo1080p",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kEnableCachedSplashFile,
              "EnableCachedSplashFile",
              base::FEATURE_DISABLED_BY_DEFAULT);

@@ -1270,6 +1270,56 @@ TEST_F(SplashScreenTest, ImageSplashScreenStartsWithPageLoad) {
   shell->Close();
 }
 
+TEST_F(SplashScreenTest, VideoSplashDecoderLimitIsOffByDefault) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(cobalt::features::kForceVideoSplashScreen);
+  Shell* shell = CreateShellWithSplashScreen();
+  CallLoadSplashScreenWebContents(shell);
+  EXPECT_EQ(GetPendingSplashScreenURL(shell), GURL(switches::kSplashScreenURL));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+TEST_F(SplashScreenTest, DecoderLimitParameterOnlySentToHtmlVideoPage) {
+  base::test::ScopedFeatureList features;
+  features.InitWithFeatures(
+      {cobalt::features::kForceVideoSplashScreen,
+       cobalt::features::kLimitVideoSplashScreenDecoderTo1080p},
+      {});
+  Shell* shell = CreateShellWithSplashScreen(/*topic=*/"music");
+  CallLoadSplashScreenWebContents(shell);
+  EXPECT_EQ(GetPendingSplashScreenURL(shell),
+            GURL(std::string(switches::kSplashScreenURL) +
+                 "?limit_decoder_to_1080p=true&cache=music"));
+
+  // The native splash page only provides a video hole, not an HTML player.
+  ShowNativeSplashVideoHole(shell);
+  EXPECT_EQ(GetPendingSplashScreenURL(shell),
+            GURL(std::string(switches::kSplashScreenURL) +
+                 "?native_video=true&cache=music"));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+TEST_F(SplashScreenTest, DecoderLimitDoesNotEnableVideo) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(
+      cobalt::features::kLimitVideoSplashScreenDecoderTo1080p);
+  Shell* shell = CreateShellWithSplashScreen();
+  CallLoadSplashScreenWebContents(shell);
+  EXPECT_EQ(
+      GetPendingSplashScreenURL(shell),
+      GURL(std::string(switches::kSplashScreenURL) + "?force_image=true"));
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
 TEST_F(SplashScreenTest, SplashUrlDefaultsToBuiltInSplashScreen) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndDisableFeature(

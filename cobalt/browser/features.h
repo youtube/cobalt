@@ -107,6 +107,10 @@ extern const base::Feature kForceVideoSplashScreen;
 // switches to it. Enabled by default.
 BASE_DECLARE_FEATURE(kHideMainPageDuringVideoSplashScreen);
 
+// Requests a 1920x1080 decoder maximum for the HTML and native splash
+// players only. Does not select a different splash video or enable playback.
+BASE_DECLARE_FEATURE(kLimitVideoSplashScreenDecoderTo1080p);
+
 // Enables reading the splash screen assets that the WebApp cached with the
 // Cache API of the splash domain (splash.webm, splash.png). When disabled, the
 // splash screen uses its built-in assets without reading the cache. Disabled by
