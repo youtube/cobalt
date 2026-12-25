@@ -838,6 +838,17 @@ void HTMLVideoElement::SetMaxVideoResolution(const String& max_video_resolution,
   max_video_resolution_ = max_video_resolution.Ascii();
 }
 
+void HTMLVideoElement::SetVideoSurfaceId(uint32_t video_surface_id,
+                                         ExceptionState& exception_state) {
+  if (!FastGetAttribute(html_names::kSrcAttr).empty()) {
+    exception_state.ThrowDOMException(
+        DOMExceptionCode::kInvalidStateError,
+        "Cannot set the video surface id after src is defined.");
+    return;
+  }
+  video_surface_id_ = video_surface_id;
+}
+
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 bool HTMLVideoElement::IsRemotingInterstitialVisible() const {

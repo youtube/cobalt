@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Instantiates Cobalt Wasm guest modules (dedicated workers only).
+// Instantiates Cobalt Wasm guest modules (dedicated workers only). A window
+// has the namespace too, with `abiVersion` only, so that a page can read the
+// version before it starts a worker.
 [
-    Exposed=DedicatedWorker,
+    Exposed=(Window,DedicatedWorker),
     SecureContext
 ] namespace CobaltWebAssembly {
     // Cobalt Wasm ABI version as `{major, minor}`.
@@ -25,6 +27,6 @@
     // keys starting with `cobalt_`). Only one instance is allowed per thread;
     // rejects with InvalidStateError if one already exists or is instantiating
     // (retry is allowed after a failed instantiation).
-    [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
-        any source, optional object importObject);
+    [Exposed=DedicatedWorker, CallWith=ScriptState, RaisesException]
+    Promise<any> instantiate(any source, optional object importObject);
 };

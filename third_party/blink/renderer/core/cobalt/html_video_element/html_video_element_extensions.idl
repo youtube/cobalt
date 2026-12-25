@@ -37,4 +37,10 @@
     // resolution. Does not affect output mode/decode-to-texture behavior.
     // Format is the same as max_video_capabilities.
     [RaisesException] void setMaxVideoResolution(DOMString max_video_resolution);
+    // Pairs this element with a Wasm host player using the same video surface
+    // id (0 clears it). When non-zero, loading any valid src (e.g., an empty
+    // Blob URL) attaches a placeholder player instead of playing the URL. Must
+    // be called before `src` is set (throws InvalidStateError otherwise). Only
+    // supported in the top-level document.
+    [RaisesException] void setVideoSurfaceId(unsigned long video_surface_id);
 };
