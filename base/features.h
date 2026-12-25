@@ -174,6 +174,14 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kCobaltAnimationTileLookaheadMaxViewportFraction);
 
+// When enabled, withholds the temporary swap file provided to
+// blink::DiskDataAllocator when the file resides on a RAM-backed filesystem
+// (tmpfs, ramfs, hugetlbfs). Writing parked strings or images to a RAM-backed
+// file consumes system memory without saving RAM. Disabled by default for
+// controlled Finch/Mendel A/B experimentation
+// (--enable-features=CobaltSkipRamBackedSwapFile).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipRamBackedSwapFile);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.

@@ -106,6 +106,12 @@
 #include "media/mojo/mojom/video_encode_accelerator.mojom.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT)
+#include <string_view>
+
+#include "base/files/file.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace base {
 class CommandLine;
 class PersistentMemoryAllocator;
@@ -893,6 +899,15 @@ class CONTENT_EXPORT RenderProcessHostImpl
   renderer_host_receiver_for_testing() {
     return renderer_host_receiver_;
   }
+
+#if BUILDFLAG(IS_COBALT)
+  static bool IsDeviceOnRamBackedFilesystemInMountInfoForTesting(
+      unsigned int dev_major,
+      unsigned int dev_minor,
+      std::string_view mountinfo_contents);
+  static bool IsFileOnRamBackedFilesystemForTesting(const base::File& file);
+  static base::File CreateSwapFileForRendererForTesting(bool skip_ram_backed);
+#endif  // BUILDFLAG(IS_COBALT)
 
  protected:
   // A proxy for our IPC::Channel that lives on the IO thread.
