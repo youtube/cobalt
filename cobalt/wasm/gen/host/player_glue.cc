@@ -274,53 +274,75 @@ void cobalt_player_update_video_stream_info(WasmEnv& env,
   DCHECK(env.EndImport());
 }
 
-// MODULE_IMPORT void write_audio_samples(Handle player,
-//                                        ARRAY(AudioSample) samples);
-void cobalt_player_write_audio_samples(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count) {
+// MODULE_IMPORT WriteResult write_audio_samples(Handle player,
+//                                               ARRAY(AudioSample) samples);
+uint32_t cobalt_player_write_audio_samples(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count) {
   DCHECK(env.BeginImport());
   const base::span<const guest::CobaltPlayerAudioSample> samples_ =
       env.GuestArray<const guest::CobaltPlayerAudioSample>(samples,
                                                            samples_count);
   if (env.is_dead()) {
-    return;
+    return 0;
   }
-  cobalt::wasm::cobalt_player_write_audio_samples(env.GetWeakPtr(), player,
-                                                  samples_);
+  const CobaltPlayerWriteResult result_ =
+      cobalt::wasm::cobalt_player_write_audio_samples(env.GetWeakPtr(), player,
+                                                      samples_);
   DCHECK(env.EndImport());
+  return static_cast<uint32_t>(result_);
 }
 
-// MODULE_IMPORT void write_video_samples(Handle player,
-//                                        ARRAY(VideoSample) samples);
-void cobalt_player_write_video_samples(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t samples,
-                                       uint32_t samples_count) {
+// MODULE_IMPORT WriteResult write_video_samples(Handle player,
+//                                               ARRAY(VideoSample) samples);
+uint32_t cobalt_player_write_video_samples(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t samples,
+                                           uint32_t samples_count) {
   DCHECK(env.BeginImport());
   const base::span<const guest::CobaltPlayerVideoSample> samples_ =
       env.GuestArray<const guest::CobaltPlayerVideoSample>(samples,
                                                            samples_count);
   if (env.is_dead()) {
-    return;
+    return 0;
   }
-  cobalt::wasm::cobalt_player_write_video_samples(env.GetWeakPtr(), player,
-                                                  samples_);
+  const CobaltPlayerWriteResult result_ =
+      cobalt::wasm::cobalt_player_write_video_samples(env.GetWeakPtr(), player,
+                                                      samples_);
   DCHECK(env.EndImport());
+  return static_cast<uint32_t>(result_);
 }
 
-// MODULE_IMPORT void write_end_of_stream(Handle player,
-//                                        media::Type media_type);
-void cobalt_player_write_end_of_stream(WasmEnv& env,
-                                       uint32_t player,
-                                       uint32_t media_type) {
+// MODULE_IMPORT WriteResult write_end_of_stream(Handle player,
+//                                               media::Type media_type);
+uint32_t cobalt_player_write_end_of_stream(WasmEnv& env,
+                                           uint32_t player,
+                                           uint32_t media_type) {
   DCHECK(env.BeginImport());
   const auto media_type_ = static_cast<CobaltMediaType>(media_type);
   DCHECK(IsValid(media_type_));
-  cobalt::wasm::cobalt_player_write_end_of_stream(env.GetWeakPtr(), player,
-                                                  media_type_);
+  const CobaltPlayerWriteResult result_ =
+      cobalt::wasm::cobalt_player_write_end_of_stream(env.GetWeakPtr(), player,
+                                                      media_type_);
   DCHECK(env.EndImport());
+  return static_cast<uint32_t>(result_);
+}
+
+// MODULE_IMPORT uint32_t get_maximum_number_of_samples_per_write(
+//     Handle player, media::Type media_type);
+uint32_t cobalt_player_get_maximum_number_of_samples_per_write(
+    WasmEnv& env,
+    uint32_t player,
+    uint32_t media_type) {
+  DCHECK(env.BeginImport());
+  const auto media_type_ = static_cast<CobaltMediaType>(media_type);
+  DCHECK(IsValid(media_type_));
+  const uint32_t result_ =
+      cobalt::wasm::cobalt_player_get_maximum_number_of_samples_per_write(
+          env.GetWeakPtr(), player, media_type_);
+  DCHECK(env.EndImport());
+  return result_;
 }
 
 // MODULE_IMPORT void set_bounds(Handle player, int32_t z_index, int32_t x,

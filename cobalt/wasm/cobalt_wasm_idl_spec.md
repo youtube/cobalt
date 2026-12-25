@@ -1000,7 +1000,7 @@ In memory, a value of the type `OPTIONAL(T)` is one `uint32_t` word: an address.
   - the address of an optional value, if it is not 0, for one value of its type (R11.10): that of an `OPTIONAL(T)` parameter, and that of every optional value inside that data, at every depth.
 - **R12.5** The guest MUST leave the data in place and unchanged until the import returns.
 
-*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `void write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
+*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `WriteResult write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
 
 | Offset | Size | Field | Content |
 |---|---|---|---|
