@@ -113,7 +113,7 @@ This document uses the terms of the specification (2.2 of the specification), am
 - **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
 - **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), and each time the glue starts a payload in the guest's buffer (R16.38), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave, and at no more than the part of it below 2 GiB (R14.1). Each time the support code has asked, it also tells the writer of payloads where the guest's buffer is now (`RefreshGuestMemory()`, R16.38 of the specification), so the writer is right also once the memory is fixed. Nothing else reads or writes the guest's memory outside an import.
-- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread. Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
+- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread, with a message that says what happened (R15.1). Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
 - **E4.6** *The life of the env.* The env is created before its instance, exists for as long as the instance runs, and can outlive it:
 
 | When | The env |
@@ -170,7 +170,7 @@ uint32_t cobalt_system_set_timer(v8::Local<v8::Object> receiver_,
   1. It takes what the engine layer has looked up for the export (E4.8).
   2. It calls the guest's export with the Wasm arguments, each as it is.
   3. If the instance is dead or gone when the call has returned, it returns the zero value, whatever the guest returned (R15.3). This covers a fault in an import that the guest called, and host code that shut the instance down or destroyed its env during the call. The raw function MUST NOT use the env after the call until it knows that the env still exists.
-  4. If the guest trapped, or the engine could not make the call, it reports a fault (E4.5), and returns the zero value.
+  4. If the guest trapped, or the engine could not make the call, it reports a fault (E4.5), and returns the zero value. If the engine ended the call because it stops the instance's thread, that is no bug of the guest: the raw function reports no fault, and returns the zero value. The instance ends when its env is destroyed.
   5. If the export has a result (R11.9), and what the guest returned is not of the Wasm type that the IDL files give the export, it reports a fault, and returns the zero value. An engine layer that checks the Wasm types when it instantiates a guest module (R14.6) need not look. For an export with no result, the raw function need not look at what the guest returned.
   6. Otherwise it returns the result of the guest's export, as it is.
 - **E6.3** From the moment a raw export function is called to the moment it returns, only guest code runs, and the imports that it calls. In an engine that also runs scripts, the raw function MUST NOT run a script itself then, and MUST NOT let a pending microtask run: for the support code a call from host to guest is still in progress, and a script could start another one (R16.25). An import outside the `cobalt_` namespaces is not part of the engine binding (E4.11): what it runs when the guest calls it is up to whoever gave it.
@@ -212,7 +212,7 @@ The engine layer for V8 is written by hand, in these files:
 
 | File | Content |
 |---|---|
-| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), with `GetGuestMemory()` for the support code, and with `trap_message()`; `V8WasmEnv::ExportCall`, for the export binding |
+| `cobalt/wasm/v8/v8_wasm_env.h`, `.cc` | `V8WasmEnv`, the env class, with the steps of an instantiation (`Create`, `AddImports`, `Attach`), and with `GetGuestMemory()` for the support code; `V8WasmEnv::ExportCall`, for the export binding |
 | `cobalt/wasm/v8/v8_wasm_values.h` | how each Wasm type crosses: four overloaded functions for each direction |
 | `v8/include/v8-wasm.h`, `v8/src/api/api.cc` | a patch for V8: `WasmMemoryObject::IsAtMaximum()`, which tells whether a memory can grow |
 
@@ -428,7 +428,7 @@ For V8 an export is a JavaScript function. The engine layer looks it up by its n
 
 - It calls the function that was looked up for the export. No script runs during the call, and no pending microtask is let run (E6.3).
 - If the instance is dead or gone after the call, it gives the zero value.
-- If the call ended with an exception, it reports a fault, and gives the zero value. The exception is a trap of the guest, or an argument that V8 could not convert.
+- If the call ended with an exception, it reports a fault, and gives the zero value. The exception is a trap of the guest, or an argument that V8 could not convert. If V8 ended the call because it terminates the execution of the thread, as it does for a worker that is terminated while guest code runs, it reports no fault, and gives the zero value.
 - It looks at the result before it reads it: an `i32` has to be a 32-bit integer, an `i64` a BigInt, and an `f32` or an `f64` a Number. If it is not, it reports a fault, and gives the zero value. What an export with no result returns is not looked at.
 
 ### 11.2 What the engine generator writes
@@ -512,13 +512,13 @@ This part describes how a guest module is instantiated in Cobalt, where the engi
 
 ## 12. The `CobaltWebAssembly` API
 
-Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The API is in dedicated workers only, in secure contexts. A window does not have it (chapter 14):
+Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The namespace is in dedicated workers and in windows, in secure contexts. Only a dedicated worker has `instantiate()` (chapter 14). A window has `abiVersion` alone, so that a page can read the version before it starts a worker:
 
 ```webidl
 // Instantiates a guest module of the Cobalt Wasm IDL. A guest runs in a
-// dedicated worker: a window does not have this.
+// dedicated worker: a window has the namespace with `abiVersion` only.
 [
-    Exposed=DedicatedWorker,
+    Exposed=(Window,DedicatedWorker),
     SecureContext
 ] namespace CobaltWebAssembly {
     // The version of the Cobalt Wasm ABI: {major, minor}.
@@ -531,15 +531,15 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
     // at a time: on a thread that has one, also a dead one, or that is
     // instantiating one, this rejects with an InvalidStateError. After an
     // instantiation that failed, script can call it again.
-    [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
-        any source, optional object importObject);
+    [Exposed=DedicatedWorker, CallWith=ScriptState, RaisesException]
+    Promise<any> instantiate(any source, optional object importObject);
 };
 ```
 
 | Member | What it is |
 |---|---|
-| `abiVersion` | an object with the members `major` and `minor`: the ABI version that `runtime` declares (R4.21). How a page uses it is not defined yet (chapter 9 of the specification). |
-| `instantiate(source, importObject)` | instantiates a guest module. `source` and the result are those of `WebAssembly.instantiate()`: the bytes of a module give an object with `module` and `instance`, and a `WebAssembly.Module` gives the instance. `importObject` has the imports of the module that are not in a `cobalt_` namespace. It must not have a property whose name starts with `cobalt_`. |
+| `abiVersion` | an object with the members `major` and `minor`: the ABI version that `runtime` declares (R4.21). A window has it too. How a page uses it is not defined yet (chapter 9 of the specification). |
+| `instantiate(source, importObject)` | instantiates a guest module, in a dedicated worker only. `source` and the result are those of `WebAssembly.instantiate()`: the bytes of a module give an object with `module` and `instance`, and a `WebAssembly.Module` gives the instance. `importObject` has the imports of the module that are not in a `cobalt_` namespace. It must not have a property whose name starts with `cobalt_`. |
 
 Cobalt keeps the rules of this document for the imports of the `cobalt_` namespaces, which it binds. The imports that the page gives with `importObject` are the page's own: Cobalt passes them to V8 as they are, and the page is responsible for what they do.
 
@@ -561,7 +561,7 @@ Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` ca
 
 ## 14. One instance for each thread
 
-A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly`, for two reasons. Guest code would block the page while it runs. And a context keeps its env until it is destroyed, also when the instance is dead (chapter 15): a window could get a new instance after a fault only with a reload or a navigation.
+A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly.instantiate()`, for two reasons. Guest code would block the page while it runs. And a context keeps its env until it is destroyed, also when the instance is dead (chapter 15): a window could get a new instance after a fault only with a reload or a navigation.
 
 The thread of a worker ends with the worker. A page that needs a new instance after a fault ends the worker and starts another. After an instantiation that failed, the worker can call `instantiate()` again.
 

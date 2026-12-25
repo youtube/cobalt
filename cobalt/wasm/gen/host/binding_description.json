@@ -45,6 +45,17 @@
       "exports": []
     },
     {
+      "name": "fetch",
+      "namespace": "cobalt_fetch",
+      "raw_header": "cobalt/wasm/gen/host/fetch_raw.h",
+      "imports": [
+        {"name": "start", "raw_function": "cobalt_fetch_start", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["request", "response_callback", "readable_callback", "error_callback"]},
+        {"name": "read", "raw_function": "cobalt_fetch_read", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["request", "data", "data_count"]},
+        {"name": "close", "raw_function": "cobalt_fetch_close", "params": ["i32"], "results": [], "raw_params": ["request"]}
+      ],
+      "exports": []
+    },
+    {
       "name": "media",
       "namespace": "cobalt_media",
       "raw_header": "cobalt/wasm/gen/host/media_raw.h",
@@ -73,9 +84,10 @@
         {"name": "seek", "raw_function": "cobalt_player_seek", "params": ["i32", "i64"], "results": [], "raw_params": ["player", "seek_to_timestamp"]},
         {"name": "update_audio_stream_info", "raw_function": "cobalt_player_update_audio_stream_info", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "stream_info"]},
         {"name": "update_video_stream_info", "raw_function": "cobalt_player_update_video_stream_info", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "stream_info"]},
-        {"name": "write_audio_samples", "raw_function": "cobalt_player_write_audio_samples", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["player", "samples", "samples_count"]},
-        {"name": "write_video_samples", "raw_function": "cobalt_player_write_video_samples", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["player", "samples", "samples_count"]},
-        {"name": "write_end_of_stream", "raw_function": "cobalt_player_write_end_of_stream", "params": ["i32", "i32"], "results": [], "raw_params": ["player", "media_type"]},
+        {"name": "write_audio_samples", "raw_function": "cobalt_player_write_audio_samples", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["player", "samples", "samples_count"]},
+        {"name": "write_video_samples", "raw_function": "cobalt_player_write_video_samples", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["player", "samples", "samples_count"]},
+        {"name": "write_end_of_stream", "raw_function": "cobalt_player_write_end_of_stream", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["player", "media_type"]},
+        {"name": "get_maximum_number_of_samples_per_write", "raw_function": "cobalt_player_get_maximum_number_of_samples_per_write", "params": ["i32", "i32"], "results": ["i32"], "raw_params": ["player", "media_type"]},
         {"name": "set_bounds", "raw_function": "cobalt_player_set_bounds", "params": ["i32", "i32", "i32", "i32", "i32", "i32"], "results": [], "raw_params": ["player", "z_index", "x", "y", "width", "height"]},
         {"name": "set_playback_rate", "raw_function": "cobalt_player_set_playback_rate", "params": ["i32", "f64"], "results": ["i32"], "raw_params": ["player", "playback_rate"]},
         {"name": "set_volume", "raw_function": "cobalt_player_set_volume", "params": ["i32", "f64"], "results": [], "raw_params": ["player", "volume"]},

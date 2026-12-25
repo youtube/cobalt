@@ -14,6 +14,7 @@
 
 #include "cobalt/wasm/host/core/wasm_env.h"
 
+#include <inttypes.h>
 #include <stddef.h>
 
 #include <utility>
@@ -22,6 +23,8 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/strings/stringprintf.h"
+#include "cobalt/wasm/host/network/fetch_backend.h"
 
 namespace cobalt::wasm {
 
@@ -34,8 +37,10 @@ WasmEnv::ResourceSlot& WasmEnv::ResourceSlot::operator=(
     ResourceSlot&&) noexcept = default;
 WasmEnv::ResourceSlot::~ResourceSlot() = default;
 
-WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner)
-    : task_runner_(std::move(task_runner)) {
+WasmEnv::WasmEnv(scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                 std::unique_ptr<FetchBackend> fetch_backend)
+    : task_runner_(std::move(task_runner)),
+      fetch_backend_(std::move(fetch_backend)) {
   weak_this_ = weak_factory_.GetWeakPtr();
   DCHECK(!current_);
   current_ = this;
@@ -50,15 +55,21 @@ WasmEnv::~WasmEnv() {
   // partially destroyed env.
   weak_factory_.InvalidateWeakPtrs();
   Shutdown();
+  // The resources are gone: no request of the fetch backend is left when the
+  // backend is destroyed, with the members of this object.
 }
 
-void WasmEnv::Fault() {
+void WasmEnv::Fault(std::string message) {
   DCHECK(IsOnInstanceThread());
   if (is_dead_) {
     return;
   }
+  LOG(ERROR) << "wasm: fault: " << message;
+  // A fault is a guest bug, and the guest is first-party code: builds with
+  // DCHECKs stop here.
+  DCHECK(false);
   is_dead_ = true;
-  DCHECK(current_ == this);
+  fault_message_ = std::move(message);
   current_ = nullptr;
   weak_factory_.InvalidateWeakPtrs();
   pending_payload_write_.Reset();
@@ -69,12 +80,10 @@ void WasmEnv::Fault() {
 }
 
 void WasmEnv::FaultOutOfBounds(uint32_t address, uint64_t size) {
-  LOG(ERROR) << "wasm: the guest gave an address outside its memory: address "
-             << address << ", size " << size << ", memory size "
-             << guest_memory_.bytes.size() << ".";
-  // A guest bug: a guest built with the generated binding never does this.
-  DCHECK(false);
-  Fault();
+  Fault(base::StringPrintf(
+      "the guest gave an address outside its memory: address %u, size %" PRIu64
+      ", memory size %zu",
+      address, size, guest_memory_.bytes.size()));
 }
 
 void WasmEnv::Shutdown() {
@@ -108,7 +117,8 @@ uint32_t WasmEnv::AddResource(std::unique_ptr<WasmResource> resource) {
     free_resource_slots_.pop_back();
   } else {
     if (resource_slots_.size() > 0xFFFF) {
-      Fault();  // Slot index is 16 bits.
+      // Slot index is 16 bits.
+      Fault("the instance has 65,536 resources, and the guest added one more");
       return 0;
     }
     index = static_cast<uint16_t>(resource_slots_.size());
@@ -121,19 +131,26 @@ uint32_t WasmEnv::AddResource(std::unique_ptr<WasmResource> resource) {
   return handle;
 }
 
-WasmResource* WasmEnv::GetResource(uint32_t handle, WasmResourceType type) {
-  DCHECK(IsOnInstanceThread());
-  CHECK(type != WasmResourceType::kUnknown);
+WasmEnv::ResourceSlot* WasmEnv::FindResourceSlot(uint32_t handle) {
   const size_t index = handle & 0xFFFF;
   if (index >= resource_slots_.size()) {
     return nullptr;
   }
-  const ResourceSlot& slot = resource_slots_[index];
-  if (!slot.resource || slot.generation != handle >> 16 ||
-      slot.resource->type_ != type) {
+  ResourceSlot& slot = resource_slots_[index];
+  if (!slot.resource || slot.generation != handle >> 16) {
     return nullptr;
   }
-  return slot.resource.get();
+  return &slot;
+}
+
+WasmResource* WasmEnv::GetResource(uint32_t handle, WasmResourceType type) {
+  DCHECK(IsOnInstanceThread());
+  CHECK(type != WasmResourceType::kUnknown);
+  const ResourceSlot* slot = FindResourceSlot(handle);
+  if (!slot || slot->resource->type_ != type) {
+    return nullptr;
+  }
+  return slot->resource.get();
 }
 
 void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
@@ -142,11 +159,46 @@ void WasmEnv::RemoveResource(uint32_t handle, WasmResourceType type) {
   }
   const uint16_t index = handle & 0xFFFF;
   ResourceSlot& slot = resource_slots_[index];
-  // Release the slot before `resource` is destroyed at scope exit so its
-  // destructor sees the updated table.
+  if (slot.dependent_count > 0) {
+    // The resource stays in its slot: Shutdown() destroys it after the
+    // resources that use it have let go of it.
+    Fault(base::StringPrintf(
+        "the guest removed the resource %u of type %d while %u resources "
+        "depend on it",
+        handle, static_cast<int>(type), slot.dependent_count));
+    return;
+  }
+  // Release the slot before `resource` is destroyed so its destructor sees the
+  // updated table.
   std::unique_ptr<WasmResource> resource = std::move(slot.resource);
+  // Moving leaves `slot.dependencies` empty; its memory is freed with the
+  // local at the end of this function.
+  std::vector<uint32_t> dependencies = std::move(slot.dependencies);
   slot.generation = slot.generation == 0xFFFF ? 1 : slot.generation + 1;
   free_resource_slots_.push_back(index);
+  // Destroy the resource before letting go of its dependencies: they cannot
+  // be removed while it still exists.
+  resource.reset();
+  for (uint32_t dependency : dependencies) {
+    ResourceSlot* dependency_slot = FindResourceSlot(dependency);
+    DCHECK(dependency_slot);
+    DCHECK(dependency_slot->dependent_count > 0);
+    --dependency_slot->dependent_count;
+  }
+}
+
+void WasmEnv::AddResourceDependency(uint32_t dependent, uint32_t dependency) {
+  DCHECK(IsOnInstanceThread());
+  ResourceSlot* dependent_slot = FindResourceSlot(dependent);
+  ResourceSlot* dependency_slot = FindResourceSlot(dependency);
+  if (!dependent_slot || !dependency_slot ||
+      dependent_slot == dependency_slot) {
+    Fault(base::StringPrintf("the resource %u can't depend on the resource %u",
+                             dependent, dependency));
+    return;
+  }
+  dependent_slot->dependencies.push_back(dependency);
+  ++dependency_slot->dependent_count;
 }
 
 void WasmEnv::RefreshGuestMemory() {
@@ -170,9 +222,15 @@ void WasmEnv::KeepPayloadForTake(size_t size, PayloadWriteCallback write) {
 bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
   // Payloads must be 8-byte aligned for all wire types.
   DCHECK(dst % 8 == 0);
-  if (!pending_payload_write_ || size != pending_payload_size_ ||
-      (capacity != 0 && capacity < size)) {
-    Fault();
+  if (!pending_payload_write_) {
+    Fault("the guest called take() with no payload waiting");
+    return false;
+  }
+  if (size != pending_payload_size_ || (capacity != 0 && capacity < size)) {
+    Fault(base::StringPrintf(
+        "the guest called take() with size %u and capacity %u for a payload "
+        "of %u bytes",
+        size, capacity, pending_payload_size_));
     return false;
   }
   // Validate the full registered buffer now so subsequent direct writes

@@ -19,6 +19,8 @@
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "base/strings/strcat.h"
+#include "cobalt/wasm/host/network/fetch_backend.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-exception.h"
@@ -57,12 +59,13 @@ std::string ExceptionText(v8::Isolate* isolate, const v8::TryCatch& try_catch) {
 // static
 std::unique_ptr<V8WasmEnv> V8WasmEnv::Create(
     v8::Local<v8::Context> context,
-    scoped_refptr<base::SingleThreadTaskRunner> task_runner) {
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+    std::unique_ptr<FetchBackend> fetch_backend) {
   if (thread_has_env) {
     return nullptr;
   }
   return std::unique_ptr<V8WasmEnv>(
-      new V8WasmEnv(context, std::move(task_runner)));
+      new V8WasmEnv(context, std::move(task_runner), std::move(fetch_backend)));
 }
 
 bool V8WasmEnv::AddImports(v8::Local<v8::Object> import_object) {
@@ -124,8 +127,9 @@ bool V8WasmEnv::Attach(v8::Local<v8::Object> instance, std::string* error) {
 }
 
 V8WasmEnv::V8WasmEnv(v8::Local<v8::Context> context,
-                     scoped_refptr<base::SingleThreadTaskRunner> task_runner)
-    : WasmEnv(std::move(task_runner)),
+                     scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                     std::unique_ptr<FetchBackend> fetch_backend)
+    : WasmEnv(std::move(task_runner), std::move(fetch_backend)),
       isolate_(v8::Isolate::GetCurrent()),
       context_(isolate_, context) {
   DCHECK(!thread_has_env);
@@ -223,10 +227,12 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
       function_->Call(isolate_, context_, v8::Undefined(isolate_),
                       static_cast<int>(args.size()), args.data());
   if (try_catch.HasCaught()) {
-    if (env_) {
-      V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-      env.trap_message_ = ExceptionText(isolate_, try_catch);
-      env.Fault();
+    // V8 stopping this thread, for example because the worker is being
+    // terminated, is not a guest bug: the env is destroyed with the worker.
+    if (env_ && !try_catch.HasTerminated()) {
+      // A trap of the guest, or an argument that V8 could not convert.
+      env_->Fault(base::StrCat({"a call to the guest ended with an exception: ",
+                                ExceptionText(isolate_, try_catch)}));
     }
     return {};
   }
@@ -234,10 +240,8 @@ v8::MaybeLocal<v8::Value> V8WasmEnv::ExportCall::Call(
 }
 
 void V8WasmEnv::ExportCall::WrongResult() {
-  V8WasmEnv& env = static_cast<V8WasmEnv&>(*env_);
-  env.trap_message_ =
-      "an export returned a value of another type than the IDL files give it";
-  env.Fault();
+  env_->Fault(
+      "an export returned a value of another type than the IDL files give it");
 }
 
 void V8WasmEnv::ExportCall::Run(base::span<v8::Local<v8::Value>> args) {

@@ -42,7 +42,10 @@
 #include "cobalt/browser/performance/public/mojom/performance.mojom.h"
 #include "cobalt/build/configs/buildflags.h"
 #include "cobalt/media/service/mojom/platform_window_provider.mojom.h"
+#include "cobalt/media/service/mojom/video_geometry_setter.mojom.h"
 #include "cobalt/media/service/platform_window_provider_service.h"
+#include "content/public/browser/gpu_service_registry.h"
+#include "content/public/browser/render_frame_host.h"
 
 #if BUILDFLAG(USE_EVERGREEN)
 #include "cobalt/browser/h5vcc_updater/h5vcc_updater_impl.h"
@@ -54,7 +57,6 @@
 #endif  // BUILDFLAG(USE_EVERGREEN)
 
 #if BUILDFLAG(IS_ANDROIDTV)
-#include "content/public/browser/render_frame_host.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #else
 #include "cobalt/browser/crash_annotator/crash_annotator_impl.h"
@@ -88,6 +90,17 @@ void BindPlatformWindowProvider(
     client->AddPendingWindowReceiver(std::move(receiver));
   }
 #endif
+}
+
+void BindVideoGeometryChangeSubscriber(
+    content::RenderFrameHost* rfh,
+    mojo::PendingReceiver<media::mojom::VideoGeometryChangeSubscriber>
+        receiver) {
+  // Only the primary main frame may subscribe to video geometry changes.
+  if (!rfh->IsInPrimaryMainFrame()) {
+    return;
+  }
+  content::BindInterfaceInGpuProcess(std::move(receiver));
 }
 
 }  // namespace
@@ -209,6 +222,8 @@ void PopulateCobaltFrameBinders(
 #endif
   binder_map->Add<media::mojom::PlatformWindowProvider>(
       base::BindRepeating(&BindPlatformWindowProvider));
+  binder_map->Add<media::mojom::VideoGeometryChangeSubscriber>(
+      base::BindRepeating(&BindVideoGeometryChangeSubscriber));
   binder_map->Add<h5vcc_platform_service::mojom::H5vccPlatformServiceManager>(
       base::BindRepeating(&h5vcc_platform_service::
                               H5vccPlatformServiceManagerImpl::GetOrCreate));

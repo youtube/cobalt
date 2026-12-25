@@ -44,11 +44,13 @@ class V8WasmEnv final : public WasmEnv {
   // Embedder instantiation sequence (on the instance thread with `context`
   // entered): Create() -> AddImports() -> V8 instantiate -> Attach().
 
-  // Creates an env bound to `context` and `task_runner`. Returns nullptr if
+  // Creates an env bound to `context` and `task_runner`, taking ownership of
+  // `fetch_backend` (may be null for no network access). Returns nullptr if
   // the current thread already has a V8WasmEnv (even if faulted).
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
-      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+      std::unique_ptr<FetchBackend> fetch_backend);
 
   // Populates `import_object` with `cobalt_*` namespace objects and import
   // functions. Returns false if V8 threw an exception.
@@ -83,8 +85,9 @@ class V8WasmEnv final : public WasmEnv {
     double RunF64(base::span<v8::Local<v8::Value>> args);
 
    private:
-    // Invokes `function_`, faulting on V8 exceptions. Callers must still check
-    // `env_` on return because an import may have faulted or destroyed the env.
+    // Invokes `function_`, faulting on V8 exceptions, except when V8 terminates
+    // execution on this thread. Callers must still check `env_` on return
+    // because an import may have faulted or destroyed the env.
     v8::MaybeLocal<v8::Value> Call(base::span<v8::Local<v8::Value>> args);
     void WrongResult();
 
@@ -98,13 +101,10 @@ class V8WasmEnv final : public WasmEnv {
     v8::Local<v8::Function> function_;
   };
 
-  // Error message recorded on a Wasm trap or export return-type mismatch; empty
-  // for other faults.
-  const std::string& trap_message() const { return trap_message_; }
-
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
-            scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+            scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+            std::unique_ptr<FetchBackend> fetch_backend);
 
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 
@@ -119,7 +119,6 @@ class V8WasmEnv final : public WasmEnv {
   // re-querying V8.
   std::shared_ptr<v8::BackingStore> memory_store_;
   std::array<v8::Global<v8::Function>, kV8ExportNames.size()> exports_;
-  std::string trap_message_;
 };
 
 }  // namespace cobalt::wasm

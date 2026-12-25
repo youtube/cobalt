@@ -178,7 +178,8 @@ MODULE_IMPORT int32_t update_server_certificate(Handle drm_system,
 MODULE_IMPORT int32_t get_metrics(Handle drm_system, ARRAY(uint8_t)* metrics);
 
 // Destroys `drm_system` and its keys; no further callbacks will run. Destroy
-// any players or decoders using it first.
+// any players or decoders using it first: destroying a DRM system that a player
+// still uses is a fault.
 MODULE_IMPORT void destroy_system(Handle drm_system);
 
 }

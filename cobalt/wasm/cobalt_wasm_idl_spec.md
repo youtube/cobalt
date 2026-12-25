@@ -847,7 +847,7 @@ MODULE_IMPORT void cancel_timer(Handle timer);
 
 }
 ```
-The file includes `runtime.widl`, which is shown in 4.7. `Handle` is declared there. What `system` does not have is shown with declarations of the other interfaces of the source tree, which are `media.widl`, `drm.widl`, `buffer_store.widl` and `player.widl` in the same directory, and with `app.widl` (10.2).
+The file includes `runtime.widl`, which is shown in 4.7. `Handle` is declared there. What `system` does not have is shown with declarations of other interfaces of the source tree, which are `media.widl`, `drm.widl`, `buffer_store.widl` and `player.widl` in the same directory, and with `app.widl` (10.2).
 
 ### 10.2 `app.widl`
 `app.widl` declares the interface `app`, which is an example for this document and the two others: it is not in the source tree. It shows what no interface of the source tree has: exports other than the run functions of `runtime`, a callback type with a result, and an array of strings. This is the whole file, without its licence header:
@@ -1000,7 +1000,7 @@ In memory, a value of the type `OPTIONAL(T)` is one `uint32_t` word: an address.
   - the address of an optional value, if it is not 0, for one value of its type (R11.10): that of an `OPTIONAL(T)` parameter, and that of every optional value inside that data, at every depth.
 - **R12.5** The guest MUST leave the data in place and unchanged until the import returns.
 
-*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `void write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
+*Example.* A call to `cobalt_player.write_audio_samples`, declared in `player.widl` as `WriteResult write_audio_samples(Handle player, ARRAY(AudioSample) samples)`, writes one encrypted sample. Its Wasm parameters are the handle of the player, the address of the array, here 0x11000, and the count, 1. The bytes of the sample are not in the call: they are in a buffer of a buffer store, which the sample names by its id, here 0x100003. An `AudioSample` is 40 bytes:
 
 | Offset | Size | Field | Content |
 |---|---|---|---|
@@ -1053,7 +1053,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
   - *The address of an argument* (R12.4, R12.6, R12.7) is checked before the host's function is called. If the check fails, the call is a fault (chapter 15), and the host's function is not called. The address 0 of an optional argument is not checked: it says that there is no value (R11.10).
   - *An address that is stored in memory*, in the pair of a string or an array, or in an optional value, inside a struct or an array, is checked when host code reads what it refers to (R16.36). If the check fails, that is a fault inside the host's function (R15.2), and host code gets an empty string or array, or no value. An address that host code never reads is not checked.
 
-  A check that fails is a bug of the guest: a guest that is built with the generated binding gives no such address. The host logs an error, and a build with `DCHECK`s on treats it as a fatal error of the host. Another build reports the fault.
+  A check that fails is a bug of the guest: a guest that is built with the generated binding gives no such address. It is a fault: the host logs an error, and a build with `DCHECK`s on treats it as a fatal error of the host, as it does every fault (R15.1). Another build reports the fault.
 
   That an address is a multiple of the alignment of its type is not checked in every build. A build with `DCHECK`s on `DCHECK`s it, with the alignment that the host's compiler gives the type: for a 64-bit number on 32-bit x86 that is 4, where 6.12 has 8. Another build reads and writes the data where it is, which is undefined behaviour of the host for a type that is aligned to more than 1: the host trusts the guest to keep R11.3, as a guest that is built with the generated binding does (R17.30).
 - **R12.10** In a build with `DCHECK`s on, the host binding `DCHECK`s (R16.43) that every enum value that the guest passes to an import is declared (`IsValid`, R16.9). This covers a scalar argument, and an argument that is a plain struct, a fixed-size array or an array of plain elements, with the fields and the elements inside it at every depth. It covers an optional argument that names a plain struct or a fixed-size array, if there is a value. It does not cover what the host binding gives to host code without looking inside: an indirect struct, and an array whose elements are not plain (R16.35). It does not cover a `*` value either, which the host reads in place (R16.17, R16.18), or the result of an export or a callback, which is the zero value of R15.4 on a dead instance. In a build without `DCHECK`s, the host binding does not check enum values, and an undeclared one is undefined behaviour of the host: the host trusts the guest to keep R6.10.
@@ -1261,19 +1261,20 @@ Its Wasm parameters are the callback id and the payload size, 32, so its signatu
 ## 15. Faults and dead instances
 
 ### 15.1 Faults
-A *fault* is a guest bug that the host detects. There are four:
+A *fault* is a guest bug that the host detects. There are five:
 
 | Where | The bug |
 |---|---|
 | a call to an import | an address whose bytes do not lie inside the guest's memory (R12.9) |
 | a call to `take` | one of the cases of R13.16 |
 | a call to an import | the instance has 65,536 resources, and the import adds one more (R16.45) |
+| a call to an import | the import removes a resource that another resource depends on (R16.47) |
 | a call from host to guest (an export or a callback) | the guest traps, for example because Rust code panics |
 
-Host code can also report a guest bug that it finds in its own function, with `Fault()` of `WasmEnv`. The instance then ends as it does for one of the four.
+Host code can also report a guest bug that it finds in its own function, with `Fault()` of `WasmEnv` and a message that says what the guest did. The instance then ends as it does for one of the five.
 
-- **R15.1** A fault is unrecoverable. The host shuts the instance down: the instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault: it does the first step of R15.7 (E4.5 of the engine binding document). Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
-- **R15.2** The call that causes a fault is itself handled as a call on a dead instance (R15.5), if the host binding finds the fault before it calls the host's function: the address of an argument (R12.9), or one of the cases of `take`. A fault inside the host's function comes after that: an address that is stored in memory, when host code reads what it refers to (R12.9), `AddResource()` on an instance that has 65,536 resources (R16.45), or a call of `Fault()`. The instance is dead from the moment of the fault (R15.1), but R15.5 can't hold for the call that is running: the host's function was called, it runs to its end, and the import returns what the function returns. What the function wrote to the guest's memory stays there. From the fault on, every string and every array that the function reads in the guest's memory through a `guest::` type is empty (R16.36).
+- **R15.1** A fault is unrecoverable. The host logs an error with a message that says what the guest did. A build with `DCHECK`s on treats a fault as a fatal error of the host: the guest is first-party code, and a fault is a bug in it. Another build shuts the instance down: the instance is *dead* from the moment of the fault, and it stays dead. R15.7 defines how the host shuts an instance down. In the host binding, `Fault()` of `WasmEnv` reports a fault, with the message: it does the first step of R15.7 (E4.5 of the engine binding document). The env keeps the message of the fault that ended the instance, and `fault_message()` of `WasmEnv` returns it: the string is empty if no fault has ended the instance. Part IV of the engine binding document describes the lifetime and the ownership of an instance in Cobalt.
+- **R15.2** The call that causes a fault is itself handled as a call on a dead instance (R15.5), if the host binding finds the fault before it calls the host's function: the address of an argument (R12.9), or one of the cases of `take`. A fault inside the host's function comes after that: an address that is stored in memory, when host code reads what it refers to (R12.9), `AddResource()` on an instance that has 65,536 resources (R16.45), `RemoveResource()` of a resource that another one depends on (R16.47), or a call of `Fault()`. The instance is dead from the moment of the fault (R15.1), but R15.5 can't hold for the call that is running: the host's function was called, it runs to its end, and the import returns what the function returns. What the function wrote to the guest's memory stays there. From the fault on, every string and every array that the function reads in the guest's memory through a `guest::` type is empty (R16.36).
 - **R15.3** If the instance dies during a call from host to guest, because the guest traps or because a call it makes is a fault, the host code that made the call receives the zero value, whatever the guest returns.
 - **R15.4** The *zero value* is 0 for an integer type, 0.0 for a float type, false for `bool`, and the value 0 for an enum. A function whose result is `void` just returns. For an enum this is the one exception to R6.10: the value 0 is sent whether or not the enum declares it.
 
@@ -1352,7 +1353,7 @@ Host code uses these names of the support code:
 
 | Name | What it is |
 |---|---|
-| `WasmEnv` | one instance of a guest module, with its memory. `GetWeakPtr()` gives its `WasmEnvPtr`. `task_runner()` gives the task runner of the instance's thread, and `IsOnInstanceThread()` says whether the caller is on that thread. `Fault()` reports a fault (chapter 15), on the instance's thread: host code calls it for a bug of the guest that it finds itself (R16.46). `AddResource()`, `GetResource()` and `RemoveResource()` are for the resources of the instance (16.10). |
+| `WasmEnv` | one instance of a guest module, with its memory. `GetWeakPtr()` gives its `WasmEnvPtr`. `task_runner()` gives the task runner of the instance's thread, and `IsOnInstanceThread()` says whether the caller is on that thread. `Fault()` reports a fault (chapter 15), on the instance's thread, with a message that says what the guest did: host code calls it for a bug of the guest that it finds itself (R16.46). `fault_message()` gives the message of the fault that ended the instance (R15.1). `AddResource()`, `GetResource()`, `RemoveResource()` and `AddResourceDependency()` are for the resources of the instance (16.10). |
 | `WasmEnvPtr` | a weak pointer to a `WasmEnv`: `base::WeakPtr<WasmEnv>` |
 | `guest::string_view`, `guest::span<const T>` | a string and a variable-length array in the guest's memory, inside what an import receives (R16.10). `get()` gives the data (R16.36). |
 | `guest::optional<const T>` | an optional value in the guest's memory, inside what an import receives (R16.10). `get()` gives a pointer to the value, or null (R16.36). |
@@ -2262,23 +2263,26 @@ class WasmResource {
   // ...
 };
 ```
-From `cobalt/wasm/host/core/wasm_env.h`, in the class `WasmEnv`. Each of the three has a comment there:
+From `cobalt/wasm/host/core/wasm_env.h`, in the class `WasmEnv`. Each of the four has a comment there:
 ```cpp
   uint32_t AddResource(std::unique_ptr<WasmResource> resource);
   // ...
   WasmResource* GetResource(uint32_t handle, WasmResourceType type);
   // ...
   void RemoveResource(uint32_t handle, WasmResourceType type);
+  // ...
+  void AddResourceDependency(uint32_t dependent, uint32_t dependency);
 ```
 
 - **R16.44** A resource is an object of a class that is derived from `WasmResource`. Each such class has one value of the enum `WasmResourceType`, and gives it to the constructor of `WasmResource`. A new class of resources adds its value to the enum. No class has the value `kUnknown`: the constructor of `WasmResource` treats it as a fatal error of the host.
 - **R16.45** `AddResource` gives a resource to the env, which owns it from then on, and returns the resource's handle. A handle is a `uint32_t` that is not 0, and no two resources of an instance have the same handle at the same time. Host code passes the handle to the guest as a value of the IDL: in the source tree, as the typedef `Handle` of `runtime.widl`. An instance has at most 65,536 resources at a time. Adding one more is a fault (15.1), and the result is 0. On a dead instance the result is 0 too. In both cases `AddResource` destroys the resource. `AddResource` treats a null pointer, and a resource that has a handle already, as a fatal error of the host.
 - **R16.46** `GetResource(handle, type)` returns the resource with that handle, or null if the instance has no such resource, or if the resource is of another type. A `type` of `kUnknown` is a fatal error of the host, here and in `RemoveResource`. A handle comes from the guest, so it can be any number. Host code MUST get a resource from a handle with `GetResource`, and MUST cast the result only to the class of `type`. What an import does with a handle that names no resource of its type is its own choice: nothing, or a fault.
-- **R16.47** `RemoveResource(handle, type)` destroys the resource with that handle. Where `GetResource` returns null, it does nothing. From then on the handle names no resource. A resource MAY remove itself: it is destroyed before `RemoveResource` returns.
-- **R16.48** When the instance ends, the env calls `OnWasmEnvShutdown()` of every resource that it still has, and then destroys them (R15.7). The function is private: only the env calls it, and a class of resources overrides it. Every resource is told before one is destroyed, and the order among the resources is not defined: a resource that uses another one lets go of it in `OnWasmEnvShutdown()`. A resource that host code removes is not told: it is only destroyed.
+- **R16.47** `RemoveResource(handle, type)` destroys the resource with that handle. Where `GetResource` returns null, it does nothing. From then on the handle names no resource. A resource MAY remove itself: it is destroyed before `RemoveResource` returns. Removing a resource that another resource depends on (R16.50) is a fault (15.1): `RemoveResource` then destroys nothing, the handle still names the resource, and the resource stays until the instance ends (R16.48).
+- **R16.48** When the instance ends, the env calls `OnWasmEnvShutdown()` of every resource that it still has, and then destroys them (R15.7). The function is private: only the env calls it, and a class of resources overrides it. Every resource is told before one is destroyed, and the order among the resources is not defined: a resource that uses another one lets go of it in `OnWasmEnvShutdown()`. A dependency of R16.50 does not set the order either. A resource that host code removes is not told: it is only destroyed.
 - **R16.49** A resource is created, used and destroyed on the instance's thread. It MUST NOT keep a `WasmEnv*` or a `WasmEnv&` (R16.6): it keeps a `WasmEnvPtr`, which is null when `OnWasmEnvShutdown()` or its destructor runs at the end of the instance.
+- **R16.50** `AddResourceDependency(dependent, dependency)` declares that the resource with the handle `dependent` uses the resource with the handle `dependency`, until `dependent` is removed. A resource that another one depends on can't be removed: R16.47 makes that a fault. So a resource that the platform needs for as long as another one exists is not destroyed first, whatever the order in which the guest destroys the two. Both handles MUST name a resource of the instance, and they MUST differ: host code has them from `AddResource` or has checked them with `GetResource`, in the same call. Any other handle is a fault. A dependency that is declared twice counts twice, and removing `dependent` ends both. Host code MUST NOT declare dependencies that form a cycle: the guest could then remove none of those resources. In the source tree, a player depends on its DRM system, from `cobalt_player_create()` in `player_host.cc`: the platform's player uses the platform's DRM system until the player is destroyed.
 
-*Informative.* A handle has the index of a slot of the env in its low 16 bits, and the generation of that slot in its high 16 bits, as a callback id of the guest binding has (R17.39). The env reuses the slot of a resource that is gone, with the next generation. So a handle of an earlier resource finds nothing, until its slot has been used 65,534 more times. Adding, getting and removing a resource each take constant time.
+*Informative.* A handle has the index of a slot of the env in its low 16 bits, and the generation of that slot in its high 16 bits, as a callback id of the guest binding has (R17.39). The env reuses the slot of a resource that is gone, with the next generation. So a handle of an earlier resource finds nothing, until its slot has been used 65,534 more times. Adding and getting a resource each take constant time. Removing one takes constant time, and a step for each dependency that it has (R16.50).
 
 *Example.* A class of resources, and how the imports of `system` use it. The source tree has the class `Timer` for the value `kSystemTimer`, in `cobalt/wasm/host/system/timer.h`, and `system_host.cc` of the same directory uses it. The example is a shorter class, written for this document. It leaves out what makes the timer run:
 ```cpp

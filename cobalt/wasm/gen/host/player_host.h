@@ -19,11 +19,12 @@
 // Media elementary stream playback.
 //
 // Callbacks run on the instance's thread after the triggering import returns.
-// Samples reference data stored in a buffer_store; the guest writes samples
-// ahead of time and the player feeds its decoders as needed without pulling.
+// Samples reference data stored in a buffer_store. The player pulls them: a
+// decoder asks for data with DecoderStatusCallback, and the guest answers with
+// one write.
 //
-// Imports with an invalid `player` handle are no-ops (returning false if they
-// have a boolean result).
+// A `player` handle that names no player is a fault, except in destroy(),
+// which then does nothing.
 //
 // To change this file, change the IDL file and run
 // cobalt/wasm/tools/regen.py.
@@ -96,7 +97,7 @@ inline constexpr bool IsValid(CobaltPlayerState value) {
 
 enum CobaltPlayerError : uint32_t {
   // Media decode failure or other fatal playback error described in the
-  // callback message (e.g., the player's buffer store was destroyed).
+  // callback message.
   COBALT_PLAYER_ERROR_DECODE = 0,
   // Playback capabilities changed (e.g., hardware decoder removed or app
   // concealed). The player stops and all subsequent imports become no-ops;
@@ -109,6 +110,42 @@ inline constexpr bool IsValid(CobaltPlayerError value) {
   switch (value) {
     case COBALT_PLAYER_ERROR_DECODE:
     case COBALT_PLAYER_ERROR_CAPABILITY_CHANGED:
+      return true;
+  }
+  return false;
+}
+
+// Result of write_audio_samples(), write_video_samples() and
+// write_end_of_stream(). Any value but WRITTEN means that nothing was written
+// and that the player is unchanged: a report of the decoder stays unanswered.
+enum CobaltPlayerWriteResult : uint32_t {
+  // The player is in an error state (see ErrorCallback) and takes no writes.
+  COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR = 0,
+  // Written to the decoder.
+  COBALT_PLAYER_WRITE_RESULT_WRITTEN = 1,
+  // The decoder has not asked for data: wait for DecoderStatusCallback.
+  COBALT_PLAYER_WRITE_RESULT_NOT_READY = 2,
+  // No samples, or more than get_maximum_number_of_samples_per_write().
+  COBALT_PLAYER_WRITE_RESULT_INVALID_SAMPLE_COUNT = 3,
+  // A sample is invalid: its buffer ID names no buffer of the store (or the
+  // store was destroyed), or its `drm_info` or `side_data` is invalid.
+  COBALT_PLAYER_WRITE_RESULT_INVALID_SAMPLE = 4,
+  // The player has no stream of that media type.
+  COBALT_PLAYER_WRITE_RESULT_NO_STREAM = 5,
+  // The end of the stream was already written: seek() resets it.
+  COBALT_PLAYER_WRITE_RESULT_END_OF_STREAM_WRITTEN = 6,
+};
+
+// True for the values that the enum declares.
+inline constexpr bool IsValid(CobaltPlayerWriteResult value) {
+  switch (value) {
+    case COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR:
+    case COBALT_PLAYER_WRITE_RESULT_WRITTEN:
+    case COBALT_PLAYER_WRITE_RESULT_NOT_READY:
+    case COBALT_PLAYER_WRITE_RESULT_INVALID_SAMPLE_COUNT:
+    case COBALT_PLAYER_WRITE_RESULT_INVALID_SAMPLE:
+    case COBALT_PLAYER_WRITE_RESULT_NO_STREAM:
+    case COBALT_PLAYER_WRITE_RESULT_END_OF_STREAM_WRITTEN:
       return true;
   }
   return false;
@@ -300,8 +337,13 @@ static_assert(offsetof(CobaltPlayerVideoSample, drm_info) == 24);
 
 }  // namespace guest
 
-// Currently unused: the player pulls from its internal sample queue rather
-// than requesting samples from the guest.
+// Reports that the decoder of `media_type` is ready for more input
+// (NEEDS_DATA). The guest answers each report with one call for that
+// `media_type`: write_audio_samples(), write_video_samples() or
+// write_end_of_stream(). It may answer inside the callback or later, and the
+// player reports again once it is ready for more. The first report follows the
+// first seek(). A seek() cancels a report that is not yet answered: the guest
+// then waits for the next one.
 // typedef void DecoderStatusCallback(Handle player, media::Type media_type,
 //                                    DecoderState state);
 using CobaltPlayerDecoderStatusCallback =
@@ -333,7 +375,8 @@ using CobaltPlayerErrorCallback =
 // cannot allocate another player.
 //
 // `buffer_store` holds sample data. `drm_system` is a drm handle for encrypted
-// streams, or 0 for clear streams.
+// streams, or 0 for clear streams. The player uses `drm_system` until
+// destroy(): destroy the player before the DRM system.
 //
 // `video_surface_id` is an app-chosen non-zero ID matching the target video
 // surface (must be unique per active player/surface pair; not validated by the
@@ -387,10 +430,11 @@ CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
 // MODULE_IMPORT void destroy(Handle player);
 void cobalt_player_destroy(const WasmEnvPtr& env, CobaltRuntimeHandle player);
 
-// Stops playback, flushes decoders and queued unplayed samples, and transitions
-// to PREROLLING targeting `seek_to_timestamp` (microseconds; negative values
-// clamp to 0). Must be called before writing the first sample. Buffered data
-// remains in the buffer store. May be called while a previous seek is pending.
+// Stops playback, flushes decoders and the samples written to them, and
+// transitions to PREROLLING targeting `seek_to_timestamp` (microseconds;
+// negative values clamp to 0). Must be called before writing the first sample:
+// the decoders ask for data after it. Buffered data remains in the buffer
+// store. May be called while a previous seek is pending.
 // MODULE_IMPORT void seek(Handle player, int64_t seek_to_timestamp);
 void cobalt_player_seek(const WasmEnvPtr& env,
                         CobaltRuntimeHandle player,
@@ -416,35 +460,44 @@ void cobalt_player_update_video_stream_info(
     CobaltRuntimeHandle player,
     const guest::CobaltMediaVideoStreamInfo& stream_info);
 
-// Appends audio `samples` using the player's current audio stream info. The
-// guest may queue samples ahead of playback, and buffers may be reused across
-// writes or seeks. Triggers ErrorCallback(DECODE) and halts playback if the
-// buffer store was destroyed, any buffer ID or `drm_info` is invalid, the
-// player has no audio track, or end-of-stream was already written.
-// MODULE_IMPORT void write_audio_samples(Handle player,
-//                                        ARRAY(AudioSample) samples);
-void cobalt_player_write_audio_samples(
+// Writes audio `samples` to the decoder, using the player's current audio
+// stream info, in answer to a DecoderStatusCallback for audio. Takes 1 to
+// get_maximum_number_of_samples_per_write() samples. Buffers may be reused
+// across writes or seeks. Returns WRITTEN, or why nothing was written.
+// MODULE_IMPORT WriteResult write_audio_samples(Handle player,
+//                                               ARRAY(AudioSample) samples);
+CobaltPlayerWriteResult cobalt_player_write_audio_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
     base::span<const guest::CobaltPlayerAudioSample> samples);
 
-// Appends video `samples`, with the same semantics as write_audio_samples().
-// Also triggers ErrorCallback(DECODE) if any sample has an invalid `side_data`
-// type.
-// MODULE_IMPORT void write_video_samples(Handle player,
-//                                        ARRAY(VideoSample) samples);
-void cobalt_player_write_video_samples(
+// Writes video `samples`, with the same semantics as write_audio_samples().
+// MODULE_IMPORT WriteResult write_video_samples(Handle player,
+//                                               ARRAY(VideoSample) samples);
+CobaltPlayerWriteResult cobalt_player_write_video_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player,
     base::span<const guest::CobaltPlayerVideoSample> samples);
 
-// Marks the end of the `media_type` stream; no more samples may be written for
-// it until seek() resets the stream.
-// MODULE_IMPORT void write_end_of_stream(Handle player,
-//                                        media::Type media_type);
-void cobalt_player_write_end_of_stream(const WasmEnvPtr& env,
-                                       CobaltRuntimeHandle player,
-                                       CobaltMediaType media_type);
+// Marks the end of the `media_type` stream, in answer to a
+// DecoderStatusCallback for it; no more samples may be written for the stream
+// until seek() resets it. Returns WRITTEN, or why nothing was written.
+// MODULE_IMPORT WriteResult write_end_of_stream(Handle player,
+//                                               media::Type media_type);
+CobaltPlayerWriteResult cobalt_player_write_end_of_stream(
+    const WasmEnvPtr& env,
+    CobaltRuntimeHandle player,
+    CobaltMediaType media_type);
+
+// Returns the most samples that one write_audio_samples() or
+// write_video_samples() call may hold for `media_type`: at least 1, and fixed
+// for the player's lifetime. Returns 0 if the player has no such track.
+// MODULE_IMPORT uint32_t get_maximum_number_of_samples_per_write(
+//     Handle player, media::Type media_type);
+uint32_t cobalt_player_get_maximum_number_of_samples_per_write(
+    const WasmEnvPtr& env,
+    CobaltRuntimeHandle player,
+    CobaltMediaType media_type);
 
 // Sets the video rectangle in graphics-plane coordinates for the next frame
 // (PUNCH_OUT only; higher `z_index` renders on top). Safe to call every frame.

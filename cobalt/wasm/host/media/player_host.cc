@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Host implementations of the `player` interface. Invalid handles are no-ops.
+// Host implementations of the `player` interface. A handle that names no
+// player is a fault, except in destroy().
 
 #include "cobalt/wasm/gen/host/player_host.h"
 
@@ -24,6 +25,7 @@
 #include "base/containers/span.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/stringprintf.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
@@ -36,11 +38,15 @@ namespace cobalt::wasm {
 
 namespace {
 
+// Faults and returns nullptr if `player_handle` names no player. `env` is null
+// after the fault.
 Player* GetPlayer(const WasmEnvPtr& env, CobaltRuntimeHandle player_handle) {
   auto* player =
       static_cast<Player*>(env->GetResource(player_handle, Player::kType));
-  LOG_IF(ERROR, !player) << "player: " << player_handle
-                         << " is not the handle of a player.";
+  if (!player) {
+    env->Fault(
+        base::StringPrintf("%u is not the handle of a player", player_handle));
+  }
   return player;
 }
 
@@ -88,7 +94,14 @@ CobaltRuntimeHandle cobalt_player_create(
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // Safe: Player::is_valid() guarantees `env` did not fault during creation.
-  return env->AddResource(std::move(player));
+  const CobaltRuntimeHandle player_handle = env->AddResource(std::move(player));
+  // The SbPlayer uses the SbDrmSystem until the player is destroyed. `env` is
+  // null if AddResource() faulted, so check the handle first.
+  if (player_handle != COBALT_RUNTIME_INVALID_HANDLE &&
+      drm_system_handle != COBALT_RUNTIME_INVALID_HANDLE) {
+    env->AddResourceDependency(player_handle, drm_system_handle);
+  }
+  return player_handle;
 }
 
 CobaltPlayerOutputMode cobalt_player_get_preferred_output_mode(
@@ -144,33 +157,39 @@ void cobalt_player_update_video_stream_info(
   }
 }
 
-void cobalt_player_write_audio_samples(
+CobaltPlayerWriteResult cobalt_player_write_audio_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
     base::span<const guest::CobaltPlayerAudioSample> samples) {
   Player* player = GetPlayer(env, player_handle);
-  if (player) {
-    player->WriteAudioSamples(samples);
-  }
+  return player ? player->WriteAudioSamples(samples)
+                : COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
 }
 
-void cobalt_player_write_video_samples(
+CobaltPlayerWriteResult cobalt_player_write_video_samples(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle player_handle,
     base::span<const guest::CobaltPlayerVideoSample> samples) {
   Player* player = GetPlayer(env, player_handle);
-  if (player) {
-    player->WriteVideoSamples(samples);
-  }
+  return player ? player->WriteVideoSamples(samples)
+                : COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
 }
 
-void cobalt_player_write_end_of_stream(const WasmEnvPtr& env,
-                                       CobaltRuntimeHandle player_handle,
-                                       CobaltMediaType media_type) {
+CobaltPlayerWriteResult cobalt_player_write_end_of_stream(
+    const WasmEnvPtr& env,
+    CobaltRuntimeHandle player_handle,
+    CobaltMediaType media_type) {
   Player* player = GetPlayer(env, player_handle);
-  if (player) {
-    player->WriteEndOfStream(media_type);
-  }
+  return player ? player->WriteEndOfStream(media_type)
+                : COBALT_PLAYER_WRITE_RESULT_PLAYER_ERROR;
+}
+
+uint32_t cobalt_player_get_maximum_number_of_samples_per_write(
+    const WasmEnvPtr& env,
+    CobaltRuntimeHandle player_handle,
+    CobaltMediaType media_type) {
+  Player* player = GetPlayer(env, player_handle);
+  return player ? player->GetMaximumNumberOfSamplesPerWrite(media_type) : 0;
 }
 
 void cobalt_player_set_bounds(const WasmEnvPtr& env,
