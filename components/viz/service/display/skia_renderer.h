@@ -215,7 +215,12 @@ class VIZ_SERVICE_EXPORT SkiaRenderer : public DirectRenderer {
   void DrawPaintOpBuffer(const cc::PaintOpBuffer* buffer,
                          const std::optional<SkColor4f>& clear_color,
                          const TileDrawQuad* quad,
-                         const DrawQuadParams* params);
+                         const DrawQuadParams* params
+#if BUILDFLAG(IS_COBALT)
+                         ,
+                         bool needs_backdrop_isolation = false
+#endif  // BUILDFLAG(IS_COBALT)
+  );
 
   // RenderPass draw quads can only be batch when they aren't bypassed and
   // don't have any advanced effects (eg. filter).

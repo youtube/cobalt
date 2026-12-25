@@ -16,6 +16,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_cache.h"
 #include "cc/paint/skottie_serialization_history.h"
 #include "gpu/command_buffer/client/client_font_manager.h"
@@ -131,6 +132,10 @@ class RASTER_EXPORT RasterImplementation : public RasterInterface,
 
   void WritePixelsYUV(const gpu::Mailbox& dest_mailbox,
                       const SkYUVAPixmaps& src_yuv_pixmap) override;
+
+#if BUILDFLAG(IS_COBALT)
+  void SetNextRasterIsRawDraw(bool is_raw_draw) override;
+#endif  // BUILDFLAG(IS_COBALT)
 
   void BeginRasterCHROMIUM(SkColor4f sk_color_4f,
                            GLboolean needs_clear,
@@ -435,8 +440,14 @@ class RASTER_EXPORT RasterImplementation : public RasterInterface,
     SkColor4f background_color = SkColors::kWhite;
     bool can_use_lcd_text = false;
     sk_sp<SkColorSpace> color_space;
+#if BUILDFLAG(IS_COBALT)
+    bool is_raw_draw = false;
+#endif  // BUILDFLAG(IS_COBALT)
   };
   std::optional<RasterProperties> raster_properties_;
+#if BUILDFLAG(IS_COBALT)
+  bool next_raster_is_raw_draw_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   uint32_t max_inlined_entry_size_;
   ClientTransferCache transfer_cache_;

@@ -392,6 +392,9 @@ bool ImageContextImpl::BeginRasterAccess(
 
   set_paint_op_buffer(scoped_access->paint_op_buffer());
   set_clear_color(scoped_access->clear_color());
+#if BUILDFLAG(IS_COBALT)
+  set_needs_backdrop_isolation(scoped_access->needs_backdrop_isolation());
+#endif  // BUILDFLAG(IS_COBALT)
 
   raster_representation_ = std::move(raster);
   representation_raster_scoped_access_ = std::move(scoped_access);

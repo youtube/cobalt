@@ -388,8 +388,15 @@ void GpuRasterBufferProvider::RasterBufferImpl::RasterizeSource(
       client_->is_using_raw_draw_ && !client_->tile_overlay_candidate_;
   bool use_lcd_text = playback_settings.use_lcd_text && !is_raw_draw_backing;
 
+  SkColor4f background_color = raster_source->background_color();
+#if BUILDFLAG(IS_COBALT)
+  ri->SetNextRasterIsRawDraw(is_raw_draw_backing);
+  if (is_raw_draw_backing && raster_source->requires_clear()) {
+    background_color = SkColors::kTransparent;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   ri->BeginRasterCHROMIUM(
-      raster_source->background_color(), mailbox_needs_clear,
+      background_color, mailbox_needs_clear,
       playback_settings.msaa_sample_count, msaa_mode, use_lcd_text,
       playback_settings.visible, backing_->color_space(),
       playback_settings.hdr_headroom, backing_->shared_image()->mailbox().name);

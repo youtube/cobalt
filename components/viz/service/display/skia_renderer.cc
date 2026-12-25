@@ -5,6 +5,7 @@
 #include "components/viz/service/display/skia_renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <limits>
 #include <optional>
@@ -656,11 +657,17 @@ class SkiaRenderer::ScopedSkImageBuilder {
   const SkImage* sk_image() const { return sk_image_.get(); }
   const cc::PaintOpBuffer* paint_op_buffer() const { return paint_op_buffer_; }
   const std::optional<SkColor4f>& clear_color() const { return clear_color_; }
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation() const { return needs_backdrop_isolation_; }
+#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   sk_sp<SkImage> sk_image_;
   raw_ptr<const cc::PaintOpBuffer> paint_op_buffer_ = nullptr;
   std::optional<SkColor4f> clear_color_;
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 SkiaRenderer::ScopedSkImageBuilder::ScopedSkImageBuilder(
@@ -693,6 +700,9 @@ SkiaRenderer::ScopedSkImageBuilder::ScopedSkImageBuilder(
       image_context, resource_provider->GetColorSpace(resource_id), force_rgbx);
   paint_op_buffer_ = image_context->paint_op_buffer();
   clear_color_ = image_context->clear_color();
+#if BUILDFLAG(IS_COBALT)
+  needs_backdrop_isolation_ = image_context->needs_backdrop_isolation();
+#endif  // BUILDFLAG(IS_COBALT)
   sk_image_ = image_context->image();
   LOG_IF(ERROR, !image_context->has_image() && !paint_op_buffer_)
       << "Failed to create the promise sk image or get paint ops.";
@@ -2075,8 +2085,21 @@ std::optional<const DrawQuad*> SkiaRenderer::CanPassBeDrawnDirectly(
 
   // TODO(penghuang): support composite TileDrawQuad in a sub render pass for
   // raw draw directly.
+#if BUILDFLAG(IS_COBALT)
+  // A bypassed tile is drawn from a texture, as it is without RawDraw, in
+  // place of replaying it into the pass's backing every frame. The tile keeps
+  // that texture until it is rastered again, so only bypass when the texture is
+  // no larger than the backing it replaces.
+  if (is_using_raw_draw_ &&
+      quad->material == DrawQuad::Material::kTiledContent &&
+      TileDrawQuad::MaterialCast(quad)->texture_size.Area64() >
+          requirements.size.Area64()) {
+    return std::nullopt;
+  }
+#else
   if (is_using_raw_draw_ && quad->material == DrawQuad::Material::kTiledContent)
     return std::nullopt;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // If the quad specifies nearest-neighbor scaling then there could be two
   // scaling operations at different quality levels. This requires drawing to an
@@ -2557,11 +2580,53 @@ void SkiaRenderer::DrawSingleImage(const SkImage* image,
       constraint);
 }
 
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// cc rasters a tile in device pixel space whenever it can, using the raster
+// scale and raster translation to line the tile up with the pixel grid, and
+// the texture backed path then copies texels to pixels. Concatenating the quad
+// transform, the quad to texture mapping and the tile's own raster transform
+// again for RawDraw only gives that integer translation up to float rounding,
+// e.g. 150.4 + (-0.4). Replaying text through the almost integer matrix moves
+// glyphs that sit exactly on a subpixel positioning boundary into the
+// neighboring bucket. Rewrites |matrix| to the integer translation when it is
+// one to within a small fraction of a pixel across a tile of |size|.
+void SnapToIntegerTranslation(const gfx::Size& size, SkMatrix* matrix) {
+  constexpr float kTolerance = 1e-3f;
+  if (matrix->hasPerspective()) {
+    return;
+  }
+  const float width = size.width();
+  const float height = size.height();
+  if (std::abs(matrix->getScaleX() - 1.f) * width > kTolerance ||
+      std::abs(matrix->getScaleY() - 1.f) * height > kTolerance ||
+      std::abs(matrix->getSkewX()) * height > kTolerance ||
+      std::abs(matrix->getSkewY()) * width > kTolerance) {
+    return;
+  }
+  const float x = std::round(matrix->getTranslateX());
+  const float y = std::round(matrix->getTranslateY());
+  if (std::abs(matrix->getTranslateX() - x) > kTolerance ||
+      std::abs(matrix->getTranslateY() - y) > kTolerance) {
+    return;
+  }
+  matrix->setTranslate(x, y);
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_COBALT)
+
 void SkiaRenderer::DrawPaintOpBuffer(
     const cc::PaintOpBuffer* buffer,
     const std::optional<SkColor4f>& clear_color,
     const TileDrawQuad* quad,
-    const DrawQuadParams* params) {
+    const DrawQuadParams* params
+#if BUILDFLAG(IS_COBALT)
+    ,
+    bool needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+) {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("viz.quads"),
                "SkiaRenderer::DrawPaintOpBuffer");
   if (!batched_quads_.empty())
@@ -2579,6 +2644,25 @@ void SkiaRenderer::DrawPaintOpBuffer(
     current_canvas_->clipPath(params->draw_region_in_path(), aa);
   }
 
+#if BUILDFLAG(IS_COBALT)
+  const bool has_gradient_mask =
+      params->mask_filter_info && params->mask_filter_info->HasGradientMask();
+  const bool needs_save_layer =
+      quad->ShouldDrawWithBlending() &&
+      (params->opacity < 1.f || params->blend_mode != SkBlendMode::kSrcOver ||
+       needs_backdrop_isolation || has_gradient_mask);
+  if (needs_save_layer) {
+    auto paint = params->paint(nullptr);
+    current_canvas_->saveLayer(&visible_rect, &paint);
+  }
+
+  if (clear_color && !quad->ShouldDrawWithBlending()) {
+    current_canvas_->drawColor(*clear_color);
+  } else if (clear_color && needs_save_layer &&
+             *clear_color != SkColors::kTransparent) {
+    current_canvas_->drawColor(*clear_color);
+  }
+#else
   if (quad->ShouldDrawWithBlending()) {
     auto paint = params->paint(nullptr);
     // TODO(penghuang): saveLayer() is expensive, try to avoid it as much as
@@ -2588,6 +2672,7 @@ void SkiaRenderer::DrawPaintOpBuffer(
 
   if (clear_color)
     current_canvas_->drawColor(*clear_color);
+#endif  // BUILDFLAG(IS_COBALT)
 
   float scale_x = params->rect.width() / quad->tex_coord_rect.width();
   float scale_y = params->rect.height() / quad->tex_coord_rect.height();
@@ -2597,8 +2682,16 @@ void SkiaRenderer::DrawPaintOpBuffer(
   float offset_y =
       params->visible_rect.y() - params->vis_tex_coords.y() * scale_y;
 
+#if BUILDFLAG(IS_COBALT)
+  SkMatrix tile_to_device = current_canvas_->getTotalMatrix();
+  tile_to_device.preTranslate(offset_x, offset_y);
+  tile_to_device.preScale(scale_x, scale_y);
+  SnapToIntegerTranslation(quad->texture_size, &tile_to_device);
+  current_canvas_->setMatrix(tile_to_device);
+#else
   current_canvas_->translate(offset_x, offset_y);
   current_canvas_->scale(scale_x, scale_y);
+#endif  // BUILDFLAG(IS_COBALT)
 
   cc::PlaybackParams playback_params(nullptr, SkM44());
   buffer->Playback(current_canvas_, playback_params);
@@ -2862,8 +2955,12 @@ void SkiaRenderer::DrawTileDrawQuad(const TileDrawQuad* quad,
   // to an offscreen texture first, and then blend it with content behind the
   // tile. Since a tile could be used cross frames, so it would better to not
   // use raw draw.
+#if BUILDFLAG(IS_COBALT)
+  bool raw_draw_if_possible = is_using_raw_draw_ && !rpdq_params;
+#else
   bool raw_draw_if_possible =
       is_using_raw_draw_ && !quad->ShouldDrawWithBlending();
+#endif  // BUILDFLAG(IS_COBALT)
   ScopedSkImageBuilder builder(
       this, quad->resource_id, /*maybe_concurrent_reads=*/false,
       kPremul_SkAlphaType,
@@ -2881,7 +2978,12 @@ void SkiaRenderer::DrawTileDrawQuad(const TileDrawQuad* quad,
   if (using_raw_draw) {
     DCHECK(!rpdq_params);
     DrawPaintOpBuffer(builder.paint_op_buffer(), builder.clear_color(), quad,
-                      params);
+                      params
+#if BUILDFLAG(IS_COBALT)
+                      ,
+                      builder.needs_backdrop_isolation()
+#endif  // BUILDFLAG(IS_COBALT)
+    );
     return;
   }
 

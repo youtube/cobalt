@@ -19,6 +19,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
+#include "build/build_config.h"
 #include "cc/paint/decoded_draw_image.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/paint/draw_looper.h"
@@ -2397,6 +2398,39 @@ TEST(PaintOpSerializationTest, Preamble) {
           // End restore:
           PaintOpEq<RestoreOp>())));
 }
+
+#if BUILDFLAG(IS_COBALT)
+TEST(PaintOpSerializationTest, PreambleSkipTransparentClear) {
+  PaintOpBuffer buffer;
+  buffer.push<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver);
+
+  // Full raster omits the pre-clip transparent kSrc clear.
+  PaintOpBufferSerializer::Preamble full;
+  full.content_size = gfx::Size(100, 100);
+  full.full_raster_rect = gfx::Rect(100, 100);
+  full.playback_rect = full.full_raster_rect;
+  full.requires_clear = true;
+  full.skip_transparent_clear = true;
+  EXPECT_THAT(
+      SerializeAndDeserialize(buffer, &full),
+      Pointee(ElementsAre(
+          PaintOpEq<SaveOp>(), PaintOpIs<ClipRectOp>(),
+          PaintOpEq<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver),
+          PaintOpEq<RestoreOp>())));
+
+  // Partial raster also omits the post-clip transparent kSrc clear.
+  PaintOpBufferSerializer::Preamble partial = full;
+  partial.playback_rect = gfx::Rect(10, 10, 20, 20);
+  EXPECT_THAT(
+      SerializeAndDeserialize(buffer, &partial),
+      Pointee(ElementsAre(
+          PaintOpEq<SaveOp>(),
+          PaintOpEq<ClipRectOp>(RectToSkRect(partial.playback_rect),
+                                SkClipOp::kIntersect, /*antialias=*/false),
+          PaintOpEq<DrawColorOp>(SkColors::kBlue, SkBlendMode::kSrcOver),
+          PaintOpEq<RestoreOp>())));
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 TEST(PaintOpSerializationTest,
      ConvertToDrawSlugWhenSerializationAndRasterization) {

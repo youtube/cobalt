@@ -7,6 +7,7 @@
 
 #include <utility>
 
+#include "build/build_config.h"
 #include "cc/paint/deferred_paint_record.h"
 #include "cc/paint/paint_export.h"
 #include "cc/paint/paint_image.h"
@@ -36,6 +37,10 @@ class CC_PAINT_EXPORT PaintImageBuilder {
   PaintImageBuilder(PaintImageBuilder&& other);
   PaintImageBuilder& operator=(PaintImageBuilder&& other);
   ~PaintImageBuilder();
+
+#if BUILDFLAG(IS_COBALT)
+  static PaintImage WrapTextureImage(sk_sp<SkImage> sk_image);
+#endif  // BUILDFLAG(IS_COBALT)
 
   PaintImageBuilder&& set_id(PaintImage::Id id) {
     paint_image_.id_ = id;

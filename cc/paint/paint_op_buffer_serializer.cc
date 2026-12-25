@@ -154,7 +154,11 @@ void PaintOpBufferSerializer::SerializePreamble(SkCanvas* canvas,
   bool is_partial_raster = preamble.full_raster_rect != preamble.playback_rect;
   if (!preamble.requires_clear) {
     ClearForOpaqueRaster(canvas, preamble, params);
-  } else if (!is_partial_raster) {
+  } else if (!is_partial_raster
+#if BUILDFLAG(IS_COBALT)
+             && !preamble.skip_transparent_clear
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     // If rastering the entire tile, clear to transparent pre-clip.  This is so
     // that any external texels outside of the playback rect also get cleared.
     // There's not enough information at this point to know if this texture is
@@ -190,7 +194,11 @@ void PaintOpBufferSerializer::SerializePreamble(SkCanvas* canvas,
   // If tile is transparent and this is partial raster, just clear the
   // section that is being rastered.  If this is opaque, trust the raster
   // to write all the pixels inside of the full_raster_rect.
-  if (preamble.requires_clear && is_partial_raster) {
+  if (preamble.requires_clear && is_partial_raster
+#if BUILDFLAG(IS_COBALT)
+      && !preamble.skip_transparent_clear
+#endif  // BUILDFLAG(IS_COBALT)
+  ) {
     DrawColorOp clear_op(SkColors::kTransparent, SkBlendMode::kSrc);
     SerializeOp(canvas, clear_op, nullptr, params);
   }

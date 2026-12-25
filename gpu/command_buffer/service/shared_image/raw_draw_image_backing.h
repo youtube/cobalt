@@ -10,6 +10,7 @@
 #include "base/functional/callback.h"
 #include "base/thread_annotations.h"
 #include "base/threading/thread_checker.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_op_buffer.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_backing.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -20,7 +21,8 @@ class GrPromiseImageTexture;
 
 namespace gpu {
 
-class RawDrawImageBacking : public ClearTrackingSharedImageBacking {
+class GPU_GLES2_EXPORT RawDrawImageBacking
+    : public ClearTrackingSharedImageBacking {
  public:
   RawDrawImageBacking(const Mailbox& mailbox,
                       viz::SharedImageFormat format,
@@ -35,6 +37,13 @@ class RawDrawImageBacking : public ClearTrackingSharedImageBacking {
   // SharedImageBacking implementation.
   SharedImageBackingType GetType() const override;
   void Update(std::unique_ptr<gfx::GpuFence> in_fence) override;
+#if BUILDFLAG(IS_COBALT)
+  // Returns true if replaying |buffer| directly onto a non-empty canvas
+  // without an enclosing saveLayer can produce different results from
+  // compositing an isolated tile texture with kSrcOver (e.g. non-kSrcOver
+  // blend modes or backdrop filters at save-layer depth 0).
+  static bool NeedsBackdropIsolation(const cc::PaintOpBuffer& buffer);
+#endif  // BUILDFLAG(IS_COBALT)
 
  protected:
   std::unique_ptr<RasterImageRepresentation> ProduceRaster(
@@ -62,7 +71,12 @@ class RawDrawImageBacking : public ClearTrackingSharedImageBacking {
       bool visible);
   void EndRasterWriteAccess(base::OnceClosure callback);
   cc::PaintOpBuffer* BeginRasterReadAccess(
-      std::optional<SkColor4f>& clear_color);
+      std::optional<SkColor4f>& clear_color
+#if BUILDFLAG(IS_COBALT)
+      ,
+      bool* needs_backdrop_isolation
+#endif  // BUILDFLAG(IS_COBALT)
+  );
   sk_sp<GrPromiseImageTexture> BeginSkiaReadAccess();
   void EndReadAccess();
 
@@ -81,6 +95,12 @@ class RawDrawImageBacking : public ClearTrackingSharedImageBacking {
 
   bool is_write_ GUARDED_BY(lock_) = false;
   int read_count_ GUARDED_BY(lock_) = 0;
+#if BUILDFLAG(IS_COBALT)
+  bool needs_backdrop_isolation_ GUARDED_BY(lock_) = false;
+  // True when the tile has to be rastered to |backend_texture_| instead of
+  // being replayed onto the display surface.
+  bool cache_as_texture_ GUARDED_BY(lock_) = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   THREAD_CHECKER(thread_checker_);
 };
