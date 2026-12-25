@@ -19,18 +19,13 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <functional>
-#include <list>
 
-#include "build/build_config.h"
-#include "build/buildflag.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/video_render_algorithm_android.h"
-#include "starboard/android/shared/video_surface_texture_bridge.h"
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
@@ -43,7 +38,6 @@
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
 #include "starboard/shared/starboard/experimental_features.h"
-#include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
@@ -52,7 +46,6 @@
 namespace starboard {
 namespace {
 
-using jni_zero::AttachCurrentThread;
 using jni_zero::JavaRef;
 using std::placeholders::_1;
 using std::placeholders::_2;
@@ -108,15 +101,10 @@ class VideoFrameImpl final : public VideoFrame {
   const VideoFrameReleaseCallback release_callback_;
 };
 
-const int64_t kInitialPrerollTimeout = 250'000;                  // 250ms
-const int64_t kNeedMoreInputCheckIntervalInTunnelMode = 50'000;  // 50ms
+const int64_t kInitialPrerollTimeout = 250'000;  // 250ms
 
 const int kInitialPrerollFrameCount = 8;
 const int kNonInitialPrerollFrameCount = 1;
-// According to b/487397946#comment3, after the first non-DECODE_ONLY frame is
-// rendered, the rest of the playback should play without frame drops. So,
-// tunnel mode prerolling only needs 1 frame.
-const int kTunnelModePrerollFrameCount = 1;
 // The maximum number of pending inputs allowed in the decoder queue.
 // This value should be large enough to provide a buffer safety cushion that
 // helps survive V8 JavaScript main-thread congestion without video starvation,
@@ -197,47 +185,7 @@ int GuesstimateVideoFps(
          kFpsMinDifference;
 }
 
-bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
-#if !BUILDFLAG(IS_STARBOARD)
-  // ExoPlayer renders to the same video surface, but doesn't show it again
-  // after a decoder hid it on teardown.
-  return android_get_device_api_level() >= 34 &&
-         features::FeatureList::IsEnabled(
-             features::kApplyTransactionToFrameOnSurfaceCleanup) &&
-         !features::FeatureList::IsEnabled(features::kEnableExoPlayer);
-#else
-  return false;
-#endif
-}
-
 }  // namespace
-
-// TODO: Merge this with VideoFrameTracker, maybe?
-class VideoRenderAlgorithmTunneled : public VideoRenderAlgorithm {
- public:
-  explicit VideoRenderAlgorithmTunneled(VideoFrameTracker* frame_tracker)
-      : frame_tracker_(frame_tracker) {
-    SB_DCHECK(frame_tracker_);
-  }
-
-  void Render(MediaTimeProvider* media_time_provider,
-              std::list<scoped_refptr<VideoFrame>>* frames,
-              VideoRendererSink::DrawFrameCB draw_frame_cb) override {
-    // Clear output frames.
-    while (!frames->empty() && !frames->front()->is_end_of_stream()) {
-      frames->pop_front();
-    }
-  }
-  void Seek(int64_t seek_to_time) override {
-    frame_tracker_->Seek(seek_to_time);
-  }
-  int GetDroppedFrames() override {
-    return frame_tracker_->UpdateAndGetDroppedFrames();
-  }
-
- private:
-  VideoFrameTracker* frame_tracker_;
-};
 
 class MediaCodecVideoDecoder::Sink : public VideoRendererSink {
  public:
@@ -282,35 +230,6 @@ class MediaCodecVideoDecoder::Sink : public VideoRendererSink {
   PlaybackRateChangedCB playback_rate_changed_cb_;
   RenderCB render_cb_;
   bool rendered_;
-};
-
-class MediaCodecVideoDecoder::VideoSurfaceHolderAdapter : public VideoSurface {
- public:
-  explicit VideoSurfaceHolderAdapter(MediaCodecVideoDecoder* decoder)
-      : decoder_(decoder) {
-    SB_DCHECK(decoder_);
-  }
-
-  jni_zero::ScopedJavaLocalRef<jobject> Acquire() override {
-    return decoder_->AcquireVideoSurface();
-  }
-  void Release() override { decoder_->ReleaseVideoSurface(); }
-  bool IsHeldByAnotherHolder() const override {
-    return decoder_->IsVideoSurfaceHeldByAnotherHolder();
-  }
-  void CleanUp(SbDecodeTargetGraphicsContextProvider* gpu_provider) override {
-    decoder_->CleanUpVideoSurface(gpu_provider);
-  }
-  void Reset() override { decoder_->ResetVideoSurface(); }
-  void SetVisible(bool visible) override {
-    decoder_->SetVideoSurfaceVisible(visible);
-  }
-  void ShowWithNextFrame() override {
-    decoder_->ShowVideoSurfaceWithNextFrame();
-  }
-
- private:
-  MediaCodecVideoDecoder* const decoder_;
 };
 
 NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>>
@@ -382,8 +301,6 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       video_codec_(stream_config.video_stream_info.codec),
       drm_system_(static_cast<DrmSystem*>(stream_config.drm_system)),
       output_mode_(stream_config.output_mode),
-      decode_target_graphics_context_provider_(
-          stream_config.decode_target_graphics_context_provider),
       max_video_size_(GetLowestResolution(
           ParseMaxResolution(stream_config.max_video_capabilities,
                              "max_video_capabilities",
@@ -397,11 +314,6 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       tunnel_mode_audio_session_id_(tunnel_mode_config.audio_session_id),
       max_video_input_size_(pipeline_config.max_input_size),
       use_dual_threads_(pipeline_config.use_dual_threads),
-      surface_view_(stream_config.surface_view
-                        ? jni_zero::ScopedJavaGlobalRef<jobject>(
-                              jni_zero::AttachCurrentThread(),
-                              static_cast<jobject>(stream_config.surface_view))
-                        : nullptr),
       enable_flush_during_seek_(pipeline_config.enable_flush_during_seek),
       reset_delay_usec_(android_get_device_api_level() < 34
                             ? platform_options.reset_delay_usec
@@ -435,20 +347,14 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
               kMediaEnableCodecThreadImprovements)),
       enable_ndk_video_(
           pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
-      decoder_improvements_flags_(GetAndroidVideoDecoderImprovementsFlags(
-          pipeline_config.experimental_features)),
-      apply_transaction_to_frame_on_surface_cleanup_(
-          output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
-          ShouldApplyTransactionToFrameOnSurfaceCleanup()),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
+      decode_target_manager_(
+          output_mode_ == kSbPlayerOutputModeDecodeToTexture
+              ? std::make_unique<DecodeTargetManager>(
+                    stream_config.decode_target_graphics_context_provider)
+              : nullptr),
       media_codec_factory_(std::move(media_codec_factory)),
-      video_surface_holder_adapter_(
-          video_surface ? nullptr
-                        : std::make_unique<VideoSurfaceHolderAdapter>(this)),
-      video_surface_(video_surface ? video_surface
-                                   : video_surface_holder_adapter_.get()),
-      has_new_texture_available_(false),
       stream_info_(stream_config.video_stream_info),
       initial_number_of_preroll_frames_(
           pipeline_config.experimental_features
@@ -466,13 +372,28 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                        .Get(kMediaVideoCodecCreationRetryDelayMs)
                        .value_or(0)) *
           1'000LL),
-      surface_texture_bridge_(
-          output_mode_ == kSbPlayerOutputModeDecodeToTexture
-              ? std::make_unique<VideoSurfaceTextureBridge>(this)
-              : nullptr) {
+      video_surface_controller_(
+          job_queue,
+          video_surface,
+          VideoSurfaceController::Config{
+              /*output_mode=*/stream_config.output_mode,
+              /*surface_view=*/stream_config.surface_view,
+              /*decode_target_graphics_context_provider=*/
+              stream_config.decode_target_graphics_context_provider,
+              /*is_tunnel_mode=*/
+              tunnel_mode_config.audio_session_id.has_value(),
+              /*guard_surface_reset_and_cleanup=*/
+              IsAndroidVideoDecoderImprovementEnabled(
+                  GetAndroidVideoDecoderImprovementsFlags(
+                      pipeline_config.experimental_features),
+                  android_video_decoder_improvements::
+                      kGuardSurfaceResetAndCleanupByOwnership)},
+          [this] {
+            CancelPendingCodecCreationRetry();
+            TeardownCodec();
+          }) {
   SB_CHECK(error_message);
   SB_CHECK(media_codec_factory_);
-  SB_CHECK(video_surface_);
 
   if (tunnel_mode_config.force_secure_pipeline) {
     SB_DCHECK(tunnel_mode_audio_session_id_);
@@ -495,6 +416,18 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
   if (is_video_frame_tracker_enabled_) {
     video_frame_tracker_ = std::make_unique<VideoFrameTracker>(
         kVideoFrameTrackerCapacity, ignore_stale_rendered_frames_after_seek_);
+  }
+
+  if (tunnel_mode_audio_session_id_) {
+    tunnel_mode_preroll_controller_ =
+        std::make_unique<TunnelModePrerollController>(
+            job_queue, video_frame_tracker_.get(), kMaxPendingInputsSize,
+            [this]() -> std::optional<size_t> {
+              if (!media_decoder_) {
+                return std::nullopt;
+              }
+              return media_decoder_->GetNumberOfPendingInputs();
+            });
   }
 
   if (require_software_codec_) {
@@ -537,38 +470,21 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(initialize_video_codec_with_color_metadata_)
                << ", start_preroll_deadline_at_codec_creation="
                << ToString(start_preroll_deadline_at_codec_creation_)
-               << ", decoder_improvements_flags=" << decoder_improvements_flags_
+               << ", decoder_improvements_flags="
+               << GetAndroidVideoDecoderImprovementsFlags(
+                      pipeline_config.experimental_features)
                << ", apply_transaction_to_frame_on_surface_cleanup="
-               << ToString(apply_transaction_to_frame_on_surface_cleanup_)
+               << ToString(video_surface_controller_
+                               .apply_transaction_to_frame_on_surface_cleanup())
                << ", codec_creation_retries=" << max_codec_creation_retries_
                << ", codec_creation_retry_base_delay_ms="
                << codec_creation_retry_base_delay_us_ / 1'000;
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
-  MaybeHideVideoSurfaceOnTeardown();
+  video_surface_controller_.MaybeHideOnTeardown();
   TeardownCodec();
-
-  const bool guard_surface_reset_and_cleanup =
-      IsAndroidVideoDecoderImprovementEnabled(
-          decoder_improvements_flags_,
-          android_video_decoder_improvements::
-              kGuardSurfaceResetAndCleanupByOwnership);
-  const bool should_reset_or_clean_up_surface =
-      !guard_surface_reset_and_cleanup ||
-      (needs_surface_reset_or_cleanup_ &&
-       (surface_view_ || IsVideoSurfaceAvailable()));
-  if (should_reset_or_clean_up_surface) {
-    // The video surface must be reset after tunnel mode playbacks. This
-    // prevents video distortion on some platforms. For details, see
-    // http://b/182610842.
-    if (tunnel_mode_audio_session_id_.has_value()) {
-      video_surface_->Reset();
-    } else if (output_mode_ == kSbPlayerOutputModePunchOut &&
-               !apply_transaction_to_frame_on_surface_cleanup_) {
-      video_surface_->CleanUp(decode_target_graphics_context_provider_);
-    }
-  }
+  video_surface_controller_.CleanUpOnDestroy();
 }
 
 scoped_refptr<VideoRendererSink> MediaCodecVideoDecoder::GetSink() {
@@ -581,12 +497,11 @@ scoped_refptr<VideoRendererSink> MediaCodecVideoDecoder::GetSink() {
 
 std::unique_ptr<VideoRenderAlgorithm>
 MediaCodecVideoDecoder::GetRenderAlgorithm() {
-  if (!tunnel_mode_audio_session_id_) {
+  if (!tunnel_mode_preroll_controller_) {
     return std::make_unique<VideoRenderAlgorithmAndroid>(
         this, video_frame_tracker_.get());
   }
-  return std::make_unique<VideoRenderAlgorithmTunneled>(
-      video_frame_tracker_.get());
+  return tunnel_mode_preroll_controller_->CreateRenderAlgorithm();
 }
 
 void MediaCodecVideoDecoder::Initialize(
@@ -600,6 +515,9 @@ void MediaCodecVideoDecoder::Initialize(
 
   decoder_status_cb_ = decoder_status_cb;
   error_cb_ = error_cb;
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->SetDecoderStatusCB(decoder_status_cb);
+  }
 
   // There's a race condition when suspending the app. If surface view is
   // destroyed before this function is called, |media_decoder_| could be null
@@ -857,111 +775,15 @@ void MediaCodecVideoDecoder::Reset() {
 }
 
 void MediaCodecVideoDecoder::ResetForTeardown() {
-  MaybeHideVideoSurfaceOnTeardown();
+  video_surface_controller_.MaybeHideOnTeardown();
   ResetInternal(skip_flush_on_decoder_teardown_);
 }
 
 // When in decode-to-texture mode, this returns the current decoded video frame.
 SbDecodeTarget MediaCodecVideoDecoder::GetCurrentDecodeTarget() {
   SB_DCHECK_EQ(output_mode_, kSbPlayerOutputModeDecodeToTexture);
-  // We must take a lock here since this function can be called from a separate
-  // thread.
-  std::lock_guard lock(decode_target_mutex_);
-  if (decode_target_ != nullptr) {
-    bool has_new_texture = has_new_texture_available_.exchange(false);
-    if (has_new_texture) {
-      VideoSurfaceTextureBridge::UpdateTexImage(
-          AttachCurrentThread(), decode_target_->surface_texture());
-      UpdateDecodeTargetSizeAndContentRegion_Locked();
-
-      if (!first_texture_received_) {
-        first_texture_received_ = true;
-      }
-    }
-
-    if (first_texture_received_) {
-      decode_target_->AddRef();
-      return decode_target_;
-    }
-  }
-  return kSbDecodeTargetInvalid;
-}
-
-void MediaCodecVideoDecoder::UpdateDecodeTargetSizeAndContentRegion_Locked() {
-  SB_DCHECK(!frame_sizes_.empty());
-
-  JNIEnv* env = AttachCurrentThread();
-
-  while (!frame_sizes_.empty()) {
-    const auto& frame_size = frame_sizes_.front();
-    if (frame_size.has_crop_values) {
-      auto matrix4x4 = VideoSurfaceTextureBridge::GetTransformMatrix(
-          env, decode_target_->surface_texture());
-      auto [content_region, coded_size] =
-          GetDecodeTargetGeometryFromMatrix(matrix4x4, frame_size.display_size);
-
-      decode_target_->set_dimension(coded_size);
-      decode_target_->set_content_region(content_region);
-
-      // Now we have two crop rectangles, one from the MediaFormat, one from the
-      // transform of the surface texture.  Their sizes should match.
-      // Note that we cannot compare individual corners directly, as the values
-      // retrieving from the surface texture can be flipped.
-      int content_region_width =
-          std::abs(content_region.left - content_region.right);
-      int content_region_height =
-          std::abs(content_region.bottom - content_region.top);
-      // Using 2 as epsilon, as the texture may get clipped by one pixel from
-      // each side.
-      const auto display_size = frame_size.display_size;
-      bool are_crop_values_matching =
-          std::abs(content_region_width - display_size.width) <= 2 &&
-          std::abs(content_region_height - display_size.height) <= 2;
-      if (are_crop_values_matching) {
-        return;
-      }
-
-#if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-      // If we failed to find any matching clip regions, the crop values
-      // returned from the platform may be inconsistent.
-      // Crash in non-gold mode, and fallback to the old logic in gold mode to
-      // avoid terminating the app in production.
-      SB_LOG_IF(WARNING, frame_sizes_.size() <= 1)
-          << frame_size << " - (" << content_region.left << ", "
-          << content_region.top << ", " << content_region.right << ", "
-          << content_region.bottom << ")";
-#endif  // !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
-    } else {
-      SB_LOG(WARNING) << "Crop values not set.";
-    }
-
-    if (frame_sizes_.size() == 1) {
-      SB_LOG(WARNING) << "Setting content region frame width/height failed,"
-                      << " fallback to the legacy logic.";
-      break;
-    }
-
-    frame_sizes_.erase(frame_sizes_.begin());
-  }
-
-  SB_DCHECK(!frame_sizes_.empty());
-  if (frame_sizes_.empty()) {
-    // This should never happen.  Appending a default value so it aligns to the
-    // legacy behavior, where a single value (instead of an std::vector<>) is
-    // used.
-    frame_sizes_.resize(1);
-  }
-
-  // The legacy logic works when the crop rectangle has the same aspect ratio as
-  // the video texture, which is true for most of the playbacks.
-  // Leaving the legacy logic in place in case the new logic above doesn't work
-  // on some devices, so at least the majority of playbacks still work.
-  auto matrix4x4 = VideoSurfaceTextureBridge::GetTransformMatrix(
-      env, decode_target_->surface_texture());
-  auto [content_region, coded_size] = GetDecodeTargetGeometryFromMatrix(
-      matrix4x4, frame_sizes_.back().display_size);
-  decode_target_->set_dimension(coded_size);
-  decode_target_->set_content_region(content_region);
+  SB_DCHECK(decode_target_manager_);
+  return decode_target_manager_->GetCurrentDecodeTarget();
 }
 
 void MediaCodecVideoDecoder::SetPlaybackRate(double playback_rate) {
@@ -973,10 +795,6 @@ void MediaCodecVideoDecoder::SetPlaybackRate(double playback_rate) {
   if (media_decoder_) {
     media_decoder_->SetPlaybackRate(playback_rate);
   }
-}
-
-void MediaCodecVideoDecoder::OnFrameAvailable() {
-  has_new_texture_available_.store(true);
 }
 
 Result<MediaCodecVideoDecoder::CodecInitStatus>
@@ -1000,7 +818,7 @@ MediaCodecVideoDecoder::InitializeCodec(
   if (result) {
     codec_creation_retry_attempts_ = 0;
     // The codec now holds the surface; drop the reference kept for a retry.
-    j_acquired_video_surface_.Reset();
+    video_surface_controller_.DropRetainedSurface();
     return CodecInitStatus::kCreated;
   }
   if (codec_creation_retry_attempts_ >= max_codec_creation_retries_) {
@@ -1011,10 +829,7 @@ MediaCodecVideoDecoder::InitializeCodec(
   // retry: this decoder stays the holder of the global video surface, so
   // another player can't take it in the meantime and OnSurfaceDestroyed()
   // still cancels the retry on suspend.
-  if (output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
-      !j_acquired_video_surface_) {
-    j_acquired_video_surface_.Reset(*j_output_surface);
-  }
+  video_surface_controller_.RetainSurfaceForRetry(*j_output_surface);
   ++codec_creation_retry_attempts_;
   const int64_t delay_us =
       codec_creation_retry_attempts_ * codec_creation_retry_base_delay_us_;
@@ -1040,70 +855,19 @@ MediaCodecVideoDecoder::PrepareOutputSurface() {
   // mode, create a surface from a new texture target and use that as the
   // output surface. On a codec creation retry, reuse the surface prepared by
   // the failed attempt.
-  JNIEnv* env = AttachCurrentThread();
   jni_zero::ScopedJavaLocalRef<jobject> j_output_surface;
   switch (output_mode_) {
     case kSbPlayerOutputModePunchOut: {
-      if (surface_view_) {
-        j_output_surface = surface_view_.AsLocalRef(env);
-      } else if (j_acquired_video_surface_) {
-        j_output_surface = j_acquired_video_surface_.AsLocalRef(env);
-      } else {
-        j_output_surface = video_surface_->Acquire();
-        if (j_output_surface) {
-          // The acquired surface is alive, even if a previous one was
-          // destroyed. Note that |surface_destroy_mutex_| must not be held
-          // while acquiring the video surface mutex, see
-          // JNI_VideoSurfaceView_OnVideoSurfaceChanged().
-          std::lock_guard lock(surface_destroy_mutex_);
-          surface_destroyed_ = false;
-        }
-      }
-      if (j_output_surface) {
-        owns_video_surface_ = true;
-        needs_surface_reset_or_cleanup_ = true;
-      }
+      j_output_surface = video_surface_controller_.AcquireOutputSurface();
     } break;
     case kSbPlayerOutputModeDecodeToTexture: {
-      // A decode target kept from a failed attempt only exists with codec
-      // creation retries enabled.
-      if (max_codec_creation_retries_ > 0) {
-        std::lock_guard lock(decode_target_mutex_);
-        if (decode_target_) {
-          j_output_surface = jni_zero::ScopedJavaLocalRef<jobject>(
-              env, decode_target_->surface());
-          break;
-        }
+      SB_DCHECK(decode_target_manager_);
+      auto result = decode_target_manager_->AcquireOutputSurface(
+          /*reuse_existing=*/max_codec_creation_retries_ > 0);
+      if (!result) {
+        return Unexpected(std::move(result).error());
       }
-      // A width and height of (0, 0) is provided here because Android doesn't
-      // actually allocate any memory into the texture at this time.  That is
-      // done behind the scenes, the acquired texture is not actually backed
-      // by texture data until UpdateTexImage() is called on it.
-      if (!decode_target_graphics_context_provider_) {
-        return Failure("Invalid decode target graphics context provider.");
-      }
-      scoped_refptr<DecodeTarget> decode_target =
-          DecodeTarget::Create(decode_target_graphics_context_provider_);
-      if (!SbDecodeTargetIsValid(decode_target.get())) {
-        // Either the provider is unusable or the GLES context runner could
-        // not run the creation closure (b/565889635). Fail the codec
-        // initialization; the player reports a decode error and the web app
-        // can retry.
-        return Failure("Could not acquire a decode target from provider.");
-      }
-      j_output_surface =
-          jni_zero::ScopedJavaLocalRef<jobject>(env, decode_target->surface());
-
-      surface_texture_bridge_->SetOnFrameAvailableListener(
-          env, decode_target->surface_texture());
-
-      std::lock_guard lock(decode_target_mutex_);
-      SB_CHECK(!decode_target_);
-      // Transfer the reference into the raw `decode_target_` pointer. Starboard
-      // keeps this initial ownership so that handing out references to
-      // Chromium (GetCurrentDecodeTarget()) cannot delete the texture
-      // prematurely during TeardownCodec().
-      decode_target.swap(&decode_target_);
+      j_output_surface = std::move(*result);
     } break;
     case kSbPlayerOutputModeInvalid: {
       SB_NOTREACHED();
@@ -1238,45 +1002,13 @@ void MediaCodecVideoDecoder::NotifyNeedMoreInputForPendingRetry() {
 
 void MediaCodecVideoDecoder::TeardownCodec() {
   SB_CHECK(BelongsToCurrentThread());
-  if (owns_video_surface_) {
-    video_surface_->Release();
-    owns_video_surface_ = false;
-  }
-  // Reset even when the surface is no longer owned, e.g. after
-  // OnSurfaceDestroyed().
-  j_acquired_video_surface_.Reset();
+  video_surface_controller_.ReleaseOnCodecTeardown();
   media_decoder_.reset();
   color_metadata_ = std::nullopt;
   initial_preroll_deadline_us_.reset();
 
-  SbDecodeTarget decode_target_to_release = kSbDecodeTargetInvalid;
-  {
-    std::lock_guard lock(decode_target_mutex_);
-    if (decode_target_ != nullptr) {
-      // Remove OnFrameAvailableListener to make sure the callback
-      // would not be called.
-      JNIEnv* env = AttachCurrentThread();
-      surface_texture_bridge_->RemoveOnFrameAvailableListener(
-          env, decode_target_->surface_texture());
-
-      decode_target_to_release = decode_target_;
-      decode_target_ = nullptr;
-      first_texture_received_ = false;
-      has_new_texture_available_.store(false);
-    } else {
-      // If |decode_target_| is not created, |first_texture_received_| and
-      // |has_new_texture_available_| should always be false.
-      SB_DCHECK(!first_texture_received_);
-      SB_DCHECK(!has_new_texture_available_.load());
-    }
-  }
-  // Release SbDecodeTarget on renderer thread. As |decode_target_mutex_| may
-  // be required in renderer thread, SbDecodeTargetReleaseInGlesContext() must
-  // be called when |decode_target_mutex_| is not locked, or we may get
-  // deadlock.
-  if (SbDecodeTargetIsValid(decode_target_to_release)) {
-    SbDecodeTargetReleaseInGlesContext(decode_target_graphics_context_provider_,
-                                       decode_target_to_release);
+  if (decode_target_manager_) {
+    decode_target_manager_->Release();
   }
 }
 
@@ -1305,25 +1037,12 @@ void MediaCodecVideoDecoder::WriteInputBuffersInternal(
   if (media_decoder_->GetNumberOfPendingInputs() <
       static_cast<size_t>(kMaxPendingInputsSize)) {
     decoder_status_cb_(kNeedMoreInput, NULL);
-  } else if (tunnel_mode_audio_session_id_) {
-    // In tunnel mode playback when need data is not signaled above, it is
-    // possible that the VideoDecoder won't get a chance to send kNeedMoreInput
-    // to the renderer again.  Schedule a task to check back.
-    Schedule(
-        std::bind(&MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput,
-                  this),
-        kNeedMoreInputCheckIntervalInTunnelMode);
+  } else if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->ScheduleNeedMoreInputCheck();
   }
 
-  if (tunnel_mode_audio_session_id_ && tunnel_mode_prerolling_.load()) {
-    for (const auto& input_buffer : input_buffers) {
-      if (input_buffer->timestamp() >= video_frame_tracker_->seek_to_time()) {
-        tunnel_mode_prerolled_frames_++;
-      }
-    }
-    if (tunnel_mode_prerolled_frames_ >= kTunnelModePrerollFrameCount) {
-      TryToSignalPrerollForTunnelMode();
-    }
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->OnInputBuffersWritten(input_buffers);
   }
 }
 
@@ -1382,7 +1101,6 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
   SB_CHECK(media_codec_bridge);
   SB_DLOG(INFO) << "Output format changed, trying to dequeue again.";
 
-  std::lock_guard lock(decode_target_mutex_);
   std::optional<FrameSize> output_size = media_codec_bridge->GetOutputSize();
   if (!output_size) {
     SB_LOG(WARNING)
@@ -1394,7 +1112,9 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
   }
 
   // Record the latest dimensions of the decoded input.
-  frame_sizes_.push_back(*output_size);
+  if (decode_target_manager_) {
+    decode_target_manager_->RecordOutputSize(*output_size);
+  }
 
   if (tunnel_mode_audio_session_id_) {
     return;
@@ -1407,9 +1127,8 @@ void MediaCodecVideoDecoder::RefreshOutputFormat(
     output_format_ = std::nullopt;
     return;
   }
-  output_format_ =
-      VideoOutputFormat(video_codec_, frame_sizes_.back().display_size,
-                        color_metadata_.has_value());
+  output_format_ = VideoOutputFormat(video_codec_, output_size->display_size,
+                                     color_metadata_.has_value());
   first_output_format_changed_ = true;
   auto max_output_buffers =
       MaxMediaCodecOutputBuffersLookupTable::GetInstance()
@@ -1446,23 +1165,6 @@ bool MediaCodecVideoDecoder::IsBufferDecodeOnly(
   return input_buffer->timestamp() < video_frame_tracker_->seek_to_time();
 }
 
-void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
-  if (!tunnel_mode_first_frame_rendered_ ||
-      tunnel_mode_prerolled_frames_ < kTunnelModePrerollFrameCount) {
-    return;
-  }
-
-  if (tunnel_mode_prerolling_.exchange(false)) {
-    SB_LOG(INFO) << "Tunnel mode preroll finished.";
-    // TODO: Currently the decoder sends a dummy frame to the renderer to signal
-    //       preroll finish.  We should investigate a better way for prerolling
-    //       when the video is rendered directly by the decoder, maybe by always
-    //       sending placeholder frames.
-    decoder_status_cb_(kNeedMoreInput,
-                       new VideoFrame(video_frame_tracker_->seek_to_time()));
-  }
-}
-
 void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
   SB_DCHECK(is_video_frame_tracker_enabled_);
   SB_CHECK(video_frame_tracker_);
@@ -1471,48 +1173,14 @@ void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
 }
 
 void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {
-  SB_DCHECK(tunnel_mode_audio_session_id_);
-  if (apply_transaction_to_frame_on_surface_cleanup_) {
-    // A previous non-tunnel playback may have hidden the surface. The codec
-    // renders tunnel mode frames itself, so show the surface right away.
-    video_surface_->SetVisible(true);
-  }
-
-  tunnel_mode_first_frame_rendered_.store(true);
-  TryToSignalPrerollForTunnelMode();
-}
-
-void MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput() {
-  SB_CHECK(BelongsToCurrentThread());
-  SB_DCHECK(tunnel_mode_audio_session_id_);
-
-  // There's a race condition when suspending the app. If surface view is
-  // destroyed before this function is called, |media_decoder_| could be null
-  // here, in such case |media_decoder_| will be null.
-  if (!media_decoder_) {
-    SB_LOG(INFO) << "Trying to call OnTunnelModeCheckForNeedMoreInput() when"
-                 << " media_decoder_ is null.";
-    return;
-  }
-
-  if (media_decoder_->GetNumberOfPendingInputs() <
-      static_cast<size_t>(kMaxPendingInputsSize)) {
-    decoder_status_cb_(kNeedMoreInput, NULL);
-    return;
-  }
-
-  Schedule(std::bind(&MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput,
-                     this),
-           kNeedMoreInputCheckIntervalInTunnelMode);
+  SB_DCHECK(tunnel_mode_preroll_controller_);
+  video_surface_controller_.OnFirstTunnelFrameReady();
+  tunnel_mode_preroll_controller_->OnFirstFrameReady();
 }
 
 void MediaCodecVideoDecoder::OnVideoFrameRelease(bool rendered) {
-  // Check the const flag first to avoid an atomic exchange on every frame when
-  // the feature is disabled. This is called before the first frame is queued
-  // to the surface, so the surface is shown together with it.
-  if (rendered && apply_transaction_to_frame_on_surface_cleanup_ &&
-      !has_drawn_first_frame_.exchange(true)) {
-    video_surface_->ShowWithNextFrame();
+  if (rendered) {
+    video_surface_controller_.OnVideoFrameRendered();
   }
   if (output_format_) {
     --buffered_output_frames_;
@@ -1520,72 +1188,8 @@ void MediaCodecVideoDecoder::OnVideoFrameRelease(bool rendered) {
   }
 }
 
-void MediaCodecVideoDecoder::MaybeHideVideoSurfaceOnTeardown() {
-  SB_CHECK(BelongsToCurrentThread());
-  if (!apply_transaction_to_frame_on_surface_cleanup_ ||
-      tunnel_mode_audio_session_id_.has_value() ||
-      has_hidden_video_surface_on_teardown_) {
-    return;
-  }
-
-  // |owns_video_surface_| is cleared in OnSurfaceDestroyed(), so the surface is
-  // alive while it is set, even if it was acquired after a previous surface was
-  // destroyed.
-  bool should_hide_surface = owns_video_surface_;
-  if (!should_hide_surface && has_drawn_first_frame_.load()) {
-    // The decoder released the surface after rendering to it, e.g. on a seek
-    // with |enable_flush_during_seek_| disabled, so its last frame may still be
-    // displayed. Hide it, unless the surface has been destroyed since, or has
-    // been acquired by another decoder that may be rendering to it already.
-    // Note that |surface_destroy_mutex_| must not be held while acquiring the
-    // video surface mutex, see JNI_VideoSurfaceView_OnVideoSurfaceChanged().
-    {
-      std::lock_guard lock(surface_destroy_mutex_);
-      should_hide_surface = !surface_destroyed_;
-    }
-    should_hide_surface =
-        should_hide_surface && !video_surface_->IsHeldByAnotherHolder();
-  }
-  if (!should_hide_surface) {
-    return;
-  }
-
-  has_hidden_video_surface_on_teardown_ = true;
-  // Don't show the surface again if a frame is drawn after this.
-  has_drawn_first_frame_.store(true);
-  // Note that if the first frame is being drawn on the output thread right
-  // now, i.e. OnVideoFrameRelease() has just attached showing the surface to
-  // it, the surface is shown again when that frame is displayed, as
-  // SurfaceFlinger applies the change together with the frame, possibly after
-  // the change below. The surface then keeps displaying that frame until the
-  // next playback shows the surface together with its own first frame.
-  video_surface_->SetVisible(false);
-}
-
 void MediaCodecVideoDecoder::OnSurfaceDestroyed() {
-  if (!BelongsToCurrentThread()) {
-    // Wait until codec is stopped.
-    std::unique_lock lock(surface_destroy_mutex_);
-    surface_destroyed_ = false;
-    Schedule(std::bind(&MediaCodecVideoDecoder::OnSurfaceDestroyed, this));
-    surface_condition_variable_.wait_for(lock,
-                                         std::chrono::microseconds(1'000'000),
-                                         [this] { return surface_destroyed_; });
-    return;
-  }
-  // When this function is called, the decoder no longer owns the surface.
-  owns_video_surface_ = false;
-  needs_surface_reset_or_cleanup_ = false;
-  // A retry would fail without a surface; cancel it silently to keep the
-  // suspend behavior unchanged (no error is reported). TeardownCodec() below
-  // handles the case without a pending retry.
-  CancelPendingCodecCreationRetry();
-  TeardownCodec();
-  {
-    std::lock_guard lock(surface_destroy_mutex_);
-    surface_destroyed_ = true;
-  }
-  surface_condition_variable_.notify_one();
+  video_surface_controller_.OnSurfaceDestroyed();
 }
 
 void MediaCodecVideoDecoder::ReportError(SbPlayerError error,
@@ -1638,9 +1242,9 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   decoded_output_frames_ = 0;
   output_format_ = std::nullopt;
 
-  tunnel_mode_prerolling_.store(true);
-  tunnel_mode_first_frame_rendered_.store(false);
-  tunnel_mode_prerolled_frames_.store(0);
+  if (tunnel_mode_preroll_controller_) {
+    tunnel_mode_preroll_controller_->Reset();
+  }
   end_of_stream_written_ = false;
   pending_input_buffers_.clear();
   // Subsequent seeks start a new preroll cycle and should use a fresh
