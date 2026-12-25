@@ -121,6 +121,9 @@ class CORE_EXPORT CobaltFrameTiming final : public PerformanceEntry {
 
   const AtomicString& entryType() const override;
   PerformanceEntryType EntryTypeEnum() const override;
+  DOMHighResTimeStamp TimelineSortTime() const override {
+    return presentation_time_;
+  }
 
   uint32_t frameToken() const { return frame_token_; }
   DOMHighResTimeStamp presentationTime() const { return presentation_time_; }
