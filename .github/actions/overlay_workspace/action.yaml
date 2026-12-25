@@ -134,11 +134,14 @@ runs:
           # Avoid a pipe: under pipefail, git log's SIGPIPE after grep -q matches fails the check.
           if [ -n "${LOCAL_DIGEST}" ] && grep -Fxq -- "${LOCAL_DIGEST}" <(git log -n "${MAX_HISTORY_COMMITS}" --format=%s "${REF}" 2>/dev/null); then
             echo "Golden workspace for ${PLATFORM} on SSD is valid (${LOCAL_DIGEST:0:12})."
-            # Only replace a valid snapshot if DEPS changed and a newer one exists.
-            if cmp -s DEPS "${LOWER_DIR}/src/DEPS" || [ "${LOCAL_DIGEST}" = "${EXPECTED}" ]; then
+            # Reuse an older valid SSD snapshot only if DEPS matches AND the
+            # snapshot already contains cached hook outputs (.hooks_ran); otherwise
+            # upgrade once to EXPECTED so runners do not stay pinned on pre-hooks
+            # snapshots across pushes to main.
+            if [ "${LOCAL_DIGEST}" = "${EXPECTED}" ] || { cmp -s DEPS "${LOWER_DIR}/src/DEPS" && [ -f "${LOWER_DIR}/.hooks_ran" ]; }; then
               exit 0
             fi
-            echo "Notice: DEPS differs from the SSD snapshot; fetching latest (${EXPECTED:0:12})..."
+            echo "Notice: SSD snapshot differs from DEPS or predates cached runhooks; fetching latest (${EXPECTED:0:12})..."
           else
             echo "Notice: Golden workspace on SSD is stale or unverified; re-hydrating..."
             discard_lower
