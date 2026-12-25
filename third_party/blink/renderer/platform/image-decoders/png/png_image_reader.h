@@ -27,6 +27,7 @@
 #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_IMAGE_DECODERS_PNG_PNG_IMAGE_READER_H_
 
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/image-decoders/image_frame.h"
 #include "third_party/blink/renderer/platform/platform_export.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
@@ -79,6 +80,9 @@ class PLATFORM_EXPORT PNGImageReader final {
 
   // Returns false on a fatal error.
   bool Decode(SegmentReader&, wtf_size_t);
+#if BUILDFLAG(IS_COBALT)
+  bool DecodeCanceled() const { return decode_canceled_; }
+#endif  // BUILDFLAG(IS_COBALT)
   const FrameInfo& GetFrameInfo(wtf_size_t) const;
 
   // Number of complete frames parsed so far; includes frame 0 even if partial.
@@ -136,6 +140,10 @@ class PLATFORM_EXPORT PNGImageReader final {
   // chunk. Consecutive fcTLs is an error.
   bool fctl_needs_dat_chunk_;
   bool ignore_animation_;
+#if BUILDFLAG(IS_COBALT)
+  size_t cancel_slice_bytes_ = 0;
+  bool decode_canceled_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   std::unique_ptr<png_byte[]> interlace_buffer_;
 
@@ -149,9 +157,16 @@ class PLATFORM_EXPORT PNGImageReader final {
   FrameInfo new_frame_;
   Vector<FrameInfo, 1> frame_info_;
 
+#if BUILDFLAG(IS_COBALT)
+  wtf_size_t ProcessData(const FastSharedBufferReader&,
+                         wtf_size_t offset,
+                         wtf_size_t length,
+                         bool allow_cancel = false);
+#else
   wtf_size_t ProcessData(const FastSharedBufferReader&,
                          wtf_size_t offset,
                          wtf_size_t length);
+#endif  // BUILDFLAG(IS_COBALT)
   // Returns false on a fatal error.
   bool ParseSize(const FastSharedBufferReader&);
   // Returns false on an error.

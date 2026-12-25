@@ -39,6 +39,7 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/graphics/color_behavior.h"
 #include "third_party/blink/renderer/platform/graphics/image_orientation_enum.h"
 #include "third_party/blink/renderer/platform/graphics/paint/paint_image.h"
@@ -422,6 +423,10 @@ class PLATFORM_EXPORT ImageDecoder {
 
   bool Failed() const { return failed_; }
 
+#if BUILDFLAG(IS_COBALT)
+  bool DecodeCanceled() const { return decode_canceled_; }
+#endif  // BUILDFLAG(IS_COBALT)
+
   // Clears decoded pixel data from all frames except the provided frame. If
   // subsequent frames depend on this frame's required previous frame, then that
   // frame is also kept in cache to prevent re-decoding from the beginning.
@@ -586,6 +591,9 @@ class PLATFORM_EXPORT ImageDecoder {
   // decline to go down the YUV path.
   bool allow_decode_to_yuv_;
   std::unique_ptr<ImagePlanes> image_planes_;
+#if BUILDFLAG(IS_COBALT)
+  bool decode_canceled_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
  private:
   // Some code paths compute the size of the image as "width * height * 4 or 8"
