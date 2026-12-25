@@ -833,6 +833,12 @@ void Shell::LoadSplashScreenURL(SplashScreenPage page) {
     splash_screen_url =
         net::AppendQueryParameter(splash_screen_url, "force_image", "true");
   } else {
+    if (base::FeatureList::IsEnabled(
+            cobalt::features::kLimitVideoSplashScreenDecoderTo1080p) &&
+        splash_screen_url == GURL(switches::kSplashScreenURL)) {
+      splash_screen_url = net::AppendQueryParameter(
+          splash_screen_url, "limit_decoder_to_1080p", "true");
+    }
     // The page loads before its video shows anything, so the splash screen
     // starts when the video starts playing instead (see
     // OnSplashScreenLoadComplete()), if it's observed.
