@@ -83,8 +83,9 @@ class V8WasmEnv final : public WasmEnv {
     double RunF64(base::span<v8::Local<v8::Value>> args);
 
    private:
-    // Invokes `function_`, faulting on V8 exceptions. Callers must still check
-    // `env_` on return because an import may have faulted or destroyed the env.
+    // Invokes `function_`, faulting on V8 exceptions, except when V8 terminates
+    // execution on this thread. Callers must still check `env_` on return
+    // because an import may have faulted or destroyed the env.
     v8::MaybeLocal<v8::Value> Call(base::span<v8::Local<v8::Value>> args);
     void WrongResult();
 
@@ -97,10 +98,6 @@ class V8WasmEnv final : public WasmEnv {
     // mid-call.
     v8::Local<v8::Function> function_;
   };
-
-  // Error message recorded on a Wasm trap or export return-type mismatch; empty
-  // for other faults.
-  const std::string& trap_message() const { return trap_message_; }
 
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
@@ -119,7 +116,6 @@ class V8WasmEnv final : public WasmEnv {
   // re-querying V8.
   std::shared_ptr<v8::BackingStore> memory_store_;
   std::array<v8::Global<v8::Function>, kV8ExportNames.size()> exports_;
-  std::string trap_message_;
 };
 
 }  // namespace cobalt::wasm

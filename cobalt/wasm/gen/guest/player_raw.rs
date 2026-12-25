@@ -25,7 +25,7 @@ use crate::player::{
     CobaltPlayerAudioSample, CobaltPlayerDecoderState, CobaltPlayerError,
     CobaltPlayerExperimentalFeature, CobaltPlayerInfo, CobaltPlayerOutputMode,
     CobaltPlayerSampleSideData, CobaltPlayerSampleSideDataType, CobaltPlayerState,
-    CobaltPlayerVideoSample,
+    CobaltPlayerVideoSample, CobaltPlayerWriteResult,
 };
 use crate::wire::{assert_option_layout, assert_slice_layout};
 
@@ -97,6 +97,7 @@ const _: () = assert_option_layout::<CobaltPlayerSampleSideData<'_>>();
 const _: () = assert_slice_layout::<CobaltPlayerDecoderState>(&[]);
 const _: () = assert_slice_layout::<CobaltPlayerState>(&[]);
 const _: () = assert_slice_layout::<CobaltPlayerError>(&[]);
+const _: () = assert_slice_layout::<CobaltPlayerWriteResult>(&[]);
 const _: () = assert_slice_layout::<CobaltPlayerOutputMode>(&[]);
 const _: () = assert_slice_layout::<CobaltPlayerSampleSideDataType>(&[]);
 
@@ -133,11 +134,24 @@ unsafe extern "C" {
     #[link_name = "update_video_stream_info"]
     pub(crate) fn cobalt_player_update_video_stream_info(player: u32, stream_info: u32);
     #[link_name = "write_audio_samples"]
-    pub(crate) fn cobalt_player_write_audio_samples(player: u32, samples: u32, samples_count: u32);
+    pub(crate) fn cobalt_player_write_audio_samples(
+        player: u32,
+        samples: u32,
+        samples_count: u32,
+    ) -> u32;
     #[link_name = "write_video_samples"]
-    pub(crate) fn cobalt_player_write_video_samples(player: u32, samples: u32, samples_count: u32);
+    pub(crate) fn cobalt_player_write_video_samples(
+        player: u32,
+        samples: u32,
+        samples_count: u32,
+    ) -> u32;
     #[link_name = "write_end_of_stream"]
-    pub(crate) fn cobalt_player_write_end_of_stream(player: u32, media_type: u32);
+    pub(crate) fn cobalt_player_write_end_of_stream(player: u32, media_type: u32) -> u32;
+    #[link_name = "get_maximum_number_of_samples_per_write"]
+    pub(crate) fn cobalt_player_get_maximum_number_of_samples_per_write(
+        player: u32,
+        media_type: u32,
+    ) -> u32;
     #[link_name = "set_bounds"]
     pub(crate) fn cobalt_player_set_bounds(
         player: u32,

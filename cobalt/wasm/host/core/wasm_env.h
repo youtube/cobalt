@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -78,9 +79,9 @@ class WasmEnv {
 
   // In-place views into guest memory, valid only until the current import
   // returns (guest memory may relocate when guest code runs). Out-of-bounds
-  // accesses are guest bugs: they log an error, DCHECK, trigger Fault() and
-  // return nullptr or an empty view; callers must check is_dead() to
-  // distinguish a fault from a zero-length view. Alignment is DCHECK-only.
+  // accesses are guest bugs: they trigger Fault() and return nullptr or an
+  // empty view; callers must check is_dead() to distinguish a fault from a
+  // zero-length view. Alignment is DCHECK-only.
 
   template <typename T>
   T* GuestValue(uint32_t address) {
@@ -120,11 +121,15 @@ class WasmEnv {
 
   bool is_dead() const { return is_dead_; }
 
-  // Marks the instance dead, invalidates all WasmEnvPtrs, and posts a task to
-  // shut down and destroy resources. Safe to call during an import or export
-  // because it does not invoke engine or resource code synchronously. No-op if
-  // already dead.
-  void Fault();
+  // Reports a guest bug. Logs `message`, DCHECKs, marks the instance dead,
+  // invalidates all WasmEnvPtrs, and posts a task to shut down and destroy
+  // resources. Safe to call during an import or export because it does not
+  // invoke engine or resource code synchronously. No-op if already dead.
+  void Fault(std::string message);
+
+  // The message of the fault that ended the instance; empty if the instance
+  // has not faulted.
+  const std::string& fault_message() const { return fault_message_; }
 
   // Takes ownership of `resource` and returns a non-zero handle (high 16 bits:
   // generation, low 16 bits: slot index). Faults and returns 0 if the table is
@@ -136,8 +141,16 @@ class WasmEnv {
   WasmResource* GetResource(uint32_t handle, WasmResourceType type);
 
   // Destroys the resource for `handle` if it exists and matches `type`. Safe
-  // for a resource to call on itself.
+  // for a resource to call on itself. Removing a resource that another one
+  // still depends on (see AddResourceDependency()) is a guest bug: it faults,
+  // and the resource stays until shutdown.
   void RemoveResource(uint32_t handle, WasmResourceType type);
+
+  // Declares that the resource `dependent` uses the resource `dependency`
+  // until `dependent` is removed. Both must be handles of live resources and
+  // must differ: the caller checks them first, and anything else faults.
+  // Dependencies must not form a cycle.
+  void AddResourceDependency(uint32_t dependent, uint32_t dependency);
 
   const scoped_refptr<base::SingleThreadTaskRunner>& task_runner() const {
     return task_runner_;
@@ -206,7 +219,16 @@ class WasmEnv {
     std::unique_ptr<WasmResource> resource;
     // Wraps 1..65535 (never 0) to detect stale handles.
     uint16_t generation = 1;
+    // Number of dependencies that other resources have declared on this one.
+    uint32_t dependent_count = 0;
+    // Handles of the resources this one depends on. They stay valid while
+    // listed: a resource with dependents cannot be removed.
+    std::vector<uint32_t> dependencies;
   };
+
+  // Returns the slot of the resource for `handle`, or nullptr if there is no
+  // such resource.
+  ResourceSlot* FindResourceSlot(uint32_t handle);
 
   // Notifies and destroys all resources. Idempotent; runs from Fault()'s
   // posted task or ~WasmEnv().
@@ -216,8 +238,8 @@ class WasmEnv {
   // memory. Kept out-of-line to avoid bloating inline import/export paths.
   void RefreshGuestMemory();
 
-  // Logs the out-of-bounds access, DCHECKs, and faults. Kept out-of-line to
-  // avoid bloating GuestBytes().
+  // Faults with a message describing the out-of-bounds access. Kept
+  // out-of-line to avoid bloating GuestBytes().
   void FaultOutOfBounds(uint32_t address, uint64_t size);
 
   // Bounds-checks `[address, address + size)` against `guest_memory_` (`size`
@@ -243,6 +265,8 @@ class WasmEnv {
   bool is_export_running_ = false;
   bool is_dead_ = false;
   bool is_shut_down_ = false;
+  // Set by the first Fault().
+  std::string fault_message_;
   // Reusable writer for the guest-registered payload buffer (capacity 0 until
   // registered via TakePayload()).
   PayloadWriter payload_writer_;

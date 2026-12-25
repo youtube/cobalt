@@ -331,7 +331,8 @@ pub fn cobalt_drm_get_metrics(drm_system: CobaltRuntimeHandle, metrics: &mut [u8
 }
 
 // Destroys `drm_system` and its keys; no further callbacks will run. Destroy
-// any players or decoders using it first.
+// any players or decoders using it first: destroying a DRM system that a player
+// still uses is a fault.
 // MODULE_IMPORT void destroy_system(Handle drm_system);
 #[inline]
 pub fn cobalt_drm_destroy_system(drm_system: CobaltRuntimeHandle) {

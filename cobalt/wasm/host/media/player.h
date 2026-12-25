@@ -20,9 +20,7 @@
 
 #include <atomic>
 #include <memory>
-#include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "base/containers/circular_deque.h"
@@ -44,67 +42,13 @@
 
 namespace cobalt::wasm {
 
-// Defined in player.cc: host copies of guest stream configs and queued samples.
+// Defined in player.cc: host copies of guest stream configs.
 struct AudioStreamInfo;
 struct VideoStreamInfo;
-struct AudioSampleInfo;
-struct VideoSampleInfo;
 
-// Per-track sample queue (audio or video) tracking stream-info changes,
-// pending samples, and in-flight samples awaiting Starboard deallocation.
-template <typename StreamInfo, typename SampleInfo>
-class PlayerStream {
- public:
-  explicit PlayerStream(StreamInfo stream_info);
-  PlayerStream(const PlayerStream&) = delete;
-  PlayerStream& operator=(const PlayerStream&) = delete;
-  ~PlayerStream();
-
-  bool has_eos() const { return has_eos_; }
-
-  void UpdateStreamInfo(StreamInfo stream_info);
-  void AddSample(std::unique_ptr<SampleInfo> sample);
-  void ReachEndOfStream();
-
-  // Drops queued samples and EOS while preserving the latest stream info and
-  // in-flight Starboard samples.
-  void Reset();
-
-  // Moves up to `max_count` pending samples sharing the same stream info into
-  // `infos` and retains them until DeallocateSample(). Returned pointers into
-  // `runs_` remain valid until the next mutating call.
-  void TakeSamples(size_t max_count, std::vector<SbPlayerSampleInfo>* infos);
-
-  // Releases one in-flight sample for `sample_buffer`. Returns false if not
-  // owned by this stream.
-  bool DeallocateSample(const void* sample_buffer);
-
- private:
-  // Consecutive queued samples sharing a single stream info.
-  struct Run {
-    StreamInfo stream_info;
-    base::circular_deque<std::unique_ptr<SampleInfo>> samples;
-  };
-
-  // In-flight samples sharing the same buffer address (e.g., if resubmitted
-  // after a seek before Starboard deallocates the earlier write). Because
-  // Starboard identifies deallocations only by buffer address, all entries
-  // stay alive until every write for that address has been returned.
-  struct WrittenSamples {
-    std::vector<std::unique_ptr<SampleInfo>> samples;
-    size_t returned_count = 0;
-  };
-
-  // Always non-empty. New samples append to back(); TakeSamples() drains
-  // front().
-  base::circular_deque<Run> runs_;
-  bool has_eos_ = false;
-  // Keyed by sample buffer address as returned in OnSbDeallocateSample().
-  std::unordered_map<const void*, WrittenSamples> written_samples_;
-};
-
-// Wraps an SbPlayer as a WasmResource. Queues guest-written samples (backed by
-// a BufferStore) and feeds Starboard when its decoders request data.
+// Wraps an SbPlayer as a WasmResource. Tells the guest when a decoder needs
+// data, and passes the samples that the guest then writes (backed by a
+// BufferStore) to Starboard. It keeps no samples to feed later.
 //
 // Threading: all non-static methods run on the instance thread without a lock.
 // Starboard callbacks (and PlayerRegistry bounds updates from the web player
@@ -153,12 +97,16 @@ class Player final : public WasmResource,
       const guest::CobaltMediaAudioStreamInfo& stream_info);
   void UpdateVideoStreamInfo(
       const guest::CobaltMediaVideoStreamInfo& stream_info);
-  // Reports a player error and stops on the first invalid sample.
-  void WriteAudioSamples(
+  // Each answers one decoder status report (RunDecoderStatus()) with one
+  // Starboard write. They return COBALT_PLAYER_WRITE_RESULT_WRITTEN, or why
+  // nothing was written: the player is then unchanged.
+  CobaltPlayerWriteResult WriteAudioSamples(
       base::span<const guest::CobaltPlayerAudioSample> samples);
-  void WriteVideoSamples(
+  CobaltPlayerWriteResult WriteVideoSamples(
       base::span<const guest::CobaltPlayerVideoSample> samples);
-  void WriteEndOfStream(CobaltMediaType media_type);
+  CobaltPlayerWriteResult WriteEndOfStream(CobaltMediaType media_type);
+  // Returns 0 if the player has no such track.
+  uint32_t GetMaximumNumberOfSamplesPerWrite(CobaltMediaType media_type) const;
   // Ignored once the paired web player has supplied bounds.
   void SetBounds(int32_t z_index,
                  int32_t x,
@@ -172,6 +120,14 @@ class Player final : public WasmResource,
   void GetInfo(CobaltPlayerInfo* info);
 
  private:
+  // What Starboard still reads after the write of a sample, until
+  // OnSbDeallocateSample(): its buffer, and its side data (empty if the sample
+  // has none).
+  struct WrittenSample {
+    scoped_refptr<BufferStore::Buffer> buffer;
+    std::vector<uint8_t> side_data;
+  };
+
   // WasmResource: destroys SbPlayer early so it tears down before DrmSystem.
   void OnWasmEnvShutdown() override;
 
@@ -180,9 +136,6 @@ class Player final : public WasmResource,
 
   void PublishPlayerState();
   void DestroySbPlayer();
-
-  // Feeds pending samples or EOS to any stream awaiting data from Starboard.
-  void WritePendingSamples();
 
   // Starboard callbacks (arbitrary threads). Post to `task_runner_`;
   // OnSbPlayerError() also sets `has_error_` and drops all but the first error.
@@ -203,26 +156,22 @@ class Player final : public WasmResource,
                                    void* context,
                                    const void* sample_buffer);
 
-  // Instance-thread handlers. Guest callbacks in RunStatus()/RunError() may
-  // destroy `this`, so no member may be touched after Run().
-  void HandleDecoderStatus(SbMediaType type, int ticket);
+  // Instance-thread handlers. Guest callbacks in RunDecoderStatus()/
+  // RunStatus()/RunError() may destroy `this`, so no member may be touched
+  // after Run().
+  void RunDecoderStatus(SbMediaType type, int ticket);
   void HandleDeallocateSample(const void* sample_buffer);
   void RunStatus(SbPlayerState state, int ticket);
   void RunError(SbPlayerError error, const std::string& message);
 
-  // Marks `has_error_` and posts RunError() so the guest callback runs after
-  // the current import returns. No-op if an error was already reported.
-  void ReportError(const std::string& message);
-
   const scoped_refptr<base::SingleThreadTaskRunner> task_runner_;
   const base::WeakPtr<BufferStore> store_;
-  // Currently unused: Player feeds Starboard decoders directly from its queues.
   const CobaltPlayerDecoderStatusCallback decoder_status_callback_;
   const CobaltPlayerStatusCallback status_callback_;
   const CobaltPlayerErrorCallback error_callback_;
   const raw_ptr<::media::SbPlayerInterface> sb_player_interface_;
   SbPlayer sb_player_ = kSbPlayerInvalid;
-  // Latched true on the first Starboard or host-detected error.
+  // Latched true on the first Starboard error.
   std::atomic<bool> has_error_{false};
   // Current seek ticket; callbacks with stale tickets are ignored.
   int ticket_ = SB_PLAYER_INITIAL_TICKET;
@@ -236,15 +185,28 @@ class Player final : public WasmResource,
   // true across preroll after a seek). Combined with `playback_rate_ > 0` and
   // `!has_error_` to report playing state to the web player.
   bool has_presented_ = false;
-  // Present iff the player was created with that track; fixed for the
-  // SbPlayer's lifetime.
-  std::optional<PlayerStream<AudioStreamInfo, AudioSampleInfo>> audio_stream_;
-  std::optional<PlayerStream<VideoStreamInfo, VideoSampleInfo>> video_stream_;
-  // Set when Starboard requests data for the current seek ticket.
+  // The stream info of the samples written from now on. Non-null iff the
+  // player was created with that track; fixed for the SbPlayer's lifetime.
+  std::unique_ptr<AudioStreamInfo> audio_stream_info_;
+  std::unique_ptr<VideoStreamInfo> video_stream_info_;
+  // True once the end of the stream is written, until the next Seek().
+  bool audio_has_eos_ = false;
+  bool video_has_eos_ = false;
+  // True from a Starboard request for data, for the current seek ticket, until
+  // the guest answers it with a write. Starboard takes one write per request.
   bool audio_needs_data_ = false;
   bool video_needs_data_ = false;
-  size_t audio_max_samples_per_write_ = 1;
-  size_t video_max_samples_per_write_ = 1;
+  // The most samples that Starboard takes in one write: at least 1, or 0 if
+  // the player has no such track.
+  uint32_t audio_max_samples_per_write_ = 0;
+  uint32_t video_max_samples_per_write_ = 0;
+  // The samples that Starboard has not deallocated yet, in the order of the
+  // writes. Starboard deallocates the samples of a track mostly in that order.
+  // A buffer that is in flight more than once (e.g., written again after a
+  // seek before Starboard deallocates the earlier write) has one entry for
+  // each write.
+  base::circular_deque<WrittenSample> audio_written_samples_;
+  base::circular_deque<WrittenSample> video_written_samples_;
   // Initialized before SbPlayerCreate() so Starboard and registry threads can
   // safely copy it (WeakPtrFactory::GetWeakPtr() is not thread-safe).
   base::WeakPtr<Player> weak_this_;
