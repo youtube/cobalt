@@ -173,6 +173,11 @@
             console.error('Failed to fetch splash video:', error);
           }
         }, {once: true});
+        // The 4K VP9 check selects the asset, not the decoder's maximum.
+        // Assigning src creates the player, so set the resolution hint first.
+        if (urlParams.get('limit_decoder_to_1080p') === 'true') {
+          videoEl.setMaxVideoResolution?.('width=1920; height=1080');
+        }
         videoEl.src = objectUrlFromSafeSource(mediaSource).toString();
       }
 

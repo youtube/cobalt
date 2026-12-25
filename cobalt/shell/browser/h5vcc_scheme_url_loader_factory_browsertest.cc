@@ -437,6 +437,33 @@ IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
   EXPECT_GE(EvalJs(shell(), kScript).ExtractDouble(), 990);
 }
 
+IN_PROC_BROWSER_TEST_F(H5vccSchemeURLLoaderFactoryBrowserTest,
+                       SplashSetsDecoderLimitBeforeSrc) {
+  // Start with an image so the page hasn't already created a video player.
+  const GURL url(std::string(switches::kSplashScreenURL) + "?force_image=true");
+  ASSERT_TRUE(NavigateToURL(shell(), url));
+  constexpr char kScript[] = R"(
+    (() => {
+      const video = document.getElementById('video');
+      const calls = [];
+      video.setMaxVideoResolution = value => calls.push(value);
+      Object.defineProperty(video, 'src', {
+        set(url) {
+          URL.revokeObjectURL(url);
+          calls.push('src');
+        },
+      });
+      handleVideo(new URLSearchParams(), '');
+      handleVideo(new URLSearchParams('limit_decoder_to_1080p=true'), '');
+      // The optional API isn't available on every platform.
+      video.setMaxVideoResolution = undefined;
+      handleVideo(new URLSearchParams('limit_decoder_to_1080p=true'), '');
+      return calls.join('|');
+    })();
+  )";
+  EXPECT_EQ("src|width=1920; height=1080|src|src", EvalJs(shell(), kScript));
+}
+
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
 class H5vccSchemeURLLoaderFactoryNativeVideoBrowserTest
     : public H5vccSchemeURLLoaderFactoryBrowserTest {
