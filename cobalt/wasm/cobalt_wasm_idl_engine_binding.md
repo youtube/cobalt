@@ -512,13 +512,13 @@ This part describes how a guest module is instantiated in Cobalt, where the engi
 
 ## 12. The `CobaltWebAssembly` API
 
-Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The API is in dedicated workers only, in secure contexts. A window does not have it (chapter 14):
+Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The namespace is in dedicated workers and in windows, in secure contexts. Only a dedicated worker has `instantiate()`, `fault` and `faultMessage` (chapter 14). A window has `abiVersion` alone, so that a page can read the version before it starts a worker:
 
 ```webidl
 // Instantiates a guest module of the Cobalt Wasm IDL. A guest runs in a
-// dedicated worker: a window does not have this.
+// dedicated worker: a window has the namespace with `abiVersion` only.
 [
-    Exposed=DedicatedWorker,
+    Exposed=(Window,DedicatedWorker),
     SecureContext
 ] namespace CobaltWebAssembly {
     // The version of the Cobalt Wasm ABI: {major, minor}.
@@ -526,10 +526,12 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
 
     // Resolves with the message of the fault that ended the instance of this
     // thread: what the guest did. It stays pending while there is no fault.
-    [CallWith=ScriptState] readonly attribute Promise<DOMString> fault;
+    [Exposed=DedicatedWorker, CallWith=ScriptState]
+    readonly attribute Promise<DOMString> fault;
 
     // The same message, or null while no fault has ended the instance.
-    [CallWith=ScriptState] readonly attribute DOMString? faultMessage;
+    [Exposed=DedicatedWorker, CallWith=ScriptState]
+    readonly attribute DOMString? faultMessage;
 
     // Like WebAssembly.instantiate(source, importObject), with the same
     // results. It also binds every import of a "cobalt_" namespace.
@@ -538,17 +540,17 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
     // at a time: on a thread that has one, also a dead one, or that is
     // instantiating one, this rejects with an InvalidStateError. After an
     // instantiation that failed, script can call it again.
-    [CallWith=ScriptState, RaisesException] Promise<any> instantiate(
-        any source, optional object importObject);
+    [Exposed=DedicatedWorker, CallWith=ScriptState, RaisesException]
+    Promise<any> instantiate(any source, optional object importObject);
 };
 ```
 
 | Member | What it is |
 |---|---|
-| `abiVersion` | an object with the members `major` and `minor`: the ABI version that `runtime` declares (R4.21). How a page uses it is not defined yet (chapter 9 of the specification). |
-| `fault` | a promise that Cobalt resolves with the message of the fault that ended the instance of this thread (R15.1). It is the same promise before and after `instantiate()`. It stays pending while there is no fault, and it is never rejected. Cobalt resolves it in a task after the fault, not inside the call that faulted (E4.5). |
-| `faultMessage` | the same message, from the moment of the fault, or null while no fault has ended the instance. |
-| `instantiate(source, importObject)` | instantiates a guest module. `source` and the result are those of `WebAssembly.instantiate()`: the bytes of a module give an object with `module` and `instance`, and a `WebAssembly.Module` gives the instance. `importObject` has the imports of the module that are not in a `cobalt_` namespace. It must not have a property whose name starts with `cobalt_`. |
+| `abiVersion` | an object with the members `major` and `minor`: the ABI version that `runtime` declares (R4.21). A window has it too. How a page uses it is not defined yet (chapter 9 of the specification). |
+| `fault` | in a dedicated worker only: a promise that Cobalt resolves with the message of the fault that ended the instance of this thread (R15.1). It is the same promise before and after `instantiate()`. It stays pending while there is no fault, and it is never rejected. Cobalt resolves it in a task after the fault, not inside the call that faulted (E4.5). |
+| `faultMessage` | in a dedicated worker only: the same message, from the moment of the fault, or null while no fault has ended the instance. |
+| `instantiate(source, importObject)` | instantiates a guest module, in a dedicated worker only. `source` and the result are those of `WebAssembly.instantiate()`: the bytes of a module give an object with `module` and `instance`, and a `WebAssembly.Module` gives the instance. `importObject` has the imports of the module that are not in a `cobalt_` namespace. It must not have a property whose name starts with `cobalt_`. |
 
 Cobalt keeps the rules of this document for the imports of the `cobalt_` namespaces, which it binds. The imports that the page gives with `importObject` are the page's own: Cobalt passes them to V8 as they are, and the page is responsible for what they do.
 
@@ -570,7 +572,7 @@ Cobalt trusts the script of the page, as it trusts the guest. `instantiate()` ca
 
 ## 14. One instance for each thread
 
-A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly`, for two reasons. Guest code would block the page while it runs. And a context keeps its env until it is destroyed, also when the instance is dead (chapter 15): a window could get a new instance after a fault only with a reload or a navigation.
+A guest runs in a dedicated worker. A window does not have `CobaltWebAssembly.instantiate()`, for two reasons. Guest code would block the page while it runs. And a context keeps its env until it is destroyed, also when the instance is dead (chapter 15): a window could get a new instance after a fault only with a reload or a navigation.
 
 The thread of a worker ends with the worker. A page that needs a new instance after a fault ends the worker and starts another. After an instantiation that failed, the worker can call `instantiate()` again.
 
