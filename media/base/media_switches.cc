@@ -553,6 +553,49 @@ BASE_FEATURE_PARAM(bool,
                    &kCobaltDecoderBufferDecommitOnMemoryPressure,
                    "release_retained_on_critical",
                    true);
+// When enabled, DecoderBufferAllocator periodically flushes deferred frees and
+// decommits unallocated free spans (including under partial occupancy) after an
+// idle grace period, and immediately on memory pressure. The h5vcc setting
+// "DecoderBuffer.EnableConfigurableDecommitStrategyV3" still overrides the
+// strategy configuration.
+BASE_FEATURE(kCobaltDecoderBufferDecommitFreeSpans,
+             "CobaltDecoderBufferDecommitFreeSpans",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// Minimum idle time (in seconds) after the last allocation or free before
+// periodic decommit flushes deferred frees and decommits free spans.
+BASE_FEATURE_PARAM(int,
+                   kCobaltDecoderBufferDecommitFreeSpansIdleGraceSeconds,
+                   &kCobaltDecoderBufferDecommitFreeSpans,
+                   "CobaltDecoderBufferDecommitFreeSpans_idle_grace_seconds",
+                   15);
+// Interval (in seconds) between background periodic decommit checks.
+BASE_FEATURE_PARAM(
+    int,
+    kCobaltDecoderBufferDecommitFreeSpansPeriodicIntervalSeconds,
+    &kCobaltDecoderBufferDecommitFreeSpans,
+    "CobaltDecoderBufferDecommitFreeSpans_periodic_interval_seconds",
+    5);
+// Amount of free span memory (in MiB) kept committed during periodic and
+// MODERATE memory pressure decommits so subsequent allocations avoid page
+// faults.
+BASE_FEATURE_PARAM(int,
+                   kCobaltDecoderBufferDecommitFreeSpansRetainFreeMB,
+                   &kCobaltDecoderBufferDecommitFreeSpans,
+                   "CobaltDecoderBufferDecommitFreeSpans_retain_free_mb",
+                   4);
+// Minimum contiguous free span size (in KiB) eligible for decommit.
+BASE_FEATURE_PARAM(int,
+                   kCobaltDecoderBufferDecommitFreeSpansMinFreeSpanKB,
+                   &kCobaltDecoderBufferDecommitFreeSpans,
+                   "CobaltDecoderBufferDecommitFreeSpans_min_free_span_kb",
+                   64);
+// Whether CRITICAL memory pressure also releases the retained free window.
+BASE_FEATURE_PARAM(
+    bool,
+    kCobaltDecoderBufferDecommitFreeSpansReleaseRetainedOnCritical,
+    &kCobaltDecoderBufferDecommitFreeSpans,
+    "CobaltDecoderBufferDecommitFreeSpans_release_retained_on_critical",
+    true);
 // When enabled, the MediaSource stream parsers parse appended data in place
 // rather than copying it into an internal byte queue. Cobalt retains the
 // ArrayBuffer passed to SourceBuffer.appendBuffer() until the StreamParser is

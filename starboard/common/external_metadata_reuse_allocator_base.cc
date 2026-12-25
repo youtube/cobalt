@@ -142,6 +142,7 @@ void* ExternalMetadataReuseAllocatorBase::Allocate(size_t size) {
 
 void* ExternalMetadataReuseAllocatorBase::Allocate(size_t size,
                                                    size_t alignment) {
+  last_activity_us_ = CurrentMonotonicTime();
   size = AlignUp(std::max(size, kMinAlignment), kMinAlignment);
   alignment =
       AlignUp(std::max<size_t>(alignment, kMinAlignment), kMinAlignment);
@@ -180,6 +181,9 @@ void* ExternalMetadataReuseAllocatorBase::Allocate(size_t size,
 }
 
 void ExternalMetadataReuseAllocatorBase::Free(void* memory) {
+  if (memory != nullptr) {
+    last_activity_us_ = CurrentMonotonicTime();
+  }
   bool result = TryFree(memory);
   SB_DCHECK(result);
 }
@@ -287,6 +291,8 @@ bool ExternalMetadataReuseAllocatorBase::TryFree(void* memory) {
   // Mark this block as free and remove it from the allocated set.
   const MemoryBlock& block = (*it).second;
   AddFreeBlock(block);
+  has_dirty_free_spans_ = true;
+  last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
 
   SB_DCHECK_LE(block.size(), total_allocated_);
   total_allocated_ -= block.size();
@@ -300,6 +306,59 @@ bool ExternalMetadataReuseAllocatorBase::TryFree(void* memory) {
   }
 
   return true;
+}
+
+void ExternalMetadataReuseAllocatorBase::DecommitFreeSpans(
+    size_t retain_bytes,
+    size_t min_span_bytes,
+    bool ignore_grace_delay,
+    int64_t now_us) {
+  if (!enable_decommit_on_idle_ && !enable_decommit_only_on_memory_pressure_) {
+    return;
+  }
+  if (!ignore_grace_delay &&
+      (now_us < last_activity_us_ ||
+       now_us - last_activity_us_ < decommit_grace_delay_us())) {
+    return;
+  }
+  if (!has_dirty_free_spans_ &&
+      retain_bytes >= last_decommitted_retain_bytes_ &&
+      min_span_bytes >= last_decommitted_min_span_bytes_) {
+    return;
+  }
+
+  if (total_allocated_ == 0) {
+    DecommitAllDecommitableBlocks(/*include_retained_blocks=*/retain_bytes ==
+                                  0);
+    has_dirty_free_spans_ = false;
+    last_decommitted_retain_bytes_ = retain_bytes;
+    last_decommitted_min_span_bytes_ = min_span_bytes;
+    return;
+  }
+
+  DecommitAllDecommitableBlocks(/*include_retained_blocks=*/retain_bytes == 0);
+
+  size_t remaining_retain = retain_bytes;
+  for (const MemoryBlock& block : free_blocks_) {
+    uint8_t* span_address = static_cast<uint8_t*>(block.address());
+    size_t span_size = block.size();
+    if (remaining_retain > 0) {
+      if (span_size <= remaining_retain) {
+        remaining_retain -= span_size;
+        continue;
+      }
+      span_address += remaining_retain;
+      span_size -= remaining_retain;
+      remaining_retain = 0;
+    }
+    if (span_size >= min_span_bytes && span_size > 0) {
+      DecommitMemoryRange(span_address, span_size, DecommitMode::kAggressive);
+    }
+  }
+
+  has_dirty_free_spans_ = false;
+  last_decommitted_retain_bytes_ = retain_bytes;
+  last_decommitted_min_span_bytes_ = min_span_bytes;
 }
 
 ExternalMetadataReuseAllocatorBase::ExternalMetadataReuseAllocatorBase(
@@ -330,18 +389,21 @@ ExternalMetadataReuseAllocatorBase::ExternalMetadataReuseAllocatorBase(
     bool aggressive_decommit_on_suspend,
     bool memset_on_reclaim,
     bool mark_as_cold_on_reclaim,
-    bool enable_decommit_only_on_memory_pressure)
+    bool enable_decommit_only_on_memory_pressure,
+    int64_t decommit_grace_delay_us)
     : ReuseAllocatorBase(fallback_allocator,
                          max_capacity,
                          retain_blocks,
                          conservative_decommit_blocks,
                          aggressive_decommit_on_suspend,
                          memset_on_reclaim,
-                         mark_as_cold_on_reclaim),
+                         mark_as_cold_on_reclaim,
+                         decommit_grace_delay_us),
       allocation_increment_(allocation_increment),
       enable_decommit_on_idle_(enable_decommit_on_idle),
       enable_decommit_only_on_memory_pressure_(
-          enable_decommit_only_on_memory_pressure) {
+          enable_decommit_only_on_memory_pressure),
+      last_activity_us_(CurrentMonotonicTime()) {
   if (initial_capacity > 0) {
     FreeBlockSet::iterator iter = ExpandToFit(initial_capacity, kMinAlignment);
     SB_DCHECK(iter != free_blocks_.end());
@@ -397,6 +459,8 @@ ExternalMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
   if (fallback_address != nullptr) {
     auto free_block_iter = AddFreeBlock(MemoryBlock(
         static_cast<int>(fallback_index), fallback_address, size_to_try));
+    has_dirty_free_spans_ = true;
+    last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
 
     if (ExtraLogLevel() >= 1) {
       int capacity = GetCapacity();
@@ -462,6 +526,8 @@ ExternalMetadataReuseAllocatorBase::ExpandToFit(size_t size, size_t alignment) {
 
   AddFreeBlock(MemoryBlock(static_cast<int>(fallback_index), fallback_address,
                            size_to_allocate));
+  has_dirty_free_spans_ = true;
+  last_decommitted_retain_bytes_ = std::numeric_limits<size_t>::max();
   FreeBlockSet::iterator iter = free_blocks_.end();
   --iter;
 

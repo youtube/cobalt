@@ -17,11 +17,14 @@
 #include <sys/mman.h>  // For MADV_COLD
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "media/base/media_switches.h"
@@ -31,6 +34,7 @@
 #include "starboard/common/allocator.h"
 #include "starboard/common/embedded_metadata_reuse_allocator_base.h"
 #include "starboard/common/log.h"
+#include "starboard/common/time.h"
 
 namespace media {
 
@@ -49,7 +53,44 @@ const char* ToString(bool value) {
   return value ? "enabled" : "disabled";
 }
 
+size_t FreeSpansRetainBytes() {
+  constexpr size_t kBytesPerMiB = 1024u * 1024u;
+  const size_t mb = static_cast<size_t>(
+      std::max(0, kCobaltDecoderBufferDecommitFreeSpansRetainFreeMB.Get()));
+  return std::min(mb, std::numeric_limits<size_t>::max() / kBytesPerMiB) *
+         kBytesPerMiB;
+}
+
+size_t FreeSpansMinSpanBytes() {
+  constexpr size_t kBytesPerKiB = 1024u;
+  const size_t kb = static_cast<size_t>(
+      std::max(0, kCobaltDecoderBufferDecommitFreeSpansMinFreeSpanKB.Get()));
+  return std::min(kb, std::numeric_limits<size_t>::max() / kBytesPerKiB) *
+         kBytesPerKiB;
+}
+
+base::TimeDelta FreeSpansPeriodicInterval() {
+  return base::Seconds(std::max(
+      1, kCobaltDecoderBufferDecommitFreeSpansPeriodicIntervalSeconds.Get()));
+}
+
 }  // namespace
+
+DecoderBufferAllocator::Strategy::ExperimentConfig::ExperimentConfig() =
+    default;
+DecoderBufferAllocator::Strategy::ExperimentConfig::ExperimentConfig(
+    const ExperimentConfig&) = default;
+DecoderBufferAllocator::Strategy::ExperimentConfig&
+DecoderBufferAllocator::Strategy::ExperimentConfig::operator=(
+    const ExperimentConfig&) = default;
+DecoderBufferAllocator::Strategy::ExperimentConfig::~ExperimentConfig() =
+    default;
+
+void DecoderBufferAllocator::Strategy::DecommitFreeSpans(
+    size_t /*retain_bytes*/,
+    size_t /*min_span_bytes*/,
+    bool /*ignore_grace_delay*/,
+    int64_t /*now_us*/) {}
 
 DecoderBufferAllocator::DecoderBufferAllocator()
     : DecoderBufferAllocator(
@@ -81,8 +122,12 @@ DecoderBufferAllocator::DecoderBufferAllocator(
   base::UmaHistogramSparse(kInitialBufferCapacityHistogram,
                            BytesToHistogramMiB(initial_capacity_));
 
-  if (base::FeatureList::IsEnabled(
-          media::kCobaltDecoderBufferDecommitOnMemoryPressure)) {
+  const bool decommit_free_spans = base::FeatureList::IsEnabled(
+      media::kCobaltDecoderBufferDecommitFreeSpans);
+  const bool decommit_on_memory_pressure = base::FeatureList::IsEnabled(
+      media::kCobaltDecoderBufferDecommitOnMemoryPressure);
+
+  if (decommit_free_spans || decommit_on_memory_pressure) {
     // The allocator is owned by MediaClient and lives for the lifetime of the
     // process, and the listener is destroyed first in the destructor, so
     // base::Unretained() is safe.
@@ -90,8 +135,15 @@ DecoderBufferAllocator::DecoderBufferAllocator(
         FROM_HERE,
         base::BindRepeating(&DecoderBufferAllocator::OnMemoryPressure,
                             base::Unretained(this)));
-    LOG(INFO) << "DecoderBufferAllocator decommits idle blocks on memory "
-                 "pressure.";
+    LOG(INFO) << (decommit_free_spans
+                      ? "DecoderBufferAllocator decommits free spans "
+                        "periodically and on memory pressure."
+                      : "DecoderBufferAllocator decommits idle blocks on "
+                        "memory pressure.");
+  }
+
+  if (decommit_free_spans) {
+    EnablePeriodicDecommitLoop(FreeSpansPeriodicInterval());
   }
 
   if (is_memory_pool_allocated_on_demand_) {
@@ -131,9 +183,10 @@ void DecoderBufferAllocator::SetSuspended(bool is_suspended) {
   is_suspended_ = is_suspended;
   LOG(INFO) << "DecoderBufferAllocator suspend state changed to "
             << (is_suspended ? "suspended." : "resumed.");
-  // Skip forwarding while a Finch memory-pressure strategy is still draining a
+  // Skip forwarding while a Finch decommit strategy is still draining a
   // pending switch to V3.
-  if (strategy_ && !is_decommit_on_pressure_strategy_) {
+  if (strategy_ && !is_decommit_on_pressure_strategy_ &&
+      !is_decommit_free_spans_strategy_) {
     strategy_->SetSuspended(is_suspended);
   }
 }
@@ -200,15 +253,32 @@ void DecoderBufferAllocator::OnMemoryPressure(
   if (level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE) {
     return;
   }
+  base::AutoLock scoped_lock(mutex_);
+  if (!strategy_) {
+    return;
+  }
+  if (is_decommit_free_spans_strategy_) {
+    const bool release_retained =
+        level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL &&
+        kCobaltDecoderBufferDecommitFreeSpansReleaseRetainedOnCritical.Get();
+    const size_t retain_bytes = release_retained ? 0u : FreeSpansRetainBytes();
+    strategy_->DecommitFreeSpans(retain_bytes, FreeSpansMinSpanBytes(),
+                                 /*ignore_grace_delay=*/true,
+                                 starboard::CurrentMonotonicTime());
+    if (strategy_->GetAllocated() == 0 &&
+        (is_memory_pool_allocated_on_demand_ || is_strategy_switch_pending_)) {
+      strategy_.reset();
+    }
+    return;
+  }
+  if (!is_decommit_on_pressure_strategy_) {
+    return;
+  }
   // MODERATE releases idle blocks beyond the retain window. CRITICAL also
   // releases retained idle blocks. Blocks holding live buffers are untouched.
   const bool include_retained_blocks =
       level == base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL &&
       kCobaltDecoderBufferDecommitReleaseRetainedOnCritical.Get();
-  base::AutoLock scoped_lock(mutex_);
-  if (!strategy_ || !is_decommit_on_pressure_strategy_) {
-    return;
-  }
   strategy_->DecommitAllDecommitableBlocks(include_retained_blocks);
 }
 
@@ -336,9 +406,7 @@ void DecoderBufferAllocator::OnPeriodicDecommitTask(
     scoped_refptr<PeriodicDecommitState> state) {
   state->RunIfValid([](DecoderBufferAllocator* allocator) {
     base::AutoLock scoped_lock(allocator->mutex_);
-    if (allocator->strategy_) {
-      allocator->strategy_->TryToDecommitOneBlock();
-    }
+    allocator->RunPeriodicDecommit_Locked(starboard::CurrentMonotonicTime());
     allocator->SchedulePeriodicDecommitTask_Locked();
   });
 }
@@ -370,7 +438,7 @@ void DecoderBufferAllocator::EnableConfigurableDecommitStrategy(
   // up across the call hierarchy after the experiment concludes.
   if (strategy_config.enable_decommit_on_idle) {
     // This feature is enable only, and isn't expected to be disabled.
-    allocator->EnablePeriodicDecommitLoop();
+    allocator->EnablePeriodicDecommitLoop(kDefaultPeriodicDecommitInterval);
   }
   allocator->UpdateAllocatorStrategy(base::BindRepeating(
       [](const Strategy::ExperimentConfig& strategy_config,
@@ -415,6 +483,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
 
   is_strategy_switch_pending_ = false;
   is_decommit_on_pressure_strategy_ = false;
+  is_decommit_free_spans_strategy_ = false;
 
   if (!experimental_strategy_create_cb_.is_null()) {
     strategy_ = experimental_strategy_create_cb_.Run(initial_capacity_,
@@ -429,6 +498,41 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
     }
     LOG(WARNING) << "Failed to create the requested DecoderBufferAllocator "
                     "strategy. Falling back to default.";
+  }
+
+  if (base::FeatureList::IsEnabled(
+          media::kCobaltDecoderBufferDecommitFreeSpans)) {
+    const int idle_grace_seconds = std::max(
+        0, kCobaltDecoderBufferDecommitFreeSpansIdleGraceSeconds.Get());
+    Strategy::ExperimentConfig strategy_config;
+    strategy_config.initial_capacity = initial_capacity_;
+    strategy_config.allocation_increment = allocation_unit_;
+    strategy_config.enable_decommit_on_idle = true;
+    strategy_config.retain_blocks = 0;
+    strategy_config.allocate_with_page_alignment = true;
+    strategy_config.decommit_grace_delay_us =
+        static_cast<int64_t>(idle_grace_seconds) * 1'000'000;
+    strategy_ =
+        std::make_unique<DefaultReuseAllocatorStrategy>(strategy_config);
+    is_decommit_free_spans_strategy_ = true;
+    if (!periodic_decommit_state_ && base::ThreadPoolInstance::Get()) {
+      periodic_decommit_interval_ = FreeSpansPeriodicInterval();
+      periodic_decommit_state_ =
+          base::MakeRefCounted<PeriodicDecommitState>(this);
+      SchedulePeriodicDecommitTask_Locked();
+    }
+    LOG(INFO)
+        << "DecoderBufferAllocator is using DefaultReuseAllocatorStrategy "
+           "with free-span decommit. initial_capacity: "
+        << initial_capacity_ << ", allocation_increment: " << allocation_unit_
+        << ", idle_grace_seconds: " << idle_grace_seconds
+        << ", periodic_interval_seconds: "
+        << periodic_decommit_interval_.InSeconds() << ", retain_free_mb: "
+        << std::max(0, kCobaltDecoderBufferDecommitFreeSpansRetainFreeMB.Get())
+        << ", min_free_span_kb: "
+        << std::max(0,
+                    kCobaltDecoderBufferDecommitFreeSpansMinFreeSpanKB.Get());
+    return;
   }
 
   if (base::FeatureList::IsEnabled(
@@ -467,9 +571,11 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
             << " bytes for decoder buffer pool.";
 }
 
-void DecoderBufferAllocator::EnablePeriodicDecommitLoop() {
+void DecoderBufferAllocator::EnablePeriodicDecommitLoop(
+    base::TimeDelta interval) {
   base::AutoLock scoped_lock(mutex_);
-  if (periodic_decommit_state_) {
+  periodic_decommit_interval_ = interval;
+  if (periodic_decommit_state_ || !base::ThreadPoolInstance::Get()) {
     return;
   }
   periodic_decommit_state_ = base::MakeRefCounted<PeriodicDecommitState>(this);
@@ -490,7 +596,7 @@ void DecoderBufferAllocator::StopPeriodicDecommitLoop() {
 void DecoderBufferAllocator::SchedulePeriodicDecommitTask_Locked() {
   mutex_.AssertAcquired();
 
-  if (!periodic_decommit_state_) {
+  if (!periodic_decommit_state_ || !base::ThreadPoolInstance::Get()) {
     return;
   }
 
@@ -500,7 +606,26 @@ void DecoderBufferAllocator::SchedulePeriodicDecommitTask_Locked() {
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&DecoderBufferAllocator::OnPeriodicDecommitTask,
                      periodic_decommit_state_),
-      kDefaultPeriodicDecommitInterval);
+      periodic_decommit_interval_);
+}
+
+void DecoderBufferAllocator::RunPeriodicDecommit_Locked(int64_t now_us) {
+  mutex_.AssertAcquired();
+  if (!strategy_) {
+    return;
+  }
+  if (is_decommit_free_spans_strategy_) {
+    strategy_->DecommitFreeSpans(FreeSpansRetainBytes(),
+                                 FreeSpansMinSpanBytes(),
+                                 /*ignore_grace_delay=*/false, now_us);
+    strategy_->TryToDecommitOneBlock();
+    if (strategy_->GetAllocated() == 0 &&
+        (is_memory_pool_allocated_on_demand_ || is_strategy_switch_pending_)) {
+      strategy_.reset();
+    }
+    return;
+  }
+  strategy_->TryToDecommitOneBlock();
 }
 
 #if !BUILDFLAG(COBALT_IS_RELEASE_BUILD)
