@@ -23,7 +23,12 @@
 #include "starboard/shared/gles/gl_call.h"
 
 SbDecodeTargetPrivate::Data::~Data() {
-  glDeleteTextures(1, &info.planes[0].texture);
+  // Multi-plane formats (e.g. kSbDecodeTargetFormat3PlaneYUVI420) own one
+  // texture per plane. Planes a target doesn't use hold 0, which
+  // glDeleteTextures() silently ignores.
+  for (const SbDecodeTargetInfoPlane& plane : info.planes) {
+    glDeleteTextures(1, &plane.texture);
+  }
   SB_DCHECK_EQ(glGetError(), GL_NO_ERROR);
 }
 
