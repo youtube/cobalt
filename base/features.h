@@ -174,6 +174,11 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kCobaltAnimationTileLookaheadMaxViewportFraction);
 
+// When enabled, LayerTreeHost::AnimateLayers skips scheduling a main-thread
+// commit in threaded layer-list mode when animation state updates only emit
+// kStarted events.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltSkipRedundantAnimationStartCommit);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.

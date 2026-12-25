@@ -71,6 +71,20 @@ bool AnimationEvents::IsEmpty() const {
   return events_.empty() && !needs_time_updated_events_;
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool AnimationEvents::NeedsMainThreadCommit() const {
+  if (needs_time_updated_events_) {
+    return true;
+  }
+  for (const AnimationEvent& event : events_) {
+    if (event.type != AnimationEvent::Type::kStarted) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 bool AnimationEvent::ShouldDispatchToKeyframeEffectAndModel() const {
   // TIME_UPDATED events are used to synchronize effect time between cc and
   // main thread worklet animations. Keyframe models are not involved in

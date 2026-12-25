@@ -84,6 +84,11 @@
 #include "ui/gfx/presentation_feedback.h"
 #include "ui/latency/latency_info.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/feature_list.h"
+#include "base/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace {
 static base::AtomicSequenceNumber s_layer_tree_host_sequence_number;
 static base::AtomicSequenceNumber s_image_decode_sequence_number;
@@ -1188,12 +1193,28 @@ void LayerTreeHost::AnimateLayers(base::TimeTicks monotonic_time) {
                                      property_trees()->scroll_tree(), true))
     mutator_host()->UpdateAnimationState(true, events.get());
 
+#if BUILDFLAG(IS_COBALT)
+  bool needs_commit = !events->IsEmpty();
+  if (needs_commit && IsUsingLayerLists() &&
+      task_runner_provider_->HasImplThread() &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltSkipRedundantAnimationStartCommit)) {
+    needs_commit = events->NeedsMainThreadCommit();
+  }
+  if (needs_commit) {
+    property_tree_delegate_->OnAnimateLayers();
+
+    // A commit is required to push animation changes to the compositor.
+    SetNeedsCommit();
+  }
+#else
   if (!events->IsEmpty()) {
     property_tree_delegate_->OnAnimateLayers();
 
     // A commit is required to push animation changes to the compositor.
     SetNeedsCommit();
   }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 int LayerTreeHost::ScheduleMicroBenchmark(

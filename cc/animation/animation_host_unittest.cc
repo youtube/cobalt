@@ -9,6 +9,8 @@
 #include "base/memory/ptr_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
+#include "cc/animation/animation_events.h"
 #include "cc/animation/animation_id_provider.h"
 #include "cc/animation/animation_timeline.h"
 #include "cc/animation/scroll_timeline.h"
@@ -605,6 +607,40 @@ TEST_F(AnimationHostTest, ScrollTimelineOffsetUpdatedByScrollAnimation) {
       scroll_timeline->Duration(property_trees.scroll_tree(), false));
   EXPECT_NEAR(tick_time, 0.2 * duration, 1e-6);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// User journey: Main-thread animation updates that only emit kStarted events
+// do not require a redundant commit back to the compositor, while kFinished,
+// kAborted, kTakeOver, kTimeUpdated, or pending time-updated events still must
+// trigger a commit so animation teardown and worklet sync stay accurate.
+TEST(AnimationEventsTest, NeedsMainThreadCommit) {
+  const AnimationEvent::UniqueKeyframeModelId uid{1, 2, 3};
+  const base::TimeTicks now = base::TimeTicks() + base::Seconds(1);
+
+  AnimationEvents events;
+  EXPECT_FALSE(events.NeedsMainThreadCommit());
+
+  events.events_.emplace_back(AnimationEvent::Type::kStarted, uid, 1,
+                              TargetProperty::TRANSFORM, now);
+  EXPECT_FALSE(events.NeedsMainThreadCommit());
+
+  events.set_needs_time_updated_events(true);
+  EXPECT_TRUE(events.NeedsMainThreadCommit());
+  events.set_needs_time_updated_events(false);
+  EXPECT_FALSE(events.NeedsMainThreadCommit());
+
+  for (AnimationEvent::Type type :
+       {AnimationEvent::Type::kFinished, AnimationEvent::Type::kAborted,
+        AnimationEvent::Type::kTakeOver, AnimationEvent::Type::kTimeUpdated}) {
+    AnimationEvents non_start_events;
+    non_start_events.events_.emplace_back(AnimationEvent::Type::kStarted, uid,
+                                          1, TargetProperty::TRANSFORM, now);
+    non_start_events.events_.emplace_back(type, uid, 1,
+                                          TargetProperty::TRANSFORM, now);
+    EXPECT_TRUE(non_start_events.NeedsMainThreadCommit());
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

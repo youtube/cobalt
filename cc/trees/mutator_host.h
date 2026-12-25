@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/paint/element_id.h"
 #include "cc/trees/layer_tree_mutator.h"
 #include "cc/trees/mutator_host_client.h"
@@ -177,6 +178,9 @@ class MutatorEvents {
  public:
   virtual ~MutatorEvents() = default;
   virtual bool IsEmpty() const = 0;
+#if BUILDFLAG(IS_COBALT)
+  virtual bool NeedsMainThreadCommit() const = 0;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace cc
