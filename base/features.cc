@@ -183,6 +183,37 @@ BASE_FEATURE(kCobaltV8FlushCodeOnCriticalMemoryPressure,
              "CobaltV8FlushCodeOnCriticalMemoryPressure",
              FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kCobaltV8MemoryReducerTrackCppHeap,
+             "CobaltV8MemoryReducerTrackCppHeap",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltV8MemoryReducerCppHeapDeltaMb,
+                   &kCobaltV8MemoryReducerTrackCppHeap,
+                   "CobaltV8MemoryReducerTrackCppHeap_cpp_heap_delta_mb",
+                   6);
+
+BASE_FEATURE_PARAM(
+    int,
+    kCobaltV8MemoryReducerCppHeapFragmentationSlackMb,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_cpp_heap_fragmentation_slack_mb",
+    6);
+
+BASE_FEATURE_PARAM(
+    bool,
+    kCobaltV8MemoryReducerSkipWatchdogOnHighAlloc,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_skip_watchdog_on_high_alloc",
+    true);
+
+BASE_FEATURE_PARAM(
+    bool,
+    kCobaltV8MemoryReducerDiscardCppHeapOnMajorGc,
+    &kCobaltV8MemoryReducerTrackCppHeap,
+    "CobaltV8MemoryReducerTrackCppHeap_discard_cpp_heap_on_major_gc",
+    true);
+
 // Enabled by default, except on Android where the upstream Chromium defaults
 // are kept until a dedicated experiment has been run there. The memory and
 // performance tradeoff of collapsing the skewport was only validated on TV

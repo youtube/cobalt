@@ -1335,6 +1335,9 @@ class Sweeper::SweeperImpl final {
         FreeMemoryHandling::kDiscardWherePossible) {
       heap_.heap()->page_backend()->ReleasePooledPages();
     }
+#if BUILDFLAG(IS_COBALT)
+    heap_.heap()->OnSweepingCompleted();
+#endif
   }
 
   void WaitForConcurrentSweepingForTesting() {

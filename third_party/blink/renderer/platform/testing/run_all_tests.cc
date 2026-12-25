@@ -78,7 +78,14 @@ int main(int argc, char** argv) {
         testIoThread.task_runner(),
         mojo::core::ScopedIPCSupport::ShutdownPolicy::CLEAN);
     gin::IsolateHolder::Initialize(gin::IsolateHolder::kStrictMode,
-                                   gin::ArrayBufferAllocator::SharedInstance());
+                                   gin::ArrayBufferAllocator::SharedInstance(),
+                                   /*reference_table=*/nullptr,
+#if BUILDFLAG(IS_COBALT)
+                                   "--no-freeze-flags-after-init"
+#else
+                                   {}
+#endif
+    );
     result = base::LaunchUnitTests(
         argc, argv, base::BindOnce(runTestSuite, base::Unretained(&testSuite)));
   }

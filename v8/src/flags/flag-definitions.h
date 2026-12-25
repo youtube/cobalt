@@ -2356,6 +2356,17 @@ DEFINE_BOOL(trace_flush_code, false, "trace bytecode flushing")
 #if BUILDFLAG(IS_COBALT)
 DEFINE_BOOL(flush_code_on_critical_memory_pressure, false,
             "force flush code during critical memory pressure GC")
+DEFINE_INT(memory_reducer_cpp_heap_delta_mb, 0,
+           "include CppHeap resident+pooled memory in MemoryReducer and wake "
+           "on delta >= N MB (0 = disabled)")
+DEFINE_INT(memory_reducer_cpp_heap_fragmentation_slack_mb, 6,
+           "CppHeap waste slack in MB for Heap::HasHighFragmentation()")
+DEFINE_BOOL(memory_reducer_skip_watchdog_on_high_alloc, false,
+            "do not force MemoryReducer GC via watchdog or foreground "
+            "MemorySaverMode while mutator allocation rate is high")
+DEFINE_BOOL(cppheap_discard_free_memory_on_major_gc, false,
+            "discard free CppHeap pages and holes via MADV_DONTNEED during "
+            "major GC sweeps without enabling compaction")
 #endif
 DEFINE_BOOL(use_marking_progress_bar, true,
             "Use a progress bar to scan large objects in increments when "

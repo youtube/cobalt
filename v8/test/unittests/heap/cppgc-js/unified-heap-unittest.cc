@@ -29,6 +29,13 @@
 #include "test/unittests/heap/cppgc-js/unified-heap-utils.h"
 #include "test/unittests/heap/heap-utils.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "include/cppgc/custom-space.h"
+#include "include/cppgc/member.h"
+#include "src/heap/cppgc/page-memory.h"
+#include "test/common/flag-utils.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace v8::internal {
 
 namespace {
@@ -968,3 +975,274 @@ TEST_F(UnifiedHeapTest, WrappedWithConservativeGCInCtor) {
 }
 
 }  // namespace v8::internal
+
+#if BUILDFLAG(IS_COBALT)
+namespace cppgc {
+
+class CompactableSpaceForMajorGcDiscardTest
+    : public CustomSpace<CompactableSpaceForMajorGcDiscardTest> {
+ public:
+  static constexpr size_t kSpaceIndex = 0;
+  static constexpr bool kSupportsCompaction = true;
+};
+
+constexpr size_t CompactableSpaceForMajorGcDiscardTest::kSpaceIndex;
+
+}  // namespace cppgc
+
+namespace v8::internal {
+
+namespace {
+
+class CompactableDiscardPayload final
+    : public cppgc::GarbageCollected<CompactableDiscardPayload> {
+ public:
+  static constexpr size_t kPayloadBytes = 16 * 1024;
+  void Trace(cppgc::Visitor*) const {}
+  uint8_t payload[kPayloadBytes] = {};
+};
+
+class NormalDiscardPayload final
+    : public cppgc::GarbageCollected<NormalDiscardPayload> {
+ public:
+  static constexpr size_t kPayloadBytes = 16 * 1024;
+  void Trace(cppgc::Visitor*) const {}
+  uint8_t payload[kPayloadBytes] = {};
+};
+
+}  // namespace
+}  // namespace v8::internal
+
+namespace cppgc {
+template <>
+struct SpaceTrait<v8::internal::CompactableDiscardPayload> {
+  using Space = CompactableSpaceForMajorGcDiscardTest;
+};
+}  // namespace cppgc
+
+namespace v8::internal {
+
+namespace {
+
+class CompactableDiscardHolder final
+    : public cppgc::GarbageCollected<CompactableDiscardHolder> {
+ public:
+  static constexpr size_t kCount = 64;
+
+  explicit CompactableDiscardHolder(
+      cppgc::AllocationHandle& allocation_handle) {
+    for (size_t i = 0; i < kCount; ++i) {
+      items[i] = cppgc::MakeGarbageCollected<CompactableDiscardPayload>(
+          allocation_handle);
+    }
+  }
+
+  void Trace(cppgc::Visitor* visitor) const {
+    for (size_t i = 0; i < kCount; ++i) {
+      visitor->Trace(items[i]);
+      visitor->RegisterMovableReference(items[i].GetSlotForTesting());
+    }
+  }
+
+  cppgc::subtle::UncompressedMember<CompactableDiscardPayload> items[kCount]{};
+};
+
+class CountingMoveListener final : public cppgc::internal::MoveListener {
+ public:
+  void OnMove(cppgc::internal::Address from, cppgc::internal::Address to,
+              size_t size_including_header) final {
+    ++move_count_;
+  }
+
+  size_t move_count() const { return move_count_; }
+
+ private:
+  size_t move_count_ = 0;
+};
+
+template <typename TMixin>
+class WithCppHeapWithCompactableSpace : public TMixin {
+ public:
+  static std::vector<std::unique_ptr<cppgc::CustomSpaceBase>>
+  GetCustomSpaces() {
+    std::vector<std::unique_ptr<cppgc::CustomSpaceBase>> custom_spaces;
+    custom_spaces.emplace_back(
+        std::make_unique<cppgc::CompactableSpaceForMajorGcDiscardTest>());
+    return custom_spaces;
+  }
+
+  WithCppHeapWithCompactableSpace() {
+    IsolateWrapper::set_cpp_heap_for_next_isolate(v8::CppHeap::Create(
+        V8::GetCurrentPlatform(), CppHeapCreateParams{GetCustomSpaces()}));
+  }
+};
+
+using UnifiedHeapWithCompactableSpaceTest = WithUnifiedHeap<  //
+    WithContextMixin<                                         //
+        WithHeapInternals<                                    //
+            WithInternalIsolateMixin<                         //
+                WithIsolateScopeMixin<                        //
+                    WithIsolateMixin<                         //
+                        WithCppHeapWithCompactableSpace<      //
+                            WithDefaultPlatformMixin<         //
+                                ::testing::Test>>>>>>>>;
+
+}  // namespace
+
+// Covers continuous TV browsing on Starboard/RDK with
+// --no-decommit-pooled-pages where MemoryReducer stays deferred during active
+// scrolling: enabling
+// --cppheap-discard-free-memory-on-major-gc causes normal major GCs (neither
+// forced nor kReduceMemory) to sweep with
+// FreeMemoryHandling::kDiscardWherePossible so pooled pages and free holes are
+// discarded via MADV_DONTNEED without running stop-the-world compaction, while
+// leaving the flag disabled preserves upstream kDoNotDiscard behavior.
+TEST_F(UnifiedHeapWithCompactableSpaceTest,
+       DiscardFreeMemoryOnMajorGcWithoutCompaction) {
+  ManualGCScope manual_gc(isolate());
+  FlagScope<bool> decommit_flag(&v8_flags.decommit_pooled_pages, false);
+  cpp_heap().UpdateGCCapabilitiesFromFlagsForTesting();
+
+  CountingMoveListener move_listener;
+  cpp_heap().RegisterMoveListener(&move_listener);
+
+  // Allocate ~1 MiB of compactable objects and retain 1 of every 8 so ~896 KiB
+  // of free-list space (> Compactor's 512 KiB threshold) spans multiple pages.
+  cppgc::Persistent<CompactableDiscardHolder> holder =
+      cppgc::MakeGarbageCollected<CompactableDiscardHolder>(
+          allocation_handle(), allocation_handle());
+  for (size_t i = 0; i < CompactableDiscardHolder::kCount; ++i) {
+    if (i % 8 != 0) {
+      holder->items[i] = nullptr;
+    }
+  }
+
+  // Allocate and drop normal-page payloads so empty 128 KiB pages enter the
+  // NormalPageMemoryPool.
+  {
+    std::vector<cppgc::Persistent<NormalDiscardPayload>> temp;
+    temp.reserve(24);
+    for (int i = 0; i < 24; ++i) {
+      temp.emplace_back(cppgc::MakeGarbageCollected<NormalDiscardPayload>(
+          allocation_handle()));
+    }
+  }
+
+  // Default (flag disabled): normal major GC must not discard pooled pages and
+  // must not trigger compaction.
+  {
+    FlagScope<bool> discard_flag(
+        &v8_flags.cppheap_discard_free_memory_on_major_gc, false);
+    CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+    EXPECT_EQ(
+        cppgc::internal::SweepingConfig::FreeMemoryHandling::kDoNotDiscard,
+        cpp_heap().last_sweeping_free_memory_handling_for_testing());
+    EXPECT_EQ(0u, move_listener.move_count());
+
+    auto& pool = cpp_heap().page_backend()->page_pool();
+    EXPECT_GT(pool.pooled(), 0u);
+    EXPECT_GT(pool.PooledMemory(), 0u);
+    for (const auto& entry : pool.get_raw_pool_for_testing()) {
+      EXPECT_FALSE(entry.is_discarded);
+      EXPECT_FALSE(entry.is_decommitted);
+    }
+  }
+
+  // Enabled: normal major GC passes kDiscardWherePossible (discarding pooled
+  // pages via MADV_DONTNEED when CanDiscardMemory() is true) without running
+  // compaction despite > 512 KiB of free-list fragmentation in the compactable
+  // space.
+  {
+    FlagScope<bool> discard_flag(
+        &v8_flags.cppheap_discard_free_memory_on_major_gc, true);
+    {
+      std::vector<cppgc::Persistent<NormalDiscardPayload>> temp;
+      temp.reserve(24);
+      for (int i = 0; i < 24; ++i) {
+        temp.emplace_back(cppgc::MakeGarbageCollected<NormalDiscardPayload>(
+            allocation_handle()));
+      }
+    }
+
+    CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+    EXPECT_EQ(cppgc::internal::SweepingConfig::FreeMemoryHandling::
+                  kDiscardWherePossible,
+              cpp_heap().last_sweeping_free_memory_handling_for_testing());
+    EXPECT_EQ(0u, move_listener.move_count());
+
+    auto& pool = cpp_heap().page_backend()->page_pool();
+    EXPECT_GT(pool.pooled(), 0u);
+    if (cppgc::internal::Sweeper::CanDiscardMemory()) {
+      EXPECT_EQ(0u, pool.PooledMemory());
+      for (const auto& entry : pool.get_raw_pool_for_testing()) {
+        EXPECT_TRUE(entry.is_discarded);
+        EXPECT_FALSE(entry.is_decommitted);
+      }
+      EXPECT_GT(cpp_heap().stats_collector()->discarded_memory_size(), 0u);
+    }
+  }
+
+  // Positive control: on the same fragmented compactable space, a memory-
+  // reducing GC actually invokes compaction and moves objects, proving the
+  // zero-move check above is falsifiable.
+  {
+    EmbedderStackStateScope stack_scope(
+        heap(), EmbedderStackStateOrigin::kExplicitInvocation,
+        StackState::kNoHeapPointers);
+    InvokeMajorGC(GCFlag::kReduceMemoryFootprint);
+    cpp_heap().AsBase().sweeper().FinishIfRunning();
+  }
+  EXPECT_GT(move_listener.move_count(), 0u);
+
+  cpp_heap().UnregisterMoveListener(&move_listener);
+}
+
+#if defined(CPPGC_YOUNG_GENERATION)
+namespace {
+
+class MinorMsEnablerForDiscardTest {
+ public:
+  MinorMsEnablerForDiscardTest()
+      : minor_ms_(&v8_flags.minor_ms, true),
+        cppgc_young_generation_(&v8_flags.cppgc_young_generation, true) {}
+
+ private:
+  FlagScope<bool> minor_ms_;
+  FlagScope<bool> cppgc_young_generation_;
+};
+
+class YoungUnifiedHeapDiscardTest : public MinorMsEnablerForDiscardTest,
+                                    public UnifiedHeapTest {};
+
+}  // namespace
+
+// Covers young-generation minor GCs during active browsing: even when
+// --cppheap-discard-free-memory-on-major-gc is enabled, minor GCs must keep
+// FreeMemoryHandling::kDoNotDiscard so frequent young collections do not pay
+// MADV_DONTNEED discarding overhead.
+TEST_F(YoungUnifiedHeapDiscardTest,
+       MinorGcDoesNotDiscardFreeMemoryWhenMajorGcFlagEnabled) {
+  if (v8_flags.single_generation) return;
+
+  ManualGCScope manual_gc(isolate());
+  FlagScope<bool> discard_flag(
+      &v8_flags.cppheap_discard_free_memory_on_major_gc, true);
+
+  // First major GC enables cppgc young generation at atomic pause completion.
+  CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+  ASSERT_TRUE(cpp_heap().generational_gc_supported());
+  EXPECT_EQ(cppgc::internal::SweepingConfig::FreeMemoryHandling::
+                kDiscardWherePossible,
+            cpp_heap().last_sweeping_free_memory_handling_for_testing());
+
+  // Allocate a young object and trigger a minor GC; sweeping must remain
+  // kDoNotDiscard for CollectionType::kMinor.
+  cppgc::MakeGarbageCollected<NormalDiscardPayload>(allocation_handle());
+  CollectYoungGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+  EXPECT_EQ(cppgc::internal::SweepingConfig::FreeMemoryHandling::kDoNotDiscard,
+            cpp_heap().last_sweeping_free_memory_handling_for_testing());
+}
+#endif  // defined(CPPGC_YOUNG_GENERATION)
+
+}  // namespace v8::internal
+#endif  // BUILDFLAG(IS_COBALT)

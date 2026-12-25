@@ -161,6 +161,9 @@ class V8_EXPORT_PRIVATE MemoryReducer {
   // Callbacks.
   void NotifyMarkCompact(size_t committed_memory_before);
   void NotifyPossibleGarbage();
+#if BUILDFLAG(IS_COBALT)
+  void NotifyCppHeapSweepingCompleted();
+#endif
   // The step function that computes the next state from the current state and
   // the incoming event.
   static State Step(const State& state, const Event& event);

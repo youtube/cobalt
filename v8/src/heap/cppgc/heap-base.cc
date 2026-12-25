@@ -352,6 +352,10 @@ bool HeapBase::CurrentThreadIsHeapThread() const {
   return heap_thread_id_ == v8::base::OS::GetCurrentThreadId();
 }
 
+#if BUILDFLAG(IS_COBALT)
+void HeapBase::OnSweepingCompleted() {}
+#endif
+
 ClassNameAsHeapObjectNameScope::ClassNameAsHeapObjectNameScope(HeapBase& heap)
     : heap_(heap),
       saved_heap_object_name_value_(heap_.name_of_unnamed_object()) {

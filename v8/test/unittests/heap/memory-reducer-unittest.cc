@@ -8,6 +8,10 @@
 #include "src/heap/memory-reducer.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "test/common/flag-utils.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace v8 {
 namespace internal {
 
@@ -333,6 +337,95 @@ TEST(MemoryReducer, FromRunToDoneFrozen) {
   MemoryReducer::State state1 = MemoryReducer::Step(state0, event);
   EXPECT_EQ(MemoryReducer::kDone, state1.id());
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Covers the user browsing journey where Oilpan (CppHeap) memory grows across
+// UI screens while the V8 JS heap remains below upstream's 10 MB wake delta:
+// enabling --memory-reducer-cpp-heap-delta-mb wakes MemoryReducer from kDone at
+// the configured delta while keeping large-heap 1.1x factor gating intact.
+TEST(MemoryReducer, CppHeapDeltaFlagWakesFromDoneAtCustomThreshold) {
+  if (!v8_flags.incremental_marking || !v8_flags.memory_reducer) return;
+
+  const MemoryReducer::State done_20mb =
+      MemoryReducer::State::CreateDone(1.0, 20 * MB);
+
+  // Disabled control (delta = 0): upstream 10 MB delta applies.
+  {
+    FlagScope<int> delta_flag(&v8_flags.memory_reducer_cpp_heap_delta_mb, 0);
+    MemoryReducer::State stay_done = MemoryReducer::Step(
+        done_20mb, MarkCompactEventNoGarbageLeft(2.0, 26 * MB));
+    EXPECT_EQ(MemoryReducer::kDone, stay_done.id());
+
+    MemoryReducer::State wake = MemoryReducer::Step(
+        done_20mb, MarkCompactEventNoGarbageLeft(2.0, 30 * MB));
+    EXPECT_EQ(MemoryReducer::kWait, wake.id());
+  }
+
+  // Enabled with custom 6 MB delta: stays kDone below 26 MB, wakes at 26 MB.
+  {
+    FlagScope<int> delta_flag(&v8_flags.memory_reducer_cpp_heap_delta_mb, 6);
+    MemoryReducer::State below = MemoryReducer::Step(
+        done_20mb, MarkCompactEventNoGarbageLeft(2.0, 26 * MB - 1));
+    EXPECT_EQ(MemoryReducer::kDone, below.id());
+
+    MemoryReducer::State at_threshold = MemoryReducer::Step(
+        done_20mb, MarkCompactEventNoGarbageLeft(2.0, 26 * MB));
+    EXPECT_EQ(MemoryReducer::kWait, at_threshold.id());
+    EXPECT_EQ(2.0 + MemoryReducer::kLongDelayMs,
+              at_threshold.next_gc_start_ms());
+
+    // Large heap: 1.1x growth factor (110 MB) still gates above +6 MB (106 MB).
+    const MemoryReducer::State done_100mb =
+        MemoryReducer::State::CreateDone(1.0, 100 * MB);
+    EXPECT_EQ(MemoryReducer::kDone,
+              MemoryReducer::Step(done_100mb,
+                                  MarkCompactEventNoGarbageLeft(2.0, 106 * MB))
+                  .id());
+    EXPECT_EQ(MemoryReducer::kWait,
+              MemoryReducer::Step(done_100mb,
+                                  MarkCompactEventNoGarbageLeft(2.0, 110 * MB))
+                  .id());
+  }
+}
+
+// Covers active foreground scrolling/navigation where continuous allocation
+// keeps the mutator busy past the 100s watchdog window: enabling
+// --memory-reducer-skip-watchdog-on-high-alloc defers MemoryReducer instead of
+// forcing a watchdog GC mid-scroll, while still running when allocation drops.
+TEST(MemoryReducer, SkipWatchdogOnHighAllocDefersRunDuringActiveAllocation) {
+  if (!v8_flags.incremental_marking || !v8_flags.memory_reducer) return;
+
+  const MemoryReducer::State wait_state =
+      MemoryReducer::State::CreateWait(0, 1000.0, 1.0);
+  const double after_watchdog_ms = MemoryReducer::kWatchdogDelayMs + 2.0;
+
+  // Control: watchdog forces kRun during high allocation when flag is false.
+  {
+    FlagScope<bool> skip_watchdog(
+        &v8_flags.memory_reducer_skip_watchdog_on_high_alloc, false);
+    MemoryReducer::State forced = MemoryReducer::Step(
+        wait_state, TimerEventHighAllocationRate(after_watchdog_ms));
+    EXPECT_EQ(MemoryReducer::kRun, forced.id());
+  }
+
+  // Enabled: watchdog does not force kRun during high allocation, deferring
+  // another kLongDelayMs instead; low allocation still transitions to kRun.
+  {
+    FlagScope<bool> skip_watchdog(
+        &v8_flags.memory_reducer_skip_watchdog_on_high_alloc, true);
+    MemoryReducer::State deferred = MemoryReducer::Step(
+        wait_state, TimerEventHighAllocationRate(after_watchdog_ms));
+    EXPECT_EQ(MemoryReducer::kWait, deferred.id());
+    EXPECT_EQ(after_watchdog_ms + MemoryReducer::kLongDelayMs,
+              deferred.next_gc_start_ms());
+
+    MemoryReducer::State idle_run = MemoryReducer::Step(
+        wait_state,
+        TimerEventLowAllocationRate(wait_state.next_gc_start_ms() + 1.0));
+    EXPECT_EQ(MemoryReducer::kRun, idle_run.id());
+  }
+}
+#endif
 
 }  // namespace internal
 }  // namespace v8
