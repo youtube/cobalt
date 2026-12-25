@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
+import androidx.annotation.GuardedBy;
 import androidx.annotation.IntDef;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
@@ -174,6 +175,15 @@ public class StartupGuard {
   private final AtomicLong mStartupStatus = new AtomicLong(0L);
   private final Map<String, String> mDiagnosisInfo = new HashMap<>();
   private final AtomicBoolean mIsArmed = new AtomicBoolean(false);
+  // Orders arming, pausing, resuming, and disarming, which can come from different threads.
+  private final Object mTimerLock = new Object();
+
+  @GuardedBy("mTimerLock")
+  private boolean mIsPaused;
+
+  @GuardedBy("mTimerLock")
+  private long mDelaySeconds;
+
   // Origin for Cobalt.Startup.TimeToMilestone.*, on the SystemClock.elapsedRealtime() clock.
   private volatile long mStartupOriginMs = getProcessStartElapsedRealtime();
   // Time-to-milestone samples describe a cold start only for the first Activity created in this
@@ -196,7 +206,10 @@ public class StartupGuard {
         new Runnable() {
           @Override
           public void run() {
-            mIsArmed.set(false);
+            synchronized (mTimerLock) {
+              mIsArmed.set(false);
+              mIsPaused = false;
+            }
             Runnable hook = mPreCrashHook;
             if (hook != null) {
               try {
@@ -338,34 +351,96 @@ public class StartupGuard {
    * @param delaySeconds The delay in seconds before the crash is triggered.
    */
   public void scheduleCrash(long delaySeconds) {
-    if (mIsArmed.compareAndSet(/* expect= */ false, /* update= */ true)) {
-      mHandler.postDelayed(mCrashRunnable, delaySeconds * 1000);
-      Log.i(TAG, "StartupGuard scheduled crash in " + delaySeconds + " seconds.");
-      Observer observer = mObserver;
-      if (observer != null) {
-        observer.onArmedChanged(true);
+    synchronized (mTimerLock) {
+      if (mIsArmed.compareAndSet(/* expect= */ false, /* update= */ true)) {
+        mDelaySeconds = delaySeconds;
+        mIsPaused = false;
+        mHandler.postDelayed(mCrashRunnable, delaySeconds * 1000);
+      } else {
+        Log.w(
+            TAG,
+            "StartupGuard fail to schedule crash, because there is already a pending crash"
+                + " scheduled.");
+        return;
       }
-    } else {
-      Log.w(
-          TAG,
-          "StartupGuard fail to schedule crash, because there is already a pending crash"
-              + " scheduled.");
     }
+    Log.i(TAG, "StartupGuard scheduled crash in " + delaySeconds + " seconds.");
+    notifyArmedChanged(true);
   }
 
-  /** Cancels the pending crash job. */
-  public void disarm() {
-    if (mIsArmed.compareAndSet(/* expect= */ true, /* update= */ false)) {
+  /**
+   * Arms the guard without starting its timer; {@link #resume()} starts it. If the guard is already
+   * armed, for example by an earlier Activity, stops its timer and takes over with the new delay.
+   *
+   * @param delaySeconds The delay in seconds between {@link #resume()} and the crash.
+   */
+  public void scheduleCrashPaused(long delaySeconds) {
+    boolean newlyArmed;
+    synchronized (mTimerLock) {
+      newlyArmed = mIsArmed.compareAndSet(/* expect= */ false, /* update= */ true);
+      mDelaySeconds = delaySeconds;
+      mIsPaused = true;
       mHandler.removeCallbacks(mCrashRunnable);
-      Log.i(TAG, "StartupGuard cancelled crash. " + getStartupStatusAndDiagnosisInfo());
-      Observer observer = mObserver;
-      if (observer != null) {
-        observer.onArmedChanged(false);
-      }
+    }
+    Log.i(TAG, "StartupGuard armed, paused; delay " + delaySeconds + " seconds.");
+    if (newlyArmed) {
+      notifyArmedChanged(true);
     }
   }
 
-  /** Checks if the forced crash is currently scheduled. */
+  /**
+   * Stops the timer while the app is hidden: startup may not make progress then, which is not a
+   * hang. The guard stays armed. Does nothing if it is disarmed or already paused.
+   */
+  public void pause() {
+    synchronized (mTimerLock) {
+      if (!mIsArmed.get() || mIsPaused) {
+        return;
+      }
+      mIsPaused = true;
+      mHandler.removeCallbacks(mCrashRunnable);
+    }
+    Log.i(TAG, "StartupGuard paused.");
+  }
+
+  /**
+   * Starts a full delay for a paused guard. Does nothing if it is disarmed or already running, so a
+   * late call can't restart the timer of an app that has finished startup.
+   */
+  public void resume() {
+    long delaySeconds;
+    synchronized (mTimerLock) {
+      if (!mIsArmed.get() || !mIsPaused) {
+        return;
+      }
+      mIsPaused = false;
+      delaySeconds = mDelaySeconds;
+      mHandler.postDelayed(mCrashRunnable, delaySeconds * 1000);
+    }
+    Log.i(TAG, "StartupGuard scheduled crash in " + delaySeconds + " seconds.");
+  }
+
+  /** Cancels the pending crash job, whether its timer is running or paused. */
+  public void disarm() {
+    synchronized (mTimerLock) {
+      if (!mIsArmed.compareAndSet(/* expect= */ true, /* update= */ false)) {
+        return;
+      }
+      mIsPaused = false;
+      mHandler.removeCallbacks(mCrashRunnable);
+    }
+    Log.i(TAG, "StartupGuard cancelled crash. " + getStartupStatusAndDiagnosisInfo());
+    notifyArmedChanged(false);
+  }
+
+  private void notifyArmedChanged(boolean armed) {
+    Observer observer = mObserver;
+    if (observer != null) {
+      observer.onArmedChanged(armed);
+    }
+  }
+
+  /** Checks if the guard is armed, with its timer running or paused. */
   @VisibleForTesting
   public boolean isArmed() {
     return mIsArmed.get();
@@ -387,6 +462,10 @@ public class StartupGuard {
   @VisibleForTesting
   public void resetForTesting() {
     disarm();
+    synchronized (mTimerLock) {
+      mIsPaused = false;
+      mDelaySeconds = 0;
+    }
     mStartupStatus.set(0L);
     synchronized (mDiagnosisInfo) {
       mDiagnosisInfo.clear();

@@ -709,7 +709,7 @@ public class AudioOutputManager {
   }
 
   @NativeMethods
-  interface Natives {
+  public interface Natives {
     void onAudioDeviceChanged();
   }
 }

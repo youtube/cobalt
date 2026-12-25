@@ -17,6 +17,7 @@ package dev.cobalt.coat;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -32,14 +33,19 @@ import android.os.Bundle;
 import android.view.KeyEvent;
 import dev.cobalt.browser.CobaltContentBrowserClient;
 import dev.cobalt.browser.CobaltContentBrowserClientJni;
+import dev.cobalt.media.AudioOutputManager;
+import dev.cobalt.media.AudioOutputManagerJni;
 import dev.cobalt.shell.StartupGuard;
 import dev.cobalt.util.AndroidTvFlags;
+import dev.cobalt.util.DisplayUtil;
+import dev.cobalt.util.DisplayUtilJni;
 import dev.cobalt.util.JavaSwitches;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.CommandLine;
@@ -51,8 +57,10 @@ import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
 
@@ -393,15 +401,19 @@ public class CobaltActivityTest {
     ContextUtils.initApplicationContextForTests(RuntimeEnvironment.getApplication());
     ApplicationStatus.initialize(RuntimeEnvironment.getApplication());
     AppEventBridgeJni.setInstanceForTesting(mock(AppEventBridge.Natives.class));
-    StartupGuard.getInstance().disarm();
+    StartupGuard.getInstance().resetForTesting();
+    CobaltActivity.resetStartupGuardOwnerForTesting();
     NetworkChangeNotifier.resetInstanceForTests();
   }
 
   @After
   public void tearDown() {
-    StartupGuard.getInstance().disarm();
+    StartupGuard.getInstance().resetForTesting();
+    CobaltActivity.resetStartupGuardOwnerForTesting();
     NetworkChangeNotifier.resetInstanceForTests();
     CobaltContentBrowserClientJni.setInstanceForTesting(null);
+    DisplayUtilJni.setInstanceForTesting(null);
+    AudioOutputManagerJni.setInstanceForTesting(null);
     JavaSwitches.setOverrideForTesting(null);
     // RobolectricTestRunner doesn't run ResettersForTesting, so reset CommandLine explicitly.
     CommandLine.resetForTesting(false);
@@ -450,6 +462,11 @@ public class CobaltActivityTest {
         "StartupGuard should be armed", StartupGuard.getInstance().isArmed());
 
     ShadowLooper shadowLooper = ShadowLooper.shadowMainLooper();
+    org.junit.Assert.assertEquals(
+        "StartupGuard timer must stay paused until onStart()",
+        Duration.ZERO,
+        shadowLooper.getNextScheduledTaskTime());
+    StartupGuard.getInstance().resume();
     Duration nextTaskDelay =
         shadowLooper
             .getNextScheduledTaskTime()
@@ -470,6 +487,11 @@ public class CobaltActivityTest {
         "StartupGuard should be armed", StartupGuard.getInstance().isArmed());
 
     ShadowLooper shadowLooper = ShadowLooper.shadowMainLooper();
+    org.junit.Assert.assertEquals(
+        "StartupGuard timer must stay paused until onStart()",
+        Duration.ZERO,
+        shadowLooper.getNextScheduledTaskTime());
+    StartupGuard.getInstance().resume();
     Duration nextTaskDelay =
         shadowLooper
             .getNextScheduledTaskTime()
@@ -489,6 +511,11 @@ public class CobaltActivityTest {
         "StartupGuard should be armed", StartupGuard.getInstance().isArmed());
 
     ShadowLooper shadowLooper = ShadowLooper.shadowMainLooper();
+    org.junit.Assert.assertEquals(
+        "StartupGuard timer must stay paused until onStart()",
+        Duration.ZERO,
+        shadowLooper.getNextScheduledTaskTime());
+    StartupGuard.getInstance().resume();
     Duration nextTaskDelay =
         shadowLooper
             .getNextScheduledTaskTime()
@@ -511,6 +538,11 @@ public class CobaltActivityTest {
         "StartupGuard should be armed", StartupGuard.getInstance().isArmed());
 
     ShadowLooper shadowLooper = ShadowLooper.shadowMainLooper();
+    org.junit.Assert.assertEquals(
+        "StartupGuard timer must stay paused until onStart()",
+        Duration.ZERO,
+        shadowLooper.getNextScheduledTaskTime());
+    StartupGuard.getInstance().resume();
     Duration nextTaskDelay =
         shadowLooper
             .getNextScheduledTaskTime()
@@ -757,5 +789,180 @@ public class CobaltActivityTest {
     activity.onPrimaryMainFrameNavigationStarted();
     activity.checkAndRetryOnNetworkOnline();
     verify(platformError).retry();
+  }
+
+  /**
+   * Minimal concrete {@link CobaltActivity} that stubs out native content creation so lifecycle
+   * callbacks run without JNI or disarming {@link StartupGuard}. Each Robolectric {@link
+   * ActivityController} creates and owns one instance on the main test thread.
+   */
+  public static class TestStartupGuardLifecycleActivity extends CobaltActivity {
+    private final StarboardBridge mBridge = mock(StarboardBridge.class);
+    boolean mockFinishing;
+
+    @Override
+    protected void createContent(Bundle savedInstanceState) {}
+
+    @Override
+    protected StarboardBridge getStarboardBridge() {
+      return mBridge;
+    }
+
+    @Override
+    protected StarboardBridge createStarboardBridge(String[] args, String startDeepLink) {
+      return mBridge;
+    }
+
+    @Override
+    protected ImeAdapterImpl getImeAdapterImpl() {
+      return null;
+    }
+
+    @Override
+    protected boolean isDevelopmentBuild() {
+      return false;
+    }
+
+    @Override
+    public boolean isFinishing() {
+      return mockFinishing || super.isFinishing();
+    }
+  }
+
+  private static ActivityController<TestStartupGuardLifecycleActivity>
+      buildLifecycleTestActivity() {
+    CobaltContentBrowserClientJni.setInstanceForTesting(
+        mock(CobaltContentBrowserClient.Natives.class));
+    DisplayUtilJni.setInstanceForTesting(mock(DisplayUtil.Natives.class));
+    AudioOutputManagerJni.setInstanceForTesting(mock(AudioOutputManager.Natives.class));
+    return Robolectric.buildActivity(TestStartupGuardLifecycleActivity.class);
+  }
+
+  private static void assertCrashesAfterFullTimeout() {
+    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
+    RuntimeException crash =
+        assertThrows(
+            RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+    assertTrue(crash.getMessage(), crash.getMessage().contains("StartupGuard"));
+  }
+
+  @Test
+  public void testStartupTimer_OpenedHidden_DoesNotCrashUntilShown() {
+    ActivityController<TestStartupGuardLifecycleActivity> controller =
+        buildLifecycleTestActivity().create();
+    assertTrue(StartupGuard.getInstance().isArmed());
+    ShadowLooper.idleMainLooper(130, TimeUnit.SECONDS);
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    controller.start();
+    assertCrashesAfterFullTimeout();
+  }
+
+  @Test
+  public void testStartupTimer_ForegroundHang_CrashesAfterTimeout() {
+    buildLifecycleTestActivity().create().start();
+    assertCrashesAfterFullTimeout();
+  }
+
+  @Test
+  public void testStartupTimer_StoppedDuringStartup_PausesThenResumesFullDelay() {
+    ActivityController<TestStartupGuardLifecycleActivity> controller =
+        buildLifecycleTestActivity().create().start();
+    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
+
+    controller.stop();
+    assertTrue(StartupGuard.getInstance().isArmed());
+    ShadowLooper.idleMainLooper(130, TimeUnit.SECONDS);
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    controller.restart();
+    assertCrashesAfterFullTimeout();
+  }
+
+  @Test
+  public void testStartupTimer_DisarmedWhileHidden_NeverCrashesOnReturn() {
+    ActivityController<TestStartupGuardLifecycleActivity> controller =
+        buildLifecycleTestActivity().create().start();
+    controller.stop();
+    StartupGuard.getInstance().disarm();
+
+    controller.restart();
+    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
+    assertFalse(StartupGuard.getInstance().isArmed());
+  }
+
+  @Test
+  public void testStartupTimer_SecondActivityAfterDisarm_CatchesHang() {
+    buildLifecycleTestActivity().create().start().stop();
+    StartupGuard.getInstance().disarm();
+
+    buildLifecycleTestActivity().create().start();
+    assertCrashesAfterFullTimeout();
+  }
+
+  @Test
+  public void testStartupTimer_FirstActivityStopsAfterSecondStarts_KeepsTimerRunning() {
+    ActivityController<TestStartupGuardLifecycleActivity> first =
+        buildLifecycleTestActivity().create().start();
+    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
+
+    buildLifecycleTestActivity().create().start();
+    first.stop();
+    assertCrashesAfterFullTimeout();
+  }
+
+  @Test
+  public void testStartupTimer_OnDestroy_FinishingActivityDisarmsGuard() {
+    ActivityController<TestStartupGuardLifecycleActivity> controller =
+        buildLifecycleTestActivity().create().start().stop();
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    controller.get().mockFinishing = true;
+    controller.destroy();
+    assertFalse(StartupGuard.getInstance().isArmed());
+  }
+
+  @Test
+  public void testStartupTimer_OnDestroy_NonFinishingActivityKeepsGuardArmedPaused() {
+    ActivityController<TestStartupGuardLifecycleActivity> controller =
+        buildLifecycleTestActivity().create().start().stop();
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    controller.destroy();
+    assertTrue(StartupGuard.getInstance().isArmed());
+    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
+  }
+
+  @Test
+  public void testStartupTimer_OnDestroy_SupersededActivityDoesNotDisarmNewerGuard() {
+    ActivityController<TestStartupGuardLifecycleActivity> first =
+        buildLifecycleTestActivity().create();
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    ActivityController<TestStartupGuardLifecycleActivity> second =
+        buildLifecycleTestActivity().create().start();
+    assertTrue(StartupGuard.getInstance().isArmed());
+
+    first.get().mockFinishing = true;
+    first.destroy();
+    assertTrue(
+        "Superseded finishing activity must not disarm newer activity's StartupGuard",
+        StartupGuard.getInstance().isArmed());
+
+    // Confirm the newer activity still owns StartupGuard after the first is destroyed.
+    second.get().mockFinishing = true;
+    second.destroy();
+    assertFalse(StartupGuard.getInstance().isArmed());
+  }
+
+  @Test
+  public void testStartupTimer_OnDestroy_SupersededActivityKeepsNewerTimerRunning() {
+    ActivityController<TestStartupGuardLifecycleActivity> first =
+        buildLifecycleTestActivity().create();
+    buildLifecycleTestActivity().create().start();
+
+    first.get().mockFinishing = true;
+    first.destroy();
+    assertCrashesAfterFullTimeout();
   }
 }
