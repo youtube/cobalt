@@ -913,6 +913,10 @@ void StarboardRenderer::CreatePlayerBridge() {
                  " valid SbPlayerBridge - \""
               << error_message << "\"";
 
+    // Report the reason to MediaLog so that it shows up in MediaError.message.
+    // The message of the status below never reaches the web app.
+    MEDIA_LOG(ERROR, media_log_) << error_message;
+
     state_ = STATE_ERROR;
     std::move(init_cb_).Run(PipelineStatus(
         DECODER_ERROR_NOT_SUPPORTED,
