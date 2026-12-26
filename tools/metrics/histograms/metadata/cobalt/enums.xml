@@ -53,6 +53,13 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="4" label="Declared one or more points"/>
 </enum>
 
+<enum name="AndroidVideoSurfaceWaitOutcome">
+  <int value="0" label="Rejected, waiting disabled"/>
+  <int value="1" label="Available after wait"/>
+  <int value="2" label="Wait timed out"/>
+  <int value="3" label="Wait cancelled"/>
+</enum>
+
 <enum name="BooleanHung">
   <int value="0" label="Is not hung"/>
   <int value="1" label="Is hung"/>

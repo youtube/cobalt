@@ -482,6 +482,33 @@ Always run the pretty print utility on this file after editing:
   </token>
 </histogram>
 
+<histogram name="Cobalt.Media.Android.VideoSurfaceWait.Outcome"
+    enum="AndroidVideoSurfaceWaitOutcome" expires_after="2027-12-31">
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    How a punch-out video player that found the Android video surface
+    unavailable ended up, e.g. when the app is brought back to the foreground
+    directly into playback before the surface is recreated. Recorded once per
+    such player: when SbPlayerCreate() rejects it because waiting is disabled
+    (the Media.VideoSurfaceWaitTimeoutMs H5VCC setting is unset), or when the
+    video decoder's wait for the surface ends.
+  </summary>
+</histogram>
+
+<histogram name="Cobalt.Media.Android.VideoSurfaceWait.Time" units="ms"
+    expires_after="2027-12-31">
+  <owner>austinosagie@google.com</owner>
+  <owner>cobalt-media-team@google.com</owner>
+  <summary>
+    Time a punch-out video decoder waited for the Android video surface before
+    acquiring it (50 exponential buckets from 1 ms to 10 s). Recorded when
+    Cobalt.Media.Android.VideoSurfaceWait.Outcome records &quot;Available after
+    wait&quot;, i.e. only with the Media.VideoSurfaceWaitTimeoutMs H5VCC setting
+    enabled.
+  </summary>
+</histogram>
+
 <histogram name="Cobalt.Media.AudioBufferBudget" units="MiB"
     expires_after="never">
 <!-- expires-never: Needed for long-term tracking of media buffer budget configuration across Starboard implementations. -->
