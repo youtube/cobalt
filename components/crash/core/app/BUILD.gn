@@ -295,6 +295,13 @@ if (is_android) {
     sources = [ "$root_out_dir/chrome_crashpad_handler" ]
 
     outputs = [ "$root_out_dir/libchrome_crashpad_handler.so" ]
+
+    # Native executable packaged as a loadable module; stop APK java_walk_keys
+    # metadata walks from traversing its C++ dependencies (such as arm64-only
+    # allocation_recorder -> package_paths_jni).
+    metadata = {
+      java_walk_keys = []
+    }
   }
 }
 
