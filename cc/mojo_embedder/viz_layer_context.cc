@@ -17,6 +17,7 @@
 #include "base/containers/span.h"
 #include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
+#include "build/build_config.h"
 #include "cc/animation/animation.h"
 #include "cc/animation/animation_host.h"
 #include "cc/animation/animation_timeline.h"
@@ -511,6 +512,12 @@ viz::mojom::TilePtr SerializeTile(
             mojom::MissingTileReason::kResourceNotReady);
       }
       break;
+#if BUILDFLAG(IS_COBALT)
+    case TileDrawInfo::PICTURE_QUAD_MODE:
+      wire->contents = viz::mojom::TileContents::NewMissingReason(
+          mojom::MissingTileReason::kResourceNotReady);
+      break;
+#endif
   }
   return wire;
 }

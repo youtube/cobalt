@@ -173,6 +173,34 @@ float ElementAnimations::MaximumScale(ElementId element_id,
   return maximum_scale;
 }
 
+#if BUILDFLAG(IS_COBALT)
+bool ElementAnimations::GetTransformAnimationTarget(
+    ElementId element_id,
+    ElementListType list_type,
+    gfx::Transform* out_target_transform) const {
+  for (const auto& keyframe_effect : keyframe_effects_list_) {
+    if (keyframe_effect.GetTransformAnimationTarget(element_id, list_type,
+                                                    out_target_transform)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void ElementAnimations::ClassifyActiveAnimations(ElementId element_id,
+                                                 ElementListType list_type,
+                                                 bool* has_finite,
+                                                 bool* has_infinite) const {
+  for (const auto& keyframe_effect : keyframe_effects_list_) {
+    keyframe_effect.ClassifyActiveAnimations(element_id, list_type, has_finite,
+                                             has_infinite);
+    if (*has_finite) {
+      return;
+    }
+  }
+}
+#endif
+
 bool ElementAnimations::ScrollOffsetAnimationWasInterrupted() const {
   for (auto& keyframe_effect : keyframe_effects_list_) {
     if (keyframe_effect.scroll_offset_animation_was_interrupted())

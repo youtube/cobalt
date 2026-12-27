@@ -513,6 +513,9 @@ class CC_EXPORT LayerTreeImpl {
   void set_needs_update_draw_properties() {
     needs_update_draw_properties_ = true;
   }
+#if BUILDFLAG(IS_COBALT)
+  void set_needs_update_tiles() { needs_update_tiles_ = true; }
+#endif
   bool needs_update_draw_properties() const {
     return needs_update_draw_properties_;
   }
