@@ -51,7 +51,6 @@ import dev.cobalt.shell.StartupGuard;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.JavaSwitches;
 import dev.cobalt.util.Log;
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -149,18 +148,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
       };
   private boolean mWasDisplayOn = true;
   private static boolean sIsMemoryPressureInitialized = false;
-  // Tracks which singleTask CobaltActivity owns the process-wide StartupGuard timer, so an
-  // older stopping/destroying instance cannot pause or disarm a newer one. UI thread only.
-  private static @Nullable WeakReference<CobaltActivity> sStartupGuardOwner;
-
-  private boolean isStartupGuardOwner() {
-    return sStartupGuardOwner != null && sStartupGuardOwner.get() == this;
-  }
-
-  @VisibleForTesting
-  static void resetStartupGuardOwnerForTesting() {
-    sStartupGuardOwner = null;
-  }
 
   @VisibleForTesting
   static void appendMetaDataArgs(@NonNull List<String> args, @Nullable Bundle metaData) {
@@ -529,7 +516,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
         Log.w(TAG, "Invalid StartupGuard interval string: " + intervalStr);
       }
     }
-    sStartupGuardOwner = new WeakReference<>(this);
     Log.i(TAG, "Arming StartupGuard with " + timeout + " second timeout.");
     StartupGuard.getInstance()
         .setPreCrashHook(
@@ -537,8 +523,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
                 CobaltProcessStateSummary.setStartupGuardTriggeredKill(
                     StartupGuard.getInstance().getStartupStatus(),
                     StartupGuard.getInstance().getHighestMilestone()));
-    // The timer runs only while this Activity is started: see onStart() and onStop().
-    StartupGuard.getInstance().scheduleCrashPaused(timeout);
+    StartupGuard.getInstance().scheduleCrash(timeout);
   }
 
   @Override
@@ -624,9 +609,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @Override
   protected void onStart() {
-    if (isStartupGuardOwner()) {
-      StartupGuard.getInstance().resume();
-    }
     StartupGuard.getInstance().setStartupMilestone(StartupGuard.PRE_ACTIVITY_ON_START);
     if (isDevelopmentBuild()) {
       getStarboardBridge().getAudioOutputManager().dumpAllOutputDevices();
@@ -685,9 +667,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @Override
   protected void onStop() {
-    if (isStartupGuardOwner()) {
-      StartupGuard.getInstance().pause();
-    }
     long stopTimestamp = System.nanoTime() / 1000L;
     if (isNvidiaShield()) {
       unregisterDisplayListener();
@@ -744,12 +723,6 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
 
   @Override
   protected void onDestroy() {
-    if (isStartupGuardOwner()) {
-      if (isFinishing()) {
-        StartupGuard.getInstance().disarm();
-      }
-      sStartupGuardOwner = null;
-    }
     unregisterNetworkRecoveryObserver();
     if (isNvidiaShield()) {
       unregisterDisplayListener();

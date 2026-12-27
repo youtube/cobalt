@@ -59,7 +59,7 @@ public class DisplayUtil {
 
   @JNINamespace("starboard")
   @NativeMethods
-  public interface Natives {
+  interface Natives {
     void onDisplayChanged();
   }
 

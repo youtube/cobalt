@@ -5,14 +5,18 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.Mockito.mock;
 
+import android.app.Activity;
 import android.os.SystemClock;
 import dev.cobalt.shell.StartupGuard;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.UmaRecorderHolder;
 import org.junit.After;
@@ -20,6 +24,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
@@ -34,6 +39,7 @@ public class StartupGuardTest {
   @Before
   public void setUp() throws Exception {
     UmaRecorderHolder.resetForTesting();
+    ApplicationStatus.destroyForJUnitTests();
     mStartupGuard = StartupGuard.getInstance();
 
     // Ensure a clean slate before each test
@@ -44,7 +50,31 @@ public class StartupGuardTest {
   public void tearDown() {
     // clean up after tests to prevent static state leaking
     mStartupGuard.resetForTesting();
+    ApplicationStatus.destroyForJUnitTests();
     UmaRecorderHolder.resetForTesting();
+  }
+
+  private static Activity initVisibleActivity() {
+    ApplicationStatus.initialize(RuntimeEnvironment.getApplication());
+    Activity activity = mock(Activity.class);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    return activity;
+  }
+
+  private List<Boolean> recordArmedChanges() {
+    List<Boolean> armedChanges = new ArrayList<>();
+    mStartupGuard.setObserver(
+        new StartupGuard.Observer() {
+          @Override
+          public void onMilestoneReached(int milestone) {}
+
+          @Override
+          public void onArmedChanged(boolean armed) {
+            armedChanges.add(armed);
+          }
+        });
+    return armedChanges;
   }
 
   @Test
@@ -95,139 +125,9 @@ public class StartupGuardTest {
     assertFalse("Handler should NOT have the crash runnable after disarm", mStartupGuard.isArmed());
   }
 
-  @Test
-  public void scheduleCrashPaused_armsWithoutStartingTimer_andResumeStartsDelay() {
-    mStartupGuard.scheduleCrashPaused(120);
-    assertTrue("A paused guard should be armed", mStartupGuard.isArmed());
-
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-    assertTrue("A paused guard should not fire while paused", mStartupGuard.isArmed());
-
-    mStartupGuard.resume();
-    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
-    RuntimeException crash =
-        assertThrows(
-            RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
-    assertTrue(crash.getMessage().contains("StartupGuard"));
-  }
-
-  @Test
-  public void pause_stopsTimer_andResumeStartsFullDelay() {
-    mStartupGuard.scheduleCrash(120);
-    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
-
-    mStartupGuard.pause();
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-    assertTrue("A paused guard stays armed", mStartupGuard.isArmed());
-
-    mStartupGuard.resume();
-    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
-    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
-  }
-
-  @Test
-  public void pause_andResume_whenDisarmed_areNoOps() {
-    assertFalse(mStartupGuard.isArmed());
-    mStartupGuard.pause();
-    mStartupGuard.resume();
-
-    assertFalse(mStartupGuard.isArmed());
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-  }
-
-  @Test
-  public void resume_whileRunning_doesNotExtendDelay() {
-    mStartupGuard.scheduleCrash(120);
-    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
-
-    mStartupGuard.resume();
-
-    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
-  }
-
-  @Test
-  public void disarm_whilePaused_resumeDoesNotRestart() {
-    mStartupGuard.scheduleCrashPaused(120);
-    mStartupGuard.disarm();
-
-    mStartupGuard.resume();
-    mStartupGuard.pause();
-    mStartupGuard.resume();
-
-    assertFalse(mStartupGuard.isArmed());
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-  }
-
-  @Test
-  public void disarm_whileRunning_resumeDoesNotRestart() {
-    mStartupGuard.scheduleCrashPaused(120);
-    mStartupGuard.resume();
-    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
-
-    mStartupGuard.disarm();
-    mStartupGuard.resume();
-
-    assertFalse(mStartupGuard.isArmed());
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-  }
-
-  @Test
-  public void observer_isToldOnlyWhenArmedStateChanges() {
-    List<Boolean> armedChanges = new ArrayList<>();
-    mStartupGuard.setObserver(
-        new StartupGuard.Observer() {
-          @Override
-          public void onMilestoneReached(int milestone) {}
-
-          @Override
-          public void onArmedChanged(boolean armed) {
-            armedChanges.add(armed);
-          }
-        });
-
-    mStartupGuard.scheduleCrashPaused(120);
-    assertEquals(Arrays.asList(true), armedChanges);
-
-    mStartupGuard.resume();
-    mStartupGuard.pause();
-    mStartupGuard.pause(); // Duplicate pause is a no-op.
-    mStartupGuard.scheduleCrashPaused(120); // A later Activity takes over.
-    assertEquals("Still armed, nothing to report", Arrays.asList(true), armedChanges);
-
-    mStartupGuard.disarm();
-    mStartupGuard.disarm();
-    assertEquals(Arrays.asList(true, false), armedChanges);
-  }
-
-  @Test
-  public void scheduleCrashPaused_overRunningGuard_stopsTimerAndTakesNewDelay() {
-    mStartupGuard.scheduleCrash(120);
-
-    mStartupGuard.scheduleCrashPaused(10);
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-    assertTrue(mStartupGuard.isArmed());
-
-    mStartupGuard.resume();
-    ShadowLooper.idleMainLooper(9, TimeUnit.SECONDS);
-    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
-  }
-
-  @Test
-  public void scheduleCrash_whilePaused_doesNotStartOrReplaceDelay() {
-    mStartupGuard.scheduleCrashPaused(120);
-    mStartupGuard.scheduleCrash(10);
-
-    ShadowLooper.idleMainLooper(1000, TimeUnit.SECONDS);
-    assertTrue("Guard should stay paused when scheduleCrash is ignored", mStartupGuard.isArmed());
-
-    mStartupGuard.resume();
-    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
-    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
-  }
-
   @Test(expected = RuntimeException.class)
   public void crashRunnable_throwsRuntimeException_whenExecuted() {
-    // Act
+    mStartupGuard.scheduleCrash(1);
     // We run the runnable directly to verify it actually throws the exception
     // intended to crash the app.
     mStartupGuard.getCrashRunnable().run();
@@ -449,6 +349,7 @@ public class StartupGuardTest {
   public void testPreCrashHook_executedBeforeForcedCrash() {
     boolean[] hookExecuted = new boolean[] {false};
     mStartupGuard.setPreCrashHook(() -> hookExecuted[0] = true);
+    mStartupGuard.scheduleCrash(1);
 
     try {
       mStartupGuard.getCrashRunnable().run();
@@ -465,6 +366,7 @@ public class StartupGuardTest {
         () -> {
           throw new RuntimeException("Hook failed");
         });
+    mStartupGuard.scheduleCrash(1);
 
     try {
       mStartupGuard.getCrashRunnable().run();
@@ -472,5 +374,171 @@ public class StartupGuardTest {
     } catch (RuntimeException expected) {
       assertTrue(expected.getMessage().contains("Application startup may not have succeeded"));
     }
+  }
+
+  @Test
+  public void hiddenActivities_pausesWithoutCrashingOrRenotifyingObserver() {
+    Activity activity = initVisibleActivity();
+    List<Boolean> armedChanges = recordArmedChanges();
+    mStartupGuard.scheduleCrash(120);
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    ShadowLooper.idleMainLooper(300, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertEquals(List.of(true), armedChanges);
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.DESTROYED);
+    ShadowLooper.idleMainLooper(300, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertEquals(List.of(true), armedChanges);
+  }
+
+  @Test
+  public void returnToVisible_restartsFullDelay() {
+    Activity activity = initVisibleActivity();
+    mStartupGuard.scheduleCrash(120);
+    ShadowLooper.idleMainLooper(110, TimeUnit.SECONDS);
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    ShadowLooper.idleMainLooper(130, TimeUnit.SECONDS);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+
+    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+    assertFalse(mStartupGuard.isArmed());
+  }
+
+  @Test
+  public void twoActivitySwitch_doesNotRestartTimer() {
+    Activity first = initVisibleActivity();
+    mStartupGuard.scheduleCrash(120);
+    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
+
+    ApplicationStatus.onStateChangeForTesting(first, ActivityState.PAUSED);
+    Activity second = mock(Activity.class);
+    ApplicationStatus.onStateChangeForTesting(second, ActivityState.CREATED);
+    ApplicationStatus.onStateChangeForTesting(second, ActivityState.RESUMED);
+    ApplicationStatus.onStateChangeForTesting(first, ActivityState.STOPPED);
+
+    assertTrue(mStartupGuard.isArmed());
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+  }
+
+  private void assertPausedThenCrashesAfterFullDelay(Runnable makeVisible, long delaySeconds) {
+    assertTrue(mStartupGuard.isArmed());
+    assertEquals(Duration.ZERO, ShadowLooper.shadowMainLooper().getNextScheduledTaskTime());
+    ShadowLooper.idleMainLooper(300, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+
+    makeVisible.run();
+    ShadowLooper.idleMainLooper(delaySeconds - 1, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void scheduleWhileHidden_armsPausedAndStartsFullDelayWhenVisible() {
+    Activity activity = initVisibleActivity();
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    mStartupGuard.scheduleCrash(120);
+    assertPausedThenCrashesAfterFullDelay(
+        () -> ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED), 120);
+
+    ApplicationStatus.destroyForJUnitTests();
+    ApplicationStatus.initialize(RuntimeEnvironment.getApplication());
+    mStartupGuard.scheduleCrash(120);
+    Activity fresh = mock(Activity.class);
+    assertPausedThenCrashesAfterFullDelay(
+        () -> ApplicationStatus.onStateChangeForTesting(fresh, ActivityState.CREATED), 120);
+  }
+
+  @Test
+  public void scheduleBeforeApplicationStatusInit_startsImmediatelyAndTracksOnceInitialized() {
+    mStartupGuard.scheduleCrash(120);
+    assertTrue(mStartupGuard.isArmed());
+    assertFalse(Duration.ZERO.equals(ShadowLooper.shadowMainLooper().getNextScheduledTaskTime()));
+
+    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS);
+    Activity activity = initVisibleActivity();
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    ShadowLooper.idleMainLooper(300, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void disarmWhileHidden_offThread_ignoresLaterVisibilityReturn() throws Exception {
+    Activity activity = initVisibleActivity();
+    mStartupGuard.scheduleCrash(120);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+
+    AtomicReference<Throwable> offThreadError = new AtomicReference<>();
+    Thread bg = new Thread(mStartupGuard::disarm);
+    bg.setUncaughtExceptionHandler((t, e) -> offThreadError.set(e));
+    bg.start();
+    bg.join();
+    assertEquals(null, offThreadError.get());
+    assertFalse(mStartupGuard.isArmed());
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    ShadowLooper.idleMainLooper(300, TimeUnit.SECONDS);
+    assertFalse(mStartupGuard.isArmed());
+  }
+
+  @Test
+  public void rearmVisibleAndHidden_keepsSingleListener() {
+    Activity activity = initVisibleActivity();
+    mStartupGuard.scheduleCrash(120);
+    mStartupGuard.disarm();
+
+    mStartupGuard.scheduleCrash(60);
+    assertEquals(1, ApplicationStatus.getApplicationStateListenerCountForTesting());
+    ShadowLooper.idleMainLooper(59, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    mStartupGuard.disarm();
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    mStartupGuard.scheduleCrash(60);
+    assertEquals(1, ApplicationStatus.getApplicationStateListenerCountForTesting());
+    assertEquals(Duration.ZERO, ShadowLooper.shadowMainLooper().getNextScheduledTaskTime());
+    ShadowLooper.idleMainLooper(120, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    ShadowLooper.idleMainLooper(59, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void crashRunnableRace_disarmedNoOps_hiddenPauses_visibleCrashes() {
+    // Disarmed -> no-op.
+    mStartupGuard.getCrashRunnable().run();
+    assertFalse(mStartupGuard.isArmed());
+
+    // Hidden -> pauses without crashing or disarming; later return starts a fresh full delay.
+    Activity activity = initVisibleActivity();
+    mStartupGuard.scheduleCrash(120);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.STOPPED);
+    mStartupGuard.getCrashRunnable().run();
+    assertTrue(mStartupGuard.isArmed());
+
+    boolean[] hookRan = new boolean[] {false};
+    mStartupGuard.setPreCrashHook(() -> hookRan[0] = true);
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+    ShadowLooper.idleMainLooper(119, TimeUnit.SECONDS);
+    assertTrue(mStartupGuard.isArmed());
+    assertFalse(hookRan[0]);
+
+    // Visible -> crashes and runs preCrashHook.
+    assertThrows(RuntimeException.class, () -> ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS));
+    assertTrue(hookRan[0]);
+    assertFalse(mStartupGuard.isArmed());
   }
 }
