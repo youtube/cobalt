@@ -19,6 +19,7 @@
 #include <android/keycodes.h>
 
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 
 namespace ui {
 namespace {
@@ -164,7 +165,7 @@ INSTANTIATE_TEST_SUITE_P(
          {"AKEYCODE_NUMPAD_DOT", AKEYCODE_NUMPAD_DOT, VKEY_DECIMAL},
          {"AKEYCODE_CHANNEL_UP", AKEYCODE_CHANNEL_UP, VKEY_PRIOR},
          {"AKEYCODE_CHANNEL_DOWN", AKEYCODE_CHANNEL_DOWN, VKEY_NEXT},
-         {"AKEYCODE_CAPTIONS", AKEYCODE_CAPTIONS, KEY_SUBTITLES},
+         {"AKEYCODE_CAPTIONS", AKEYCODE_CAPTIONS, VKEY_SUBTITLES},
          {"AKEYCODE_SEARCH", AKEYCODE_SEARCH, VKEY_BROWSER_SEARCH},
          // Test that an unmapped key code returns VKEY_UNKNOWN
          {"AKEYCODE_UNKNOWN", AKEYCODE_UNKNOWN, VKEY_UNKNOWN}}),
@@ -172,5 +173,20 @@ INSTANTIATE_TEST_SUITE_P(
         KeyboardCodeConversionAndroidTest::ParamType>& info) {
       return info.param.test_name;
     });
+
+TEST(KeyboardCodeConversionCobaltTest, VideoApp1IsLaunchThisApplication) {
+  EXPECT_EQ(GetDomKeyFromAndroidEvent(AKEYCODE_VIDEO_APP_1, 0),
+            DomKey::LAUNCH_THIS_APPLICATION);
+  // Keep VKEY_UNKNOWN, as on Starboard platforms.
+  EXPECT_EQ(KeyboardCodeFromAndroidKeyCode(AKEYCODE_VIDEO_APP_1), VKEY_UNKNOWN);
+}
+
+TEST(KeyboardCodeConversionCobaltTest, OtherKeysUseChromiumDomKeys) {
+  EXPECT_EQ(GetDomKeyFromAndroidEvent(AKEYCODE_VIDEO_APP_2, 0), DomKey::NONE);
+  EXPECT_EQ(GetDomKeyFromAndroidEvent(AKEYCODE_DPAD_UP, 0), DomKey::ARROW_UP);
+  EXPECT_EQ(GetDomKeyFromAndroidEvent(AKEYCODE_A, 'a'),
+            DomKey::FromCharacter('a'));
+}
+
 }  // namespace
 }  // namespace ui
