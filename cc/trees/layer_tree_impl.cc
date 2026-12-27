@@ -69,6 +69,7 @@
 #if BUILDFLAG(IS_COBALT)
 #include "base/feature_list.h"
 #include "base/features.h"
+#include "cc/cobalt/direct_tiling_controller.h"
 #endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
@@ -1793,12 +1794,16 @@ bool LayerTreeImpl::UpdateTiles() {
   const bool release_tile_resources_for_hidden_layers =
       settings().release_tile_resources_for_hidden_layers;
 #if BUILDFLAG(IS_COBALT)
+  cobalt::DirectTilingController::ScopedTreeScanCache tree_scan_cache(
+      host_impl_ ? host_impl_->direct_tiling_controller() : nullptr);
   // Scan the tree once per UpdateTiles() (O(L) rather than per-PictureLayerImpl
   // O(P * L)) to detect any drawn video layer so speculative skewport tile
   // lookahead is suppressed during 1080p/4K Watch playback, Playback+Scroll,
   // and Shorts where video decoder buffers set peak process RSS (VmHWM).
   has_visible_video_layer_ = false;
-  if (base::FeatureList::IsEnabled(
+  if (!settings().single_tile_visible_interest_area &&
+      !settings().use_direct_picture_quads_when_static &&
+      base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead)) {
     for (const LayerImpl* layer : *this) {
       if (layer->may_contain_video() &&

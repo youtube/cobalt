@@ -4,6 +4,10 @@
 
 #include "cc/test/fake_tile_manager_client.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <utility>
+#endif
+
 #include "cc/tiles/tiles_with_resource_iterator.h"
 
 namespace cc {
@@ -55,5 +59,12 @@ int FakeTileManagerClient::GetMSAASampleCountForRaster(
 bool FakeTileManagerClient::HasPendingTree() {
   return true;
 }
+
+#if BUILDFLAG(IS_COBALT)
+void FakeTileManagerClient::NotifyWhenWorkerRasterCommandsComplete(
+    base::OnceClosure callback) {
+  std::move(callback).Run();
+}
+#endif
 
 }  // namespace cc
