@@ -64,6 +64,11 @@ class GPU_GLES2_EXPORT ServiceTransferCache
 
   ~ServiceTransferCache() override;
 
+#if BUILDFLAG(IS_COBALT)
+  void SetInProcessImageMakeCurrentCallback(
+      base::RepeatingCallback<bool()> callback);
+#endif
+
   bool CreateLockedEntry(const EntryKey& key,
                          ServiceDiscardableHandle handle,
                          GrDirectContext* context,
@@ -183,6 +188,8 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   void ScheduleRecordDecodedImagesMetrics();
   void RecordDecodedImagesMetrics();
 
+  const bool register_in_process_images_;
+  base::RepeatingCallback<bool()> in_process_image_make_current_cb_;
   size_t peak_image_memory_usage_bytes_ = 0;
   base::OneShotTimer decoded_images_metrics_timer_;
 #endif
