@@ -30,6 +30,12 @@
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "third_party/skia/include/core/SkYUVAInfo.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <optional>
+
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 class GrDirectContext;
 class SkImage;
 
@@ -189,6 +195,8 @@ class GPU_GLES2_EXPORT ServiceTransferCache
   void RecordDecodedImagesMetrics();
 
   const bool register_in_process_images_;
+  std::optional<cc::CobaltInProcessImageRegistry::ScopedProducer>
+      in_process_image_registry_producer_;
   base::RepeatingCallback<bool()> in_process_image_make_current_cb_;
   size_t peak_image_memory_usage_bytes_ = 0;
   base::OneShotTimer decoded_images_metrics_timer_;

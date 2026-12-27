@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "cc/paint/image_transfer_cache_entry.h"
@@ -73,6 +74,41 @@ void CobaltInProcessImageRegistry::ScopedInProcessImage::Reset() {
   CobaltInProcessImageRegistry::GetInstance().ReleaseScopedRef(
       id, std::move(image_), std::move(gpu_task_runner_),
       std::move(make_current_cb_));
+}
+
+CobaltInProcessImageRegistry::ScopedProducer::ScopedProducer() : active_(true) {
+  auto& instance = CobaltInProcessImageRegistry::GetInstance();
+  instance.active_producers_.fetch_add(1, std::memory_order_release);
+  instance.eviction_generation_.fetch_add(1, std::memory_order_release);
+}
+
+CobaltInProcessImageRegistry::ScopedProducer::ScopedProducer(
+    ScopedProducer&& other) noexcept
+    : active_(std::exchange(other.active_, false)) {}
+
+CobaltInProcessImageRegistry::ScopedProducer&
+CobaltInProcessImageRegistry::ScopedProducer::operator=(
+    ScopedProducer&& other) noexcept {
+  if (this != &other) {
+    Reset();
+    active_ = std::exchange(other.active_, false);
+  }
+  return *this;
+}
+
+CobaltInProcessImageRegistry::ScopedProducer::~ScopedProducer() {
+  Reset();
+}
+
+void CobaltInProcessImageRegistry::ScopedProducer::Reset() {
+  if (!std::exchange(active_, false)) {
+    return;
+  }
+  auto& instance = CobaltInProcessImageRegistry::GetInstance();
+  const uint32_t prev =
+      instance.active_producers_.fetch_sub(1, std::memory_order_acq_rel);
+  DCHECK_GT(prev, 0u);
+  instance.eviction_generation_.fetch_add(1, std::memory_order_release);
 }
 
 CobaltInProcessImageRegistry::ScopedRegistration::ScopedRegistration() =
@@ -208,6 +244,9 @@ bool CobaltInProcessImageRegistry::Register(
                                        std::move(make_current_cb)));
     }
   }
+  if (replaced_image) {
+    eviction_generation_.fetch_add(1, std::memory_order_release);
+  }
   ReleaseImageOnGpuThread(std::move(replaced_image),
                           std::move(replaced_task_runner),
                           std::move(replaced_make_current_cb));
@@ -243,6 +282,9 @@ void CobaltInProcessImageRegistry::UnregisterByKey(
       entries_.erase(it);
     }
   }
+  if (removed_image) {
+    eviction_generation_.fetch_add(1, std::memory_order_release);
+  }
   ReleaseImageOnGpuThread(std::move(removed_image),
                           std::move(removed_task_runner),
                           std::move(removed_make_current_cb));
@@ -251,6 +293,14 @@ void CobaltInProcessImageRegistry::UnregisterByKey(
 bool CobaltInProcessImageRegistry::Contains(uint32_t entry_id) const {
   base::AutoLock lock(lock_);
   return entries_.contains(entry_id);
+}
+
+bool CobaltInProcessImageRegistry::IsActive() const {
+  return active_producers_.load(std::memory_order_acquire) > 0;
+}
+
+uint64_t CobaltInProcessImageRegistry::eviction_generation() const {
+  return eviction_generation_.load(std::memory_order_acquire);
 }
 
 CobaltInProcessImageRegistry::ScopedInProcessImage
