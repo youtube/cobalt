@@ -209,6 +209,9 @@ ServiceTransferCache::ServiceTransferCache(
         base::SingleThreadTaskRunner::GetCurrentDefault());
   }
 #if BUILDFLAG(IS_COBALT)
+  if (register_in_process_images_) {
+    in_process_image_registry_producer_.emplace();
+  }
   ScheduleRecordDecodedImagesMetrics();
 #endif
 }
