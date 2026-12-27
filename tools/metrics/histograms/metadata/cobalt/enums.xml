@@ -50,6 +50,35 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
   <int value="1" label="Is hung"/>
 </enum>
 
+<<<<<<< ours
+=======
+<enum name="CobaltCacheQuotaAllocationOutcome">
+  <int value="0" label="Exact match"/>
+  <int value="1" label="Under budget (excess added to HTTP)"/>
+  <int value="2" label="Over budget (reset to defaults)"/>
+  <int value="3" label="Unsupported platform budget (&lt; 24 MiB)"/>
+</enum>
+
+<enum name="CobaltPictureQuadConsumeResult">
+  <int value="0" label="Consumed"/>
+  <int value="1" label="Invalid process nonce"/>
+  <int value="2" label="Missing or evicted payload"/>
+</enum>
+
+<enum name="CobaltRollbackReconcileOutcome">
+  <int value="0" label="Unchanged"/>
+  <int value="1" label="No record and no digest"/>
+  <int value="2" label="Reconciled"/>
+  <int value="3" label="Reconciled with origin clear"/>
+  <int value="4" label="Read too large"/>
+  <int value="5" label="Read I/O error"/>
+  <int value="6" label="Parse error"/>
+  <int value="7" label="Operation failed"/>
+  <int value="8" label="Timed out"/>
+  <int value="9" label="Invalid URL"/>
+</enum>
+
+>>>>>>> theirs
 <enum name="CobaltSplashScreenSwitchTrigger">
   <int value="0" label="Minimum splash screen duration elapsed"/>
   <int value="1" label="Splash screen closed itself"/>

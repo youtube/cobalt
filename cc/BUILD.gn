@@ -931,6 +931,10 @@ cc_test("cc_unittests") {
     ]
   }
 
+  if (is_cobalt) {
+    sources += [ "paint/cobalt_in_process_image_registry_unittest.cc" ]
+  }
+
   deps = [
     ":cc",
     ":test_support",

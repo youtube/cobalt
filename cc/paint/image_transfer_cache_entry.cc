@@ -761,6 +761,15 @@ ServiceImageTransferCacheEntry::ServiceImageTransferCacheEntry(
 ServiceImageTransferCacheEntry& ServiceImageTransferCacheEntry::operator=(
     ServiceImageTransferCacheEntry&& other) = default;
 
+#if BUILDFLAG(IS_COBALT)
+void ServiceImageTransferCacheEntry::RegisterInProcessImageIfApplicable(
+    uint32_t entry_id,
+    base::RepeatingCallback<bool()> make_current_cb) {
+  in_process_registration_.Register(entry_id, image_,
+                                    std::move(make_current_cb));
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 bool ServiceImageTransferCacheEntry::BuildFromHardwareDecodedImage(
     GrDirectContext* gr_context,
     std::vector<sk_sp<SkImage>> plane_images,
@@ -1167,6 +1176,9 @@ void ServiceImageTransferCacheEntry::EnsureMips() {
     }
     image_ = std::move(mipped_image);
   }
+#if BUILDFLAG(IS_COBALT)
+  in_process_registration_.UpdateImage(image_);
+#endif
 }
 
 bool ServiceImageTransferCacheEntry::has_mips() const {

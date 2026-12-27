@@ -7,6 +7,7 @@
 
 #include "base/containers/flat_map.h"
 #include "base/memory/ref_counted.h"
+#include "build/build_config.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/paint/paint_image.h"
 #include "cc/paint/scroll_offset_map.h"
@@ -15,6 +16,10 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include "components/viz/common/quads/cobalt_direct_picture_payload.h"
+#endif
 
 namespace viz {
 
@@ -46,6 +51,9 @@ class VIZ_COMMON_EXPORT PictureDrawQuad : public ContentDrawQuadBase {
   ImageAnimationMap image_animation_map;
   scoped_refptr<const cc::DisplayItemList> display_item_list;
   cc::ScrollOffsetMap raster_inducing_scroll_offsets;
+#if BUILDFLAG(IS_COBALT)
+  scoped_refptr<const CobaltDirectPictureImagePayload> direct_picture_images;
+#endif
 
   static const PictureDrawQuad* MaterialCast(const DrawQuad* quad);
 
