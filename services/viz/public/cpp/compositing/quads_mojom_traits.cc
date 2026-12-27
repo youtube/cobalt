@@ -19,6 +19,12 @@
 #include "ui/gfx/mojom/color_space_mojom_traits.h"
 #include "ui/gfx/mojom/transform_mojom_traits.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/memory/scoped_refptr.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/size.h"
+#endif
+
 namespace mojo {
 
 viz::DrawQuad* AllocateAndConstruct(
@@ -58,6 +64,12 @@ viz::DrawQuad* AllocateAndConstruct(
       quad = list->AllocateAndConstruct<viz::SharedElementDrawQuad>();
       quad->material = viz::DrawQuad::Material::kSharedElement;
       return quad;
+#if BUILDFLAG(IS_COBALT)
+    case viz::mojom::DrawQuadStateDataView::Tag::kPictureQuadState:
+      quad = list->AllocateAndConstruct<viz::PictureDrawQuad>();
+      quad->material = viz::DrawQuad::Material::kPictureContent;
+      return quad;
+#endif
   }
   NOTREACHED();
 }
@@ -218,6 +230,41 @@ bool StructTraits<viz::mojom::VideoHoleQuadStateDataView, viz::DrawQuad>::Read(
       static_cast<viz::VideoHoleDrawQuad*>(out);
   return data.ReadOverlayPlaneId(&video_hole_quad->overlay_plane_id);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+bool StructTraits<viz::mojom::PictureQuadStateDataView, viz::DrawQuad>::Read(
+    viz::mojom::PictureQuadStateDataView data,
+    viz::DrawQuad* out) {
+  viz::PictureDrawQuad* picture_quad = static_cast<viz::PictureDrawQuad*>(out);
+  switch (viz::ConsumeCobaltInProcessPictureQuadPayload(
+      data.in_process_payload_id(), data.process_nonce(), picture_quad)) {
+    case viz::CobaltPictureQuadConsumeResult::kConsumed:
+      return true;
+    case viz::CobaltPictureQuadConsumeResult::kInvalidNonce:
+      return false;
+    case viz::CobaltPictureQuadConsumeResult::kMissingPayload:
+      // Degrade per-quad instead of failing the whole CompositorFrame and
+      // disconnecting the CompositorFrameSink when a payload was evicted.
+      // Initialize all fields read by SkiaRenderer::DrawPictureQuad() before
+      // its Cobalt branch (PictureDrawQuad::contents_scale is otherwise
+      // uninitialized), and attach a non-null empty payload so it routes into
+      // DrawCobaltDirectPictureQuad() and early-outs on !display_item_list.
+      picture_quad->tex_coord_rect = gfx::RectF();
+      picture_quad->texture_size = gfx::Size();
+      picture_quad->nearest_neighbor = false;
+      picture_quad->force_anti_aliasing_off = false;
+      picture_quad->content_rect = gfx::Rect();
+      picture_quad->contents_scale = 1.f;
+      picture_quad->image_animation_map.clear();
+      picture_quad->display_item_list.reset();
+      picture_quad->raster_inducing_scroll_offsets.clear();
+      picture_quad->direct_picture_images =
+          base::MakeRefCounted<viz::CobaltDirectPictureImagePayload>();
+      return true;
+  }
+}
+#endif
 
 // static
 bool StructTraits<viz::mojom::DrawQuadDataView, viz::DrawQuad>::Read(
