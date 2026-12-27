@@ -20,6 +20,14 @@
     // Cobalt Wasm ABI version as `{major, minor}`.
     [CallWith=ScriptState] readonly attribute object abiVersion;
 
+    // Resolves with the message of the fault that ended the instance of this
+    // thread: what the guest did. A fault is a bug of the guest, and ends the
+    // instance for good. Stays pending while there is no fault.
+    [CallWith=ScriptState] readonly attribute Promise<DOMString> fault;
+
+    // The same message, or null while no fault has ended the instance.
+    [CallWith=ScriptState] readonly attribute DOMString? faultMessage;
+
     // Instantiates a module like WebAssembly.instantiate(), automatically
     // binding all `cobalt_*` host namespaces (`importObject` must not define
     // keys starting with `cobalt_`). Only one instance is allowed per thread;

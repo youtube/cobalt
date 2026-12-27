@@ -278,6 +278,29 @@ ScriptObject CobaltWebAssembly::abiVersion(ScriptState* script_state) {
 }
 
 // static
+ScriptPromise<IDLString> CobaltWebAssembly::fault(ScriptState* script_state) {
+  CobaltWasmContext& wasm_context =
+      CobaltWasmContext::From(*ExecutionContext::From(script_state));
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!wasm_context.FaultResolver(script_state).ToLocal(&resolver)) {
+    // V8 threw.
+    return EmptyPromise();
+  }
+  return ScriptPromise<IDLString>::FromV8Promise(script_state->GetIsolate(),
+                                                 resolver->GetPromise());
+}
+
+// static
+String CobaltWebAssembly::faultMessage(ScriptState* script_state) {
+  cobalt::wasm::V8WasmEnv* env =
+      CobaltWasmContext::From(*ExecutionContext::From(script_state)).env();
+  if (!env || !env->is_dead()) {
+    return String();
+  }
+  return String::FromUTF8(env->fault_message());
+}
+
+// static
 ScriptPromise<IDLAny> CobaltWebAssembly::instantiate(
     ScriptState* script_state,
     const ScriptValue& source,

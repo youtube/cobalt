@@ -32,6 +32,7 @@
 #include "v8/include/v8-isolate.h"
 #include "v8/include/v8-local-handle.h"
 #include "v8/include/v8-persistent-handle.h"
+#include "v8/include/v8-promise.h"
 #include "v8/include/v8-wasm.h"
 
 namespace cobalt::wasm {
@@ -45,10 +46,13 @@ class V8WasmEnv final : public WasmEnv {
   // entered): Create() -> AddImports() -> V8 instantiate -> Attach().
 
   // Creates an env bound to `context` and `task_runner`. Returns nullptr if
-  // the current thread already has a V8WasmEnv (even if faulted).
+  // the current thread already has a V8WasmEnv (even if faulted). If a fault
+  // ends the instance, the env resolves `fault_resolver` with the message of
+  // the fault.
   static std::unique_ptr<V8WasmEnv> Create(
       v8::Local<v8::Context> context,
-      scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+      scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+      v8::Local<v8::Promise::Resolver> fault_resolver);
 
   // Populates `import_object` with `cobalt_*` namespace objects and import
   // functions. Returns false if V8 threw an exception.
@@ -101,15 +105,19 @@ class V8WasmEnv final : public WasmEnv {
 
  private:
   V8WasmEnv(v8::Local<v8::Context> context,
-            scoped_refptr<base::SingleThreadTaskRunner> task_runner);
+            scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+            v8::Local<v8::Promise::Resolver> fault_resolver);
 
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 
   // WasmEnv:
   GuestMemory GetGuestMemory() override;
+  void OnFault() override;
 
   v8::Isolate* const isolate_;
   v8::Global<v8::Context> context_;
+  // Resolved by OnFault() with the message of the fault.
+  v8::Global<v8::Promise::Resolver> fault_resolver_;
   v8::Global<v8::Object> instance_;
   v8::Global<v8::WasmMemoryObject> memory_object_;
   // Non-null only for fixed-size memories; keeps backing bytes alive without

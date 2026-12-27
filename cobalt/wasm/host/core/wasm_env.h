@@ -122,9 +122,10 @@ class WasmEnv {
   bool is_dead() const { return is_dead_; }
 
   // Reports a guest bug. Logs `message`, DCHECKs, marks the instance dead,
-  // invalidates all WasmEnvPtrs, and posts a task to shut down and destroy
-  // resources. Safe to call during an import or export because it does not
-  // invoke engine or resource code synchronously. No-op if already dead.
+  // invalidates all WasmEnvPtrs, and posts two tasks: one to shut down and
+  // destroy resources, and one to call OnFault(). Safe to call during an import
+  // or export because it does not invoke engine or resource code synchronously.
+  // No-op if already dead.
   void Fault(std::string message);
 
   // The message of the fault that ended the instance; empty if the instance
@@ -207,6 +208,12 @@ class WasmEnv {
   // Called until `is_fixed` is reported true. Must not invoke guest or script
   // code, as it may run on the fast import path.
   virtual GuestMemory GetGuestMemory() = 0;
+
+  // Implemented by the engine layer to tell script that a fault has ended the
+  // instance: fault_message() says why. Called once, on the instance's thread,
+  // in a task of its own that follows the fault, after the task that destroys
+  // the resources. No import and no call to the guest is in progress then.
+  virtual void OnFault() {}
 
  private:
   struct ResourceSlot {

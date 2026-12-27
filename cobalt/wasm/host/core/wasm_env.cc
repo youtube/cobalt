@@ -72,6 +72,10 @@ void WasmEnv::Fault(std::string message) {
   task_runner_->PostTask(
       FROM_HERE,
       base::BindOnce(&WasmEnv::Shutdown, lifetime_weak_factory_.GetWeakPtr()));
+  // Tell the engine layer after that: the two tasks run in this order.
+  task_runner_->PostTask(
+      FROM_HERE,
+      base::BindOnce(&WasmEnv::OnFault, lifetime_weak_factory_.GetWeakPtr()));
 }
 
 void WasmEnv::FaultOutOfBounds(uint32_t address, uint64_t size) {

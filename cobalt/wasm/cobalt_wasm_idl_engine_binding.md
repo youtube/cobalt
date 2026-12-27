@@ -110,10 +110,10 @@ This document uses the terms of the specification (2.2 of the specification), am
 ### 4.1 The env
 
 - **E4.1** The engine layer defines one class that is derived from `WasmEnv` (16.2 of the specification): the *env class*. There is one object of it, the *env*, for each instance. The `WasmEnv&` of a raw function is that object: the engine layer and the engine binding MAY cast it.
-- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed.
+- **E4.2** The support code defines every member of `WasmEnv` (`cobalt/wasm/host/core/wasm_env.h`) but one, also its checks of data in the guest's memory, `GuestValue()` and the others (R12.9). The env class defines `GetGuestMemory()`: it tells where the guest's memory is now, how large it is, and whether it is *fixed*: a memory that can't grow, and so never moves. While the instance has no memory yet, it gives an empty memory that is not fixed. The env class can also define `OnFault()`, which the support code calls after a fault (E4.5): by default it does nothing.
 - **E4.3** The engine layer creates the env on the instance's thread, with the task runner of that thread. The engine runs the instance on that thread, and everything that this document describes happens on it (R7.14).
 - **E4.4** A view of the guest's memory is valid until the import that is running returns: the memory can grow, and move, whenever guest code runs (R14.1). So the support code calls `GetGuestMemory()` each time an import starts (E5.2), and each time the glue starts a payload in the guest's buffer (R16.38), until it has said once that the memory is fixed: it is then not called again. The checks look at what it last gave, and at no more than the part of it below 2 GiB (R14.1). Each time the support code has asked, it also tells the writer of payloads where the guest's buffer is now (`RefreshGuestMemory()`, R16.38 of the specification), so the writer is right also once the memory is fixed. Nothing else reads or writes the guest's memory outside an import.
-- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread, with a message that says what happened (R15.1). Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
+- **E4.5** An instance becomes dead (chapter 15 of the specification) in one way: a fault. The engine layer or the engine binding calls `Fault()` of `WasmEnv`, on the instance's thread, with a message that says what happened (R15.1). Every `WasmEnvPtr` to the instance is null from then on (R16.6). `Fault()` can be called inside an import, and inside a call from host to guest: it calls nothing of the engine, and the resources of the instance are told later, in a task (R15.7). A task after that one calls `OnFault()` of the env class, with which the engine layer tells the page of the fault: no import and no call to the guest is in progress then. An instance does not become dead because the engine has collected it: the env class keeps it alive (E4.6).
 - **E4.6** *The life of the env.* The env is created before its instance, exists for as long as the instance runs, and can outlive it:
 
 | When | The env |
@@ -524,6 +524,13 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
     // The version of the Cobalt Wasm ABI: {major, minor}.
     [CallWith=ScriptState] readonly attribute object abiVersion;
 
+    // Resolves with the message of the fault that ended the instance of this
+    // thread: what the guest did. It stays pending while there is no fault.
+    [CallWith=ScriptState] readonly attribute Promise<DOMString> fault;
+
+    // The same message, or null while no fault has ended the instance.
+    [CallWith=ScriptState] readonly attribute DOMString? faultMessage;
+
     // Like WebAssembly.instantiate(source, importObject), with the same
     // results. It also binds every import of a "cobalt_" namespace.
     // `importObject` has the other imports of the module: it must not have a
@@ -539,6 +546,8 @@ Script instantiates a guest module with `CobaltWebAssembly.instantiate()`. The A
 | Member | What it is |
 |---|---|
 | `abiVersion` | an object with the members `major` and `minor`: the ABI version that `runtime` declares (R4.21). How a page uses it is not defined yet (chapter 9 of the specification). |
+| `fault` | a promise that Cobalt resolves with the message of the fault that ended the instance of this thread (R15.1). It is the same promise before and after `instantiate()`. It stays pending while there is no fault, and it is never rejected. Cobalt resolves it in a task after the fault, not inside the call that faulted (E4.5). |
+| `faultMessage` | the same message, from the moment of the fault, or null while no fault has ended the instance. |
 | `instantiate(source, importObject)` | instantiates a guest module. `source` and the result are those of `WebAssembly.instantiate()`: the bytes of a module give an object with `module` and `instance`, and a `WebAssembly.Module` gives the instance. `importObject` has the imports of the module that are not in a `cobalt_` namespace. It must not have a property whose name starts with `cobalt_`. |
 
 Cobalt keeps the rules of this document for the imports of the `cobalt_` namespaces, which it binds. The imports that the page gives with `importObject` are the page's own: Cobalt passes them to V8 as they are, and the page is responsible for what they do.
@@ -582,7 +591,7 @@ When the env stops, every `WasmEnvPtr` to it is null, as for a dead instance (R1
 
 Script need not keep `instance` reachable. Cobalt calls the exports and the callbacks of the guest without script, and goes on calling them until the worker ends, or until a fault. To stop a guest, the page ends its worker.
 
-After a fault the instance is dead (chapter 15 of the specification), and its resources are destroyed in a task that follows (R15.7). Its env stays until the worker ends, and keeps the dead instance until then. For a new instance the page starts over, with a new worker.
+After a fault the instance is dead (chapter 15 of the specification), and its resources are destroyed in a task that follows (R15.7). The page learns of the fault from `CobaltWebAssembly.fault` or `faultMessage` (chapter 12). Its env stays until the worker ends, and keeps the dead instance until then. For a new instance the page starts over, with a new worker.
 
 ## 16. An example
 
