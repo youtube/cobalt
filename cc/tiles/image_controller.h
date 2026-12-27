@@ -17,11 +17,16 @@
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
+#include "build/build_config.h"
 #include "cc/base/unique_notifier.h"
 #include "cc/cc_export.h"
 #include "cc/paint/draw_image.h"
 #include "cc/raster/tile_task.h"
 #include "cc/tiles/image_decode_cache.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 
@@ -140,6 +145,9 @@ class CC_EXPORT ImageController {
     std::map<ImageDecodeRequestId, ImageDecodeRequest>
         requests_needing_completion GUARDED_BY(lock);
     WorkerTaskState task_state GUARDED_BY(lock) = WorkerTaskState::kNoTask;
+#if BUILDFLAG(IS_COBALT)
+    std::atomic<bool> stop_requested{false};
+#endif  // BUILDFLAG(IS_COBALT)
 
     const scoped_refptr<base::SequencedTaskRunner> origin_task_runner;
     const base::WeakPtr<ImageController> weak_ptr;

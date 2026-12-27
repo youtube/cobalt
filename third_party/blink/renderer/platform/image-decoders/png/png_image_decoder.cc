@@ -47,6 +47,7 @@
 
 #include "base/containers/adapters.h"
 #include "base/numerics/checked_math.h"
+#include "build/build_config.h"
 #include "media/base/video_color_space.h"
 #include "skia/ext/cicp.h"
 #include "third_party/skia/include/core/SkColorSpace.h"
@@ -106,6 +107,9 @@ void PNGImageDecoder::DecodeSize() {
 }
 
 void PNGImageDecoder::Decode(wtf_size_t index) {
+#if BUILDFLAG(IS_COBALT)
+  decode_canceled_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
   Parse(ParseQuery::kMetaData);
 
   if (Failed()) {
@@ -122,6 +126,13 @@ void PNGImageDecoder::Decode(wtf_size_t index) {
       SetFailed();
       return;
     }
+#if BUILDFLAG(IS_COBALT)
+    if (reader_->DecodeCanceled()) {
+      decode_canceled_ = true;
+      ClearFrameBuffer(frame);
+      return;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
 
     // If this returns false, we need more data to continue decoding.
     if (!PostDecodeProcessing(frame)) {

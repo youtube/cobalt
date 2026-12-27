@@ -67,6 +67,12 @@
 #include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
 #include "third_party/skia/include/gpu/ganesh/SkImageGanesh.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using testing::_;
 using testing::StrictMock;
 
@@ -5615,6 +5621,142 @@ TEST_P(GpuImageDecodeCacheTest, CobaltEagerRasterFlushOnImageUpload) {
   }
 }
 #endif  // BUILDFLAG(IS_COBALT) && !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// PaintImageGenerator wrapper that simulates a cooperative decoder aborting
+// when IsCurrentImageDecodeCanceled() is true, and succeeding once retried
+// without cancellation.
+class CancelablePaintImageGenerator final : public FakePaintImageGenerator {
+ public:
+  explicit CancelablePaintImageGenerator(const SkImageInfo& info)
+      : FakePaintImageGenerator(info) {}
+
+  bool GetPixels(SkPixmap pixmap,
+                 size_t frame_index,
+                 PaintImage::GeneratorClientId client_id,
+                 uint32_t lazy_pixel_ref) override {
+    if (IsCurrentImageDecodeCanceled()) {
+      ++canceled_attempts_;
+      return false;
+    }
+    ++succeeded_attempts_;
+    return FakePaintImageGenerator::GetPixels(pixmap, frame_index, client_id,
+                                              lazy_pixel_ref);
+  }
+
+  int canceled_attempts() const { return canceled_attempts_; }
+  int succeeded_attempts() const { return succeeded_attempts_; }
+
+ private:
+  int canceled_attempts_ = 0;
+  int succeeded_attempts_ = 0;
+};
+
+}  // namespace
+
+// Verifies that aborting an in-flight out-of-raster image decode via Cobalt's
+// cancel flag does not permanently poison the cache entry with decode_failure,
+// so a subsequent raster request for the same image decodes and uploads cleanly
+// (whereas an uncanceled decode failure still latches decode_failure).
+TEST_P(GpuImageDecodeCacheTest, CanceledDecodeDoesNotPoisonDecodeFailure) {
+  auto cache = CreateCache();
+  const auto client_id = cache->GenerateClientId();
+
+  SkImageInfo info =
+      SkImageInfo::Make(100, 100, kN32_SkColorType, kPremul_SkAlphaType);
+
+  // Case 1: Canceled decode leaves the live cache entry unpoisoned so retry
+  // succeeds.
+  {
+    auto generator = sk_make_sp<CancelablePaintImageGenerator>(info);
+    PaintImage paint_image =
+        PaintImageBuilder::WithDefault()
+            .set_id(PaintImage::GetNextId())
+            .set_paint_image_generator(generator)
+            .set_decoding_mode(PaintImage::DecodingMode::kUnspecified)
+            .TakePaintImage();
+    DrawImage draw_image = CreateDrawImageInternal(paint_image);
+
+    ImageDecodeCache::TaskResult out_of_raster_result =
+        cache->GetOutOfRasterDecodeTaskForImageAndRef(client_id, draw_image,
+                                                      /*speculative=*/false);
+    ASSERT_TRUE(out_of_raster_result.need_unref);
+    ASSERT_TRUE(out_of_raster_result.task);
+
+    // Run the out-of-raster decode task under an active cancel flag.
+    std::atomic<bool> cancel_flag{true};
+    {
+      ScopedImageDecodeCancelFlag cancel_scope(&cancel_flag);
+      TestTileTaskRunner::ProcessTask(out_of_raster_result.task.get());
+    }
+    EXPECT_EQ(generator->canceled_attempts(), 1);
+    EXPECT_EQ(generator->succeeded_attempts(), 0);
+
+    // Keep the out-of-raster image ref alive so the exact same ImageData entry
+    // remains in persistent_cache_, then request an in-raster decode/upload
+    // without cancellation. If decode_failure had been latched,
+    // GetTaskForImageAndRef would return need_unref=false and task=nullptr.
+    ImageDecodeCache::TaskResult retry_result = cache->GetTaskForImageAndRef(
+        client_id, draw_image, ImageDecodeCache::TracingInfo());
+    ASSERT_TRUE(retry_result.need_unref);
+    ASSERT_TRUE(retry_result.task);
+    ASSERT_EQ(retry_result.task->dependencies().size(), 1u);
+
+    TestTileTaskRunner::ProcessTask(retry_result.task->dependencies()[0].get());
+    TestTileTaskRunner::ProcessTask(retry_result.task.get());
+    EXPECT_EQ(generator->succeeded_attempts(), 1);
+
+    {
+      viz::RasterContextProvider::ScopedRasterContextLock context_lock(
+          context_provider());
+      DecodedDrawImage decoded_image =
+          cache->GetDecodedImageForDraw(draw_image);
+      if (use_transfer_cache_) {
+        EXPECT_TRUE(decoded_image.transfer_cache_entry_id().has_value());
+      } else {
+        EXPECT_TRUE(decoded_image.image());
+      }
+      cache->DrawWithImageFinished(draw_image, decoded_image);
+    }
+
+    cache->UnrefImage(draw_image);
+    cache->UnrefImage(draw_image);
+  }
+
+  // Case 2 (control): A genuine uncanceled decode failure still latches
+  // decode_failure on the live ImageData entry.
+  {
+    auto failing_generator = sk_make_sp<FakePaintImageGenerator>(info);
+    failing_generator->SetForceFailDecode();
+    PaintImage paint_image =
+        PaintImageBuilder::WithDefault()
+            .set_id(PaintImage::GetNextId())
+            .set_paint_image_generator(failing_generator)
+            .set_decoding_mode(PaintImage::DecodingMode::kUnspecified)
+            .TakePaintImage();
+    DrawImage draw_image = CreateDrawImageInternal(paint_image);
+
+    ImageDecodeCache::TaskResult first_result =
+        cache->GetOutOfRasterDecodeTaskForImageAndRef(client_id, draw_image,
+                                                      /*speculative=*/false);
+    ASSERT_TRUE(first_result.need_unref);
+    ASSERT_TRUE(first_result.task);
+    TestTileTaskRunner::ProcessTask(first_result.task.get());
+
+    ImageDecodeCache::TaskResult second_result = cache->GetTaskForImageAndRef(
+        client_id, draw_image, ImageDecodeCache::TracingInfo());
+    EXPECT_FALSE(second_result.need_unref);
+    EXPECT_FALSE(second_result.task);
+
+    cache->UnrefImage(draw_image);
+  }
+
+  cache->ClearCache();
+  FlushRunLoop();
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

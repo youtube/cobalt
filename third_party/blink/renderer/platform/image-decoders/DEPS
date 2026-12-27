@@ -8,6 +8,7 @@ include_rules = [
     # Dependencies.
     "+base",
     "+cc/base/math_util.h",
+    "+cc/paint/cobalt_image_decode_cancel.h",
     "+cc/paint/image_animation_count.h",
     "+media",
     "+third_party/blink/renderer/platform/allow_discouraged_type.h",

@@ -42,6 +42,14 @@
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 #include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkStream.h"
+#include "third_party/skia/include/encode/SkPngEncoder.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace blink {
 
@@ -412,5 +420,108 @@ TEST_F(ImageFrameGeneratorTest, clearMultiFrameDecoder) {
   EXPECT_EQ(0, decoders_destroyed_);
   EXPECT_EQ(kNotFound, requested_clear_except_frame_);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies that when Blink's ImageFrameGenerator aborts a PNG decode due to
+// Cobalt's cooperative cancel flag (both on a fresh decode and when resuming a
+// cached partial decoder in ImageDecodingStore), DecodeAndScale returns false
+// without latching decode_failed_, removes any canceled cached decoder, and
+// produces valid pixels on the subsequent uncanceled retry.
+TEST_F(ImageFrameGeneratorTest,
+       CobaltCanceledPngDecodeDoesNotLatchDecodeFailedAndRetriesCleanly) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(base::features::kCobaltCancelablePngDecode);
+
+  constexpr int kWidth = 64;
+  constexpr int kHeight = 64;
+  SkBitmap src_bitmap;
+  src_bitmap.allocPixels(SkImageInfo::Make(kWidth, kHeight, kN32_SkColorType,
+                                           kOpaque_SkAlphaType));
+  for (int y = 0; y < kHeight; ++y) {
+    uint32_t* row = src_bitmap.getAddr32(0, y);
+    for (int x = 0; x < kWidth; ++x) {
+      row[x] = SkColorSetARGB(0xFF, static_cast<U8CPU>((x * 4) & 0xFF),
+                              static_cast<U8CPU>((y * 4) & 0xFF),
+                              static_cast<U8CPU>(((x + y) * 2) & 0xFF));
+    }
+  }
+
+  SkDynamicMemoryWStream stream;
+  SkPngEncoder::Options options;
+  options.fZLibLevel = 1;
+  ASSERT_TRUE(SkPngEncoder::Encode(&stream, src_bitmap.pixmap(), options));
+  sk_sp<SkData> encoded = stream.detachAsData();
+  ASSERT_GT(encoded->size(), 64u);
+
+  auto full_buffer = SharedBuffer::Create(base::span<const uint8_t>(
+      static_cast<const uint8_t*>(encoded->data()), encoded->size()));
+  auto full_reader = SegmentReader::CreateFromSharedBuffer(full_buffer);
+
+  auto png_generator = ImageFrameGenerator::Create(
+      SkISize::Make(kWidth, kHeight), /*is_multi_frame=*/false,
+      ColorBehavior::kIgnore, cc::AuxImage::kDefault, {});
+
+  SkImageInfo dst_info =
+      SkImageInfo::Make(kWidth, kHeight, kN32_SkColorType, kPremul_SkAlphaType);
+  Vector<uint8_t> dst_pixels(dst_info.computeMinByteSize(), 0);
+  SkPixmap dst_pixmap(dst_info, dst_pixels.data(), dst_info.minRowBytes());
+
+  // 1. Fresh decode canceled: returns false without latching decode_failed_.
+  std::atomic<bool> cancel_flag{true};
+  {
+    cc::ScopedImageDecodeCancelFlag cancel_scope(&cancel_flag);
+    EXPECT_FALSE(png_generator->DecodeAndScale(
+        full_reader.get(), /*all_data_received=*/true, 0, dst_pixmap,
+        cc::PaintImage::kDefaultGeneratorClientId));
+  }
+
+  // 2. Subsequent uncanceled retry succeeds with valid pixels.
+  cancel_flag.store(false, std::memory_order_release);
+  ASSERT_TRUE(png_generator->DecodeAndScale(
+      full_reader.get(), /*all_data_received=*/true, 0, dst_pixmap,
+      cc::PaintImage::kDefaultGeneratorClientId));
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      ASSERT_EQ(src_bitmap.getColor(x, y), dst_pixmap.getColor(x, y))
+          << "Pixel mismatch at (" << x << ", " << y << ")";
+    }
+  }
+
+  // 3. Cached partial decoder resumed and canceled: ImageDecoderWrapper
+  // removes the canceled decoder from ImageDecodingStore and retry succeeds.
+  auto partial_buffer = SharedBuffer::Create(base::span<const uint8_t>(
+      static_cast<const uint8_t*>(encoded->data()), encoded->size() / 2));
+  auto partial_reader = SegmentReader::CreateFromSharedBuffer(partial_buffer);
+
+  auto resumed_generator = ImageFrameGenerator::Create(
+      SkISize::Make(kWidth, kHeight), /*is_multi_frame=*/false,
+      ColorBehavior::kIgnore, cc::AuxImage::kDefault, {});
+  ASSERT_TRUE(resumed_generator->DecodeAndScale(
+      partial_reader.get(), /*all_data_received=*/false, 0, dst_pixmap,
+      cc::PaintImage::kDefaultGeneratorClientId));
+  EXPECT_EQ(ImageDecodingStore::Instance().CacheEntries(), 1);
+
+  cancel_flag.store(true, std::memory_order_release);
+  {
+    cc::ScopedImageDecodeCancelFlag cancel_scope(&cancel_flag);
+    EXPECT_FALSE(resumed_generator->DecodeAndScale(
+        full_reader.get(), /*all_data_received=*/true, 0, dst_pixmap,
+        cc::PaintImage::kDefaultGeneratorClientId));
+  }
+  EXPECT_EQ(ImageDecodingStore::Instance().CacheEntries(), 0);
+
+  std::fill(dst_pixels.begin(), dst_pixels.end(), 0);
+  cancel_flag.store(false, std::memory_order_release);
+  ASSERT_TRUE(resumed_generator->DecodeAndScale(
+      full_reader.get(), /*all_data_received=*/true, 0, dst_pixmap,
+      cc::PaintImage::kDefaultGeneratorClientId));
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      ASSERT_EQ(src_bitmap.getColor(x, y), dst_pixmap.getColor(x, y))
+          << "Resumed retry pixel mismatch at (" << x << ", " << y << ")";
+    }
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace blink

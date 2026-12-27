@@ -46,10 +46,19 @@
 #include <memory>
 
 #include "base/numerics/checked_math.h"
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/image-decoders/fast_shared_buffer_reader.h"
 #include "third_party/blink/renderer/platform/image-decoders/png/png_image_decoder.h"
 #include "third_party/blink/renderer/platform/image-decoders/segment_reader.h"
 #include "zlib.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <algorithm>
+
+#include "base/feature_list.h"
+#include "base/features.h"
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace {
 
@@ -163,19 +172,62 @@ bool PNGImageReader::ShouldDecodeWithNewPNG(wtf_size_t index) const {
 
 // Return false on a fatal error.
 bool PNGImageReader::Decode(SegmentReader& data, wtf_size_t index) {
+#if BUILDFLAG(IS_COBALT)
+  decode_canceled_ = false;
+  cancel_slice_bytes_ = 0;
+#endif  // BUILDFLAG(IS_COBALT)
   if (index >= frame_info_.size()) {
     return true;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  if (base::FeatureList::IsEnabled(
+          base::features::kCobaltCancelablePngDecode)) {
+    const int slice_kib = std::clamp(
+        base::features::kCobaltCancelablePngDecodeSliceKiB.Get(), 16, 1024);
+    cancel_slice_bytes_ = static_cast<size_t>(slice_kib) * 1024u;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
+
   const FastSharedBufferReader reader(&data);
 
   if (!is_animated_) {
+#if BUILDFLAG(IS_COBALT)
+    const bool recreate_png = !png_;
+    if (recreate_png) {
+      png_ = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, pngFailed,
+                                    nullptr);
+      png_set_keep_unknown_chunks(
+          png_, PNG_HANDLE_CHUNK_ALWAYS,
+          reinterpret_cast<const png_byte*>("cICP\0cLLi\0mDCv\0cLLI\0mDCV"), 5);
+      info_ = png_create_info_struct(png_);
+      png_set_progressive_read_fn(png_, decoder_, pngHeaderAvailable,
+                                  pngRowAvailable, pngFrameComplete);
+      // This setting ensures that we display images with incorrect CMF bytes.
+      // See crbug.com/807324.
+      png_set_option(png_, PNG_MAXIMUM_INFLATE_WINDOW, PNG_OPTION_ON);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     if (setjmp(JMPBUF(png_))) {
       return false;
     }
     DCHECK_EQ(0u, index);
+#if BUILDFLAG(IS_COBALT)
+    if (recreate_png) {
+      StartFrameDecoding(reader, 0);
+    }
+    progressive_decode_offset_ += ProcessData(
+        reader, frame_info_[0].start_offset + progressive_decode_offset_, 0,
+        /*allow_cancel=*/true);
+    if (decode_canceled_) {
+      ClearDecodeState(0);
+      ClearInterlaceBuffer();
+      return true;
+    }
+#else
     progressive_decode_offset_ += ProcessData(
         reader, frame_info_[0].start_offset + progressive_decode_offset_, 0);
+#endif  // BUILDFLAG(IS_COBALT)
     return true;
   }
 
@@ -201,12 +253,26 @@ bool PNGImageReader::Decode(SegmentReader& data, wtf_size_t index) {
 
   if (!index && (!FirstFrameFullyReceived() || progressive_decode_offset_)) {
     const bool decoded_entire_frame = ProgressivelyDecodeFirstFrame(reader);
+#if BUILDFLAG(IS_COBALT)
+    if (decode_canceled_) {
+      ClearDecodeState(0);
+      ClearInterlaceBuffer();
+      return true;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     if (!decoded_entire_frame) {
       return true;
     }
     progressive_decode_offset_ = 0;
   } else {
     DecodeFrame(reader, index);
+#if BUILDFLAG(IS_COBALT)
+    if (decode_canceled_) {
+      ClearDecodeState(0);
+      ClearInterlaceBuffer();
+      return true;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
   static png_byte iend[12] = {0, 0, 0, 0, 'I', 'E', 'N', 'D', 174, 66, 96, 130};
@@ -303,11 +369,20 @@ bool PNGImageReader::ProgressivelyDecodeFirstFrame(
     }
 
     wtf_size_t bytes_left_in_chunk = chunk_end_offset - offset;
+#if BUILDFLAG(IS_COBALT)
+    wtf_size_t bytes_decoded = ProcessData(reader, offset, bytes_left_in_chunk,
+                                           /*allow_cancel=*/true);
+    progressive_decode_offset_ = offset + bytes_decoded;
+    if (decode_canceled_ || bytes_decoded < bytes_left_in_chunk) {
+      return false;
+    }
+#else
     wtf_size_t bytes_decoded = ProcessData(reader, offset, bytes_left_in_chunk);
     progressive_decode_offset_ = offset + bytes_decoded;
     if (bytes_decoded < bytes_left_in_chunk) {
       return false;
     }
+#endif  // BUILDFLAG(IS_COBALT)
     offset += bytes_decoded;
   }
 
@@ -341,6 +416,11 @@ void PNGImageReader::DecodeFrame(const FastSharedBufferReader& reader,
   char read_buffer[8];
 
   while (offset < end_offset) {
+#if BUILDFLAG(IS_COBALT)
+    if (decode_canceled_) {
+      return;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     const png_byte* chunk = ReadAsConstPngBytep(reader, offset, 8, read_buffer);
     const png_uint_32 length = png_get_uint_32(chunk);
     DCHECK_LE(length, PNG_UINT_31_MAX);
@@ -349,10 +429,18 @@ void PNGImageReader::DecodeFrame(const FastSharedBufferReader& reader,
       ProcessFdatChunkAsIdat(length);
       // The frame data and the CRC span |length| bytes, so skip the
       // sequence number and process |length| bytes to decode the frame.
+#if BUILDFLAG(IS_COBALT)
+      ProcessData(reader, offset + 12, length, /*allow_cancel=*/true);
+#else
       ProcessData(reader, offset + 12, length);
+#endif  // BUILDFLAG(IS_COBALT)
     } else {
       png_process_data(png_, info_, const_cast<png_byte*>(chunk), 8);
+#if BUILDFLAG(IS_COBALT)
+      ProcessData(reader, offset + 8, length + 4, /*allow_cancel=*/true);
+#else
       ProcessData(reader, offset + 8, length + 4);
+#endif  // BUILDFLAG(IS_COBALT)
     }
 
     offset += 12 + length;
@@ -552,6 +640,39 @@ bool PNGImageReader::Parse(SegmentReader& data, ParseQuery query) {
 
 // If |length| == 0, read until the stream ends. Return number of bytes
 // processed.
+#if BUILDFLAG(IS_COBALT)
+wtf_size_t PNGImageReader::ProcessData(const FastSharedBufferReader& reader,
+                                       wtf_size_t offset,
+                                       wtf_size_t length,
+                                       bool allow_cancel) {
+  const char* segment;
+  wtf_size_t total_processed_bytes = 0;
+  while (reader.size() > offset) {
+    if (allow_cancel && cancel_slice_bytes_ > 0 &&
+        cc::IsCurrentImageDecodeCanceled()) {
+      decode_canceled_ = true;
+      return total_processed_bytes;
+    }
+    size_t segment_length = reader.GetSomeData(segment, offset);
+    if (length > 0 && segment_length + total_processed_bytes > length) {
+      segment_length = length - total_processed_bytes;
+    }
+    if (allow_cancel && cancel_slice_bytes_ > 0) {
+      segment_length = std::min<size_t>(segment_length, cancel_slice_bytes_);
+    }
+
+    png_process_data(png_, info_,
+                     reinterpret_cast<png_byte*>(const_cast<char*>(segment)),
+                     segment_length);
+    offset += segment_length;
+    total_processed_bytes += segment_length;
+    if (total_processed_bytes == length) {
+      return length;
+    }
+  }
+  return total_processed_bytes;
+}
+#else
 wtf_size_t PNGImageReader::ProcessData(const FastSharedBufferReader& reader,
                                        wtf_size_t offset,
                                        wtf_size_t length) {
@@ -574,6 +695,7 @@ wtf_size_t PNGImageReader::ProcessData(const FastSharedBufferReader& reader,
   }
   return total_processed_bytes;
 }
+#endif  // BUILDFLAG(IS_COBALT)
 
 // Process up to the start of the IDAT with libpng.
 // Return false for a fatal error. True otherwise.

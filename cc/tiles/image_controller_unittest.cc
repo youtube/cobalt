@@ -18,6 +18,7 @@
 #include "base/threading/simple_thread.h"
 #include "base/threading/thread_checker_impl.h"
 #include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
 #include "cc/base/features.h"
 #include "cc/paint/paint_image_builder.h"
 #include "cc/test/cc_test_suite.h"
@@ -27,6 +28,16 @@
 #include "cc/test/test_tile_task_runner.h"
 #include "cc/tiles/image_decode_cache.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+
+#include "base/features.h"
+#include "base/memory/raw_ptr.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/test/scoped_feature_list.h"
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 namespace {
@@ -749,6 +760,152 @@ TEST_F(ImageControllerTest, ExternalDependency) {
   EXPECT_TRUE(dependent->dependencies().empty());
   TestTileTaskRunner::ProcessTask(dependent.get());
 }
+
+#if BUILDFLAG(IS_COBALT)
+namespace {
+
+// SequencedTaskRunner wrapper that signals an event once StopWorkerTasks()
+// posts its flush task while a decode task is already running.
+class FlushDetectingTaskRunner final : public base::SequencedTaskRunner {
+ public:
+  FlushDetectingTaskRunner(scoped_refptr<base::SequencedTaskRunner> inner,
+                           base::WaitableEvent* task_started,
+                           base::WaitableEvent* flush_posted)
+      : inner_(std::move(inner)),
+        task_started_(task_started),
+        flush_posted_(flush_posted) {}
+
+  bool PostDelayedTask(const base::Location& from_here,
+                       base::OnceClosure task,
+                       base::TimeDelta delay) override {
+    bool posted = inner_->PostDelayedTask(from_here, std::move(task), delay);
+    if (task_started_->IsSignaled()) {
+      flush_posted_->Signal();
+    }
+    return posted;
+  }
+
+  bool PostNonNestableDelayedTask(const base::Location& from_here,
+                                  base::OnceClosure task,
+                                  base::TimeDelta delay) override {
+    bool posted =
+        inner_->PostNonNestableDelayedTask(from_here, std::move(task), delay);
+    if (task_started_->IsSignaled()) {
+      flush_posted_->Signal();
+    }
+    return posted;
+  }
+
+  bool RunsTasksInCurrentSequence() const override {
+    return inner_->RunsTasksInCurrentSequence();
+  }
+
+ private:
+  ~FlushDetectingTaskRunner() override = default;
+
+  scoped_refptr<base::SequencedTaskRunner> inner_;
+  raw_ptr<base::WaitableEvent> task_started_;
+  raw_ptr<base::WaitableEvent> flush_posted_;
+};
+
+// Decode task that samples IsCurrentImageDecodeCanceled() before and after
+// StopWorkerTasks() posts its flush barrier.
+class CancelObservingTask final : public TileTask {
+ public:
+  CancelObservingTask(base::WaitableEvent* task_started,
+                      base::WaitableEvent* flush_posted)
+      : TileTask(TileTask::SupportsConcurrentExecution::kYes,
+                 TileTask::SupportsBackgroundThreadPriority::kYes),
+        task_started_(task_started),
+        flush_posted_(flush_posted) {}
+
+  void RunOnWorkerThread() override {
+    observed_cancel_before_stop_.store(IsCurrentImageDecodeCanceled(),
+                                       std::memory_order_release);
+    task_started_->Signal();
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_sync;
+    flush_posted_->Wait();
+    observed_cancel_after_stop_.store(IsCurrentImageDecodeCanceled(),
+                                      std::memory_order_release);
+  }
+
+  void OnTaskCompleted() override {}
+
+  bool observed_cancel_before_stop() const {
+    return observed_cancel_before_stop_.load(std::memory_order_acquire);
+  }
+  bool observed_cancel_after_stop() const {
+    return observed_cancel_after_stop_.load(std::memory_order_acquire);
+  }
+
+ private:
+  ~CancelObservingTask() override = default;
+
+  raw_ptr<base::WaitableEvent> task_started_;
+  raw_ptr<base::WaitableEvent> flush_posted_;
+  std::atomic<bool> observed_cancel_before_stop_{false};
+  std::atomic<bool> observed_cancel_after_stop_{false};
+};
+
+}  // namespace
+
+// Verifies that when Cobalt tears down or swaps the image decode cache during
+// navigation or conceal, ImageController::StopWorkerTasks() signals the
+// thread-local cancel flag to an in-flight worker decode task when
+// CobaltCancelablePngDecode is enabled, and leaves the flag unset when the
+// feature is disabled.
+TEST_F(ImageControllerTest,
+       StopWorkerTasksSignalsScopedCancelFlagToRunningDecode) {
+  for (bool enable_cancel : {true, false}) {
+    SCOPED_TRACE(testing::Message() << "enable_cancel=" << enable_cancel);
+    base::test::ScopedFeatureList feature_list;
+    if (enable_cancel) {
+      feature_list.InitAndEnableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    } else {
+      feature_list.InitAndDisableFeature(
+          base::features::kCobaltCancelablePngDecode);
+    }
+
+    base::WaitableEvent task_started;
+    base::WaitableEvent flush_posted;
+    auto worker_runner = base::MakeRefCounted<FlushDetectingTaskRunner>(
+        base::ThreadPool::CreateSequencedTaskRunner(base::TaskTraits()),
+        &task_started, &flush_posted);
+
+    TestableCache local_cache;
+    auto local_controller = std::make_unique<ImageController>(
+        task_runner(), worker_runner, base::DoNothing());
+    local_controller->SetImageDecodeCache(&local_cache);
+
+    auto task =
+        base::MakeRefCounted<CancelObservingTask>(&task_started, &flush_posted);
+    local_cache.SetTaskToUse(task);
+
+    DecodeClient decode_client;
+    local_controller->QueueImageDecode(
+        image(),
+        base::BindOnce(&DecodeClient::Callback,
+                       base::Unretained(&decode_client), base::DoNothing()),
+        /*speculative=*/false);
+
+    {
+      base::ScopedAllowBaseSyncPrimitivesForTesting allow_sync;
+      task_started.Wait();
+    }
+
+    // Triggers StopWorkerTasks() while `task` is executing on the worker
+    // thread.
+    local_controller->SetImageDecodeCache(nullptr);
+
+    EXPECT_FALSE(task->observed_cancel_before_stop());
+    EXPECT_EQ(task->observed_cancel_after_stop(), enable_cancel);
+
+    local_controller.reset();
+    CCTestSuite::RunUntilIdle();
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 }  // namespace
 }  // namespace cc

@@ -16,6 +16,11 @@
 #include "cc/base/completion_event.h"
 #include "cc/tiles/tile_task_manager.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/features.h"
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
 ImageController::ImageDecodeRequestId
@@ -78,6 +83,14 @@ void ImageController::StopWorkerTasks() {
   {
     base::AutoLock hold(worker_state_->lock);
 
+#if BUILDFLAG(IS_COBALT)
+    const bool cancel_in_flight = base::FeatureList::IsEnabled(
+        base::features::kCobaltCancelablePngDecode);
+    if (cancel_in_flight) {
+      worker_state_->stop_requested.store(true, std::memory_order_release);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
+
     // If a worker task is running, post a task and wait for its completion to
     // "flush" the queue.
     while (worker_state_->task_state == WorkerTaskState::kRunningTask) {
@@ -88,6 +101,12 @@ void ImageController::StopWorkerTasks() {
                                     base::Unretained(&completion_event)));
       completion_event.Wait();
     }
+
+#if BUILDFLAG(IS_COBALT)
+    if (cancel_in_flight) {
+      worker_state_->stop_requested.store(false, std::memory_order_release);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
 
     // Now, begin cleanup.
 
@@ -455,7 +474,17 @@ void ImageController::ProcessNextImageDecodeWithLock(
       base::AutoReset<WorkerTaskState> reset_state(
           &worker_state->task_state, WorkerTaskState::kRunningTask);
       base::AutoUnlock release(worker_state->lock);
+#if BUILDFLAG(IS_COBALT)
+      if (base::FeatureList::IsEnabled(
+              base::features::kCobaltCancelablePngDecode)) {
+        ScopedImageDecodeCancelFlag cancel_scope(&worker_state->stop_requested);
+        decode_task->RunOnWorkerThread();
+      } else {
+        decode_task->RunOnWorkerThread();
+      }
+#else
       decode_task->RunOnWorkerThread();
+#endif  // BUILDFLAG(IS_COBALT)
     }
     decode_task->state().DidFinish();
   }

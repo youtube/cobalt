@@ -79,6 +79,10 @@
 #include "ui/gfx/skia_span_util.h"
 #include "ui/gl/trace_util.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/paint/cobalt_image_decode_cancel.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
 namespace {
@@ -2523,8 +2527,15 @@ void GpuImageDecodeCache::DecodeImageAndGenerateDarkModeFilterIfNecessary(
   bool needs_dark_mode_filter = NeedsDarkModeFilter(draw_image, image_data);
   DecodeImageIfNecessary(draw_image, image_data, task_type,
                          needs_dark_mode_filter);
+#if BUILDFLAG(IS_COBALT)
+  if (needs_dark_mode_filter &&
+      image_data->decode.image(0, AuxImage::kDefault)) {
+    GenerateDarkModeFilter(draw_image, image_data);
+  }
+#else
   if (needs_dark_mode_filter)
     GenerateDarkModeFilter(draw_image, image_data);
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void GpuImageDecodeCache::DecodeImageIfNecessary(
@@ -2580,6 +2591,9 @@ void GpuImageDecodeCache::DecodeImageIfNecessary(
 
   // Decode the image into `aux_image_data` while the lock is not held.
   std::array<DecodedAuxImageData, kAuxImageCount> aux_image_data;
+#if BUILDFLAG(IS_COBALT)
+  bool canceled_during_decode = false;
+#endif  // BUILDFLAG(IS_COBALT)
   {
     base::AutoUnlock unlock(lock_);
     for (auto aux_image : kAllAuxImages) {
@@ -2617,7 +2631,15 @@ void GpuImageDecodeCache::DecodeImageIfNecessary(
           aux_image_data[aux_image_index] =
               DecodedAuxImageData(yuva_pixmaps, std::move(backing_memory));
         } else {
+#if BUILDFLAG(IS_COBALT)
+          if (IsCurrentImageDecodeCanceled()) {
+            canceled_during_decode = true;
+          } else {
+            DLOG(ERROR) << "DrawAndScaleImageYUV failed.";
+          }
+#else
           DLOG(ERROR) << "DrawAndScaleImageYUV failed.";
+#endif  // BUILDFLAG(IS_COBALT)
           backing_memory->Unlock();
           backing_memory.reset();
           break;
@@ -2634,7 +2656,15 @@ void GpuImageDecodeCache::DecodeImageIfNecessary(
           aux_image_data[aux_image_index] =
               DecodedAuxImageData(pixmap, std::move(backing_memory));
         } else {
+#if BUILDFLAG(IS_COBALT)
+          if (IsCurrentImageDecodeCanceled()) {
+            canceled_during_decode = true;
+          } else {
+            DLOG(ERROR) << "DrawAndScaleImageRGB failed.";
+          }
+#else
           DLOG(ERROR) << "DrawAndScaleImageRGB failed.";
+#endif  // BUILDFLAG(IS_COBALT)
           backing_memory->Unlock();
           backing_memory.reset();
           break;
@@ -2669,7 +2699,13 @@ void GpuImageDecodeCache::DecodeImageIfNecessary(
   // If the default image's `data` was not populated, we had a non-decodable
   // image. Do not fail if the gainmap failed to decode.
   if (!aux_image_data[kAuxImageIndexDefault].data) {
+#if BUILDFLAG(IS_COBALT)
+    if (!canceled_during_decode) {
+      image_data->decode.decode_failure = true;
+    }
+#else
     image_data->decode.decode_failure = true;
+#endif  // BUILDFLAG(IS_COBALT)
     return;
   }
 

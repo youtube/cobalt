@@ -6,6 +6,7 @@
 
 #include "base/system/sys_info.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/renderer/platform/graphics/image_decoding_store.h"
 #include "third_party/blink/renderer/platform/graphics/image_frame_generator.h"
@@ -157,8 +158,18 @@ bool ImageDecoderWrapper::Decode(ImageDecoderFactory* factory,
   if (!has_decoded_frame) {
     decode_failed_ = decoder->Failed();
     if (resume_decoding) {
+#if BUILDFLAG(IS_COBALT)
+      if (decoder->DecodeCanceled()) {
+        ImageDecodingStore::Instance().RemoveDecoder(generator_, client_id_,
+                                                     decoder);
+      } else {
+        ImageDecodingStore::Instance().UnlockDecoder(generator_, client_id_,
+                                                     decoder);
+      }
+#else
       ImageDecodingStore::Instance().UnlockDecoder(generator_, client_id_,
                                                    decoder);
+#endif  // BUILDFLAG(IS_COBALT)
     }
     return false;
   }
