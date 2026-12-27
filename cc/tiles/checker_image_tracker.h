@@ -12,12 +12,25 @@
 
 #include "base/containers/contains.h"
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "cc/cc_export.h"
 #include "cc/paint/image_id.h"
 #include "cc/tiles/image_controller.h"
 #include "third_party/skia/include/core/SkImage.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/time/tick_clock.h"
+#include "base/time/time.h"
+#include "cc/tiles/tile_manager_settings.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
+
+#if BUILDFLAG(IS_COBALT)
+namespace cobalt {
+class AsyncCheckerImagePolicy;
+}
+#endif
 
 class CC_EXPORT CheckerImageTrackerClient {
  public:
@@ -54,10 +67,23 @@ class CC_EXPORT CheckerImageTracker {
     DecodeType type;
   };
 
+#if BUILDFLAG(IS_COBALT)
+  static constexpr size_t kMaxConcurrentCobaltImageDecodes =
+      cc::kMaxConcurrentCobaltImageDecodes;
+
+  CheckerImageTracker(
+      ImageController* image_controller,
+      CheckerImageTrackerClient* client,
+      bool enable_checker_imaging,
+      size_t min_image_bytes_to_checker,
+      bool checker_images_without_async_hint = false,
+      size_t max_concurrent_image_decodes = kMaxConcurrentCobaltImageDecodes);
+#else
   CheckerImageTracker(ImageController* image_controller,
                       CheckerImageTrackerClient* client,
                       bool enable_checker_imaging,
                       size_t min_image_bytes_to_checker);
+#endif
   CheckerImageTracker(const CheckerImageTracker&) = delete;
   ~CheckerImageTracker();
 
@@ -84,6 +110,38 @@ class CC_EXPORT CheckerImageTracker {
   // TakeImagesToInvalidateOnSyncTree() must be followed by this when the
   // invalidated sync tree is activated.
   void DidActivateSyncTree();
+
+#if BUILDFLAG(IS_COBALT)
+  // Direct-picture settlement hooks for layers rendered without tile invalidation
+  // (consumed by DirectTilingController).
+  bool HasPendingInvalidations() const {
+    return !images_pending_invalidation_.empty();
+  }
+  const PaintImageIdFlatSet& images_pending_invalidation() const {
+    return images_pending_invalidation_;
+  }
+  base::TimeTicks oldest_pending_invalidation_time() const;
+  bool HasImagesOnCurrentSyncTreePendingActivation() const {
+    return !invalidated_images_on_current_sync_tree_.empty();
+  }
+  // Drains `images_pending_invalidation_` for direct-picture layers only,
+  // bypassing `invalidated_images_on_current_sync_tree_` (so tiled layers will
+  // not receive those invalidations). Callers must pass every returned image ID
+  // to `ReleaseDirectPictureSettledDecodes()` once the direct-picture frame
+  // settles; otherwise their `ScopedDecodeHolder` locks remain held in
+  // `image_id_to_decode_` until `ClearTracker()`.
+  PaintImageIdFlatSet TakePendingInvalidationsForDirectPicture();
+  // Releases `ScopedDecodeHolder` locks for IDs previously returned by
+  // `TakePendingInvalidationsForDirectPicture()`, skipping any ID that has
+  // since re-entered pending or sync-tree invalidation tracking.
+  void ReleaseDirectPictureSettledDecodes(
+      const PaintImageIdFlatSet& settled_images);
+  size_t max_concurrent_image_decodes_for_testing() const;
+  void SetTickClockForTesting(const base::TickClock* tick_clock);
+  const cobalt::AsyncCheckerImagePolicy* async_policy_for_testing() const {
+    return async_policy_.get();
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   // Called to reset the tracker state on navigation. This will release all
   // cached images. Setting |can_clear_decode_policy_tracking| will also result
@@ -179,6 +237,9 @@ class CC_EXPORT CheckerImageTracker {
   raw_ptr<CheckerImageTrackerClient> client_;
   const bool enable_checker_imaging_;
   const size_t min_image_bytes_to_checker_;
+#if BUILDFLAG(IS_COBALT)
+  std::unique_ptr<cobalt::AsyncCheckerImagePolicy> async_policy_;
+#endif
 
   // Disables checkering of all images if set. As opposed to
   // |enable_checker_imaging_|, this setting can be toggled.
