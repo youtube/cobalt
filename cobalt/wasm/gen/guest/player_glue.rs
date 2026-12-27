@@ -27,7 +27,7 @@ use crate::player::{
     CobaltPlayerVideoSample, CobaltPlayerWriteResult,
 };
 use crate::player_raw;
-use crate::runtime::CobaltRuntimeHandle;
+use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 use crate::runtime_glue;
 
 // ---- Callback types ----
@@ -99,7 +99,8 @@ impl Drop for CobaltPlayerErrorCallback {
 //                             ARRAY(ExperimentalFeature) experimental_features,
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
-//                             ErrorCallback error_callback);
+//                             ErrorCallback error_callback,
+//                             ErrorMessage* error_message);
 #[inline]
 pub(crate) fn cobalt_player_create(
     buffer_store: CobaltRuntimeHandle,
@@ -112,8 +113,9 @@ pub(crate) fn cobalt_player_create(
     decoder_status_callback: &CobaltPlayerDecoderStatusCallback,
     status_callback: &CobaltPlayerStatusCallback,
     error_callback: &CobaltPlayerErrorCallback,
+    error_message: &mut CobaltRuntimeErrorMessage,
 ) -> CobaltRuntimeHandle {
-    // SAFETY: the addresses are valid for the call (R12.4, R12.5).
+    // SAFETY: the addresses are valid for the call (R12.4, R12.5, R12.6).
     unsafe {
         player_raw::cobalt_player_create(
             buffer_store,
@@ -127,6 +129,7 @@ pub(crate) fn cobalt_player_create(
             decoder_status_callback.id,
             status_callback.id,
             error_callback.id,
+            error_message as *mut CobaltRuntimeErrorMessage as u32,
         )
     }
 }

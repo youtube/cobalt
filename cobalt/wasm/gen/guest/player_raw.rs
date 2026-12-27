@@ -117,6 +117,7 @@ unsafe extern "C" {
         decoder_status_callback: u32,
         status_callback: u32,
         error_callback: u32,
+        error_message: u32,
     ) -> u32;
     #[link_name = "get_preferred_output_mode"]
     pub(crate) fn cobalt_player_get_preferred_output_mode(

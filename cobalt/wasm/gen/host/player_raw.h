@@ -39,7 +39,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
                               uint32_t experimental_features_count,
                               uint32_t decoder_status_callback,
                               uint32_t status_callback,
-                              uint32_t error_callback);
+                              uint32_t error_callback,
+                              uint32_t error_message);
 uint32_t cobalt_player_get_preferred_output_mode(WasmEnv& env,
                                                  uint32_t drm_system,
                                                  uint32_t audio_stream_info,

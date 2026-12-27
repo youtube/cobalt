@@ -73,8 +73,8 @@ class Player final : public WasmResource,
 
   // Creates an SbPlayer. `output_mode` must already be validated as punch-out.
   // Reads guest strings/arrays during construction; if any read faults `env`
-  // or SbPlayer creation fails, is_valid() is false. Otherwise register with
-  // `env->AddResource()`.
+  // or SbPlayer creation fails, is_valid() is false and `error_message` says
+  // why. Otherwise register with `env->AddResource()`.
   Player(const WasmEnvPtr& env,
          base::WeakPtr<BufferStore> store,
          SbDrmSystem sb_drm_system,
@@ -86,7 +86,8 @@ class Player final : public WasmResource,
              experimental_features,
          CobaltPlayerDecoderStatusCallback decoder_status_callback,
          CobaltPlayerStatusCallback status_callback,
-         CobaltPlayerErrorCallback error_callback);
+         CobaltPlayerErrorCallback error_callback,
+         CobaltRuntimeErrorMessage* error_message);
   ~Player() override;
 
   bool is_valid() const { return SbPlayerIsValid(sb_player_) && !has_error_; }
@@ -139,6 +140,8 @@ class Player final : public WasmResource,
 
   // Starboard callbacks (arbitrary threads). Post to `task_runner_`;
   // OnSbPlayerError() also sets `has_error_` and drops all but the first error.
+  // An error that SbPlayerCreate() reports for the player it does not make is
+  // kept in `creation_error_message_` instead.
   static void OnSbDecoderStatus(SbPlayer sb_player,
                                 void* context,
                                 SbMediaType type,
@@ -173,6 +176,9 @@ class Player final : public WasmResource,
   SbPlayer sb_player_ = kSbPlayerInvalid;
   // Latched true on the first Starboard error.
   std::atomic<bool> has_error_{false};
+  // Why SbPlayerCreate() made no player: it says so through OnSbPlayerError(),
+  // on the instance thread, before it returns. Only the constructor reads it.
+  std::string creation_error_message_;
   // Current seek ticket; callbacks with stale tickets are ignored.
   int ticket_ = SB_PLAYER_INITIAL_TICKET;
   // Cached state published to the paired web player.

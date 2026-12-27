@@ -32,3 +32,12 @@ pub type CobaltRuntimeHandle = u32;
 
 // Sentinel value representing no resource.
 pub const COBALT_RUNTIME_INVALID_HANDLE: u32 = 0;
+
+// Size in bytes of an ErrorMessage, including its terminating 0 byte.
+pub const COBALT_RUNTIME_ERROR_MESSAGE_SIZE: u32 = 256;
+
+// Why an import failed, as the host writes it: UTF-8 text that ends with a 0
+// byte, cut to fit. The host writes it only when the import fails and it has a
+// reason: otherwise the array stays as the guest passed it. For investigation
+// and logs only: the text is not stable.
+pub type CobaltRuntimeErrorMessage = [u8; 256];

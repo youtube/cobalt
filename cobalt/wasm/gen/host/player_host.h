@@ -372,7 +372,7 @@ using CobaltPlayerErrorCallback =
 
 // Creates a player. Returns 0 if any handle is invalid, a codec is invalid or
 // neither track is present, `output_mode` is unsupported, or the platform
-// cannot allocate another player.
+// cannot allocate another player: `error_message` then says why.
 //
 // `buffer_store` holds sample data. `drm_system` is a drm handle for encrypted
 // streams, or 0 for clear streams. The player uses `drm_system` until
@@ -389,6 +389,9 @@ using CobaltPlayerErrorCallback =
 // `experimental_features` apply for the player's lifetime. Omitted keys keep
 // their defaults, unknown keys are ignored, and duplicate keys use the last
 // value. Callbacks remain active until destroy().
+//
+// `error_message` receives the reason when create() returns 0 (see
+// ErrorMessage). create() does not write it otherwise.
 // MODULE_IMPORT Handle create(Handle buffer_store, Handle drm_system,
 //                             uint32_t video_surface_id,
 //                             media::AudioStreamInfo audio_stream_info,
@@ -397,7 +400,8 @@ using CobaltPlayerErrorCallback =
 //                             ARRAY(ExperimentalFeature) experimental_features,
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
-//                             ErrorCallback error_callback);
+//                             ErrorCallback error_callback,
+//                             ErrorMessage* error_message);
 CobaltRuntimeHandle cobalt_player_create(
     const WasmEnvPtr& env,
     CobaltRuntimeHandle buffer_store,
@@ -410,7 +414,8 @@ CobaltRuntimeHandle cobalt_player_create(
         experimental_features,
     CobaltPlayerDecoderStatusCallback decoder_status_callback,
     CobaltPlayerStatusCallback status_callback,
-    CobaltPlayerErrorCallback error_callback);
+    CobaltPlayerErrorCallback error_callback,
+    CobaltRuntimeErrorMessage* error_message);
 
 // Returns the platform's preferred output mode for the given configuration
 // (same argument rules as create()). If `output_mode` is not INVALID and is

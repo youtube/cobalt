@@ -67,7 +67,7 @@
       "namespace": "cobalt_player",
       "raw_header": "cobalt/wasm/gen/host/player_raw.h",
       "imports": [
-        {"name": "create", "raw_function": "cobalt_player_create", "params": ["i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["buffer_store", "drm_system", "video_surface_id", "audio_stream_info", "video_stream_info", "output_mode", "experimental_features", "experimental_features_count", "decoder_status_callback", "status_callback", "error_callback"]},
+        {"name": "create", "raw_function": "cobalt_player_create", "params": ["i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["buffer_store", "drm_system", "video_surface_id", "audio_stream_info", "video_stream_info", "output_mode", "experimental_features", "experimental_features_count", "decoder_status_callback", "status_callback", "error_callback", "error_message"]},
         {"name": "get_preferred_output_mode", "raw_function": "cobalt_player_get_preferred_output_mode", "params": ["i32", "i32", "i32", "i32"], "results": ["i32"], "raw_params": ["drm_system", "audio_stream_info", "video_stream_info", "output_mode"]},
         {"name": "destroy", "raw_function": "cobalt_player_destroy", "params": ["i32"], "results": [], "raw_params": ["player"]},
         {"name": "seek", "raw_function": "cobalt_player_seek", "params": ["i32", "i64"], "results": [], "raw_params": ["player", "seek_to_timestamp"]},

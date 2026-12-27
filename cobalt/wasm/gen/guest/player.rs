@@ -32,7 +32,7 @@ use crate::buffer_store::CobaltBufferStoreBufferId;
 use crate::drm::CobaltDrmSampleInfo;
 use crate::media::{CobaltMediaAudioStreamInfo, CobaltMediaType, CobaltMediaVideoStreamInfo};
 use crate::player_glue;
-use crate::runtime::CobaltRuntimeHandle;
+use crate::runtime::{CobaltRuntimeErrorMessage, CobaltRuntimeHandle};
 
 // Duration sentinel when total duration is unknown (e.g., live streams).
 pub const COBALT_PLAYER_NO_DURATION: i64 = -1;
@@ -263,7 +263,7 @@ impl CobaltPlayerErrorCallback {
 
 // Creates a player. Returns 0 if any handle is invalid, a codec is invalid or
 // neither track is present, `output_mode` is unsupported, or the platform
-// cannot allocate another player.
+// cannot allocate another player: `error_message` then says why.
 //
 // `buffer_store` holds sample data. `drm_system` is a drm handle for encrypted
 // streams, or 0 for clear streams. The player uses `drm_system` until
@@ -280,6 +280,9 @@ impl CobaltPlayerErrorCallback {
 // `experimental_features` apply for the player's lifetime. Omitted keys keep
 // their defaults, unknown keys are ignored, and duplicate keys use the last
 // value. Callbacks remain active until destroy().
+//
+// `error_message` receives the reason when create() returns 0 (see
+// ErrorMessage). create() does not write it otherwise.
 // MODULE_IMPORT Handle create(Handle buffer_store, Handle drm_system,
 //                             uint32_t video_surface_id,
 //                             media::AudioStreamInfo audio_stream_info,
@@ -288,7 +291,8 @@ impl CobaltPlayerErrorCallback {
 //                             ARRAY(ExperimentalFeature) experimental_features,
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
-//                             ErrorCallback error_callback);
+//                             ErrorCallback error_callback,
+//                             ErrorMessage* error_message);
 #[inline]
 pub fn cobalt_player_create(
     buffer_store: CobaltRuntimeHandle,
@@ -301,6 +305,7 @@ pub fn cobalt_player_create(
     decoder_status_callback: &CobaltPlayerDecoderStatusCallback,
     status_callback: &CobaltPlayerStatusCallback,
     error_callback: &CobaltPlayerErrorCallback,
+    error_message: &mut CobaltRuntimeErrorMessage,
 ) -> CobaltRuntimeHandle {
     player_glue::cobalt_player_create(
         buffer_store,
@@ -313,6 +318,7 @@ pub fn cobalt_player_create(
         decoder_status_callback,
         status_callback,
         error_callback,
+        error_message,
     )
 }
 

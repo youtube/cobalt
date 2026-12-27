@@ -28,6 +28,7 @@
 #include "base/strings/stringprintf.h"
 #include "cobalt/wasm/gen/host/media_host.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/host/common/error_message.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
 #include "cobalt/wasm/host/media/buffer_store.h"
 #include "cobalt/wasm/host/media/drm_system.h"
@@ -64,10 +65,14 @@ CobaltRuntimeHandle cobalt_player_create(
         experimental_features,
     CobaltPlayerDecoderStatusCallback decoder_status_callback,
     CobaltPlayerStatusCallback status_callback,
-    CobaltPlayerErrorCallback error_callback) {
+    CobaltPlayerErrorCallback error_callback,
+    CobaltRuntimeErrorMessage* error_message) {
   base::WeakPtr<BufferStore> store =
       BufferStore::GetBufferStore(*env, store_handle);
   if (!store) {
+    WriteErrorMessage(
+        base::StringPrintf("Invalid buffer_store handle: %u", store_handle),
+        error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // COBALT_RUNTIME_INVALID_HANDLE means clear playback; any other handle must
@@ -76,21 +81,29 @@ CobaltRuntimeHandle cobalt_player_create(
   if (drm_system_handle != COBALT_RUNTIME_INVALID_HANDLE) {
     sb_drm_system = DrmSystem::GetSbDrmSystem(*env, drm_system_handle);
     if (!SbDrmSystemIsValid(sb_drm_system)) {
-      LOG(ERROR) << "player: " << drm_system_handle
-                 << " is not the handle of a DRM system.";
+      WriteErrorMessage(base::StringPrintf("Invalid drm_system handle: %u",
+                                           drm_system_handle),
+                        error_message);
       return COBALT_RUNTIME_INVALID_HANDLE;
     }
   }
   if (output_mode != COBALT_PLAYER_OUTPUT_MODE_PUNCH_OUT) {
-    LOG(ERROR) << "player: only the output mode PUNCH_OUT is supported.";
+    WriteErrorMessage(
+        base::StringPrintf(
+            "Unsupported output_mode: %u (only PUNCH_OUT is supported)",
+            static_cast<uint32_t>(output_mode)),
+        error_message);
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   auto player = std::make_unique<Player>(
       env, std::move(store), sb_drm_system, video_surface_id, audio_stream_info,
       video_stream_info, output_mode, experimental_features,
       std::move(decoder_status_callback), std::move(status_callback),
-      std::move(error_callback));
+      std::move(error_callback), error_message);
   if (!player->is_valid()) {
+    // The constructor wrote why. If the platform made the player and the
+    // player reported an error at once, there is no reason to write:
+    // `error_message` stays as the guest passed it.
     return COBALT_RUNTIME_INVALID_HANDLE;
   }
   // Safe: Player::is_valid() guarantees `env` did not fault during creation.

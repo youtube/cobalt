@@ -276,6 +276,15 @@ typedef uint32_t Handle;
 // Not the handle of anything.
 const Handle INVALID_HANDLE = 0;
 
+// Size in bytes of an ErrorMessage, including its terminating 0 byte.
+const uint32_t ERROR_MESSAGE_SIZE = 256;
+
+// Why an import failed, as the host writes it: UTF-8 text that ends with a 0
+// byte, cut to fit. The host writes it only when the import fails and it has a
+// reason: otherwise the array stays as the guest passed it. For investigation
+// and logs only: the text is not stable.
+typedef ARRAY(uint8_t, ERROR_MESSAGE_SIZE) ErrorMessage;
+
 // Writes the payload of the call in progress into the guest's memory.
 // `capacity` is the size of the buffer at `dst`, if the host may write later
 // payloads there, and 0 if the buffer is for this payload only.
@@ -307,7 +316,7 @@ MODULE_EXPORT void run_viii(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2);
   The names of the parameters after `id` are free. A callback type whose signature has no run function is an error. A run function that no callback type uses is allowed.
 - **R4.26** `runtime` MUST NOT declare any other import or export. It MAY declare constants, enums, structs, typedefs and callback types, as any interface does.
 
-*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
+*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. It also declares the typedef `ErrorMessage`, an array of `ERROR_MESSAGE_SIZE` bytes in which an import writes why it failed, as text that ends with a 0 byte: `create` of `player` takes one, with `*` (6.9). The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
 
 *Informative.* App code never calls `take` and never implements a run function. The generated guest binding does both, and the generated host code calls the run functions. Section 13.2 defines how a callback is run.
 

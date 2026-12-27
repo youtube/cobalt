@@ -33,8 +33,10 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/stringprintf.h"
 #include "base/time/time.h"
 #include "cobalt/wasm/gen/host/drm_host.h"
+#include "cobalt/wasm/host/common/error_message.h"
 #include "cobalt/wasm/host/common/starboard_conversions.h"
 #include "starboard/extension/experimental/experimental_features.h"
 #include "starboard/system.h"
@@ -228,7 +230,8 @@ Player::Player(const WasmEnvPtr& env,
                    experimental_features,
                CobaltPlayerDecoderStatusCallback decoder_status_callback,
                CobaltPlayerStatusCallback status_callback,
-               CobaltPlayerErrorCallback error_callback)
+               CobaltPlayerErrorCallback error_callback,
+               CobaltRuntimeErrorMessage* error_message)
     : WasmResource(kType),
       HostPlayerClient(video_surface_id),
       task_runner_(env->task_runner()),
@@ -244,20 +247,31 @@ Player::Player(const WasmEnvPtr& env,
   const bool has_video =
       video_stream_info.codec != COBALT_MEDIA_VIDEO_CODEC_NONE;
   if (!has_audio && !has_video) {
-    LOG(ERROR) << "player: the media has no audio and no video.";
+    WriteErrorMessage("At least one audio or video track is required",
+                      error_message);
     return;
   }
   if (has_video && video_surface_id == 0) {
-    LOG(ERROR) << "player: the media has video, so the video surface id "
-                  "can't be 0.";
+    WriteErrorMessage("Video track requires a non-zero video_surface_id",
+                      error_message);
     return;
   }
 
   AudioStreamInfo audio_info(audio_stream_info);
   VideoStreamInfo video_info(video_stream_info);
-  if ((has_audio && audio_info.codec == kSbMediaAudioCodecNone) ||
-      (has_video && video_info.codec == kSbMediaVideoCodecNone)) {
-    LOG(ERROR) << "player: the stream info is not valid.";
+  // The conversion gives no codec for a value that the IDL does not declare.
+  if (has_audio && audio_info.codec == kSbMediaAudioCodecNone) {
+    WriteErrorMessage(
+        base::StringPrintf("Invalid audio codec: %u",
+                           static_cast<uint32_t>(audio_stream_info.codec)),
+        error_message);
+    return;
+  }
+  if (has_video && video_info.codec == kSbMediaVideoCodecNone) {
+    WriteErrorMessage(
+        base::StringPrintf("Invalid video codec: %u",
+                           static_cast<uint32_t>(video_stream_info.codec)),
+        error_message);
     return;
   }
 
@@ -269,7 +283,8 @@ Player::Player(const WasmEnvPtr& env,
   SetExperimentalFeaturesForCurrentThread(experimental_features);
   // Abort if reading guest stream infos or experimental features faulted `env`.
   if (!env) {
-    LOG(ERROR) << "player: the instance is dead.";
+    WriteErrorMessage("Wasm instance faulted while reading player config",
+                      error_message);
     return;
   }
   // Punch-out mode requires neither a window nor a graphics context provider.
@@ -278,7 +293,10 @@ Player::Player(const WasmEnvPtr& env,
       &Player::OnSbDecoderStatus, &Player::OnSbPlayerStatus,
       &Player::OnSbPlayerError, this, nullptr);
   if (!SbPlayerIsValid(sb_player_)) {
-    LOG(ERROR) << "player: the platform can't make the player.";
+    // What SbPlayerCreate() said, as it is.
+    WriteErrorMessage(creation_error_message_.empty() ? "SbPlayerCreate failed"
+                                                      : creation_error_message_,
+                      error_message);
     return;
   }
   if (has_audio) {
@@ -659,6 +677,14 @@ void Player::OnSbPlayerError(SbPlayer sb_player,
                              SbPlayerError error,
                              const char* message) {
   Player* self = static_cast<Player*>(context);
+  if (!SbPlayerIsValid(sb_player) &&
+      self->task_runner_->RunsTasksInCurrentSequence()) {
+    // SbPlayerCreate() reports why it makes no player before it returns, on
+    // the thread that called it. The constructor is still running, and reads
+    // the message next. No task is posted: there will be no player.
+    self->creation_error_message_ = FromSbString(message);
+    return;
+  }
   if (self->has_error_.exchange(true)) {
     return;
   }

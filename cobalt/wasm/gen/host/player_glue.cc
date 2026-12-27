@@ -155,7 +155,8 @@ namespace raw {
 //                             ARRAY(ExperimentalFeature) experimental_features,
 //                             DecoderStatusCallback decoder_status_callback,
 //                             StatusCallback status_callback,
-//                             ErrorCallback error_callback);
+//                             ErrorCallback error_callback,
+//                             ErrorMessage* error_message);
 uint32_t cobalt_player_create(WasmEnv& env,
                               uint32_t buffer_store,
                               uint32_t drm_system,
@@ -167,7 +168,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
                               uint32_t experimental_features_count,
                               uint32_t decoder_status_callback,
                               uint32_t status_callback,
-                              uint32_t error_callback) {
+                              uint32_t error_callback,
+                              uint32_t error_message) {
   DCHECK(env.BeginImport());
   const guest::CobaltMediaAudioStreamInfo* audio_stream_info_ =
       env.GuestValue<const guest::CobaltMediaAudioStreamInfo>(
@@ -181,6 +183,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
       experimental_features_ =
           env.GuestArray<const guest::CobaltPlayerExperimentalFeature>(
               experimental_features, experimental_features_count);
+  CobaltRuntimeErrorMessage* error_message_ =
+      env.GuestValue<CobaltRuntimeErrorMessage>(error_message);
   if (env.is_dead()) {
     return 0;
   }
@@ -193,7 +197,8 @@ uint32_t cobalt_player_create(WasmEnv& env,
       base::BindRepeating(&RunCobaltPlayerStatusCallback, env.GetWeakPtr(),
                           status_callback),
       base::BindRepeating(&RunCobaltPlayerErrorCallback, env.GetWeakPtr(),
-                          error_callback));
+                          error_callback),
+      error_message_);
   DCHECK(env.EndImport());
   return result_;
 }
