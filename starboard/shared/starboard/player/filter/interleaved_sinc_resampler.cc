@@ -197,8 +197,8 @@ int InterleavedSincResampler::GetNumberOfCachedFrames() const {
 
   SB_DCHECK(frames_queued_ - kBufferSize >
             frames_resampled_ * io_sample_rate_ratio_);
-  return frames_queued_ - kBufferSize -
-         frames_resampled_ * io_sample_rate_ratio_;
+  return static_cast<int>(frames_queued_ - kBufferSize -
+                          frames_resampled_ * io_sample_rate_ratio_);
 }
 
 void InterleavedSincResampler::InitializeKernel() {
