@@ -196,6 +196,43 @@ BASE_FEATURE_PARAM(double,
                    &kCobaltAnimationTileLookahead,
                    "max_viewport_fraction",
                    0.4);
+<<<<<<< ours
+=======
+
+BASE_FEATURE(kCobaltDirectTiling,
+             "CobaltDirectTiling",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(bool,
+                   kCobaltDirectTilingDisableLowResTiling,
+                   &kCobaltDirectTiling,
+                   "CobaltDirectTiling_disable_low_res_tiling",
+                   true);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingHoldoffMs,
+                   &kCobaltDirectTiling,
+                   "CobaltDirectTiling_holdoff_ms",
+                   400);
+
+BASE_FEATURE(kCobaltDirectTilingAsyncImageDecode,
+             "CobaltDirectTilingAsyncImageDecode",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker,
+    &kCobaltDirectTilingAsyncImageDecode,
+    "CobaltDirectTilingAsyncImageDecode_min_image_bytes_to_checker",
+    128 * 1024);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingAsyncImageDecodeMaxWorkers,
+                   &kCobaltDirectTilingAsyncImageDecode,
+                   "CobaltDirectTilingAsyncImageDecode_max_workers",
+                   0);
+
+>>>>>>> theirs
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",
