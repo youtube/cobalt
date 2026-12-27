@@ -92,6 +92,11 @@ class MediaCodecBridge {
     return DecoderFramework.UNKNOWN;
   }
 
+  @VisibleForTesting
+  static boolean isFrameSizeWithinBounds(int width, int height, int maxWidth, int maxHeight) {
+    return (width <= maxWidth && height <= maxHeight) || (height <= maxWidth && width <= maxHeight);
+  }
+
   private final Object mNativeBridgeLock = new Object();
 
   @GuardedBy("mNativeBridgeLock")
@@ -481,16 +486,21 @@ class MediaCodecBridge {
     // Fail when the stream is larger than the decoder supports, for example 8K on a 4K device.
     // Starting the decoder anyway fails inside the vendor codec, which could lead to a platform
     // crash. Only the upper bounds are checked, because isSizeSupported() also rejects sizes that
-    // decoders play fine, such as odd heights.
-    if (widthHint > videoCapabilities.getSupportedWidths().getUpper()
-        || heightHint > videoCapabilities.getSupportedHeights().getUpper()) {
+    // decoders play fine, such as odd heights. Also allow streams that fit with width and height
+    // swapped, since some decoders advertise landscape-only upper bounds (for example, 1920x1080)
+    // while supporting portrait streams of the same size (for example, 1080x1920).
+    int maxSupportedWidth = videoCapabilities.getSupportedWidths().getUpper();
+    int maxSupportedHeight = videoCapabilities.getSupportedHeights().getUpper();
+    if (!isFrameSizeWithinBounds(widthHint, heightHint, maxSupportedWidth, maxSupportedHeight)) {
       String message =
           String.format(
               Locale.US,
-              "%s doesn't support the frame size %dx%d",
+              "%s doesn't support the frame size %dx%d (max supported: %dx%d)",
               decoderName,
               widthHint,
-              heightHint);
+              heightHint,
+              maxSupportedWidth,
+              maxSupportedHeight);
       Log.e(TAG, message);
       mediaCodec.release();
       outCreateMediaCodecBridgeResult.mErrorMessage = message;
