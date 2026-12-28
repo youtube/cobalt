@@ -113,6 +113,10 @@ namespace base {
 
 namespace {
 
+#if BUILDFLAG(IS_COBALT)
+bool g_skip_global_teardown_for_leaked_threads = false;
+#endif  // BUILDFLAG(IS_COBALT)
+
 // Returns true if the test is marked as "MAYBE_".
 // When using different prefixes depending on platform, we use MAYBE_ and
 // preprocessor directives to replace MAYBE_ with the target prefix.
@@ -150,6 +154,11 @@ class ResetCommandLineBetweenTests : public testing::EmptyTestEventListener {
   }
 
   void OnTestEnd(const testing::TestInfo& test_info) override {
+#if BUILDFLAG(IS_COBALT)
+    if (TestSuite::ShouldSkipGlobalTeardownForLeakedThreads()) {
+      return;
+    }
+#endif  // BUILDFLAG(IS_COBALT)
     *CommandLine::ForCurrentProcess() = old_command_line_;
   }
 
@@ -447,6 +456,18 @@ void TestSuite::DisableCheckForLeakedGlobals() {
   DCHECK(!is_initialized_);
   check_for_leaked_globals_ = false;
 }
+
+#if BUILDFLAG(IS_COBALT)
+// static
+void TestSuite::SetSkipGlobalTeardownForLeakedThreads(bool skip) {
+  g_skip_global_teardown_for_leaked_threads = skip;
+}
+
+// static
+bool TestSuite::ShouldSkipGlobalTeardownForLeakedThreads() {
+  return g_skip_global_teardown_for_leaked_threads;
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 void TestSuite::UnitTestAssertHandler(const char* file,
                                       int line,
