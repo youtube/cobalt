@@ -30,14 +30,15 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
  public:
   BidirectionalFitDecoderBufferAllocatorStrategy(size_t initial_capacity,
                                                  size_t allocation_increment)
-      : fallback_allocator_(/*enable_decommit_on_idle=*/false,
+      : fallback_allocator_(/*enable_decommit=*/false,
                             /*enable_page_alignment=*/false),
-        bidirectional_fit_allocator_(&fallback_allocator_,
-                                     initial_capacity,
-                                     kSmallAllocationThreshold,
-                                     allocation_increment) {}
+        bidirectional_fit_allocator_(
+            &fallback_allocator_,
+            initial_capacity,
+            DecoderBufferAllocator::Strategy::kDefaultSmallAllocationThreshold,
+            allocation_increment) {}
 
-  // Constructs a strategy with explicit decommit configurations.
+  // Constructs a strategy with explicit decommit and threshold configurations.
   explicit BidirectionalFitDecoderBufferAllocatorStrategy(
       const DecoderBufferAllocator::Strategy::ExperimentConfig& config)
       : fallback_allocator_(config.enable_decommit_on_idle ||
@@ -46,7 +47,7 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
         bidirectional_fit_allocator_(
             &fallback_allocator_,
             config.initial_capacity,
-            kSmallAllocationThreshold,
+            config.small_allocation_threshold,
             config.allocation_increment,
             config.enable_decommit_on_idle,
             config.retain_blocks,
@@ -59,7 +60,7 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
   void* Allocate(DemuxerStream::Type type, size_t size) override {
     return bidirectional_fit_allocator_.Allocate(size);
   }
-  void Free(DemuxerStream::Type type, void* p) override {
+  void Free(DemuxerStream::Type type, void* p, size_t size) override {
     bidirectional_fit_allocator_.Free(p);
   }
 
@@ -80,15 +81,11 @@ class BidirectionalFitDecoderBufferAllocatorStrategy
         include_retained_blocks);
   }
 
-  void TryToDecommitOneBlock() override {
-    bidirectional_fit_allocator_.TryToDecommitOneBlock();
+  bool TryToDecommitOneBlock() override {
+    return bidirectional_fit_allocator_.TryToDecommitOneBlock();
   }
 
  private:
-  // Used to determine if the memory allocated is large. The underlying logic
-  // can be different.
-  static constexpr size_t kSmallAllocationThreshold = 512;
-
   StarboardMemoryAllocator fallback_allocator_;
   starboard::BidirectionalFitReuseAllocator<ReuseAllocatorBase>
       bidirectional_fit_allocator_;

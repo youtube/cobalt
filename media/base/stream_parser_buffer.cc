@@ -35,8 +35,13 @@ scoped_refptr<StreamParserBuffer> StreamParserBuffer::CopyFrom(
     TrackId track_id) {
   if (auto* media_client = GetMediaClient()) {
     if (auto* alloc = media_client->GetMediaAllocator()) {
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+      return StreamParserBuffer::FromExternalMemory(
+          alloc->CopyFrom(data, type), is_key_frame, type, track_id);
+#else   // BUILDFLAG(USE_STARBOARD_MEDIA)
       return StreamParserBuffer::FromExternalMemory(
           alloc->CopyFrom(data), is_key_frame, type, track_id);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
     }
   }
   return base::MakeRefCounted<StreamParserBuffer>(
@@ -131,7 +136,13 @@ StreamParserBuffer::StreamParserBuffer(base::PassKey<StreamParserBuffer>,
                                        bool is_key_frame,
                                        Type type,
                                        TrackId track_id)
-    : DecoderBuffer(std::move(heap_array)), type_(type), track_id_(track_id) {
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+    : DecoderBuffer(type, std::move(heap_array)),
+#else   // BUILDFLAG(USE_STARBOARD_MEDIA)
+    : DecoderBuffer(std::move(heap_array)),
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+      type_(type),
+      track_id_(track_id) {
   set_duration(kNoTimestamp);
   set_is_key_frame(is_key_frame);
 }
@@ -141,7 +152,13 @@ StreamParserBuffer::StreamParserBuffer(base::PassKey<StreamParserBuffer>,
                                        bool is_key_frame,
                                        Type type,
                                        TrackId track_id)
-    : DecoderBuffer(data), type_(type), track_id_(track_id) {
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+    : DecoderBuffer(type, data),
+#else   // BUILDFLAG(USE_STARBOARD_MEDIA)
+    : DecoderBuffer(data),
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+      type_(type),
+      track_id_(track_id) {
   // TODO(scherkus): Should DataBuffer constructor accept a timestamp and
   // duration to force clients to set them? Today they end up being zero which
   // is both a common and valid value and could lead to bugs.

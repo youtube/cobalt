@@ -91,17 +91,15 @@ DecoderBuffer::DecoderBuffer(DemuxerStream::Type type,
   memcpy(writable_data(), data.data(), data.size());
 }
 
+DecoderBuffer::DecoderBuffer(DemuxerStream::Type type,
+                             base::HeapArray<uint8_t> data)
+    : DecoderBuffer(type, base::span<const uint8_t>(data)) {}
+
 DecoderBuffer::DecoderBuffer(base::span<const uint8_t> data)
     : DecoderBuffer(DemuxerStream::UNKNOWN, data) {}
 
 DecoderBuffer::DecoderBuffer(base::HeapArray<uint8_t> data)
-    : DecoderBuffer(DemuxerStream::UNKNOWN, data.size()) {
-  if (data.empty()) {
-    return;
-  }
-
-  memcpy(writable_data(), data.data(), data.size());
-}
+    : DecoderBuffer(DemuxerStream::UNKNOWN, std::move(data)) {}
 
 DecoderBuffer::DecoderBuffer(std::unique_ptr<ExternalMemory> external_memory)
     // For Starboard builds, if the incoming ExternalMemory object wraps a

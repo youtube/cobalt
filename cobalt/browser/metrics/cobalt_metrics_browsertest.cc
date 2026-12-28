@@ -321,7 +321,8 @@ IN_PROC_BROWSER_TEST_F(CobaltMetricsBrowserTest,
   // media decoder buffer memory metrics
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
   EXPECT_TRUE(check_histogram("Memory.Media.AllocatedEncodedBuffer"));
-#endif
+  EXPECT_TRUE(check_histogram("Memory.Media.EncodedBufferPoolCapacity"));
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Check for the specific regions requested by the user.
   check_histogram("Memory.Experimental.Browser2.BlinkGC");

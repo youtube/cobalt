@@ -18,12 +18,57 @@
 #include <memory>
 #include <vector>
 
+#include "base/containers/heap_array.h"
 #include "base/containers/span.h"
+#include "media/base/media_client.h"
+#include "media/base/mock_filters.h"
+#include "media/base/stream_parser_buffer.h"
 #include "media/starboard/decoder_buffer_allocator.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace media {
 namespace {
+
+// Test double for DecoderBuffer::Allocator that records stream types passed to
+// Allocate() and Free().
+//
+// Reason for existence: Verifies end-to-end DemuxerStream::Type propagation
+// from StreamParserBuffer into DecoderBuffer::Allocator.
+//
+// Expected lifetime and ownership: Stack-allocated per test and installed via
+// DecoderBuffer::Allocator::Set() for the duration of the test body.
+//
+// Threading model: Single-threaded test double.
+class RecordingDecoderBufferAllocator : public DecoderBuffer::Allocator {
+ public:
+  // DecoderBuffer::Allocator overrides.
+  Handle Allocate(DemuxerStream::Type type, size_t size) override {
+    allocated_types_.push_back(type);
+    return reinterpret_cast<Handle>(new uint8_t[size > 0 ? size : 1]);
+  }
+
+  void Free(DemuxerStream::Type type, Handle handle, size_t size) override {
+    freed_types_.push_back(type);
+    delete[] reinterpret_cast<uint8_t*>(handle);
+  }
+
+  base::TimeDelta GetBufferGarbageCollectionDurationThreshold() const override {
+    return base::TimeDelta();
+  }
+
+  const std::vector<DemuxerStream::Type>& allocated_types() const {
+    return allocated_types_;
+  }
+
+  const std::vector<DemuxerStream::Type>& freed_types() const {
+    return freed_types_;
+  }
+
+ private:
+  std::vector<DemuxerStream::Type> allocated_types_;
+  std::vector<DemuxerStream::Type> freed_types_;
+};
 
 class StarboardMediaExternalMemoryAllocatorTest : public ::testing::Test {
  protected:
@@ -177,6 +222,97 @@ TEST_F(StarboardMediaExternalMemoryAllocatorTest, CopyFromPartsReclaimsMemory) {
   ext_mem.reset();
   EXPECT_EQ(DecoderBufferAllocator::Get()->GetAllocatedMemory(),
             initial_allocated);
+}
+
+TEST_F(StarboardMediaExternalMemoryAllocatorTest, CopyFromPreservesStreamType) {
+  StarboardMediaExternalMemoryAllocator allocator;
+  std::vector<uint8_t> audio_data(256, 0x11);
+  std::vector<uint8_t> video_data(1024, 0x22);
+
+  auto audio_mem = allocator.CopyFrom(audio_data, DemuxerStream::AUDIO);
+  auto video_mem = allocator.CopyFrom(video_data, DemuxerStream::VIDEO);
+  ASSERT_NE(audio_mem, nullptr);
+  ASSERT_NE(video_mem, nullptr);
+
+  EXPECT_EQ(audio_mem->type(), DemuxerStream::AUDIO);
+  EXPECT_EQ(video_mem->type(), DemuxerStream::VIDEO);
+}
+
+TEST_F(StarboardMediaExternalMemoryAllocatorTest,
+       StreamParserBufferPropagatesStreamTypeToAllocator) {
+  DecoderBuffer::Allocator* original_allocator =
+      DecoderBuffer::Allocator::Get();
+  RecordingDecoderBufferAllocator recording_allocator;
+  DecoderBuffer::Allocator::Set(nullptr);
+  DecoderBuffer::Allocator::Set(&recording_allocator);
+
+  {
+    std::vector<uint8_t> audio_bytes(128, 0xAA);
+    auto audio_buf = StreamParserBuffer::CopyFrom(
+        audio_bytes, /*is_key_frame=*/true, DemuxerStream::AUDIO,
+        /*track_id=*/1);
+    ASSERT_NE(audio_buf, nullptr);
+
+    auto video_array = base::HeapArray<uint8_t>::WithSize(512);
+    auto video_buf = StreamParserBuffer::FromArray(
+        std::move(video_array), /*is_key_frame=*/true, DemuxerStream::VIDEO,
+        /*track_id=*/2);
+    ASSERT_NE(video_buf, nullptr);
+  }
+
+  DecoderBuffer::Allocator::Set(nullptr);
+  DecoderBuffer::Allocator::Set(original_allocator);
+
+  const std::vector<DemuxerStream::Type> expected = {DemuxerStream::AUDIO,
+                                                     DemuxerStream::VIDEO};
+  EXPECT_EQ(recording_allocator.allocated_types(), expected);
+  ASSERT_EQ(recording_allocator.freed_types().size(), 2u);
+  EXPECT_EQ(recording_allocator.freed_types()[0], DemuxerStream::VIDEO);
+  EXPECT_EQ(recording_allocator.freed_types()[1], DemuxerStream::AUDIO);
+}
+
+TEST_F(StarboardMediaExternalMemoryAllocatorTest,
+       StreamParserBufferCopyFromWithMediaClientPropagatesStreamType) {
+  DecoderBuffer::Allocator* original_allocator =
+      DecoderBuffer::Allocator::Get();
+
+  DecoderBuffer::Allocator::Set(nullptr);
+  RecordingDecoderBufferAllocator recording_allocator;
+  StarboardMediaExternalMemoryAllocator external_allocator;
+  // MediaClient's ctor installs its own DecoderBufferAllocator, so clear it
+  // before constructing MockMediaClient and replace it afterward.
+  testing::NiceMock<MockMediaClient> mock_media_client;
+  ON_CALL(mock_media_client, GetMediaAllocator())
+      .WillByDefault(testing::Return(&external_allocator));
+
+  DecoderBuffer::Allocator::Set(nullptr);
+  DecoderBuffer::Allocator::Set(&recording_allocator);
+  SetMediaClient(&mock_media_client);
+
+  {
+    std::vector<uint8_t> audio_bytes(128, 0xAA);
+    auto audio_buf = StreamParserBuffer::CopyFrom(
+        audio_bytes, /*is_key_frame=*/true, DemuxerStream::AUDIO,
+        /*track_id=*/1);
+    ASSERT_NE(audio_buf, nullptr);
+
+    std::vector<uint8_t> video_bytes(512, 0xBB);
+    auto video_buf = StreamParserBuffer::CopyFrom(
+        video_bytes, /*is_key_frame=*/true, DemuxerStream::VIDEO,
+        /*track_id=*/2);
+    ASSERT_NE(video_buf, nullptr);
+  }
+
+  SetMediaClient(nullptr);
+  DecoderBuffer::Allocator::Set(nullptr);
+  DecoderBuffer::Allocator::Set(original_allocator);
+
+  const std::vector<DemuxerStream::Type> expected = {DemuxerStream::AUDIO,
+                                                     DemuxerStream::VIDEO};
+  EXPECT_EQ(recording_allocator.allocated_types(), expected);
+  ASSERT_EQ(recording_allocator.freed_types().size(), 2u);
+  EXPECT_EQ(recording_allocator.freed_types()[0], DemuxerStream::VIDEO);
+  EXPECT_EQ(recording_allocator.freed_types()[1], DemuxerStream::AUDIO);
 }
 
 }  // namespace

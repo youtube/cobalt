@@ -2131,6 +2131,16 @@ Always run the pretty print utility on this file after editing:
   </summary>
 </histogram>
 
+<histogram name="Memory.Media.EncodedBufferPoolCapacity" units="MB"
+    expires_after="never">
+  <owner>xiaomings@google.com</owner>
+  <owner>cobalt-eng@google.com</owner>
+  <summary>
+    Records the current total capacity of the media decoder buffer pool
+    (including allocated buffers, internal fragmentation, and idle pool blocks).
+  </summary>
+</histogram>
+
 <histogram name="Memory.Media.EstimatedDecodedBuffer" units="MB"
     expires_after="never">
   <owner>tasunny@google.com</owner>

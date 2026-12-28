@@ -405,7 +405,9 @@ class MEDIA_EXPORT DecoderBuffer
                 size_t size);
   DecoderBuffer(DemuxerStream::Type type,
                 base::span<const uint8_t> data);
-#endif // BUILDFLAG(USE_STARBOARD_MEDIA)
+  DecoderBuffer(DemuxerStream::Type type,
+                base::HeapArray<uint8_t> data);
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   // Allocates a buffer with a copy of `data` in it. `is_key_frame_` will
   // default to false.

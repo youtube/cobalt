@@ -98,10 +98,9 @@ StarboardMediaExternalMemoryAllocator::
 std::unique_ptr<DecoderBuffer::ExternalMemory>
 StarboardMediaExternalMemoryAllocator::CopyFrom(
     base::span<const uint8_t> span) {
-  // Called by StreamParserBuffer::CopyFrom() (used by most stream parsers)
-  // and directly by MP4StreamParser. The stream type is not needed, since
-  // BidirectionalFitDecoderBufferAllocatorStrategy, the only
-  // DecoderBufferAllocator strategy, ignores it.
+  // Fallback for callers that do not pass a stream type. Callers with a known
+  // DemuxerStream::Type should use the 2-argument overload so
+  // DecoderBufferAllocator strategies can partition audio and video buffers.
   return CopyFrom(span, DemuxerStream::UNKNOWN);
 }
 

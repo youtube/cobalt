@@ -1487,13 +1487,18 @@ ParseResult MP4StreamParser::EnqueueSample(BufferQueueMap* buffers) {
       } else
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
       {
+        const base::span<const uint8_t> sample_span =
+            frame_buf.empty()
+                ? (heap_frame_buf.empty()
+                       ? base::span<const uint8_t>{buf, buf + sample_size}
+                       : base::span<const uint8_t>(heap_frame_buf))
+                : base::span<const uint8_t>(frame_buf);
         stream_buf = StreamParserBuffer::FromExternalMemory(
-            alloc->CopyFrom(
-                frame_buf.empty()
-                    ? (heap_frame_buf.empty()
-                           ? base::span<const uint8_t>{buf, buf + sample_size}
-                           : heap_frame_buf)
-                    : frame_buf),
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+            alloc->CopyFrom(sample_span, buffer_type),
+#else   // BUILDFLAG(USE_STARBOARD_MEDIA)
+            alloc->CopyFrom(sample_span),
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
             is_keyframe, buffer_type, runs_->track_id());
       }
     }

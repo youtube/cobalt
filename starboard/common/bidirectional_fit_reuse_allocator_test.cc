@@ -384,6 +384,30 @@ TYPED_TEST(BidirectionalFitReuseAllocatorTest, AllocationsWithThreshold) {
   this->allocator_->Free(small_allocation_3);
 }
 
+TYPED_TEST(BidirectionalFitReuseAllocatorTest,
+           ZeroThresholdAlwaysAllocatesFromFront) {
+  const size_t kAlignment = sizeof(void*);
+
+  this->ResetAllocator(kBufferSize, /*small_allocation_threshold=*/0, 0);
+
+  void* alloc_1 = this->allocator_->Allocate(1, kAlignment);
+  void* alloc_2 = this->allocator_->Allocate(64, kAlignment);
+  void* alloc_3 = this->allocator_->Allocate(1024, kAlignment);
+  ASSERT_NE(alloc_1, nullptr);
+  ASSERT_NE(alloc_2, nullptr);
+  ASSERT_NE(alloc_3, nullptr);
+
+  // With threshold 0, all allocations use first-fit from the front.
+  EXPECT_LT(reinterpret_cast<uintptr_t>(alloc_1),
+            reinterpret_cast<uintptr_t>(alloc_2));
+  EXPECT_LT(reinterpret_cast<uintptr_t>(alloc_2),
+            reinterpret_cast<uintptr_t>(alloc_3));
+
+  this->allocator_->Free(alloc_3);
+  this->allocator_->Free(alloc_2);
+  this->allocator_->Free(alloc_1);
+}
+
 TYPED_TEST(BidirectionalFitReuseAllocatorTest, DecommitExactFallbackBlocks) {
   const size_t kAlignment = sizeof(void*);
 
