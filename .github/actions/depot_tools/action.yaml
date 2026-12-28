@@ -173,12 +173,22 @@ runs:
         GIT_CONFIG_KEY_0: fetch.recurseSubmodules
         GIT_CONFIG_VALUE_0: "false"
       run: |
+        retry() {
+          for delay in 0 5 15 30; do
+            sleep "${delay}"
+            "$@" && return
+          done
+          return 1
+        }
+
         # Synchronize sub-repositories with minimal disk footprint and network transfer:
+        # --jobs 8: cap concurrent GoB fetches per runner to avoid HTTP 429 burst throttling
         # --shallow / --no-history: fetch only latest commits without full commit history
         # --nohooks: defer hooks so they run as an explicit, separately timed workflow step
         # --reset / --force / --delete_unversioned_trees: clean up dirty, broken, or removed
         #   sub-repo trees left by prior builds (unmanaged `src` is skipped without --revision)
-        gclient sync \
+        retry gclient sync \
+          --jobs 8 \
           --shallow \
           --no-history \
           --nohooks \
