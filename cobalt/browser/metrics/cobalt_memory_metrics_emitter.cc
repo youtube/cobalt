@@ -780,12 +780,7 @@ void CobaltMemoryMetricsEmitter::CollateResults() {
       media::MediaClient::GetMediaSourceTotalAllocatedMemory();
   base::UmaHistogramMemoryMB("Memory.Media.AllocatedEncodedBuffer",
                              static_cast<int>(encoded_memory_bytes / kMiB));
-  uint64_t encoded_memory_capacity_bytes =
-      media::MediaClient::GetMediaSourceCurrentMemoryCapacity();
-  base::UmaHistogramMemoryMB(
-      "Memory.Media.EncodedBufferPoolCapacity",
-      static_cast<int>(encoded_memory_capacity_bytes / kMiB));
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+#endif
 
   global_dump_ = nullptr;
 

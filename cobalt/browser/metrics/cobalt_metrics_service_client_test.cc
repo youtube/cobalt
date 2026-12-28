@@ -666,11 +666,7 @@ TEST_F(CobaltMetricsServiceClientTest, RecordMediaMemoryMetricsHistogram) {
   EXPECT_GE(
       histogram_tester.GetBucketCount("Memory.Media.AllocatedEncodedBuffer", 2),
       1);
-  EXPECT_GE(
-      histogram_tester.GetAllSamples("Memory.Media.EncodedBufferPoolCapacity")
-          .size(),
-      1u);
-#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+#endif
 }
 
 TEST_F(CobaltMetricsServiceClientTest,

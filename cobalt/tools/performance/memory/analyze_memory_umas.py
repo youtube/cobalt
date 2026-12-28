@@ -100,7 +100,6 @@ EXACT_UNITS = {
     'Memory.PartitionAlloc.PartitionRoot.ExtrasSize': COUNT,
     # cobalt_memory_metrics_emitter.cc
     'Memory.Media.AllocatedEncodedBuffer': MIB,
-    'Memory.Media.EncodedBufferPoolCapacity': MIB,
     'Memory.Experimental.VirtualAddress.LargestFreeGapMb': MIB,
     'Memory.Experimental.VirtualAddress.TotalUnmappedVaMb': MIB,
     'Memory.Experimental.VirtualAddress.FragmentationRatio': PCT,
