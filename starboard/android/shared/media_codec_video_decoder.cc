@@ -37,7 +37,6 @@
 #include "starboard/configuration.h"
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
@@ -103,7 +102,6 @@ class VideoFrameImpl final : public VideoFrame {
 
 const int64_t kInitialPrerollTimeout = 250'000;  // 250ms
 
-const int kInitialPrerollFrameCount = 8;
 const int kNonInitialPrerollFrameCount = 1;
 // The maximum number of pending inputs allowed in the decoder queue.
 // This value should be large enough to provide a buffer safety cushion that
@@ -308,9 +306,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
           ParseMaxResolution(stream_config.max_video_resolution,
                              "max_video_resolution",
                              stream_config.video_stream_info.frame_size))),
-      require_software_codec_(
-          IsSoftwareDecoderRequired(pipeline_config.experimental_features,
-                                    stream_config.max_video_capabilities)),
+      require_software_codec_(pipeline_config.options.require_software_codec),
       tunnel_mode_audio_session_id_(tunnel_mode_config.audio_session_id),
       max_video_input_size_(pipeline_config.max_input_size),
       use_dual_threads_(pipeline_config.use_dual_threads),
@@ -318,31 +314,23 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       reset_delay_usec_(platform_options.reset_delay_usec),
       flush_delay_usec_(platform_options.flush_delay_usec),
       skip_flush_on_decoder_teardown_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaSkipFlushOnDecoderTeardown)),
+          pipeline_config.options.skip_flush_on_decoder_teardown),
       needs_fps_to_initialize_codec_(
           video_codec_ == kSbMediaVideoCodecAv1 &&
           MediaCapabilitiesCache::GetInstance()->IsAv18kCappedAt30()),
       skip_video_frames_over_60_fps_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaSkipVideoFramesOver60Fps)),
+          pipeline_config.options.skip_video_frames_over_60_fps),
       ignore_stale_rendered_frames_after_seek_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaIgnoreStaleRenderedFramesAfterSeek)),
+          pipeline_config.options.ignore_stale_rendered_frames_after_seek),
       initialize_video_codec_with_color_metadata_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaInitializeVideoCodecWithColorMetadata)),
+          pipeline_config.options.initialize_video_codec_with_color_metadata),
       start_preroll_deadline_at_codec_creation_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaStartPrerollDeadlineAtCodecCreation)),
+          pipeline_config.options.start_preroll_deadline_at_codec_creation),
       enable_trivial_optimizations_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaEnableTrivialOptimizations)),
+          pipeline_config.options.enable_trivial_optimizations),
       enable_codec_thread_improvements_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaEnableCodecThreadImprovements)),
-      enable_ndk_video_(
-          pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
+          pipeline_config.options.enable_codec_thread_improvements),
+      enable_ndk_video_(pipeline_config.options.enable_ndk_video),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       decode_target_manager_(
@@ -353,21 +341,13 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       media_codec_factory_(std::move(media_codec_factory)),
       stream_info_(stream_config.video_stream_info),
       initial_number_of_preroll_frames_(
-          pipeline_config.experimental_features
-              .Get(kMediaVideoDecoderInitialPrerollCount)
-              .value_or(kInitialPrerollFrameCount)),
+          pipeline_config.options.initial_number_of_preroll_frames),
       number_of_preroll_frames_(initial_number_of_preroll_frames_),
       max_codec_creation_retries_(
-          std::max(0,
-                   pipeline_config.experimental_features
-                       .Get(kMediaVideoCodecCreationRetryCount)
-                       .value_or(0))),
-      codec_creation_retry_base_delay_us_(
-          std::max(0,
-                   pipeline_config.experimental_features
-                       .Get(kMediaVideoCodecCreationRetryDelayMs)
-                       .value_or(0)) *
-          1'000LL),
+          std::max(0, pipeline_config.options.max_codec_creation_retries)),
+      codec_creation_retry_base_delay_us_(std::max<int64_t>(
+          0,
+          pipeline_config.options.codec_creation_retry_base_delay_us)),
       video_surface_controller_(
           job_queue,
           [this](const JobQueue::Job& job) { Schedule(job); },
@@ -381,8 +361,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
               tunnel_mode_config.audio_session_id.has_value(),
               /*guard_surface_reset_and_cleanup=*/
               IsAndroidVideoDecoderImprovementEnabled(
-                  GetAndroidVideoDecoderImprovementsFlags(
-                      pipeline_config.experimental_features),
+                  pipeline_config.options.decoder_improvements_flags,
                   android_video_decoder_improvements::
                       kGuardSurfaceResetAndCleanupByOwnership)},
           [this] {
@@ -468,8 +447,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ", start_preroll_deadline_at_codec_creation="
                << ToString(start_preroll_deadline_at_codec_creation_)
                << ", decoder_improvements_flags="
-               << GetAndroidVideoDecoderImprovementsFlags(
-                      pipeline_config.experimental_features)
+               << pipeline_config.options.decoder_improvements_flags
                << ", apply_transaction_to_frame_on_surface_cleanup="
                << ToString(video_surface_controller_
                                .apply_transaction_to_frame_on_surface_cleanup())

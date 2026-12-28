@@ -24,7 +24,6 @@
 #include "starboard/common/check_op.h"
 #include "starboard/common/string.h"
 #include "starboard/common/time.h"
-#include "starboard/shared/starboard/experimental_features.h"
 
 namespace starboard {
 
@@ -50,20 +49,17 @@ VideoRendererImpl::VideoRendererImpl(
     MediaTimeProvider* media_time_provider,
     std::unique_ptr<VideoRenderAlgorithm> algorithm,
     scoped_refptr<VideoRendererSink> sink,
-    const ExperimentalFeatures& experimental_features)
+    const Options& options)
     : JobOwner(job_queue),
       media_time_provider_(media_time_provider),
       algorithm_(std::move(algorithm)),
       sink_(sink),
       decoder_(std::move(decoder)),
-      min_input_buffers_(
-          experimental_features.Get(kMediaVideoRendererMinInputBuffers)),
-      min_decoded_frames_(
-          experimental_features.Get(kMediaVideoRendererMinDecodedFrames)),
-      enable_video_renderer_vsp_adjustment_(experimental_features.GetBool(
-          kMediaEnableVideoRendererVspAdjustment)),
-      enable_trivial_optimizations_(
-          experimental_features.GetBool(kMediaEnableTrivialOptimizations)) {
+      min_input_buffers_(options.min_input_buffers),
+      min_decoded_frames_(options.min_decoded_frames),
+      enable_video_renderer_vsp_adjustment_(
+          options.enable_video_renderer_vsp_adjustment),
+      enable_trivial_optimizations_(options.enable_trivial_optimizations) {
   SB_CHECK(decoder_);
   SB_CHECK(algorithm_);
   SB_DCHECK_GT(decoder_->GetMaxNumberOfCachedFrames(), 1U);

@@ -40,7 +40,6 @@
 #include "starboard/media.h"
 #include "starboard/player.h"
 #include "starboard/shared/internal_only.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/media/media_util.h"
 #include "starboard/shared/starboard/player/filter/video_decoder_internal.h"
 #include "starboard/shared/starboard/player/filter/video_render_algorithm.h"
@@ -65,14 +64,6 @@ namespace android_video_decoder_improvements {
 inline constexpr uint32_t kGuardSurfaceResetAndCleanupByOwnership = 1u << 0;
 
 }  // namespace android_video_decoder_improvements
-
-inline uint32_t GetAndroidVideoDecoderImprovementsFlags(
-    const ExperimentalFeatures& experimental_features) {
-  const int flags =
-      experimental_features.Get(kMediaAndroidVideoDecoderImprovements)
-          .value_or(0);
-  return flags > 0 ? static_cast<uint32_t>(flags) : 0u;
-}
 
 inline bool IsAndroidVideoDecoderImprovementEnabled(
     uint32_t decoder_improvements_flags,
@@ -100,11 +91,29 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     bool force_secure_pipeline = false;
   };
 
+  struct Options {
+    static constexpr int kDefaultInitialPrerollFrameCount = 8;
+
+    bool require_software_codec = false;
+    bool skip_flush_on_decoder_teardown = false;
+    bool skip_video_frames_over_60_fps = false;
+    bool ignore_stale_rendered_frames_after_seek = false;
+    bool initialize_video_codec_with_color_metadata = false;
+    bool start_preroll_deadline_at_codec_creation = false;
+    bool enable_trivial_optimizations = false;
+    bool enable_codec_thread_improvements = false;
+    bool enable_ndk_video = false;
+    uint32_t decoder_improvements_flags = 0;
+    int initial_number_of_preroll_frames = kDefaultInitialPrerollFrameCount;
+    int max_codec_creation_retries = 0;
+    int64_t codec_creation_retry_base_delay_us = 0;
+  };
+
   struct PipelineConfig {
     int max_input_size = 0;
     bool enable_flush_during_seek = false;
     bool use_dual_threads = true;
-    ExperimentalFeatures experimental_features;
+    Options options;
   };
 
   struct PlatformOptions {

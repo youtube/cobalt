@@ -149,11 +149,20 @@ PlayerComponents::Factory::CreateComponents(
         creation_parameters.audio_stream_info(), &max_cached_frames,
         &min_frames_per_append);
 
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    AudioRendererPcm::Options audio_options;
+    audio_options.allow_audio_writing_on_pause =
+        experimental_features.GetBool(kMediaAllowAudioWritingOnPause);
+    audio_options.skip_audio_resampling_on_unchanged_sample_rate =
+        experimental_features.GetBool(
+            kMediaSkipAudioResamplingOnUnchangedSampleRate);
+
     audio_renderer = std::make_unique<AudioRendererPcm>(
         creation_parameters.job_queue(), std::move(components.audio.decoder),
         std::move(components.audio.renderer_sink),
         creation_parameters.audio_stream_info(), max_cached_frames,
-        min_frames_per_append, creation_parameters.experimental_features());
+        min_frames_per_append, audio_options);
   }
 
   if (creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
@@ -170,11 +179,22 @@ PlayerComponents::Factory::CreateComponents(
       media_time_provider = media_time_provider_impl.get();
     }
 
+    const auto& experimental_features =
+        creation_parameters.experimental_features();
+    VideoRendererImpl::Options video_options;
+    video_options.min_input_buffers =
+        experimental_features.Get(kMediaVideoRendererMinInputBuffers);
+    video_options.min_decoded_frames =
+        experimental_features.Get(kMediaVideoRendererMinDecodedFrames);
+    video_options.enable_video_renderer_vsp_adjustment =
+        experimental_features.GetBool(kMediaEnableVideoRendererVspAdjustment);
+    video_options.enable_trivial_optimizations =
+        experimental_features.GetBool(kMediaEnableTrivialOptimizations);
+
     video_renderer = std::make_unique<VideoRendererImpl>(
         creation_parameters.job_queue(), std::move(components.video.decoder),
         media_time_provider, std::move(components.video.render_algorithm),
-        std::move(components.video.renderer_sink),
-        creation_parameters.experimental_features());
+        std::move(components.video.renderer_sink), video_options);
   }
 
   SB_DCHECK(audio_renderer || video_renderer);

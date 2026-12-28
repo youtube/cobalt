@@ -22,7 +22,6 @@
 
 #include "starboard/common/check_op.h"
 #include "starboard/common/time.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/media/media_util.h"
 
 namespace starboard {
@@ -72,15 +71,13 @@ AudioRendererPcm::AudioRendererPcm(
     const AudioStreamInfo& audio_stream_info,
     int max_cached_frames,
     int min_frames_per_append,
-    const ExperimentalFeatures& experimental_features)
+    const Options& options)
     : JobOwner(job_queue),
       max_cached_frames_(max_cached_frames),
       min_frames_per_append_(min_frames_per_append),
-      allow_audio_writing_on_pause_(
-          experimental_features.GetBool(kMediaAllowAudioWritingOnPause)),
+      allow_audio_writing_on_pause_(options.allow_audio_writing_on_pause),
       skip_audio_resampling_on_unchanged_sample_rate_(
-          experimental_features.GetBool(
-              kMediaSkipAudioResamplingOnUnchangedSampleRate)),
+          options.skip_audio_resampling_on_unchanged_sample_rate),
       decoder_(std::move(decoder)),
       frames_consumed_set_at_(CurrentMonotonicTime()),
       channels_(audio_renderer_sink->GetOutputNumberOfChannels(

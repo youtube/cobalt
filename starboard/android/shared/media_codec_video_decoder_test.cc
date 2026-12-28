@@ -35,6 +35,7 @@
 #include "base/android/jni_string.h"
 #include "starboard/android/shared/fake_media_codec.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
+#include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/ref_counted.h"
 #include "starboard/common/time.h"
@@ -358,8 +359,41 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
     tunnel_config.audio_session_id = tunnel_mode_audio_session_id;
     MediaCodecVideoDecoder::PipelineConfig pipeline_config;
-    pipeline_config.experimental_features = std::move(experimental_features);
     pipeline_config.enable_flush_during_seek = enable_flush_during_seek;
+    pipeline_config.options.require_software_codec = IsSoftwareDecoderRequired(
+        experimental_features, max_video_capabilities);
+    pipeline_config.options.skip_flush_on_decoder_teardown =
+        experimental_features.GetBool(kMediaSkipFlushOnDecoderTeardown);
+    pipeline_config.options.skip_video_frames_over_60_fps =
+        experimental_features.GetBool(kMediaSkipVideoFramesOver60Fps);
+    pipeline_config.options.ignore_stale_rendered_frames_after_seek =
+        experimental_features.GetBool(kMediaIgnoreStaleRenderedFramesAfterSeek);
+    pipeline_config.options.initialize_video_codec_with_color_metadata =
+        experimental_features.GetBool(
+            kMediaInitializeVideoCodecWithColorMetadata);
+    pipeline_config.options.start_preroll_deadline_at_codec_creation =
+        experimental_features.GetBool(
+            kMediaStartPrerollDeadlineAtCodecCreation);
+    pipeline_config.options.enable_trivial_optimizations =
+        experimental_features.GetBool(kMediaEnableTrivialOptimizations);
+    pipeline_config.options.enable_codec_thread_improvements =
+        experimental_features.GetBool(kMediaEnableCodecThreadImprovements);
+    pipeline_config.options.enable_ndk_video =
+        experimental_features.GetBool(kMediaNdkVideo);
+    pipeline_config.options.decoder_improvements_flags =
+        GetAndroidVideoDecoderImprovementsFlags(experimental_features);
+    pipeline_config.options.initial_number_of_preroll_frames =
+        experimental_features.Get(kMediaVideoDecoderInitialPrerollCount)
+            .value_or(MediaCodecVideoDecoder::Options::
+                          kDefaultInitialPrerollFrameCount);
+    pipeline_config.options.max_codec_creation_retries = std::max(
+        0, experimental_features.Get(kMediaVideoCodecCreationRetryCount)
+               .value_or(0));
+    pipeline_config.options.codec_creation_retry_base_delay_us =
+        std::max(0,
+                 experimental_features.Get(kMediaVideoCodecCreationRetryDelayMs)
+                     .value_or(0)) *
+        1'000LL;
     MediaCodecVideoDecoder::PlatformOptions platform_options;
 
     return MediaCodecVideoDecoder::CreateForTesting(
@@ -1521,9 +1555,9 @@ TEST_F(MediaCodecVideoDecoderTest,
       /*surface_view=*/nullptr};
   MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
   MediaCodecVideoDecoder::PipelineConfig pipeline_config;
-  pipeline_config.experimental_features = MakeVideoDecoderImprovementsFeatures(
+  pipeline_config.options.decoder_improvements_flags =
       android_video_decoder_improvements::
-          kGuardSurfaceResetAndCleanupByOwnership);
+          kGuardSurfaceResetAndCleanupByOwnership;
   MediaCodecVideoDecoder::PlatformOptions platform_options;
 
   auto first_decoder = MediaCodecVideoDecoder::CreateForTesting(
