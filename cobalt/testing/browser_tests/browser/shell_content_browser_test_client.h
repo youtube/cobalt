@@ -39,6 +39,8 @@ class ShellContentBrowserTestClient : public ShellContentBrowserClient {
   void AppendExtraCommandLineSwitches(base::CommandLine* command_line,
                                       int child_process_id) override;
   void CreateFeatureListAndFieldTrials() override;
+  std::unique_ptr<DevToolsManagerDelegate> CreateDevToolsManagerDelegate()
+      override;
 
  private:
   void SetUpFieldTrials();

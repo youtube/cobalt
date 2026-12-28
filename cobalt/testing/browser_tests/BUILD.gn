@@ -20,6 +20,7 @@ import("//build/config/compiler/compiler.gni")
 import("//build/config/features.gni")
 import("//build/config/ui.gni")
 import("//build/nocompile.gni")
+import("//cobalt/build/configs/cobalt.gni")
 import("//cobalt/testing/browser_tests/cobalt_test_bundle_data.gni")
 import("//components/viz/common/debugger/viz_debugger.gni")
 import("//content/common/features.gni")
@@ -434,6 +435,11 @@ test("cobalt_browsertests") {
     "//ui/webui:test_support",
   ]
 
+  if (!cobalt_is_release_build) {
+    sources += [ "//cobalt/browser/devtools/cobalt_devtools_manager_delegate_browsertest.cc" ]
+    deps += [ "//cobalt/browser/devtools" ]
+  }
+
   data = []
   data_deps = [
     ":cobalt_test_bundle_data",
@@ -555,6 +561,10 @@ static_library("cobalt_shell_test_lib") {
     "//components/viz/service",
     "//services/network/public/cpp",
   ]
+
+  if (!cobalt_is_release_build) {
+    deps += [ "//cobalt/browser/devtools" ]
+  }
 
   if (use_aura) {
     sources += [

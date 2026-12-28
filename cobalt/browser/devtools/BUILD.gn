@@ -12,6 +12,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//cobalt/build/configs/cobalt.gni")
+
+if (!cobalt_is_release_build) {
+  source_set("devtools") {
+    sources = [
+      "cobalt_devtools_manager_delegate.cc",
+      "cobalt_devtools_manager_delegate.h",
+    ]
+
+    public_deps = [
+      ":log_forwarder",
+      "//base",
+      "//cobalt/shell:cobalt_shell_lib",
+    ]
+
+    deps = [
+      "//cobalt/browser:switches",
+      "//content/public/browser",
+      "//third_party/inspector_protocol:crdtp",
+    ]
+  }
+}
+
 source_set("log_forwarder") {
   sources = [
     "log_forwarder.cc",
