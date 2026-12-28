@@ -89,6 +89,10 @@
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "ui/gfx/geometry/size.h"
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+#include "media/starboard/starboard_renderer.h"
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 namespace blink {
 
 namespace {
@@ -584,6 +588,12 @@ class WebMediaPlayerImplTest
   }
 
   bool IsSuspended() { return wmpi_->pipeline_controller_->IsSuspended(); }
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+  bool IsPipelineRunning() {
+    return wmpi_->pipeline_controller_->IsPipelineRunning();
+  }
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
   bool IsStreaming() const { return wmpi_->IsStreaming(); }
 
@@ -3316,5 +3326,57 @@ TEST_F(WebMediaPlayerImplTest,
   EXPECT_TRUE(IsSuspended());
 }
 #endif  // BUILDFLAG(IS_COBALT)
+
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+TEST_F(WebMediaPlayerImplTest,
+       CapabilityChangedWhilePausedKeepsPipelineRunning) {
+  InitializeWebMediaPlayerImpl();
+  LoadAndWaitForReadyState(kVideoOnlyTestFile,
+                           WebMediaPlayer::kReadyStateHaveFutureData);
+  ASSERT_TRUE(IsPipelineRunning());
+
+  EXPECT_CALL(client_, NetworkStateChanged());
+  SetError(media::PipelineStatus(
+      media::PIPELINE_ERROR_DECODE,
+      std::string(
+          media::StarboardRenderer::kSbPlayerCapabilityChangedErrorMessage) +
+          ": audio output changed"));
+
+  EXPECT_EQ(WebMediaPlayer::kNetworkStateDecodeError,
+            wmpi_->GetNetworkState());
+  EXPECT_TRUE(IsPipelineRunning());
+}
+
+TEST_F(WebMediaPlayerImplTest, CapabilityChangedWhilePlayingStopsPipeline) {
+  InitializeWebMediaPlayerImpl();
+  LoadAndWaitForReadyState(kVideoOnlyTestFile,
+                           WebMediaPlayer::kReadyStateHaveFutureData);
+  Play();
+  ASSERT_TRUE(IsPipelineRunning());
+
+  EXPECT_CALL(client_, NetworkStateChanged());
+  SetError(media::PipelineStatus(
+      media::PIPELINE_ERROR_DECODE,
+      media::StarboardRenderer::kSbPlayerCapabilityChangedErrorMessage));
+
+  EXPECT_EQ(WebMediaPlayer::kNetworkStateDecodeError,
+            wmpi_->GetNetworkState());
+  EXPECT_FALSE(IsPipelineRunning());
+}
+
+TEST_F(WebMediaPlayerImplTest, DecodeErrorWhilePausedStopsPipeline) {
+  InitializeWebMediaPlayerImpl();
+  LoadAndWaitForReadyState(kVideoOnlyTestFile,
+                           WebMediaPlayer::kReadyStateHaveFutureData);
+  ASSERT_TRUE(IsPipelineRunning());
+
+  EXPECT_CALL(client_, NetworkStateChanged());
+  SetError(media::PIPELINE_ERROR_DECODE);
+
+  EXPECT_EQ(WebMediaPlayer::kNetworkStateDecodeError,
+            wmpi_->GetNetworkState());
+  EXPECT_FALSE(IsPipelineRunning());
+}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 }  // namespace blink

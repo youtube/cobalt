@@ -53,6 +53,12 @@ using base::TimeDelta;
 class MEDIA_EXPORT StarboardRenderer : public Renderer,
                                        private SbPlayerBridge::Host {
  public:
+  // Message to signal a capability changed error.
+  // "MEDIA_ERR_CAPABILITY_CHANGED" must be in the error message to be
+  // understood as a capability changed error. Do not change this message.
+  static inline constexpr const char* kSbPlayerCapabilityChangedErrorMessage =
+      "MEDIA_ERR_CAPABILITY_CHANGED";
+
   StarboardRenderer(const scoped_refptr<base::SequencedTaskRunner>& task_runner,
                     std::unique_ptr<MediaLog> media_log,
                     const base::UnguessableToken& overlay_plane_id,
@@ -358,12 +364,6 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
 
   // TODO: b/508699637 - Check if HDR is supported.
   gfx::ColorSpace color_space_ = gfx::ColorSpace::CreateSRGB();
-
-  // Message to signal a capability changed error.
-  // "MEDIA_ERR_CAPABILITY_CHANGED" must be in the error message to be
-  // understood as a capability changed error. Do not change this message.
-  static inline constexpr const char* kSbPlayerCapabilityChangedErrorMessage =
-      "MEDIA_ERR_CAPABILITY_CHANGED";
 
   // NOTE: Do not add member variables after weak_factory_
   // It should be the first one destroyed among all members.
