@@ -235,9 +235,10 @@ class MediaCodecDecoderVideoDualThreadsTest
         /*color_metadata=*/nullptr, /*require_software_codec=*/false,
         /*is_high_bit_depth=*/false,
         /*frame_rendered_cb=*/[](int64_t) {},
+        /*frames_presented_cb=*/[](uint32_t) {},
         /*first_tunnel_frame_ready_cb=*/[]() {},
         /*tunnel_mode_audio_session_id=*/std::nullopt,
-        /*enable_frame_renderer_listener=*/false,
+        FrameRenderedCallbackMode::kDisabled,
         /*max_video_input_size=*/0, /*flush_delay_usec=*/0,
         /*use_dual_threads=*/true,
         MediaCodecDecoder::VideoExperimentalOptions{
@@ -572,6 +573,23 @@ INSTANTIATE_TEST_SUITE_P(,
                            return info.param ? "CodecThreadImprovements"
                                              : "Legacy";
                          });
+
+TEST_F(MediaCodecDecoderTest,
+       AudioDecoderSafelyIgnoresFramesPresentedCallback) {
+  auto result = MediaCodecDecoder::CreateForAudio(factory_, &job_queue_, &host_,
+                                                  kDefaultAudioStreamInfo,
+                                                  kSbDrmSystemInvalid);
+  ASSERT_TRUE(result);
+  decoder_ = std::move(result.value());
+
+  FakeMediaCodec* fake_codec = GetFakeAudioCodec();
+  ASSERT_NE(fake_codec, nullptr);
+  EXPECT_FALSE(decoder_->IsFrameRenderedCallbackEnabled());
+  // Audio decoders have an unbound frames_presented_cb_; invoking
+  // SimulateFramesPresented must safely no-op without throwing
+  // std::bad_function_call.
+  fake_codec->SimulateFramesPresented(5);
+}
 
 }  // namespace
 }  // namespace starboard

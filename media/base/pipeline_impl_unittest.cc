@@ -767,6 +767,54 @@ TEST_F(PipelineImplTest, OnStatisticsUpdate) {
   base::RunLoop().RunUntilIdle();
 }
 
+#if BUILDFLAG(USE_STARBOARD_MEDIA)
+TEST_F(PipelineImplTest,
+       OnStatisticsUpdateLatchesStarboardAccuracyMonotonically) {
+  CreateAudioAndVideoStream();
+  SetDemuxerExpectations();
+  StartPipelineAndExpect(PIPELINE_OK);
+
+  PipelineStatistics unknown_stats;
+  unknown_stats.has_starboard_presented_video_frames = true;
+  unknown_stats.starboard_presented_video_frames = 5;
+  unknown_stats.starboard_presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kUnknown;
+  renderer_client_->OnStatisticsUpdate(unknown_stats);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(pipeline_->GetStatistics().has_starboard_presented_video_frames);
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames, 5u);
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kUnknown);
+
+  // Valid accuracy latches monotonically (kUnknown -> kExact -> kLowerBound)
+  // and ignores later downgrades.
+  PipelineStatistics exact_stats;
+  exact_stats.has_starboard_presented_video_frames = true;
+  exact_stats.starboard_presented_video_frames = 3;
+  exact_stats.starboard_presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kExact;
+  renderer_client_->OnStatisticsUpdate(exact_stats);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames, 8u);
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kExact);
+
+  PipelineStatistics lower_bound_stats;
+  lower_bound_stats.has_starboard_presented_video_frames = true;
+  lower_bound_stats.starboard_presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kLowerBound;
+  renderer_client_->OnStatisticsUpdate(lower_bound_stats);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kLowerBound);
+
+  renderer_client_->OnStatisticsUpdate(exact_stats);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(pipeline_->GetStatistics().starboard_presented_video_frames_accuracy,
+            StarboardPresentedFramesAccuracy::kLowerBound);
+}
+#endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
+
 TEST_F(PipelineImplTest, EndedCallback) {
   CreateAudioAndVideoStream();
   SetDemuxerExpectations();

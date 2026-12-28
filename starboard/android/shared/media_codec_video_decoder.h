@@ -49,6 +49,7 @@
 #include "starboard/shared/starboard/player/filter/video_renderer_sink.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/player_metrics_state.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -97,6 +98,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     void* surface_view = nullptr;
     std::string max_video_capabilities;
     std::string max_video_resolution;
+    PlayerMetricsState* metrics_state = nullptr;
   };
 
   struct TunnelModeConfig {
@@ -109,6 +111,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     bool enable_flush_during_seek = false;
     bool use_dual_threads = true;
     ExperimentalFeatures experimental_features;
+    bool enable_batched_frame_rendered_counter = false;
   };
 
   struct PlatformOptions {
@@ -154,6 +157,44 @@ class MediaCodecVideoDecoder : public VideoDecoder,
                    const PipelineConfig& pipeline_config,
                    const PlatformOptions& platform_options);
 
+  // Test seam injecting |api_level| to exercise API-threshold rules for
+  // presented-frame accuracy without calling android_get_device_api_level().
+  static uint8_t ClassifyPresentedFramesAccuracyForTesting(
+      int api_level,
+      bool is_tunnel_mode,
+      const std::string& canonical_name);
+
+  // How a re-created pre-API-34 counter-only codec's presented-frame accuracy
+  // compares with the accuracy already latched for this decoder. These values
+  // are persisted to logs. Keep in sync with
+  // PlayerMetricsAccuracyOnCodecRecreation in
+  // tools/metrics/histograms/metadata/cobalt/enums.xml; never renumber or
+  // reuse values.
+  enum class PresentedFramesAccuracyRecreation {
+    kSame = 0,
+    // The latched label stays "lower-bound" even though the new codec's
+    // accuracy is unknown (for example, OMX.* -> c2.*).
+    kLowerBoundThenUnknown = 1,
+    // The latch moves to "lower-bound" after frames were counted with unknown
+    // accuracy (for example, c2.* -> OMX.*).
+    kUnknownThenLowerBound = 2,
+    kMaxValue = kUnknownThenLowerBound,
+  };
+
+  // Compares a re-created counter-only codec's accuracy with the accuracy
+  // already latched for this decoder, for UMA.
+  static PresentedFramesAccuracyRecreation ClassifyAccuracyOnCodecRecreation(
+      uint8_t latched_accuracy,
+      uint8_t new_codec_accuracy);
+
+  // Test seam injecting |api_level| to exercise NDK selection rules across
+  // Android versions without calling android_get_device_api_level().
+  static bool ShouldAllowNdkVideoForTesting(
+      bool enable_ndk_video,
+      FrameRenderedCallbackMode frame_rendered_callback_mode,
+      int api_level,
+      bool has_prior_presented_video_frames);
+
   MediaCodecVideoDecoder(
       PassKey<MediaCodecVideoDecoder>,
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,
@@ -194,6 +235,20 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnSurfaceDestroyed() override;
 
  private:
+  // Classifies presented-frame counter accuracy from the device's Android API
+  // level, tunnel mode, and canonical MediaCodec component name.
+  static uint8_t ClassifyPresentedFramesAccuracy(
+      bool is_tunnel_mode,
+      const std::string& canonical_name);
+
+  // Returns whether NdkMediaCodec may be used for the next video codec creation
+  // without freezing a previously latched presented-frame counter on Android
+  // 9-12 (API 28-32), where AMediaCodec_setOnFrameRenderedCallback is absent.
+  static bool ShouldAllowNdkVideo(
+      bool enable_ndk_video,
+      FrameRenderedCallbackMode frame_rendered_callback_mode,
+      bool has_prior_presented_video_frames);
+
   // Outcome of a successful InitializeCodec() call.
   enum class CodecInitStatus { kCreated, kRetryScheduled };
 
@@ -235,6 +290,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
 
   void TryToSignalPrerollForTunnelMode();
   void OnFrameRendered(int64_t frame_timestamp);
+  void OnFramesPresented(uint32_t delta);
   void OnFirstTunnelFrameReady();
   void OnTunnelModeCheckForNeedMoreInput();
 
@@ -310,6 +366,8 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // to enable tunnel mode.
   std::unique_ptr<DrmSystem> drm_system_to_enforce_tunnel_mode_;
 
+  PlayerMetricsState* const metrics_state_;
+  const bool enable_batched_frame_rendered_counter_;
   const bool is_video_frame_tracker_enabled_;
   std::unique_ptr<VideoFrameTracker> video_frame_tracker_;
 

@@ -157,7 +157,7 @@ MediaCodecBridge::CreateVideoMediaCodec(
       platform_options.tunnel_mode_audio_session_id.value_or(
           TUNNEL_MODE_AUDIO_SESSION_ID_NONE),
       platform_options.max_input_size,
-      platform_options.enable_frame_renderer_listener,
+      static_cast<jint>(platform_options.frame_rendered_callback_mode),
       platform_options.skip_video_frames_over_60_fps,
       j_create_media_codec_bridge_result);
 
@@ -179,6 +179,8 @@ MediaCodecBridge::CreateVideoMediaCodec(
                << ", has_color_metadata=" << ToString(!!color_metadata)
                << ", platform_options=" << platform_options;
 
+  native_media_codec_bridge->frame_rendered_callback_mode_ =
+      platform_options.frame_rendered_callback_mode;
   native_media_codec_bridge->Initialize(j_media_codec_bridge.obj());
   return native_media_codec_bridge;
 }
@@ -193,7 +195,22 @@ MediaCodecBridge::~MediaCodecBridge() {
   }
 
   JNIEnv* env = AttachCurrentThread();
-  Java_MediaCodecBridge_release(env, j_media_codec_bridge_);
+  jint drained = Java_MediaCodecBridge_release(env, j_media_codec_bridge_);
+  if (frame_rendered_callback_mode_ ==
+          FrameRenderedCallbackMode::kCounterOnly &&
+      drained > 0) {
+    handler_->OnMediaCodecFramesPresented(static_cast<uint32_t>(drained));
+  }
+}
+
+std::string MediaCodecBridge::GetCanonicalName() const {
+  if (!j_media_codec_bridge_) {
+    return "";
+  }
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jstring> j_canonical_name =
+      Java_MediaCodecBridge_getCanonicalName(env, j_media_codec_bridge_);
+  return j_canonical_name ? ConvertJavaStringToUTF8(env, j_canonical_name) : "";
 }
 
 void MediaCodecBridge::Initialize(jobject j_media_codec_bridge) {
@@ -310,7 +327,16 @@ bool MediaCodecBridge::Restart() {
 
 jint MediaCodecBridge::Flush() {
   JNIEnv* env = AttachCurrentThread();
-  return Java_MediaCodecBridge_flush(env, j_media_codec_bridge_);
+  jint status = Java_MediaCodecBridge_flush(env, j_media_codec_bridge_);
+  if (frame_rendered_callback_mode_ ==
+      FrameRenderedCallbackMode::kCounterOnly) {
+    jint drained = Java_MediaCodecBridge_drainPendingPresentedFrames(
+        env, j_media_codec_bridge_);
+    if (drained > 0) {
+      handler_->OnMediaCodecFramesPresented(static_cast<uint32_t>(drained));
+    }
+  }
+  return status;
 }
 
 std::optional<FrameSize> MediaCodecBridge::GetOutputSize() {
@@ -377,6 +403,12 @@ void MediaCodecBridge::OnMediaCodecFrameRendered(
     jlong presentation_time_us,
     jlong render_at_system_time_ns) {
   handler_->OnMediaCodecFrameRendered(presentation_time_us);
+}
+
+void MediaCodecBridge::OnMediaCodecFramesPresented(JNIEnv* env, jint delta) {
+  if (delta > 0) {
+    handler_->OnMediaCodecFramesPresented(static_cast<uint32_t>(delta));
+  }
 }
 
 void MediaCodecBridge::OnMediaCodecFirstTunnelFrameReady(JNIEnv* env) {

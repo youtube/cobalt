@@ -54,7 +54,7 @@ class NdkMediaCodec : public MediaCodec {
       const jni_zero::JavaRef<jobject>& j_surface,
       const jni_zero::JavaRef<jobject>& j_media_crypto,
       const SbMediaColorMetadata* color_metadata,
-      bool enable_frame_renderer_listener,
+      FrameRenderedCallbackMode frame_rendered_callback_mode,
       bool require_secured_decoder,
       bool require_software_codec,
       int max_video_input_size);
@@ -68,6 +68,11 @@ class NdkMediaCodec : public MediaCodec {
   // Disallow copy and assign.
   NdkMediaCodec(const NdkMediaCodec&) = delete;
   void operator=(const NdkMediaCodec&) = delete;
+
+  bool IsFrameRenderedCallbackEnabled() const override {
+    return is_frame_rendered_callback_enabled_;
+  }
+  std::string GetCanonicalName() const override;
 
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
@@ -98,6 +103,7 @@ class NdkMediaCodec : public MediaCodec {
   void OnFormatChanged(AMediaFormat* format);
   void OnError(media_status_t error, int32_t action_code, const char* detail);
   void OnFrameRendered(int64_t presentation_time_us);
+  void OnFrameRenderedCounter();
 
  private:
   Handler* const handler_;

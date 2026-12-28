@@ -15,9 +15,13 @@
 #ifndef MEDIA_STARBOARD_SBPLAYER_INTERFACE_H_
 #define MEDIA_STARBOARD_SBPLAYER_INTERFACE_H_
 
+#include <cstdint>
+#include <optional>
+
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "media/base/media_export.h"
+#include "media/base/pipeline_status.h"
 #include "media/starboard/buildflags.h"
 #include "starboard/player.h"
 
@@ -32,7 +36,22 @@
 #include "starboard/tvos/shared/media/url_player.h"
 #endif  // BUILDFLAG(IS_IOS_TVOS)
 
+struct StarboardExtensionPlayerMetricsApi;
+
 namespace media {
+
+// Native Starboard video frame counters for an SbPlayer. Absent optionals mean
+// the counter is unsupported or unavailable for the current player (for
+// example, decoded frames in Android tunnel mode, or presented frames when
+// frame-rendered tracking is inactive).
+struct VideoFrameMetrics {
+  std::optional<uint64_t> decoded_video_frames;
+  std::optional<uint64_t> presented_video_frames;
+  StarboardPresentedFramesAccuracy presented_video_frames_accuracy =
+      StarboardPresentedFramesAccuracy::kUnknown;
+
+  bool operator==(const VideoFrameMetrics&) const = default;
+};
 
 class MEDIA_EXPORT SbPlayerInterface {
  public:
@@ -72,6 +91,9 @@ class MEDIA_EXPORT SbPlayerInterface {
   virtual void SetVolume(SbPlayer player, double volume) = 0;
 
   virtual void GetInfo(SbPlayer player, SbPlayerInfo* out_player_info) = 0;
+
+  virtual std::optional<VideoFrameMetrics> GetVideoFrameMetrics(
+      SbPlayer player) = 0;
 
   virtual SbDecodeTarget GetCurrentFrame(SbPlayer player) = 0;
 
@@ -169,6 +191,21 @@ class MEDIA_EXPORT DefaultSbPlayerInterface final : public SbPlayerInterface {
   bool SetPlaybackRate(SbPlayer player, double playback_rate) override;
   void SetVolume(SbPlayer player, double volume) override;
   void GetInfo(SbPlayer player, SbPlayerInfo* out_player_info) override;
+  std::optional<VideoFrameMetrics> GetVideoFrameMetrics(
+      SbPlayer player) override;
+
+  // Validates a PlayerMetrics extension struct returned by
+  // SbSystemGetExtension.
+  static bool ValidatePlayerMetricsApi(
+      const StarboardExtensionPlayerMetricsApi* api);
+
+  // Invokes a validated PlayerMetrics extension, translating Starboard
+  // accuracy once at the boundary and clamping out-of-range values to
+  // kUnknown. Returns std::nullopt when unavailable or the call fails.
+  static std::optional<VideoFrameMetrics> InvokePlayerMetricsApi(
+      const StarboardExtensionPlayerMetricsApi* api,
+      SbPlayer player);
+
   SbDecodeTarget GetCurrentFrame(SbPlayer player) override;
 
 #if BUILDFLAG(IS_IOS_TVOS)

@@ -179,6 +179,8 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
   static void ResumeActiveRenderers();
 
  private:
+  friend class StarboardRendererTestPeer;
+
   enum State {
     STATE_UNINITIALIZED,
     STATE_INIT_PENDING_CDM,  // Initialization is waiting for the CDM to be set.
@@ -349,6 +351,12 @@ class MEDIA_EXPORT StarboardRenderer : public Renderer,
 
   // The totals from SbPlayerBridge as of the last call to UpdateStatistics().
   SbPlayerBridge::PlayerStatistics last_reported_statistics_;
+  uint64_t last_starboard_decoded_frames_ = 0;
+  uint64_t last_starboard_presented_frames_ = 0;
+  bool reported_starboard_decoded_capable_ = false;
+  bool reported_starboard_presented_capable_ = false;
+  StarboardPresentedFramesAccuracy reported_starboard_presented_accuracy_ =
+      StarboardPresentedFramesAccuracy::kUnknown;
 
   SbWindow sb_window_ = kSbWindowInvalid;
 
