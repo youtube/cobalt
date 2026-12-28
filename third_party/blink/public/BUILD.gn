@@ -4,9 +4,9 @@
 
 import("//build/buildflag_header.gni")
 import("//build/config/devtools.gni")
+import("//content/public/common/features.gni")
 import("//mojo/public/tools/bindings/mojom.gni")
 import("//third_party/blink/public/public_features.gni")
-import("//content/public/common/features.gni")
 import("//third_party/blink/renderer/build/scripts/scripts.gni")
 import("//third_party/blink/renderer/config.gni")
 import("//third_party/blink/renderer/core/core.gni")
@@ -531,6 +531,7 @@ grit("resources") {
     "grit/blink_resources.h",
     "blink_resources.pak",
   ]
+  defines = [ "is_cobalt_release_build=${cobalt_is_release_build}" ]
   use_brotli = true
 }
 

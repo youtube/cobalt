@@ -12,7 +12,8 @@
 namespace blink {
 
 Vector<char> ChooserResourceLoader::GetSuggestionPickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_SUGGESTION_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_SUGGESTION_PICKER_CSS);
 #else
   NOTREACHED();
@@ -20,7 +21,8 @@ Vector<char> ChooserResourceLoader::GetSuggestionPickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetSuggestionPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_SUGGESTION_PICKER_JS)
   return UncompressResourceAsBinary(IDR_SUGGESTION_PICKER_JS);
 #else
   NOTREACHED();
@@ -28,7 +30,8 @@ Vector<char> ChooserResourceLoader::GetSuggestionPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetPickerCommonStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_PICKER_COMMON_CSS)
   return UncompressResourceAsBinary(IDR_PICKER_COMMON_CSS);
 #else
   NOTREACHED();
@@ -36,7 +39,8 @@ Vector<char> ChooserResourceLoader::GetPickerCommonStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetPickerCommonJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_PICKER_COMMON_JS)
   return UncompressResourceAsBinary(IDR_PICKER_COMMON_JS);
 #else
   NOTREACHED();
@@ -44,7 +48,8 @@ Vector<char> ChooserResourceLoader::GetPickerCommonJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetCalendarPickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_CALENDAR_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_CALENDAR_PICKER_CSS);
 #else
   NOTREACHED();
@@ -52,7 +57,8 @@ Vector<char> ChooserResourceLoader::GetCalendarPickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetCalendarPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_CALENDAR_PICKER_JS)
   return UncompressResourceAsBinary(IDR_CALENDAR_PICKER_JS);
 #else
   NOTREACHED();
@@ -60,7 +66,7 @@ Vector<char> ChooserResourceLoader::GetCalendarPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetMonthPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_MONTH_PICKER_JS)
   return UncompressResourceAsBinary(IDR_MONTH_PICKER_JS);
 #else
   NOTREACHED();
@@ -68,7 +74,7 @@ Vector<char> ChooserResourceLoader::GetMonthPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetTimePickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_TIME_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_TIME_PICKER_CSS);
 #else
   NOTREACHED();
@@ -76,7 +82,7 @@ Vector<char> ChooserResourceLoader::GetTimePickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetTimePickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_TIME_PICKER_JS)
   return UncompressResourceAsBinary(IDR_TIME_PICKER_JS);
 #else
   NOTREACHED();
@@ -84,7 +90,8 @@ Vector<char> ChooserResourceLoader::GetTimePickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetDateTimeLocalPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_DATETIMELOCAL_PICKER_JS)
   return UncompressResourceAsBinary(IDR_DATETIMELOCAL_PICKER_JS);
 #else
   NOTREACHED();
@@ -92,7 +99,8 @@ Vector<char> ChooserResourceLoader::GetDateTimeLocalPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetColorSuggestionPickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_COLOR_SUGGESTION_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_COLOR_SUGGESTION_PICKER_CSS);
 #else
   NOTREACHED();
@@ -100,7 +108,8 @@ Vector<char> ChooserResourceLoader::GetColorSuggestionPickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetColorSuggestionPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_COLOR_SUGGESTION_PICKER_JS)
   return UncompressResourceAsBinary(IDR_COLOR_SUGGESTION_PICKER_JS);
 #else
   NOTREACHED();
@@ -108,7 +117,8 @@ Vector<char> ChooserResourceLoader::GetColorSuggestionPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetColorPickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_COLOR_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_COLOR_PICKER_CSS);
 #else
   NOTREACHED();
@@ -116,7 +126,7 @@ Vector<char> ChooserResourceLoader::GetColorPickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetColorPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_COLOR_PICKER_JS)
   return UncompressResourceAsBinary(IDR_COLOR_PICKER_JS);
 #else
   NOTREACHED();
@@ -124,7 +134,8 @@ Vector<char> ChooserResourceLoader::GetColorPickerJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetColorPickerCommonJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && \
+    defined(IDR_COLOR_PICKER_COMMON_JS)
   return UncompressResourceAsBinary(IDR_COLOR_PICKER_COMMON_JS);
 #else
   NOTREACHED();
@@ -132,7 +143,7 @@ Vector<char> ChooserResourceLoader::GetColorPickerCommonJS() {
 }
 
 Vector<char> ChooserResourceLoader::GetListPickerStyleSheet() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_LIST_PICKER_CSS)
   return UncompressResourceAsBinary(IDR_LIST_PICKER_CSS);
 #else
   NOTREACHED();
@@ -140,7 +151,7 @@ Vector<char> ChooserResourceLoader::GetListPickerStyleSheet() {
 }
 
 Vector<char> ChooserResourceLoader::GetListPickerJS() {
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS) && defined(IDR_LIST_PICKER_JS)
   return UncompressResourceAsBinary(IDR_LIST_PICKER_JS);
 #else
   NOTREACHED();

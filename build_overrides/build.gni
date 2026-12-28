@@ -49,11 +49,21 @@ declare_args() {
   gtest_enable_absl_printers = true
 }
 
-# Features used by //base/trace_event.
+# Features used by //base/trace_event and //services/tracing.
 declare_args() {
   # Use Perfetto's trace processor for converting protobuf-encoded traces to
-  # the legacy JSON format in base::TraceLog.
-  use_perfetto_trace_processor = !is_cronet_build
+  # the legacy JSON format in base::TraceLog and services/tracing.
+  if (is_cobalt) {
+    use_perfetto_trace_processor = !cobalt_is_release_build
+  } else {
+    use_perfetto_trace_processor = !is_cronet_build
+  }
+}
+
+if (is_cobalt && !use_perfetto_trace_processor) {
+  # Used by //third_party/perfetto. Disabled when trace_processor JSON export
+  # is disabled (default in Cobalt gold builds).
+  perfetto_libperfetto_includes_json = false
 }
 
 # Needed by Evergreen, which builds copied_base and Starboard with some

@@ -3,7 +3,8 @@ import("//cobalt/build/configs/linux_common.gn")
 use_custom_libc = true
 
 # TODO: b/384652502 - Cobalt: Stop overriding enable_pkeys
-# ../../base/allocator/partition_allocator/pkey.cc:35:18: error: use of undeclared identifier 'SYS_pkey_mprotect'
+# ../../base/allocator/partition_allocator/pkey.cc:35:18: error: use of
+# undeclared identifier 'SYS_pkey_mprotect'
 #   return syscall(SYS_pkey_mprotect, addr, len, prot, pkey);
 enable_pkeys = false
 
@@ -13,10 +14,17 @@ enable_mdns = false
 # Enables a loadable module, so unsupported for modular builds.
 enable_library_cdms = false
 
-# TODO: b/425694385 - Investigate other ways to ensure emulated tls is
-# is respected with LTO.
+# CFI remains disabled on modular/Evergreen builds; ThinLTO is enabled in
+# official builds with -Wl,-mllvm,-emulated-tls via
+# //third_party/musl:system_includes (b/425694385). Disable Rust ThinLTO because
+# modular/Evergreen C++ target triples differ from rustc's GNU triples across
+# architectures (e.g. armv7a-linux-eabihf vs
+# thumbv7neon-unknown-linux-gnueabihf, armv7a-linux-eabi vs
+# armv7-unknown-linux-gnueabi, arm64v8a-unknown-linux-elf vs
+# aarch64-unknown-linux-gnu, x86_64-unknown-linux-elf vs
+# x86_64-unknown-linux-gnu).
 is_cfi = false
-use_thin_lto = false
+toolchain_supports_rust_thin_lto = false
 
 # We don't currently use sandboxes in Cobalt Evergreen.
 v8_enable_sandbox = false

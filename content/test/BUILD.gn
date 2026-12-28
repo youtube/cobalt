@@ -715,7 +715,7 @@ static_library("test_support") {
       "../browser/hid/hid_test_utils.h",
     ]
   }
-  if (!is_linux_without_udev && !is_android) {
+  if (!is_linux_without_udev && !is_android && !is_cobalt) {
     sources += [
       "../browser/webauth/authenticator_test_base.cc",
       "../browser/webauth/authenticator_test_base.h",
@@ -896,6 +896,8 @@ static_library("test_support") {
     sources -= [
       "../browser/bluetooth/test/mock_bluetooth_delegate.cc",
       "../browser/bluetooth/test/mock_bluetooth_delegate.h",
+      "../browser/payments/stub_secure_payment_confirmation_service.cc",
+      "../browser/payments/stub_secure_payment_confirmation_service.h",
       "../public/test/bluetooth_test_utils.cc",
       "../public/test/bluetooth_test_utils.h",
       "../public/test/embedded_worker_instance_test_harness.cc",
@@ -2060,6 +2062,8 @@ test("content_browsertests") {
     "//third_party/blink/public:blink",
     "//third_party/inspector_protocol:crdtp",
     "//third_party/leveldatabase",
+    "//third_party/perfetto/include/perfetto/ext/trace_processor:export_json",
+    "//third_party/perfetto/include/perfetto/trace_processor:storage",
     "//third_party/re2",
     "//third_party/zlib",
     "//third_party/zlib/google:compression_utils",
@@ -2342,6 +2346,10 @@ test("content_browsertests") {
       "//media/mojo/mojom:web_speech_recognition",
     ]
 
+    if (is_cobalt) {
+      sources -= [ "../browser/speech/speech_recognition_browsertest.cc" ]
+    }
+
     if (enable_compute_pressure) {
       sources +=
           [ "../browser/compute_pressure/pressure_service_browsertest.cc" ]
@@ -2390,7 +2398,7 @@ test("content_browsertests") {
   if (!is_linux_without_udev) {
     sources += [ "../browser/hid/hid_browsertest.cc" ]
   }
-  if (!is_linux_without_udev && !is_android) {
+  if (!is_linux_without_udev && !is_android && !is_cobalt) {
     sources += [ "../browser/webauth/webauth_browsertest.cc" ]
   }
 
@@ -3755,6 +3763,14 @@ test("content_unittests") {
       "//media/mojo/mojom:web_speech_recognition",
     ]
 
+    if (is_cobalt) {
+      sources -= [
+        "../browser/speech/network_speech_recognition_engine_impl_unittest.cc",
+        "../browser/speech/speech_recognizer_impl_unittest.cc",
+      ]
+      deps -= [ "//components/speech" ]
+    }
+
     if (!is_fuchsia) {
       sources += [
         "../browser/speech/on_device_speech_recognition_engine_unittest.cc",
@@ -3773,16 +3789,20 @@ test("content_unittests") {
       if (is_cobalt) {
         sources -= [
           "../browser/speech/on_device_speech_recognition_engine_unittest.cc",
+          "../browser/speech/soda_speech_recognition_engine_impl_unittest.cc",
+          "../browser/speech/speech_recognition_manager_impl_unittest.cc",
         ]
         deps -= [
           "//components/optimization_guide/core:ondevice",
           "//components/optimization_guide/proto:optimization_guide_proto",
           "//components/optimization_guide/public/mojom",
+          "//components/soda:constants",
+          "//components/soda:utils",
         ]
       }
     }
 
-    if (!enable_devtools_backend) {
+    if (!enable_devtools_backend || is_cobalt) {
       sources -= [ "../browser/devtools/protocol/webauthn_handler_unittest.cc" ]
     }
   }
