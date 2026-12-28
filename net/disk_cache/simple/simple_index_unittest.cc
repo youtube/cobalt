@@ -993,7 +993,6 @@ TEST_F(SimpleIndexAppCacheTest, DiskWriteQueued) {
 }
 
 #if BUILDFLAG(IS_COBALT)
-<<<<<<< ours
 class SimpleIndexBoundWriteTest : public SimpleIndexTest {
  protected:
   SimpleIndexBoundWriteTest()
@@ -1081,7 +1080,8 @@ TEST_F(SimpleIndexBoundWriteTest, CustomMaxWriteDelayParam) {
 
   FastForwardBy(base::Seconds(5));
   EXPECT_EQ(1, index_file_->disk_writes());
-=======
+}
+
 class SimpleIndexShaderCacheTest : public SimpleIndexTest {
  protected:
   net::CacheType CacheType() const override { return net::SHADER_CACHE; }
@@ -1120,7 +1120,6 @@ TEST_F(SimpleIndexShaderCacheTest, GetMostRecentHashesTopKAndMaxAgeCutoff) {
   ASSERT_EQ(2u, fresh_only->size());
   EXPECT_EQ(kMiddleHash, (*fresh_only)[0]);
   EXPECT_EQ(kNewestHash, (*fresh_only)[1]);
->>>>>>> theirs
 }
 #endif  // BUILDFLAG(IS_COBALT)
 
