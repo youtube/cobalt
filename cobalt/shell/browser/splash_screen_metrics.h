@@ -33,8 +33,12 @@ namespace content {
 // - kMainReady is recorded when it happens, or when switching to the main
 //   WebContents if it happens before that, once the mode (Image or Video) is
 //   final.
+// - MainVisibleAndReady, the later of when the main WebContents is visible and
+//   kMainReady, is recorded once both have happened. It's a single histogram
+//   for all modes, as launches of the same experiment group can differ in mode.
 // Launches that start hidden, or are concealed before the metrics are
-// recorded, aren't recorded.
+// recorded, aren't recorded. Launches that lose their splash screen early only
+// record MainVisibleAndReady.
 //
 // Lifetime and ownership: owned by the first Shell created in the process (see
 // MaybeCreateForLaunch()), and destroyed with it.
@@ -112,6 +116,12 @@ class SplashScreenMetrics {
   // Drops the metrics of this launch, e.g., because the app was concealed.
   void Invalidate();
 
+  // Drops the metrics of this launch except MainVisibleAndReady, because it
+  // lost its splash screen early, e.g., the video failed to play: the others
+  // aren't comparable to other launches'. Must be called before
+  // OnSwitchedToMain().
+  void OnSplashScreenLost();
+
   // Records the metrics of a launch with a splash screen. Must be called when
   // switching from the splash screen to the main WebContents.
   void OnSwitchedToMain(SwitchTrigger trigger);
@@ -135,11 +145,19 @@ class SplashScreenMetrics {
   // splash screen, once switched to the main WebContents.
   void MaybeRecordMainReady() const;
 
+  // Records MainVisibleAndReady once the main WebContents is both visible and
+  // ready.
+  void MaybeRecordMainVisibleAndReady() const;
+
   const bool has_splash_screen_;
   bool is_valid_;
+  bool has_lost_splash_screen_ = false;
   bool has_recorded_ = false;
   std::array<base::TimeTicks, static_cast<size_t>(Event::kMaxValue) + 1>
       event_times_;
+  // When the main WebContents became visible: when switching to it or, without
+  // a splash screen, at its first paint. Null until the launch is recorded.
+  base::TimeTicks main_visible_time_;
 };
 
 }  // namespace content

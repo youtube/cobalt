@@ -60,16 +60,21 @@ void RecordTime(const std::string& name,
   base::UmaHistogramCustomTimes(name, sample, min, max, /*buckets=*/100);
 }
 
-// Records the time from the start of the launch to `time`, if both are known.
-void RecordTimeline(std::string_view event,
-                    base::TimeTicks time,
-                    std::string_view mode) {
+// Records the time from the start of the launch to `time`, if both are known,
+// as Cobalt.Startup.Timeline.`name`.
+void RecordTimeline(std::string_view name, base::TimeTicks time) {
   if (g_app_start_time.is_null() || time.is_null()) {
     return;
   }
-  RecordTime(base::StrCat({kTimelinePrefix, event, ".", mode}),
-             time - g_app_start_time, base::Milliseconds(10),
-             base::Seconds(60));
+  RecordTime(base::StrCat({kTimelinePrefix, name}), time - g_app_start_time,
+             base::Milliseconds(10), base::Seconds(60));
+}
+
+// As above, for an event of the launches of `mode`.
+void RecordTimeline(std::string_view event,
+                    base::TimeTicks time,
+                    std::string_view mode) {
+  RecordTimeline(base::StrCat({event, ".", mode}), time);
 }
 
 // Records the time from `from` to `to`, if both are known.
@@ -126,6 +131,7 @@ void SplashScreenMetrics::MarkEvent(Event event) {
   time = base::TimeTicks::Now();
   if (event == Event::kMainReady) {
     MaybeRecordMainReady();
+    MaybeRecordMainVisibleAndReady();
   } else if (!has_splash_screen_ &&
              (event == Event::kMainFirstPaint || event == Event::kMainLoaded)) {
     MaybeRecordWithoutSplashScreen();
@@ -139,12 +145,22 @@ void SplashScreenMetrics::Invalidate() {
   is_valid_ = false;
 }
 
+void SplashScreenMetrics::OnSplashScreenLost() {
+  has_lost_splash_screen_ = true;
+}
+
 void SplashScreenMetrics::OnSwitchedToMain(SwitchTrigger trigger) {
   if (!has_splash_screen_ || !is_valid_ || has_recorded_) {
     return;
   }
   has_recorded_ = true;
   const base::TimeTicks switch_time = base::TimeTicks::Now();
+  // With a splash screen, the main WebContents is visible from the switch.
+  main_visible_time_ = switch_time;
+  MaybeRecordMainVisibleAndReady();
+  if (has_lost_splash_screen_) {
+    return;
+  }
 
   const std::string_view mode = GetMode();
   const bool is_video = mode == kVideoMode;
@@ -159,7 +175,6 @@ void SplashScreenMetrics::OnSwitchedToMain(SwitchTrigger trigger) {
   RecordTimeline("SplashContentShown", content_shown, mode);
   RecordTimeline("SplashContentEnded", content_ended, mode);
   RecordMainTimeline(mode);
-  // With a splash screen, the main WebContents is visible from the switch.
   RecordTimeline("MainVisible", switch_time, mode);
   // If kMainReady happened before the switch, it's recorded now that the mode
   // is final.
@@ -204,11 +219,21 @@ std::string_view SplashScreenMetrics::GetMode() const {
 void SplashScreenMetrics::MaybeRecordMainReady() const {
   // With a splash screen, the mode is only final once switched to the main
   // WebContents, i.e., once the rest of the launch has been recorded.
-  if (!is_valid_ || GetTime(Event::kMainReady).is_null() ||
+  if (!is_valid_ || has_lost_splash_screen_ ||
+      GetTime(Event::kMainReady).is_null() ||
       (has_splash_screen_ && !has_recorded_)) {
     return;
   }
   RecordTimeline("MainReady", GetTime(Event::kMainReady), GetMode());
+}
+
+void SplashScreenMetrics::MaybeRecordMainVisibleAndReady() const {
+  const base::TimeTicks ready_time = GetTime(Event::kMainReady);
+  if (!is_valid_ || main_visible_time_.is_null() || ready_time.is_null()) {
+    return;
+  }
+  RecordTimeline("MainVisibleAndReady",
+                 std::max(main_visible_time_, ready_time));
 }
 
 void SplashScreenMetrics::MaybeRecordWithoutSplashScreen() {
@@ -222,6 +247,8 @@ void SplashScreenMetrics::MaybeRecordWithoutSplashScreen() {
   // Without a splash screen, the main WebContents is visible from its first
   // paint.
   RecordTimeline("MainVisible", first_paint, kNoSplashMode);
+  main_visible_time_ = first_paint;
+  MaybeRecordMainVisibleAndReady();
 }
 
 void SplashScreenMetrics::RecordMainTimeline(std::string_view mode) const {

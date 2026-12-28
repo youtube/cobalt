@@ -1405,11 +1405,16 @@ TEST_F(SplashScreenTest, StartupMetricsForImageSplashScreen) {
       SplashScreenMetrics::SwitchTrigger::kTimer, 1);
   histogram_tester.ExpectTotalCount("Cobalt.Startup.Timeline.MainReady.Image",
                                     0);
+  histogram_tester.ExpectTotalCount(
+      "Cobalt.Startup.Timeline.MainVisibleAndReady", 0);
 
   task_environment()->FastForwardBy(base::Milliseconds(500));
   shell->OnMainReady();  // t=2200
   histogram_tester.ExpectUniqueTimeSample(
       "Cobalt.Startup.Timeline.MainReady.Image", base::Milliseconds(2200), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Cobalt.Startup.Timeline.MainVisibleAndReady", base::Milliseconds(2200),
+      1);
 
   EXPECT_CALL(*platform_, DestroyShell(shell));
   EXPECT_CALL(*platform_, CleanUp(shell));
@@ -1568,29 +1573,60 @@ TEST_F(SplashScreenTest, StartupMetricsNotRecordedAfterConceal) {
   shell->Close();
 }
 
-TEST_F(SplashScreenTest, StartupMetricsNotRecordedAfterNativeVideoError) {
+// Concealing the app switches from the video played natively, as when the video
+// fails, but nothing is recorded, as the timings include time in the
+// background.
+TEST_F(SplashScreenTest,
+       StartupMetricsNotRecordedAfterConcealDuringNativeVideo) {
   base::HistogramTester histogram_tester;
   Shell* shell = CreateShellWithSplashScreen();
 
   CallLoadSplashScreenWebContents(shell);
   ShowNativeSplashVideoHole(shell);
-  CallOnSplashScreenLoadComplete(shell);
-  // The launch loses its splash screen early, so its timings aren't comparable
-  // to the others'.
-  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
-  CallOnNativeSplashVideoError(shell,
-                               NativeSplashVideoPlayer::Error::kPlaybackError);
-  CallLoadProgressChanged(shell, 1.0);
   shell->OnMainReady();
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  EXPECT_CALL(*platform_, OnConceal()).WillOnce(testing::Return());
+  Shell::OnConceal();
   EXPECT_TRUE(HasSwitchedToMainFrame(shell));
 
-  // Only the outcome of the video is recorded.
-  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix("Cobalt.SplashScreen."),
-              testing::ElementsAre(
-                  testing::Pair("Cobalt.SplashScreen.NativeVideo.Outcome", 1)));
   EXPECT_TRUE(
       histogram_tester.GetTotalCountsForPrefix("Cobalt.Startup.Timeline.")
           .empty());
+
+  EXPECT_CALL(*platform_, DestroyShell(shell));
+  EXPECT_CALL(*platform_, CleanUp(shell));
+  shell->Close();
+}
+
+// The launch loses its splash screen early, so its timings aren't comparable to
+// the others', except for when the main WebContents is both visible and ready.
+TEST_F(SplashScreenTest, StartupMetricsAfterNativeVideoError) {
+  base::HistogramTester histogram_tester;
+  Shell* shell = CreateShellWithSplashScreen();
+
+  CallLoadSplashScreenWebContents(shell);
+  ShowNativeSplashVideoHole(shell);
+  CallOnSplashScreenLoadComplete(shell);  // t=0
+  task_environment()->FastForwardBy(base::Milliseconds(300));
+  EXPECT_CALL(*platform_, UpdateContents(shell)).Times(1);
+  CallOnNativeSplashVideoError(
+      shell, NativeSplashVideoPlayer::Error::kPlaybackError);  // t=300
+  EXPECT_TRUE(HasSwitchedToMainFrame(shell));
+  task_environment()->FastForwardBy(base::Milliseconds(700));
+  CallLoadProgressChanged(shell, 1.0);  // t=1000
+  shell->OnMainReady();                 // t=1000
+
+  // Only the outcome of the video is recorded besides it.
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix("Cobalt.SplashScreen."),
+              testing::ElementsAre(
+                  testing::Pair("Cobalt.SplashScreen.NativeVideo.Outcome", 1)));
+  EXPECT_THAT(
+      histogram_tester.GetTotalCountsForPrefix("Cobalt.Startup.Timeline."),
+      testing::ElementsAre(
+          testing::Pair("Cobalt.Startup.Timeline.MainVisibleAndReady", 1)));
+  histogram_tester.ExpectUniqueTimeSample(
+      "Cobalt.Startup.Timeline.MainVisibleAndReady", base::Milliseconds(1000),
+      1);
 
   EXPECT_CALL(*platform_, DestroyShell(shell));
   EXPECT_CALL(*platform_, CleanUp(shell));
