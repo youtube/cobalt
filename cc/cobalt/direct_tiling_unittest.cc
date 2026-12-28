@@ -3817,7 +3817,8 @@ TEST_F(CobaltSingleTileVisibleTest,
 // true): DirectTilingController schedules PrepareTiles asynchronously instead
 // of running synchronously and dropping SetNeedsRedraw(), so the subsequent
 // PrepareTiles() outside draw drains the checker invalidation and requests a
-// redraw.
+// redraw. That PrepareTiles() must not request another PrepareTiles() while it
+// is running, which Scheduler::SetNeedsPrepareTiles() disallows.
 TEST_F(CobaltDirectPictureQuadCheckerTest,
        UpdateAnimationStateInsideDrawDefersPrepareTilesAndPreservesRedraw) {
   RecordingHostImplClient recording_client;
@@ -3916,7 +3917,10 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   EXPECT_EQ(0u, recording_client.redraw_requests());
 
   recording_client.set_is_inside_draw(false);
-  local_host.PrepareTiles();
+  recording_client.reset_counts();
+  ASSERT_TRUE(local_host.active_tree()->needs_update_draw_properties());
+  EXPECT_TRUE(local_host.PrepareTiles());
+  EXPECT_EQ(0u, recording_client.prepare_tiles_requests());
   local_graph_runner.RunTasksUntilIdleForTest();
   local_host.tile_manager()->PrepareToDraw();
   runner->RunUntilIdle();

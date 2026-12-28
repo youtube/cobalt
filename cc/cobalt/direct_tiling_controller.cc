@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -366,6 +367,7 @@ PaintImageIdFlatSet DirectTilingController::OnPrepareTilesStart() {
       host_impl_->tile_manager_.HasPendingCheckerInvalidations() &&
       host_impl_->active_tree_ &&
       host_impl_->active_tree_->needs_update_draw_properties()) {
+    base::AutoReset<bool> updating(&is_updating_draw_properties_, true);
     host_impl_->active_tree_->UpdateDrawProperties(
         /*update_tiles=*/false, /*update_image_animation_controller=*/true);
     InvalidateTreeScanCache();
