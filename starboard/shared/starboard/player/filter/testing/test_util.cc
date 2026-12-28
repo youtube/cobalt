@@ -252,8 +252,10 @@ bool CreateAudioComponents(
   audio_renderer_sink->reset();
   audio_decoder->reset();
 
+  PlayerCreationContext context;
+  context.audio_stream_info = audio_stream_info;
   PlayerComponents::Factory::CreationParameters creation_parameters(
-      audio_stream_info, job_queue);
+      std::move(context), kSbPlayerInvalid, job_queue);
 
   std::unique_ptr<PlayerComponents::Factory> factory;
   if (using_stub_decoder) {

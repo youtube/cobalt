@@ -901,22 +901,35 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
   // TODO(b/281431214): Evaluate if we should also parse the fps from
   //                    `max_video_capabilities_` and pass to MediaCodecDecoder
   //                    ctor.
-  auto result = MediaCodecDecoder::CreateForVideo(
-      *media_codec_factory_, job_queue(), /*host=*/this,
-      video_stream_info.codec, video_stream_info.frame_size, max_video_size_,
-      video_fps_, j_output_surface, drm_system_,
-      color_metadata_ ? &*color_metadata_ : nullptr, require_software_codec_,
-      video_stream_info.color_metadata.bits_per_channel > 8,
-      std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1),
-      std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this),
-      tunnel_mode_audio_session_id_, is_video_frame_tracker_enabled_,
-      max_video_input_size_, flush_delay_usec_, use_dual_threads_,
+  MediaCodecDecoder::VideoCodecConfig codec_config;
+  codec_config.video_codec = video_stream_info.codec;
+  codec_config.frame_size_hint = video_stream_info.frame_size;
+  codec_config.max_frame_size = max_video_size_;
+  codec_config.fps = video_fps_;
+  codec_config.drm_system = drm_system_;
+  codec_config.color_metadata = color_metadata_ ? &*color_metadata_ : nullptr;
+  codec_config.require_software_codec = require_software_codec_;
+  codec_config.is_high_bit_depth =
+      video_stream_info.color_metadata.bits_per_channel > 8;
+  codec_config.frame_rendered_cb =
+      std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1);
+  codec_config.first_tunnel_frame_ready_cb =
+      std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this);
+  codec_config.tunnel_mode_audio_session_id = tunnel_mode_audio_session_id_;
+  codec_config.enable_frame_renderer_listener = is_video_frame_tracker_enabled_;
+  codec_config.max_video_input_size = max_video_input_size_;
+  codec_config.flush_delay_usec = flush_delay_usec_;
+  codec_config.use_dual_threads = use_dual_threads_;
+  codec_config.experimental_options =
       MediaCodecDecoder::VideoExperimentalOptions{
           /*skip_video_frames_over_60_fps=*/skip_video_frames_over_60_fps_,
           /*enable_ndk_video=*/enable_ndk_video_,
           /*enable_trivial_optimizations=*/enable_trivial_optimizations_,
           /*enable_codec_thread_improvements=*/
-          enable_codec_thread_improvements_});
+          enable_codec_thread_improvements_};
+  auto result = MediaCodecDecoder::CreateForVideo(
+      *media_codec_factory_, job_queue(), /*host=*/this, j_output_surface,
+      codec_config);
   if (result) {
     media_decoder_ = std::move(result.value());
     if (error_cb_) {

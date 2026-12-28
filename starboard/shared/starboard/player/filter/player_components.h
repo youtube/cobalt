@@ -40,6 +40,7 @@
 #include "starboard/shared/starboard/player/filter/video_render_algorithm.h"
 #include "starboard/shared/starboard/player/filter/video_renderer_internal.h"
 #include "starboard/shared/starboard/player/filter/video_renderer_sink.h"
+#include "starboard/shared/starboard/player/player_creation_context.h"
 
 namespace starboard {
 
@@ -56,116 +57,95 @@ class PlayerComponents {
    public:
     class CreationParameters {
      public:
-      CreationParameters(const AudioStreamInfo& audio_stream_info,
-                         JobQueue* job_queue,
-                         SbDrmSystem drm_system = kSbDrmSystemInvalid);
-      CreationParameters(const VideoStreamInfo& video_stream_info,
+      CreationParameters(PlayerCreationContext creation_context,
                          SbPlayer player,
-                         SbPlayerOutputMode output_mode,
-                         int max_video_input_size,
-                         const ExperimentalFeatures& experimental_features,
-                         void* surface_view,
-                         SbDecodeTargetGraphicsContextProvider*
-                             decode_target_graphics_context_provider,
-                         JobQueue* job_queue,
-                         SbDrmSystem drm_system = kSbDrmSystemInvalid);
-      CreationParameters(const AudioStreamInfo& audio_stream_info,
-                         const VideoStreamInfo& video_stream_info,
-                         SbPlayer player,
-                         SbPlayerOutputMode output_mode,
-                         int max_video_input_size,
-                         const ExperimentalFeatures& experimental_features,
-                         void* surface_view,
-                         SbDecodeTargetGraphicsContextProvider*
-                             decode_target_graphics_context_provider,
-                         JobQueue* job_queue,
-                         SbDrmSystem drm_system = kSbDrmSystemInvalid,
-                         const std::string& max_video_resolution = "");
+                         JobQueue* job_queue);
       CreationParameters(const CreationParameters& that) = default;
       void operator=(const CreationParameters& that) = delete;
 
       void reset_audio_codec() {
-        audio_stream_info_.codec = kSbMediaAudioCodecNone;
+        creation_context_.audio_stream_info.codec = kSbMediaAudioCodecNone;
       }
       void reset_video_codec() {
-        video_stream_info_.codec = kSbMediaVideoCodecNone;
+        creation_context_.video_stream_info.codec = kSbMediaVideoCodecNone;
       }
 
-      SbMediaAudioCodec audio_codec() const { return audio_stream_info_.codec; }
+      const PlayerCreationContext& creation_context() const {
+        return creation_context_;
+      }
+
+      SbMediaAudioCodec audio_codec() const {
+        return creation_context_.audio_stream_info.codec;
+      }
 
       const AudioStreamInfo& audio_stream_info() const {
-        SB_DCHECK_NE(audio_stream_info_.codec, kSbMediaAudioCodecNone);
-        return audio_stream_info_;
+        SB_DCHECK_NE(creation_context_.audio_stream_info.codec,
+                     kSbMediaAudioCodecNone);
+        return creation_context_.audio_stream_info;
       }
 
-      SbMediaVideoCodec video_codec() const { return video_stream_info_.codec; }
+      SbMediaVideoCodec video_codec() const {
+        return creation_context_.video_stream_info.codec;
+      }
 
       const std::string& audio_mime() const {
-        SB_DCHECK_NE(audio_stream_info_.codec, kSbMediaAudioCodecNone);
-        return audio_stream_info_.mime;
+        SB_DCHECK_NE(creation_context_.audio_stream_info.codec,
+                     kSbMediaAudioCodecNone);
+        return creation_context_.audio_stream_info.mime;
       }
 
       const VideoStreamInfo& video_stream_info() const {
-        SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-        return video_stream_info_;
+        SB_DCHECK_NE(creation_context_.video_stream_info.codec,
+                     kSbMediaVideoCodecNone);
+        return creation_context_.video_stream_info;
       }
 
       const std::string& video_mime() const {
-        SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-        return video_stream_info_.mime;
+        SB_DCHECK_NE(creation_context_.video_stream_info.codec,
+                     kSbMediaVideoCodecNone);
+        return creation_context_.video_stream_info.mime;
       }
 
       const std::string& max_video_capabilities() const {
-        SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-        return video_stream_info_.max_video_capabilities;
+        SB_DCHECK_NE(creation_context_.video_stream_info.codec,
+                     kSbMediaVideoCodecNone);
+        return creation_context_.video_stream_info.max_video_capabilities;
       }
 
       const std::string& max_video_resolution() const {
-        SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-        return max_video_resolution_;
+        SB_DCHECK_NE(creation_context_.video_stream_info.codec,
+                     kSbMediaVideoCodecNone);
+        return creation_context_.platform_options.max_video_resolution;
       }
 
       SbPlayer player() const { return player_; }
-      SbPlayerOutputMode output_mode() const { return output_mode_; }
-      int max_video_input_size() const { return max_video_input_size_; }
-      const ExperimentalFeatures& experimental_features() const {
-        return experimental_features_;
+      SbPlayerOutputMode output_mode() const {
+        return creation_context_.output_mode;
       }
-      void* surface_view() const { return surface_view_; }
+      int max_video_input_size() const {
+        return creation_context_.platform_options.max_video_input_size;
+      }
+      const ExperimentalFeatures& experimental_features() const {
+        return creation_context_.platform_options.experimental_features;
+      }
+      void* surface_view() const {
+        return creation_context_.platform_options.surface_view;
+      }
       SbDecodeTargetGraphicsContextProvider*
       decode_target_graphics_context_provider() const {
-        SB_DCHECK_NE(video_stream_info_.codec, kSbMediaVideoCodecNone);
-        return decode_target_graphics_context_provider_;
+        SB_DCHECK_NE(creation_context_.video_stream_info.codec,
+                     kSbMediaVideoCodecNone);
+        return creation_context_.decode_target_graphics_context_provider;
       }
 
       JobQueue* job_queue() const { return job_queue_; }
 
-      SbDrmSystem drm_system() const { return drm_system_; }
+      SbDrmSystem drm_system() const { return creation_context_.drm_system; }
 
      private:
-      // |audio_stream_info_.codec| can be set to kSbMediaAudioCodecNone for
-      // audioless video.
-      AudioStreamInfo audio_stream_info_;
-
-      // The following members are only used by the video stream, and only need
-      // to be set when |video_stream_info_.codec| isn't kSbMediaVideoCodecNone.
-      // |video_stream_info_.codec| can be set to kSbMediaVideoCodecNone for
-      // audio only video.
-      VideoStreamInfo video_stream_info_;
+      PlayerCreationContext creation_context_;
       SbPlayer player_ = kSbPlayerInvalid;
-      SbPlayerOutputMode output_mode_ = kSbPlayerOutputModeInvalid;
-      int max_video_input_size_ = 0;
-      const ExperimentalFeatures experimental_features_;
-      void* surface_view_;
-      SbDecodeTargetGraphicsContextProvider*
-          decode_target_graphics_context_provider_ = nullptr;
       JobQueue* const job_queue_;
-
-      // The following member are used by both the audio stream and the video
-      // stream, when they are encrypted.
-      SbDrmSystem drm_system_ = kSbDrmSystemInvalid;
-
-      const std::string max_video_resolution_;
     };
 
     virtual ~Factory() {}

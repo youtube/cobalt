@@ -94,13 +94,7 @@ Result<void> FilterBasedPlayerWorkerHandler::Init(
   }
 
   PlayerComponents::Factory::CreationParameters creation_parameters(
-      audio_stream_info_, video_stream_info_, player_,
-      creation_context_.output_mode,
-      creation_context_.platform_options.max_video_input_size,
-      creation_context_.platform_options.experimental_features,
-      creation_context_.platform_options.surface_view,
-      creation_context_.decode_target_graphics_context_provider, job_queue,
-      drm_system_, creation_context_.platform_options.max_video_resolution);
+      creation_context_, player_, job_queue);
 
   {
     std::lock_guard lock(player_components_existence_mutex_);

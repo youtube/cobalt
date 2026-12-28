@@ -87,6 +87,27 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
     ~Host() {}
   };
 
+  struct VideoCodecConfig {
+    SbMediaVideoCodec video_codec = kSbMediaVideoCodecNone;
+    // `frame_size_hint` is used to create the Android video format, which
+    // doesn't have to be directly related to the resolution of the video.
+    Size frame_size_hint;
+    std::optional<Size> max_frame_size;
+    int fps = 0;
+    SbDrmSystem drm_system = kSbDrmSystemInvalid;
+    const SbMediaColorMetadata* color_metadata = nullptr;
+    bool require_software_codec = false;
+    bool is_high_bit_depth = false;
+    FrameRenderedCB frame_rendered_cb;
+    FirstTunnelFrameReadyCB first_tunnel_frame_ready_cb;
+    std::optional<int> tunnel_mode_audio_session_id;
+    bool enable_frame_renderer_listener = false;
+    int max_video_input_size = 0;
+    int64_t flush_delay_usec = 0;
+    bool use_dual_threads = false;
+    VideoExperimentalOptions experimental_options;
+  };
+
   static NonNullResult<std::unique_ptr<MediaCodecDecoder>> CreateForAudio(
       MediaCodec::Factory& media_codec_factory,
       JobQueue* job_queue,
@@ -97,25 +118,8 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
       MediaCodec::Factory& media_codec_factory,
       JobQueue* job_queue,
       Host* host,
-      SbMediaVideoCodec video_codec,
-      // `frame_size_hint` is used to create the Android video format, which
-      // doesn't have to be directly related to the resolution of the video.
-      const Size& frame_size_hint,
-      const std::optional<Size>& max_frame_size,
-      int fps,
       const jni_zero::JavaRef<jobject>& j_output_surface,
-      SbDrmSystem drm_system,
-      const SbMediaColorMetadata* color_metadata,
-      bool require_software_codec,
-      bool is_high_bit_depth,
-      const FrameRenderedCB& frame_rendered_cb,
-      const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
-      std::optional<int> tunnel_mode_audio_session_id,
-      bool enable_frame_renderer_listener,
-      int max_video_input_size,
-      int64_t flush_delay_usec,
-      bool use_dual_threads,
-      const VideoExperimentalOptions& experimental_options);
+      const VideoCodecConfig& config);
 
   MediaCodecDecoder(PassKey<MediaCodecDecoder>,
                     MediaCodec::Factory& media_codec_factory,
@@ -124,31 +128,13 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
                     const AudioStreamInfo& audio_stream_info,
                     SbDrmSystem drm_system,
                     std::string* error_message);
-  MediaCodecDecoder(
-      PassKey<MediaCodecDecoder>,
-      MediaCodec::Factory& media_codec_factory,
-      JobQueue* job_queue,
-      Host* host,
-      SbMediaVideoCodec video_codec,
-      // `frame_size_hint` is used to create the Android video format, which
-      // doesn't have to be directly related to the resolution of the video.
-      const Size& frame_size_hint,
-      const std::optional<Size>& max_frame_size,
-      int fps,
-      const jni_zero::JavaRef<jobject>& j_output_surface,
-      SbDrmSystem drm_system,
-      const SbMediaColorMetadata* color_metadata,
-      bool require_software_codec,
-      bool is_high_bit_depth,
-      const FrameRenderedCB& frame_rendered_cb,
-      const FirstTunnelFrameReadyCB& first_tunnel_frame_ready_cb,
-      std::optional<int> tunnel_mode_audio_session_id,
-      bool enable_frame_renderer_listener,
-      int max_video_input_size,
-      int64_t flush_delay_usec,
-      bool use_dual_threads,
-      const VideoExperimentalOptions& experimental_options,
-      std::string* error_message);
+  MediaCodecDecoder(PassKey<MediaCodecDecoder>,
+                    MediaCodec::Factory& media_codec_factory,
+                    JobQueue* job_queue,
+                    Host* host,
+                    const jni_zero::JavaRef<jobject>& j_output_surface,
+                    const VideoCodecConfig& config,
+                    std::string* error_message);
   ~MediaCodecDecoder();
 
   void Initialize(const ErrorCB& error_cb);

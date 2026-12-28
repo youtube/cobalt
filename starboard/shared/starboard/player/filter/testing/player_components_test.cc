@@ -85,30 +85,40 @@ class PlayerComponentsTest
     unique_ptr<PlayerComponents::Factory> factory =
         PlayerComponents::Factory::Create();
     if (audio_reader_ && video_reader_) {
-      CreationParameters creation_parameters(
-          audio_reader_->audio_stream_info(),
-          video_reader_->video_stream_info(), kDummyPlayer, output_mode_,
-          max_video_input_size_, ExperimentalFeatures{}, dummy_surface_view_,
-          fake_graphics_context_provider_.decoder_target_provider(),
-          &job_queue_);
+      PlayerCreationContext context;
+      context.audio_stream_info = audio_reader_->audio_stream_info();
+      context.video_stream_info = video_reader_->video_stream_info();
+      context.output_mode = output_mode_;
+      context.decode_target_graphics_context_provider =
+          fake_graphics_context_provider_.decoder_target_provider();
+      context.platform_options.max_video_input_size = max_video_input_size_;
+      context.platform_options.surface_view = dummy_surface_view_;
+      CreationParameters creation_parameters(std::move(context), kDummyPlayer,
+                                             &job_queue_);
       ASSERT_EQ(creation_parameters.max_video_input_size(),
                 max_video_input_size_);
       player_components_ =
           factory->CreateComponents(creation_parameters).value();
     } else if (audio_reader_) {
       // Audio only
-      CreationParameters creation_parameters(audio_reader_->audio_stream_info(),
-                                             &job_queue_);
+      PlayerCreationContext context;
+      context.audio_stream_info = audio_reader_->audio_stream_info();
+      CreationParameters creation_parameters(std::move(context),
+                                             kSbPlayerInvalid, &job_queue_);
       player_components_ =
           factory->CreateComponents(creation_parameters).value();
     } else {
       // Video only
       ASSERT_TRUE(video_reader_);
-      CreationParameters creation_parameters(
-          video_reader_->video_stream_info(), kDummyPlayer, output_mode_,
-          max_video_input_size_, ExperimentalFeatures{}, dummy_surface_view_,
-          fake_graphics_context_provider_.decoder_target_provider(),
-          &job_queue_);
+      PlayerCreationContext context;
+      context.video_stream_info = video_reader_->video_stream_info();
+      context.output_mode = output_mode_;
+      context.decode_target_graphics_context_provider =
+          fake_graphics_context_provider_.decoder_target_provider();
+      context.platform_options.max_video_input_size = max_video_input_size_;
+      context.platform_options.surface_view = dummy_surface_view_;
+      CreationParameters creation_parameters(std::move(context), kDummyPlayer,
+                                             &job_queue_);
       ASSERT_EQ(creation_parameters.max_video_input_size(),
                 max_video_input_size_);
       player_components_ =
