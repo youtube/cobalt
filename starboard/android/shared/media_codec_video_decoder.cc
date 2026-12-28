@@ -103,6 +103,8 @@ class VideoFrameImpl final : public VideoFrame {
 
 const int64_t kInitialPrerollTimeout = 250'000;  // 250ms
 
+const int kInitialPrerollFrameCount =
+    MediaCodecVideoDecoder::Options::kDefaultInitialPrerollFrameCount;
 const int kNonInitialPrerollFrameCount = 1;
 // The maximum number of pending inputs allowed in the decoder queue.
 // This value should be large enough to provide a buffer safety cushion that
@@ -352,7 +354,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
           pipeline_config.options.codec_creation_retry_base_delay_us)),
       video_surface_controller_(
           job_queue,
-          [this](const JobQueue::Job& job) { Schedule(job); },
+          [this](std::function<void()> job) { Schedule(std::move(job)); },
           video_surface,
           VideoSurfaceController::Config{
               /*output_mode=*/stream_config.output_mode,

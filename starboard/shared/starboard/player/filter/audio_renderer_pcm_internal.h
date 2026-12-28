@@ -74,7 +74,7 @@ class AudioRendererPcm : public AudioRenderer,
                    const AudioStreamInfo& audio_stream_info,
                    int max_cached_frames,
                    int min_frames_per_append,
-                   const Options& options = {});
+                   const Options& options);
   ~AudioRendererPcm() override;
 
   void Initialize(const ErrorCB& error_cb,

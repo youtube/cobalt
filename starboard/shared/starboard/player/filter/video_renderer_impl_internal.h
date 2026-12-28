@@ -56,7 +56,7 @@ class VideoRendererImpl : public VideoRenderer, private JobQueue::JobOwner {
                     MediaTimeProvider* media_time_provider,
                     std::unique_ptr<VideoRenderAlgorithm> algorithm,
                     scoped_refptr<VideoRendererSink> sink,
-                    const Options& options = {});
+                    const Options& options);
   ~VideoRendererImpl() override;
 
   void Initialize(const ErrorCB& error_cb,

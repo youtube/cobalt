@@ -65,7 +65,7 @@ class VideoSurfaceController final : private VideoSurfaceHolder {
 
   // Schedules a job on the owning decoder's JobQueue::JobOwner so pending
   // surface-destruction callbacks share the decoder's exact cancellation scope.
-  using ScheduleCB = std::function<void(const JobQueue::Job&)>;
+  using ScheduleCB = std::function<void(std::function<void()>)>;
 
   // Invoked on the decoder thread during OnSurfaceDestroyed() to cancel any
   // pending codec creation retry and tear down the active codec.

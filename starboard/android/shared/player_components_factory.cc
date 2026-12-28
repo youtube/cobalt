@@ -475,6 +475,13 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
     return components;
   }
 
+  // Playback options that the web app can set as video MIME parameters.
+  struct VideoMimeParams {
+    bool tunnel_mode = false;
+    bool enable_flush_during_seek = false;
+    bool enable_reset_audio_decoder = false;
+  };
+
   struct TunnelModeConfig {
     int audio_session_id = -1;
     bool force_secure_pipeline = false;
@@ -743,13 +750,6 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
   }
 
  private:
-  // Playback options that the web app can set as video MIME parameters.
-  struct VideoMimeParams {
-    bool tunnel_mode = false;
-    bool enable_flush_during_seek = false;
-    bool enable_reset_audio_decoder = false;
-  };
-
   // Returns the default params when there is no video, and a failure when the
   // video MIME or any of the params is invalid.
   static Result<VideoMimeParams> ParseVideoMimeParams(
