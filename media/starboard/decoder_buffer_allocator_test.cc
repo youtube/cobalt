@@ -783,40 +783,31 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
   ASSERT_TRUE(decoded.has_value() && decoded->has_value());
   allocator.SetPoolConfig(**decoded);
 
-  // Allocate a video buffer first: only the video pool strategy is created.
+  // Allocate video and audio buffers through the single configured strategy.
   Handle video_handle = allocator.Allocate(DemuxerStream::VIDEO, 8192);
+  Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 320);
   ASSERT_NE(video_handle, DecoderBuffer::Allocator::kInvalidHandle);
+  ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
   ASSERT_EQ(records.size(), 1u);
   EXPECT_EQ(records[0]->config.retain_blocks, 3u);
   EXPECT_TRUE(records[0]->config.enable_decommit_only_on_memory_pressure);
+  EXPECT_EQ(records[0]->config.pool_config.audio_routing,
+            DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool);
+  EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit, 512u * 1024u);
 
-  // First audio allocation creates the audio strategy lazily with retain
-  // window capped at 1.
-  Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 320);
-  ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
-  ASSERT_EQ(records.size(), 2u);
-  EXPECT_EQ(records[1]->config.initial_capacity, 0u);
-  EXPECT_EQ(records[1]->config.allocation_increment, 512u * 1024u);
-  EXPECT_EQ(records[1]->config.retain_blocks, 1u);
-  EXPECT_TRUE(records[1]->config.enable_decommit_only_on_memory_pressure);
-
-  // MODERATE pressure forwards include_retained_blocks=false to both pools.
+  // MODERATE pressure forwards include_retained_blocks=false.
   base::MemoryPressureListener::NotifyMemoryPressure(
       base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_MODERATE);
   task_environment.RunUntilIdle();
   EXPECT_EQ(records[0]->decommit_all_calls, 1);
   EXPECT_FALSE(records[0]->last_include_retained_blocks);
-  EXPECT_EQ(records[1]->decommit_all_calls, 1);
-  EXPECT_FALSE(records[1]->last_include_retained_blocks);
 
-  // CRITICAL pressure forwards include_retained_blocks=true to both pools.
+  // CRITICAL pressure forwards include_retained_blocks=true.
   base::MemoryPressureListener::NotifyMemoryPressure(
       base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
   task_environment.RunUntilIdle();
   EXPECT_EQ(records[0]->decommit_all_calls, 2);
   EXPECT_TRUE(records[0]->last_include_retained_blocks);
-  EXPECT_EQ(records[1]->decommit_all_calls, 2);
-  EXPECT_TRUE(records[1]->last_include_retained_blocks);
 
   allocator.Free(DemuxerStream::AUDIO, audio_handle, 320);
   allocator.Free(DemuxerStream::VIDEO, video_handle, 8192);
@@ -872,22 +863,19 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
     EXPECT_TRUE(records.empty());
 
     Handle video_handle = allocator.Allocate(DemuxerStream::VIDEO, 4096);
+    Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
     ASSERT_NE(video_handle, DecoderBuffer::Allocator::kInvalidHandle);
+    ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
     ASSERT_EQ(records.size(), 1u);
     EXPECT_EQ(records[0]->config.initial_capacity, 2u * 1024u * 1024u);
     EXPECT_EQ(records[0]->config.allocation_increment, 2u * 1024u * 1024u);
     EXPECT_EQ(records[0]->config.small_allocation_threshold, 0u);
     EXPECT_EQ(records[0]->config.retain_blocks, 3u);
     EXPECT_EQ(records[0]->config.conservative_decommit_blocks, 2u);
-
-    Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
-    ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
-    ASSERT_EQ(records.size(), 2u);
-    EXPECT_EQ(records[1]->config.initial_capacity, 0u);
-    EXPECT_EQ(records[1]->config.allocation_increment, 512u * 1024u);
-    EXPECT_EQ(records[1]->config.small_allocation_threshold, 0u);
-    EXPECT_EQ(records[1]->config.retain_blocks, 1u);
-    EXPECT_EQ(records[1]->config.conservative_decommit_blocks, 1u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_routing,
+              DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit,
+              512u * 1024u);
 
     allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
     allocator.Free(DemuxerStream::VIDEO, video_handle, 4096);
@@ -929,9 +917,10 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 
     Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
     ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
-    ASSERT_EQ(records.size(), 2u);
+    ASSERT_EQ(records.size(), 1u);
     EXPECT_EQ(records[0]->config.allocation_increment, 0u);
-    EXPECT_EQ(records[1]->config.allocation_increment, 512u * 1024u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit,
+              512u * 1024u);
     allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
   }
 
@@ -953,8 +942,8 @@ TEST(DecoderBufferAllocatorNonParameterizedTest,
 
     Handle audio_handle = allocator.Allocate(DemuxerStream::AUDIO, 256);
     ASSERT_NE(audio_handle, DecoderBuffer::Allocator::kInvalidHandle);
-    ASSERT_EQ(records.size(), 2u);
-    EXPECT_EQ(records[1]->config.allocation_increment, 0u);
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0]->config.pool_config.audio_allocation_unit, 0u);
     allocator.Free(DemuxerStream::AUDIO, audio_handle, 256);
   }
 }

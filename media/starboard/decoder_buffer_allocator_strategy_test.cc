@@ -16,6 +16,7 @@
 #include "media/starboard/decoder_buffer_allocator.h"
 // clang-format on
 
+#include <cstring>
 #include <memory>
 
 #include "base/functional/bind.h"
@@ -217,6 +218,197 @@ TEST(DecoderBufferAllocatorStrategyTest,
   EXPECT_EQ(creation_count, 1);
 
   allocator.Free(DemuxerStream::VIDEO, handle2, 1024);
+}
+
+TEST(DecoderBufferAllocatorStrategyTest,
+     SeparatePoolLazilyCreatesAudioPoolAndRoutesIndependently) {
+  constexpr size_t kVideoInit = 256 * 1024;
+  constexpr size_t kVideoUnit = 256 * 1024;
+  constexpr size_t kAudioUnit = 64 * 1024;
+
+  DecoderBufferAllocator::Strategy::ExperimentConfig config;
+  config.initial_capacity = kVideoInit;
+  config.allocation_increment = kVideoUnit;
+  config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool;
+  config.pool_config.audio_allocation_unit = kAudioUnit;
+
+  EmbeddedMetadataReuseAllocatorStrategy strategy(config);
+  EXPECT_FALSE(strategy.HasAudioPoolForTesting());
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+
+  // Video and UNKNOWN allocations use the primary pool and do not create the
+  // lazy audio pool.
+  void* video_ptr = strategy.Allocate(DemuxerStream::VIDEO, 4096);
+  void* unknown_ptr = strategy.Allocate(DemuxerStream::UNKNOWN, 512);
+  ASSERT_NE(video_ptr, nullptr);
+  ASSERT_NE(unknown_ptr, nullptr);
+  EXPECT_FALSE(strategy.HasAudioPoolForTesting());
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit);
+
+  // First audio allocation creates the audio pool lazily.
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 320);
+  ASSERT_NE(audio_ptr, nullptr);
+  EXPECT_TRUE(strategy.HasAudioPoolForTesting());
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit + kAudioUnit);
+
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 320);
+  strategy.Free(DemuxerStream::VIDEO, video_ptr, 4096);
+  strategy.Free(DemuxerStream::UNKNOWN, unknown_ptr, 512);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+}
+
+TEST(DecoderBufferAllocatorStrategyTest, LazyAudioPoolCarriesOverSuspendState) {
+  DecoderBufferAllocator::Strategy::ExperimentConfig config;
+  config.initial_capacity = 0;
+  config.allocation_increment = 64 * 1024;
+  config.enable_decommit_on_idle = true;
+  config.retain_blocks = 0;
+  config.conservative_decommit_blocks = 0;
+  config.allocate_with_page_alignment = true;
+  config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool;
+  config.pool_config.audio_allocation_unit = 64 * 1024;
+
+  EmbeddedMetadataReuseAllocatorStrategy strategy(config);
+
+  // Suspending before the first audio allocation must not instantiate the
+  // audio pool.
+  strategy.SetSuspended(true);
+  EXPECT_FALSE(strategy.HasAudioPoolForTesting());
+
+  // First audio allocation creates the pool with suspend state carried over,
+  // so freeing it immediately decommits rather than leaving a pending block.
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(audio_ptr, nullptr);
+  EXPECT_TRUE(strategy.HasAudioPoolForTesting());
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 256);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+  EXPECT_FALSE(strategy.TryToDecommitOneBlock());
+
+  strategy.SetSuspended(false);
+}
+
+TEST(DecoderBufferAllocatorStrategyTest,
+     AudioDefaultHeapDelegatesOnlyAudioAndHandlesZeroAndNullFree) {
+  constexpr size_t kVideoInit = 256 * 1024;
+  DecoderBufferAllocator::Strategy::ExperimentConfig config;
+  config.initial_capacity = kVideoInit;
+  config.allocation_increment = kVideoInit;
+  config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kDefaultHeap;
+
+  EmbeddedMetadataReuseAllocatorStrategy strategy(config);
+  EXPECT_FALSE(strategy.HasAudioPoolForTesting());
+
+  // Null frees on heap and lazy separate pools are safe no-ops.
+  strategy.Free(DemuxerStream::AUDIO, nullptr, 0);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit);
+
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 400);
+  ASSERT_NE(audio_ptr, nullptr);
+  std::memset(audio_ptr, 0x5A, 400);
+  EXPECT_EQ(strategy.GetAllocated(), 400u);
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit + 400u);
+
+  void* zero_audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 0);
+  ASSERT_NE(zero_audio_ptr, nullptr);
+  EXPECT_EQ(strategy.GetAllocated(), 401u);
+
+  void* video_ptr = strategy.Allocate(DemuxerStream::VIDEO, 1024);
+  ASSERT_NE(video_ptr, nullptr);
+  EXPECT_GT(strategy.GetAllocated(), 1424u);
+
+  strategy.Free(DemuxerStream::AUDIO, zero_audio_ptr, 0);
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 400);
+  EXPECT_EQ(strategy.GetCapacity(), kVideoInit);
+
+  strategy.Free(DemuxerStream::VIDEO, video_ptr, 1024);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+
+  // Null free on a separate pool must not instantiate the lazy audio pool.
+  DecoderBufferAllocator::Strategy::ExperimentConfig separate_config;
+  separate_config.initial_capacity = kVideoInit;
+  separate_config.allocation_increment = kVideoInit;
+  separate_config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool;
+  separate_config.pool_config.audio_allocation_unit = 64 * 1024;
+  EmbeddedMetadataReuseAllocatorStrategy separate_strategy(separate_config);
+  separate_strategy.Free(DemuxerStream::AUDIO, nullptr, 0);
+  EXPECT_FALSE(separate_strategy.HasAudioPoolForTesting());
+}
+
+TEST(DecoderBufferAllocatorStrategyTest,
+     SizeRangeDelegatesOutOfRangeToDefaultHeap) {
+  constexpr size_t kMinPoolSize = 4 * 1024;
+  constexpr size_t kMaxPoolSize = 4 * 1024 * 1024;
+  constexpr size_t kVideoUnit = 512 * 1024;
+
+  DecoderBufferAllocator::Strategy::ExperimentConfig config;
+  config.initial_capacity = 0;
+  config.allocation_increment = kVideoUnit;
+  config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kSharedPool;
+  config.pool_config.min_pool_allocation_size = kMinPoolSize;
+  config.pool_config.max_pool_allocation_size = kMaxPoolSize;
+
+  EmbeddedMetadataReuseAllocatorStrategy strategy(config);
+  EXPECT_EQ(strategy.GetCapacity(), 0u);
+
+  // At or below min_pool_allocation_size -> default heap (no pool block).
+  void* small_ptr = strategy.Allocate(DemuxerStream::VIDEO, kMinPoolSize);
+  ASSERT_NE(small_ptr, nullptr);
+  EXPECT_EQ(strategy.GetAllocated(), kMinPoolSize);
+  EXPECT_EQ(strategy.GetCapacity(), kMinPoolSize);
+
+  // Above max_pool_allocation_size -> default heap (no pool block).
+  void* oversized_ptr =
+      strategy.Allocate(DemuxerStream::VIDEO, kMaxPoolSize + 1);
+  ASSERT_NE(oversized_ptr, nullptr);
+  EXPECT_EQ(strategy.GetCapacity(), kMinPoolSize + kMaxPoolSize + 1);
+
+  // Strictly above min and at or below max -> reuse pool.
+  void* in_range_ptr =
+      strategy.Allocate(DemuxerStream::AUDIO, kMinPoolSize + 1);
+  ASSERT_NE(in_range_ptr, nullptr);
+  EXPECT_EQ(strategy.GetCapacity(),
+            kVideoUnit + kMinPoolSize + kMaxPoolSize + 1);
+
+  strategy.Free(DemuxerStream::VIDEO, small_ptr, kMinPoolSize);
+  strategy.Free(DemuxerStream::VIDEO, oversized_ptr, kMaxPoolSize + 1);
+  strategy.Free(DemuxerStream::AUDIO, in_range_ptr, kMinPoolSize + 1);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+  EXPECT_EQ(strategy.GetCapacity(), kVideoUnit);
+}
+
+TEST(DecoderBufferAllocatorStrategyTest,
+     DecommitAllDecommitableBlocksHandlesBothPools) {
+  DecoderBufferAllocator::Strategy::ExperimentConfig config;
+  config.initial_capacity = 0;
+  config.allocation_increment = 64 * 1024;
+  config.enable_decommit_on_idle = true;
+  config.retain_blocks = 1;
+  config.conservative_decommit_blocks = 0;
+  config.allocate_with_page_alignment = true;
+  config.pool_config.audio_routing =
+      DecoderBufferAllocator::Strategy::AudioRouting::kSeparatePool;
+  config.pool_config.audio_allocation_unit = 64 * 1024;
+
+  EmbeddedMetadataReuseAllocatorStrategy strategy(config);
+  void* video_ptr = strategy.Allocate(DemuxerStream::VIDEO, 4096);
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(video_ptr, nullptr);
+  ASSERT_NE(audio_ptr, nullptr);
+  EXPECT_TRUE(strategy.HasAudioPoolForTesting());
+
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 256);
+  strategy.Free(DemuxerStream::VIDEO, video_ptr, 4096);
+  EXPECT_EQ(strategy.GetAllocated(), 0u);
+
+  strategy.DecommitAllDecommitableBlocks(/*include_retained_blocks=*/true);
+  EXPECT_FALSE(strategy.TryToDecommitOneBlock());
 }
 
 }  // namespace

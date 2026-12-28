@@ -32,7 +32,6 @@
 #include "media/base/starboard/sbmedia_histograms.h"
 #include "media/base/starboard/sbmedia_interface.h"
 #include "media/starboard/bidirectional_fit_decoder_buffer_allocator_strategy.h"
-#include "media/starboard/partitioned_decoder_buffer_allocator_strategy.h"
 #include "starboard/common/allocator.h"
 #include "starboard/common/embedded_metadata_reuse_allocator_base.h"
 #include "starboard/common/log.h"
@@ -64,14 +63,6 @@ const char* AudioRoutingToString(
     case DecoderBufferAllocator::Strategy::AudioRouting::kDefaultHeap:
       return "default_heap";
   }
-}
-
-bool NeedsPartitionedStrategy(
-    const DecoderBufferAllocator::Strategy::PoolConfig& pool_config) {
-  return pool_config.audio_routing !=
-             DecoderBufferAllocator::Strategy::AudioRouting::kSharedPool ||
-         pool_config.min_pool_allocation_size > 0 ||
-         pool_config.max_pool_allocation_size > 0;
 }
 
 std::unique_ptr<DecoderBufferAllocator::Strategy> CreateReuseStrategy(
@@ -622,70 +613,37 @@ DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
         pool_config_->disable_small_allocation_threshold
             ? 0
             : Strategy::kDefaultSmallAllocationThreshold;
+    video_config.pool_config = *pool_config_;
+    if (pool_config_->audio_routing == Strategy::AudioRouting::kSeparatePool) {
+      size_t resolved_audio_unit = 0;
+      if (pool_config_->audio_allocation_unit > 0) {
+        resolved_audio_unit = pool_config_->audio_allocation_unit;
+      } else if (allocation_unit_ > 0) {
+        resolved_audio_unit =
+            std::min(Strategy::PoolConfig::kDefaultAudioAllocationUnit,
+                     static_cast<size_t>(allocation_unit_));
+      }
+      video_config.pool_config.audio_allocation_unit = resolved_audio_unit;
+    }
   }
 
-  const bool use_partitioned =
-      pool_config_.has_value() && NeedsPartitionedStrategy(*pool_config_);
   const bool decommit_on_suspend =
       decommit_on_suspend_enabled_.load(std::memory_order_acquire);
-
-  if (!use_partitioned) {
-    LOG(INFO) << "DecoderBufferAllocator strategy=" << base_mode
-              << ", initial_capacity=" << video_config.initial_capacity
-              << ", allocation_increment=" << video_config.allocation_increment
-              << ", small_allocation_threshold="
-              << video_config.small_allocation_threshold
-              << FormatDecommitLogFields(video_config, decommit_on_suspend);
-    return CreateReuseStrategy(video_config,
-                               reuse_strategy_factory_for_testing_);
-  }
-
-  auto video_strategy =
-      CreateReuseStrategy(video_config, reuse_strategy_factory_for_testing_);
-  PartitionedDecoderBufferAllocatorStrategy::StrategyFactory
-      audio_strategy_factory;
-  size_t resolved_audio_unit = 0;
-
-  if (pool_config_->audio_routing == Strategy::AudioRouting::kSeparatePool) {
-    Strategy::ExperimentConfig audio_config = video_config;
-    // Allocate the audio pool and its bookkeeping lazily on the first audio
-    // buffer so Home/idle RSS does not increase before playback starts.
-    audio_config.initial_capacity = 0;
-    if (pool_config_->audio_allocation_unit > 0) {
-      resolved_audio_unit = pool_config_->audio_allocation_unit;
-    } else if (allocation_unit_ > 0) {
-      resolved_audio_unit =
-          std::min(Strategy::PoolConfig::kDefaultAudioAllocationUnit,
-                   static_cast<size_t>(allocation_unit_));
-    }
-    audio_config.allocation_increment = resolved_audio_unit;
-    // Cap audio retain/conservative windows so decommit retention is not
-    // doubled across pools.
-    audio_config.retain_blocks =
-        std::min<size_t>(video_config.retain_blocks, 1u);
-    audio_config.conservative_decommit_blocks =
-        std::min<size_t>(video_config.conservative_decommit_blocks, 1u);
-    audio_strategy_factory =
-        base::BindOnce(&CreateReuseStrategy, audio_config,
-                       reuse_strategy_factory_for_testing_);
-  }
-
-  LOG(INFO) << "DecoderBufferAllocator strategy=partitioned(" << base_mode
-            << "), audio_routing="
-            << AudioRoutingToString(pool_config_->audio_routing)
-            << ", video_initial_capacity=" << video_config.initial_capacity
-            << ", video_allocation_increment="
-            << video_config.allocation_increment
-            << ", audio_allocation_increment=" << resolved_audio_unit
+  LOG(INFO) << "DecoderBufferAllocator strategy=" << base_mode
+            << ", initial_capacity=" << video_config.initial_capacity
+            << ", allocation_increment=" << video_config.allocation_increment
             << ", small_allocation_threshold="
-            << video_config.small_allocation_threshold
-            << ", min_pool_size=" << pool_config_->min_pool_allocation_size
-            << ", max_pool_size=" << pool_config_->max_pool_allocation_size
+            << video_config.small_allocation_threshold << ", audio_routing="
+            << AudioRoutingToString(video_config.pool_config.audio_routing)
+            << ", audio_allocation_increment="
+            << video_config.pool_config.audio_allocation_unit
+            << ", min_pool_size="
+            << video_config.pool_config.min_pool_allocation_size
+            << ", max_pool_size="
+            << video_config.pool_config.max_pool_allocation_size
             << FormatDecommitLogFields(video_config, decommit_on_suspend);
 
-  return std::make_unique<PartitionedDecoderBufferAllocatorStrategy>(
-      *pool_config_, std::move(video_strategy),
-      std::move(audio_strategy_factory));
+  return CreateReuseStrategy(video_config, reuse_strategy_factory_for_testing_);
 }
 
 void DecoderBufferAllocator::EnsureStrategyIsCreated() {

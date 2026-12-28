@@ -113,6 +113,10 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
       // decommit (e.g. on memory pressure). Unlike |enable_decommit_on_idle|,
       // idle blocks are not decommitted incrementally on later allocations.
       bool enable_decommit_only_on_memory_pressure = false;
+      // Pool partitioning configuration (audio routing and size-range heap
+      // cutoffs). When audio_routing is kSeparatePool, audio_allocation_unit
+      // holds the resolved audio pool allocation increment in bytes.
+      PoolConfig pool_config;
     };
 
     virtual ~Strategy() {}
