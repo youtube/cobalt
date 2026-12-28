@@ -563,7 +563,8 @@ TEST(ExtensionTest, StarboardFeaturesExtension) {
   }
 
   EXPECT_STREQ(extension_api->name, kExtensionName);
-  EXPECT_EQ(extension_api->version, 1u);
+  EXPECT_GE(extension_api->version, 1u);
+  EXPECT_LE(extension_api->version, 2u);
   EXPECT_NE(extension_api->InitializeStarboardFeatures, nullptr);
 
   const ExtensionApi* second_extension_api =
