@@ -335,6 +335,7 @@ source_set("starboard_platform_tests") {
               "//starboard/linux/shared/low_memory_kill_test.cc",
               "//starboard/shared/ffmpeg/ffmpeg_audio_decoder_test.cc",
               "//starboard/shared/signal/system_request_freeze_test.cc",
+              "//starboard/shared/starboard/application_test.cc",
             ]
 
   configs += [ "//starboard/build/config:starboard_implementation" ]

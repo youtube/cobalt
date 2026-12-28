@@ -330,10 +330,9 @@ bool Application::DispatchAndDelete(Application::Event* event) {
       }
       break;
     case kSbEventTypeStart:
-      if (state() != kStateUnstarted && state() != kStateStarted) {
-        HandleEventAndUpdateState(
+      if (state() != kStateUnstarted) {
+        return DispatchAndDelete(
             new Event(kSbEventTypeFocus, timestamp, NULL, NULL));
-        return true;
       }
       break;
     case kSbEventTypeBlur:
