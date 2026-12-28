@@ -21,6 +21,14 @@
 #include "base/strings/stringprintf.h"
 #include "base/test/mock_entropy_provider.h"
 #include "base/test/task_environment.h"
+#include "build/build_config.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <tuple>
+
+#include "base/debug/leak_annotations.h"
+#include "base/test/test_suite.h"
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace base::test {
 
@@ -309,6 +317,26 @@ void ScopedFeatureList::Reset() {
   }
 
   init_called_ = false;
+
+#if BUILDFLAG(IS_COBALT)
+  // When leaked browser threads remain active after a single-test browser
+  // process finishes, clearing or destroying the live FeatureList or
+  // FieldTrialList races with concurrent FeatureList::IsEnabled() and field
+  // trial lookups on those background threads. Keep the active global
+  // instances alive until process exit.
+  if (TestSuite::ShouldSkipGlobalTeardownForLeakedThreads()) {
+    if (original_feature_list_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(original_feature_list_.get());
+      std::ignore = original_feature_list_.release();
+    }
+    if (field_trial_list_) {
+      ANNOTATE_LEAKING_OBJECT_PTR(field_trial_list_.get());
+      std::ignore = field_trial_list_.release();
+    }
+    original_field_trial_list_ = nullptr;
+    return;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   // ThreadPool tasks racily probing FeatureList while it's initialized/reset
   // are problematic and while callers should ideally set up ScopedFeatureList
