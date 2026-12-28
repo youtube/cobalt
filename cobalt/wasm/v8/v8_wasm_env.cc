@@ -19,6 +19,9 @@
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "base/strings/stringprintf.h"
+#include "cobalt/wasm/gen/host/runtime_host.h"
+#include "cobalt/wasm/gen/host/runtime_raw.h"
 #include "cobalt/wasm/v8/v8_wasm_values.h"
 #include "v8/include/v8-array-buffer.h"
 #include "v8/include/v8-exception.h"
@@ -164,15 +167,60 @@ bool V8WasmEnv::AttachExports(v8::Local<v8::Object> exports,
     // Fixed-size memory never relocates; hold its BackingStore directly.
     memory_store_ = buffer->GetBackingStore();
   }
+  // The version first: a module of another version may lack other exports.
+  constexpr size_t kAbiVersion =
+      static_cast<size_t>(V8Export::cobalt_runtime_abi_version);
+  if (!AttachExport(exports, kAbiVersion)) {
+    *error = base::StringPrintf(
+        "the module does not tell its ABI version, and the host needs the "
+        "Cobalt Wasm ABI %u.%u",
+        COBALT_RUNTIME_ABI_VERSION_MAJOR, COBALT_RUNTIME_ABI_VERSION_MINOR);
+    return false;
+  }
+  if (!CheckAbiVersion(error)) {
+    return false;
+  }
   for (size_t i = 0; i < kV8ExportNames.size(); ++i) {
-    v8::Local<v8::Value> function;
-    if (!exports->Get(context, ToV8String(isolate_, kV8ExportNames[i]))
-             .ToLocal(&function) ||
-        !function->IsFunction()) {
+    if (i != kAbiVersion && !AttachExport(exports, i)) {
       *error = std::string("the instance does not export ") + kV8ExportNames[i];
       return false;
     }
-    exports_[i].Reset(isolate_, function.As<v8::Function>());
+  }
+  return true;
+}
+
+bool V8WasmEnv::AttachExport(v8::Local<v8::Object> exports, size_t index) {
+  v8::Local<v8::Value> function;
+  if (!exports
+           ->Get(context_.Get(isolate_),
+                 ToV8String(isolate_, kV8ExportNames[index]))
+           .ToLocal(&function) ||
+      !function->IsFunction()) {
+    return false;
+  }
+  exports_[index].Reset(isolate_, function.As<v8::Function>());
+  return true;
+}
+
+bool V8WasmEnv::CheckAbiVersion(std::string* error) {
+  constexpr uint32_t kHostVersion =
+      COBALT_RUNTIME_ABI_VERSION_MAJOR << 16 | COBALT_RUNTIME_ABI_VERSION_MINOR;
+  // The start function of the module can have faulted the instance already, and
+  // the call can.
+  const WasmEnvPtr env = GetWeakPtr();
+  const uint32_t guest_version =
+      env ? raw::cobalt_runtime_abi_version(*this) : 0;
+  if (!env) {
+    *error = "the instance faulted before it told its ABI version";
+    return false;
+  }
+  if (guest_version != kHostVersion) {
+    *error = base::StringPrintf(
+        "the module is built for the Cobalt Wasm ABI %u.%u, and the host has "
+        "%u.%u",
+        guest_version >> 16, guest_version & 0xFFFF,
+        COBALT_RUNTIME_ABI_VERSION_MAJOR, COBALT_RUNTIME_ABI_VERSION_MINOR);
+    return false;
   }
   return true;
 }

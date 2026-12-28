@@ -44,6 +44,8 @@ FLOAT_TYPES = ('float', 'double')
 SIGNATURE_LETTER = {'i32': 'i', 'i64': 'j', 'f32': 'f', 'f64': 'd'}
 # The type of a run function's parameter or result, by letter (R4.25).
 LETTER_TYPE = {'i': 'uint32_t', 'j': 'uint64_t', 'f': 'float', 'd': 'double'}
+# The export of `runtime` that gives the version of the guest's ABI (R4.27).
+ABI_VERSION_EXPORT = 'abi_version'
 
 # ---- Types ----
 

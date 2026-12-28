@@ -870,6 +870,8 @@ class Analyzer:
                                                decl.type_name != 'uint32_t')):
         error(runtime.pos, rule,
               "'runtime' declares the uint32_t constant '%s'" % name)
+      elif not decl.broken and rule == 'R4.21' and decl.value > 0xFFFF:
+        error(decl.pos, rule, "'%s' is at most 65535" % name)
     limit = runtime.symbols.get('MAX_CALLBACK_PARAMS')
     if limit is not None and limit.kind == 'constant' and isinstance(
         limit.value, int):
@@ -895,12 +897,18 @@ class Analyzer:
         error(decl.pos, 'R4.26',
               "'runtime' declares no import other than 'take'")
     for decl in runtime.exports:
+      if decl.name == m.ABI_VERSION_EXPORT:
+        if decl.params or not is_type(decl.result, 'uint32_t'):
+          error(
+              decl.pos, 'R4.27', "'runtime' declares the export 'abi_version' "
+              "exactly as 'MODULE_EXPORT uint32_t abi_version();'")
+        continue
       match = _RUN_FUNCTION.match(decl.name)
       if not match:
         error(
             decl.pos, 'R4.26',
-            "'runtime' declares no export other than the run "
-            "functions, 'run_<signature>'")
+            "'runtime' declares no export other than 'abi_version' and the "
+            "run functions, 'run_<signature>'")
         continue
       signature = match.group(1)
       expected = self._run_function_text(signature)

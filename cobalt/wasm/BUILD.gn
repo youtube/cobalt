@@ -74,3 +74,20 @@ source_set("v8") {
     "//v8",
   ]
 }
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "v8/v8_wasm_env_unittest.cc" ]
+
+  deps = [
+    ":host",
+    ":v8",
+    "//base",
+    "//gin",
+    "//gin:gin_test",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//v8",
+  ]
+}

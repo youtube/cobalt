@@ -422,15 +422,25 @@ class RustEmitter:
       if interface.is_runtime:
         body += c.paragraph(
             'Exports: the Wasm exports of the guest module. These '
-            'are the run functions (R13.6).')
+            'are the ABI version (R4.27) and the run functions (R13.6).')
       else:
         body += c.paragraph(
             'Exports: the Wasm exports of the guest module. They '
             'are always defined.')
     for index, decl in enumerate(interface.exports):
-      file.use('crate::' + glue)
       name = m.function_name(decl)
       body += [''] if index else []
+      if interface.is_runtime and decl.name == m.ABI_VERSION_EXPORT:
+        file.use('crate::runtime')
+        body += [
+            '#[unsafe(no_mangle)]',
+            'pub extern "C" fn %s()%s {' % (name, _raw_result(decl)),
+            'runtime::COBALT_RUNTIME_ABI_VERSION_MAJOR << 16 '
+            '| runtime::COBALT_RUNTIME_ABI_VERSION_MINOR',
+            '}',
+        ]
+        continue
+      file.use('crate::' + glue)
       body += [
           '#[unsafe(no_mangle)]',
           'pub extern "C" fn %s(%s)%s {' %
@@ -676,7 +686,10 @@ class RustEmitter:
   def _registries(file, interface):
     """`runtime_glue.rs`: the registries of the callbacks, and the glue
         functions of the run functions (R17.41)."""
-    if not interface.exports:
+    run_functions = [
+        decl for decl in interface.exports if decl.name != m.ABI_VERSION_EXPORT
+    ]
+    if not run_functions:
       return []
     file.use('crate::callbacks', 'Registry')
     lines = ['']
@@ -691,7 +704,7 @@ class RustEmitter:
       return 'CALLBACKS_%s' % decl.name[len('run_'):].upper()
 
     # The tags are 1, 2 and so on, in the order of the run functions.
-    for tag, decl in enumerate(interface.exports, start=1):
+    for tag, decl in enumerate(run_functions, start=1):
       types = ''.join(
           '%s, ' % _RAW_TYPE[wasm] for wasm, _ in decl.wasm_params[1:])
       lines.append(
@@ -703,7 +716,7 @@ class RustEmitter:
     lines += c.paragraph(
         'The run functions (R13.6). An id that is not in use for the '
         'signature does nothing (R13.8).')
-    for index, decl in enumerate(interface.exports):
+    for index, decl in enumerate(run_functions):
       names = ''.join('%s, ' % name for _, name in decl.wasm_params[1:])
       lines += [''] if index else []
       lines += [

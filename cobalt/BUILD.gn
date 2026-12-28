@@ -547,6 +547,7 @@ test("cobalt_unittests") {
     deps += [
       "//cobalt/media/audio:unit_tests",
       "//cobalt/media/service:unit_tests",
+      "//cobalt/wasm:unit_tests",
       "//content/renderer/media/cobalt:unit_tests",
     ]
   }

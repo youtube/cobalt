@@ -108,6 +108,14 @@ class V8WasmEnv final : public WasmEnv {
 
   bool AttachExports(v8::Local<v8::Object> exports, std::string* error);
 
+  // Keeps the export at `index` of kV8ExportNames. Returns false if there is
+  // none.
+  bool AttachExport(v8::Local<v8::Object> exports, size_t index);
+
+  // Asks the guest for the ABI version that it was built with. Returns false,
+  // with the two versions in `error`, if it is not the version of the host.
+  bool CheckAbiVersion(std::string* error);
+
   // WasmEnv:
   GuestMemory GetGuestMemory() override;
 

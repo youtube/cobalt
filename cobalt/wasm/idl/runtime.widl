@@ -16,8 +16,10 @@
 // passing.
 interface runtime {
 
+// The version of the ABI. Every change of an IDL file that an older module or
+// an older host can't work with raises it.
 const uint32_t ABI_VERSION_MAJOR = 0;
-const uint32_t ABI_VERSION_MINOR = 1;
+const uint32_t ABI_VERSION_MINOR = 2;
 
 // Maximum number of callback parameters passed directly as Wasm values.
 const uint32_t MAX_CALLBACK_PARAMS = 5;
@@ -32,6 +34,11 @@ const Handle INVALID_HANDLE = 0;
 // `capacity` is the reusable buffer size at `dst` for future payloads, or 0 if
 // `dst` is a one-off allocation for this payload only.
 MODULE_IMPORT bool take(uint32_t dst, uint32_t size, uint32_t capacity);
+
+// The version that the module was built with: ABI_VERSION_MAJOR in the high 16
+// bits and ABI_VERSION_MINOR in the low 16. The host refuses to instantiate a
+// module of another version. The guest binding defines the export.
+MODULE_EXPORT uint32_t abi_version();
 
 // Callback dispatch exports, one per Wasm parameter signature in use.
 MODULE_EXPORT void run_v(uint32_t id);

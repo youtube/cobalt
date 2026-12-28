@@ -3,4 +3,7 @@ specific_include_rules = {
   "v8_.*\\.(cc|h)": [
     "+v8/include",
   ],
+  "v8_wasm_env_unittest\\.cc": [
+    "+gin",
+  ],
 }

@@ -34,6 +34,7 @@ uint32_t cobalt_runtime_take(WasmEnv& env,
                              uint32_t capacity);
 
 // Exports: the engine's export binding defines these.
+uint32_t cobalt_runtime_abi_version(WasmEnv& env);
 void cobalt_runtime_run_v(WasmEnv& env, uint32_t id);
 void cobalt_runtime_run_vi(WasmEnv& env, uint32_t id, uint32_t a0);
 void cobalt_runtime_run_vii(WasmEnv& env,

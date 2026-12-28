@@ -35,6 +35,12 @@
 
 namespace cobalt::wasm::raw {
 
+// cobalt_runtime_abi_version: [] -> [i32]
+uint32_t cobalt_runtime_abi_version(WasmEnv& env) {
+  V8WasmEnv::ExportCall call_(env, V8Export::cobalt_runtime_abi_version);
+  return call_.RunI32({});
+}
+
 // cobalt_runtime_run_v: [i32] -> []
 void cobalt_runtime_run_v(WasmEnv& env, uint32_t id) {
   V8WasmEnv::ExportCall call_(env, V8Export::cobalt_runtime_run_v);

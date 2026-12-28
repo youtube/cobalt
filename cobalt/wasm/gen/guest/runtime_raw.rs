@@ -18,6 +18,7 @@
 //! To change this file, change the IDL file and run
 //! cobalt/wasm/tools/regen.py.
 
+use crate::runtime;
 use crate::runtime_glue;
 
 // Imports: the Wasm imports of the guest module.
@@ -27,8 +28,13 @@ unsafe extern "C" {
     pub(crate) fn cobalt_runtime_take(dst: u32, size: u32, capacity: u32) -> u32;
 }
 
-// Exports: the Wasm exports of the guest module. These are the run functions
-// (R13.6).
+// Exports: the Wasm exports of the guest module. These are the ABI version
+// (R4.27) and the run functions (R13.6).
+#[unsafe(no_mangle)]
+pub extern "C" fn cobalt_runtime_abi_version() -> u32 {
+    runtime::COBALT_RUNTIME_ABI_VERSION_MAJOR << 16 | runtime::COBALT_RUNTIME_ABI_VERSION_MINOR
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cobalt_runtime_run_v(id: u32) {
     runtime_glue::cobalt_runtime_run_v(id)

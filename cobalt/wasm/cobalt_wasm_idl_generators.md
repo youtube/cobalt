@@ -412,6 +412,7 @@ Chapter 3 of the engine binding document defines the binding description: its me
         {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size", "capacity"]}
       ],
       "exports": [
+        {"name": "cobalt_runtime_abi_version", "raw_function": "cobalt_runtime_abi_version", "params": [], "results": ["i32"], "raw_params": []},
         {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
         ...
 ```
@@ -514,7 +515,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 
 Its fast function, in the same file, gets the env in the same way, and calls the raw function. The slow function of `cobalt_player.get_info` has the parameter `info` of the binding description next to its own `info_`: a name that the generator adds ends in an underscore, and no name of the description does (G11.3).
 
-No export of the source tree has a result: `cobalt/wasm/gen/v8/v8_export_binding.cc` has the run functions only. This raw function is from the `v8_export_binding.cc` that the generator writes when `app` (10.2 of the specification) is among the IDL files:
+The only export of the source tree with a result is `cobalt_runtime_abi_version`, which has no parameter. This raw function is from the `v8_export_binding.cc` that the generator writes when `app` (10.2 of the specification) is among the IDL files:
 
 ```cpp
 // cobalt_app_on_deep_link: [i32] -> [i32]
@@ -560,7 +561,7 @@ The tests of the two emitters have the whole glue of one small interface in thei
 | `zoo/` | `runtime.widl`, `shapes.widl` and `zoo.widl`: the constructs of the IDL that a small example does not have (below) |
 | `wide/` | `runtime.widl` and `wide.widl`: every way in which a 64-bit number can be a member (R16.11) |
 
-The error cases cover 78 rules of the specification, which is every rule that a message of the generator cites, and the one rule of this document that a message cites: G5.7. The rules of chapters 4 to 8 that have no error case are those that an IDL file can't break: rules on how values are passed when the program runs (such as R6.3, R6.10, R6.38, R7.13 to R7.15), rules on what an author means (R6.11, R6.28), and R4.2.
+The error cases cover 79 rules of the specification, which is every rule that a message of the generator cites, and the one rule of this document that a message cites: G5.7. The rules of chapters 4 to 8 that have no error case are those that an IDL file can't break: rules on how values are passed when the program runs (such as R6.3, R6.10, R6.38, R7.13 to R7.15), rules on what an author means (R6.11, R6.28), and R4.2.
 
 Two more error cases are not files of `errors/`: one with a carriage return in a comment, and one that is not UTF-8 (R4.1). The pre-commit hooks of Cobalt would change such files. `rule_cases_test.py` has their bytes in its own code, and writes them into a temporary directory when it runs.
 

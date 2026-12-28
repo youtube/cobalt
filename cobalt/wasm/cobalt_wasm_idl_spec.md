@@ -264,7 +264,7 @@ These names are part of the language. A file uses them without including anythin
 interface runtime {
 
 const uint32_t ABI_VERSION_MAJOR = 0;
-const uint32_t ABI_VERSION_MINOR = 1;
+const uint32_t ABI_VERSION_MINOR = 2;
 
 // The most parameters that a callback passes as Wasm values.
 const uint32_t MAX_CALLBACK_PARAMS = 5;
@@ -281,6 +281,10 @@ const Handle INVALID_HANDLE = 0;
 // payloads there, and 0 if the buffer is for this payload only.
 MODULE_IMPORT bool take(uint32_t dst, uint32_t size, uint32_t capacity);
 
+// The version that the module was built with: ABI_VERSION_MAJOR in the high 16
+// bits and ABI_VERSION_MINOR in the low 16.
+MODULE_EXPORT uint32_t abi_version();
+
 // One run function for each callback signature in use.
 MODULE_EXPORT void run_v(uint32_t id);
 MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);
@@ -290,7 +294,7 @@ MODULE_EXPORT void run_viii(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2);
 }
 ```
 - **R4.20** The IDL files given to the IDL generator MUST declare an interface named `runtime`.
-- **R4.21** `runtime` MUST declare the `uint32_t` constants `ABI_VERSION_MAJOR` and `ABI_VERSION_MINOR`. Together they are the version of the ABI that the IDL files describe. Chapter 9 will define how the version is used.
+- **R4.21** `runtime` MUST declare the `uint32_t` constants `ABI_VERSION_MAJOR` and `ABI_VERSION_MINOR`. Together they are the version of the ABI that the IDL files describe. Each is at most 65,535. Chapter 9 says how the version is used.
 - **R4.22** `runtime` MUST declare the `uint32_t` constant `MAX_CALLBACK_PARAMS`, with a value of at least 1. It is the largest number of parameters that a callback type passes as Wasm values: a callback type with more parameters passes them in the payload (R13.9). A run function MUST NOT have more than that many parameters after `id`.
 - **R4.23** A name declared in `runtime` can be used in every interface without a qualifier (chapter 5). The names are not built in: a file that uses one MUST include the file that declares `runtime`, directly or through another include (4.4).
 - **R4.24** `runtime` MUST declare the import `take`, exactly as shown above. Section 13.4 defines what it does.
@@ -305,9 +309,10 @@ MODULE_EXPORT void run_viii(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2);
 | `d` | `double` |
 
   The names of the parameters after `id` are free. A callback type whose signature has no run function is an error. A run function that no callback type uses is allowed.
-- **R4.26** `runtime` MUST NOT declare any other import or export. It MAY declare constants, enums, structs, typedefs and callback types, as any interface does.
+- **R4.26** `runtime` MUST NOT declare any other import or export than those of R4.24, R4.25 and R4.27. It MAY declare constants, enums, structs, typedefs and callback types, as any interface does.
+- **R4.27** `runtime` MAY declare the export `abi_version`, exactly as shown above. A host that checks the version (R9.3) needs it. The generated guest binding implements it: it returns `ABI_VERSION_MAJOR * 65536 + ABI_VERSION_MINOR`. App code does not see it.
 
-*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
+*Informative.* The file above declares the ABI version 0.2. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
 
 *Informative.* App code never calls `take` and never implements a run function. The generated guest binding does both, and the generated host code calls the run functions. Section 13.2 defines how a callback is run.
 
@@ -753,7 +758,7 @@ An import is a function that the guest module imports and the host implements. T
 *Informative.* When the host binding finds a fault in a call to an import, and on a dead instance, the import returns the zero value of its result type (R15.2, R15.5).
 
 ### 7.2 Exports
-The interfaces of the source tree declare no export, other than the run functions of `runtime` (4.7). From the example `app.widl` (10.2):
+The interfaces of the source tree declare no export, other than `abi_version` and the run functions of `runtime` (4.7). From the example `app.widl` (10.2):
 ```c
 MODULE_EXPORT void on_suspend(bool will_resume);
 MODULE_EXPORT bool on_deep_link(string url);
@@ -804,8 +809,10 @@ A callback type is declared as a type (6.11) and needs no marker. The host calls
 - global variables, function bodies and variable-argument lists.
 
 ## 9. Versioning and compatibility
-*Placeholder.* A later revision will define how interfaces change over time, how a guest finds out what a host supports, which exports a guest may leave out, and how the ABI version that `runtime` declares (R4.21) is used. Until then:
+*Placeholder.* A later revision will define how interfaces change over time, how a guest finds out what a host supports, and which exports a guest may leave out. Until then:
 - **R9.1** The host and the guest MUST be built from identical IDL files.
+- **R9.2** A change of the IDL files after which a guest or a host built before it can't work with one built after it MUST raise the ABI version (R4.21).
+- **R9.3** When it instantiates a guest module, the host calls the module's export `abi_version` (R4.27). The instantiation MUST fail if the version is not that of the host, with a message that has both versions, or if the module has no such export.
 
 ## 10. Example files (informative)
 
@@ -850,7 +857,7 @@ MODULE_IMPORT void cancel_timer(Handle timer);
 The file includes `runtime.widl`, which is shown in 4.7. `Handle` is declared there. What `system` does not have is shown with declarations of the other interfaces of the source tree, which are `media.widl`, `drm.widl`, `buffer_store.widl` and `player.widl` in the same directory, and with `app.widl` (10.2).
 
 ### 10.2 `app.widl`
-`app.widl` declares the interface `app`, which is an example for this document and the two others: it is not in the source tree. It shows what no interface of the source tree has: exports other than the run functions of `runtime`, a callback type with a result, and an array of strings. This is the whole file, without its licence header:
+`app.widl` declares the interface `app`, which is an example for this document and the two others: it is not in the source tree. It shows what no interface of the source tree has: exports other than `abi_version` and the run functions of `runtime`, a callback type with a result, and an array of strings. This is the whole file, without its licence header:
 ```c
 #include "cobalt/wasm/idl/runtime.widl"
 
@@ -1071,7 +1078,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 ### 13.1 Named exports
 - **R13.1** Each export declared in an interface is one Wasm function export of the guest module. Its name is `cobalt_<interface>_<name>`: the text `cobalt_`, the name of its interface, an underscore, and the function's declared name. Two exports can't have the same name (R5.14). Its Wasm parameters follow 13.3, and its result R11.9.
 
-*Examples. `app` is the example interface of 10.2: in the source tree only `runtime` declares exports, which are its run functions (4.7).*
+*Examples. `app` is the example interface of 10.2: in the source tree only `runtime` declares exports, which are `abi_version` and its run functions (4.7).*
 
 | Interface | Declaration | Export | Wasm type |
 |---|---|---|---|
@@ -1361,7 +1368,7 @@ Host code uses these names of the support code:
 - **R16.5** Every function of 16.4 and 16.7 has `const WasmEnvPtr& env` as its first parameter. It says which instance the call belongs to. A raw function has `WasmEnv& env` instead (R16.27).
 - **R16.6** A `WasmEnvPtr` is null once its instance is dead (chapter 15) or gone, and it stays null. Host code that needs the instance later keeps a copy of `env`. It MUST NOT keep a `WasmEnv*` or a `WasmEnv&`.
 - **R16.7** A `WasmEnvPtr` MAY be copied, kept and destroyed on any thread. It MUST be dereferenced only on the instance's thread. Passing it to an export's function (16.7) counts as dereferencing it.
-- **R16.8** `take` and the run functions are internal to the binding. For `runtime` the IDL generator writes raw functions only (16.8): `runtime_host.h` has the interface's constants and types, with no function of 16.4 or 16.7, and there is no `runtime_glue.cc`. The support code defines the raw function of `take`, and the engine's export binding defines the raw functions of the run functions (R16.2). Host code does not implement `take` and does not call a run function: it runs a callback by calling `Run` on it (16.6). An enum, a struct or a callback type that `runtime` declares (R4.26) is in `runtime_host.h`, as for any interface. No glue is generated for them in `runtime`: the glue file of each interface that uses the type has what it needs for it (R16.32).
+- **R16.8** `take`, `abi_version` and the run functions are internal to the binding. For `runtime` the IDL generator writes raw functions only (16.8): `runtime_host.h` has the interface's constants and types, with no function of 16.4 or 16.7, and there is no `runtime_glue.cc`. The support code defines the raw function of `take`, and the engine's export binding defines the raw functions of `abi_version` and of the run functions (R16.2). Host code does not implement `take` and does not call a run function: it runs a callback by calling `Run` on it (16.6). An enum, a struct or a callback type that `runtime` declares (R4.26) is in `runtime_host.h`, as for any interface. No glue is generated for them in `runtime`: the glue file of each interface that uses the type has what it needs for it (R16.32).
 
 ### 16.3 Types
 - **R16.9** Each declaration of an interface becomes this in `<interface>_host.h`:
@@ -1611,7 +1618,7 @@ void PlayerErrors::OnPipelineError(const std::string& message) {
 
 *Informative.* The support code gives every string and every array that is not empty its own place in the data part of the payload (`PayloadWriter`, in `payload.h`), so no two pieces of data overlap, which is more than R13.11 asks.
 
-*Example.* No interface of the source tree has an export, other than the run functions of `runtime`. The exports here are `on_suspend` and `on_deep_link` of `app` (10.2). From `app_host.h`, the generated header of `app`:
+*Example.* No interface of the source tree has an export, other than `abi_version` and the run functions of `runtime`. The exports here are `on_suspend` and `on_deep_link` of `app` (10.2). From `app_host.h`, the generated header of `app`:
 ```cpp
 // The host is about to suspend the app. `will_resume` says whether the host
 // expects to resume it.
@@ -1646,9 +1653,9 @@ A raw function has the Wasm values of Part III as its parameters. Raw functions 
 | `f32` | `float` |
 | `f64` | `double` |
 
-  This includes `runtime`: `runtime_raw.h` declares the raw functions of `take` and of the run functions.
+  This includes `runtime`: `runtime_raw.h` declares the raw functions of `take`, of `abi_version` and of the run functions.
 
-  A raw function is called only by generated code, on the instance's thread, and for an instance that is not dead. So it takes the `WasmEnv` itself, and has no check of its own for a dead instance.
+  A raw function is called only by generated code, and that of `abi_version` by the engine layer (R9.3), on the instance's thread, and for an instance that is not dead. So it takes the `WasmEnv` itself, and has no check of its own for a dead instance.
 - **R16.28** A raw parameter has the name of its IDL parameter. Where an IDL parameter `p` becomes two Wasm parameters, they are named:
 
 | IDL parameter | Raw parameters |
@@ -1658,7 +1665,7 @@ A raw function has the Wasm values of Part III as its parameters. Raw functions 
 
   The payload size of an export is named `payload_size`.
 - **R16.29** The raw function of an import is what the engine's import binding (R16.2) calls when the guest calls the import, unless the instance is dead (E5.2 of the engine binding document has the steps). The glue defines it (16.9). The raw function of `take` is the exception: the support code defines it (R16.8).
-- **R16.30** The raw function of an export calls the guest's export with the same Wasm values, and returns its result. The engine's export binding defines it (R16.2), so a program is built with the binding of one engine. The engine layer looks the export up when the guest module is instantiated (R14.6), and the raw function uses what it found. The raw function returns the zero value if the instance dies during the call (R15.3). E6.2 of the engine binding document has its steps. Only generated code calls it: the function of the export (16.7), or, for a run function, the glue function that a callback runs (16.9).
+- **R16.30** The raw function of an export calls the guest's export with the same Wasm values, and returns its result. The engine's export binding defines it (R16.2), so a program is built with the binding of one engine. The engine layer looks the export up when the guest module is instantiated (R14.6), and the raw function uses what it found. The raw function returns the zero value if the instance dies during the call (R15.3). E6.2 of the engine binding document has its steps. Only generated code calls it: the function of the export (16.7), or, for a run function, the glue function that a callback runs (16.9). The exception is `abi_version`, which the engine layer calls (R9.3).
 - **R16.31** For each indirect struct, `<interface>_host.h` declares its *`guest::` struct*: a struct with the same name, in the namespace `cobalt::wasm::guest`, with the layout of Part III. It is declared where the IDL file declares the struct, after the struct that host code fills (R16.9), which has the comments of the IDL file. A field has the type that R16.10 gives for the guest's memory, with `alignas(8)` where R16.11 has it. The header checks at compile time the size and the alignment of the struct, and the offset of every field, as R16.11 says for a plain struct. Host code of an import reads the struct in place, in the guest's memory (R16.13), and the glue of an export or a callback writes it in a payload (R16.41). A plain struct needs no `guest::` struct: its generated struct already has the layout of Part III (R16.11). Each `guest::` struct is in a `namespace guest { … }` of its own.
 
 *Informative.* Who defines each raw function, and who calls it:
@@ -1687,7 +1694,7 @@ void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer);
 ```
 A `*` value and a callback are one `uint32_t` each: an address and an id. `Handle` and `bool` are `uint32_t` too, because a raw function uses Wasm types only. A raw header has no struct, and names no type of an interface.
 
-The raw headers of the same directory have the other kinds. In `drm_raw.h`, a `string` is two raw parameters, `key_system` and `key_system_len` of `cobalt_drm_create_system`, and a buffer is two, `metrics` and `metrics_count` of `cobalt_drm_get_metrics`. In `player_raw.h`, `cobalt_player_seek` has a `uint64_t` for an `i64`, and `cobalt_player_set_volume` has a `double` for an `f64`. `runtime_raw.h` declares the raw functions of `take` and of the four run functions of `runtime.widl` (4.7).
+The raw headers of the same directory have the other kinds. In `drm_raw.h`, a `string` is two raw parameters, `key_system` and `key_system_len` of `cobalt_drm_create_system`, and a buffer is two, `metrics` and `metrics_count` of `cobalt_drm_get_metrics`. In `player_raw.h`, `cobalt_player_seek` has a `uint64_t` for an `i64`, and `cobalt_player_set_volume` has a `double` for an `f64`. `runtime_raw.h` declares the raw functions of `take`, of `abi_version` and of the four run functions of `runtime.widl` (4.7).
 
 The raw functions of exports are those of `app` (10.2), in its `app_raw.h`. `on_suspend` passes its parameter as a Wasm value: `void cobalt_app_on_suspend(WasmEnv& env, uint32_t will_resume);`. The string of `on_deep_link` is in the payload, so its raw function has one parameter after `env`, `payload_size` (R16.28): `uint32_t cobalt_app_on_deep_link(WasmEnv& env, uint32_t payload_size);`. `ReadyCallback` of `app` has a result, and it runs through the run function `run_i`. The `runtime` of 10.2 declares `run_i`, and the `runtime` of the source tree does not: the `runtime_raw.h` of 10.2 has one more line, `uint32_t cobalt_runtime_run_i(WasmEnv& env, uint32_t id);`.
 
@@ -2513,9 +2520,9 @@ The other types of parameters are in these functions. In the same file, `cobalt_
   A typedef is written as its generated alias, where it has one (R17.8): a parameter of the type `Handle` is `CobaltRuntimeHandle`. A lifetime is not written in a parameter: `ARRAY(string)` is `&[&str]`, and an array of an indirect struct `S` is `&[S<'_>]`. The result is `()`, or the Rust type of the IDL result.
 - **R17.22** For each interface that declares exports, other than `runtime`, `<interface>_glue.rs` defines a macro, `cobalt_<interface>_exports!`, with `#[macro_export]`, and `<interface>.rs` makes it public: `pub use crate::cobalt_<interface>_exports;`. The app implements the trait for a type of its own, and invokes the macro once with that type. The macro connects the trait's functions of that type to the Wasm exports of the interface (R13.1), which are always defined (R17.26, R17.37). The app MUST invoke the macro of every interface in the binding crate that has exports: a guest module in which one is not invoked can't be instantiated.
 - **R17.23** The `&str`, slice, array and struct arguments, and what they refer to, are valid only during the call (R7.13).
-- **R17.24** `take` and the run functions are internal to the binding. The generated files of `runtime` define the run functions (R17.41), and the support code calls `take` (4.7). App code does neither: `runtime.rs` has the interface's constants and types, and no function.
+- **R17.24** `take`, `abi_version` and the run functions are internal to the binding. The generated files of `runtime` define `abi_version` and the run functions (R17.41), and the support code calls `take` (4.7). App code does neither: `runtime.rs` has the interface's constants and types, and no function.
 
-*Example.* No interface of the source tree declares an export other than the run functions of `runtime`, so the example is `app` (10.2). The trait, from `app.rs`, the generated API of `app`:
+*Example.* No interface of the source tree declares an export other than `abi_version` and the run functions of `runtime`, so the example is `app` (10.2). The trait, from `app.rs`, the generated API of `app`:
 ```rust
 pub trait CobaltAppExports {
     // The host is about to suspend the app. `will_resume` says whether the host
@@ -2558,7 +2565,7 @@ fn start_timer() -> (CobaltRuntimeHandle, CobaltSystemTimerCallback) {
 | `f32` | `f32` |
 | `f64` | `f64` |
 
-- **R17.26** For each export, and for each run function of `runtime`, `<interface>_raw.rs` defines the Wasm export (R13.1): a `#[unsafe(no_mangle)] pub extern "C"` function with the export's generated name, the Wasm parameters of R13.9, with the names of R16.28, and the Wasm result. Its body is one call of the glue function of the same name (R17.36, R17.41). The Wasm exports are defined whether or not the app invokes the macro of R17.22, so a guest module that has the binding exports every export of the IDL files (R14.4).
+- **R17.26** For each export, and for each run function of `runtime`, `<interface>_raw.rs` defines the Wasm export (R13.1): a `#[unsafe(no_mangle)] pub extern "C"` function with the export's generated name, the Wasm parameters of R13.9, with the names of R16.28, and the Wasm result. Its body is one call of the glue function of the same name (R17.36, R17.41), but for `abi_version`, whose body is the version itself (R4.27). The Wasm exports are defined whether or not the app invokes the macro of R17.22, so a guest module that has the binding exports every export of the IDL files (R14.4).
 - **R17.27** For each struct of the interface, plain or indirect, `<interface>_raw.rs` has an unnamed `const` block that checks, with the numbers that the IDL generator computes from Part III: the size and the alignment of the struct; the offset of each field; and, with `assert_slice_layout::<S>(&[])`, that a `&[S]` is an address and then a count (R17.31). For each enum `E` it has `assert_slice_layout::<E>(&[])`. For each type `T` that an `OPTIONAL` of the interface names, in a field or in a parameter, it has `const _: () = assert_option_layout::<T>();`, which checks that an `Option<&T>` is one address (R17.31): each type once, in the order in which the IDL file first names it so, also if another interface declares it. A check that fails stops the build.
 
 *Informative.* The size and the alignment alone would not find two fields of the same size in the wrong order. The checks add nothing to the guest module: the compiler evaluates them and keeps no code for them.
@@ -2816,7 +2823,7 @@ The struct itself is in `drm.rs`, and its layout check in `drm_raw.rs`.
 
 - **R17.41** `runtime` has the same three files:
   - `runtime.rs` has the constants and types of the interface, and no function (R17.24).
-  - `runtime_raw.rs` has the declaration of the Wasm import `take`, which only the support code calls, and the definition of each run function that `runtime` declares (R4.25), as a Wasm export (R17.26). For a struct or an enum that `runtime` declares (R4.26), it also has the layout checks that the raw file of any interface has (R17.27).
+  - `runtime_raw.rs` has the declaration of the Wasm import `take`, which only the support code calls, and the definitions of `abi_version` (R4.27) and of each run function that `runtime` declares (R4.25), as Wasm exports (R17.26). For a struct or an enum that `runtime` declares (R4.26), it also has the layout checks that the raw file of any interface has (R17.27).
   - `runtime_glue.rs` has, for each run function `run_<signature>`, a registry of the callbacks of that signature, `pub(crate) static CALLBACKS_<SIGNATURE>: Registry<A, R>`, and the glue function of the run function. `A` is a tuple of the run function's parameters after the id, and `R` is its result, with the Rust types of R17.25; `R` is `()` if it has none. The registry is made with `unsafe { Registry::new(<tag>) }`. The tag is a number that no other registry has: 1 for the first run function that `runtime` declares, 2 for the second, and so on. The support code tells by the tag which signature a callback has, and so which type its closure has. The glue function is one call of the registry's `run`, with the id and a tuple of the other parameters. If the id is not in use for that signature, `run` does nothing and returns the zero value (R13.8, R17.39). For a callback type that `runtime` declares (R4.26), it also has what the glue file of any interface has (R17.28): the glue of the callback type.
 
 *Example.* The registries of `runtime` (4.7) and the glue function of one run function, from `cobalt/wasm/gen/guest/runtime_glue.rs`:
@@ -2837,7 +2844,7 @@ pub(crate) fn cobalt_runtime_run_v(id: u32) {
     CALLBACKS_V.run(id, ())
 }
 ```
-`runtime_raw.rs` there declares `cobalt_runtime_take`, and defines the four Wasm exports, each as one call of its glue function, such as `runtime_glue::cobalt_runtime_run_v(id)`. `runtime.rs` has the constants of `runtime` and the alias `CobaltRuntimeHandle`. A run function with a result is `run_i`, which the `runtime` of 10.2 declares for `app`, and the one of the source tree does not. For it, `runtime_glue.rs` has a registry whose second type is `u32`, and a glue function that returns the result of `run`. Here `run_i` is declared after the other four, so its tag is 5:
+`runtime_raw.rs` there declares `cobalt_runtime_take`, and defines the Wasm exports: `cobalt_runtime_abi_version`, and the four run functions, each as one call of its glue function, such as `runtime_glue::cobalt_runtime_run_v(id)`. `runtime.rs` has the constants of `runtime` and the alias `CobaltRuntimeHandle`. A run function with a result is `run_i`, which the `runtime` of 10.2 declares for `app`, and the one of the source tree does not. For it, `runtime_glue.rs` has a registry whose second type is `u32`, and a glue function that returns the result of `run`. Here `run_i` is declared after the other four, so its tag is 5:
 ```rust
 pub(crate) static CALLBACKS_I: Registry<(), u32> = unsafe { Registry::new(5) };
 // ...

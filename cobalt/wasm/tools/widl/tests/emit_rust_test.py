@@ -596,6 +596,31 @@ class RustCallbacksEnumsAndRuntimeTest(unittest.TestCase):
         'pub(crate) static CALLBACKS_II: Registry<(u32,), u32> = '
         'unsafe { Registry::new(2) };', rt_glue)
 
+  def test_abi_version_r4_27(self):
+    rt = ('interface runtime {\n'
+          'const uint32_t ABI_VERSION_MAJOR = 1;\n'
+          'const uint32_t ABI_VERSION_MINOR = 3;\n'
+          'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
+          'MODULE_EXPORT uint32_t abi_version();\n'
+          'MODULE_EXPORT void run_v(uint32_t id);\n'
+          '}\n')
+    mod, rep = testing_util.analyze_idl(
+        '#include "runtime.widl"\ninterface demo {\n}\n', runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    rs = emit_rust.RustEmitter(mod, ('callbacks', 'payload', 'wire')).files()
+    # The binding implements it, so there is nothing for it in the glue.
+    self.assertIn(
+        'pub extern "C" fn cobalt_runtime_abi_version() -> u32 {\n'
+        'runtime::COBALT_RUNTIME_ABI_VERSION_MAJOR << 16 | '
+        'runtime::COBALT_RUNTIME_ABI_VERSION_MINOR\n}\n', rs['runtime_raw.rs'])
+    self.assertNotIn('abi_version', rs['runtime_glue.rs'])
+    # It has no registry, and takes no tag from the run functions.
+    self.assertIn(
+        'pub(crate) static CALLBACKS_V: Registry<(), ()> = '
+        'unsafe { Registry::new(1) };', rs['runtime_glue.rs'])
+
   def test_constants_comments_no_alignas_and_testdata(self):
     idl = ('// Interface doc.\n'
            'interface demo {\n'

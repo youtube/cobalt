@@ -9,6 +9,7 @@
         {"name": "take", "raw_function": "cobalt_runtime_take", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["dst", "size", "capacity"]}
       ],
       "exports": [
+        {"name": "cobalt_runtime_abi_version", "raw_function": "cobalt_runtime_abi_version", "params": [], "results": ["i32"], "raw_params": []},
         {"name": "cobalt_runtime_run_v", "raw_function": "cobalt_runtime_run_v", "params": ["i32"], "results": [], "raw_params": ["id"]},
         {"name": "cobalt_runtime_run_vi", "raw_function": "cobalt_runtime_run_vi", "params": ["i32", "i32"], "results": [], "raw_params": ["id", "a0"]},
         {"name": "cobalt_runtime_run_vii", "raw_function": "cobalt_runtime_run_vii", "params": ["i32", "i32", "i32"], "results": [], "raw_params": ["id", "a0", "a1"]},
