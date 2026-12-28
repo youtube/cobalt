@@ -444,6 +444,7 @@ public class CobaltActivityTest {
     Map<String, String> switches = new HashMap<>();
     CobaltActivity activity = createActivityWithSwitches(switches);
 
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
     activity.setupStartupGuard();
 
     org.junit.Assert.assertTrue(
@@ -464,6 +465,7 @@ public class CobaltActivityTest {
     JavaSwitches.setOverrideForTesting(true);
     CobaltActivity activity = createActivityWithSwitches(switches);
 
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
     activity.setupStartupGuard();
 
     org.junit.Assert.assertTrue(
@@ -483,6 +485,7 @@ public class CobaltActivityTest {
     switches.put(JavaSwitches.STARTUP_GUARD_INTERVAL_IN_SECONDS, "invalid");
     CobaltActivity activity = createActivityWithSwitches(switches);
 
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
     activity.setupStartupGuard();
 
     org.junit.Assert.assertTrue(
@@ -505,6 +508,7 @@ public class CobaltActivityTest {
     JavaSwitches.setOverrideForTesting(false);
     CobaltActivity activity = createActivityWithSwitches(switches);
 
+    ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
     activity.setupStartupGuard();
 
     org.junit.Assert.assertTrue(
