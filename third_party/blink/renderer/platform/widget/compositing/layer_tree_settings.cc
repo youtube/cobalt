@@ -769,6 +769,17 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       gpu_skewport_target_time_overridden = gpu_value > 0.0;
     }
   }
+  // Blink cannot depend on //content's switches::kSingleProcess; Cobalt
+  // platforms add this switch by default, so this check guards multi-process
+  // dev/test launches against engaging in-process quad/image registries.
+  const bool cobalt_direct_tiling =
+      cmd.HasSwitch("single-process") &&
+      base::FeatureList::IsEnabled(base::features::kCobaltDirectTiling);
+  const bool cobalt_direct_async_images =
+      cobalt_direct_tiling &&
+      base::FeatureList::IsEnabled(
+          base::features::kCobaltDirectTilingAsyncImageDecode);
+
   // When `kCobaltAnimationTileLookahead` is enabled, reuse Chromium's skewport
   // extrapolation (0.3s, unless already overridden to a positive value via
   // `kCobaltSkewportTargetTime`) and scale
@@ -776,7 +787,8 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
   // of screen height (e.g. 432 px = 40% at 1080p, 864 px at 4K). Keeping this
   // gated here leaves `kCobaltSkewportTargetTime` at 0.0s whenever
   // `kCobaltAnimationTileLookahead` is disabled via Finch.
-  if (base::FeatureList::IsEnabled(
+  if (!cobalt_direct_tiling &&
+      base::FeatureList::IsEnabled(
           base::features::kCobaltAnimationTileLookahead)) {
     constexpr float kLookaheadSkewportTargetTimeSeconds = 0.3f;
     if (!skewport_target_time_overridden) {
@@ -807,6 +819,64 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
       settings.tiling_interest_area_padding =
           std::max(settings.tiling_interest_area_padding, min_interest_padding);
     }
+  }
+
+  if (cobalt_direct_tiling) {
+    // Zero both skewport target times explicitly so direct tiling disables
+    // offscreen skewport pre-rastering consistently across RDK/Linux and
+    // Android (where kCobaltSkewportTargetTime defaults off).
+    settings.skewport_target_time_in_seconds = 0.0f;
+    settings.gpu_rasterization_skewport_target_time_in_seconds = 0.0f;
+
+    // Disabling low-res tiling only changes behavior on Android (other
+    // platforms already default false) and runs after the
+    // --enable-low-res-tiling switch handling above, overriding it when
+    // enabled. Exposed as a Finch param so Android experiments can isolate
+    // low-res tiling from direct picture quads.
+    if (base::features::kCobaltDirectTilingDisableLowResTiling.Get()) {
+      settings.create_low_res_tiling = false;
+    }
+
+    // Hold visible layers in single-visible TileDrawQuad textures across active
+    // tree animations and navigation bursts (default 400 ms) when no unoccluded
+    // video layer is visible, and render static layers directly via
+    // PictureDrawQuad when GPU-rasterized (falling back to normal tiling when
+    // GPU rasterization is unavailable or the layer uses PaintWorklets).
+    const int holdoff_ms =
+        std::max(0, base::features::kCobaltDirectTilingHoldoffMs.Get());
+    settings.direct_picture_quad_cache_holdoff = base::Milliseconds(holdoff_ms);
+    settings.single_tile_visible_interest_area = true;
+    settings.single_tile_visible_only = true;
+    settings.use_direct_picture_quads_when_static = true;
+  }
+  if (cobalt_direct_async_images) {
+    // Checker images >= min_image_bytes_to_checker (default 128 kB, such as
+    // >= 320x180 and 640x360 shelf video thumbnails, while keeping <= 176x176
+    // channel avatars and UI icons synchronous). When max_workers is 0
+    // (default), cap concurrent image decode workers to half the CPU cores
+    // clamped to [1, kMaxConcurrentCobaltImageDecodes]. On 1-3 core devices
+    // (or when max_workers == 1), the cap is 1, leaving
+    // allow_parallel_image_worker_tasks inert in TileManager so only the async
+    // checkering policy applies.
+    const int min_bytes_to_checker = std::max(
+        0, base::features::kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker
+               .Get());
+    constexpr int kMaxWorkers =
+        static_cast<int>(cc::kMaxConcurrentCobaltImageDecodes);
+    const int requested_workers =
+        base::features::kCobaltDirectTilingAsyncImageDecodeMaxWorkers.Get();
+    const int effective_workers =
+        requested_workers > 0
+            ? std::clamp(requested_workers, 1, kMaxWorkers)
+            : std::clamp(base::SysInfo::NumberOfProcessors() / 2, 1,
+                         kMaxWorkers);
+    settings.min_image_bytes_to_checker =
+        static_cast<size_t>(min_bytes_to_checker);
+    settings.only_checker_images_with_gpu_raster = true;
+    settings.checker_images_without_async_hint = true;
+    settings.allow_parallel_image_worker_tasks = true;
+    settings.max_concurrent_image_decodes =
+        static_cast<size_t>(effective_workers);
   }
 #endif
 

@@ -1,0 +1,16 @@
+// R6.50: the type in an OPTIONAL is a struct or a fixed-size array. A scalar
+// type is neither, and a typedef of one is not either.
+// expect: 11: error: [R6.50]
+// expect: 12: error: [R6.50]
+// expect: 13: error: [R6.50]
+// expect: 14: error: [R6.50]
+// expect: 15: error: [R6.50]
+interface r6_50_optional_of_scalar {
+enum Mode { A = 0 };
+typedef uint32_t Count;
+struct S1 { OPTIONAL(int32_t) a; };
+struct S2 { OPTIONAL(bool) a; };
+struct S3 { OPTIONAL(double) a; };
+struct S4 { OPTIONAL(Mode) a; };
+struct S5 { OPTIONAL(Count) a; };
+}

@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.21]
+interface r6_21_fixed_array_of_optional {
+struct Box { int32_t x; };
+struct Bad { ARRAY(OPTIONAL(Box), 2) boxes; };
+}

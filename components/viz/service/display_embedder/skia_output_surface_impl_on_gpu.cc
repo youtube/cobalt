@@ -1888,6 +1888,15 @@ void SkiaOutputSurfaceImplOnGpu::SetFrameRate(
     presenter_->SetFrameRate(frame_rate);
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+void SkiaOutputSurfaceImplOnGpu::SetNominalVSyncInterval(
+    base::TimeDelta interval) {
+  if (output_device_) {
+    output_device_->SetNominalVSyncInterval(interval);
+  }
+}
+#endif  // BUILDFLAG(IS_COBALT)
 #endif
 
 void SkiaOutputSurfaceImplOnGpu::SetCapabilitiesForTesting(

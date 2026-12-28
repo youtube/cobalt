@@ -1,0 +1,319 @@
+// Copyright 2026 The Cobalt Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "cobalt/wasm/idl/runtime.widl"
+
+// Shared media types and device capability queries, following
+// starboard/media.h.
+interface media {
+
+// Sentinel for an unknown video resolution dimension.
+const int32_t VIDEO_RESOLUTION_DIMENSION_INVALID = 0;
+
+// Sentinel for unknown video bits per pixel.
+const int32_t BITS_PER_PIXEL_INVALID = 0;
+
+// Media elementary stream types.
+enum Type {
+  AUDIO = 0,
+  VIDEO = 1,
+};
+
+// Supported video codecs.
+enum VideoCodec {
+  NONE = 0,
+  H264 = 1,
+  H265 = 2,
+  MPEG2 = 3,
+  THEORA = 4,
+  VC1 = 5,
+  AV1 = 6,
+  VP8 = 7,
+  VP9 = 8,
+  AV2 = 9,
+};
+
+// Supported audio codecs.
+enum AudioCodec {
+  NONE = 0,
+  AAC = 1,
+  AC3 = 2,
+  EAC3 = 3,
+  OPUS = 4,
+  VORBIS = 5,
+  MP3 = 6,
+  FLAC = 7,
+  PCM = 8,
+  IAMF = 9,
+};
+
+// Possible audio connector types.
+enum AudioConnector {
+  UNKNOWN = 0,
+  ANALOG = 1,
+  BLUETOOTH = 2,
+  BUILT_IN = 3,
+  HDMI = 4,
+  // Wired remote audio output (e.g., speaker over Ethernet).
+  REMOTE_WIRED = 5,
+  // Wireless remote audio output (e.g., speaker over Wi-Fi).
+  REMOTE_WIRELESS = 6,
+  // Other remote audio output.
+  REMOTE_OTHER = 7,
+  SPDIF = 8,
+  USB = 9,
+};
+
+// Possible audio coding types.
+enum AudioCodingType {
+  NONE = 0,
+  AAC = 1,
+  AC3 = 2,
+  ATRAC = 3,
+  BITSTREAM = 4,
+  DOLBY_DIGITAL_PLUS = 5,
+  DTS = 6,
+  MPEG1 = 7,
+  MPEG2 = 8,
+  MPEG3 = 9,
+  PCM = 10,
+};
+
+// Possible audio sample types.
+enum AudioSampleType {
+  INT16_DEPRECATED = 0,
+  FLOAT32 = 1,
+};
+
+// Possible audio frame storage layouts.
+enum AudioFrameStorageType {
+  // All channels interleaved in one buffer: "L0 R0 L1 R1 ...".
+  INTERLEAVED = 0,
+  // Each channel in its own buffer: "L0 L1 ..." and "R0 R1 ...".
+  PLANAR = 1,
+};
+
+// SMPTE 2086 mastering display color volume. Chromaticities are CIE 1931 in
+// [0, 1]; luminances are in cd/m^2 in [0, 9999.99].
+struct MasteringMetadata {
+  float primary_r_chromaticity_x;
+  float primary_r_chromaticity_y;
+  float primary_g_chromaticity_x;
+  float primary_g_chromaticity_y;
+  float primary_b_chromaticity_x;
+  float primary_b_chromaticity_y;
+  float white_point_chromaticity_x;
+  float white_point_chromaticity_y;
+  float luminance_max;
+  float luminance_min;
+};
+
+// Values 0..255 follow H.264 Table E-3 (Colour Primaries); 1000+ are
+// Chrome-specific.
+enum PrimaryId {
+  RESERVED0 = 0,
+  BT709 = 1,
+  UNSPECIFIED = 2,
+  RESERVED = 3,
+  BT470M = 4,
+  BT470BG = 5,
+  SMPTE170M = 6,
+  SMPTE240M = 7,
+  FILM = 8,
+  BT2020 = 9,
+  SMPTE_ST428_1 = 10,
+  SMPTE_ST431_2 = 11,
+  SMPTE_ST432_1 = 12,
+  UNKNOWN = 1000,
+  XYZ_D50 = 1001,
+  CUSTOM = 1002,
+};
+
+// Values 0..255 follow H.264 Table E-4 (Transfer Characteristics); 1000+ are
+// Chrome-specific.
+enum TransferId {
+  RESERVED0 = 0,
+  BT709 = 1,
+  UNSPECIFIED = 2,
+  RESERVED = 3,
+  GAMMA22 = 4,
+  GAMMA28 = 5,
+  SMPTE170M = 6,
+  SMPTE240M = 7,
+  LINEAR = 8,
+  LOG = 9,
+  LOG_SQRT = 10,
+  IEC61966_2_4 = 11,
+  BT1361_ECG = 12,
+  IEC61966_2_1 = 13,
+  BT2020_10BIT = 14,
+  BT2020_12BIT = 15,
+  SMPTE_ST2084 = 16,
+  SMPTE_ST428_1 = 17,
+  // Hybrid-Log Gamma (HLG).
+  ARIB_STD_B67 = 18,
+  UNKNOWN = 1000,
+  GAMMA24 = 1001,
+  // Decodes SMPTE 2084 into [0, 1] for non-HDR displays.
+  SMPTE_ST2084_NON_HDR = 1002,
+  CUSTOM = 1003,
+};
+
+// Values 0..255 follow H.264 Table E-5 (Matrix Coefficients).
+enum MatrixId {
+  RGB = 0,
+  BT709 = 1,
+  UNSPECIFIED = 2,
+  RESERVED = 3,
+  FCC = 4,
+  BT470BG = 5,
+  SMPTE170M = 6,
+  SMPTE240M = 7,
+  YCGCO = 8,
+  BT2020_NONCONSTANT_LUMINANCE = 9,
+  BT2020_CONSTANT_LUMINANCE = 10,
+  YDZDX = 11,
+  INVALID = 255,
+};
+
+// WebM color value range.
+enum RangeId {
+  // Unspecified or unknown.
+  UNSPECIFIED = 0,
+  // Limited Rec. 709 range (RGB 16..235).
+  LIMITED = 1,
+  // Full range (RGB 0..255).
+  FULL = 2,
+  // Derived from transfer and matrix IDs.
+  DERIVED = 3,
+};
+
+// Color space and HDR metadata (HDR10, WebM/VP9 HDR).
+struct ColorMetadata {
+  // Decoded bits per channel (0 if unspecified).
+  uint32_t bits_per_channel;
+  // Cr/Cb chroma subsampling factors (pixels removed per kept pixel); both
+  // are 1 for 4:2:0.
+  uint32_t chroma_subsampling_horizontal;
+  uint32_t chroma_subsampling_vertical;
+  // Additional Cb-only subsampling on top of chroma_subsampling_*.
+  uint32_t cb_subsampling_horizontal;
+  uint32_t cb_subsampling_vertical;
+  // Chroma siting: 0 = unspecified, 1 = left/top collocated, 2 = half.
+  uint32_t chroma_siting_horizontal;
+  uint32_t chroma_siting_vertical;
+  // SMPTE 2086 mastering display metadata.
+  MasteringMetadata mastering_metadata;
+  // Max content light level and max frame-average light level (cd/m^2).
+  uint32_t max_cll;
+  uint32_t max_fall;
+  // Color space.
+  PrimaryId primaries;
+  TransferId transfer;
+  MatrixId matrix;
+  RangeId range;
+  // Used only when `primaries` is CUSTOM: first three rows of the 4x4
+  // row-major transform matrix (implicit last row is [0, 0, 0, 1]).
+  ARRAY(float, 12) custom_primary_matrix;
+};
+
+// Video stream configuration for a player or decoder.
+struct VideoStreamInfo {
+  VideoCodec codec;
+  // Stream MIME type, or empty if unknown or `codec` is NONE.
+  string mime;
+  // Upper bound on stream parameters in can_play_mime_and_key_system() syntax
+  // (e.g., "width=1920; height=1080; framerate=15;") to let the platform pick
+  // a lighter pipeline. Empty if unknown.
+  string max_video_capabilities;
+  // Frame dimensions in pixels; only changes on key frames.
+  int32_t frame_width;
+  int32_t frame_height;
+  // Updated on frames where it may change (e.g., key frames).
+  ColorMetadata color_metadata;
+};
+
+// Configuration of a single audio output.
+struct AudioConfiguration {
+  // UNKNOWN if unavailable.
+  AudioConnector connector;
+  // Expected output latency in microseconds, or 0 if unknown.
+  int64_t latency;
+  // Audio coding used on this output.
+  AudioCodingType coding_type;
+  // Currently supported channel count; 0 if unknown (assume stereo).
+  int32_t number_of_channels;
+};
+
+// Audio stream configuration for a player or decoder.
+struct AudioStreamInfo {
+  AudioCodec codec;
+  // Stream MIME type, or empty if unknown or `codec` is NONE.
+  string mime;
+  // Channel count (1 = mono, 2 = stereo).
+  uint32_t number_of_channels;
+  uint32_t samples_per_second;
+  // Bit depth (e.g., 8 or 16).
+  uint32_t bits_per_sample;
+  // ISO/IEC 14496-3 section 1.6.2.1 AudioSpecificConfig.
+  ARRAY(uint8_t) audio_specific_config;
+};
+
+// Returns whether `mime` (e.g., "video/mp4; codecs=\"avc1.42001E\"") encrypted
+// with `key_system` (lowercase, e.g., "com.example.somesystem", with optional
+// ';'-separated attributes; empty for clear media) is playable. Also returns
+// true when playability cannot be determined without trying (e.g., no codec
+// specified).
+MODULE_IMPORT bool can_play_mime_and_key_system(string mime,
+                                                string key_system);
+
+// Returns whether a player can switch from `current_mime` to `new_mime`
+// without being recreated.
+MODULE_IMPORT bool can_change_type(string current_mime, string new_mime);
+
+// Returns the number of audio outputs on the device (at least 1).
+MODULE_IMPORT int32_t get_audio_output_count();
+
+// Writes the configuration of audio output `output_index` into
+// `configuration`. Returns false if the index is invalid or unavailable.
+MODULE_IMPORT bool get_audio_configuration(int32_t output_index,
+                                           AudioConfiguration* configuration);
+
+// Returns the allocation granularity in bytes for media buffers, or 0 if
+// buffers are allocated to exact requested sizes.
+MODULE_IMPORT int32_t get_buffer_allocation_unit();
+
+// Returns the audio buffer memory budget (in bytes) before eviction begins.
+MODULE_IMPORT int32_t get_audio_buffer_budget();
+
+// Returns the buffered duration threshold (in microseconds) above which source
+// buffers evict data.
+MODULE_IMPORT int64_t get_buffer_garbage_collection_duration_threshold();
+
+// Returns the media buffer memory (in bytes) pre-allocated at startup (may be
+// 0).
+MODULE_IMPORT int32_t get_initial_buffer_capacity();
+
+// Returns whether the media buffer pool is allocated on demand and released
+// when no buffers are in use.
+MODULE_IMPORT bool is_buffer_pool_allocate_on_demand();
+
+// Returns the video buffer memory budget (in bytes) before eviction begins for
+// the given codec, resolution, and `bits_per_pixel` (higher for HDR).
+MODULE_IMPORT int32_t get_video_buffer_budget(VideoCodec codec,
+                                              int32_t resolution_width,
+                                              int32_t resolution_height,
+                                              int32_t bits_per_pixel);
+
+}

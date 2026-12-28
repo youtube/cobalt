@@ -1,0 +1,5 @@
+// A string that is empty says that there is none.
+// expect: 4: error: [R6.50]
+interface r6_50_optional_of_string {
+MODULE_IMPORT void f(OPTIONAL(string) s);
+}

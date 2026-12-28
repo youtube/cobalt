@@ -1,0 +1,10 @@
+// R5.18: the loops of the DCHECKs of an array of plain elements have a
+// variable for each depth of arrays, also of fixed-size ones.
+// expect: 8: error: [R5.18]
+// expect: 9: error: [R5.18]
+interface r5_18_import_enum_loop_depth1 {
+enum Mode { A = 0 };
+typedef ARRAY(Mode, 2) ModePair;
+MODULE_IMPORT void f(ARRAY(ModePair) modes, string e1);
+MODULE_IMPORT void g(ARRAY(ModePair, 2) modes, string e1);
+}

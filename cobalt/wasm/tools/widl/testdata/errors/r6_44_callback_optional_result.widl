@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.44]
+interface r6_44_callback_optional_result {
+struct Box { int32_t x; };
+typedef OPTIONAL(Box) Cb();
+}

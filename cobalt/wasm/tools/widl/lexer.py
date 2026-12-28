@@ -11,9 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The lexer of the IDL: the text of a file as tokens (Appendix A of the
-specification). It keeps the comments, by line, so that the parser can carry
-them into the generated code."""
+"""The lexer of the IDL: the text of a file as tokens
+(cobalt_wasm_idl_spec.md). It keeps the comments, by line, so that the parser
+can carry them into the generated code."""
 
 # Messages are formatted with `%`, as in the other files of the generators.
 # pylint: disable=consider-using-f-string

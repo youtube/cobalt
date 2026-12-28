@@ -1,0 +1,5 @@
+include_rules = [
+  # V8WasmEnv and ABI version constants for CobaltWebAssembly.
+  "+cobalt/wasm/gen/host/runtime_host.h",
+  "+cobalt/wasm/v8/v8_wasm_env.h",
+]

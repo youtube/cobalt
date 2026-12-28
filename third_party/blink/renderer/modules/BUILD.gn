@@ -219,6 +219,7 @@ component("modules") {
       sub_modules += [
         "//third_party/blink/renderer/modules/cobalt/encryptedmedia",
         "//third_party/blink/renderer/modules/cobalt/mediasource",
+        "//third_party/blink/renderer/modules/cobalt/wasm",
       ]
     }
 

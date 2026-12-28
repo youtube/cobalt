@@ -1340,6 +1340,7 @@ if (is_cobalt) {
             [
               "//third_party/blink/renderer/modules/cobalt/encryptedmedia/media_keys_extensions.idl",
               "//third_party/blink/renderer/modules/cobalt/mediasource/source_buffer_extensions.idl",
+              "//third_party/blink/renderer/modules/cobalt/wasm/cobalt_web_assembly.idl",
             ],
             "abspath")
   }

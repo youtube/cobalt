@@ -1,0 +1,9 @@
+#include "runtime.widl"
+// R5.18: the raw function of an import that has a result keeps it in
+// `result_`.
+// expect: 7: error: [R5.18]
+// expect: 8: error: [R5.18]
+interface r5_18_import_fixed_result {
+MODULE_IMPORT bool f1(string result);
+MODULE_IMPORT uint32_t f2(uint32_t* result);
+}

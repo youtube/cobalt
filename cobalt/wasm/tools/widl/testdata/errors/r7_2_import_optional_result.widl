@@ -1,0 +1,5 @@
+// expect: 4: error: [R7.2]
+interface r7_2_import_optional_result {
+struct Box { int32_t x; };
+MODULE_IMPORT OPTIONAL(Box) f();
+}

@@ -230,9 +230,9 @@ class WidlGenCliOptionsAndStatusTest(unittest.TestCase):
       self.assertIn('[R4.12]', err)
       tree = testing_util.collect_tree(ok_out)
       self.assertIn(b'#include "alt/core/wasm_env.h"', tree['cpp/demo_host.h'])
-      self.assertIn(b'#include "alt/core/wire.h"', tree['cpp/demo_raw.h'])
-      self.assertIn(b'#include "alt/core/guest_memory.h"',
-                    tree['cpp/demo_glue.cc'])
+      self.assertIn(b'#include "alt/core/guest.h"', tree['cpp/demo_host.h'])
+      self.assertIn(b'#include "alt/core/wasm_env.h"', tree['cpp/demo_raw.h'])
+      self.assertIn(b'#include "alt/core/wasm_env.h"', tree['cpp/demo_glue.cc'])
       self.assertIn(b'#include "alt/core/payload.h"', tree['cpp/demo_glue.cc'])
       for name, content in tree.items():
         if name.startswith('cpp/'):
@@ -686,12 +686,14 @@ class DeterminismTests(unittest.TestCase):
     glue2 = t2['cpp/z_glue.cc'].decode('utf-8')
     self.assertNotEqual(glue1, glue2)
     for sig in (
-        'bool GuestValue(WasmEnv& env, uint32_t address, CobaltAS1* out)',
-        'bool GuestValue(WasmEnv& env, uint32_t address, CobaltBS2* out)',
         'bool RunCobaltACb1(const WasmEnvPtr& env_, uint32_t id_)',
         'bool RunCobaltBCb2(const WasmEnvPtr& env_, uint32_t id_)',
-        'wire::CobaltAS1 ToWire(Payload& payload, const CobaltAS1& value)',
-        'wire::CobaltBS2 ToWire(Payload& payload, const CobaltBS2& value)',
+        'size_t DataSize(const CobaltAS1& value)',
+        'size_t DataSize(const CobaltBS2& value)',
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltAS1& value)',
+        'void WriteStruct(PayloadWriter& writer, uint32_t address, '
+        'const CobaltBS2& value)',
     ):
       self.assertIn(sig, glue1)
       self.assertIn(sig, glue2)

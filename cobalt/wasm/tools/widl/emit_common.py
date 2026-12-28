@@ -66,12 +66,14 @@ def comment_lines(lines, prefix='// '):
 
 
 def paragraph(text, prefix='// ', width=78):
-  """A sentence or two as comment lines, filled to `width` columns. A
-    reference such as "Part III" is not broken."""
-  text = text.replace('Part ', 'Part\xa0')
-  return [(prefix + line).replace('\xa0', ' ') for line in textwrap.wrap(
-      text, width - len(prefix), break_long_words=False, break_on_hyphens=False)
-         ]
+  """A sentence or two as comment lines, filled to `width` columns."""
+  return [
+      prefix + line for line in textwrap.wrap(
+          text,
+          width - len(prefix),
+          break_long_words=False,
+          break_on_hyphens=False)
+  ]
 
 
 def echo(text, indent=0, width=80):

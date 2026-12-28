@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The Rust emitter: writes the guest binding of Part V of the specification.
+"""The Rust emitter: writes the guest binding (cobalt_wasm_idl_spec.md).
 
 For each interface it writes `<interface>.rs`, `<interface>_raw.rs` and
 `<interface>_glue.rs` (R17.1), and once `lib.rs` (R17.2). The text is not
@@ -35,8 +35,11 @@ _NUMBER = {
     'uint8_t': 'u8',
     'bool': 'bool',
 }
-# The Rust type of a Wasm value in a raw item (R17.26).
+# The Rust type of a Wasm value in a raw item (R17.25).
 _RAW_TYPE = {'i32': 'u32', 'i64': 'u64', 'f32': 'f32', 'f64': 'f64'}
+
+# The width of a line of rustfmt.
+_MAX_WIDTH = 100
 
 
 class _File:
@@ -75,19 +78,23 @@ class _File:
       return '[%s; %d]' % (self.type(t.element, lifetime), t.count)
     if isinstance(t, m.VarArray):
       return '&%s[%s]' % (lifetime, self.type(t.element, lifetime))
+    if isinstance(t, m.Optional):
+      # A reference, or none: one address, which is 0 for none (R17.31).
+      return 'Option<&%s%s>' % (lifetime, self.type(t.inner, lifetime))
     name = self.name(t.decl)
     if isinstance(t, m.StructType) and not t.decl.is_plain:
       name += '<%s>' % (lifetime.strip() or "'_")
     return name
 
   def param_type(self, param):
-    """The Rust type of a parameter of the API (R17.13, R17.22)."""
+    """The Rust type of a parameter of the API (R17.12, R17.21)."""
     t = param.type
     if param.is_star:
       if m.is_var_array(t):
         return '&mut [%s]' % self.type(m.strip(t).element, '')
       return '&mut ' + self.type(t, '')
-    if m.is_scalar(t) or m.is_string(t) or m.is_var_array(t):
+    if (m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
+        m.is_optional(t)):
       return self.type(t, '')
     return '&' + self.type(t, '')
 
@@ -101,7 +108,7 @@ class _File:
                      for param in decl.params)
 
   def closure(self, decl):
-    """The type of the closure of a callback type (R17.17)."""
+    """The type of the closure of a callback type (R17.16)."""
     return 'impl FnMut(%s)%s + \'static' % (', '.join(
         self.param_type(param) for param in decl.params), self.result(decl))
 
@@ -120,7 +127,7 @@ class _File:
     core = []
     crate = []
     for path in sorted(modules):
-      names = sorted(name for name in modules[path] if name)
+      names = sorted((name for name in modules[path] if name), key=_use_order)
       out = core if path.startswith('core::') else crate
       if None in modules[path]:
         out.append('use %s;' % path)
@@ -134,6 +141,14 @@ class _File:
     return '\n'.join(lines + body) + '\n'
 
 
+def _use_order(name):
+  """The order of the names of one `use` line, which is the one of rustfmt:
+    a function or a macro, then a type, then a constant."""
+  if name[0].islower():
+    return (0, name)
+  return (2 if name.isupper() else 1, name)
+
+
 def _raw_params(decl, first=()):
   return ', '.join(
       list(first) +
@@ -145,9 +160,11 @@ def _raw_result(decl):
 
 
 def _to_wasm(expr, t):
-  """A scalar of app code as a Wasm value (R17.36, R17.37)."""
+  """A scalar of app code as a Wasm value (R17.35, R17.36)."""
+  if m.is_enum(t):
+    return expr + '.0'
   name = m.strip(t).name if m.is_prim(t) else None
-  if m.is_enum(t) or name in ('bool', 'int32_t'):
+  if name in ('bool', 'int32_t'):
     return expr + ' as u32'
   if name == 'int64_t':
     return expr + ' as u64'
@@ -155,9 +172,9 @@ def _to_wasm(expr, t):
 
 
 def _from_wasm(file, expr, t):
-  """A Wasm value as a scalar of app code (R17.36, R17.37)."""
+  """A Wasm value as a scalar of app code (R17.35, R17.36)."""
   if m.is_enum(t):
-    return '%s::from_raw(%s)' % (file.name(m.strip(t).decl), expr)
+    return '%s(%s)' % (file.name(m.strip(t).decl), expr)
   name = m.strip(t).name
   if name == 'bool':
     return expr + ' != 0'
@@ -166,10 +183,6 @@ def _from_wasm(file, expr, t):
   if name == 'int64_t':
     return expr + ' as i64'
   return expr
-
-
-def _needs_resolving(t):
-  return m.is_indirect(t)
 
 
 class RustEmitter:
@@ -234,7 +247,7 @@ class RustEmitter:
       ]
     return '\n'.join(lines) + '\n'
 
-  # ---- <interface>.rs: the API (17.3 to 17.6) ----
+  # ---- <interface>.rs: the API ----
 
   def _api(self, interface):
     file = _File(self, interface, interface.name)
@@ -255,7 +268,11 @@ class RustEmitter:
       for decl in interface.imports:
         file.use('crate::' + glue)
         body += [''] + c.comment_lines(decl.doc) + c.echo(decl.text)
+        # `#[inline]`, here and on the glue function: an app crate that is
+        # built without link-time optimization then calls the Wasm import
+        # itself (R17.35).
         body += [
+            '#[inline]',
             'pub fn %s(%s)%s {' %
             (m.function_name(decl), file.params(decl), file.result(decl)),
             '%s::%s(%s)' % (glue, m.function_name(decl), ', '.join(
@@ -304,13 +321,15 @@ class RustEmitter:
       ]
     if decl.kind == 'enum':
       lines = doc + [
-          '#[repr(u32)]', '#[derive(Clone, Copy, PartialEq, Eq, Debug)]',
-          'pub enum %s {' % name
+          '#[repr(transparent)]',
+          '#[derive(Clone, Copy, PartialEq, Eq, Debug)]',
+          'pub struct %s(pub u32);' % name, '',
+          'impl %s {' % name
       ]
       for item in decl.enumerators:
         lines += c.comment_lines(item.doc)
-        lines.append('%s = %d,%s' %
-                     (m.variant_name(item), item.value, self._trailing(item)))
+        lines.append('pub const %s: Self = Self(%d);%s' %
+                     (item.name, item.value, self._trailing(item)))
       return lines + ['}']
     if decl.kind == 'struct':
       lifetime = '' if decl.is_plain else "<'a>"
@@ -339,7 +358,7 @@ class RustEmitter:
       ]
     return []
 
-  # ---- <interface>_raw.rs: the raw ABI (17.7) ----
+  # ---- <interface>_raw.rs: the raw ABI ----
 
   def _raw(self, interface):
     file = _File(self, interface, interface.name + '_raw')
@@ -366,6 +385,16 @@ class RustEmitter:
         body.append('assert!(offset_of!(%s, %s) == %d);' %
                     (name, field.name, field.offset))
       body += ['assert_slice_layout::<%s>(&[]);' % name, '};']
+    if interface.optional_types:
+      file.use('crate::wire', 'assert_option_layout')
+      body.append('')
+      body += c.paragraph(
+          'The types that an OPTIONAL of this interface names: a '
+          'reference to one, or none, is passed as one address '
+          '(`wire.rs`).')
+    for t in interface.optional_types:
+      body.append('const _: () = assert_option_layout::<%s>();' %
+                  file.type(t, ''))
     if enums:
       body.append('')
       body += c.paragraph(
@@ -411,31 +440,15 @@ class RustEmitter:
           '}',
       ]
     return file.text(
-        'Generated from %s. The raw ABI of the interface `%s` (Part '
-        'III): Wasm values and layouts only.' %
-        (self._source(interface), interface.name), body)
+        'Generated from %s. The raw ABI of the interface `%s`: Wasm '
+        'values and layouts only.' % (self._source(interface), interface.name),
+        body)
 
-  # ---- <interface>_glue.rs: the glue (17.8) ----
+  # ---- <interface>_glue.rs: the glue ----
 
   def _glue(self, interface):
     file = _File(self, interface, interface.name + '_glue')
     body = []
-    enums = interface.of_kind('enum')
-    if enums:
-      body += [
-          '', '// ---- Enums: a value that the host sent '
-          '(R17.12) ----'
-      ]
-    for decl in enums:
-      body += [''] + self._from_raw(file, decl)
-    structs = [
-        decl for decl in interface.of_kind('struct') if not decl.is_plain
-    ]
-    if structs:
-      body += ['', '// ---- Indirect structs: resolved in a payload '
-               '----']
-    for decl in structs:
-      body += [''] + self._resolve(file, decl)
     if interface.is_runtime:
       body += self._registries(file, interface)
     callbacks = interface.of_kind('callback type')
@@ -461,87 +474,23 @@ class RustEmitter:
                                      interface.name, interface.name))
     return file.text(comment, body)
 
-  @staticmethod
-  def _from_raw(file, decl):
-    """`from_raw` of an enum (R17.42)."""
-    name = file.name(decl)
-    file.use('crate::panics', 'undeclared_enum_value')
-    lines = ['impl %s {' % name]
-    if not decl.is_checked:
-      lines.append('#[allow(dead_code)]')
-    lines += [
-        'pub(crate) fn from_raw(value_: u32) -> %s {' % name, 'match value_ {'
-    ]
-    for item in decl.enumerators:
-      lines.append('%d => %s::%s,' % (item.value, name, m.variant_name(item)))
-    lines += ['_ => undeclared_enum_value("%s", value_),' % name, '}', '}', '}']
-    return lines
-
-  def _resolve_code(self, file, place, t, payload):
-    """The code that resolves a value in a payload, where it is: `place`
-        is its address (the table of R17.37)."""
-    if m.is_string(t):
-      return 'payload_.resolve_str(%s)' % place
-    if m.is_indirect_struct(t):
-      return '%s::resolve(%s, %s)' % (file.name(
-          m.strip(t).decl), place, payload)
-    element = m.strip(t).element
-    if m.is_plain(element):
-      return 'payload_.resolve_slice(%s)' % place
-    return 'payload_.resolve_slice_with(%s, |payload_, element_| %s)' % (
-        place, self._resolve_code(file, 'element_', element, 'payload_'))
-
-  def _resolve(self, file, decl):
-    """`resolve` of an indirect struct (R17.41)."""
-    file.use('crate::payload', 'Payload')
-    lines = [
-        "impl %s<'_> {" % file.name(decl),
-        '/// Resolves the struct at `at_`, in place.',
-        '///',
-        '/// # Safety',
-        '/// `at_` is in `payload_`, and holds the struct as the host '
-        'wrote it',
-        '/// (R13.11): it is not resolved yet.',
-        '#[allow(dead_code)]',
-        'pub(crate) unsafe fn resolve(at_: *mut Self, payload_: &mut '
-        'Payload) {',
-        "// SAFETY: the caller's condition: each field is in the "
-        'payload.',
-        'unsafe {',
-    ]
-    for field in decl.fields:
-      if _needs_resolving(field.type):
-        lines.append(
-            self._resolve_code(file, '&raw mut (*at_).%s' %
-                               field.name, field.type, 'payload_') + ';')
-    return lines + ['}', '}', '}']
-
   def _take(self, file, decl, what):
-    """Takes the payload of an export or a callback, and resolves its
-        header (R17.37, step 1). Returns the code, and the arguments for the
-        app's function or the closure."""
+    """Takes the payload of an export or a callback, and gets its header,
+        as the host wrote it (R17.36, step 1). Returns the code, and the
+        arguments for the app's function or the closure."""
     file.use('crate::payload', 'Payload')
     members = []
-    resolves = []
     arguments = []
     for param in decl.params:
       t = param.type
-      at = 'header_.' + param.name
-      if m.is_enum(t):
-        member = 'u32'
-        arguments.append(_from_wasm(file, at, t))
-      elif m.is_scalar(t) or m.is_string(t) or m.is_var_array(t):
-        member = file.type(t, "'a ")
-        arguments.append(at)
-      else:
-        member = file.type(t, "'a ")
-        arguments.append('&' + at)
-      members.append('%s: %s,' % (param.name, member))
-      if _needs_resolving(t):
-        resolves.append(
-            self._resolve_code(file, '&raw mut (*at_).%s' %
-                               param.name, t, '&mut payload_') + ';')
-    has_lifetime = any(_needs_resolving(param.type) for param in decl.params)
+      # A scalar, a string, an array and an optional value are passed as
+      # they are, and a struct and a fixed-size array by reference.
+      by_value = (
+          m.is_scalar(t) or m.is_string(t) or m.is_var_array(t) or
+          m.is_optional(t))
+      arguments.append('%sheader_.%s' % ('' if by_value else '&', param.name))
+      members.append('%s: %s,' % (param.name, file.type(t, "'a ")))
+    has_lifetime = any(m.is_indirect(param.type) for param in decl.params)
     header = "Header_<'_>" if has_lifetime else 'Header_'
     lines = [
         '#[repr(C)]',
@@ -551,28 +500,16 @@ class RustEmitter:
     lines.append('const _: () = assert!(size_of::<%s>() == %d && '
                  'align_of::<%s>() == %d);' %
                  (header, decl.header_size, header, decl.header_align))
-    if resolves:
-      lines += [
-          'let mut payload_ = Payload::take(payload_size);',
-          '// SAFETY: `Header_` is the header of this %s (R13.11). '
-          'Each string and' % what,
-          '// array of it is resolved, once, before it is used.',
-          'let header_ = unsafe {',
-          'let at_ = payload_.header_ptr::<%s>();' % header,
-      ]
-      lines += resolves
-      lines += ['payload_.header::<%s>()' % header, '};']
-    else:
-      lines += [
-          'let payload_ = Payload::take(payload_size);',
-          '// SAFETY: `Header_` is the header of this %s (R13.11).' % what,
-          'let header_ = unsafe { payload_.header::<%s>() };' % header,
-      ]
+    lines += [
+        'let payload_ = Payload::take(payload_size);',
+        '// SAFETY: `Header_` is the header of this %s (R13.11).' % what,
+        'let header_ = unsafe { payload_.header::<%s>() };' % header,
+    ]
     return lines, arguments
 
   def _host_call(self, file, decl, function, what):
     """The body of the glue function of an export, or of the function
-        that wraps the closure of a callback (R17.37)."""
+        that wraps the closure of a callback (R17.36)."""
     if decl.has_payload:
       lines, arguments = self._take(file, decl, what)
     else:
@@ -590,7 +527,7 @@ class RustEmitter:
 
   def _callback(self, file, decl):
     """What `new` of a callback type does, and what dropping one does
-        (R17.39)."""
+        (R17.38)."""
     name = file.name(decl)
     file.use('crate::runtime_glue')
     # In `runtime_glue.rs` itself, a registry is named with no path.
@@ -625,7 +562,7 @@ class RustEmitter:
 
   @staticmethod
   def _import(file, decl):
-    """The glue function of an import (R17.36)."""
+    """The glue function of an import (R17.35)."""
     raw = file.interface.name + '_raw'
     file.use('crate::' + raw)
     arguments = []
@@ -648,6 +585,15 @@ class RustEmitter:
         arguments.append(_to_wasm(name, t))
       elif m.is_callback(t):
         arguments.append(name + '.id')
+      elif m.is_optional(t):
+        # The address of the value, or 0 if there is none.
+        rules |= {'R12.4', 'R12.5'}
+        inner = m.strip(t).inner
+        if m.is_fixed_array(inner):
+          address = 'v_.as_ptr() as u32'
+        else:
+          address = 'v_ as *const %s as u32' % file.type(inner, '')
+        arguments.append('%s.map_or(0, |v_| %s)' % (name, address))
       else:
         rules |= {'R12.4', 'R12.5'}
         if m.is_string(t) or m.is_var_array(t):
@@ -659,6 +605,7 @@ class RustEmitter:
     call = 'unsafe { %s::%s(%s) }' % (raw, m.function_name(decl),
                                       ', '.join(arguments))
     lines = c.echo(decl.text)
+    lines.append('#[inline]')
     lines.append('pub(crate) fn %s(%s)%s {' %
                  (m.function_name(decl), file.params(decl), file.result(decl)))
     if rules:
@@ -674,7 +621,7 @@ class RustEmitter:
 
   def _exports(self, file, interface):
     """The glue functions of the exports, the app's functions that they
-        call, and the macro that defines those (R17.37, R17.38)."""
+        call, and the macro that defines those (R17.36, R17.37)."""
     trait = m.exports_trait_name(interface)
     lines = ['']
     lines += c.paragraph(
@@ -728,7 +675,7 @@ class RustEmitter:
   @staticmethod
   def _registries(file, interface):
     """`runtime_glue.rs`: the registries of the callbacks, and the glue
-        functions of the run functions (R17.43)."""
+        functions of the run functions (R17.41)."""
     if not interface.exports:
       return []
     file.use('crate::callbacks', 'Registry')
@@ -736,18 +683,22 @@ class RustEmitter:
     lines += c.paragraph(
         'The callbacks in use, by signature (R13.5). The first type is '
         "a tuple of the run function's parameters after the id, and the "
-        'second is its result.')
+        'second is its result. The number is the tag of the signature, '
+        'which a slot of the table of callbacks holds (callbacks.rs).')
+    lines += c.paragraph('SAFETY: each registry has a tag of its own.')
 
     def registry(decl):
       return 'CALLBACKS_%s' % decl.name[len('run_'):].upper()
 
-    for decl in interface.exports:
+    # The tags are 1, 2 and so on, in the order of the run functions.
+    for tag, decl in enumerate(interface.exports, start=1):
       types = ''.join(
           '%s, ' % _RAW_TYPE[wasm] for wasm, _ in decl.wasm_params[1:])
       lines.append(
-          'pub(crate) static %s: Registry<(%s), %s> = Registry::new();' %
+          'pub(crate) static %s: Registry<(%s), %s> = '
+          'unsafe { Registry::new(%d) };' %
           (registry(decl), types.rstrip(' '),
-           _RAW_TYPE[decl.wasm_results[0]] if decl.wasm_results else '()'))
+           _RAW_TYPE[decl.wasm_results[0]] if decl.wasm_results else '()', tag))
     lines.append('')
     lines += c.paragraph(
         'The run functions (R13.6). An id that is not in use for the '

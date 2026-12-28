@@ -13,7 +13,7 @@ struct Size {
   uint32_t height;
 };
 
-MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size, uint32_t capacity);
 
 MODULE_EXPORT uint32_t run_i(uint32_t id);
 MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);

@@ -1,0 +1,4 @@
+include_rules = [
+  # Conversions between Cobalt Wasm IDL types and Starboard types.
+  "+starboard",
+]

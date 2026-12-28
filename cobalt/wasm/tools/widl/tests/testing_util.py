@@ -54,7 +54,8 @@ def runtime_text(extra_exports='', max_cb=5):
           f'const uint32_t MAX_CALLBACK_PARAMS = {max_cb};\n'
           'typedef ARRAY(uint8_t) Bytes;\n'
           'struct Size { uint32_t width; uint32_t height; };\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           'MODULE_EXPORT uint32_t run_i(uint32_t id);\n'
           'MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);\n'
           f'{extra_exports}'
@@ -79,6 +80,26 @@ BASIC_IDL = (
     'MODULE_EXPORT State on_event(string name, State s, ARRAY(Info) infos);\n'
     'MODULE_EXPORT bool on_tick(uint32_t n);\n'
     '}\n')
+
+# A small interface with every use of `OPTIONAL(T)`: a field, and a parameter
+# of an import, of an export and of a callback type, each with a plain struct,
+# an indirect struct and a fixed-size array.
+OPTIONAL_IDL = ('#include "runtime.widl"\n'
+                'interface demo {\n'
+                'enum Status { USABLE = 0 };\n'
+                'struct Config { Status status; int64_t latency; };\n'
+                'struct KeyInfo { Bytes key_id; Status status; };\n'
+                'typedef ARRAY(float, 12) Matrix;\n'
+                'struct Track { string label; OPTIONAL(KeyInfo) key; '
+                'OPTIONAL(Config) config; OPTIONAL(Matrix) matrix; };\n'
+                'typedef void TrackCallback(uint32_t player, Track track, '
+                'OPTIONAL(Config) config, OPTIONAL(Track) other);\n'
+                'MODULE_IMPORT bool set_track(OPTIONAL(Track) track, '
+                'OPTIONAL(Config) config, OPTIONAL(ARRAY(Status, 2)) pair, '
+                'TrackCallback callback);\n'
+                'MODULE_EXPORT void on_track(OPTIONAL(Track) track, '
+                'OPTIONAL(Matrix) matrix);\n'
+                '}\n')
 
 
 def lex_text(text, name='test.widl'):

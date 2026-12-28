@@ -455,5 +455,78 @@ class ParserSyntaxErrorsAndCommentsTest(unittest.TestCase):
     self.assertEqual(exp_d.doc, ['Export doc.'])
 
 
+class ParserOptionalTypesTest(unittest.TestCase):
+  """R6.49: `OPTIONAL(T)`, as a type is written."""
+
+  def test_optional_types_of_a_field_and_of_a_parameter(self):
+    idl = ('interface demo {\n'
+           '  struct Holder {\n'
+           '    OPTIONAL(other::Box) box;\n'
+           '    OPTIONAL(ARRAY(float, 12)) matrix;\n'
+           '  };\n'
+           '  MODULE_IMPORT void f(OPTIONAL(Holder) holder);\n'
+           '}\n')
+    tree, _ = testing_util.parse_text(idl)
+    holder, function = tree.interfaces[0].decls
+    box = holder.fields[0].type
+    self.assertTrue(box.is_optional)
+    self.assertFalse(box.is_array)
+    self.assertIsNone(box.parts)
+    self.assertEqual(box.optional.parts, ['other', 'Box'])
+    self.assertEqual(holder.fields[0].stars, 0)
+
+    matrix = holder.fields[1].type
+    self.assertTrue(matrix.is_optional)
+    self.assertTrue(matrix.optional.is_array)
+    self.assertEqual(matrix.optional.element.parts, ['float'])
+    self.assertEqual(_expr_tuple(matrix.optional.size), ('num', '12'))
+
+    param = function.params[0]
+    self.assertTrue(param.type.is_optional)
+    self.assertEqual(param.type.optional.parts, ['Holder'])
+    # The echo of the declaration has the type as it is written.
+    self.assertEqual(function.text,
+                     'MODULE_IMPORT void f(OPTIONAL(Holder) holder);')
+    # A type that is a name, or an array, is not optional.
+    self.assertFalse(param.type.optional.is_optional)
+    self.assertFalse(matrix.optional.is_optional)
+
+  def test_optional_is_a_built_in_name(self):
+    self.assertIn('OPTIONAL', parser.BUILTIN_NAMES)
+    self.assertEqual(
+        parser.name_error('OPTIONAL', 'upper', 'a constant'),
+        "'OPTIONAL' is a built-in name: it can't be the name of a constant")
+
+  def test_optional_syntax_errors(self):
+    for idl, rule in (
+        ('interface a { struct S { OPTIONAL Box b; }; }\n', 'R6.49'),
+        ('interface a { struct S { OPTIONAL(Box, 2) b; }; }\n', 'R6.49'),
+        ('interface a { struct S { OPTIONAL(Box b; }; }\n', 'R6.49'),
+        ('interface a { struct S { OPTIONAL(Box*) b; }; }\n', 'R6.36'),
+        ('interface a { struct S { OPTIONAL() b; }; }\n', None),
+    ):
+      with self.assertRaises(SyntaxFailure, msg=idl) as ctx:
+        testing_util.parse_text(idl)
+      self.assertEqual(ctx.exception.diagnostic.rule, rule, idl)
+
+  def test_depth_cap_g5_7_counts_optional_types_too(self):
+    lim = parser.MAX_DEPTH
+    # The analyzer refuses an OPTIONAL in an OPTIONAL (R6.50). The parser
+    # reads it, to the same depth as arrays and parentheses.
+    ok = 'OPTIONAL(' * lim + 'Box' + ')' * lim
+    bad = 'OPTIONAL(' * (lim + 1) + 'Box' + ')' * (lim + 1)
+    mixed_ok = 'OPTIONAL(' + 'ARRAY(' * (lim - 1) + 'Box' + ')' * lim
+    mixed_bad = 'OPTIONAL(' + 'ARRAY(' * lim + 'Box' + ')' * (lim + 1)
+    for ok_idl in (ok, mixed_ok):
+      tree, _ = testing_util.parse_text(
+          f'interface a {{ struct S {{ {ok_idl} b; }}; }}\n')
+      self.assertEqual(len(tree.interfaces), 1)
+    for bad_idl in (bad, mixed_bad):
+      with self.assertRaises(SyntaxFailure) as ctx:
+        testing_util.parse_text(
+            f'interface a {{ struct S {{ {bad_idl} b; }}; }}\n')
+      self.assertEqual(ctx.exception.diagnostic.rule, 'G5.7')
+
+
 if __name__ == '__main__':
   unittest.main()

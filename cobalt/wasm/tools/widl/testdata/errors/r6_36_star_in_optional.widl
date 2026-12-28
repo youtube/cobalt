@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.36]
+interface r6_36_star_in_optional {
+struct Box { int32_t x; };
+MODULE_IMPORT void f(OPTIONAL(Box*) b);
+}

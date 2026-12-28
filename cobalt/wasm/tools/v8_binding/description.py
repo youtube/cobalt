@@ -11,8 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Reads and checks a binding description (chapter 3 of the engine binding
-document; chapter 11 of the generators document).
+"""Reads and checks a binding description (cobalt_wasm_idl_engine_binding.md,
+cobalt_wasm_idl_generators.md).
 
 The binding description is all that an engine generator reads of the IDL.
 This file checks it, and gives its imports and its exports to the code that

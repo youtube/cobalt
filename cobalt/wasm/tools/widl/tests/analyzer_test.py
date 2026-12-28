@@ -529,44 +529,31 @@ class LayoutAndSignatureTests(unittest.TestCase):
     self.assertTrue(demo.symbols['exp_plain_struct'].has_payload)
     self.assertTrue(demo.symbols['exp_fixed_array'].has_payload)
 
-  def test_usage_collection_received_passed_taken_and_checked_enums(self):
+  def test_usage_collection_taken_passed_and_sent(self):
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
-             'enum UnusedEnum { A = 0 };\n'
-             'enum CheckedByRes { B = 0 };\n'
-             'enum CheckedByCb { C = 0 };\n'
+             'enum ImportResult { B = 0 };\n'
+             'enum CallbackParam { C = 0 };\n'
              'struct StructIn { string tag; };\n'
              'struct StructCb { string msg; };\n'
-             'typedef void RemoteCb(CheckedByCb e, StructCb payload);\n'
+             'typedef void RemoteCb(CallbackParam e, StructCb payload);\n'
              '}\n')
     demo = ('#include "other.widl"\n'
             'interface demo {\n'
-            'enum OnlyImportParam { D = 0 };\n'
-            'enum CheckedByExp { E = 0 };\n'
+            'enum ImportParam { D = 0 };\n'
+            'enum ExportParam { E = 0 };\n'
             'typedef void UnusedCb(uint32_t a);\n'
-            'MODULE_IMPORT other::CheckedByRes call(\n'
-            '    OnlyImportParam p, other::StructIn x, other::RemoteCb cb);\n'
-            'MODULE_EXPORT void notify(CheckedByExp e);\n'
+            'MODULE_IMPORT other::ImportResult call(\n'
+            '    ImportParam p, other::StructIn x, other::RemoteCb cb);\n'
+            'MODULE_EXPORT void notify(ExportParam e);\n'
             '}\n')
     mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
-    other_if = mod.interface('other')
     demo_if = mod.interface('demo')
 
-    self.assertFalse(other_if.symbols['UnusedEnum'].is_checked)
-    self.assertTrue(other_if.symbols['CheckedByRes'].is_checked)
-    self.assertTrue(other_if.symbols['CheckedByCb'].is_checked)
-    self.assertFalse(demo_if.symbols['OnlyImportParam'].is_checked)
-    self.assertTrue(demo_if.symbols['CheckedByExp'].is_checked)
-
-    self.assertEqual([d.name for d in demo_if.received_structs], ['StructIn'])
     self.assertEqual([d.name for d in demo_if.taken_callbacks], ['RemoteCb'])
     # `StructCb` is passed to guest via `RemoteCb`, which `demo::call` takes.
     self.assertEqual([d.name for d in demo_if.passed_structs], ['StructCb'])
-
-
-class NameResolutionAndRulesTest(unittest.TestCase):
-  """5.4, 5.5, G5.4, R5.18, R5.19: names, local collisions, give-up cascade."""
 
   def test_enum_scope_and_cross_interface_resolution(self):
     rt = ('interface runtime {\n'
@@ -575,7 +562,8 @@ class NameResolutionAndRulesTest(unittest.TestCase):
           'const uint32_t MAX_CALLBACK_PARAMS = 5;\n'
           'const uint32_t SHARED = 100;\n'
           'enum RtKind { BASE = 7 };\n'
-          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size);\n'
+          'MODULE_IMPORT bool take(uint32_t dst, uint32_t size,\n'
+          '                        uint32_t capacity);\n'
           '}\n')
     other = ('#include "runtime.widl"\n'
              'interface other {\n'
@@ -652,7 +640,6 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     self.assertEqual(
         m.enumerator_name(enum_decl, enum_decl.enumerators[0]),
         'COBALT_VIDEO_PLAYER_STREAM_STATE_H264_4K')
-    self.assertEqual(m.variant_name(enum_decl.enumerators[0]), 'H2644k')
     h264_enum = iface.symbols['H264Config']
     self.assertEqual(m.type_name(h264_enum), 'CobaltVideoPlayerH264Config')
     self.assertEqual(
@@ -697,19 +684,78 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     self.assertEqual([d.rule for d in rep2.diagnostics], ['R5.19'])
 
   def test_r5_18_rejects_colliding_cpp_glue_locals(self):
-    bad_idl = (
-        '#include "runtime.widl"\n'
-        'interface demo {\n'
-        'struct BadWire { ARRAY(string) wire; };\n'
-        'typedef void BadCb(ARRAY(string) id);\n'
-        'MODULE_IMPORT void imp_scope(string import_scope);\n'
-        'MODULE_IMPORT void imp_wire(ARRAY(string) p, uint32_t* p_wire);\n'
-        'MODULE_EXPORT void exp_payload(ARRAY(string) payload);\n'
-        'MODULE_IMPORT void imp_idx(ARRAY(string) i0);\n'
-        '}\n')
+    bad_idl = ('#include "runtime.widl"\n'
+               'interface demo {\n'
+               'enum Mode { A = 0 };\n'
+               'struct BadGuest { ARRAY(string) guest; };\n'
+               'typedef void BadCb(ARRAY(string) header);\n'
+               'MODULE_IMPORT bool imp_result(string result);\n'
+               'MODULE_IMPORT void imp_loop(ARRAY(Mode) modes, string e0);\n'
+               'MODULE_EXPORT void exp_header(ARRAY(string) header);\n'
+               'MODULE_EXPORT void exp_address(\n'
+               '    ARRAY(string) header_address);\n'
+               'MODULE_EXPORT void exp_idx(ARRAY(string) i0);\n'
+               '}\n')
     mod, rep = testing_util.analyze_idl(bad_idl)
     self.assertIsNone(mod)
-    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 6)
+    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'] * 7)
+    # The raw function of an import has one variable for a parameter, and
+    # no loop over an array but for the DCHECKs of plain elements. So the
+    # names that the copy of an array had once are free in an import, and
+    # so are those of the function that read a struct.
+    good_idl = (
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'enum Mode { A = 0 };\n'
+        'typedef ARRAY(string) Row;\n'
+        'struct Note { ARRAY(string) wire; string i0; Mode mode; };\n'
+        'MODULE_IMPORT void imp_wire(ARRAY(string) p, uint32_t* p_wire,\n'
+        '                            string p_data);\n'
+        'MODULE_IMPORT void imp_idx(ARRAY(string) i0, ARRAY(Row) q, Size q1,\n'
+        '                           string i1);\n'
+        'MODULE_IMPORT void imp_notes(ARRAY(Note) notes, string e0,\n'
+        '                             Note guest);\n'
+        'MODULE_IMPORT void imp_out(ARRAY(Mode)* modes, string e0);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(good_idl)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+
+  def test_r5_18_result_local_only_in_the_raw_function_of_an_import(self):
+    # The raw function of an import with a result keeps it in `result_`: a
+    # parameter that gets a variable of that name clashes with it.
+    rt = testing_util.runtime_text(
+        'MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);\n')
+    bad_idl = ('#include "runtime.widl"\n'
+               'interface demo {\n'
+               'MODULE_IMPORT bool imp(uint32_t* result);\n'
+               '}\n')
+    mod, rep = testing_util.analyze_idl(bad_idl, runtime_idl=rt)
+    self.assertIsNone(mod)
+    self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'])
+    # With no result there is no `result_`, and a parameter that gets no
+    # variable never clashes. The function of an export, and the function
+    # that a callback runs, have no variable that is named after a
+    # parameter: WriteParams has them, and its own variables are `header_`
+    # and `header_address_`.
+    # So the names of the variables of those functions are free.
+    good_idl = ('#include "runtime.widl"\n'
+                'interface demo {\n'
+                'typedef void GoodCb(ARRAY(string) result);\n'
+                'typedef uint32_t ResultCb(ARRAY(string) result,\n'
+                '                          ARRAY(string) id);\n'
+                'MODULE_IMPORT void imp(string result, string import_scope);\n'
+                'MODULE_IMPORT bool imp2(uint32_t result);\n'
+                'MODULE_EXPORT void exp(ARRAY(string) result,\n'
+                '                       ARRAY(string) export_scope);\n'
+                'MODULE_EXPORT bool exp2(string result);\n'
+                'MODULE_EXPORT uint32_t exp3(\n'
+                '    ARRAY(string) result, ARRAY(string) instance,\n'
+                '    ARRAY(string) payload, ARRAY(string) params,\n'
+                '    ARRAY(string) size, ARRAY(string) buffer,\n'
+                '    ARRAY(string) writer, ARRAY(string) value);\n'
+                '}\n')
+    mod, rep = testing_util.analyze_idl(good_idl, runtime_idl=rt)
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
 
   def test_give_up_and_no_cascade_on_dependent_declarations_g5_4(self):
     other = ('#include "runtime.widl"\n'
@@ -764,7 +810,6 @@ class NameResolutionAndRulesTest(unittest.TestCase):
     mod, rep = testing_util.analyze_idl('\n'.join(lines) + '\n')
     self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
     demo = mod.interface('demo')
-    self.assertEqual(len(demo.received_structs), 1050 + 29)
     self.assertEqual(len(demo.passed_structs), 29)
 
 
@@ -833,6 +878,178 @@ class ModelCommentsAndEncodingTests(unittest.TestCase):
     mod_cr, rep_cr = testing_util.analyze_idl(cr_idl)
     self.assertIsNone(mod_cr)
     self.assertEqual([d.rule for d in rep_cr.diagnostics], ['R4.1'])
+
+
+class OptionalTypeTests(unittest.TestCase):
+  """6.13, 11.5: optional types in the model."""
+
+  @classmethod
+  def setUpClass(cls):
+    mod, rep = testing_util.analyze_idl(testing_util.OPTIONAL_IDL)
+    assert mod is not None, [d.format() for d in rep.diagnostics]
+    cls.demo = mod.interface('demo')
+
+  def test_an_optional_type_is_one_address_and_makes_its_struct_indirect(self):
+    track = self.demo.symbols['Track']
+    self.assertFalse(track.is_plain)
+    # A pair of 8 bytes, and then three addresses of 4 bytes.
+    self.assertEqual([f.offset for f in track.fields], [0, 8, 12, 16])
+    self.assertEqual((track.size, track.align), (20, 4))
+    key, config, matrix = (f.type for f in track.fields[1:])
+    for t in (key, config, matrix):
+      self.assertTrue(m.is_optional(t))
+      self.assertEqual(m.size_align(t), (4, 4))
+      self.assertTrue(m.is_indirect(t))
+      self.assertFalse(m.is_plain(t))
+      self.assertFalse(m.is_scalar(t))
+      self.assertFalse(m.holds_enum(t))
+    # What it names keeps its kind: an indirect struct, a plain struct that
+    # holds an enum, and a typedef of a fixed-size array.
+    self.assertTrue(m.is_indirect_struct(key.inner))
+    self.assertTrue(m.is_plain(config.inner))
+    self.assertTrue(m.holds_enum(config.inner))
+    self.assertIsInstance(matrix.inner, m.Alias)
+    self.assertTrue(m.is_fixed_array(matrix.inner))
+    # The address has the alignment of an address, whatever it names: a
+    # `Config` is aligned to 8.
+    self.assertEqual(m.size_align(config.inner), (16, 8))
+
+  def test_an_optional_parameter_of_an_import_is_one_i32_r12_2(self):
+    fn = self.demo.symbols['set_track']
+    self.assertEqual(fn.wasm_params, [('i32', 'track'), ('i32', 'config'),
+                                      ('i32', 'pair'), ('i32', 'callback')])
+    self.assertFalse(any(param.is_star for param in fn.params))
+
+  def test_an_optional_parameter_is_passed_in_the_payload_r13_9(self):
+    export = self.demo.symbols['on_track']
+    self.assertTrue(export.has_payload)
+    self.assertEqual(export.wasm_params, [('i32', 'payload_size')])
+    self.assertEqual(export.header_offsets, [0, 4])
+    self.assertEqual((export.header_size, export.header_align), (8, 4))
+
+    callback = self.demo.symbols['TrackCallback']
+    self.assertTrue(callback.has_payload)
+    self.assertEqual(callback.signature, 'vi')
+    # `player`, then a `Track` of 20 bytes in place, then two addresses.
+    self.assertEqual(callback.header_offsets, [0, 4, 24, 28])
+    self.assertEqual((callback.header_size, callback.header_align), (32, 4))
+
+    # One optional parameter is enough, also if it names a plain struct.
+    mod, rep = testing_util.analyze_idl(
+        '#include "runtime.widl"\n'
+        'interface demo {\n'
+        'MODULE_EXPORT void one(uint32_t n, OPTIONAL(Size) size);\n'
+        '}\n')
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    one = mod.interface('demo').symbols['one']
+    self.assertTrue(one.has_payload)
+    self.assertEqual(one.header_offsets, [0, 4])
+
+  def test_usage_collection_through_an_optional_type(self):
+    # The glue of an export or a callback writes an indirect struct that an
+    # OPTIONAL names, and what is inside it.
+    self.assertEqual([d.name for d in self.demo.passed_structs],
+                     ['KeyInfo', 'Track'])
+    # Each type that an OPTIONAL of the interface names, once, in the order
+    # of its first use.
+    names = []
+    for t in self.demo.optional_types:
+      stripped = m.strip(t)
+      if isinstance(stripped, m.FixedArray):
+        names.append((m.strip(stripped.element).decl.name
+                      if not isinstance(m.strip(stripped.element), m.Prim) else
+                      m.strip(stripped.element).name, stripped.count))
+      else:
+        names.append(stripped.decl.name)
+    self.assertEqual(
+        names, ['KeyInfo', 'Config', ('float', 12), 'Track', ('Status', 2)])
+
+  def test_optional_types_are_collected_once_and_per_interface(self):
+    other = ('#include "runtime.widl"\n'
+             'interface other {\n'
+             'struct Box { int32_t x; };\n'
+             'typedef ARRAY(float, 4) Row;\n'
+             '}\n')
+    demo = (
+        '#include "other.widl"\n'
+        'interface demo {\n'
+        'typedef ARRAY(float, 4) Quad;\n'
+        # A typedef, another typedef of the same array, and the array
+        # itself are one type.
+        'struct Holder { OPTIONAL(other::Row) a; OPTIONAL(Quad) b; '
+        'OPTIONAL(ARRAY(float, 4)) c; OPTIONAL(ARRAY(float, 5)) d; };\n'
+        'MODULE_IMPORT void f(OPTIONAL(other::Box) first, '
+        'OPTIONAL(Holder) holder, OPTIONAL(other::Box) again);\n'
+        '}\n')
+    mod, rep = testing_util.analyze_idl(demo, extra_files={'other.widl': other})
+    self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
+    # `other` declares the types, and has no OPTIONAL of its own.
+    self.assertEqual(mod.interface('other').optional_types, [])
+    types = mod.interface('demo').optional_types
+    self.assertEqual(len(types), 4)
+    self.assertEqual([m.strip(t).count for t in types[:2]], [4, 5])
+    self.assertEqual([m.strip(t).decl.name for t in types[2:]],
+                     ['Box', 'Holder'])
+    # An interface that has none has an empty list.
+    self.assertEqual(mod.interface('runtime').optional_types, [])
+
+  def test_where_an_optional_type_cannot_be_written(self):
+    box = 'struct Box { int32_t x; };\n'
+    for body, rule, text in (
+        ('struct Bad { OPTIONAL(int32_t) a; };', 'R6.50',
+         "the type in 'OPTIONAL(...)' is a struct or a fixed-size array"),
+        ('struct Bad { OPTIONAL(string) a; };', 'R6.50',
+         'a string or a variable-length array that is empty says that '
+         'there is none'),
+        ('struct Bad { OPTIONAL(Bytes) a; };', 'R6.50', 'that is empty'),
+        (box + 'struct Bad { OPTIONAL(OPTIONAL(Box)) a; };', 'R6.50',
+         'is a struct or a fixed-size array'),
+        (box + 'struct Bad { ARRAY(OPTIONAL(Box)) a; };', 'R6.21',
+         "the element of an array can't be an optional type"),
+        (box + 'struct Bad { ARRAY(OPTIONAL(Box), 2) a; };', 'R6.21',
+         "the element of an array can't be an optional type"),
+        (box + 'typedef OPTIONAL(Box) Maybe;', 'R6.41', 'an optional type'),
+        (box + 'MODULE_IMPORT void f(OPTIONAL(Box)* b);', 'R6.37',
+         "this type can't have a '*'"),
+        (box + 'MODULE_IMPORT OPTIONAL(Box) f();', 'R7.2',
+         'a result is void or a scalar type'),
+    ):
+      idl = '#include "runtime.widl"\ninterface demo {\n' + body + '\n}\n'
+      mod, rep = testing_util.analyze_idl(idl)
+      self.assertIsNone(mod, body)
+      errors = [d for d in rep.diagnostics if d.severity == 'error']
+      self.assertEqual([d.rule for d in errors], [rule], body)
+      self.assertIn(text, errors[0].message, body)
+
+  def test_r5_18_locals_of_an_optional_parameter(self):
+    head = ('#include "runtime.widl"\n'
+            'interface demo {\n'
+            'enum Mode { A = 0 };\n'
+            'struct Box { Mode mode; };\n'
+            'typedef ARRAY(Mode, 2) Pair;\n')
+    # An import has `p_` for an optional parameter, and the loop variables
+    # of the DCHECKs of a fixed-size array that holds an enum.
+    for body in (
+        'MODULE_IMPORT bool f(OPTIONAL(Box) result);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(Mode, 2)) modes, string e0);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(Pair, 2)) pairs, string e1);',
+    ):
+      mod, rep = testing_util.analyze_idl(head + body + '\n}\n')
+      self.assertIsNone(mod, body)
+      self.assertEqual([d.rule for d in rep.diagnostics], ['R5.18'], body)
+    # No loop for a struct, or for an array that holds no enum. And the
+    # WriteParams and the WriteStruct of an optional value have no variable
+    # of their own.
+    for body in (
+        'MODULE_IMPORT void f(OPTIONAL(Box) first, string e0);',
+        'MODULE_IMPORT void f(OPTIONAL(ARRAY(float, 2)) m, string e0);',
+        'MODULE_EXPORT void g(OPTIONAL(Box) header, OPTIONAL(Box) i0, '
+        'OPTIONAL(Box) header_address);',
+        'struct Held { OPTIONAL(Box) guest; OPTIONAL(Box) i0; };\n'
+        'MODULE_EXPORT void g(Held held);',
+    ):
+      mod, rep = testing_util.analyze_idl(head + body + '\n}\n')
+      self.assertIsNotNone(mod, [d.format() for d in rep.diagnostics])
 
 
 if __name__ == '__main__':
