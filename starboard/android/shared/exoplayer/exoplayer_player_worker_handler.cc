@@ -36,14 +36,14 @@ constexpr char kInvalidBridgeError[] = "Invalid ExoPlayer bridge.";
 }  // namespace
 
 ExoPlayerPlayerWorkerHandler::ExoPlayerPlayerWorkerHandler(
-    const SbPlayerCreationParam* creation_param,
-    SbDecodeTargetGraphicsContextProvider* provider)
+    const PlayerCreationContext& creation_context)
     : JobOwner(kDetached),
       update_job_([this]() { Update(); }),
-      decode_target_graphics_context_provider_(provider),
-      audio_stream_info_(creation_param->audio_stream_info),
-      video_stream_info_(creation_param->video_stream_info) {
-  SB_CHECK_EQ(creation_param->output_mode, kSbPlayerOutputModePunchOut)
+      decode_target_graphics_context_provider_(
+          creation_context.decode_target_graphics_context_provider),
+      audio_stream_info_(creation_context.audio_stream_info),
+      video_stream_info_(creation_context.video_stream_info) {
+  SB_CHECK_EQ(creation_context.output_mode, kSbPlayerOutputModePunchOut)
       << "ExoPlayer only supports punch-out playback.";
 }
 

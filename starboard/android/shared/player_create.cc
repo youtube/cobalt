@@ -34,6 +34,7 @@
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
 #include "starboard/shared/starboard/player/filter/filter_based_player_worker_handler.h"
+#include "starboard/shared/starboard/player/player_creation_context.h"
 #include "starboard/shared/starboard/player/player_internal.h"
 #include "starboard/shared/starboard/player/player_worker.h"
 
@@ -227,22 +228,25 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
     use_exoplayer = false;
   }
 
+  starboard::PlayerPlatformOptions platform_options;
+  platform_options.max_video_input_size =
+      starboard::GetMaxVideoInputSizeForCurrentThread();
+  platform_options.max_video_resolution =
+      starboard::GetMaxVideoResolutionForCurrentThread();
+  platform_options.surface_view = starboard::GetSurfaceViewForCurrentThread();
+  platform_options.experimental_features =
+      starboard::GetExperimentalFeaturesForCurrentThread();
+
+  auto creation_context = starboard::PlayerCreationContext::FromCreationParam(
+      creation_param, provider, std::move(platform_options));
+
   std::unique_ptr<PlayerWorker::Handler> handler;
   if (use_exoplayer) {
-    handler = std::make_unique<ExoPlayerPlayerWorkerHandler>(creation_param,
-                                                             provider);
+    handler = std::make_unique<ExoPlayerPlayerWorkerHandler>(creation_context);
   } else {
-    handler = std::make_unique<FilterBasedPlayerWorkerHandler>(creation_param,
-                                                               provider);
+    handler = std::make_unique<FilterBasedPlayerWorkerHandler>(
+        std::move(creation_context));
   }
-
-  handler->SetMaxVideoInputSize(
-      starboard::GetMaxVideoInputSizeForCurrentThread());
-  handler->SetMaxVideoResolution(
-      starboard::GetMaxVideoResolutionForCurrentThread());
-  handler->SetExperimentalFeatures(
-      starboard::GetExperimentalFeaturesForCurrentThread());
-  handler->SetVideoSurfaceView(starboard::GetSurfaceViewForCurrentThread());
 
   auto player = std::make_unique<starboard::SbPlayerPrivateImpl>(
       audio_codec, video_codec, sample_deallocate_func, decoder_status_func,

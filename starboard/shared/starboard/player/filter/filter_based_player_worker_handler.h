@@ -34,6 +34,7 @@
 #include "starboard/shared/starboard/player/filter/video_renderer_internal.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/player_creation_context.h"
 #include "starboard/shared/starboard/player/player_worker.h"
 
 namespace starboard {
@@ -41,9 +42,8 @@ namespace starboard {
 class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
                                        private JobQueue::JobOwner {
  public:
-  FilterBasedPlayerWorkerHandler(
-      const SbPlayerCreationParam* creation_param,
-      SbDecodeTargetGraphicsContextProvider* provider);
+  explicit FilterBasedPlayerWorkerHandler(
+      PlayerCreationContext creation_context);
 
  private:
   Result<void> Init(JobQueue* job_queue,
@@ -60,11 +60,6 @@ class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
   Result<void> SetPlaybackRate(double playback_rate) override;
   void SetVolume(double volume) override;
   Result<void> SetBounds(const Bounds& bounds) override;
-  void SetMaxVideoInputSize(int max_video_input_size) override;
-  void SetMaxVideoResolution(const std::string& max_video_resolution) override;
-  void SetExperimentalFeatures(
-      const ExperimentalFeatures& experimental_features) override;
-  void SetVideoSurfaceView(void* surface_view) override;
   void Stop() override;
 
   void Update();
@@ -80,6 +75,7 @@ class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
   UpdatePlayerStateCB update_player_state_cb_;
   UpdatePlayerErrorCB update_player_error_cb_;
 
+  const PlayerCreationContext creation_context_;
   SbDrmSystem drm_system_;
 
   const AudioStreamInfo audio_stream_info_;
@@ -118,13 +114,6 @@ class FilterBasedPlayerWorkerHandler : public PlayerWorker::Handler,
   MediaEventTracer audio_preroll_track_;
   MediaEventTracer video_preroll_track_;
 
-  SbPlayerOutputMode output_mode_;
-  int max_video_input_size_;
-  std::string max_video_resolution_;
-  ExperimentalFeatures experimental_features_;
-  void* surface_view_ = nullptr;
-  SbDecodeTargetGraphicsContextProvider*
-      decode_target_graphics_context_provider_;
   const VideoStreamInfo video_stream_info_;
 };
 

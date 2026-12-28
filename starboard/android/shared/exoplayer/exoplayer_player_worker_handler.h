@@ -25,6 +25,7 @@
 #include "starboard/player.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/player_creation_context.h"
 #include "starboard/shared/starboard/player/player_worker.h"
 
 namespace starboard {
@@ -51,8 +52,8 @@ namespace starboard {
 class ExoPlayerPlayerWorkerHandler : public PlayerWorker::Handler,
                                      private JobQueue::JobOwner {
  public:
-  ExoPlayerPlayerWorkerHandler(const SbPlayerCreationParam* creation_param,
-                               SbDecodeTargetGraphicsContextProvider* provider);
+  explicit ExoPlayerPlayerWorkerHandler(
+      const PlayerCreationContext& creation_context);
 
  private:
   Result<void> Init(JobQueue* job_queue,
@@ -69,13 +70,6 @@ class ExoPlayerPlayerWorkerHandler : public PlayerWorker::Handler,
   Result<void> SetPlaybackRate(double playback_rate) override;
   void SetVolume(double volume) override;
   Result<void> SetBounds(const Bounds& bounds) override { return Success(); }
-
-  void SetMaxVideoInputSize(int max_video_input_size) override {}
-  void SetMaxVideoResolution(const std::string& max_video_resolution) override {
-  }
-  void SetVideoSurfaceView(void* surface_view) override {}
-  void SetExperimentalFeatures(
-      const ExperimentalFeatures& experimental_features) override {}
   void Stop() override;
 
   SbDecodeTarget GetCurrentDecodeTarget() override {

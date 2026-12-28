@@ -40,15 +40,12 @@ const int64_t kUpdateIntervalUsec = 200'000;  // 200ms
 }  // namespace
 
 FilterBasedPlayerWorkerHandler::FilterBasedPlayerWorkerHandler(
-    const SbPlayerCreationParam* creation_param,
-    SbDecodeTargetGraphicsContextProvider* provider)
+    PlayerCreationContext creation_context)
     : JobOwner(kDetached),
-      drm_system_(creation_param->drm_system),
-      audio_stream_info_(creation_param->audio_stream_info),
-      output_mode_(creation_param->output_mode),
-      max_video_input_size_(0),
-      decode_target_graphics_context_provider_(provider),
-      video_stream_info_(creation_param->video_stream_info) {
+      creation_context_(std::move(creation_context)),
+      drm_system_(creation_context_.drm_system),
+      audio_stream_info_(creation_context_.audio_stream_info),
+      video_stream_info_(creation_context_.video_stream_info) {
   update_job_ = std::bind(&FilterBasedPlayerWorkerHandler::Update, this);
 }
 
@@ -97,10 +94,13 @@ Result<void> FilterBasedPlayerWorkerHandler::Init(
   }
 
   PlayerComponents::Factory::CreationParameters creation_parameters(
-      audio_stream_info_, video_stream_info_, player_, output_mode_,
-      max_video_input_size_, experimental_features_, surface_view_,
-      decode_target_graphics_context_provider_, job_queue, drm_system_,
-      max_video_resolution_);
+      audio_stream_info_, video_stream_info_, player_,
+      creation_context_.output_mode,
+      creation_context_.platform_options.max_video_input_size,
+      creation_context_.platform_options.experimental_features,
+      creation_context_.platform_options.surface_view,
+      creation_context_.decode_target_graphics_context_provider, job_queue,
+      drm_system_, creation_context_.platform_options.max_video_resolution);
 
   {
     std::lock_guard lock(player_components_existence_mutex_);
@@ -375,32 +375,6 @@ Result<void> FilterBasedPlayerWorkerHandler::SetBounds(const Bounds& bounds) {
   return Success();
 }
 
-void FilterBasedPlayerWorkerHandler::SetMaxVideoInputSize(
-    int max_video_input_size) {
-  SB_LOG(INFO) << "Set max_video_input_size from " << max_video_input_size_
-               << " to " << max_video_input_size;
-  max_video_input_size_ = max_video_input_size;
-}
-
-void FilterBasedPlayerWorkerHandler::SetMaxVideoResolution(
-    const std::string& max_video_resolution) {
-  SB_LOG(INFO) << "Set max_video_resolution from \"" << max_video_resolution_
-               << "\" to \"" << max_video_resolution << "\"";
-  max_video_resolution_ = max_video_resolution;
-}
-
-void FilterBasedPlayerWorkerHandler::SetExperimentalFeatures(
-    const ExperimentalFeatures& experimental_features) {
-  SB_LOG(INFO) << __func__;
-  experimental_features_ = experimental_features;
-}
-
-void FilterBasedPlayerWorkerHandler::SetVideoSurfaceView(void* surface_view) {
-  SB_LOG(INFO) << "Set surface_view from " << surface_view_ << " to "
-               << surface_view;
-  surface_view_ = surface_view;
-}
-
 void FilterBasedPlayerWorkerHandler::Stop() {
   SB_CHECK(BelongsToCurrentThread());
 
@@ -520,7 +494,7 @@ void FilterBasedPlayerWorkerHandler::OnEnded(SbMediaType media_type) {
 }
 
 SbDecodeTarget FilterBasedPlayerWorkerHandler::GetCurrentDecodeTarget() {
-  if (output_mode_ != kSbPlayerOutputModeDecodeToTexture) {
+  if (creation_context_.output_mode != kSbPlayerOutputModeDecodeToTexture) {
     return kSbDecodeTargetInvalid;
   }
   SbDecodeTarget decode_target = kSbDecodeTargetInvalid;

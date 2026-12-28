@@ -29,6 +29,7 @@
 #include "starboard/shared/media_session/playback_state.h"
 #include "starboard/shared/starboard/media/media_support_internal.h"
 #include "starboard/shared/starboard/player/filter/filter_based_player_worker_handler.h"
+#include "starboard/shared/starboard/player/player_creation_context.h"
 #include "starboard/shared/starboard/player/player_internal.h"
 #include "starboard/shared/starboard/player/player_worker.h"
 
@@ -207,9 +208,13 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
 
   starboard::UpdateActiveSessionPlatformPlaybackState(starboard::kPlaying);
 
+  // Keep default/empty platform options on non-Android platforms so
+  // ExperimentalFeatures is not newly activated outside Android.
+  auto creation_context = starboard::PlayerCreationContext::FromCreationParam(
+      creation_param, provider);
   std::unique_ptr<starboard::PlayerWorker::Handler> handler =
       std::make_unique<starboard::FilterBasedPlayerWorkerHandler>(
-          creation_param, provider);
+          std::move(creation_context));
 
   auto player = std::make_unique<starboard::SbPlayerPrivateImpl>(
       audio_codec, video_codec, sample_deallocate_func, decoder_status_func,

@@ -29,7 +29,6 @@
 #include "starboard/media.h"
 #include "starboard/player.h"
 #include "starboard/shared/internal_only.h"
-#include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
 #include "starboard/shared/starboard/player/job_thread.h"
@@ -103,14 +102,6 @@ class PlayerWorker {
     virtual void Stop() = 0;
 
     virtual SbDecodeTarget GetCurrentDecodeTarget() = 0;
-
-    virtual void SetMaxVideoInputSize(int max_video_input_size) = 0;
-    virtual void SetMaxVideoResolution(
-        const std::string& max_video_resolution) = 0;
-
-    virtual void SetVideoSurfaceView(void* surface_view) = 0;
-    virtual void SetExperimentalFeatures(
-        const ExperimentalFeatures& experimental_features) = 0;
 
    private:
     Handler(const Handler&) = delete;
