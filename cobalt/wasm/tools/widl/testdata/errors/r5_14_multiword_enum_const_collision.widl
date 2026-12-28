@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.14]
+interface r5_14_multiword_enum_const_collision {
+enum VideoState { NONE = 0 };
+const uint32_t VIDEO_STATE_NONE = 0;
+}

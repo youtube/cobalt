@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.21]
+#include "runtime.widl"
+interface r6_21_fixed_array_of_var_array {
+typedef ARRAY(Bytes, 4) Bad;
+}

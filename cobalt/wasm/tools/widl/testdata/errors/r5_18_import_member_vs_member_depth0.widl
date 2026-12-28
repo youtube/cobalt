@@ -1,0 +1,6 @@
+// expect: 4: error: [R5.18]
+// expect: 5: error: [R5.18]
+interface r5_18_import_member_vs_member_depth0 {
+MODULE_IMPORT void f1(ARRAY(string) p, uint32_t* p_wire);
+MODULE_IMPORT void f2(ARRAY(string) p, string p_data);
+}

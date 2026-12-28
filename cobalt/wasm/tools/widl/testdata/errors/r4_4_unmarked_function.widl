@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.4]
+interface r4_4_unmarked_function {
+void ping();
+}

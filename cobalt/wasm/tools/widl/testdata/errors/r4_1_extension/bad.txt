@@ -1,0 +1,3 @@
+// cli-files: bad.txt
+// expect: 0: error: [R4.1]
+interface bad {}

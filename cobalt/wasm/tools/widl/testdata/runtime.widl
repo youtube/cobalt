@@ -1,0 +1,26 @@
+// What every interface shares, and the functions that carry callback
+// arguments between host and guest.
+interface runtime {
+
+const uint32_t ABI_VERSION_MAJOR = 1;
+const uint32_t ABI_VERSION_MINOR = 0;
+
+// The most parameters that a callback passes as Wasm values.
+const uint32_t MAX_CALLBACK_PARAMS = 5;
+
+// Byte data.
+typedef ARRAY(uint8_t) Bytes;
+
+struct Size {
+  uint32_t width;
+  uint32_t height;
+};
+
+// Copies the payload of the call in progress into the guest's memory.
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+
+// One run function for each callback signature in use.
+MODULE_EXPORT uint32_t run_i(uint32_t id);
+MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);
+
+}

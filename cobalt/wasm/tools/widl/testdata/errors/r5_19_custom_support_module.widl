@@ -1,0 +1,6 @@
+// args: --rust-support-modules=custom_sup,foo_raw
+// expect: 5: error: [R5.19]
+// expect: 5: warning: [R4.12]
+// expect: 6: error: [R5.19]
+interface custom_sup {}
+interface foo {}

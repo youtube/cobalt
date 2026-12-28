@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.11]
+interface r5_11_qualify_current_enum {
+enum State { OK = 1 };
+const uint32_t X = r5_11_qualify_current_enum::State::OK;
+}

@@ -1,0 +1,5 @@
+interface a {
+const uint32_t LIMIT = 4;
+enum Kind { ONE = 1 };
+typedef uint32_t Id;
+}

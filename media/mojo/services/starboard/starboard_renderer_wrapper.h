@@ -113,6 +113,9 @@ class StarboardRendererWrapper
 #endif  // BUILDFLAG(IS_ANDROID)
 
   bool IsBypassing() const { return !!bypass_bridge_; }
+  bool ShouldUpdateMediaTimeOnBufferingHaveEnough() const {
+    return update_media_time_on_buffering_have_enough_;
+  }
 
   StarboardRenderer* GetRenderer();
   base::SequenceBound<StarboardGpuFactory>* GetGpuFactory();
@@ -177,6 +180,7 @@ class StarboardRendererWrapper
       SbDecodeTargetGlesContextRunnerTarget target_function,
       void* target_function_context);
   void UpdateMediaTime(bool force);
+  void OnBufferingHaveEnough();
   void CancelPeriodicMediaTimeUpdates();
   void SchedulePeriodicMediaTimeUpdates();
 
@@ -184,6 +188,7 @@ class StarboardRendererWrapper
 
   cobalt::media::VideoGeometrySetterService* video_geometry_setter_service_;
   const base::UnguessableToken overlay_plane_id_;
+  const bool update_media_time_on_buffering_have_enough_;
   mojom::CommandBufferIdPtr command_buffer_id_;
   base::SequenceBound<StarboardGpuFactory> gpu_factory_;
   scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner_;

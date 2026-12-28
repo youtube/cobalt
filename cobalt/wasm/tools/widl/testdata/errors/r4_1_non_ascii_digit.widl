@@ -1,0 +1,5 @@
+#include "runtime.widl"
+// expect: 4: error: [R4.1]
+interface r4_1_non_ascii_digit {
+const uint32_t X = 1٢;
+}

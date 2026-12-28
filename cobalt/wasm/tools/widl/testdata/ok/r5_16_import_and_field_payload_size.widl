@@ -1,0 +1,4 @@
+interface r5_16_import_and_field_payload_size {
+struct Meta { uint32_t env; uint32_t payload_size; };
+MODULE_IMPORT void set_limit(uint32_t payload_size);
+}

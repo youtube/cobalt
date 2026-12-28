@@ -1,0 +1,5 @@
+// expect: 4: error: [R7.2]
+#include "runtime.widl"
+interface r7_2_import_struct_result {
+MODULE_IMPORT Size get_size();
+}

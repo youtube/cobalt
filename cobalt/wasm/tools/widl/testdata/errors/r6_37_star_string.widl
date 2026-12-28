@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.37]
+interface r6_37_star_string {
+MODULE_IMPORT void f(string* out);
+}

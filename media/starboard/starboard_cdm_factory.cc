@@ -19,6 +19,7 @@
 #include "base/task/bind_post_task.h"
 #include "media/base/cdm_config.h"
 #include "media/base/key_systems.h"
+#include "media/starboard/starboard_drm_api.h"
 #include "starboard_cdm.h"
 
 namespace media {
@@ -38,7 +39,7 @@ void StarboardCdmFactory::Create(
 
   auto cdm = base::MakeRefCounted<StarboardCdm>(
       cdm_config, session_message_cb, session_closed_cb, session_keys_change_cb,
-      session_expiration_update_cb);
+      session_expiration_update_cb, GetDefaultStarboardDrmApi());
 
   auto bound_cdm_created_cb =
       base::BindPostTaskToCurrentDefault(std::move(cdm_created_cb));

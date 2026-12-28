@@ -9,7 +9,7 @@ import org.junit.runners.BlockJUnit4ClassRunner;
 /** HolderTest. */
 @RunWith(BlockJUnit4ClassRunner.class)
 public class HolderTest {
-  Holder mUndertest = new Holder();
+  Holder<Object> mUndertest = new Holder<Object>();
 
   @Test
   public void test() {

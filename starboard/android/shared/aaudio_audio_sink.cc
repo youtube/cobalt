@@ -79,6 +79,20 @@ int64_t GetDelayBeforeCloseUs(int burst_frames, int sample_rate) {
   return delay_ms * 1'000;
 }
 
+const char* PerformanceModeToString(aaudio_performance_mode_t mode) {
+  switch (mode) {
+    case AAUDIO_PERFORMANCE_MODE_NONE:
+      return "NONE";
+    case AAUDIO_PERFORMANCE_MODE_POWER_SAVING:
+      return "POWER_SAVING";
+    case AAUDIO_PERFORMANCE_MODE_LOW_LATENCY:
+      return "LOW_LATENCY";
+    default:
+      SB_NOTREACHED();
+      return "UNKNOWN";
+  }
+}
+
 }  // namespace
 
 void AaudioAudioSink::AAudioStreamDeleter::operator()(
@@ -113,7 +127,8 @@ std::unique_ptr<AaudioAudioSink> AaudioAudioSink::Create(
     int frames_per_channel,
     Callbacks callbacks,
     bool is_web_audio,
-    void* context) {
+    void* context,
+    aaudio_performance_mode_t performance_mode) {
   if (sample_type != kSbMediaAudioSampleTypeFloat32) {
     SB_LOG(WARNING) << "AaudioAudioSink only supports Float32 sample type.";
     return nullptr;
@@ -139,8 +154,7 @@ std::unique_ptr<AaudioAudioSink> AaudioAudioSink::Create(
   AAudio::StreamBuilder_SetFormat(builder.get(), AAUDIO_FORMAT_PCM_FLOAT);
   AAudio::StreamBuilder_SetSharingMode(builder.get(),
                                        AAUDIO_SHARING_MODE_SHARED);
-  AAudio::StreamBuilder_SetPerformanceMode(builder.get(),
-                                           AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  AAudio::StreamBuilder_SetPerformanceMode(builder.get(), performance_mode);
   AAudio::StreamBuilder_SetUsage(builder.get(), is_web_audio
                                                     ? AAUDIO_USAGE_NOTIFICATION
                                                     : AAUDIO_USAGE_MEDIA);
@@ -183,7 +197,8 @@ std::unique_ptr<AaudioAudioSink> AaudioAudioSink::Create(
   SB_LOG(INFO) << "AaudioAudioSink (Pull Mode) created: channels=" << channels
                << ", rate=" << sample_rate
                << ", buffer_size=" << frames_per_channel
-               << ", burst=" << burst_frames;
+               << ", burst=" << burst_frames
+               << ", perf_mode=" << PerformanceModeToString(performance_mode);
   sink->stream_ = std::move(stream);
   return sink;
 }

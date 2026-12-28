@@ -1,0 +1,28 @@
+// For the tests only: a `runtime` with the run functions that the callback
+// types of `wide.widl` use.
+interface runtime {
+
+const uint32_t ABI_VERSION_MAJOR = 1;
+const uint32_t ABI_VERSION_MINOR = 0;
+const uint32_t MAX_CALLBACK_PARAMS = 5;
+
+typedef ARRAY(uint8_t) Bytes;
+
+struct Size {
+  uint32_t width;
+  uint32_t height;
+};
+
+MODULE_IMPORT bool take(uint32_t dst, uint32_t size);
+
+MODULE_EXPORT uint32_t run_i(uint32_t id);
+MODULE_EXPORT void run_vi(uint32_t id, uint32_t a0);
+MODULE_EXPORT uint32_t run_ii(uint32_t id, uint32_t a0);
+MODULE_EXPORT uint64_t run_ji(uint32_t id, uint32_t a0);
+MODULE_EXPORT uint32_t run_iii(uint32_t id, uint32_t a0, uint32_t a1);
+MODULE_EXPORT void run_vjd(uint32_t id, uint64_t a0, double a1);
+MODULE_EXPORT uint64_t run_j(uint32_t id);
+MODULE_EXPORT float run_ff(uint32_t id, float a0);
+MODULE_EXPORT double run_ddd(uint32_t id, double a0, double a1);
+
+}

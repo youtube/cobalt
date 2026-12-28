@@ -1,0 +1,13 @@
+#include "runtime.widl"
+interface r5_18_non_colliding_locals {
+typedef void OkCb(string id, uint32_t header, Bytes payload, Size instance, string export_scope);
+struct OkStruct {
+  string wire;
+  Bytes i0;
+  uint32_t header;
+  ARRAY(string) a;
+  ARRAY(string) b;
+};
+MODULE_IMPORT void ok_imp(uint32_t import_scope, OkCb instance, int64_t i0, ARRAY(string) a, ARRAY(string) b);
+MODULE_EXPORT void ok_exp(string header, uint32_t instance, Bytes payload, Size export_scope, string i0, ARRAY(string) a, ARRAY(string) b);
+}

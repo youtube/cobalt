@@ -1,0 +1,4 @@
+// expect: 4: error: [R6.45]
+interface r6_45_callback_missing_semicolon {
+typedef bool Cb()
+}

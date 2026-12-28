@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.12]
+interface r5_12_four_part_name {
+const uint32_t X = a::b::c::D;
+}

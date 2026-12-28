@@ -1,0 +1,5 @@
+#include "other.widl"
+interface demo {
+const uint32_t INITIAL = other::State::NAME;
+MODULE_IMPORT void use_handle(other::Handle h, other::State s);
+}

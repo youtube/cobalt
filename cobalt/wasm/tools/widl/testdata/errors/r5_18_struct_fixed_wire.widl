@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.18]
+interface r5_18_struct_fixed_wire {
+struct BadWire { ARRAY(string) wire; };
+}

@@ -1075,7 +1075,7 @@ if (enable_java_templates) {
       if (defined(java_cmd_pool_size)) {
         pool = "//build/config/android:java_cmd_pool($android_toolchain)"
       } else {
-        pool = "//build/toolchain:link_pool($android_toolchain)"
+        pool = "//build/toolchain:link_pool($default_toolchain)"
       }
 
       # Lint requires generated sources and generated resources from the build.
@@ -1535,7 +1535,7 @@ if (enable_java_templates) {
       if (defined(java_cmd_pool_size)) {
         pool = "//build/config/android:java_cmd_pool($android_toolchain)"
       } else {
-        pool = "//build/toolchain:link_pool($android_toolchain)"
+        pool = "//build/toolchain:link_pool($default_toolchain)"
       }
     }
   }
@@ -1724,7 +1724,7 @@ if (enable_java_templates) {
           if (defined(java_cmd_pool_size)) {
             pool = "//build/config/android:java_cmd_pool($android_toolchain)"
           } else {
-            pool = "//build/toolchain:link_pool($android_toolchain)"
+            pool = "//build/toolchain:link_pool($default_toolchain)"
           }
         }
 

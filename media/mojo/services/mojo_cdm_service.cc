@@ -25,7 +25,6 @@
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
 #include "media/starboard/starboard_cdm.h"
-constexpr int kMaxMetricsSize = 1024 * 1024;
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 
 namespace media {
@@ -246,27 +245,7 @@ void MojoCdmService::OnDecryptorConnectionError() {
 void MojoCdmService::GetMetrics(GetMetricsCallback callback) {
 
   auto* starboard_cdm = static_cast<media::StarboardCdm*>(cdm_.get());
-  SbDrmSystem drm_system = starboard_cdm->GetSbDrmSystem();
-  if (!drm_system) {
-    DLOG(ERROR) << "Failed to get SbDrmSystem from StarboardCDM.";
-    std::move(callback).Run(std::nullopt);
-    return;
-  }
-
-  // blob, encoded using url safe base64 without padding and line wrapping
-  // see starboard/drm.h
-  int metrics_size = 0;
-  const uint8_t* metrics_data = static_cast<const uint8_t*>(
-      SbDrmGetMetrics(drm_system, &metrics_size));
-
-  if (!metrics_data || metrics_size <= 0 || metrics_size >= kMaxMetricsSize) {
-    DLOG(ERROR) << "Failed to get metrics from SbDrmSystem.";
-    std::move(callback).Run(std::nullopt);
-    return;
-  }
-
-  std::string metrics_string(metrics_data, metrics_data + metrics_size);
-  std::move(callback).Run(std::move(metrics_string));
+  std::move(callback).Run(starboard_cdm->GetDrmMetrics());
 }
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
 

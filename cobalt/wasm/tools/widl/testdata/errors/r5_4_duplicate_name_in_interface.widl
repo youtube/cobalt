@@ -1,0 +1,5 @@
+// expect: 4: error: [R5.4]
+interface r5_4_duplicate_name_in_interface {
+struct Item { uint32_t id; };
+typedef uint32_t Item;
+}

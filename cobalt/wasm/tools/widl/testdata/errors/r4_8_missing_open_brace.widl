@@ -1,0 +1,2 @@
+// expect: 2: error: [R4.8]
+interface r4_8_missing_open_brace }

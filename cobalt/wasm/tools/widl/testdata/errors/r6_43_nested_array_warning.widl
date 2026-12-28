@@ -1,0 +1,4 @@
+// expect: 3: warning: [R6.43]
+interface r6_43_nested_array_warning {
+typedef ARRAY(ARRAY(uint8_t, 4)) Grid;
+}

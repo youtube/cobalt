@@ -5,6 +5,7 @@
 #ifndef PARTITION_ALLOC_PARTITION_ALLOC_BASE_IMMEDIATE_CRASH_H_
 #define PARTITION_ALLOC_PARTITION_ALLOC_BASE_IMMEDIATE_CRASH_H_
 
+#include "build/build_config.h"
 #include "partition_alloc/build_config.h"
 
 // Crashes in the fastest possible way with no attempt at logging.
@@ -59,6 +60,13 @@
 
 #elif PA_BUILDFLAG(PA_ARCH_CPU_ARMEL)
 
+#if BUILDFLAG(IS_STARBOARD)
+// Skip `bkpt #0` and go directly to `udf #0` (SIGILL). On some 32-bit ARM
+// Linux kernels, `bkpt` can spin endlessly instead of delivering a fatal
+// signal (b/593449641).
+#define PA_TRAP_SEQUENCE1_() asm volatile("udf #0")
+#define PA_TRAP_SEQUENCE2_() asm volatile("")
+#else
 // bkpt will generate a SIGBUS when running on armv7 and a SIGTRAP when running
 // as a 32 bit userspace app on arm64. There doesn't seem to be any way to
 // cause a SIGTRAP from userspace without using a syscall (which would be a
@@ -66,6 +74,7 @@
 // TODO(crbug.com/40625592): Remove bkpt from this sequence.
 #define PA_TRAP_SEQUENCE1_() asm volatile("bkpt #0")
 #define PA_TRAP_SEQUENCE2_() asm volatile("udf #0")
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 #elif PA_BUILDFLAG(PA_ARCH_CPU_ARM64)
 

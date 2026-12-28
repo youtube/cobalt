@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.21]
+interface r6_21_fixed_array_of_string {
+typedef ARRAY(string, 4) Bad;
+}

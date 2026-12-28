@@ -1,0 +1,23 @@
+// R6.13: a typedef of bool or of an array, an enum and a struct are not the
+// type of a constant.
+// expect: 17: error: [R6.13]
+// expect: 18: error: [R6.13]
+// expect: 19: error: [R6.13]
+// expect: 20: error: [R6.13]
+// expect: 21: error: [R6.13]
+// expect: 22: error: [R6.13]
+#include "runtime.widl"
+interface r6_13_const_of_a_typedef_that_is_no_number {
+typedef bool Flag;
+typedef Flag FlagAgain;
+typedef ARRAY(uint32_t, 2) Pair;
+typedef ARRAY(uint8_t) Blob;
+enum Mood { CALM = 0 };
+struct Point { int32_t x; };
+const Flag A = 1;
+const FlagAgain B = 1;
+const Pair C = 1;
+const Blob D = 1;
+const Mood E = 0;
+const Point F = 0;
+}

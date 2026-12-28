@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.25]
+interface r4_25_missing_run_function {
+typedef void SeekCb(int64_t pos, double rate);
+}

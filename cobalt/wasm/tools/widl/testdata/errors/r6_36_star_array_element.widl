@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.36]
+interface r6_36_star_array_element {
+typedef ARRAY(uint32_t*) Ptrs;
+}

@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.36]
+interface r6_36_star_callback_param {
+typedef bool Cb(uint32_t* out);
+}

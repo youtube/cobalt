@@ -1,0 +1,5 @@
+// no-runtime
+// expect: 0: error: [R4.20]
+interface only {
+const uint32_t X = 1;
+}

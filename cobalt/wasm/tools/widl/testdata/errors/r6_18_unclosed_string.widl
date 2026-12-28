@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.18]
+interface r6_18_unclosed_string {
+const string S = "unterminated;
+}

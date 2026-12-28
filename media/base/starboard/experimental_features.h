@@ -181,6 +181,13 @@ inline constexpr ExperimentalFeatureKey<bool> kMediaForceDecodeToTexture(
 
 inline constexpr ExperimentalFeatureKey<int> kMediaMaxSamplesPerWrite(
     "Media.MaxSamplesPerWrite");
+
+// When enabled, forces an immediate media time update (with the periodic
+// interpolation allowance when playing) upon BUFFERING_HAVE_ENOUGH instead of
+// waiting for the next 125 ms periodic time-update tick.
+inline constexpr ExperimentalFeatureKey<bool>
+    kMediaUpdateMediaTimeOnBufferingHaveEnough(
+        "Media.UpdateMediaTimeOnBufferingHaveEnough");
 // keep-sorted end
 
 }  // namespace media

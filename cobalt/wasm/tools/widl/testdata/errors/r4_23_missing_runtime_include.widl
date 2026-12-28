@@ -1,0 +1,4 @@
+// expect: 3: error: [R4.23]
+interface r4_23_missing_runtime_include {
+MODULE_IMPORT void f(Size s);
+}

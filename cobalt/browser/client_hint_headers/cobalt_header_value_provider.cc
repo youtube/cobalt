@@ -54,6 +54,10 @@ void CobaltHeaderValueProvider::ClearHeaderValuesForTesting() {
   header_values_.clear();
 }
 
+void CobaltHeaderValueProvider::LoadSystemPropertiesForTesting() {
+  LoadSystemProperties();
+}
+
 void CobaltHeaderValueProvider::LoadSystemProperties() {
 #if BUILDFLAG(IS_STARBOARD)
   // Retrieve the platform certification scope upon singleton initialization.

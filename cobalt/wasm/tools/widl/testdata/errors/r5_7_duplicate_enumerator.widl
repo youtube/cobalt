@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.7]
+interface r5_7_duplicate_enumerator {
+enum State { READY = 0, READY = 1 };
+}

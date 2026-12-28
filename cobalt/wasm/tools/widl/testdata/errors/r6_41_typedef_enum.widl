@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.41]
+interface r6_41_typedef_enum {
+enum State { OK = 0 };
+typedef State AliasState;
+}

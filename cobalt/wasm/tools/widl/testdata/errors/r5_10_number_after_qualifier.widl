@@ -1,0 +1,5 @@
+#include "runtime.widl"
+// expect: 4: error: [R5.10]
+interface r5_10_number_after_qualifier {
+MODULE_IMPORT void f(runtime::123 x);
+}

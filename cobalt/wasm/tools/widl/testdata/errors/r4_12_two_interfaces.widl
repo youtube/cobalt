@@ -1,0 +1,3 @@
+// expect: 2: warning: [R4.12]
+interface r4_12_two_interfaces {}
+interface extra {}

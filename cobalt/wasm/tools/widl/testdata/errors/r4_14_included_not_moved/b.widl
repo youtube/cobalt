@@ -1,0 +1,5 @@
+// expect: 4: error: [R4.13]
+#include "a.widl"
+interface b {
+MODULE_IMPORT void destroy(Handle h);
+}

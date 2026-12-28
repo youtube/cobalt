@@ -16,8 +16,8 @@
 
 #include <string>
 
+#include "starboard/common/paths.h"
 #include "starboard/configuration_constants.h"
-#include "starboard/system.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace elf_loader {
@@ -48,14 +48,11 @@ TEST(LZ4FileImplTest, ReadNegativeOffsetFails) {
 
 // TODO(b/198787888): add more tests for decompression failure scenarios.
 TEST(LZ4FileImplTest, FrameHeaderMissingContentSizeDecompressionFails) {
-  std::vector<char> content_path(kSbFileMaxPath + 1);
-  EXPECT_TRUE(SbSystemGetPath(kSbSystemPathContentDirectory,
-                              content_path.data(), kSbFileMaxPath + 1));
-  std::string file_path = std::string(content_path.data()) + kSbFileSepChar +
-                          "test" + kSbFileSepChar + "starboard" +
-                          kSbFileSepChar + "elf_loader" + kSbFileSepChar +
-                          "testdata" + kSbFileSepChar +
-                          "compressed_no_content_size.lz4";
+  std::string file_path = starboard::PrependContentPath(
+      std::string("test") + kSbFileSepChar + "starboard" + kSbFileSepChar +
+      "elf_loader" + kSbFileSepChar + "testdata" + kSbFileSepChar +
+      "compressed_no_content_size.lz4");
+  ASSERT_FALSE(file_path.empty());
 
   LZ4FileImpl file;
 
@@ -63,26 +60,15 @@ TEST(LZ4FileImplTest, FrameHeaderMissingContentSizeDecompressionFails) {
 }
 
 TEST(LZ4FileImplTest, ValidFileDecompressionSucceeds) {
-  std::vector<char> content_path(kSbFileMaxPath + 1);
-  EXPECT_TRUE(SbSystemGetPath(kSbSystemPathContentDirectory,
-                              content_path.data(), kSbFileMaxPath + 1));
-  const auto content_path_as_string = std::string(content_path.data());
-  const auto path_inside_content =
-      std::string({kSbFileSepChar}) + "test" + kSbFileSepChar + "starboard" +
-      kSbFileSepChar + "elf_loader" + kSbFileSepChar + "testdata" +
-      kSbFileSepChar + "compressed.lz4";
-  const std::string file_path = content_path_as_string + path_inside_content;
+  std::string file_path = starboard::PrependContentPath(
+      std::string("test") + kSbFileSepChar + "starboard" + kSbFileSepChar +
+      "elf_loader" + kSbFileSepChar + "testdata" + kSbFileSepChar +
+      "compressed.lz4");
+  ASSERT_FALSE(file_path.empty());
 
   LZ4FileImpl file;
 
-  if (!file.Open(file_path.c_str())) {
-    // Couldn't open |file_path|. This is usually because |content_path| is
-    // incorrect; it's usually something like e.g. out/linux.../content when it
-    // should be out/linux.../starboard/content, to account for the starboard
-    // toolchain's extra output folder. By default kSbSystemPathContentDirectory
-    // is where the binary runs.
-    GTEST_SKIP();
-  }
+  ASSERT_TRUE(file.Open(file_path.c_str()));
 
   char decompressed[SB_ARRAY_SIZE(kUncompressedData)]{0};
 

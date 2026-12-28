@@ -34,7 +34,7 @@ class StubVideoDecoder : public VideoDecoder, private JobQueue::JobOwner {
                   const ErrorCB& error_cb) override;
 
   size_t GetPrerollFrameCount() const override;
-  int64_t GetPrerollTimeout() const override;
+  std::optional<int64_t> GetPrerollDeadlineUs() const override;
   size_t GetMaxNumberOfCachedFrames() const override;
 
   void WriteInputBuffers(const InputBuffers& input_buffers) override;

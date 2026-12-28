@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.2]
+interface r6_2_c_int {
+MODULE_IMPORT void f(int x);
+}

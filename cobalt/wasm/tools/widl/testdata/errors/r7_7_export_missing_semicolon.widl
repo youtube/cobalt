@@ -1,0 +1,4 @@
+// expect: 4: error: [R7.7]
+interface r7_7_export_missing_semicolon {
+MODULE_EXPORT void ping()
+}

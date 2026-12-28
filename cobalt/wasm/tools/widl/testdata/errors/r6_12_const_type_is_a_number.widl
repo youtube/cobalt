@@ -1,0 +1,5 @@
+#include "runtime.widl"
+// expect: 4: error: [R6.12]
+interface r6_12_const_type_is_a_number {
+const 123 X = 1;
+}

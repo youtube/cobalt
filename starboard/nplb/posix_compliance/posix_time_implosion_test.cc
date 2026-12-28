@@ -12,10 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <errno.h>
 #include <gtest/gtest.h>
 #include <time.h>
 
+#include <climits>
+#include <optional>
+
 #include "starboard/nplb/posix_compliance/posix_time_helper.h"
+#include "starboard/nplb/posix_compliance/posix_timezone_test_helpers.h"
 #include "starboard/nplb/posix_compliance/scoped_tz_set.h"
 
 namespace nplb {
@@ -296,10 +301,10 @@ constexpr TimeTestData kMktimeCases[] = {
      .input_tm = {.tm_sec = 66,
                   .tm_min = 64,
                   .tm_hour = 27,
-                  .tm_mday = 33,   // 33rd day of the month.
-                  .tm_mon = 12,    // December + 1 (0-11).
-                  .tm_year = 123,  // Years since 1900 (2023-1900).
-                  .tm_isdst = 1},  // Daylight Saving Time is in effect.
+                  .tm_mday = 33,    // 33rd day of the month.
+                  .tm_mon = 12,     // December + 1 (0-11).
+                  .tm_year = 123,   // Years since 1900 (2023-1900).
+                  .tm_isdst = -1},  // Let mktime() determine DST.
      // All members have to be normalized.
      // $TZ="America/New_York" date --date='@1706951106'
      // Sat Feb  3 04:05:06 AM EST 2024
@@ -312,8 +317,7 @@ constexpr TimeTestData kMktimeCases[] = {
                      .tm_wday = 6,    // Saturday
                      .tm_yday = 33,   // 31 + 2 = 33nd day starting at day 0.
                      .tm_isdst = 0},  // February in New York is not DST.
-     .expected_time_val = 1706951106,
-     .hermetic_only = true},
+     .expected_time_val = 1706951106},
     {.case_name = "NormalizationInDST",
      .timezone = "America/New_York",
      // The time being tested is:
@@ -323,10 +327,10 @@ constexpr TimeTestData kMktimeCases[] = {
      .input_tm = {.tm_sec = 66,
                   .tm_min = 64,
                   .tm_hour = 27,
-                  .tm_mday = 33,   // 33rd day of the month.
-                  .tm_mon = 6,     // July (0-11).
-                  .tm_year = 123,  // Years since 1900 (2023-1900).
-                  .tm_isdst = 0},  // Daylight Saving Time is not in effect.
+                  .tm_mday = 33,    // 33rd day of the month.
+                  .tm_mon = 6,      // July (0-11).
+                  .tm_year = 123,   // Years since 1900 (2023-1900).
+                  .tm_isdst = -1},  // Let mktime() determine DST.
      // All members have to be normalized.
      // $TZ="America/New_York" date --date='@1691049906'
      // Thu Aug  3 04:05:06 AM EDT 2023
@@ -341,8 +345,7 @@ constexpr TimeTestData kMktimeCases[] = {
              .tm_wday = 4,    // Thursday
              .tm_yday = 214,  // (4*31+28+2*30+2 = 214)th day starting at day 0.
              .tm_isdst = 1},  // Summer in New York is daylight savings time.
-     .expected_time_val = 1691049906,
-     .hermetic_only = true},
+     .expected_time_val = 1691049906},
     {.case_name = "NegativeNormalization",
      .timezone = "America/New_York",
      // The time being tested is:
@@ -368,7 +371,73 @@ constexpr TimeTestData kMktimeCases[] = {
                      .tm_yday = 328,  // 6*31 + 3*30 + 28 + 24 = 328nd day.
                      .tm_isdst = 0},  // February in New York is not DST.
      .expected_time_val = 1669427879,
-     .hermetic_only = true}};
+     .hermetic_only = true},
+    {.case_name = "IsdstPresumesDaylightTime",
+     .timezone = "America/New_York",
+     // A positive tm_isdst makes mktime() read 04:05:06 as EDT, though
+     // February is EST.
+     // $TZ="America/New_York" date --date='@1706947506'
+     // Sat Feb  3 03:05:06 AM EST 2024
+     .input_tm = {.tm_sec = 6,
+                  .tm_min = 5,
+                  .tm_hour = 4,
+                  .tm_mday = 3,
+                  .tm_mon = 1,
+                  .tm_year = 124,
+                  .tm_isdst = 1},
+     .expected_tm = {.tm_sec = 6,
+                     .tm_min = 5,
+                     .tm_hour = 3,
+                     .tm_mday = 3,
+                     .tm_mon = 1,
+                     .tm_year = 124,
+                     .tm_wday = 6,
+                     .tm_yday = 33,
+                     .tm_isdst = 0},
+     .expected_time_val = 1706947506},
+    {.case_name = "IsdstPresumesStandardTime",
+     .timezone = "America/New_York",
+     // A zero tm_isdst makes mktime() read 04:05:06 as EST, though August
+     // is EDT.
+     // $TZ="America/New_York" date --date='@1691053506'
+     // Thu Aug  3 05:05:06 AM EDT 2023
+     .input_tm = {.tm_sec = 6,
+                  .tm_min = 5,
+                  .tm_hour = 4,
+                  .tm_mday = 3,
+                  .tm_mon = 7,
+                  .tm_year = 123,
+                  .tm_isdst = 0},
+     .expected_tm = {.tm_sec = 6,
+                     .tm_min = 5,
+                     .tm_hour = 5,
+                     .tm_mday = 3,
+                     .tm_mon = 7,
+                     .tm_year = 123,
+                     .tm_wday = 4,
+                     .tm_yday = 214,
+                     .tm_isdst = 1},
+     .expected_time_val = 1691053506},
+    {.case_name = "MaxTimeValForStructTm",
+     .timezone = "America/New_York",
+     // The last local time whose year still fits in tm_year (INT_MAX).
+     .input_tm = {.tm_sec = 59,
+                  .tm_min = 59,
+                  .tm_hour = 23,
+                  .tm_mday = 31,
+                  .tm_mon = 11,
+                  .tm_year = INT_MAX,
+                  .tm_isdst = -1},
+     .expected_tm = {.tm_sec = 59,
+                     .tm_min = 59,
+                     .tm_hour = 23,
+                     .tm_mday = 31,
+                     .tm_mon = 11,
+                     .tm_year = INT_MAX,
+                     .tm_wday = 3,
+                     .tm_yday = 364,
+                     .tm_isdst = 0},
+     .expected_time_val = kNewYorkLastTimeForStructTm}};
 
 INSTANTIATE_TEST_SUITE_P(Timegm,
                          PosixTimeImplosionTest,
@@ -389,6 +458,42 @@ INSTANTIATE_TEST_SUITE_P(Mktime,
                            return std::string(std::get<0>(info.param).name) +
                                   "_" + std::get<1>(info.param).case_name;
                          });
+
+// mktime() sets all of struct tm as localtime() would, the zone included.
+TEST(PosixTimeImplosionZoneTest, MktimeSetsGmtoffAndZone) {
+  ScopedTzSet tz("America/New_York");
+  struct tm tm_to_convert = {.tm_sec = 6,
+                             .tm_min = 5,
+                             .tm_hour = 4,
+                             .tm_mday = 3,
+                             .tm_mon = 1,
+                             .tm_year = 124,
+                             .tm_isdst = -1};
+  // $TZ="America/New_York" date --date='@1706951106'
+  // Sat Feb  3 04:05:06 AM EST 2024
+  ASSERT_EQ(mktime(&tm_to_convert), 1706951106);
+  AssertTM(tm_to_convert, 5 * kSecondsInHour, "EST", std::nullopt,
+           "America/New_York");
+}
+
+// One second past the last time whose year fits in tm_year. On failure
+// mktime() leaves tm_wday alone, which is how a caller tells it from
+// (time_t)-1, a valid time.
+TEST(PosixTimeImplosionOverflowTest, MktimeHighValueOverflow) {
+  ScopedTzSet tz("America/New_York");
+  struct tm tm_to_convert = {.tm_sec = 60,
+                             .tm_min = 59,
+                             .tm_hour = 23,
+                             .tm_mday = 31,
+                             .tm_mon = 11,
+                             .tm_year = INT_MAX,
+                             .tm_wday = -1,
+                             .tm_isdst = -1};
+  errno = 0;
+  EXPECT_EQ(mktime(&tm_to_convert), -1);
+  EXPECT_EQ(errno, EOVERFLOW);
+  EXPECT_EQ(tm_to_convert.tm_wday, -1);
+}
 
 }  // namespace
 }  // namespace nplb

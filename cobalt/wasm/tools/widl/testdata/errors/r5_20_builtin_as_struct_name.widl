@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.20]
+interface r5_20_builtin_as_struct_name {
+struct uint32_t { int32_t x; };
+}

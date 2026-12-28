@@ -1,0 +1,4 @@
+// UTF-8 allowed in comments: café ✓ 🦀
+interface r4_1_utf8_in_comments {
+const uint32_t OK = 1; // µs units
+}

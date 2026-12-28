@@ -35,6 +35,10 @@ inline constexpr char kHdrRangeHistogram[] = "Cobalt.Media.HDR.Range";
 
 inline constexpr char kHdrTransferHistogram[] = "Cobalt.Media.HDR.Transfer";
 
+// Initial capacity of the decoder buffer pool in MiB.
+inline constexpr char kInitialBufferCapacityHistogram[] =
+    "Cobalt.Media.InitialBufferCapacity";
+
 // Whether the decoder buffer pool is allocated on demand.
 inline constexpr char kIsBufferPoolAllocateOnDemandHistogram[] =
     "Cobalt.Media.IsBufferPoolAllocateOnDemand";
@@ -54,6 +58,10 @@ inline constexpr char kSbAudioSinkDestroyHistogram[] =
 // Latency of SbAudioSinkGetMinBufferSizeInFrames().
 inline constexpr char kSbAudioSinkGetMinBufferSizeInFramesHistogram[] =
     "Cobalt.Media.LatencyTiming.SbAudioSinkGetMinBufferSizeInFrames";
+
+// Latency of SbDrmGetMetrics().
+inline constexpr char kSbDrmGetMetricsHistogram[] =
+    "Cobalt.Media.LatencyTiming.SbDrmGetMetrics";
 
 // Latency of SbMediaCanPlayMimeAndKeySystem(). Subsampled at 10% to target ~1
 // sample per video load/switch while keeping hot-path overhead negligible.

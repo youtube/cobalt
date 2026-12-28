@@ -1,0 +1,3 @@
+// args: --werror
+// expect: 3: warning: [R4.12]
+interface different_name {}

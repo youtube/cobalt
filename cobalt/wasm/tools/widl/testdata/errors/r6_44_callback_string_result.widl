@@ -1,0 +1,4 @@
+// expect: 3: error: [R6.44]
+interface r6_44_callback_string_result {
+typedef string Cb();
+}

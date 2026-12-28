@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.3]
+interface r5_2_lowercase_constant {
+const uint32_t max_size = 16;
+}

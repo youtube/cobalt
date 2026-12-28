@@ -58,6 +58,7 @@ group("gn_all") {
       # cobalt/build/testing/targets/*/test_targets.json, so they are not run
       # automatically.
       "//starboard/benchmark:audio_sink_benchmarks",
+      "//starboard/benchmark:drm_benchmarks",
       "//starboard/benchmark:player_benchmarks",
     ]
   }
@@ -343,7 +344,7 @@ source_set("common") {
     deps += [ "//cobalt/updater" ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader" ]
   }
 }
@@ -550,7 +551,7 @@ test("cobalt_unittests") {
     ]
   }
 
-  if (is_androidtv) {
+  if (is_androidtv || (is_ios && target_platform == "tvos")) {
     deps += [ "//starboard/crashpad_wrapper:native_stability_reader_test" ]
   }
 

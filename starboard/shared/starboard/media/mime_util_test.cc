@@ -14,6 +14,11 @@
 
 #include "starboard/shared/starboard/media/mime_util.h"
 
+#include <optional>
+#include <string>
+
+#include "starboard/common/media.h"
+#include "starboard/common/media_buildflags.h"
 #include "starboard/media.h"
 #include "starboard/shared/starboard/media/media_support_internal.h"
 #include "starboard/shared/starboard/media/mime_type.h"
@@ -114,6 +119,31 @@ TEST(MimeUtilTest, ChecksUnsupportedWavCodecs) {
   EXPECT_EQ(
       CanPlayMimeAndKeySystem(invalid_wav_mime_str.c_str(), kEmptyKeySystem),
       kSbMediaSupportTypeNotSupported);
+}
+
+TEST(MimeUtilTest, ChecksAv2Containers) {
+  // AV2 is never supported in WebM.
+  EXPECT_EQ(CanPlayMimeAndKeySystem("video/webm; codecs=\"av02.0.08M.10\"",
+                                    kEmptyKeySystem),
+            kSbMediaSupportTypeNotSupported);
+
+  const std::string mp4_mime_str = "video/mp4; codecs=\"av02.0.08M.10\"";
+#if BUILDFLAG(STARBOARD_ENABLE_AV2)
+  // MP4 is accepted, so the result is up to the platform.
+  auto mp4_mime = MimeType::Create(mp4_mime_str);
+  ASSERT_TRUE(mp4_mime);
+  std::optional<ParsedVideoCodec> codec_info = ParseVideoCodec("av02.0.08M.10");
+  ASSERT_TRUE(codec_info);
+  VideoSupportQueryParams params;
+  params.codec_info = *codec_info;
+  EXPECT_EQ(CanPlayMimeAndKeySystem(mp4_mime_str.c_str(), kEmptyKeySystem),
+            MediaIsVideoSupported(&*mp4_mime, params)
+                ? kSbMediaSupportTypeProbably
+                : kSbMediaSupportTypeNotSupported);
+#else   // BUILDFLAG(STARBOARD_ENABLE_AV2)
+  EXPECT_EQ(CanPlayMimeAndKeySystem(mp4_mime_str.c_str(), kEmptyKeySystem),
+            kSbMediaSupportTypeNotSupported);
+#endif  // BUILDFLAG(STARBOARD_ENABLE_AV2)
 }
 
 }  // namespace

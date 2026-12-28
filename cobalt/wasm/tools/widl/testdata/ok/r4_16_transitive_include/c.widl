@@ -1,0 +1,5 @@
+#include "b.widl"
+interface c {
+const uint32_t FROM_A = a::Kind::ONE + a::LIMIT;
+MODULE_IMPORT void use_all(a::Id x, b::Ids list);
+}

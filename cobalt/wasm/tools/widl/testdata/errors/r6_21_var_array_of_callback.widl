@@ -1,0 +1,5 @@
+// expect: 4: error: [R6.21]
+interface r6_21_var_array_of_callback {
+typedef bool Cb();
+typedef ARRAY(Cb) Bad;
+}

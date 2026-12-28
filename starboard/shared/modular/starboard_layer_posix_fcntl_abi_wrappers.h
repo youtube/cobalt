@@ -79,7 +79,9 @@ extern "C" {
 #define MUSL_F_UNLCK 2
 
 #define MUSL_O_APPEND 02000
+#define MUSL_O_CREAT 0100
 #define MUSL_O_DSYNC 010000
+#define MUSL_O_EXCL 0200
 #define MUSL_O_NONBLOCK 04000
 #define MUSL_O_RSYNC 04010000
 #define MUSL_O_SYNC 04010000

@@ -1,0 +1,5 @@
+// expect: 4: error: [R4.13]
+interface r4_13_const_used_as_type {
+const uint32_t FOO = 1;
+MODULE_IMPORT void f(FOO x);
+}

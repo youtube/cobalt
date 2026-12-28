@@ -1,0 +1,14 @@
+// expect: 7: error: [R6.15]
+// expect: 9: error: [R6.7]
+// expect: 10: error: [R6.31]
+// expect: 11: error: [R6.41]
+// expect: 12: error: [R7.10]
+interface multi_independent_errors {
+const uint32_t BAD_SHIFT = 1 << 70;
+const uint32_t USES_BROKEN_CONST = BAD_SHIFT + 1;
+enum BadEnum { NEG = -1 };
+struct BadStruct { void x; };
+typedef string BadTypedef;
+MODULE_EXPORT void bad_export(uint32_t* out);
+MODULE_IMPORT void uses_broken_struct(BadStruct s);
+}

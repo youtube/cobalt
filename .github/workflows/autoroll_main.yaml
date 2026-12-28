@@ -37,7 +37,14 @@ jobs:
       matrix:
         branch: [
           {source: main, target: 27.lts, autoroll: .github/AUTOROLL, max_commits: 10, mode: label},
-          {source: main, target: staging, autoroll: .github/AUTOROLL, max_commits: 50, mode: full},
+          {
+            source: main,
+            target: staging,
+            autoroll: .github/AUTOROLL,
+            max_commits: 50,
+            mode: full,
+            skip_paths: 'agents .agents/.gitignore .agents/OWNERS .agents/rules .agents/skills .claude .gemini .github/instructions/chromium.instructions.md .github/skills .github/README-Copilot.md .github/.gitignore .geminiignore .cursorignore **/AGENTS.md **/GEMINI.md',
+          },
         ]
     steps:
       - name: Checkout code
@@ -116,6 +123,7 @@ jobs:
           TARGET_BRANCH: ${{ matrix.branch.target }}
           AUTOROLL_FILE: ${{ matrix.branch.autoroll }}
           ROLL_MODE: ${{ matrix.branch.mode || 'full' }}
+          SKIP_PATHS: ${{ matrix.branch.skip_paths }}
           FIRST_SHA: ${{ steps.pr_info.outputs.first_sha }}
           GITHUB_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
           GH_TOKEN: ${{ secrets.CHERRY_PICK_TOKEN }}
@@ -133,6 +141,11 @@ jobs:
 
           if [[ "${ROLL_MODE}" == "label" ]]; then
             ARGS+=(--prs-json "${RUNNER_TEMP}/candidate_prs.json")
+          fi
+
+          if [[ -n "${SKIP_PATHS}" ]]; then
+            read -r -a skip_paths <<< "${SKIP_PATHS}"
+            ARGS+=(--skip-paths "${skip_paths[@]}")
           fi
 
           # Run the Python script to perform cherry-picks and get all PR links.

@@ -103,6 +103,9 @@ bool SetIcuDataPointer(void* icu_data) {
         << u_errorName(error_code);
     return false;
   }
+  // Load ICU data only from the common data set above, as
+  // base::i18n::InitializeICU() does.
+  udata_setFileAccess(UDATA_ONLY_PACKAGES, &error_code);
   return true;
 }
 

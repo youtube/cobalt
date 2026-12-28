@@ -1,5 +1,12 @@
 {
   "failing_tests": [
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/LocaltimeR_MaxTimeValForStructTm",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_FarFutureTime",
+    "Localtime/PosixTimeExplosionTest.HandlesTime/Localtime_MaxTimeValForStructTm",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesDaylightTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_IsdstPresumesStandardTime",
+    "Mktime/PosixTimeImplosionTest.HandlesTime/Mktime_MaxTimeValForStructTm",
     "PosixClockNanosleepTest.AbsoluteSleepTimeInPastReturnsImmediately",
     "PosixOnceTest.SunnyDayMultipleThreadsInit",
     "PosixSignalTest.PthreadKillSendsSignalToSpecificThread",
@@ -21,6 +28,8 @@
     "PosixSocketShutdownTest.ShutdownRD",
     "PosixSocketShutdownTest.ShutdownRDWR",
     "PosixSocketShutdownTest.ShutdownWR",
-    "PosixThreadAttrTest.SchedParam"
+    "PosixThreadAttrTest.SchedParam",
+    "PosixTimeImplosionOverflowTest.MktimeHighValueOverflow",
+    "PosixTimeImplosionZoneTest.MktimeSetsGmtoffAndZone"
   ]
 }

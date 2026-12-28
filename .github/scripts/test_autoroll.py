@@ -1216,6 +1216,65 @@ class TestAutorollIntegration(unittest.TestCase):
     self.assertNotIn(f'origin/{cb}',
                      self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
 
+  def test_cuj17_skip_paths_full_mode(self):
+    """Commits touching only --skip-paths (prefix or glob) are skipped."""
+    base_sha = self.get_head_sha()
+    self.git('checkout', '-b', 'staging', base_sha)
+    self.commit_file('.github/AUTOROLL', f'{base_sha}\n',
+                     'Init autoroll on staging')
+
+    self.git('checkout', 'main')
+    self.commit_file('a.txt', 'a\n', 'Feature 101 (#101)')
+    self.commit_file('agents/README.md', 'sync\n',
+                     '[infra] Sync agents, title edited (#102)')
+    self.commit_file('third_party/blink/renderer/core/AGENTS.md', 'blink\n',
+                     'Sync component AGENTS.md (#103)')
+    self.commit_file('agents/x.md', 'x\n', 'Temp')
+    self.git('reset', '--soft', 'HEAD~1')
+    sha104 = self.commit_file('b.txt', 'b\n', 'Mixed commit (#104)')
+
+    # Pre-create stale conflict branch for #102 to verify cleanup.
+    self.git('checkout', 'staging')
+    cb = 'autoroll-main-to-staging-conflict-102'
+    self.git('checkout', '-b', cb)
+    self.git('commit', '--allow-empty', '-m', 'CONFLICTED #102')
+    self.git('push', 'origin', cb)
+
+    self.git('checkout', 'staging')
+    self.git('checkout', '-b', 'autoroll-main-to-staging')
+
+    exit_code, stdout, _ = self.run_autoroll([
+        '--source-branch',
+        'main',
+        '--target-branch',
+        'staging',
+        '--autoroll-file',
+        '.github/AUTOROLL',
+        '--max-commits',
+        '10',
+        '--existing-pr-sha',
+        '',
+        '--mode',
+        'full',
+        '--skip-paths',
+        'agents',
+        '**/AGENTS.md',
+    ])
+
+    self.assertEqual(exit_code, 0)
+    self.assertEqual(stdout.strip(), '- #101\n- #104')
+    self.assert_working_tree_clean()
+    self.assertFalse(os.path.exists('agents/README.md'))
+    self.assertFalse(
+        os.path.exists('third_party/blink/renderer/core/AGENTS.md'))
+    self.assertTrue(os.path.exists('agents/x.md'))
+    self.assertTrue(os.path.exists('b.txt'))
+    self.assertEqual(
+        self.git('show', 'HEAD:.github/AUTOROLL').stdout.strip(), sha104)
+    self.assertNotIn(cb, self.git('branch', '--list', cb).stdout)
+    self.assertNotIn(f'origin/{cb}',
+                     self.git('branch', '-r', '--list', f'origin/{cb}').stdout)
+
 
 if __name__ == '__main__':
   unittest.main()

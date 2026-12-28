@@ -1,0 +1,10 @@
+#include "runtime.widl"
+// expect: 7: error: [R5.18]
+// expect: 8: error: [R5.18]
+// expect: 9: error: [R5.18]
+interface r5_18_payload_loop_index {
+typedef ARRAY(string) StrList;
+MODULE_EXPORT void e(ARRAY(string) i0);
+typedef void Cb(ARRAY(StrList) a, ARRAY(string) i1);
+struct Ss { ARRAY(string) i0; };
+}

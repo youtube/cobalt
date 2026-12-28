@@ -1,0 +1,4 @@
+// cli-files: a.widl
+// expect: 3: error: [-]
+#include "b.widl"
+interface a {}

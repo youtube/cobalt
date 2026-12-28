@@ -21,6 +21,7 @@
 
 #include "starboard/common/check_op.h"
 #include "starboard/common/log.h"
+#include "starboard/common/paths.h"
 #include "starboard/configuration_constants.h"
 
 namespace starboard {
@@ -32,38 +33,21 @@ namespace {
 std::string ResolveTestFileName(const char* filename) {
   SB_CHECK(filename);
 
-  std::vector<char> content_path(kSbFileMaxPath + 1);
-  SB_CHECK(SbSystemGetPath(kSbSystemPathContentDirectory, content_path.data(),
-                           content_path.size()));
-
-  const auto content_path_as_string = std::string(content_path.data());
-  const auto path_inside_content =
-      std::string({kSbFileSepChar}) + "test" + kSbFileSepChar + "starboard" +
-      kSbFileSepChar + "shared" + kSbFileSepChar + "starboard" +
-      kSbFileSepChar + "player" + kSbFileSepChar + "testdata";
-  std::string path = content_path_as_string + path_inside_content;
+  const std::string path_inside_content =
+      std::string("test") + kSbFileSepChar + "starboard" + kSbFileSepChar +
+      "shared" + kSbFileSepChar + "starboard" + kSbFileSepChar + "player" +
+      kSbFileSepChar + "testdata";
+  std::string path = PrependContentPath(path_inside_content);
+  SB_CHECK(!path.empty());
 
   struct stat info;
   bool does_path_exist =
       stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
   if (!does_path_exist) {
-    // If |path| doesn't exist it could be due to |content_path_as_string| not
-    // including the starboard_toolchain's output folder, i.e. it's e.g.
-    // out/linux.../content when it should be out/linux.../starboard/content.
-    // TODO(b/384819454): Use EvergreenConfig here to overwrite the path. For
-    // the time being, just try inserting "starboard" in the path and try again.
-    std::size_t last_separation_char_pos =
-        content_path_as_string.find_last_of(kSbFileSepChar);
-    path = content_path_as_string.substr(0, last_separation_char_pos) +
-           kSbFileSepChar + "starboard" + kSbFileSepChar +
-           content_path_as_string.substr(last_separation_char_pos + 1) +
-           path_inside_content;
-    does_path_exist = stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
-  }
-  if (!does_path_exist) {
     // Check fallback location where test_runner.py pushes files on Android
     // device storage.
-    path = std::string("/sdcard/chromium_tests_root") + path_inside_content;
+    path = std::string("/sdcard/chromium_tests_root") + kSbFileSepChar +
+           path_inside_content;
     does_path_exist = stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
   }
   SB_CHECK(does_path_exist) << "Cannot open directory: " << path;

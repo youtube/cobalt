@@ -59,8 +59,9 @@ class CobaltHeaderValueProvider {
   // Clears all stored header values for test isolation.
   void ClearHeaderValuesForTesting();
 
-  // Re-initializes system property client hint headers for testing.
-  void LoadSystemProperties();
+  // Reloads the system property client hint headers, as the constructor does.
+  // Tests call this after ClearHeaderValuesForTesting().
+  void LoadSystemPropertiesForTesting();
 
  private:
   friend class base::NoDestructor<CobaltHeaderValueProvider>;
@@ -69,6 +70,9 @@ class CobaltHeaderValueProvider {
   // GetInstance() and base::NoDestructor.
   CobaltHeaderValueProvider();
   ~CobaltHeaderValueProvider() = default;
+
+  // Loads platform system property client hint headers.
+  void LoadSystemProperties();
 
   // Guard for concurrent access to header_values_.
   mutable base::Lock lock_;

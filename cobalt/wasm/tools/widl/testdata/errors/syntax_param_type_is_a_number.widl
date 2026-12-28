@@ -1,0 +1,5 @@
+#include "runtime.widl"
+// expect: 4: error: [-]
+interface syntax_param_type_is_a_number {
+MODULE_IMPORT void f(123 x);
+}

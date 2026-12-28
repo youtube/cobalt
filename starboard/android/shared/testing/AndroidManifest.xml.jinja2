@@ -18,7 +18,10 @@
 {% block activity %}
 <activity android:name="dev.cobalt.testing.CobaltTestActivity"
         android:label="NativeTest"
-        android:configChanges="orientation|keyboardHidden"
+{% if activity_launch_mode is defined and activity_launch_mode %}
+        android:launchMode="{{ activity_launch_mode }}"
+{% endif %}
+        android:configChanges="{{ activity_config_changes|default('orientation|keyboardHidden', true) }}"
         android:process=":test_process"
         android:exported="true">
     <intent-filter>

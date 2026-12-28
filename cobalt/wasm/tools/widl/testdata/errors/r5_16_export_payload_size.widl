@@ -1,0 +1,4 @@
+// expect: 3: error: [R5.16]
+interface r5_16_export_payload_size {
+MODULE_EXPORT void f(uint32_t payload_size);
+}

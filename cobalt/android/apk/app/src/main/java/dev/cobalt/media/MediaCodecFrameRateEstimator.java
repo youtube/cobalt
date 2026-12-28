@@ -66,10 +66,9 @@ public final class MediaCodecFrameRateEstimator {
 
     @Override
     public void onNewOutput(long presentationTimeUs) {
-      mNumberOfFrames++;
-
       if (mLastFrameTimestampUs == INVALID_FRAME_TIMESTAMP) {
         mLastFrameTimestampUs = presentationTimeUs;
+        mNumberOfFrames = 1;
         return;
       }
       if (presentationTimeUs <= mLastFrameTimestampUs) {
@@ -79,6 +78,7 @@ public final class MediaCodecFrameRateEstimator {
 
       mTotalDurationUs += presentationTimeUs - mLastFrameTimestampUs;
       mLastFrameTimestampUs = presentationTimeUs;
+      mNumberOfFrames++;
     }
   }
 
