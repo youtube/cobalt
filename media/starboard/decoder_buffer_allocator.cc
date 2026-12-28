@@ -581,6 +581,17 @@ std::unique_ptr<DecoderBufferAllocator::Strategy>
 DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
   mutex_.AssertAcquired();
 
+  if (!decommit_strategy_config_.has_value() &&
+      !base::FeatureList::IsEnabled(
+          media::kCobaltDecoderBufferDecommitOnMemoryPressure) &&
+      !pool_config_.has_value() &&
+      reuse_strategy_factory_for_testing_.is_null()) {
+    LOG(INFO) << "Allocated " << initial_capacity_
+              << " bytes for decoder buffer pool.";
+    return std::make_unique<DefaultReuseAllocatorStrategy>(initial_capacity_,
+                                                           allocation_unit_);
+  }
+
   Strategy::ExperimentConfig video_config;
   const char* base_mode = "default";
   if (decommit_strategy_config_.has_value()) {

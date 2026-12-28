@@ -25,12 +25,16 @@
 
 namespace media {
 
-// Routes DecoderBuffer allocations across a primary (video/default) reuse
-// pool, an optional dedicated audio reuse pool, and the default process heap.
+// Routes DecoderBuffer allocations across a primary reuse pool (video and
+// unclassified streams), an optional lazy-initialized audio reuse pool, and
+// the default process heap.
 //
 // Reason for existence: Reduces audio/video buffer interleaving and pool
 // fragmentation by isolating audio buffers or out-of-range sizes from the
-// main video pool.
+// primary pool. DecoderBufferAllocator instantiates this strategy only when
+// partitioning (separate audio pool, audio-on-heap, or size-range bounds) is
+// configured; default single-pool behavior routes directly to
+// DefaultReuseAllocatorStrategy.
 //
 // Expected lifetime and ownership: Instantiated and owned by
 // DecoderBufferAllocator as its active Strategy, and destroyed when the

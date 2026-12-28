@@ -34,6 +34,9 @@ PartitionedDecoderBufferAllocatorStrategy::
       video_strategy_(std::move(video_strategy)),
       audio_strategy_factory_(std::move(audio_strategy_factory)) {
   CHECK(video_strategy_);
+  DCHECK(pool_config_.audio_routing != AudioRouting::kSharedPool ||
+         pool_config_.min_pool_allocation_size > 0 ||
+         pool_config_.max_pool_allocation_size > 0);
   if (pool_config_.audio_routing == AudioRouting::kSeparatePool) {
     CHECK(audio_strategy_factory_);
   }
