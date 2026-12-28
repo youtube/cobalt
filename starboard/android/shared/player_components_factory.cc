@@ -28,6 +28,7 @@
 #include "starboard/android/shared/audio_renderer_passthrough.h"
 #include "starboard/android/shared/audio_renderer_sink_android.h"
 #include "starboard/android/shared/audio_track.h"
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/drm_system.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_audio_decoder.h"
@@ -66,22 +67,10 @@ namespace {
 using features::FeatureList;
 using jni_zero::AttachCurrentThread;
 
-constexpr int kAndroidApiLevelU = 34;
-
-#if !BUILDFLAG(IS_STARBOARD)
-bool IsFeatureEnabledOrDefaultOnAndroidU(
-    const SbFeature& feature,
-    const ExperimentalFeatures& experimental_features,
-    const ExperimentalFeatureKey<bool>& experimental_feature_key) {
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
-         FeatureList::IsEnabled(feature) ||
-         experimental_features.GetBool(experimental_feature_key);
-}
-#endif
-
 bool ShouldEnableFlushDuringSeek(
     const ExperimentalFeatures& experimental_features,
-    SbDrmSystem drm_system) {
+    SbDrmSystem drm_system,
+    const DeviceQuirks& device_quirks) {
   // A secure codec can keep its surface connected while it releases, so a
   // codec recreated right away on the same surface fails to configure.
   if (SbDrmSystemIsValid(drm_system) &&
@@ -89,23 +78,24 @@ bool ShouldEnableFlushDuringSeek(
     return true;
   }
 #if !BUILDFLAG(IS_STARBOARD)
-  return IsFeatureEnabledOrDefaultOnAndroidU(
-      features::kForceFlushDecoderDuringReset, experimental_features,
-      kMediaEnableFlushDuringSeek);
+  return device_quirks.default_flush_during_seek ||
+         FeatureList::IsEnabled(features::kForceFlushDecoderDuringReset) ||
+         experimental_features.GetBool(kMediaEnableFlushDuringSeek);
 #else
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
+  return device_quirks.default_flush_during_seek ||
          experimental_features.GetBool(kMediaEnableFlushDuringSeek);
 #endif
 }
 
 bool ShouldEnableResetAudioDecoder(
-    const ExperimentalFeatures& experimental_features) {
+    const ExperimentalFeatures& experimental_features,
+    const DeviceQuirks& device_quirks) {
 #if !BUILDFLAG(IS_STARBOARD)
-  return IsFeatureEnabledOrDefaultOnAndroidU(features::kForceResetAudioDecoder,
-                                             experimental_features,
-                                             kMediaEnableResetAudioDecoder);
+  return device_quirks.default_reset_audio_decoder ||
+         FeatureList::IsEnabled(features::kForceResetAudioDecoder) ||
+         experimental_features.GetBool(kMediaEnableResetAudioDecoder);
 #else
-  return android_get_device_api_level() >= kAndroidApiLevelU ||
+  return device_quirks.default_reset_audio_decoder ||
          experimental_features.GetBool(kMediaEnableResetAudioDecoder);
 #endif
 }
@@ -358,8 +348,9 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
     const auto& experimental_features =
         creation_parameters.experimental_features();
+    const DeviceQuirks device_quirks = DeviceQuirks::ForCurrentDevice();
     bool enable_reset_audio_decoder =
-        ShouldEnableResetAudioDecoder(experimental_features) ||
+        ShouldEnableResetAudioDecoder(experimental_features, device_quirks) ||
         video_mime_params.enable_reset_audio_decoder;
     SB_LOG_IF(INFO, enable_reset_audio_decoder)
         << "`enable_reset_audio_decoder` is set to true, force resetting"
@@ -509,9 +500,11 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
     const auto& experimental_features =
         creation_parameters.experimental_features();
+    const DeviceQuirks device_quirks = DeviceQuirks::ForCurrentDevice();
     config.enable_flush_during_seek =
         ShouldEnableFlushDuringSeek(experimental_features,
-                                    creation_parameters.drm_system()) ||
+                                    creation_parameters.drm_system(),
+                                    device_quirks) ||
         config.video_mime_params.enable_flush_during_seek;
     SB_LOG_IF(INFO, config.enable_flush_during_seek)
         << "`enable_flush_during_seek` is set to true, force flushing audio"
@@ -611,7 +604,7 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
 
 #if !BUILDFLAG(IS_STARBOARD)
     const bool apply_pre_android_u_delays =
-        android_get_device_api_level() < kAndroidApiLevelU;
+        DeviceQuirks::ForCurrentDevice().apply_pre_android_u_reset_flush_delays;
     int64_t flush_delay_usec =
         apply_pre_android_u_delays ? features::kFlushDelayUsec.Get() : 0;
     int64_t reset_delay_usec =
@@ -669,10 +662,11 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
         creation_parameters.audio_codec() == kSbMediaAudioCodecEac3;
 
     if (is_passthrough) {
-      if (android_get_device_api_level() < kAndroidApiLevelU) {
+      if (!DeviceQuirks::ForCurrentDevice().supports_tunneled_passthrough) {
         SB_LOG(INFO) << "Disable tunnel mode because passthrough under tunnel "
                         "mode requires Android API level "
-                     << kAndroidApiLevelU << " or later, current API level is "
+                     << DeviceQuirks::kApiLevelU
+                     << " or later, current API level is "
                      << android_get_device_api_level() << ".";
         return false;
       }

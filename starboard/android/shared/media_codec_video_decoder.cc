@@ -22,6 +22,7 @@
 #include <cmath>
 #include <functional>
 
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_codec_video_decoder_helpers.h"
 #include "starboard/android/shared/media_common.h"
@@ -331,8 +332,9 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       enable_codec_thread_improvements_(
           pipeline_config.options.enable_codec_thread_improvements),
       enable_ndk_video_(pipeline_config.options.enable_ndk_video),
-      is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
-                                      tunnel_mode_audio_session_id_),
+      is_video_frame_tracker_enabled_(
+          DeviceQuirks::ForCurrentDevice().supports_video_frame_tracker ||
+          tunnel_mode_audio_session_id_),
       decode_target_manager_(
           output_mode_ == kSbPlayerOutputModeDecodeToTexture
               ? std::make_unique<DecodeTargetManager>(

@@ -19,6 +19,7 @@
 
 #include "build/build_config.h"
 #include "build/buildflag.h"
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/common/check_op.h"
 #include "starboard/shared/starboard/features.h"
 
@@ -31,7 +32,8 @@ bool ShouldApplyTransactionToFrameOnSurfaceCleanup() {
 #if !BUILDFLAG(IS_STARBOARD)
   // ExoPlayer renders to the same video surface, but doesn't show it again
   // after a decoder hid it on teardown.
-  return android_get_device_api_level() >= 34 &&
+  return DeviceQuirks::ForCurrentDevice()
+             .supports_surface_cleanup_transaction &&
          features::FeatureList::IsEnabled(
              features::kApplyTransactionToFrameOnSurfaceCleanup) &&
          !features::FeatureList::IsEnabled(features::kEnableExoPlayer);

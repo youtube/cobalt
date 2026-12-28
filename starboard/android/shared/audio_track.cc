@@ -23,6 +23,7 @@
 
 #include "starboard/android/shared/aaudio_loader.h"
 #include "starboard/android/shared/audio_track_bridge.h"
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/ndk_audio_track.h"
 #include "starboard/common/log.h"
 
@@ -48,7 +49,7 @@ bool CanUseNdkAudioTrack(SbMediaAudioCodingType coding_type,
     return false;
   }
   // NDK AAudio requires API level >= 28.
-  if (android_get_device_api_level() < 28) {
+  if (!DeviceQuirks::ForCurrentDevice().supports_ndk_audio_track) {
     return false;
   }
 

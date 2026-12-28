@@ -18,6 +18,7 @@
 
 #include <android/api-level.h>
 
+#include "starboard/android/shared/device_quirks.h"
 #include "starboard/android/shared/media_capabilities_cache.h"
 #include "starboard/android/shared/media_common.h"
 #include "starboard/android/shared/mime_param.h"
@@ -59,7 +60,8 @@ bool MediaIsVideoSupported(const MimeType* mime_type,
     return false;
   }
 
-  if (must_support_tunnel_mode && android_get_device_api_level() < 34) {
+  if (must_support_tunnel_mode &&
+      !DeviceQuirks::ForCurrentDevice().supports_tunnel_mode) {
     SB_LOG(WARNING)
         << "Tunnel mode is rejected because Android version is less "
            "than 14.";
