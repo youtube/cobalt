@@ -197,6 +197,21 @@ bool WasmEnv::TakePayload(uint32_t dst, uint32_t size, uint32_t capacity) {
   return true;
 }
 
+void WasmEnv::SetPageVisible(bool visible) {
+  DCHECK(IsOnInstanceThread());
+  if (visible == is_page_visible_) {
+    return;
+  }
+  is_page_visible_ = visible;
+  page_visibility_callbacks_.Notify(visible);
+}
+
+base::CallbackListSubscription WasmEnv::AddPageVisibilityCallback(
+    base::RepeatingCallback<void(bool visible)> callback) {
+  DCHECK(IsOnInstanceThread());
+  return page_visibility_callbacks_.Add(std::move(callback));
+}
+
 bool WasmEnv::BeginImport() {
   DCHECK(IsOnInstanceThread());
   DCHECK(!is_import_running_);

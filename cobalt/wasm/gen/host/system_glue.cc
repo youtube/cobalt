@@ -41,6 +41,19 @@ void RunCobaltSystemTimerCallback(const WasmEnvPtr& env_, uint32_t id_) {
   DCHECK(!env_ || instance_->EndExport());
 }
 
+// typedef void PageVisibilityCallback(bool visible);
+void RunCobaltSystemPageVisibilityCallback(const WasmEnvPtr& env_,
+                                           uint32_t id_,
+                                           bool visible) {
+  WasmEnv* instance_ = env_.get();
+  if (!instance_) {
+    return;
+  }
+  DCHECK(instance_->BeginExport());
+  raw::cobalt_runtime_run_vi(*instance_, id_, visible ? 1 : 0);
+  DCHECK(!env_ || instance_->EndExport());
+}
+
 }  // namespace
 
 namespace raw {
@@ -86,6 +99,25 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer) {
   DCHECK(env.BeginImport());
   cobalt::wasm::cobalt_system_cancel_timer(env.GetWeakPtr(), timer);
+  DCHECK(env.EndImport());
+}
+
+// MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+uint32_t cobalt_system_watch_page_visibility(WasmEnv& env, uint32_t callback) {
+  DCHECK(env.BeginImport());
+  const CobaltRuntimeHandle result_ =
+      cobalt::wasm::cobalt_system_watch_page_visibility(
+          env.GetWeakPtr(),
+          base::BindRepeating(&RunCobaltSystemPageVisibilityCallback,
+                              env.GetWeakPtr(), callback));
+  DCHECK(env.EndImport());
+  return result_;
+}
+
+// MODULE_IMPORT void unwatch_page_visibility(Handle watch);
+void cobalt_system_unwatch_page_visibility(WasmEnv& env, uint32_t watch) {
+  DCHECK(env.BeginImport());
+  cobalt::wasm::cobalt_system_unwatch_page_visibility(env.GetWeakPtr(), watch);
   DCHECK(env.EndImport());
 }
 

@@ -29,4 +29,8 @@ unsafe extern "C" {
     pub(crate) fn cobalt_system_set_timer(delay_ms: u32, repeat: u32, callback: u32) -> u32;
     #[link_name = "cancel_timer"]
     pub(crate) fn cobalt_system_cancel_timer(timer: u32);
+    #[link_name = "watch_page_visibility"]
+    pub(crate) fn cobalt_system_watch_page_visibility(callback: u32) -> u32;
+    #[link_name = "unwatch_page_visibility"]
+    pub(crate) fn cobalt_system_unwatch_page_visibility(watch: u32);
 }

@@ -36,6 +36,27 @@ impl CobaltSystemTimerCallback {
     }
 }
 
+// Callback invoked when the page of the instance becomes hidden (`visible` is
+// false) or visible again (`visible` is true).
+//
+// Hidden asks the guest to destroy its players: the system may take the video
+// surface away while the page is hidden. Visible tells it that it can create
+// new ones. The host does neither for the guest. If a guest keeps a player
+// while the page is hidden, its audio may go on, and its picture may stay black
+// when the page is visible again. The host may stop running the guest soon
+// after the page is hidden, so the guest should destroy its players in this
+// call and not in a later task.
+// typedef void PageVisibilityCallback(bool visible);
+pub struct CobaltSystemPageVisibilityCallback {
+    pub(crate) id: u32,
+}
+
+impl CobaltSystemPageVisibilityCallback {
+    pub fn new(f: impl FnMut(bool) + 'static) -> CobaltSystemPageVisibilityCallback {
+        system_glue::new_cobalt_system_page_visibility_callback(f)
+    }
+}
+
 // Imports: app code calls these.
 
 // Writes the current monotonic clock time to `time`. Never moves backward and
@@ -76,4 +97,29 @@ pub fn cobalt_system_set_timer(
 #[inline]
 pub fn cobalt_system_cancel_timer(timer: CobaltRuntimeHandle) {
     system_glue::cobalt_system_cancel_timer(timer)
+}
+
+// Runs `callback` on the instance's thread each time the page becomes hidden or
+// visible. If the page is hidden already, the first call, with false, follows
+// soon after this import returns; if it is visible, there is no call until it
+// is hidden. Two calls in a row never have the same value. The callback remains
+// registered until unwatch_page_visibility(). Returns the handle of the watch.
+//
+// If the page became hidden or visible while the worker thread was starting,
+// the guest may be told the old state, until the next change. So if the page
+// asks the guest to play, the guest should not refuse because of a first false.
+// MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+#[inline]
+pub fn cobalt_system_watch_page_visibility(
+    callback: &CobaltSystemPageVisibilityCallback,
+) -> CobaltRuntimeHandle {
+    system_glue::cobalt_system_watch_page_visibility(callback)
+}
+
+// Ends `watch` so its callback will not run again. Safe to call from within the
+// callback; no-op if already ended.
+// MODULE_IMPORT void unwatch_page_visibility(Handle watch);
+#[inline]
+pub fn cobalt_system_unwatch_page_visibility(watch: CobaltRuntimeHandle) {
+    system_glue::cobalt_system_unwatch_page_visibility(watch)
 }

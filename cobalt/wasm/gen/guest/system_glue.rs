@@ -20,7 +20,9 @@
 
 use crate::runtime::CobaltRuntimeHandle;
 use crate::runtime_glue;
-use crate::system::{CobaltSystemTimerCallback, CobaltSystemTimestamp};
+use crate::system::{
+    CobaltSystemPageVisibilityCallback, CobaltSystemTimerCallback, CobaltSystemTimestamp,
+};
 use crate::system_raw;
 
 // ---- Callback types ----
@@ -36,6 +38,20 @@ pub(crate) fn new_cobalt_system_timer_callback(
 impl Drop for CobaltSystemTimerCallback {
     fn drop(&mut self) {
         runtime_glue::CALLBACKS_V.unregister(self.id);
+    }
+}
+
+// typedef void PageVisibilityCallback(bool visible);
+pub(crate) fn new_cobalt_system_page_visibility_callback(
+    mut f_: impl FnMut(bool) + 'static,
+) -> CobaltSystemPageVisibilityCallback {
+    let run_ = move |(visible,): (u32,)| f_(visible != 0);
+    CobaltSystemPageVisibilityCallback { id: runtime_glue::CALLBACKS_VI.register(run_) }
+}
+
+impl Drop for CobaltSystemPageVisibilityCallback {
+    fn drop(&mut self) {
+        runtime_glue::CALLBACKS_VI.unregister(self.id);
     }
 }
 
@@ -70,4 +86,18 @@ pub(crate) fn cobalt_system_set_timer(
 #[inline]
 pub(crate) fn cobalt_system_cancel_timer(timer: CobaltRuntimeHandle) {
     unsafe { system_raw::cobalt_system_cancel_timer(timer) }
+}
+
+// MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+#[inline]
+pub(crate) fn cobalt_system_watch_page_visibility(
+    callback: &CobaltSystemPageVisibilityCallback,
+) -> CobaltRuntimeHandle {
+    unsafe { system_raw::cobalt_system_watch_page_visibility(callback.id) }
+}
+
+// MODULE_IMPORT void unwatch_page_visibility(Handle watch);
+#[inline]
+pub(crate) fn cobalt_system_unwatch_page_visibility(watch: CobaltRuntimeHandle) {
+    unsafe { system_raw::cobalt_system_unwatch_page_visibility(watch) }
 }

@@ -30,7 +30,7 @@
 namespace cobalt::wasm {
 
 inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MAJOR = 0;
-inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MINOR = 1;
+inline constexpr uint32_t COBALT_RUNTIME_ABI_VERSION_MINOR = 2;
 
 // Maximum number of callback parameters passed directly as Wasm values.
 inline constexpr uint32_t COBALT_RUNTIME_MAX_CALLBACK_PARAMS = 5;

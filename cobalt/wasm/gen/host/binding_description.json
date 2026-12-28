@@ -91,7 +91,9 @@
         {"name": "monotonic_time", "raw_function": "cobalt_system_monotonic_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
         {"name": "wall_time", "raw_function": "cobalt_system_wall_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
         {"name": "set_timer", "raw_function": "cobalt_system_set_timer", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["delay_ms", "repeat", "callback"]},
-        {"name": "cancel_timer", "raw_function": "cobalt_system_cancel_timer", "params": ["i32"], "results": [], "raw_params": ["timer"]}
+        {"name": "cancel_timer", "raw_function": "cobalt_system_cancel_timer", "params": ["i32"], "results": [], "raw_params": ["timer"]},
+        {"name": "watch_page_visibility", "raw_function": "cobalt_system_watch_page_visibility", "params": ["i32"], "results": ["i32"], "raw_params": ["callback"]},
+        {"name": "unwatch_page_visibility", "raw_function": "cobalt_system_unwatch_page_visibility", "params": ["i32"], "results": [], "raw_params": ["watch"]}
       ],
       "exports": []
     }

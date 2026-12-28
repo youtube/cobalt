@@ -23,9 +23,11 @@
 #include <type_traits>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_span.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -149,6 +151,20 @@ class WasmEnv {
 
   const WasmEnvPtr& GetWeakPtr() const { return weak_this_; }
 
+  // Whether the page of the instance is visible. True until the embedder calls
+  // SetPageVisible().
+  bool is_page_visible() const { return is_page_visible_; }
+
+  // Called by the embedder when the page may have become visible or hidden, on
+  // the instance's thread. May run in a nested loop inside a call of the guest,
+  // so it doesn't call the guest.
+  void SetPageVisible(bool visible);
+
+  // `callback` runs with each change of is_page_visible(), until the
+  // subscription is destroyed. It must not call the guest.
+  [[nodiscard]] base::CallbackListSubscription AddPageVisibilityCallback(
+      base::RepeatingCallback<void(bool visible)> callback);
+
   // Host-to-guest payload transfer (at most one call in flight at a time).
   // Payloads fitting in `payload_capacity()` are written directly into the
   // guest's reusable buffer via StartPayloadWrite(); larger payloads are
@@ -249,6 +265,8 @@ class WasmEnv {
   // Pending callback/size for an oversized payload awaiting TakePayload().
   PayloadWriteCallback pending_payload_write_;
   uint32_t pending_payload_size_ = 0;
+  bool is_page_visible_ = true;
+  base::RepeatingCallbackList<void(bool)> page_visibility_callbacks_;
   std::vector<ResourceSlot> resource_slots_;
   std::vector<uint16_t> free_resource_slots_;
   WasmEnvPtr weak_this_;

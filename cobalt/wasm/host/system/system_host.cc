@@ -24,6 +24,7 @@
 #include "base/time/time.h"
 #include "cobalt/wasm/gen/host/runtime_host.h"
 #include "cobalt/wasm/host/core/wasm_env.h"
+#include "cobalt/wasm/host/system/page_visibility_watch.h"
 #include "cobalt/wasm/host/system/timer.h"
 
 namespace cobalt::wasm {
@@ -50,6 +51,18 @@ CobaltRuntimeHandle cobalt_system_set_timer(
 void cobalt_system_cancel_timer(const WasmEnvPtr& env,
                                 CobaltRuntimeHandle timer) {
   env->RemoveResource(timer, Timer::kType);
+}
+
+CobaltRuntimeHandle cobalt_system_watch_page_visibility(
+    const WasmEnvPtr& env,
+    CobaltSystemPageVisibilityCallback callback) {
+  return env->AddResource(
+      std::make_unique<PageVisibilityWatch>(env, std::move(callback)));
+}
+
+void cobalt_system_unwatch_page_visibility(const WasmEnvPtr& env,
+                                           CobaltRuntimeHandle watch) {
+  env->RemoveResource(watch, PageVisibilityWatch::kType);
 }
 
 }  // namespace cobalt::wasm

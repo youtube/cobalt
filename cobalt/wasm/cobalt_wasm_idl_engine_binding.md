@@ -323,7 +323,7 @@ void cobalt_system_set_timer(const v8::FunctionCallbackInfo<v8::Value>& info_) {
 
 `WasmEnv::ForImport` is in the support code (`wasm_env.h`): the fast function and the slow one both call it. It does steps 1 and 2 of E5.2: it gives the env of the thread whose instance is alive, or null (chapter 9). For a memory that is not fixed, it also asks the engine layer where the memory is now (E4.4).
 
-*The table of the imports* has the two functions of each import, with the fast one declared to V8. The engine layer reads it to make the JavaScript functions of the imports, as the section above describes. `v8_binding_table.h` declares `GetV8Imports()`, and `v8_import_binding.cc` defines it, because the binding functions are there. It is a function, and not a constant: V8 makes a `v8::CFunction` when the program runs (`v8::CFunction::Make` is not `constexpr`). From `cobalt/wasm/gen/v8/v8_import_binding.cc`, with the first two and the last four of its 41 rows:
+*The table of the imports* has the two functions of each import, with the fast one declared to V8. The engine layer reads it to make the JavaScript functions of the imports, as the section above describes. `v8_binding_table.h` declares `GetV8Imports()`, and `v8_import_binding.cc` defines it, because the binding functions are there. It is a function, and not a constant: V8 makes a `v8::CFunction` when the program runs (`v8::CFunction::Make` is not `constexpr`). From `cobalt/wasm/gen/v8/v8_import_binding.cc`, with the first two and four more of its 43 rows:
 
 ```cpp
 base::span<const V8Import> GetV8Imports() {
@@ -344,6 +344,7 @@ base::span<const V8Import> GetV8Imports() {
        v8::CFunction::Make(&fast::cobalt_system_set_timer, kBigInt)},
       {"cobalt_system", "cancel_timer", &slow::cobalt_system_cancel_timer,
        v8::CFunction::Make(&fast::cobalt_system_cancel_timer, kBigInt)},
+      // ...
   };
   return kImports;
 }
@@ -662,7 +663,9 @@ From `cobalt/wasm/gen/host/binding_description.json`, which the IDL generator wr
         {"name": "monotonic_time", "raw_function": "cobalt_system_monotonic_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
         {"name": "wall_time", "raw_function": "cobalt_system_wall_time", "params": ["i32"], "results": [], "raw_params": ["time"]},
         {"name": "set_timer", "raw_function": "cobalt_system_set_timer", "params": ["i32", "i32", "i32"], "results": ["i32"], "raw_params": ["delay_ms", "repeat", "callback"]},
-        {"name": "cancel_timer", "raw_function": "cobalt_system_cancel_timer", "params": ["i32"], "results": [], "raw_params": ["timer"]}
+        {"name": "cancel_timer", "raw_function": "cobalt_system_cancel_timer", "params": ["i32"], "results": [], "raw_params": ["timer"]},
+        {"name": "watch_page_visibility", "raw_function": "cobalt_system_watch_page_visibility", "params": ["i32"], "results": ["i32"], "raw_params": ["callback"]},
+        {"name": "unwatch_page_visibility", "raw_function": "cobalt_system_unwatch_page_visibility", "params": ["i32"], "results": [], "raw_params": ["watch"]}
       ],
       "exports": []
     }

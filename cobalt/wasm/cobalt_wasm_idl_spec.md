@@ -264,7 +264,7 @@ These names are part of the language. A file uses them without including anythin
 interface runtime {
 
 const uint32_t ABI_VERSION_MAJOR = 0;
-const uint32_t ABI_VERSION_MINOR = 1;
+const uint32_t ABI_VERSION_MINOR = 2;
 
 // The most parameters that a callback passes as Wasm values.
 const uint32_t MAX_CALLBACK_PARAMS = 5;
@@ -307,7 +307,7 @@ MODULE_EXPORT void run_viii(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2);
   The names of the parameters after `id` are free. A callback type whose signature has no run function is an error. A run function that no callback type uses is allowed.
 - **R4.26** `runtime` MUST NOT declare any other import or export. It MAY declare constants, enums, structs, typedefs and callback types, as any interface does.
 
-*Informative.* The file above declares the ABI version 0.1. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
+*Informative.* The file above declares the ABI version 0.2. Besides what the rules of this section ask for, it declares the typedef `Handle`, a `uint32_t` that names something that the host keeps for the instance: the handle of a resource (16.10). Its constant `INVALID_HANDLE`, which is 0, is the handle of nothing. The file declares the run functions that the callback types of the source tree use, and no others: `run_v` for a callback type with no parameters, such as `TimerCallback` of `system` (10.1); `run_vi` for a callback type with one number, such as `PageVisibilityCallback` of `system`, or one whose arguments are in the payload (R13.9), such as `ErrorCallback` of `player`; and `run_vii` and `run_viii` for `StatusCallback` and `DecoderStatusCallback` of `player`, which pass two and three numbers. The example interface `app` has a callback type with a result, which needs one more run function, `run_i`: 10.2 says how its examples are made.
 
 *Informative.* App code never calls `take` and never implements a run function. The generated guest binding does both, and the generated host code calls the run functions. Section 13.2 defines how a callback is run.
 
@@ -823,6 +823,18 @@ typedef int64_t Timestamp;
 // is in the guest's closure.
 typedef void TimerCallback();
 
+// Callback invoked when the page of the instance becomes hidden (`visible` is
+// false) or visible again (`visible` is true).
+//
+// Hidden asks the guest to destroy its players: the system may take the video
+// surface away while the page is hidden. Visible tells it that it can create
+// new ones. The host does neither for the guest. If a guest keeps a player
+// while the page is hidden, its audio may go on, and its picture may stay black
+// when the page is visible again. The host may stop running the guest soon
+// after the page is hidden, so the guest should destroy its players in this
+// call and not in a later task.
+typedef void PageVisibilityCallback(bool visible);
+
 // Gives the time on a clock that never goes back and does not jump when the
 // clock of the device is set. Its zero is not defined: use it to measure how
 // long something takes.
@@ -844,6 +856,21 @@ MODULE_IMPORT Handle set_timer(uint32_t delay_ms, bool repeat,
 // can cancel that timer. It does nothing if the timer has run, for a timer
 // that runs once, or is cancelled already.
 MODULE_IMPORT void cancel_timer(Handle timer);
+
+// Runs `callback` on the instance's thread each time the page becomes hidden or
+// visible. If the page is hidden already, the first call, with false, follows
+// soon after this import returns; if it is visible, there is no call until it
+// is hidden. Two calls in a row never have the same value. The callback remains
+// registered until unwatch_page_visibility(). Returns the handle of the watch.
+//
+// If the page became hidden or visible while the worker thread was starting,
+// the guest may be told the old state, until the next change. So if the page
+// asks the guest to play, the guest should not refuse because of a first false.
+MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+
+// Ends `watch` so its callback will not run again. Safe to call from within the
+// callback; no-op if already ended.
+MODULE_IMPORT void unwatch_page_visibility(Handle watch);
 
 }
 ```
@@ -1108,7 +1135,7 @@ The host writes the 180 bytes of the metrics at 0x3000 and returns 180. The othe
 | `bool ReadyCallback()`, in `app` | `i` | `run_i` | `cobalt_runtime_run_i` | `[i32] -> [i32]` |
 | a callback type with the parameters `(int64_t position, double volume)` and no result | `vjd` | `run_vjd` | `cobalt_runtime_run_vjd` | `[i32 i64 f64] -> []` |
 
-*Informative.* The first three rows are callback types of the source tree, and `runtime.widl` (4.7) declares their run functions. `ErrorCallback` and the five callback types of `drm.widl` all pass their parameters in the payload, so they share `run_vi`. `ReadyCallback` is of the example interface `app`, and `run_i` is declared by the `runtime` of 10.2, not by the one of the source tree, where no callback type has a result. The last row is declared nowhere: no callback type of the source tree has a 64-bit or a floating-point parameter. A `runtime` whose interfaces had one would declare `run_vjd`.
+*Informative.* The first three rows are callback types of the source tree, and `runtime.widl` (4.7) declares their run functions. `ErrorCallback` and the five callback types of `drm.widl` all pass their parameters in the payload, so they share `run_vi`, which `PageVisibilityCallback` of `system` uses for its `bool`. `ReadyCallback` is of the example interface `app`, and `run_i` is declared by the `runtime` of 10.2, not by the one of the source tree, where no callback type has a result. The last row is declared nowhere: no callback type of the source tree has a 64-bit or a floating-point parameter. A `runtime` whose interfaces had one would declare `run_vjd`.
 
 - **R13.7** To run a callback, the host calls the run function of its type's signature, with the callback's id and arguments.
 - **R13.8** If the id is not in use, or is in use for a callback of another signature, the run function MUST do nothing: it does not call `take`, and it returns the zero value (R15.4). This is not a fault.
@@ -1533,7 +1560,7 @@ uint32_t cobalt_buffer_store_add_buffers(
     base::span<const guest::CobaltBufferStoreBuffer> buffers,
     base::span<CobaltBufferStoreBufferId> ids);
 ```
-The host code of `system` is in `cobalt/wasm/host/system/system_host.cc`, which defines its four functions (R16.14). `cobalt_media_can_change_type` in `media_host.h` has two strings. `cobalt_player_get_preferred_output_mode` in `player_host.h` has two indirect structs, and an enum as its result.
+The host code of `system` is in `cobalt/wasm/host/system/system_host.cc`, which defines its six functions (R16.14). `cobalt_media_can_change_type` in `media_host.h` has two strings. `cobalt_player_get_preferred_output_mode` in `player_host.h` has two indirect structs, and an enum as its result.
 
 ### 16.5 Modifier `*` on parameters
 A parameter with `*` is either a value or a buffer (R6.37). In both cases the host works directly on the guest's memory.
@@ -1682,6 +1709,8 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
                                  uint32_t repeat,
                                  uint32_t callback);
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer);
+uint32_t cobalt_system_watch_page_visibility(WasmEnv& env, uint32_t callback);
+void cobalt_system_unwatch_page_visibility(WasmEnv& env, uint32_t watch);
 
 }  // namespace cobalt::wasm::raw
 ```
@@ -1841,7 +1870,7 @@ uint32_t cobalt_buffer_store_add_buffers(
 
   A glue file that has a `DCHECK` includes `base/check.h`. It writes no `DCHECK` for a `*` value (R16.17, R16.18), and none for the result of an export or a callback (R16.37): on a dead instance that result is the zero value of R15.4, which the enum need not declare. In a build without `DCHECK`s, a `DCHECK` compiles to nothing, so the glue does not check enum values (R12.10).
 
-*Example.* `cobalt/wasm/gen/host/system_glue.cc`, the whole glue file of `system` (10.1), without its licence comment and its first comment. It has two imports with a `*` value (`monotonic_time` and `wall_time`), an import with a `bool` and a callback (`set_timer`), an import whose one parameter is a handle (`cancel_timer`), and the function that a `TimerCallback` runs, which has no payload:
+*Example.* `cobalt/wasm/gen/host/system_glue.cc`, the whole glue file of `system` (10.1), without its licence comment and its first comment. It has two imports with a `*` value (`monotonic_time` and `wall_time`), an import with a `bool` and a callback (`set_timer`), imports whose one parameter is a handle (`cancel_timer` and `unwatch_page_visibility`) or a callback (`watch_page_visibility`), and the functions that a `TimerCallback` and a `PageVisibilityCallback` run, which have no payload:
 ```cpp
 #include "base/check.h"
 #include "base/functional/bind.h"
@@ -1862,6 +1891,19 @@ void RunCobaltSystemTimerCallback(const WasmEnvPtr& env_, uint32_t id_) {
   }
   DCHECK(instance_->BeginExport());
   raw::cobalt_runtime_run_v(*instance_, id_);
+  DCHECK(!env_ || instance_->EndExport());
+}
+
+// typedef void PageVisibilityCallback(bool visible);
+void RunCobaltSystemPageVisibilityCallback(const WasmEnvPtr& env_,
+                                           uint32_t id_,
+                                           bool visible) {
+  WasmEnv* instance_ = env_.get();
+  if (!instance_) {
+    return;
+  }
+  DCHECK(instance_->BeginExport());
+  raw::cobalt_runtime_run_vi(*instance_, id_, visible ? 1 : 0);
   DCHECK(!env_ || instance_->EndExport());
 }
 
@@ -1910,6 +1952,25 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer) {
   DCHECK(env.BeginImport());
   cobalt::wasm::cobalt_system_cancel_timer(env.GetWeakPtr(), timer);
+  DCHECK(env.EndImport());
+}
+
+// MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+uint32_t cobalt_system_watch_page_visibility(WasmEnv& env, uint32_t callback) {
+  DCHECK(env.BeginImport());
+  const CobaltRuntimeHandle result_ =
+      cobalt::wasm::cobalt_system_watch_page_visibility(
+          env.GetWeakPtr(),
+          base::BindRepeating(&RunCobaltSystemPageVisibilityCallback,
+                              env.GetWeakPtr(), callback));
+  DCHECK(env.EndImport());
+  return result_;
+}
+
+// MODULE_IMPORT void unwatch_page_visibility(Handle watch);
+void cobalt_system_unwatch_page_visibility(WasmEnv& env, uint32_t watch) {
+  DCHECK(env.BeginImport());
+  cobalt::wasm::cobalt_system_unwatch_page_visibility(env.GetWeakPtr(), watch);
   DCHECK(env.EndImport());
 }
 
@@ -2576,6 +2637,10 @@ unsafe extern "C" {
     pub(crate) fn cobalt_system_set_timer(delay_ms: u32, repeat: u32, callback: u32) -> u32;
     #[link_name = "cancel_timer"]
     pub(crate) fn cobalt_system_cancel_timer(timer: u32);
+    #[link_name = "watch_page_visibility"]
+    pub(crate) fn cobalt_system_watch_page_visibility(callback: u32) -> u32;
+    #[link_name = "unwatch_page_visibility"]
+    pub(crate) fn cobalt_system_unwatch_page_visibility(watch: u32);
 }
 ```
 The layout check of the indirect struct `KeyInfo` of `drm` (17.3), from `cobalt/wasm/gen/guest/drm_raw.rs`. Its field `key_id`, a `&'a [u8]`, is in the place of the pair of 11.3 and has 8 bytes, so `status` is at 8:

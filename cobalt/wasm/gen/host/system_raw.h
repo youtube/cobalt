@@ -35,6 +35,8 @@ uint32_t cobalt_system_set_timer(WasmEnv& env,
                                  uint32_t repeat,
                                  uint32_t callback);
 void cobalt_system_cancel_timer(WasmEnv& env, uint32_t timer);
+uint32_t cobalt_system_watch_page_visibility(WasmEnv& env, uint32_t callback);
+void cobalt_system_unwatch_page_visibility(WasmEnv& env, uint32_t watch);
 
 }  // namespace cobalt::wasm::raw
 

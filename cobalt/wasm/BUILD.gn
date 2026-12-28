@@ -46,6 +46,8 @@ source_set("host") {
     "host/media/player_host.cc",
     "host/media/player_registry.cc",
     "host/media/player_registry.h",
+    "host/system/page_visibility_watch.cc",
+    "host/system/page_visibility_watch.h",
     "host/system/system_host.cc",
     "host/system/timer.cc",
     "host/system/timer.h",
@@ -72,5 +74,19 @@ source_set("v8") {
     ":host",
     "//base",
     "//v8",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "host/system/page_visibility_watch_unittest.cc" ]
+
+  deps = [
+    ":host",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
   ]
 }

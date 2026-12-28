@@ -37,6 +37,20 @@ using CobaltSystemTimestamp = int64_t;
 // typedef void TimerCallback();
 using CobaltSystemTimerCallback = base::RepeatingCallback<void()>;
 
+// Callback invoked when the page of the instance becomes hidden (`visible` is
+// false) or visible again (`visible` is true).
+//
+// Hidden asks the guest to destroy its players: the system may take the video
+// surface away while the page is hidden. Visible tells it that it can create
+// new ones. The host does neither for the guest. If a guest keeps a player
+// while the page is hidden, its audio may go on, and its picture may stay black
+// when the page is visible again. The host may stop running the guest soon
+// after the page is hidden, so the guest should destroy its players in this
+// call and not in a later task.
+// typedef void PageVisibilityCallback(bool visible);
+using CobaltSystemPageVisibilityCallback =
+    base::RepeatingCallback<void(bool visible)>;
+
 // Imports: the host implements these.
 
 // Writes the current monotonic clock time to `time`. Never moves backward and
@@ -68,6 +82,26 @@ CobaltRuntimeHandle cobalt_system_set_timer(const WasmEnvPtr& env,
 // MODULE_IMPORT void cancel_timer(Handle timer);
 void cobalt_system_cancel_timer(const WasmEnvPtr& env,
                                 CobaltRuntimeHandle timer);
+
+// Runs `callback` on the instance's thread each time the page becomes hidden or
+// visible. If the page is hidden already, the first call, with false, follows
+// soon after this import returns; if it is visible, there is no call until it
+// is hidden. Two calls in a row never have the same value. The callback remains
+// registered until unwatch_page_visibility(). Returns the handle of the watch.
+//
+// If the page became hidden or visible while the worker thread was starting,
+// the guest may be told the old state, until the next change. So if the page
+// asks the guest to play, the guest should not refuse because of a first false.
+// MODULE_IMPORT Handle watch_page_visibility(PageVisibilityCallback callback);
+CobaltRuntimeHandle cobalt_system_watch_page_visibility(
+    const WasmEnvPtr& env,
+    CobaltSystemPageVisibilityCallback callback);
+
+// Ends `watch` so its callback will not run again. Safe to call from within the
+// callback; no-op if already ended.
+// MODULE_IMPORT void unwatch_page_visibility(Handle watch);
+void cobalt_system_unwatch_page_visibility(const WasmEnvPtr& env,
+                                           CobaltRuntimeHandle watch);
 
 }  // namespace cobalt::wasm
 
