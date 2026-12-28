@@ -482,6 +482,7 @@ test("cobalt_unittests") {
     "//cobalt/browser/client_hint_headers",
     "//cobalt/browser/constants:cobalt_experiment_names",
     "//cobalt/browser/constants:cobalt_pref_names",
+    "//cobalt/browser/devtools:unit_tests",
     "//cobalt/browser/h5vcc_memory",
     "//cobalt/browser/h5vcc_memory:low_memory_manager",
     "//cobalt/browser/h5vcc_metrics/public/mojom",
