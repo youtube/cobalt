@@ -1,6 +1,5 @@
 import("//build/config/android/config.gni")
 import("//build/config/android/rules.gni")
-import("//build/config/locales.gni")
 import("//cobalt/android/manifest.gni")
 import("//cobalt/build/configs/cobalt.gni")
 import("//third_party/icu/config.gni")
@@ -484,7 +483,12 @@ android_apk("cobalt_apk") {
   shared_libraries = [ ":libchrobalt" ]
   srcjar_deps = [ ":libchrobalt__jni_registration" ]
   include_size_info = is_official_build
-  aapt_locale_allowlist = platform_pak_locales
+
+  # Standalone cobalt_apk ships en-US-only .pak resources (cobalt/shell:pak) and
+  # has no localized values-* overlays; strip unused non-English locale strings
+  # from transitive AndroidX/Chromium/Play Services deps. (Kimono packages its
+  # own APK and is unaffected.)
+  aapt_locale_allowlist = [ "en" ]
 
   if (is_official_build && !is_java_debug) {
     proguard_enabled = true

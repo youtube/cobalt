@@ -48,10 +48,12 @@
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h"
 #include "third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_rendering_context.h"
 #include "third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h"
+#if !BUILDFLAG(IS_COBALT)
 #include "third_party/blink/renderer/modules/content_extraction/ai_page_content_agent.h"
 #include "third_party/blink/renderer/modules/content_extraction/frame_metadata_observer_registry.h"
 #include "third_party/blink/renderer/modules/content_extraction/inner_html_agent.h"
 #include "third_party/blink/renderer/modules/content_extraction/inner_text_agent.h"
+#endif
 #include "third_party/blink/renderer/modules/csspaint/css_paint_image_generator_impl.h"
 #include "third_party/blink/renderer/modules/csspaint/nativepaint/background_color_paint_image_generator_impl.h"
 #include "third_party/blink/renderer/modules/csspaint/nativepaint/clip_path_paint_image_generator_impl.h"
@@ -242,10 +244,12 @@ void ModulesInitializer::InitLocalFrame(LocalFrame& frame) const {
     frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
         &DocumentMetadataServer::BindReceiver, WrapWeakPersistent(&frame)));
   }
+#if !BUILDFLAG(IS_COBALT)
   if (frame.IsLocalRoot()) {
     frame.GetInterfaceRegistry()->AddInterface(BindRepeating(
         &AIPageContentAgent::BindReceiver, WrapWeakPersistent(&frame)));
   }
+#endif
   frame.GetInterfaceRegistry()->AddAssociatedInterface(
       BindRepeating(&LaunchQueue::BindReceiver, WrapWeakPersistent(&frame)));
 
@@ -269,6 +273,7 @@ void ModulesInitializer::InitLocalFrame(LocalFrame& frame) const {
                     WrapCrossThreadWeakPersistent(&frame)));
 #endif  // BUILDFLAG(USE_WEBRTC_PEER_CONNECTION)
 
+#if !BUILDFLAG(IS_COBALT)
   frame.GetInterfaceRegistry()->AddInterface(
       BindRepeating(&InnerTextAgent::BindReceiver, WrapWeakPersistent(&frame)));
 
@@ -280,6 +285,7 @@ void ModulesInitializer::InitLocalFrame(LocalFrame& frame) const {
         BindRepeating(&FrameMetadataObserverRegistry::BindReceiver,
                       WrapWeakPersistent(&frame)));
   }
+#endif
 }
 
 void ModulesInitializer::InstallSupplements(LocalFrame& frame) const {
@@ -288,7 +294,7 @@ void ModulesInitializer::InstallSupplements(LocalFrame& frame) const {
   ImageDownloaderImpl::ProvideTo(frame);
   AudioRendererSinkCache::InstallWindowObserver(*frame.DomWindow());
   UserMediaRequestProviderImpl::ProvideTo(*frame.DomWindow());
-#if DCHECK_IS_ON()
+#if DCHECK_IS_ON() && !BUILDFLAG(IS_COBALT)
   if (frame.IsLocalRoot() &&
       RuntimeEnabledFeatures::AIPageContentBuildOnLoadForTestingEnabled()) {
     AIPageContentAgent::EnableAutomaticActionableExtractionOnPageLoadForTesting(

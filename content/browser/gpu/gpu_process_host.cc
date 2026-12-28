@@ -88,8 +88,10 @@
 #include "sandbox/policy/mojom/sandbox.mojom.h"
 #include "sandbox/policy/sandbox_type.h"
 #include "sandbox/policy/switches.h"
-#include "services/webnn/buildflags.h"
-#include "services/webnn/webnn_switches.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/webnn/buildflags.h"      // nogncheck
+#include "services/webnn/webnn_switches.h"  // nogncheck
+#endif                                      // !BUILDFLAG(IS_COBALT)
 #include "skia/buildflags.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "ui/base/ui_base_features.h"
@@ -1394,9 +1396,11 @@ bool GpuProcessHost::LaunchGpuProcess() {
   cmd_line->CopySwitchesFrom(browser_command_line, kSwitchNames);
   cmd_line->CopySwitchesFrom(browser_command_line,
                              switches::kGLSwitchesCopiedFromGpuProcessHost);
+#if !BUILDFLAG(IS_COBALT)
   cmd_line->CopySwitchesFrom(
       browser_command_line,
       switches::GetWebNNSwitchesCopiedFromGpuProcessHost());
+#endif  // !BUILDFLAG(IS_COBALT)
 
   if (browser_command_line.HasSwitch(switches::kDisableFrameRateLimit))
     cmd_line->AppendSwitch(switches::kDisableGpuVsync);
