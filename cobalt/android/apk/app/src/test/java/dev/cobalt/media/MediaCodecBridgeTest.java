@@ -15,6 +15,15 @@
 package dev.cobalt.media;
 
 import static org.junit.Assert.assertEquals;
+<<<<<<< ours
+=======
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+>>>>>>> theirs
 
 import dev.cobalt.media.MediaCodecBridge.DecoderFramework;
 import org.junit.Test;
@@ -25,8 +34,13 @@ import org.robolectric.annotation.Config;
 /**
  * Unit tests for {@link MediaCodecBridge}.
  *
+<<<<<<< ours
  * <p>This test suite verifies the correctness of decoder framework detection logic (Codec2 vs
  * OpenMAX vs unknown) used for UMA telemetry.
+=======
+ * <p>This test suite verifies decoder framework detection logic (Codec2 vs OpenMAX vs unknown) used
+ * for UMA telemetry, video frame-size upper-bound validation, and operating-rate estimation gating.
+>>>>>>> theirs
  *
  * <p>Lifetime and ownership: Instantiated and owned by the JUnit test runner for the duration of
  * test execution.
@@ -66,4 +80,77 @@ public class MediaCodecBridgeTest {
     assertEquals(DecoderFramework.UNKNOWN, MediaCodecBridge.getDecoderFramework(""));
     assertEquals(DecoderFramework.UNKNOWN, MediaCodecBridge.getDecoderFramework(null));
   }
+<<<<<<< ours
+=======
+
+  @Test
+  public void testFrameRateEstimator_disabledDoesNotSetOperatingRate() {
+    MediaCodec mockCodec = mock(MediaCodec.class);
+    MediaCodec.Callback callback =
+        createBridgeAndCaptureCallback(
+            mockCodec, "OMX.google.aac.decoder", /* enableFrameRateEstimator= */ false);
+
+    dispatchOutputBuffers(mockCodec, callback, new long[] {0L, 23219L, 46438L, 69658L, 92878L});
+
+    verify(mockCodec, never()).setParameters(any());
+  }
+
+  @Test
+  public void testFrameRateEstimator_enabledSetsOperatingRate() {
+    MediaCodec mockCodec = mock(MediaCodec.class);
+    MediaCodec.Callback callback =
+        createBridgeAndCaptureCallback(
+            mockCodec, "OMX.google.h264.decoder", /* enableFrameRateEstimator= */ true);
+
+    // Use 60 fps (different from the default mFps=30) so updateOperatingRate() triggers.
+    dispatchOutputBuffers(mockCodec, callback, new long[] {0L, 16667L, 33333L, 50000L});
+
+    ArgumentCaptor<Bundle> bundleCaptor = ArgumentCaptor.forClass(Bundle.class);
+    verify(mockCodec).setParameters(bundleCaptor.capture());
+    assertEquals(60.0f, bundleCaptor.getValue().getFloat(MediaFormat.KEY_OPERATING_RATE), 0.01f);
+  }
+
+  // Verifies that standard landscape playback (up to 1080p, odd heights, and unspecified hints)
+  // passes decoder upper-bound validation.
+  @Test
+  public void testIsFrameSizeWithinBounds_acceptsLandscapeWithinLimits() {
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1920, 1080, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1280, 720, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1920, 1079, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(0, 0, 1920, 1080));
+  }
+
+  // Verifies that portrait Shorts playback succeeds on TVs whose decoders advertise landscape-only
+  // upper bounds, and that landscape playback succeeds on portrait-advertised upper bounds.
+  @Test
+  public void testIsFrameSizeWithinBounds_acceptsSwappedOrientation() {
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1080, 1920, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(720, 1280, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1079, 1920, 1920, 1080));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(2160, 3840, 3840, 2160));
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1920, 1080, 1080, 1920));
+  }
+
+  // Verifies that genuinely oversized streams (such as 8K on a 4K decoder or 4K on a 1080p
+  // decoder) are still rejected in both landscape and portrait orientations.
+  @Test
+  public void testIsFrameSizeWithinBounds_rejectsOversizedStreamsInBothOrientations() {
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(7680, 4320, 3840, 2160));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(4320, 7680, 3840, 2160));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(3840, 2160, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(2160, 3840, 1920, 1080));
+  }
+
+  // Verifies that square streams within the shorter decoder bound pass, while square and
+  // off-by-one streams exceeding either bound in both orientations are rejected.
+  @Test
+  public void testIsFrameSizeWithinBounds_rejectsBoundaryAndSquareOverflows() {
+    assertTrue(MediaCodecBridge.isFrameSizeWithinBounds(1080, 1080, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(1200, 1200, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(1921, 1080, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(1080, 1921, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(1920, 1081, 1920, 1080));
+    assertFalse(MediaCodecBridge.isFrameSizeWithinBounds(1081, 1920, 1920, 1080));
+  }
+>>>>>>> theirs
 }
