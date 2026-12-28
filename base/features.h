@@ -174,6 +174,50 @@ BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kCobaltAnimationTileLookaheadMaxViewportFraction);
 
+// When enabled in single-process builds, renders static PictureLayers directly
+// via PictureDrawQuad with in-process GPU transfer-cache image lookup and
+// burst single-visible texture caching. Disabled by default for controlled
+// Finch/Mendel A/B experimentation (--enable-features=CobaltDirectTiling).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTiling);
+
+// Controls whether CobaltDirectTiling disables low-resolution tiling on
+// platforms that otherwise enable it (Android). Exposed so Android experiments
+// can isolate low-res tiling from direct picture quads without a new binary.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
+                                       kCobaltDirectTilingDisableLowResTiling);
+
+// Holdoff duration in milliseconds to keep visible layers in single-visible
+// TileDrawQuad textures across navigation bursts before reclaiming to direct
+// PictureDrawQuad rendering. Negative values are clamped to 0.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kCobaltDirectTilingHoldoffMs);
+
+// When enabled alongside CobaltDirectTiling, checkers eligible lazy images
+// above the configured min_image_bytes_to_checker threshold (set in
+// GenerateLayerTreeSettings) that lack a kAsync decoding hint, including
+// explicit <img decoding="sync"> and <img> content transitions (which may
+// briefly checker on source swaps). Also re-checkers evicted unlocked images
+// and enables bounded parallel ThreadPool out-of-raster image decode workers.
+// Disabled by default
+// (--enable-features=CobaltDirectTiling,CobaltDirectTilingAsyncImageDecode).
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltDirectTilingAsyncImageDecode);
+
+// Minimum decoded image byte size to checker when
+// CobaltDirectTilingAsyncImageDecode is enabled (default 128 KiB). Negative
+// values are clamped to 0.
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker);
+
+// Overrides the concurrent out-of-raster image decode worker count when
+// CobaltDirectTilingAsyncImageDecode is enabled: 0 uses the caller's automatic
+// core-based cap (clamp(cores / 2, 1, kMaxConcurrentCobaltImageDecodes)), 1
+// keeps Chromium's stock single-worker path so async checkering can be
+// measured independently from parallel decoding, and values > 1 request that
+// many concurrent workers (clamped by the caller).
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMaxWorkers);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, sets InProcessRendererThread to kDisplayCritical thread type
 // on Android, matching multi-process Chromium renderer main thread priority.

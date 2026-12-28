@@ -8,6 +8,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import androidx.annotation.IntDef;
+import androidx.annotation.MainThread;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import java.lang.annotation.Retention;
@@ -17,6 +18,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import org.chromium.base.ApplicationState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.metrics.RecordHistogram;
 
 /**
@@ -171,9 +174,13 @@ public class StartupGuard {
 
   private final Handler mHandler;
   private final Runnable mCrashRunnable;
+  private final ApplicationStatus.ApplicationStateListener mApplicationStateListener;
   private final AtomicLong mStartupStatus = new AtomicLong(0L);
   private final Map<String, String> mDiagnosisInfo = new HashMap<>();
   private final AtomicBoolean mIsArmed = new AtomicBoolean(false);
+  // Main thread only.
+  private long mDelayMs;
+  private boolean mTimerRunning;
   // Origin for Cobalt.Startup.TimeToMilestone.*, on the SystemClock.elapsedRealtime() clock.
   private volatile long mStartupOriginMs = getProcessStartElapsedRealtime();
   // Time-to-milestone samples describe a cold start only for the first Activity created in this
@@ -191,12 +198,24 @@ public class StartupGuard {
   private StartupGuard() {
     // We attach the handler to the Main Looper to ensure the crash occurs on the UI thread
     mHandler = new Handler(Looper.getMainLooper());
+    mApplicationStateListener = newState -> updateTimer(isVisibleState(newState));
 
     mCrashRunnable =
         new Runnable() {
           @Override
           public void run() {
-            mIsArmed.set(false);
+            if (!mIsArmed.get()) {
+              return;
+            }
+            if (ApplicationStatus.isInitialized() && !ApplicationStatus.hasVisibleActivities()) {
+              mTimerRunning = false;
+              Log.i(TAG, "StartupGuard timer fired with no visible activities; pausing.");
+              return;
+            }
+            if (!mIsArmed.compareAndSet(/* expect= */ true, /* update= */ false)) {
+              return;
+            }
+            mTimerRunning = false;
             Runnable hook = mPreCrashHook;
             if (hook != null) {
               try {
@@ -210,6 +229,30 @@ public class StartupGuard {
                     + getStartupStatusAndDiagnosisInfo());
           }
         };
+  }
+
+  private static boolean isVisibleState(@ApplicationState int state) {
+    return state == ApplicationState.HAS_RUNNING_ACTIVITIES
+        || state == ApplicationState.HAS_PAUSED_ACTIVITIES;
+  }
+
+  @MainThread
+  private void updateTimer(boolean visible) {
+    if (!mIsArmed.get() || visible == mTimerRunning) {
+      return;
+    }
+    mTimerRunning = visible;
+    mHandler.removeCallbacks(mCrashRunnable);
+    if (visible) {
+      mHandler.postDelayed(mCrashRunnable, mDelayMs);
+      Log.i(
+          TAG,
+          "StartupGuard scheduled crash in "
+              + TimeUnit.MILLISECONDS.toSeconds(mDelayMs)
+              + " seconds.");
+    } else {
+      Log.i(TAG, "StartupGuard paused; no visible activities.");
+    }
   }
 
   /**
@@ -333,14 +376,25 @@ public class StartupGuard {
   }
 
   /**
-   * Schedules the forced crash to happen after the specified delay.
+   * Schedules the forced crash to happen after the specified delay while an activity is visible.
+   * Pauses when no activities are visible and restarts the full delay when an activity becomes
+   * visible again. Must be called on the main thread.
    *
    * @param delaySeconds The delay in seconds before the crash is triggered.
    */
+  @MainThread
   public void scheduleCrash(long delaySeconds) {
     if (mIsArmed.compareAndSet(/* expect= */ false, /* update= */ true)) {
-      mHandler.postDelayed(mCrashRunnable, delaySeconds * 1000);
-      Log.i(TAG, "StartupGuard scheduled crash in " + delaySeconds + " seconds.");
+      mDelayMs = TimeUnit.SECONDS.toMillis(delaySeconds);
+      mTimerRunning = false;
+      mHandler.removeCallbacks(mCrashRunnable);
+      ApplicationStatus.registerApplicationStateListener(mApplicationStateListener);
+      boolean visible =
+          !ApplicationStatus.isInitialized() || ApplicationStatus.hasVisibleActivities();
+      updateTimer(visible);
+      if (!visible) {
+        Log.i(TAG, "StartupGuard armed paused (" + delaySeconds + " seconds).");
+      }
       Observer observer = mObserver;
       if (observer != null) {
         observer.onArmedChanged(true);
@@ -387,6 +441,8 @@ public class StartupGuard {
   @VisibleForTesting
   public void resetForTesting() {
     disarm();
+    mTimerRunning = false;
+    mDelayMs = 0L;
     mStartupStatus.set(0L);
     synchronized (mDiagnosisInfo) {
       mDiagnosisInfo.clear();

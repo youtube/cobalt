@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "cc/base/features.h"
 #include "cc/cc_export.h"
 #include "cc/debug/layer_tree_debug_state.h"
@@ -245,6 +246,15 @@ class CC_EXPORT LayerTreeSettings {
   bool enable_variable_refresh_rate = false;
 
   bool dynamic_safe_area_insets_on_scroll_enabled = false;
+#if BUILDFLAG(IS_COBALT)
+  bool single_tile_visible_interest_area = false;
+  bool single_tile_visible_only = false;
+  bool use_direct_picture_quads_when_static = false;
+  base::TimeDelta direct_picture_quad_cache_holdoff;
+  bool checker_images_without_async_hint = false;
+  bool allow_parallel_image_worker_tasks = false;
+  size_t max_concurrent_image_decodes = kMaxConcurrentCobaltImageDecodes;
+#endif  // BUILDFLAG(IS_COBALT)
 };
 
 }  // namespace cc

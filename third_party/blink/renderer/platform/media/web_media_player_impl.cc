@@ -2275,6 +2275,13 @@ bool WebMediaPlayerImpl::CanPlayThrough() {
     return true;
   if (GetDemuxerType() == media::DemuxerType::kChunkDemuxer)
     return true;
+#if BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
+  // The URL player (AVPlayer) buffers the media itself, so there is no data
+  // source to measure. Like MSE, rely on the renderer's buffering state.
+  if (GetDemuxerType() == media::DemuxerType::kUrlPlayerDemuxer) {
+    return true;
+  }
+#endif  // BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(USE_STARBOARD_MEDIA)
   if (demuxer_manager_->DataSourceFullyBuffered()) {
     return true;
   }

@@ -9,6 +9,7 @@
 
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
 #include "cc/base/devtools_instrumentation.h"
 #include "cc/cc_export.h"
 #include "cc/paint/decoded_draw_image.h"
@@ -16,6 +17,12 @@
 #include "cc/raster/tile_task.h"
 #include "cc/tiles/image_decode_cache_utils.h"
 #include "cc/tiles/tile_priority.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <stdint.h>
+
+#include <optional>
+#endif  // BUILDFLAG(IS_COBALT)
 
 namespace cc {
 
@@ -192,6 +199,31 @@ class CC_EXPORT ImageDecodeCache {
   // to add additional logic. However, they should eventually use this to have a
   // new client id generated.
   virtual ClientId GenerateClientId();
+
+#if BUILDFLAG(IS_COBALT)
+  struct DirectPictureImageBinding {
+    uint32_t transfer_cache_id = 0;
+    SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
+    PaintFlags::FilterQuality filter_quality = PaintFlags::FilterQuality::kNone;
+  };
+
+  // Returns true if `image` is already resident or should not be re-checkered
+  // (e.g. decode failure or non-cacheable). Defaults to true so caches without
+  // an override never trigger eviction re-checkering.
+  virtual bool HasCachedImageForDraw(const DrawImage& image) const;
+
+  // Monotonically increasing counter bumped whenever an eviction or unlock may
+  // change `HasCachedImageForDraw()` from true to false. Returns 0 when the
+  // cache does not track eviction generations (callers must query directly).
+  virtual uint64_t GetCacheEvictionGeneration() const;
+
+  virtual std::optional<DirectPictureImageBinding>
+  GetUploadedImageBindingForDirectPicture(const DrawImage& image) const;
+  // Returns the transfer-cache entry ID if |image| has a completed upload that
+  // is not yet present in an active CobaltInProcessImageRegistry.
+  virtual std::optional<uint32_t> GetPendingTransferCacheUploadId(
+      const DrawImage& image) const;
+#endif  // BUILDFLAG(IS_COBALT)
 
  protected:
   static const ClientId kDefaultClientId;

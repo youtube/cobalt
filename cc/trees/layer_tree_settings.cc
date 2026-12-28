@@ -79,6 +79,18 @@ TileManagerSettings LayerTreeSettings::ToTileManagerSettings() const {
   tile_manager_settings.min_image_bytes_to_checker = min_image_bytes_to_checker;
   tile_manager_settings.needs_notify_ready_to_draw =
       commit_to_active_tree | wait_for_all_pipeline_stages_before_draw;
+#if BUILDFLAG(IS_COBALT)
+  tile_manager_settings.checker_images_without_async_hint =
+      checker_images_without_async_hint;
+  tile_manager_settings.allow_parallel_image_worker_tasks =
+      allow_parallel_image_worker_tasks;
+  tile_manager_settings.max_concurrent_image_decodes =
+      max_concurrent_image_decodes;
+  tile_manager_settings.use_direct_picture_quads_when_static =
+      use_direct_picture_quads_when_static;
+  tile_manager_settings.single_tile_visible_interest_area =
+      single_tile_visible_interest_area;
+#endif
   return tile_manager_settings;
 }
 

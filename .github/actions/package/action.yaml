@@ -20,6 +20,8 @@ runs:
         # This maps to the platform package.json files under cobalt/build.
         if [[ "${MATRIX_PLATFORM}" == "android"* ]]; then
           BUILD_PLATFORM="android"
+        elif [[ "${MATRIX_PLATFORM}" == "aosp"* ]]; then
+          BUILD_PLATFORM="aosp"
         elif [[ "${MATRIX_PLATFORM}" == "linux"* ]]; then
           BUILD_PLATFORM="linux"
         else
