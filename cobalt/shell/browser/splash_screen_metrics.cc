@@ -134,6 +134,12 @@ void SplashScreenMetrics::MarkEvent(Event event) {
     MaybeRecordMainVisibleAndReady();
   } else if (!has_splash_screen_ &&
              (event == Event::kMainFirstPaint || event == Event::kMainLoaded)) {
+    if (event == Event::kMainFirstPaint) {
+      // Without a splash screen, the main WebContents is visible from its first
+      // paint, whether or not it has loaded.
+      main_visible_time_ = time;
+      MaybeRecordMainVisibleAndReady();
+    }
     MaybeRecordWithoutSplashScreen();
   }
 }
@@ -247,8 +253,6 @@ void SplashScreenMetrics::MaybeRecordWithoutSplashScreen() {
   // Without a splash screen, the main WebContents is visible from its first
   // paint.
   RecordTimeline("MainVisible", first_paint, kNoSplashMode);
-  main_visible_time_ = first_paint;
-  MaybeRecordMainVisibleAndReady();
 }
 
 void SplashScreenMetrics::RecordMainTimeline(std::string_view mode) const {

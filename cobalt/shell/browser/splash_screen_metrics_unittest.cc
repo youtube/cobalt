@@ -302,15 +302,36 @@ TEST_F(SplashScreenMetricsTest, MainVisibleAndReadyWithoutSplashScreen) {
 
   AdvanceMs(300);
   metrics->MarkEvent(Event::kMainReady);  // t=300
-  AdvanceMs(300);
-  metrics->MarkEvent(Event::kMainFirstPaint);  // t=600
   histogram_tester_.ExpectTotalCount(kMainVisibleAndReady, 0);
 
-  // It has been visible since its first paint, although that's only recorded
-  // once it has loaded.
+  // It's visible from its first paint, even if it hasn't loaded yet.
+  AdvanceMs(300);
+  metrics->MarkEvent(Event::kMainFirstPaint);  // t=600
+  ExpectTimeMs(kMainVisibleAndReady, 600);
+
   AdvanceMs(200);
   metrics->MarkEvent(Event::kMainLoaded);  // t=800
   ExpectTimeMs(kMainVisibleAndReady, 600);
+}
+
+TEST_F(SplashScreenMetricsTest,
+       MainVisibleAndReadyWithoutSplashScreenConcealedBeforeLoaded) {
+  auto metrics = SplashScreenMetrics::MaybeCreateForLaunch(
+      /*has_splash_screen=*/false, /*is_visible=*/true);
+  ASSERT_TRUE(metrics);
+
+  AdvanceMs(600);
+  metrics->MarkEvent(Event::kMainFirstPaint);  // t=600
+  AdvanceMs(100);
+  metrics->MarkEvent(Event::kMainReady);  // t=700
+  metrics->Invalidate();
+  AdvanceMs(100);
+  metrics->MarkEvent(Event::kMainLoaded);  // t=800
+
+  // Unlike the timeline of the main WebContents, it was recorded by then.
+  ExpectTimeMs(kMainVisibleAndReady, 700);
+  histogram_tester_.ExpectTotalCount(
+      "Cobalt.Startup.Timeline.MainVisible.NoSplash", 0);
 }
 
 TEST_F(SplashScreenMetricsTest, OnlyMainVisibleAndReadyAfterLosingSplash) {

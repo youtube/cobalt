@@ -156,7 +156,7 @@ class SplashScreenMetrics {
   std::array<base::TimeTicks, static_cast<size_t>(Event::kMaxValue) + 1>
       event_times_;
   // When the main WebContents became visible: when switching to it or, without
-  // a splash screen, at its first paint. Null until the launch is recorded.
+  // a splash screen, at its first paint.
   base::TimeTicks main_visible_time_;
 };
 
