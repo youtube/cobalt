@@ -76,6 +76,10 @@
 #include "sandbox/mac/seatbelt_exec.h"
 #endif
 
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
+#include <tuple>
+#endif
+
 namespace content {
 
 namespace {
@@ -411,9 +415,9 @@ int LaunchTestsInternal(TestLauncherDelegate* launcher_delegate,
       }
     }
 #endif  // !BUILDFLAG(IS_ANDROID)
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_STARBOARD)
-    // ShellMainDelegate::RunProcess leaks BrowserMainRunner on Starboard, so
-    // background browser/GPU/renderer threads continue running after
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_IOS_TVOS))
+    // ShellMainDelegate::RunProcess leaks BrowserMainRunner on Starboard and
+    // tvOS, so background browser/GPU/renderer threads continue running after
     // RunTestSuite returns and still access the clients owned by
     // content_main_delegate.
     int test_suite_result = launcher_delegate->RunTestSuite(argc, argv);

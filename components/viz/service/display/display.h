@@ -18,6 +18,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "components/viz/common/frame_sinks/begin_frame_source.h"
 #include "components/viz/common/gpu/context_lost_observer.h"
 #include "components/viz/common/resources/returned_resource.h"
@@ -157,6 +158,9 @@ class VIZ_SERVICE_EXPORT Display : public DisplaySchedulerClient,
   void SetDisplayColorSpaces(
       const gfx::DisplayColorSpaces& display_color_spaces);
   void SetOutputIsSecure(bool secure);
+#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+  void SetNominalVSyncInterval(base::TimeDelta interval);
+#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
 
   const SurfaceId& CurrentSurfaceId() const;
 

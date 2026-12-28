@@ -167,11 +167,12 @@ class GPU_GLES2_EXPORT SharedContextState
 
   void StoreVkPipelineCacheIfNeeded();
 
-#if BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD))
   // Writes GrShaderCache entries whose disk writes were deferred (see
   // kCobaltGpuShaderDiskCache). No-op if nothing was deferred.
   void FlushGrShaderCacheDiskWrites();
-#endif  // BUILDFLAG(IS_COBALT) && BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_COBALT) && (BUILDFLAG(IS_ANDROID) ||
+        // BUILDFLAG(IS_STARBOARD))
 
   void UseShaderCache(
       std::optional<gpu::raster::GrShaderCache::ScopedCacheUse>& cache_use,
