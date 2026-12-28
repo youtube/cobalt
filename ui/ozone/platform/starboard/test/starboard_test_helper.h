@@ -15,6 +15,8 @@
 #ifndef UI_OZONE_PLATFORM_STARBOARD_TEST_STARBOARD_TEST_HELPER_H_
 #define UI_OZONE_PLATFORM_STARBOARD_TEST_STARBOARD_TEST_HELPER_H_
 
+#include <optional>
+
 #include "starboard/common/thread.h"
 #include "starboard/event.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -32,6 +34,7 @@ class TestPlatformWindowDelegate : public ui::PlatformWindowDelegate {
   // Test ui::PlatformWindowDelegate implementation.
   void OnBoundsChanged(const BoundsChange& change) override {
     bounds_changed_count_++;
+    last_origin_changed_ = change.origin_changed;
   }
   void OnDamageRect(const gfx::Rect& damaged_region) override {}
   void DispatchEvent(ui::Event* event) override {
@@ -49,6 +52,9 @@ class TestPlatformWindowDelegate : public ui::PlatformWindowDelegate {
   void OnActivationChanged(bool active) override {}
   void OnMouseEnter() override {}
   int bounds_changed_count() const { return bounds_changed_count_; }
+  std::optional<bool> last_origin_changed() const {
+    return last_origin_changed_;
+  }
   bool closed() const { return closed_; }
   std::optional<ui::EventType> dispatched_event_type() const {
     return dispatched_event_type_;
@@ -56,6 +62,7 @@ class TestPlatformWindowDelegate : public ui::PlatformWindowDelegate {
 
  private:
   std::optional<ui::EventType> dispatched_event_type_;
+  std::optional<bool> last_origin_changed_;
   int bounds_changed_count_ = 0;
   bool closed_ = false;
 };

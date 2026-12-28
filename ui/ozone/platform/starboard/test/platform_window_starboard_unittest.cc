@@ -110,6 +110,7 @@ TEST(PlatformWindowStarboardTest, SetBoundsInPixelsPreservesNativeBounds) {
   EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
   EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), expected_bounds);
   EXPECT_EQ(delegate.bounds_changed_count(), 1);
+  EXPECT_EQ(delegate.last_origin_changed(), false);
 
   window->SetBoundsInPixels(kRequestedBounds);
   EXPECT_EQ(window->GetBoundsInPixels(), expected_bounds);
@@ -117,6 +118,26 @@ TEST(PlatformWindowStarboardTest, SetBoundsInPixelsPreservesNativeBounds) {
   EXPECT_EQ(delegate.bounds_changed_count(), 2);
 
   ui::PlatformWindowStarboard::ClearWindowCreatedCallback();
+}
+
+// A resize requested through SetBoundsInDIP leaves the window and primary
+// display at the native size, and still notifies the delegate with
+// origin_changed=false.
+TEST(PlatformWindowStarboardTest, SetBoundsInDIPPreservesNativeBounds) {
+  PlatformScreenStarboard screen;
+  screen.InitScreen();
+
+  TestPlatformWindowDelegate delegate;
+  constexpr gfx::Rect kInitialBounds(100, 200, 300, 400);
+  std::unique_ptr<ui::PlatformWindowStarboard> window =
+      std::make_unique<ui::PlatformWindowStarboard>(&delegate, kInitialBounds);
+  const gfx::Rect native_bounds = window->GetBoundsInPixels();
+
+  window->SetBoundsInDIP(gfx::Rect(150, 250, 350, 450));
+  EXPECT_EQ(window->GetBoundsInPixels(), native_bounds);
+  EXPECT_EQ(screen.GetPrimaryDisplay().bounds(), native_bounds);
+  EXPECT_EQ(delegate.bounds_changed_count(), 1);
+  EXPECT_EQ(delegate.last_origin_changed(), false);
 }
 
 // A resize requested by Chromium while the window is minimized, when there is
