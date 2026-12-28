@@ -18,23 +18,20 @@ source_set("memory") {
     "cobalt_memory_attribution_manager.h",
   ]
 
+  public_deps = [ "//components/memory_pressure" ]
+
   deps = [
     "//base",
     "//cobalt/browser:features",
   ]
 
-  # TODO: b/570507375 - CobaltSystemMemoryPressureEvaluator and tests need to
-  # be adapted to the staging branch.
-  # if (is_starboard) {
-  #   sources += [
-  #     "cobalt_system_memory_pressure_evaluator.cc",
-  #     "cobalt_system_memory_pressure_evaluator.h",
-  #   ]
-  #   deps += [
-  #     "//components/memory_pressure",
-  #     "//starboard:starboard_headers_only",
-  #   ]
-  # }
+  if (is_starboard) {
+    sources += [
+      "cobalt_system_memory_pressure_evaluator.cc",
+      "cobalt_system_memory_pressure_evaluator.h",
+    ]
+    deps += [ "//starboard:starboard_headers_only" ]
+  }
 }
 
 source_set("unit_tests") {
@@ -48,13 +45,8 @@ source_set("unit_tests") {
     "//testing/gtest",
   ]
 
-  # TODO: b/570507375 - CobaltSystemMemoryPressureEvaluator and tests need to
-  # be adapted to the staging branch.
-  # if (is_starboard) {
-  #   sources += [ "cobalt_system_memory_pressure_evaluator_unittest.cc" ]
-  #   deps += [
-  #     "//components/memory_pressure",
-  #     "//starboard:starboard_headers_only",
-  #   ]
-  # }
+  if (is_starboard) {
+    sources += [ "cobalt_system_memory_pressure_evaluator_unittest.cc" ]
+    deps += [ "//starboard:starboard_headers_only" ]
+  }
 }

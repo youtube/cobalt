@@ -69,7 +69,9 @@
 #include "media/mojo/services/gpu_mojo_media_client.h"
 #include "media/mojo/services/mojo_video_encode_accelerator_provider.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
-#include "services/webnn/webnn_context_provider_impl.h"
+#if !BUILDFLAG(IS_COBALT)
+#include "services/webnn/webnn_context_provider_impl.h"  // nogncheck
+#endif  // !BUILDFLAG(IS_COBALT)
 #include "skia/buildflags.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
@@ -377,8 +379,10 @@ GpuServiceImpl::~GpuServiceImpl() {
   media_gpu_channel_manager_.reset();
   gpu_channel_manager_.reset();
 
+#if !BUILDFLAG(IS_COBALT)
   // WebNN must be destroyed before the scheduler is destroyed.
   webnn_context_provider_.reset();
+#endif  // !BUILDFLAG(IS_COBALT)
 
   // Scheduler must be destroyed before sync point manager is destroyed.
   owned_scheduler_.reset();
@@ -697,6 +701,7 @@ void GpuServiceImpl::CreateVideoEncodeAcceleratorProvider(
       media_gpu_channel_manager_->AsWeakPtr(), main_runner_);
 }
 
+#if !BUILDFLAG(IS_COBALT)
 void GpuServiceImpl::BindWebNNContextProvider(
     mojo::PendingReceiver<webnn::mojom::WebNNContextProvider> pending_receiver,
     int client_id,
@@ -745,6 +750,7 @@ void GpuServiceImpl::BindWebNNServiceIntrospection(
   webnn_context_provider_->BindWebNNServiceIntrospection(
       std::move(pending_receiver));
 }
+#endif  // !BUILDFLAG(IS_COBALT)
 
 void GpuServiceImpl::GetVideoMemoryUsageStats(
     GetVideoMemoryUsageStatsCallback callback) {
