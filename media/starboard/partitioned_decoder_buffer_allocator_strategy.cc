@@ -29,20 +29,22 @@ PartitionedDecoderBufferAllocatorStrategy::
     PartitionedDecoderBufferAllocatorStrategy(
         const DecoderBufferAllocator::Strategy::PoolConfig& pool_config,
         std::unique_ptr<DecoderBufferAllocator::Strategy> video_strategy,
-        std::unique_ptr<DecoderBufferAllocator::Strategy> audio_strategy)
+        StrategyFactory audio_strategy_factory)
     : pool_config_(pool_config),
       video_strategy_(std::move(video_strategy)),
-      audio_strategy_(std::move(audio_strategy)) {
+      audio_strategy_factory_(std::move(audio_strategy_factory)) {
   CHECK(video_strategy_);
   if (pool_config_.audio_routing == AudioRouting::kSeparatePool) {
-    CHECK(audio_strategy_);
+    CHECK(audio_strategy_factory_);
   }
 }
 
 PartitionedDecoderBufferAllocatorStrategy::
     ~PartitionedDecoderBufferAllocatorStrategy() {
   DCHECK_EQ(heap_allocated_bytes_, 0u);
+#if DCHECK_IS_ON()
   DCHECK_EQ(heap_allocation_count_, 0u);
+#endif  // DCHECK_IS_ON()
 }
 
 void* PartitionedDecoderBufferAllocatorStrategy::Allocate(
@@ -56,11 +58,14 @@ void* PartitionedDecoderBufferAllocatorStrategy::Allocate(
       void* memory = std::malloc(allocation_size);
       if (memory) {
         heap_allocated_bytes_ += allocation_size;
+#if DCHECK_IS_ON()
         ++heap_allocation_count_;
+#endif  // DCHECK_IS_ON()
       }
       return memory;
     }
     case TargetPool::kAudioPool:
+      EnsureAudioStrategyCreated();
       return audio_strategy_->Allocate(type, size);
     case TargetPool::kVideoPool:
       return video_strategy_->Allocate(type, size);
@@ -70,17 +75,25 @@ void* PartitionedDecoderBufferAllocatorStrategy::Allocate(
 void PartitionedDecoderBufferAllocatorStrategy::Free(DemuxerStream::Type type,
                                                      void* memory,
                                                      size_t size) {
+  if (!memory) {
+    DCHECK_EQ(size, 0u);
+    return;
+  }
+
   switch (ResolveTarget(type, size)) {
     case TargetPool::kDefaultHeap: {
       const size_t allocation_size = std::max<size_t>(size, 1u);
       DCHECK_GE(heap_allocated_bytes_, allocation_size);
-      DCHECK_GT(heap_allocation_count_, 0u);
       heap_allocated_bytes_ -= allocation_size;
+#if DCHECK_IS_ON()
+      DCHECK_GT(heap_allocation_count_, 0u);
       --heap_allocation_count_;
+#endif  // DCHECK_IS_ON()
       std::free(memory);
       return;
     }
     case TargetPool::kAudioPool:
+      CHECK(audio_strategy_);
       audio_strategy_->Free(type, memory, size);
       return;
     case TargetPool::kVideoPool:
@@ -103,6 +116,7 @@ size_t PartitionedDecoderBufferAllocatorStrategy::GetAllocated() const {
 
 void PartitionedDecoderBufferAllocatorStrategy::SetSuspended(
     bool is_suspended) {
+  is_suspended_ = is_suspended;
   video_strategy_->SetSuspended(is_suspended);
   if (audio_strategy_) {
     audio_strategy_->SetSuspended(is_suspended);
@@ -145,6 +159,18 @@ PartitionedDecoderBufferAllocatorStrategy::ResolveTarget(
     return TargetPool::kAudioPool;
   }
   return TargetPool::kVideoPool;
+}
+
+void PartitionedDecoderBufferAllocatorStrategy::EnsureAudioStrategyCreated() {
+  if (audio_strategy_) {
+    return;
+  }
+  CHECK(audio_strategy_factory_);
+  audio_strategy_ = std::move(audio_strategy_factory_).Run();
+  CHECK(audio_strategy_);
+  if (is_suspended_) {
+    audio_strategy_->SetSuspended(true);
+  }
 }
 
 }  // namespace media

@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "base/test/bind.h"
 #include "media/base/demuxer_stream.h"
 #include "media/starboard/decoder_buffer_allocator.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -134,39 +135,126 @@ TEST(PartitionedDecoderBufferAllocatorStrategyTest,
   config.audio_routing = AudioRouting::kSeparatePool;
 
   auto video_pool = std::make_unique<FakeStrategy>(4096);
-  auto audio_pool = std::make_unique<FakeStrategy>(0);
   FakeStrategy* video_raw = video_pool.get();
-  FakeStrategy* audio_raw = audio_pool.get();
+  FakeStrategy* audio_raw = nullptr;
+  int audio_factory_calls = 0;
 
   PartitionedDecoderBufferAllocatorStrategy strategy(
-      config, std::move(video_pool), std::move(audio_pool));
+      config, std::move(video_pool),
+      base::BindLambdaForTesting(
+          [&]() -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+            ++audio_factory_calls;
+            auto pool = std::make_unique<FakeStrategy>(0);
+            audio_raw = pool.get();
+            return pool;
+          }));
 
+  EXPECT_EQ(audio_factory_calls, 0);
   EXPECT_EQ(strategy.GetCapacity(), 4096u);
   EXPECT_EQ(strategy.GetAllocated(), 0u);
 
+  // Video and UNKNOWN allocations must not instantiate the lazy audio pool.
+  void* video_ptr = strategy.Allocate(DemuxerStream::VIDEO, 1024);
+  ASSERT_NE(video_ptr, nullptr);
+  EXPECT_EQ(audio_factory_calls, 0);
+  EXPECT_EQ(video_raw->allocate_calls(), 1);
+  EXPECT_EQ(video_raw->last_allocate_type(), DemuxerStream::VIDEO);
+
+  void* unknown_ptr = strategy.Allocate(DemuxerStream::UNKNOWN, 512);
+  ASSERT_NE(unknown_ptr, nullptr);
+  EXPECT_EQ(audio_factory_calls, 0);
+  EXPECT_EQ(video_raw->allocate_calls(), 2);
+  EXPECT_EQ(video_raw->last_allocate_type(), DemuxerStream::UNKNOWN);
+
+  // First audio allocation creates the audio strategy lazily.
   void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 320);
   ASSERT_NE(audio_ptr, nullptr);
+  ASSERT_NE(audio_raw, nullptr);
+  EXPECT_EQ(audio_factory_calls, 1);
   EXPECT_EQ(audio_raw->allocate_calls(), 1);
-  EXPECT_EQ(video_raw->allocate_calls(), 0);
-  EXPECT_EQ(strategy.GetAllocated(), 320u);
-  EXPECT_EQ(strategy.GetCapacity(), 4096u + 320u);
-
-  void* video_ptr = strategy.Allocate(DemuxerStream::VIDEO, 1024);
-  void* unknown_ptr = strategy.Allocate(DemuxerStream::UNKNOWN, 512);
-  ASSERT_NE(video_ptr, nullptr);
-  ASSERT_NE(unknown_ptr, nullptr);
+  EXPECT_EQ(audio_raw->last_allocate_type(), DemuxerStream::AUDIO);
   EXPECT_EQ(video_raw->allocate_calls(), 2);
-  EXPECT_EQ(audio_raw->allocate_calls(), 1);
   EXPECT_EQ(strategy.GetAllocated(), 320u + 1024u + 512u);
+  EXPECT_EQ(strategy.GetCapacity(), 4096u + 320u);
 
   strategy.Free(DemuxerStream::AUDIO, audio_ptr, 320);
   EXPECT_EQ(audio_raw->free_calls(), 1);
+  EXPECT_EQ(audio_raw->last_free_type(), DemuxerStream::AUDIO);
   EXPECT_EQ(video_raw->free_calls(), 0);
 
   strategy.Free(DemuxerStream::VIDEO, video_ptr, 1024);
+  EXPECT_EQ(video_raw->free_calls(), 1);
+  EXPECT_EQ(video_raw->last_free_type(), DemuxerStream::VIDEO);
+
   strategy.Free(DemuxerStream::UNKNOWN, unknown_ptr, 512);
   EXPECT_EQ(video_raw->free_calls(), 2);
+  EXPECT_EQ(video_raw->last_free_type(), DemuxerStream::UNKNOWN);
   EXPECT_EQ(strategy.GetAllocated(), 0u);
+}
+
+TEST(PartitionedDecoderBufferAllocatorStrategyTest,
+     LazyAudioPoolCarriesOverSuspendState) {
+  PoolConfig config;
+  config.audio_routing = AudioRouting::kSeparatePool;
+
+  auto video_pool = std::make_unique<FakeStrategy>(4096);
+  FakeStrategy* video_raw = video_pool.get();
+  FakeStrategy* audio_raw = nullptr;
+
+  PartitionedDecoderBufferAllocatorStrategy strategy(
+      config, std::move(video_pool),
+      base::BindLambdaForTesting(
+          [&]() -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+            auto pool = std::make_unique<FakeStrategy>(0);
+            audio_raw = pool.get();
+            return pool;
+          }));
+
+  // Suspending before the first audio allocation must not create the pool.
+  strategy.SetSuspended(true);
+  EXPECT_TRUE(video_raw->is_suspended());
+  EXPECT_EQ(audio_raw, nullptr);
+
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 256);
+  ASSERT_NE(audio_ptr, nullptr);
+  ASSERT_NE(audio_raw, nullptr);
+  EXPECT_TRUE(audio_raw->is_suspended());
+  EXPECT_EQ(audio_raw->set_suspended_calls(), 1);
+
+  strategy.SetSuspended(false);
+  EXPECT_FALSE(video_raw->is_suspended());
+  EXPECT_FALSE(audio_raw->is_suspended());
+  EXPECT_EQ(audio_raw->set_suspended_calls(), 2);
+
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 256);
+}
+
+TEST(PartitionedDecoderBufferAllocatorStrategyTest,
+     FreeNullPointerIsNoOpOnHeapAndLazyAudioPool) {
+  {
+    PoolConfig config;
+    config.audio_routing = AudioRouting::kDefaultHeap;
+    PartitionedDecoderBufferAllocatorStrategy strategy(
+        config, std::make_unique<FakeStrategy>(4096));
+    strategy.Free(DemuxerStream::AUDIO, nullptr, 0);
+    EXPECT_EQ(strategy.GetAllocated(), 0u);
+    EXPECT_EQ(strategy.GetCapacity(), 4096u);
+  }
+
+  {
+    PoolConfig config;
+    config.audio_routing = AudioRouting::kSeparatePool;
+    int audio_factory_calls = 0;
+    PartitionedDecoderBufferAllocatorStrategy strategy(
+        config, std::make_unique<FakeStrategy>(4096),
+        base::BindLambdaForTesting(
+            [&]() -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+              ++audio_factory_calls;
+              return std::make_unique<FakeStrategy>(0);
+            }));
+    strategy.Free(DemuxerStream::AUDIO, nullptr, 0);
+    EXPECT_EQ(audio_factory_calls, 0);
+  }
 }
 
 TEST(PartitionedDecoderBufferAllocatorStrategyTest,
@@ -177,8 +265,8 @@ TEST(PartitionedDecoderBufferAllocatorStrategyTest,
   auto video_pool = std::make_unique<FakeStrategy>(4096);
   FakeStrategy* video_raw = video_pool.get();
 
-  PartitionedDecoderBufferAllocatorStrategy strategy(
-      config, std::move(video_pool), /*audio_strategy=*/nullptr);
+  PartitionedDecoderBufferAllocatorStrategy strategy(config,
+                                                     std::move(video_pool));
 
   void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 400);
   ASSERT_NE(audio_ptr, nullptr);
@@ -220,8 +308,8 @@ TEST(PartitionedDecoderBufferAllocatorStrategyTest,
   auto video_pool = std::make_unique<FakeStrategy>(0);
   FakeStrategy* video_raw = video_pool.get();
 
-  PartitionedDecoderBufferAllocatorStrategy strategy(
-      config, std::move(video_pool), /*audio_strategy=*/nullptr);
+  PartitionedDecoderBufferAllocatorStrategy strategy(config,
+                                                     std::move(video_pool));
 
   // At or below min_pool_allocation_size -> default heap.
   void* small_ptr = strategy.Allocate(DemuxerStream::VIDEO, kMinPoolSize);
@@ -259,12 +347,24 @@ TEST(PartitionedDecoderBufferAllocatorStrategyTest,
   config.audio_routing = AudioRouting::kSeparatePool;
 
   auto video_pool = std::make_unique<FakeStrategy>();
-  auto audio_pool = std::make_unique<FakeStrategy>();
   FakeStrategy* video_raw = video_pool.get();
-  FakeStrategy* audio_raw = audio_pool.get();
+  FakeStrategy* audio_raw = nullptr;
 
   PartitionedDecoderBufferAllocatorStrategy strategy(
-      config, std::move(video_pool), std::move(audio_pool));
+      config, std::move(video_pool),
+      base::BindLambdaForTesting(
+          [&]() -> std::unique_ptr<DecoderBufferAllocator::Strategy> {
+            auto pool = std::make_unique<FakeStrategy>();
+            audio_raw = pool.get();
+            return pool;
+          }));
+
+  // Trigger lazy audio pool creation so lifecycle and decommit forwarding are
+  // observed on both pools.
+  void* audio_ptr = strategy.Allocate(DemuxerStream::AUDIO, 64);
+  ASSERT_NE(audio_ptr, nullptr);
+  ASSERT_NE(audio_raw, nullptr);
+  strategy.Free(DemuxerStream::AUDIO, audio_ptr, 64);
 
   strategy.SetSuspended(true);
   EXPECT_TRUE(video_raw->is_suspended());

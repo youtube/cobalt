@@ -15,11 +15,16 @@
 #include "media/starboard/starboard_media_external_memory_allocator.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 #include "base/containers/heap_array.h"
 #include "base/containers/span.h"
+#include "base/memory/raw_ptr.h"
+#include "base/time/time.h"
+#include "media/base/demuxer_stream.h"
 #include "media/base/media_client.h"
 #include "media/base/mock_filters.h"
 #include "media/base/stream_parser_buffer.h"
@@ -68,6 +73,58 @@ class RecordingDecoderBufferAllocator : public DecoderBuffer::Allocator {
  private:
   std::vector<DemuxerStream::Type> allocated_types_;
   std::vector<DemuxerStream::Type> freed_types_;
+};
+
+// Saves the current global DecoderBuffer::Allocator and restores it on exit,
+// honoring the clear-before-replace contract.
+class ScopedRestoreDecoderBufferAllocator {
+ public:
+  ScopedRestoreDecoderBufferAllocator()
+      : original_(DecoderBuffer::Allocator::Get()) {}
+  ~ScopedRestoreDecoderBufferAllocator() {
+    DecoderBuffer::Allocator::Set(nullptr);
+    if (original_) {
+      DecoderBuffer::Allocator::Set(original_);
+    }
+  }
+
+  ScopedRestoreDecoderBufferAllocator(
+      const ScopedRestoreDecoderBufferAllocator&) = delete;
+  ScopedRestoreDecoderBufferAllocator& operator=(
+      const ScopedRestoreDecoderBufferAllocator&) = delete;
+
+ private:
+  raw_ptr<DecoderBuffer::Allocator> original_;
+};
+
+// Installs a temporary global DecoderBuffer::Allocator and clears it on exit
+// before the stack-allocated test double is destroyed.
+class ScopedInstallDecoderBufferAllocator {
+ public:
+  explicit ScopedInstallDecoderBufferAllocator(
+      DecoderBuffer::Allocator* allocator) {
+    DecoderBuffer::Allocator::Set(nullptr);
+    DecoderBuffer::Allocator::Set(allocator);
+  }
+  ~ScopedInstallDecoderBufferAllocator() {
+    DecoderBuffer::Allocator::Set(nullptr);
+  }
+
+  ScopedInstallDecoderBufferAllocator(
+      const ScopedInstallDecoderBufferAllocator&) = delete;
+  ScopedInstallDecoderBufferAllocator& operator=(
+      const ScopedInstallDecoderBufferAllocator&) = delete;
+};
+
+// Installs a temporary global MediaClient and clears it on exit. Tests using
+// this guard assume no prior MediaClient was installed in the suite.
+class ScopedMediaClient {
+ public:
+  explicit ScopedMediaClient(MediaClient* client) { SetMediaClient(client); }
+  ~ScopedMediaClient() { SetMediaClient(nullptr); }
+
+  ScopedMediaClient(const ScopedMediaClient&) = delete;
+  ScopedMediaClient& operator=(const ScopedMediaClient&) = delete;
 };
 
 class StarboardMediaExternalMemoryAllocatorTest : public ::testing::Test {
@@ -240,11 +297,9 @@ TEST_F(StarboardMediaExternalMemoryAllocatorTest, CopyFromPreservesStreamType) {
 
 TEST_F(StarboardMediaExternalMemoryAllocatorTest,
        StreamParserBufferPropagatesStreamTypeToAllocator) {
-  DecoderBuffer::Allocator* original_allocator =
-      DecoderBuffer::Allocator::Get();
+  ScopedRestoreDecoderBufferAllocator restore_original_allocator;
   RecordingDecoderBufferAllocator recording_allocator;
-  DecoderBuffer::Allocator::Set(nullptr);
-  DecoderBuffer::Allocator::Set(&recording_allocator);
+  ScopedInstallDecoderBufferAllocator install_recording(&recording_allocator);
 
   {
     std::vector<uint8_t> audio_bytes(128, 0xAA);
@@ -260,9 +315,6 @@ TEST_F(StarboardMediaExternalMemoryAllocatorTest,
     ASSERT_NE(video_buf, nullptr);
   }
 
-  DecoderBuffer::Allocator::Set(nullptr);
-  DecoderBuffer::Allocator::Set(original_allocator);
-
   const std::vector<DemuxerStream::Type> expected = {DemuxerStream::AUDIO,
                                                      DemuxerStream::VIDEO};
   EXPECT_EQ(recording_allocator.allocated_types(), expected);
@@ -273,21 +325,19 @@ TEST_F(StarboardMediaExternalMemoryAllocatorTest,
 
 TEST_F(StarboardMediaExternalMemoryAllocatorTest,
        StreamParserBufferCopyFromWithMediaClientPropagatesStreamType) {
-  DecoderBuffer::Allocator* original_allocator =
-      DecoderBuffer::Allocator::Get();
-
-  DecoderBuffer::Allocator::Set(nullptr);
+  ScopedRestoreDecoderBufferAllocator restore_original_allocator;
   RecordingDecoderBufferAllocator recording_allocator;
   StarboardMediaExternalMemoryAllocator external_allocator;
-  // MediaClient's ctor installs its own DecoderBufferAllocator, so clear it
-  // before constructing MockMediaClient and replace it afterward.
+
+  // MediaClient's ctor installs its own DecoderBufferAllocator, so clear the
+  // global slot before constructing MockMediaClient and replace it afterward.
+  DecoderBuffer::Allocator::Set(nullptr);
   testing::NiceMock<MockMediaClient> mock_media_client;
   ON_CALL(mock_media_client, GetMediaAllocator())
       .WillByDefault(testing::Return(&external_allocator));
 
-  DecoderBuffer::Allocator::Set(nullptr);
-  DecoderBuffer::Allocator::Set(&recording_allocator);
-  SetMediaClient(&mock_media_client);
+  ScopedMediaClient scoped_media_client(&mock_media_client);
+  ScopedInstallDecoderBufferAllocator install_recording(&recording_allocator);
 
   {
     std::vector<uint8_t> audio_bytes(128, 0xAA);
@@ -302,10 +352,6 @@ TEST_F(StarboardMediaExternalMemoryAllocatorTest,
         /*track_id=*/2);
     ASSERT_NE(video_buf, nullptr);
   }
-
-  SetMediaClient(nullptr);
-  DecoderBuffer::Allocator::Set(nullptr);
-  DecoderBuffer::Allocator::Set(original_allocator);
 
   const std::vector<DemuxerStream::Type> expected = {DemuxerStream::AUDIO,
                                                      DemuxerStream::VIDEO};

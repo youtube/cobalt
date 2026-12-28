@@ -21,8 +21,8 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/logging.h"
+#include "media/base/decoder_buffer.h"
 #include "media/base/demuxer_stream.h"
-#include "media/starboard/decoder_buffer_allocator.h"
 
 namespace media {
 
@@ -107,7 +107,7 @@ StarboardMediaExternalMemoryAllocator::CopyFrom(
 std::unique_ptr<DecoderBuffer::ExternalMemory>
 StarboardMediaExternalMemoryAllocator::CopyFrom(base::span<const uint8_t> span,
                                                 DemuxerStream::Type type) {
-  auto* pool = DecoderBufferAllocator::Get();
+  auto* pool = DecoderBuffer::Allocator::Get();
   if (!pool) {
     LOG(ERROR) << "DecoderBufferAllocator instance is not initialized.";
     return nullptr;
@@ -139,7 +139,7 @@ StarboardMediaExternalMemoryAllocator::CopyFrom(
     return CopyFrom(parts[0], type);
   }
 
-  auto* pool = DecoderBufferAllocator::Get();
+  auto* pool = DecoderBuffer::Allocator::Get();
   if (!pool) {
     LOG(ERROR) << "DecoderBufferAllocator instance is not initialized.";
     return nullptr;

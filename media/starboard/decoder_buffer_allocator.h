@@ -138,6 +138,9 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   using StrategyCreateCB =
       base::RepeatingCallback<std::unique_ptr<Strategy>(int initial_capacity,
                                                         int allocation_unit)>;
+  using ReuseStrategyFactoryForTesting =
+      base::RepeatingCallback<std::unique_ptr<Strategy>(
+          const Strategy::ExperimentConfig& config)>;
 
   explicit DecoderBufferAllocator();
   DecoderBufferAllocator(bool is_memory_pool_allocated_on_demand,
@@ -163,6 +166,8 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
 
   void UpdateAllocatorStrategy(StrategyCreateCB create_cb);
   void SetPoolConfig(const Strategy::PoolConfig& pool_config);
+  void SetReuseStrategyFactoryForTesting(
+      ReuseStrategyFactoryForTesting factory);
 
   // Decodes an integer value for the "DecoderBuffer.PoolConfig" h5vcc setting.
   // Returns std::nullopt for non-positive (placebo/unset) values.
@@ -243,7 +248,10 @@ class DecoderBufferAllocator : public DecoderBuffer::Allocator,
   mutable base::Lock mutex_;
   std::unique_ptr<Strategy> strategy_ GUARDED_BY(mutex_);
   bool is_strategy_switch_pending_ GUARDED_BY(mutex_) = false;
+  bool recreate_strategy_on_drain_ GUARDED_BY(mutex_) = false;
   StrategyCreateCB experimental_strategy_create_cb_ GUARDED_BY(mutex_);
+  ReuseStrategyFactoryForTesting reuse_strategy_factory_for_testing_
+      GUARDED_BY(mutex_);
   std::optional<Strategy::ExperimentConfig> decommit_strategy_config_
       GUARDED_BY(mutex_);
   std::optional<Strategy::PoolConfig> pool_config_ GUARDED_BY(mutex_);

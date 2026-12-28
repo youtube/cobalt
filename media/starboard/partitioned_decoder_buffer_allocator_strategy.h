@@ -18,6 +18,8 @@
 #include <cstddef>
 #include <memory>
 
+#include "base/dcheck_is_on.h"
+#include "base/functional/callback.h"
 #include "media/base/demuxer_stream.h"
 #include "media/starboard/decoder_buffer_allocator.h"
 
@@ -39,10 +41,13 @@ namespace media {
 class PartitionedDecoderBufferAllocatorStrategy
     : public DecoderBufferAllocator::Strategy {
  public:
+  using StrategyFactory =
+      base::OnceCallback<std::unique_ptr<DecoderBufferAllocator::Strategy>()>;
+
   PartitionedDecoderBufferAllocatorStrategy(
       const DecoderBufferAllocator::Strategy::PoolConfig& pool_config,
       std::unique_ptr<DecoderBufferAllocator::Strategy> video_strategy,
-      std::unique_ptr<DecoderBufferAllocator::Strategy> audio_strategy);
+      StrategyFactory audio_strategy_factory = {});
   ~PartitionedDecoderBufferAllocatorStrategy() override;
 
   PartitionedDecoderBufferAllocatorStrategy(
@@ -67,12 +72,17 @@ class PartitionedDecoderBufferAllocatorStrategy
   };
 
   TargetPool ResolveTarget(DemuxerStream::Type type, size_t size) const;
+  void EnsureAudioStrategyCreated();
 
   const DecoderBufferAllocator::Strategy::PoolConfig pool_config_;
   std::unique_ptr<DecoderBufferAllocator::Strategy> video_strategy_;
+  StrategyFactory audio_strategy_factory_;
   std::unique_ptr<DecoderBufferAllocator::Strategy> audio_strategy_;
+  bool is_suspended_ = false;
   size_t heap_allocated_bytes_ = 0;
+#if DCHECK_IS_ON()
   size_t heap_allocation_count_ = 0;
+#endif  // DCHECK_IS_ON()
 };
 
 }  // namespace media

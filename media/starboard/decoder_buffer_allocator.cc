@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <sstream>
 #include <utility>
 
 #include "base/feature_list.h"
@@ -71,6 +72,33 @@ bool NeedsPartitionedStrategy(
              DecoderBufferAllocator::Strategy::AudioRouting::kSharedPool ||
          pool_config.min_pool_allocation_size > 0 ||
          pool_config.max_pool_allocation_size > 0;
+}
+
+std::unique_ptr<DecoderBufferAllocator::Strategy> CreateReuseStrategy(
+    const DecoderBufferAllocator::Strategy::ExperimentConfig& config,
+    const DecoderBufferAllocator::ReuseStrategyFactoryForTesting& factory) {
+  if (!factory.is_null()) {
+    return factory.Run(config);
+  }
+  return std::make_unique<DefaultReuseAllocatorStrategy>(config);
+}
+
+std::string FormatDecommitLogFields(
+    const DecoderBufferAllocator::Strategy::ExperimentConfig& config,
+    bool enable_decommit_on_suspend) {
+  std::ostringstream oss;
+  oss << ", retain_blocks=" << config.retain_blocks
+      << ", conservative_decommit_blocks="
+      << config.conservative_decommit_blocks
+      << ", enable_decommit_on_suspend=" << ToString(enable_decommit_on_suspend)
+      << ", allocate_with_page_alignment="
+      << ToString(config.allocate_with_page_alignment)
+      << ", aggressive_decommit_on_suspend="
+      << ToString(config.aggressive_decommit_on_suspend)
+      << ", memset_on_reclaim=" << ToString(config.memset_on_reclaim)
+      << ", mark_as_cold_on_reclaim="
+      << ToString(config.mark_as_cold_on_reclaim);
+  return oss.str();
 }
 
 }  // namespace
@@ -211,11 +239,17 @@ void DecoderBufferAllocator::Free(DemuxerStream::Type type,
       is_strategy_switch_pending_ || is_memory_pool_allocated_on_demand_;
 
   if (should_reset_strategy && strategy_->GetAllocated() == 0) {
+    const bool should_recreate = is_strategy_switch_pending_ &&
+                                 recreate_strategy_on_drain_ &&
+                                 !is_memory_pool_allocated_on_demand_;
     // `strategy_->PrintAllocations()` will be called inside the dtor when
     // supported, so it shouldn't be called here.
     LOG(INFO) << "Freeing " << strategy_->GetCapacity()
               << " bytes of decoder buffer pool.";
     strategy_.reset();
+    if (should_recreate) {
+      EnsureStrategyIsCreated();
+    }
   }
 }
 
@@ -266,12 +300,22 @@ void DecoderBufferAllocator::UpdateAllocatorStrategy(
   base::AutoLock scoped_lock(mutex_);
   experimental_strategy_create_cb_ = std::move(create_cb);
   is_strategy_switch_pending_ = true;
+  recreate_strategy_on_drain_ = false;
 
   if (strategy_ && strategy_->GetAllocated() > 0) {
     LOG(INFO) << "Strategy switch pending. Waiting for memory to drain.";
     return;
   }
-  if (strategy_) {
+  strategy_.reset();
+}
+
+void DecoderBufferAllocator::SetReuseStrategyFactoryForTesting(
+    ReuseStrategyFactoryForTesting factory) {
+  base::AutoLock scoped_lock(mutex_);
+  reuse_strategy_factory_for_testing_ = std::move(factory);
+  is_strategy_switch_pending_ = true;
+  recreate_strategy_on_drain_ = false;
+  if (!strategy_ || strategy_->GetAllocated() == 0) {
     strategy_.reset();
   }
 }
@@ -284,17 +328,25 @@ void DecoderBufferAllocator::SetPoolConfig(
   }
   pool_config_ = pool_config;
   is_strategy_switch_pending_ = true;
+  // Preserve Control's pre-allocated idle footprint only for PoolConfig-only
+  // switches on platforms that do not allocate on demand.
+  const bool preserve_preallocated_pool =
+      !is_memory_pool_allocated_on_demand_ &&
+      !decommit_strategy_config_.has_value() &&
+      experimental_strategy_create_cb_.is_null();
 
   if (strategy_ && strategy_->GetAllocated() > 0) {
+    recreate_strategy_on_drain_ = preserve_preallocated_pool;
     LOG(INFO) << "PoolConfig strategy switch pending. Waiting for memory to "
                  "drain.";
     return;
   }
   const bool had_strategy = strategy_ != nullptr;
+  recreate_strategy_on_drain_ = false;
   strategy_.reset();
   // Recreate eagerly when the pool is not allocated on demand so applying
   // PoolConfig on Home preserves the same pre-allocated footprint as Control.
-  if (had_strategy && !is_memory_pool_allocated_on_demand_) {
+  if (had_strategy && preserve_preallocated_pool) {
     EnsureStrategyIsCreated();
   }
 }
@@ -362,6 +414,12 @@ DecoderBufferAllocator::DecodePoolConfig(int value) {
   }
 
   const uint32_t audio_unit_64kb = (unsigned_value >> 16) & 0xFFu;
+  if (audio_unit_64kb > 0 &&
+      config.audio_routing != Strategy::AudioRouting::kSeparatePool) {
+    return base::unexpected(
+        "DecoderBuffer.PoolConfig audio_allocation_unit requires separate "
+        "audio pool routing.");
+  }
   config.audio_allocation_unit =
       static_cast<size_t>(audio_unit_64kb) * 64 * 1024;
 
@@ -509,14 +567,13 @@ void DecoderBufferAllocator::EnableConfigurableDecommitStrategy(
     base::AutoLock scoped_lock(allocator->mutex_);
     allocator->decommit_strategy_config_ = strategy_config;
     allocator->is_strategy_switch_pending_ = true;
+    allocator->recreate_strategy_on_drain_ = false;
 
     if (allocator->strategy_ && allocator->strategy_->GetAllocated() > 0) {
       LOG(INFO) << "Strategy switch pending. Waiting for memory to drain.";
       return;
     }
-    if (allocator->strategy_) {
-      allocator->strategy_.reset();
-    }
+    allocator->strategy_.reset();
   }
 }
 
@@ -558,6 +615,8 @@ DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
 
   const bool use_partitioned =
       pool_config_.has_value() && NeedsPartitionedStrategy(*pool_config_);
+  const bool decommit_on_suspend =
+      decommit_on_suspend_enabled_.load(std::memory_order_acquire);
 
   if (!use_partitioned) {
     LOG(INFO) << "DecoderBufferAllocator strategy=" << base_mode
@@ -565,31 +624,28 @@ DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
               << ", allocation_increment=" << video_config.allocation_increment
               << ", small_allocation_threshold="
               << video_config.small_allocation_threshold
-              << ", retain_blocks=" << video_config.retain_blocks
-              << ", conservative_decommit_blocks="
-              << video_config.conservative_decommit_blocks
-              << ", enable_decommit_on_suspend="
-              << ToString(decommit_on_suspend_enabled_.load(
-                     std::memory_order_acquire));
-    return std::make_unique<DefaultReuseAllocatorStrategy>(video_config);
+              << FormatDecommitLogFields(video_config, decommit_on_suspend);
+    return CreateReuseStrategy(video_config,
+                               reuse_strategy_factory_for_testing_);
   }
 
   auto video_strategy =
-      std::make_unique<DefaultReuseAllocatorStrategy>(video_config);
-  std::unique_ptr<Strategy> audio_strategy;
+      CreateReuseStrategy(video_config, reuse_strategy_factory_for_testing_);
+  PartitionedDecoderBufferAllocatorStrategy::StrategyFactory
+      audio_strategy_factory;
   size_t resolved_audio_unit = 0;
 
   if (pool_config_->audio_routing == Strategy::AudioRouting::kSeparatePool) {
     Strategy::ExperimentConfig audio_config = video_config;
-    // Allocate the audio pool lazily so Home/idle RSS does not increase before
-    // playback starts.
+    // Allocate the audio pool and its bookkeeping lazily on the first audio
+    // buffer so Home/idle RSS does not increase before playback starts.
     audio_config.initial_capacity = 0;
     if (pool_config_->audio_allocation_unit > 0) {
       resolved_audio_unit = pool_config_->audio_allocation_unit;
-    } else if (video_config.allocation_increment > 0) {
+    } else if (allocation_unit_ > 0) {
       resolved_audio_unit =
           std::min(Strategy::PoolConfig::kDefaultAudioAllocationUnit,
-                   video_config.allocation_increment);
+                   static_cast<size_t>(allocation_unit_));
     }
     audio_config.allocation_increment = resolved_audio_unit;
     // Cap audio retain/conservative windows so decommit retention is not
@@ -598,8 +654,9 @@ DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
         std::min<size_t>(video_config.retain_blocks, 1u);
     audio_config.conservative_decommit_blocks =
         std::min<size_t>(video_config.conservative_decommit_blocks, 1u);
-    audio_strategy =
-        std::make_unique<DefaultReuseAllocatorStrategy>(audio_config);
+    audio_strategy_factory =
+        base::BindOnce(&CreateReuseStrategy, audio_config,
+                       reuse_strategy_factory_for_testing_);
   }
 
   LOG(INFO) << "DecoderBufferAllocator strategy=partitioned(" << base_mode
@@ -612,10 +669,12 @@ DecoderBufferAllocator::CreateConfiguredStrategy_Locked() {
             << ", small_allocation_threshold="
             << video_config.small_allocation_threshold
             << ", min_pool_size=" << pool_config_->min_pool_allocation_size
-            << ", max_pool_size=" << pool_config_->max_pool_allocation_size;
+            << ", max_pool_size=" << pool_config_->max_pool_allocation_size
+            << FormatDecommitLogFields(video_config, decommit_on_suspend);
 
   return std::make_unique<PartitionedDecoderBufferAllocatorStrategy>(
-      *pool_config_, std::move(video_strategy), std::move(audio_strategy));
+      *pool_config_, std::move(video_strategy),
+      std::move(audio_strategy_factory));
 }
 
 void DecoderBufferAllocator::EnsureStrategyIsCreated() {
@@ -627,6 +686,7 @@ void DecoderBufferAllocator::EnsureStrategyIsCreated() {
       media::kCobaltDisableDecoderBufferAllocator));
 
   is_strategy_switch_pending_ = false;
+  recreate_strategy_on_drain_ = false;
   is_decommit_on_pressure_strategy_ = false;
 
   if (!experimental_strategy_create_cb_.is_null()) {
