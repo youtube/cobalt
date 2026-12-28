@@ -707,6 +707,15 @@ class CobaltDirectPictureQuadCheckerTest
       return deferred_sync_token_callbacks_.size();
     }
 
+    void RunOldestDeferredCallback() {
+      ASSERT_FALSE(deferred_sync_token_callbacks_.empty());
+      base::OnceClosure callback =
+          std::move(deferred_sync_token_callbacks_.front());
+      deferred_sync_token_callbacks_.erase(
+          deferred_sync_token_callbacks_.begin());
+      std::move(callback).Run();
+    }
+
     void RunDeferredCallbacks() {
       std::vector<base::OnceClosure> callbacks;
       callbacks.swap(deferred_sync_token_callbacks_);
@@ -749,22 +758,36 @@ class CobaltDirectPictureQuadCheckerTest
           UNSAFE_TODO(base::span(mapped_entry_.get(), mapped_entry_size_)));
       mapped_entry_.reset();
       mapped_entry_size_ = 0;
-      if (!suppress_registry_registration_ &&
-          entry_type == TransferCacheEntryType::kImage) {
-        if (auto* entry = static_cast<ServiceImageTransferCacheEntry*>(
-                helper_->GetEntryInternal(entry_type, id))) {
-          std::optional<base::SingleThreadTaskRunner::CurrentDefaultHandle>
-              task_runner_handle;
-          if (!base::SingleThreadTaskRunner::HasCurrentDefault()) {
-            // TestTaskGraphRunner has no default task runner; entries created
-            // by TransferCacheTestHelper are software-backed, and
-            // NullTaskRunner returns true for BelongsToCurrentThread() so
-            // release runs inline.
-            task_runner_handle.emplace(
-                base::MakeRefCounted<base::NullTaskRunner>());
-          }
-          entry->RegisterInProcessImageIfApplicable(id);
+      if (entry_type != TransferCacheEntryType::kImage) {
+        return;
+      }
+      if (suppress_registry_registration_) {
+        suppressed_image_ids_.push_back(id);
+        return;
+      }
+      RegisterImage(id);
+    }
+
+    // IDs of images uploaded while registration was suppressed, in upload
+    // order.
+    const std::vector<uint32_t>& suppressed_image_ids() const {
+      return suppressed_image_ids_;
+    }
+
+    void RegisterImage(uint32_t id) {
+      if (auto* entry = static_cast<ServiceImageTransferCacheEntry*>(
+              helper_->GetEntryInternal(TransferCacheEntryType::kImage, id))) {
+        std::optional<base::SingleThreadTaskRunner::CurrentDefaultHandle>
+            task_runner_handle;
+        if (!base::SingleThreadTaskRunner::HasCurrentDefault()) {
+          // TestTaskGraphRunner has no default task runner; entries created
+          // by TransferCacheTestHelper are software-backed, and
+          // NullTaskRunner returns true for BelongsToCurrentThread() so
+          // release runs inline.
+          task_runner_handle.emplace(
+              base::MakeRefCounted<base::NullTaskRunner>());
         }
+        entry->RegisterInProcessImageIfApplicable(id);
       }
     }
 
@@ -792,6 +815,7 @@ class CobaltDirectPictureQuadCheckerTest
    private:
     raw_ptr<TransferCacheTestHelper> helper_;
     bool suppress_registry_registration_ = false;
+    std::vector<uint32_t> suppressed_image_ids_;
     size_t mapped_entry_size_ = 0;
     std::unique_ptr<uint8_t, base::AlignedFreeDeleter> mapped_entry_;
   };
@@ -4164,6 +4188,244 @@ TEST_F(CobaltDirectPictureQuadCheckerTest,
   host_impl()->tile_manager()->PrepareToDraw();
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(0u, compositor_context_support_->deferred_callback_count());
+}
+
+// Verifies the user experience on a cold sign-in screen that shows a small logo
+// and a large background: the logo upload completes while the background upload
+// is still queued on the GPU thread. Each upload must damage the layer when it
+// completes, so the background appears without waiting for an unrelated commit.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       OverlappingImageUploadsEachDamageLayerWhenCommitted) {
+  const gfx::Size kLogoSize(64, 64);
+  const gfx::Size kBackgroundSize(640, 360);
+  auto make_image = [](const gfx::Size& size) {
+    return PaintImageBuilder::WithDefault()
+        .set_id(PaintImage::GetNextId())
+        .set_paint_image_generator(CreatePaintImageGenerator(size))
+        .set_animation_type(PaintImage::AnimationType::kStatic)
+        .set_completion_state(PaintImage::CompletionState::kDone)
+        .TakePaintImage();
+  };
+  FakeRecordingSource recording(kBackgroundSize);
+  recording.add_draw_image(make_image(kBackgroundSize), gfx::Point(0, 0));
+  recording.add_draw_image(make_image(kLogoSize), gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  FakePictureLayerImpl* layer = active_layer();
+  layer->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  compositor_context_support_->set_defer_signal_sync_token(true);
+  worker_context_support_->set_suppress_registry_registration(true);
+
+  auto bound_image_count = [&]() -> size_t {
+    auto render_pass = viz::CompositorRenderPass::Create();
+    AppendQuadsData append_quads_data;
+    layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+    layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                       render_pass.get(), &append_quads_data);
+    layer->DidDraw(nullptr);
+    if (render_pass->quad_list.size() != 1u ||
+        render_pass->quad_list.front()->material !=
+            viz::DrawQuad::Material::kPictureContent) {
+      ADD_FAILURE() << "Expected a single picture quad";
+      return 0;
+    }
+    const auto* quad =
+        viz::PictureDrawQuad::MaterialCast(render_pass->quad_list.front());
+    return quad->direct_picture_images
+               ? quad->direct_picture_images->image_bindings.size()
+               : 0;
+  };
+
+  // The logo uploads immediately while the background decodes asynchronously.
+  // The background decode completes before the logo upload has been signaled.
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+  ASSERT_EQ(1u, worker_context_support_->suppressed_image_ids().size());
+  ASSERT_EQ(1u, compositor_context_support_->deferred_callback_count());
+  ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+
+  // The background upload is queued while the logo upload is still pending.
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+  ASSERT_EQ(2u, worker_context_support_->suppressed_image_ids().size());
+  ASSERT_EQ(2u, compositor_context_support_->deferred_callback_count());
+
+  layer->ResetChangeTracking();
+  worker_context_support_->RegisterImage(
+      worker_context_support_->suppressed_image_ids()[0]);
+  compositor_context_support_->RunOldestDeferredCallback();
+  EXPECT_FALSE(layer->GetDamageRect().IsEmpty());
+  EXPECT_EQ(1u, bound_image_count());
+
+  layer->ResetChangeTracking();
+  worker_context_support_->RegisterImage(
+      worker_context_support_->suppressed_image_ids()[1]);
+  compositor_context_support_->RunOldestDeferredCallback();
+  EXPECT_FALSE(layer->GetDamageRect().IsEmpty());
+  EXPECT_EQ(2u, bound_image_count());
+}
+
+// Verifies the user experience when unrelated compositor work arrives just
+// after an image finishes uploading, before the upload has been reported: the
+// image must still damage the layer rather than stay missing.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       ImageUploadedBeforeSupersedingPrepareTilesStillDamagesLayer) {
+  const gfx::Size kSize(640, 360);
+  PaintImage thumbnail =
+      PaintImageBuilder::WithDefault()
+          .set_id(PaintImage::GetNextId())
+          .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .TakePaintImage();
+  FakeRecordingSource recording(kSize);
+  recording.add_draw_image(thumbnail, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  FakePictureLayerImpl* layer = active_layer();
+  layer->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+  host_impl()->tile_manager()->SetCheckerImagingForceDisabled(true);
+
+  // Upload the image without running the posted task-completion callback.
+  ASSERT_TRUE(host_impl()->PrepareTiles());
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  const DirectPictureTileCoordinator* coordinator =
+      host_impl()->tile_manager()->direct_picture_coordinator_for_testing();
+  ASSERT_NE(nullptr, coordinator);
+  ASSERT_TRUE(coordinator->HasPendingDirectPictureImageUpdates());
+  layer->ResetChangeTracking();
+
+  // A second PrepareTiles() cancels the completion callback of the first.
+  host_impl()->active_tree()->DidModifyTilePriorities();
+  ASSERT_TRUE(host_impl()->PrepareTiles());
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(layer->GetDamageRect().IsEmpty());
+  EXPECT_FALSE(coordinator->HasPendingDirectPictureImageUpdates());
+}
+
+// Verifies the user experience when a page changes opacity once while a large
+// image is still decoding, and an unrelated commit arrives before the opacity
+// change is drawn: the tile rasterized without the image must be replaced once
+// the image is decoded, rather than staying on screen until another commit.
+TEST_F(CobaltDirectPictureQuadCheckerTest,
+       ImageDecodedAfterBackToBackCommitsReplacesCheckeredTile) {
+  const gfx::Size kSize(640, 360);
+  PaintImage background =
+      PaintImageBuilder::WithDefault()
+          .set_id(PaintImage::GetNextId())
+          .set_paint_image_generator(CreatePaintImageGenerator(kSize))
+          .set_animation_type(PaintImage::AnimationType::kStatic)
+          .set_completion_state(PaintImage::CompletionState::kDone)
+          .TakePaintImage();
+  FakeRecordingSource recording(kSize);
+  recording.add_draw_image(background, gfx::Point(0, 0));
+  recording.Rerecord();
+  auto raster_source = base::MakeRefCounted<FakeRasterSource>(recording);
+
+  SetupPendingTree(raster_source);
+  pending_layer()->SetDrawsContent(true);
+  pending_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  CreateTransformNode(pending_layer());
+  CreateEffectNode(pending_layer());
+  UpdateDrawProperties(host_impl()->pending_tree());
+  ActivateTree();
+  active_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  UpdateDrawProperties(host_impl()->active_tree());
+
+  host_impl()->SetMemoryPolicy(ManagedMemoryPolicy(
+      64 * 1024 * 1024, gpu::MemoryAllocation::CUTOFF_ALLOW_EVERYTHING, 64));
+  host_impl()->SetTreePriority(SAME_PRIORITY_FOR_BOTH_TREES);
+
+  // Commit an opacity change and rasterize it before the image is decoded. Like
+  // any commit that keeps the layer list, it does not need a full tree sync.
+  SetupPendingTree(raster_source);
+  host_impl()->pending_tree()->set_needs_full_tree_sync(false);
+  pending_layer()->set_gpu_raster_max_texture_size(gfx::Size(1920, 1080));
+  SetOpacity(pending_layer(), 0.998f);
+  host_impl()->pending_tree()->set_needs_update_draw_properties();
+  UpdateDrawProperties(host_impl()->pending_tree());
+  host_impl()->PrepareTiles();
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  host_impl()->ActivateSyncTree();
+
+  // A commit that does not touch the layer arrives before the first draw, and
+  // activates after it.
+  LayerTreeImpl* tree = host_impl()->active_tree();
+  FakePictureLayerImpl* layer = active_layer();
+  host_impl()->CreatePendingTree();
+  host_impl()->pending_tree()->set_needs_full_tree_sync(false);
+  host_impl()->pending_tree()->set_needs_update_draw_properties();
+  UpdateDrawProperties(host_impl()->pending_tree());
+  UpdateDrawProperties(tree);
+  tree->ResetAllChangeTracking();
+  host_impl()->ActivateSyncTree();
+
+  ASSERT_FALSE(tree->needs_update_draw_properties());
+  ASSERT_FALSE(layer->ShouldCacheTileInTexture());
+  ASSERT_TRUE(layer->HighResTiling()->is_caching_in_texture());
+  Tile* tile = layer->HighResTiling()->TileAt(0, 0);
+  ASSERT_NE(nullptr, tile);
+  ASSERT_TRUE(tile->draw_info().is_checker_imaged());
+
+  host_impl()->client()->reset_did_request_impl_side_invalidation();
+  base::RunLoop().RunUntilIdle();
+  ASSERT_TRUE(host_impl()->tile_manager()->HasPendingCheckerInvalidations());
+  ASSERT_TRUE(host_impl()->PrepareTiles());
+  task_graph_runner()->RunTasksUntilIdleForTest();
+  host_impl()->tile_manager()->PrepareToDraw();
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(host_impl()->client()->did_request_impl_side_invalidation());
+  EXPECT_FALSE(layer->HighResTiling()->is_caching_in_texture());
+  EXPECT_FALSE(layer->GetDamageRect().IsEmpty());
+
+  auto render_pass = viz::CompositorRenderPass::Create();
+  AppendQuadsData append_quads_data;
+  layer->WillDraw(DRAW_MODE_HARDWARE, nullptr);
+  layer->AppendQuads(AppendQuadsContext{DRAW_MODE_HARDWARE, {}, false},
+                     render_pass.get(), &append_quads_data);
+  layer->DidDraw(nullptr);
+  ASSERT_EQ(1u, render_pass->quad_list.size());
+  ASSERT_EQ(viz::DrawQuad::Material::kPictureContent,
+            render_pass->quad_list.front()->material);
+  const auto* picture_quad =
+      viz::PictureDrawQuad::MaterialCast(render_pass->quad_list.front());
+  ASSERT_NE(nullptr, picture_quad->direct_picture_images);
+  EXPECT_EQ(1u, picture_quad->direct_picture_images->image_bindings.size());
 }
 
 // Verifies the user experience when one thumbnail finishes uploading on a page

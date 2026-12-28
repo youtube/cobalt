@@ -494,10 +494,16 @@ DirectPictureTileCoordinator::ScheduleDirectPictureTasks(
       }
     }
   }
-  if (!any_pending_direct_upload) {
+  // Scheduling cancels the previous completion callback. If that callback had
+  // not run, its images may be uploaded but unreported, so keep them pending.
+  const bool has_unreported_images =
+      has_pending_direct_picture_image_updates_ &&
+      !direct_picture_locked_images_.empty();
+  has_pending_direct_picture_image_updates_ =
+      any_pending_direct_upload || has_unreported_images;
+  if (!has_pending_direct_picture_image_updates_) {
     pending_updated_direct_images_.clear();
   }
-  has_pending_direct_picture_image_updates_ = any_pending_direct_upload;
   direct_picture_image_tasks_.swap(new_direct_image_tasks);
   return new_direct_image_tasks;
 }
@@ -507,6 +513,10 @@ void DirectPictureTileCoordinator::OnDidFinishRunningAllTileTasks() {
     return;
   }
   has_pending_direct_picture_image_updates_ = false;
+  // Uploads can overlap, so each callback owns the images it reports. An
+  // earlier callback must not consume images whose upload is still in flight.
+  PaintImageIdFlatSet updated_images =
+      std::exchange(pending_updated_direct_images_, {});
   std::vector<uint32_t> pending_upload_ids;
   if (ImageDecodeCache* cache = tile_manager_->image_controller_.cache()) {
     for (const auto& draw_image : direct_picture_locked_images_) {
@@ -521,15 +531,17 @@ void DirectPictureTileCoordinator::OnDidFinishRunningAllTileTasks() {
         base::BindOnce(
             &DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted,
             weak_factory_.GetWeakPtr(), std::move(pending_upload_ids),
-            /*waited_on_sync_token=*/true));
+            std::move(updated_images), /*waited_on_sync_token=*/true));
   } else {
     OnDirectPictureImageUploadsCommitted(/*awaited_upload_ids=*/{},
+                                         std::move(updated_images),
                                          /*waited_on_sync_token=*/false);
   }
 }
 
 void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted(
     std::vector<uint32_t> awaited_upload_ids,
+    PaintImageIdFlatSet updated_images,
     bool waited_on_sync_token) {
   if (!tile_manager_->tile_task_manager_ || !tile_manager_->resource_pool_) {
     return;
@@ -616,9 +628,6 @@ void DirectPictureTileCoordinator::OnDirectPictureImageUploadsCommitted(
   if (freed_any_resource) {
     tile_manager_->FlushDirectPictureEvictedResources();
   }
-  PaintImageIdFlatSet updated_images =
-      std::move(pending_updated_direct_images_);
-  pending_updated_direct_images_.clear();
   if (transitioned_any_tile || !updated_images.empty()) {
     tile_manager_->client_->DidUpdateDirectPictureImages(updated_images);
   }
