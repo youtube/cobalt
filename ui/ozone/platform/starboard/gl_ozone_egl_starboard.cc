@@ -42,20 +42,11 @@ constexpr int kDefaultEglSwapInterval = 1;
 
 // Returns the platform's CobaltEglSwapInterval(), or the default if the
 // platform does not provide one.
-//
-// CFI checks are disabled because this calls a function pointer provided by
-// the Starboard library, which cannot be verified across the DSO boundary.
-NO_SANITIZE("cfi-icall")
 int GetPlatformEglSwapInterval() {
   const auto* configuration =
       static_cast<const CobaltExtensionConfigurationApi*>(
           SbSystemGetExtension(kCobaltExtensionConfigurationName));
-  if (configuration &&
-      strcmp(configuration->name, kCobaltExtensionConfigurationName) == 0 &&
-      configuration->version >= 1 && configuration->CobaltEglSwapInterval) {
-    return configuration->CobaltEglSwapInterval();
-  }
-  return kDefaultEglSwapInterval;
+  return ui::GetPlatformEglSwapInterval(configuration);
 }
 
 // The window surface on Starboard platforms. It exists to swap at the
@@ -78,6 +69,19 @@ class GLSurfaceEGLStarboard : public gl::NativeViewGLSurfaceEGL {
 };
 
 }  // namespace
+
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
+int GetPlatformEglSwapInterval(
+    const CobaltExtensionConfigurationApi* configuration) {
+  if (configuration &&
+      strcmp(configuration->name, kCobaltExtensionConfigurationName) == 0 &&
+      configuration->version >= 1 && configuration->CobaltEglSwapInterval) {
+    return configuration->CobaltEglSwapInterval();
+  }
+  return kDefaultEglSwapInterval;
+}
 
 // Macro to simplify the lookup of function pointers from a given interface.
 // It checks if 'name' matches '#func_name' and returns the corresponding

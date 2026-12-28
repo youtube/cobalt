@@ -20,10 +20,17 @@
 #include "ui/gl/gl_implementation.h"
 #include "ui/ozone/common/gl_ozone_egl.h"
 
+struct CobaltExtensionConfigurationApi;
 struct SbEglInterface;
 struct SbGlesInterface;
 
 namespace ui {
+
+// Returns the platform's CobaltEglSwapInterval() from |configuration|, or 1
+// (one frame per display refresh) if |configuration| is missing or does not
+// provide it.
+int GetPlatformEglSwapInterval(
+    const CobaltExtensionConfigurationApi* configuration);
 
 class GLOzoneEGLStarboard : public GLOzoneEGL {
  public:
