@@ -8,8 +8,17 @@
 #include "base/memory/memory_pressure_monitor.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "components/memory_pressure/memory_pressure_level_reporter.h"
 #include "components/memory_pressure/memory_pressure_voter.h"
+
+#if BUILDFLAG(IS_COBALT)
+#include <cstdint>
+#include <memory>
+
+#include "base/functional/callback.h"
+#include "base/process/process_metrics.h"
+#endif
 
 namespace memory_pressure {
 
@@ -59,6 +68,26 @@ class MultiSourceMemoryPressureMonitor
   // `OnNotifyListenersRequested` is invoked.
   void SetDispatchCallbackForTesting(const DispatchCallback& callback);
 
+#if BUILDFLAG(IS_COBALT)
+  struct MemorySnapshot {
+    uint64_t process_bytes = 0;
+    uint64_t system_available_bytes = 0;
+  };
+  using MemorySnapshotGetter = base::RepeatingCallback<MemorySnapshot()>;
+
+  void SetMemorySnapshotGetterForTesting(MemorySnapshotGetter getter);
+
+  uint64_t dispatch_count() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return dispatch_count_;
+  }
+
+  size_t suppressed_notifications_for_testing() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return suppressed_notifications_count_;
+  }
+#endif
+
   MemoryPressureVoteAggregator* aggregator_for_testing() {
     return &aggregator_;
   }
@@ -82,6 +111,7 @@ class MultiSourceMemoryPressureMonitor
 
 #if BUILDFLAG(IS_COBALT)
   base::TimeDelta GetCooldownPeriod() const;
+  MemorySnapshot ReadMemorySnapshot();
 
   // The timestamp of the last dispatched notification.
   base::TimeTicks last_dispatch_time_;
@@ -89,6 +119,15 @@ class MultiSourceMemoryPressureMonitor
   // The pressure level of the last dispatched notification.
   MemoryPressureLevel last_dispatched_level_ =
       base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_NONE;
+
+  std::unique_ptr<base::ProcessMetrics> process_metrics_;
+  MemorySnapshotGetter memory_snapshot_getter_;
+  base::TimeTicks last_signal_time_;
+  base::TimeDelta current_backoff_;
+  uint64_t last_dispatched_process_bytes_ = 0;
+  uint64_t last_dispatched_avail_bytes_ = 0;
+  uint64_t dispatch_count_ = 0;
+  size_t suppressed_notifications_count_ = 0;
 #endif
 
   // The timestamp of the last pressure change event.

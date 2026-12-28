@@ -59,9 +59,14 @@ class FilePath;
 
 namespace cobalt {
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_STARBOARD)
 namespace memory {
+#if BUILDFLAG(IS_ANDROID)
 class AndroidOsSignalEvaluator;
+#endif
+#if BUILDFLAG(IS_STARBOARD)
+class StarboardOsSignalEvaluator;
+#endif
 }  // namespace memory
 #endif
 
@@ -197,6 +202,8 @@ class CobaltBrowserMainParts : public content::ShellBrowserMainParts {
 #endif
 
 #if BUILDFLAG(IS_STARBOARD)
+  std::unique_ptr<memory::StarboardOsSignalEvaluator>
+      starboard_os_signal_evaluator_;
   std::unique_ptr<migrate_storage_record::LegacyStorageWriter>
       legacy_storage_writer_ GUARDED_BY_CONTEXT(sequence_checker_);
 #endif  // BUILDFLAG(IS_STARBOARD)

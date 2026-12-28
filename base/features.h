@@ -50,6 +50,26 @@ BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltMemoryPressureCooldown);
 BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
                                        kCobaltMemoryPressureCooldownSeconds);
 
+// When enabled, MultiSourceMemoryPressureMonitor applies adaptive exponential
+// backoff (starting at
+// CobaltAdaptiveMemoryPressureBackoff_initial_backoff_seconds up to the
+// cooldown ceiling) on sustained pressure storms while bypassing backoff
+// immediately when process memory grows or system available memory drops
+// critically low.
+BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltAdaptiveMemoryPressureBackoff);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltAdaptiveMemoryPressureInitialBackoffSeconds);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltAdaptiveMemoryPressureGrowthBypassMb);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltAdaptiveMemoryPressureEmergencyAvailMb);
+BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kCobaltAdaptiveMemoryPressureEmergencyAvailDropMb);
+
 // When enabled, gates the CC image decode cache items limit and size limit (in
 // MB) via Finch feature and parameters.
 BASE_EXPORT BASE_DECLARE_FEATURE(kCobaltCCImageCacheLimitItems);

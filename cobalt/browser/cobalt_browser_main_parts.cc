@@ -74,7 +74,6 @@
 #include "cobalt/memory/android_os_signal_evaluator.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/storage_partition.h"
-#include "content/public/common/content_switches.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/schemeful_site.h"
@@ -88,6 +87,7 @@
 #include "base/memory/memory_pressure_monitor.h"
 #include "cobalt/memory/cobalt_system_memory_pressure_evaluator.h"
 #include "components/memory_pressure/multi_source_memory_pressure_monitor.h"
+#include "content/public/common/content_switches.h"
 #include "media/media_buildflags.h"
 
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
@@ -100,6 +100,7 @@
 #include <cstring>
 
 #include "base/numerics/safe_conversions.h"
+#include "cobalt/memory/starboard_os_signal_evaluator.h"
 #include "cobalt/shell/browser/migrate_storage_record/legacy_storage_writer.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
@@ -1018,42 +1019,61 @@ int CobaltBrowserMainParts::PreMainMessageLoopRun() {
 
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
   // Register Cobalt memory pressure evaluators when enabled via Finch or
-  // command line.
-  if (base::FeatureList::IsEnabled(
-          features::kEnableCobaltMemoryPressureEvaluator)) {
+  // command line. On Starboard, also wire kSbEventTypeLowMemory signals into
+  // MultiSourceMemoryPressureMonitor when adaptive backoff is enabled.
+  const bool enable_memory_pressure_evaluator = base::FeatureList::IsEnabled(
+      features::kEnableCobaltMemoryPressureEvaluator);
+  bool enable_starboard_os_signal = false;
+#if BUILDFLAG(IS_STARBOARD)
+  enable_starboard_os_signal = base::FeatureList::IsEnabled(
+      base::features::kCobaltAdaptiveMemoryPressureBackoff);
+#endif
+  if (enable_memory_pressure_evaluator || enable_starboard_os_signal) {
     // static_cast is safe because MultiSourceMemoryPressureMonitor is the only
     // implementation of MemoryPressureMonitor.
     auto* monitor =
         static_cast<memory_pressure::MultiSourceMemoryPressureMonitor*>(
             base::MemoryPressureMonitor::Get());
-    if (!monitor) {
+    if (!monitor && (enable_memory_pressure_evaluator ||
+                     !base::CommandLine::ForCurrentProcess()->HasSwitch(
+                         ::switches::kBrowserTest))) {
       memory_pressure_monitor_ =
           std::make_unique<memory_pressure::MultiSourceMemoryPressureMonitor>();
       monitor = memory_pressure_monitor_.get();
     }
-    if (monitor) {
-      cobalt::memory::CobaltSystemMemoryPressureEvaluator::MediaAllowanceGetter
-          media_allowance_getter;
+#if BUILDFLAG(IS_STARBOARD)
+    if (monitor && enable_starboard_os_signal) {
+      starboard_os_signal_evaluator_ =
+          std::make_unique<cobalt::memory::StarboardOsSignalEvaluator>(monitor);
+      LOG(INFO) << "StarboardOsSignalEvaluator registered successfully.";
+    }
+#endif  // BUILDFLAG(IS_STARBOARD)
+    if (enable_memory_pressure_evaluator) {
+      if (monitor) {
+        cobalt::memory::CobaltSystemMemoryPressureEvaluator::
+            MediaAllowanceGetter media_allowance_getter;
 #if BUILDFLAG(USE_STARBOARD_MEDIA)
-      media_allowance_getter = base::BindRepeating(
-          &::media::MediaClient::GetMediaSourceCurrentMemoryCapacity);
+        media_allowance_getter = base::BindRepeating(
+            &::media::MediaClient::GetMediaSourceCurrentMemoryCapacity);
 #endif  // BUILDFLAG(USE_STARBOARD_MEDIA)
-      monitor->SetSystemEvaluator(
-          std::make_unique<cobalt::memory::CobaltSystemMemoryPressureEvaluator>(
-              monitor->CreateVoter(), std::move(media_allowance_getter)));
-      LOG(INFO)
-          << "CobaltSystemMemoryPressureEvaluator registered successfully.";
+        monitor->SetSystemEvaluator(
+            std::make_unique<
+                cobalt::memory::CobaltSystemMemoryPressureEvaluator>(
+                monitor->CreateVoter(), std::move(media_allowance_getter)));
+        LOG(INFO)
+            << "CobaltSystemMemoryPressureEvaluator registered successfully.";
 
 #if BUILDFLAG(IS_ANDROID)
-      // Register evaluator for Android OS memory pressure signals.
-      android_os_signal_evaluator_ =
-          std::make_unique<cobalt::memory::AndroidOsSignalEvaluator>(
-              monitor->CreateVoter());
-      LOG(INFO) << "AndroidOsSignalEvaluator registered successfully.";
+        // Register evaluator for Android OS memory pressure signals.
+        android_os_signal_evaluator_ =
+            std::make_unique<cobalt::memory::AndroidOsSignalEvaluator>(
+                monitor->CreateVoter());
+        LOG(INFO) << "AndroidOsSignalEvaluator registered successfully.";
 #endif  // BUILDFLAG(IS_ANDROID)
-    } else {
-      LOG(WARNING)
-          << "No MemoryPressureMonitor available; cannot register evaluators.";
+      } else {
+        LOG(WARNING) << "No MemoryPressureMonitor available; cannot register "
+                        "evaluators.";
+      }
     }
   } else {
     LOG(INFO) << "Cobalt memory pressure evaluators are disabled by Finch.";
@@ -1210,6 +1230,9 @@ void CobaltBrowserMainParts::PostMainMessageLoopRun() {
   }
 #if BUILDFLAG(IS_ANDROID)
   android_os_signal_evaluator_.reset();
+#endif
+#if BUILDFLAG(IS_STARBOARD)
+  starboard_os_signal_evaluator_.reset();
 #endif
 #if BUILDFLAG(IS_STARBOARD) || BUILDFLAG(IS_ANDROID)
   memory_pressure_monitor_.reset();

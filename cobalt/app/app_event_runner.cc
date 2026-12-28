@@ -59,7 +59,10 @@
 #include "net/base/network_change_notifier_passive.h"
 
 #if BUILDFLAG(IS_STARBOARD)
+#include "base/feature_list.h"
+#include "base/features.h"
 #include "cobalt/app/cobalt_switch_defaults.h"
+#include "cobalt/memory/starboard_os_signal_evaluator.h"
 #include "cobalt/renderer/renderer_thread_parker.h"
 #include "services/device/time_zone_monitor/time_zone_monitor_starboard.h"
 #include "ui/ozone/platform/starboard/platform_event_source_starboard.h"
@@ -369,16 +372,32 @@ class AppEventRunnerImpl : public AppEventRunner,
 
   void OnLowMemory(const SbEvent* event) override {
     CHECK(is_running());
-    base::MemoryPressureListener::NotifyMemoryPressure(
-        base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    auto run_local_reclaim = base::BindOnce([]() {
+      // Forward event to JavaScript layer via LowMemoryManager before
+      // reclaiming memory.
+      cobalt::browser::LowMemoryManager::GetInstance()->OnLowMemory();
 
-    // Forward event to JavaScript layer via LowMemoryManager before reclaiming
-    // memory.
-    cobalt::browser::LowMemoryManager::GetInstance()->OnLowMemory();
+      // Chromium internally calls Reclaim/ReclaimNormal at regular interval
+      // to claim free memory. Using ReclaimAll is more aggressive.
+      ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+    });
 
-    // Chromium internally calls Reclaim/ReclaimNormal at regular interval
-    // to claim free memory. Using ReclaimAll is more aggressive.
-    ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+    bool routed_to_monitor = false;
+#if BUILDFLAG(IS_STARBOARD)
+    if (base::FeatureList::IsEnabled(
+            base::features::kCobaltAdaptiveMemoryPressureBackoff)) {
+      routed_to_monitor =
+          cobalt::memory::StarboardOsSignalEvaluator::TryHandleLowMemory(
+              std::move(run_local_reclaim));
+    }
+#endif
+    if (!routed_to_monitor) {
+      base::MemoryPressureListener::NotifyMemoryPressure(
+          base::MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL);
+      if (run_local_reclaim) {
+        std::move(run_local_reclaim).Run();
+      }
+    }
 
     if (event->data) {
       auto mem_cb = reinterpret_cast<SbEventCallback>(event->data);

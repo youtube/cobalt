@@ -68,6 +68,34 @@ BASE_FEATURE_PARAM(int,
                    "cooldown-seconds",
                    60);
 
+BASE_FEATURE(kCobaltAdaptiveMemoryPressureBackoff,
+             "CobaltAdaptiveMemoryPressureBackoff",
+             FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltAdaptiveMemoryPressureInitialBackoffSeconds,
+                   &kCobaltAdaptiveMemoryPressureBackoff,
+                   "CobaltAdaptiveMemoryPressureBackoff_initial_backoff_seconds",
+                   5);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltAdaptiveMemoryPressureGrowthBypassMb,
+                   &kCobaltAdaptiveMemoryPressureBackoff,
+                   "CobaltAdaptiveMemoryPressureBackoff_growth_bypass_mb",
+                   16);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltAdaptiveMemoryPressureEmergencyAvailMb,
+                   &kCobaltAdaptiveMemoryPressureBackoff,
+                   "CobaltAdaptiveMemoryPressureBackoff_emergency_avail_mb",
+                   64);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltAdaptiveMemoryPressureEmergencyAvailDropMb,
+                   &kCobaltAdaptiveMemoryPressureBackoff,
+                   "CobaltAdaptiveMemoryPressureBackoff_emergency_avail_drop_mb",
+                   16);
+
 // When enabled, image transfer cache entries bypass serialization and transfer
 // images directly to the GPU service thread in-process.
 // Disabled by default on Android and tvOS, enabled by default on other

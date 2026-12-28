@@ -42,6 +42,10 @@ source_set("memory") {
   }
 
   if (is_starboard) {
+    sources += [
+      "starboard_os_signal_evaluator.cc",
+      "starboard_os_signal_evaluator.h",
+    ]
     deps += [ "//starboard:starboard_headers_only" ]
   }
 }
@@ -52,6 +56,10 @@ source_set("unit_tests") {
 
   if (is_android) {
     sources += [ "android_os_signal_evaluator_unittest.cc" ]
+  }
+
+  if (is_starboard) {
+    sources += [ "starboard_os_signal_evaluator_unittest.cc" ]
   }
 
   if (is_starboard || is_android) {
