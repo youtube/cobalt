@@ -146,9 +146,9 @@ class MediaCodec {
       const SbMediaColorMetadata* color_metadata,
       const VideoPlatformOptions& platform_options);
 
-  static bool IsFrameRenderedCallbackEnabled();
-
   virtual ~MediaCodec() = default;
+
+  virtual bool IsFrameRenderedCallbackEnabled() const = 0;
 
   virtual span<uint8_t> GetInputBufferAddress(jint index) = 0;
   virtual jint QueueInputBuffer(jint index,

@@ -101,6 +101,7 @@ Result<void> FilterBasedPlayerWorkerHandler::Init(
       max_video_input_size_, experimental_features_, surface_view_,
       decode_target_graphics_context_provider_, job_queue, drm_system_,
       max_video_resolution_);
+  creation_parameters.set_player_metrics_state(player_metrics_state_);
 
   {
     std::lock_guard lock(player_components_existence_mutex_);
@@ -399,6 +400,11 @@ void FilterBasedPlayerWorkerHandler::SetVideoSurfaceView(void* surface_view) {
   SB_LOG(INFO) << "Set surface_view from " << surface_view_ << " to "
                << surface_view;
   surface_view_ = surface_view;
+}
+
+void FilterBasedPlayerWorkerHandler::SetPlayerMetricsState(
+    PlayerMetricsState* metrics_state) {
+  player_metrics_state_ = metrics_state;
 }
 
 void FilterBasedPlayerWorkerHandler::Stop() {

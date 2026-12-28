@@ -68,6 +68,9 @@ class MediaCodecBridge : public MediaCodec {
   void Initialize(jobject j_media_codec_bridge);
 
   // MediaCodec implementation
+  bool IsFrameRenderedCallbackEnabled() const override {
+    return is_frame_rendered_callback_enabled_;
+  }
   span<uint8_t> GetInputBufferAddress(jint index) override;
   jint QueueInputBuffer(jint index,
                         jint offset,
@@ -113,6 +116,7 @@ class MediaCodecBridge : public MediaCodec {
 
  private:
   Handler* const handler_;
+  bool is_frame_rendered_callback_enabled_ = false;
   jni_zero::ScopedJavaGlobalRef<jobject> j_media_codec_bridge_ = NULL;
 
   MediaCodecBridge(const MediaCodecBridge&) = delete;

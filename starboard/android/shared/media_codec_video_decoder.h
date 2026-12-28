@@ -49,6 +49,7 @@
 #include "starboard/shared/starboard/player/filter/video_renderer_sink.h"
 #include "starboard/shared/starboard/player/input_buffer_internal.h"
 #include "starboard/shared/starboard/player/job_queue.h"
+#include "starboard/shared/starboard/player/player_metrics_state.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace starboard {
@@ -97,6 +98,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     void* surface_view = nullptr;
     std::string max_video_capabilities;
     std::string max_video_resolution;
+    PlayerMetricsState* metrics_state = nullptr;
   };
 
   struct TunnelModeConfig {
@@ -153,6 +155,9 @@ class MediaCodecVideoDecoder : public VideoDecoder,
                    const TunnelModeConfig& tunnel_mode_config,
                    const PipelineConfig& pipeline_config,
                    const PlatformOptions& platform_options);
+
+  // Classifies presented-frame counter accuracy from the Android API level.
+  static uint8_t ClassifyPresentedFramesAccuracy(int api_level);
 
   MediaCodecVideoDecoder(
       PassKey<MediaCodecVideoDecoder>,
@@ -310,6 +315,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // to enable tunnel mode.
   std::unique_ptr<DrmSystem> drm_system_to_enforce_tunnel_mode_;
 
+  PlayerMetricsState* const metrics_state_;
   const bool is_video_frame_tracker_enabled_;
   std::unique_ptr<VideoFrameTracker> video_frame_tracker_;
 

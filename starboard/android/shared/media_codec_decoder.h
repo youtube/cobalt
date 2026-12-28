@@ -58,6 +58,10 @@ class MediaCodecDecoder final : private MediaCodec::Handler,
   };
 
   MediaCodec* media_codec() const { return media_codec_bridge_.get(); }
+  bool IsFrameRenderedCallbackEnabled() const {
+    return media_codec_bridge_ &&
+           media_codec_bridge_->IsFrameRenderedCallbackEnabled();
+  }
 
   // This class should be implemented by the users of MediaCodecDecoder to
   // receive various notifications.  Note that all such functions are called on

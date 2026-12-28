@@ -173,11 +173,6 @@ NonNullResult<std::unique_ptr<MediaCodec>> MediaCodec::CreateVideoMediaCodec(
       j_media_crypto, color_metadata, platform_options);
 }
 
-// static
-bool MediaCodec::IsFrameRenderedCallbackEnabled() {
-  return android_get_device_api_level() >= 34;
-}
-
 FrameSize::FrameSize() : FrameSize(Size(), /*has_crop_values=*/false) {}
 
 FrameSize::FrameSize(Size display_size, bool has_crop_values)

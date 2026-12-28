@@ -42,6 +42,7 @@
 #include "starboard/configuration.h"
 #include "starboard/decode_target.h"
 #include "starboard/drm.h"
+#include "starboard/extension/experimental/player_metrics.h"
 #include "starboard/shared/starboard/experimental_features.h"
 #include "starboard/shared/starboard/features.h"
 #include "starboard/shared/starboard/media/media_tracing.h"
@@ -368,6 +369,17 @@ MediaCodecVideoDecoder::CreateInternal(
   }
   return video_decoder;
 }
+
+// static
+uint8_t MediaCodecVideoDecoder::ClassifyPresentedFramesAccuracy(int api_level) {
+  if (api_level >= 34) {
+    return kStarboardExtensionPresentedFramesAccuracyExact;
+  }
+  // Pre-API-34 accuracy classification requires inspecting the backing codec
+  // framework and is deferred to the pre-API-34 follow-up.
+  return kStarboardExtensionPresentedFramesAccuracyUnknown;
+}
+
 MediaCodecVideoDecoder::MediaCodecVideoDecoder(
     PassKey<MediaCodecVideoDecoder>,
     std::unique_ptr<MediaCodec::Factory> media_codec_factory,
@@ -440,6 +452,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       apply_transaction_to_frame_on_surface_cleanup_(
           output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_ &&
           ShouldApplyTransactionToFrameOnSurfaceCleanup()),
+      metrics_state_(stream_config.metrics_state),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
@@ -1158,6 +1171,26 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
           enable_codec_thread_improvements_});
   if (result) {
     media_decoder_ = std::move(result.value());
+    if (metrics_state_) {
+      // Latch only after a codec exists, so a failed initialization never
+      // exposes decodedVideoFrames == 0 instead of null. In tunneled playback,
+      // decoded frames bypass MediaCodec output buffer callbacks and go
+      // directly from the hardware decoder to the display, so they cannot be
+      // counted and decodedVideoFrames stays unset (null).
+      if (!tunnel_mode_audio_session_id_) {
+        metrics_state_->SetHasDecodedVideoFrames(true);
+      }
+      const bool has_presented =
+          output_mode_ == kSbPlayerOutputModePunchOut &&
+          media_decoder_->IsFrameRenderedCallbackEnabled();
+      if (has_presented) {
+        // Publish accuracy strictly before SetHasPresentedVideoFrames(true) so
+        // 8 Hz readers never observe has_presented == true with stale accuracy.
+        metrics_state_->SetPresentedFramesAccuracy(
+            ClassifyPresentedFramesAccuracy(android_get_device_api_level()));
+      }
+      metrics_state_->SetHasPresentedVideoFrames(has_presented);
+    }
     if (error_cb_) {
       media_decoder_->Initialize(
           std::bind(&MediaCodecVideoDecoder::ReportError, this, _1, _2));
@@ -1338,6 +1371,9 @@ void MediaCodecVideoDecoder::ProcessOutputBuffer(
       dequeue_output_result.flags & MediaCodec::kBufferFlagEndOfStream;
   if (!is_end_of_stream) {
     ++decoded_output_frames_;
+    if (metrics_state_) {
+      metrics_state_->AddDecodedVideoFrames(1);
+    }
     if (output_format_) {
       ++buffered_output_frames_;
       // We have to wait until we feed enough inputs to the decoder and receive
@@ -1464,10 +1500,12 @@ void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
 }
 
 void MediaCodecVideoDecoder::OnFrameRendered(int64_t frame_timestamp) {
-  SB_DCHECK(is_video_frame_tracker_enabled_);
-  SB_CHECK(video_frame_tracker_);
-
-  video_frame_tracker_->OnFrameRendered(frame_timestamp);
+  if (metrics_state_ && output_mode_ == kSbPlayerOutputModePunchOut) {
+    metrics_state_->AddPresentedVideoFrames(1);
+  }
+  if (video_frame_tracker_) {
+    video_frame_tracker_->OnFrameRendered(frame_timestamp);
+  }
 }
 
 void MediaCodecVideoDecoder::OnFirstTunnelFrameReady() {
