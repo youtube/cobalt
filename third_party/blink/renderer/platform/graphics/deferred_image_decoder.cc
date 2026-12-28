@@ -33,6 +33,7 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/renderer/platform/graphics/decoding_image_generator.h"
@@ -122,6 +123,22 @@ sk_sp<PaintImageGenerator> DeferredImageDecoder::CreateGenerator() {
 
   if (invalid_image_ || frame_data_.empty())
     return nullptr;
+
+#if BUILDFLAG(IS_COBALT)
+  // Defer decoding until the stream completes or at least one full frame has
+  // arrived (allowing animated images to start at frame 0 and truncated
+  // streams to produce a generator at EOF, matching upstream single-chunk EOF
+  // behavior). Returning nullptr causes BitmapImage::CreatePaintImage() to
+  // return an empty PaintImage, skipping premature partial RGBA decodes and
+  // uploads while preserving header-based layout sizing. Returning before
+  // latching `incremental_decode_needed_` below also keeps `can_yuv_decode_`
+  // eligible for multi-plane YUV decoding once all data arrives.
+  if (!all_data_received_ && received_frame_count_ == 0 &&
+      base::FeatureList::IsEnabled(
+          features::kCobaltDeferIncompleteImageDecode)) {
+    return nullptr;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   DCHECK(frame_generator_);
   const SkISize& decoded_size = frame_generator_->GetFullSize();

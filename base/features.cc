@@ -170,9 +170,11 @@ BASE_FEATURE_PARAM(double,
                    0.0);
 
 // Enabled by default so that all Cobalt platforms disable prepaint raster.
-// Setting the parameter to a non-zero percentage (e.g. 50 or 67) restores a
-// prepaint budget via Finch without requiring a binary change; disabling the
-// feature falls back to the upstream per-platform defaults.
+// Setting the parameter to a non-zero percentage (e.g. 50 or 67) turns prepaint
+// raster on via Finch without requiring a binary change: it restores a prepaint
+// budget and switches the GPU memory priority cutoff from
+// CUTOFF_ALLOW_REQUIRED_ONLY to CUTOFF_ALLOW_NICE_TO_HAVE. Disabling the
+// feature falls back to the upstream per-platform defaults for both.
 BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
              "CobaltMaxMemoryForPrepaint",
              FEATURE_ENABLED_BY_DEFAULT);
@@ -180,7 +182,7 @@ BASE_FEATURE(kCobaltMaxMemoryForPrepaint,
 BASE_FEATURE_PARAM(int,
                    kCobaltMaxMemoryForPrepaintPercentage,
                    &kCobaltMaxMemoryForPrepaint,
-                   "max_memory_for_prepaint_percentage",
+                   "CobaltMaxMemoryForPrepaint_percentage",
                    0);
 
 BASE_FEATURE(kCobaltStorageCleanup,
@@ -189,17 +191,47 @@ BASE_FEATURE(kCobaltStorageCleanup,
 
 BASE_FEATURE(kCobaltAnimationTileLookahead,
              "CobaltAnimationTileLookahead",
-#if BUILDFLAG(IS_ANDROID)
-             FEATURE_DISABLED_BY_DEFAULT);
-#else
              FEATURE_ENABLED_BY_DEFAULT);
-#endif
 
 BASE_FEATURE_PARAM(double,
                    kCobaltAnimationTileLookaheadMaxViewportFraction,
                    &kCobaltAnimationTileLookahead,
                    "max_viewport_fraction",
                    0.4);
+
+BASE_FEATURE(kCobaltDirectTiling,
+             "CobaltDirectTiling",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(bool,
+                   kCobaltDirectTilingDisableLowResTiling,
+                   &kCobaltDirectTiling,
+                   "CobaltDirectTiling_disable_low_res_tiling",
+                   true);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingHoldoffMs,
+                   &kCobaltDirectTiling,
+                   "CobaltDirectTiling_holdoff_ms",
+                   400);
+
+BASE_FEATURE(kCobaltDirectTilingAsyncImageDecode,
+             "CobaltDirectTilingAsyncImageDecode",
+             FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(
+    int,
+    kCobaltDirectTilingAsyncImageDecodeMinBytesToChecker,
+    &kCobaltDirectTilingAsyncImageDecode,
+    "CobaltDirectTilingAsyncImageDecode_min_image_bytes_to_checker",
+    128 * 1024);
+
+BASE_FEATURE_PARAM(int,
+                   kCobaltDirectTilingAsyncImageDecodeMaxWorkers,
+                   &kCobaltDirectTilingAsyncImageDecode,
+                   "CobaltDirectTilingAsyncImageDecode_max_workers",
+                   0);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kCobaltAndroidDisplayCriticalInProcessRenderer,
              "CobaltAndroidDisplayCriticalInProcessRenderer",

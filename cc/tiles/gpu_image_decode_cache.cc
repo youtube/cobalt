@@ -79,6 +79,10 @@
 #include "ui/gfx/skia_span_util.h"
 #include "ui/gl/trace_util.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "cc/paint/cobalt_in_process_image_registry.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace cc {
 
 namespace {
@@ -1514,6 +1518,184 @@ bool GpuImageDecodeCache::UseCacheForDrawImage(
   return true;
 }
 
+#if BUILDFLAG(IS_COBALT)
+uint64_t GpuImageDecodeCache::GetCacheEvictionGeneration() const {
+  if (!use_transfer_cache_) {
+    // Non-transfer-cache discardable textures can be purged by the GPU service
+    // without notifying this cache, so callers must query residency directly.
+    return 0;
+  }
+  const uint64_t generation =
+      eviction_generation_.load(std::memory_order_acquire) +
+      CobaltInProcessImageRegistry::GetInstance().eviction_generation();
+  return generation == 0 ? 1 : generation;
+}
+
+bool GpuImageDecodeCache::HasCachedImageForDraw(
+    const DrawImage& draw_image) const {
+  if (!UseCacheForDrawImage(draw_image) ||
+      !draw_image.paint_image().IsLazyGenerated() || SkipImage(draw_image)) {
+    return true;
+  }
+
+  std::optional<uint32_t> transfer_cache_id;
+  {
+    base::AutoLock lock(lock_);
+    const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+    const ImageData* image_data = nullptr;
+    auto found_in_use = in_use_cache_.find(cache_key);
+    if (found_in_use != in_use_cache_.end()) {
+      image_data = found_in_use->second.image_data.get();
+    } else {
+      auto found_persistent = persistent_cache_.Peek(draw_image.frame_key());
+      if (found_persistent != persistent_cache_.end() &&
+          IsCompatible(found_persistent->second.get(), draw_image)) {
+        image_data = found_persistent->second.get();
+      }
+    }
+
+    if (!image_data) {
+      return false;
+    }
+    // Check `decode.is_locked()` rather than `decode.HasData()` because
+    // unlocked discardable CPU memory keeps its wrapper pointer non-null even
+    // after pages are purged; uploaded images are handled via
+    // `HasUploadedData()` below.
+    if (image_data->decode.decode_failure || image_data->is_bitmap_backed ||
+        image_data->decode.do_hardware_accelerated_decode() ||
+        image_data->decode.is_locked()) {
+      return true;
+    }
+    if (!image_data->HasUploadedData()) {
+      return false;
+    }
+    switch (image_data->mode) {
+      case DecodedDataMode::kTransferCache:
+        if (image_data->upload.is_locked()) {
+          return true;
+        }
+        transfer_cache_id = image_data->upload.transfer_cache_id();
+        if (!transfer_cache_id.has_value()) {
+          return false;
+        }
+        break;
+      case DecodedDataMode::kGpu: {
+        if (image_data->upload.is_locked()) {
+          return true;
+        }
+        // Safe to call without the GL context lock in `kGpu` mode
+        // (`use_transfer_cache_` is false, so `RasterImplementation`'s
+        // `NOTREACHED()` is unreachable): `ClientDiscardableTextureManager`
+        // acquires its own internal lock and performs an O(1) handle lookup.
+        auto* context_support = context_->ContextSupport();
+        if (image_data->info.yuva.has_value()) {
+          if (!image_data->upload.has_yuv_planes()) {
+            return false;
+          }
+          return !context_support
+                      ->ThreadsafeDiscardableTextureIsDeletedForTracing(
+                          image_data->upload.gl_y_id()) &&
+                 !context_support
+                      ->ThreadsafeDiscardableTextureIsDeletedForTracing(
+                          image_data->upload.gl_u_id()) &&
+                 !context_support
+                      ->ThreadsafeDiscardableTextureIsDeletedForTracing(
+                          image_data->upload.gl_v_id());
+        }
+        const GrGLuint gl_id = image_data->upload.gl_id();
+        if (gl_id == 0) {
+          return image_data->upload.image() != nullptr;
+        }
+        return !context_support->ThreadsafeDiscardableTextureIsDeletedForTracing(
+            gl_id);
+      }
+      case DecodedDataMode::kCpu:
+        // `ImageData::HasUploadedData()` always returns false for `kCpu`.
+        NOTREACHED();
+    }
+  }
+
+  // Query outside `lock_` to avoid nesting `CobaltInProcessImageRegistry::lock_`
+  // inside `GpuImageDecodeCache::lock_`. Return true conservatively when no
+  // `ServiceTransferCache` producer is populating the registry (e.g. multi-
+  // process, DRDC, `CobaltDirectTiling` disabled, or unit tests).
+  const auto& registry = CobaltInProcessImageRegistry::GetInstance();
+  return !registry.IsActive() || registry.Contains(*transfer_cache_id);
+}
+
+std::optional<ImageDecodeCache::DirectPictureImageBinding>
+GpuImageDecodeCache::GetUploadedImageBindingForDirectPicture(
+    const DrawImage& draw_image) const {
+  if (!use_transfer_cache_ || !UseCacheForDrawImage(draw_image) ||
+      SkipImage(draw_image)) {
+    return std::nullopt;
+  }
+
+  DirectPictureImageBinding binding;
+  int upload_scale_mip_level = 0;
+  {
+    base::AutoLock lock(lock_);
+    const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+    const ImageData* image_data = nullptr;
+    auto found_in_use = in_use_cache_.find(cache_key);
+    if (found_in_use != in_use_cache_.end()) {
+      image_data = found_in_use->second.image_data.get();
+    } else {
+      auto found_persistent = persistent_cache_.Peek(draw_image.frame_key());
+      if (found_persistent != persistent_cache_.end() &&
+          IsCompatible(found_persistent->second.get(), draw_image)) {
+        image_data = found_persistent->second.get();
+      }
+    }
+    if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+        !image_data->HasUploadedData() ||
+        !image_data->upload.transfer_cache_id().has_value()) {
+      return std::nullopt;
+    }
+    binding.transfer_cache_id = *image_data->upload.transfer_cache_id();
+    upload_scale_mip_level = image_data->upload_scale_mip_level;
+  }
+  if (!CobaltInProcessImageRegistry::GetInstance().Contains(
+          binding.transfer_cache_id)) {
+    return std::nullopt;
+  }
+
+  binding.scale_adjustment = CalculateScaleFactorForMipLevel(
+      draw_image, AuxImage::kDefault, upload_scale_mip_level);
+  binding.filter_quality = CalculateDesiredFilterQuality(draw_image);
+  return binding;
+}
+
+std::optional<uint32_t> GpuImageDecodeCache::GetPendingTransferCacheUploadId(
+    const DrawImage& draw_image) const {
+  const auto& registry = CobaltInProcessImageRegistry::GetInstance();
+  if (!use_transfer_cache_ || !registry.IsActive() ||
+      !UseCacheForDrawImage(draw_image) || SkipImage(draw_image)) {
+    return std::nullopt;
+  }
+
+  std::optional<uint32_t> transfer_cache_id;
+  {
+    base::AutoLock lock(lock_);
+    const InUseCacheKey cache_key = InUseCacheKeyFromDrawImage(draw_image);
+    auto found_in_use = in_use_cache_.find(cache_key);
+    if (found_in_use == in_use_cache_.end()) {
+      return std::nullopt;
+    }
+    const ImageData* image_data = found_in_use->second.image_data.get();
+    if (!image_data || image_data->mode != DecodedDataMode::kTransferCache ||
+        !image_data->HasUploadedData()) {
+      return std::nullopt;
+    }
+    transfer_cache_id = image_data->upload.transfer_cache_id();
+  }
+  if (!transfer_cache_id.has_value() || registry.Contains(*transfer_cache_id)) {
+    return std::nullopt;
+  }
+  return transfer_cache_id;
+}
+#endif  // BUILDFLAG(IS_COBALT)
+
 DecodedDrawImage GpuImageDecodeCache::GetDecodedImageForDraw(
     const DrawImage& draw_image) {
   TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("cc.debug"),
@@ -1721,6 +1903,11 @@ Iterator GpuImageDecodeCache::RemoveFromPersistentCache(Iterator it) {
     paint_image_entries_.erase(entries_it);
 
   persistent_cache_memory_size_ -= it->second->GetTotalSize();
+#if BUILDFLAG(IS_COBALT)
+  if (use_transfer_cache_) {
+    eviction_generation_.fetch_add(1, std::memory_order_release);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
   return persistent_cache_.Erase(it);
 }
 
@@ -2309,6 +2496,11 @@ void GpuImageDecodeCache::OwnershipChanged(const DrawImage& draw_image,
       image_data->HasUploadedData()) {
     image_data->decode.ResetData();
     image_data->speculative_decode_usage_stats_.reset();
+#if BUILDFLAG(IS_COBALT)
+    if (use_transfer_cache_) {
+      eviction_generation_.fetch_add(1, std::memory_order_release);
+    }
+#endif  // BUILDFLAG(IS_COBALT)
   }
 
   // If we have no refs on an uploaded image, it should be unlocked. Do this
@@ -2352,6 +2544,11 @@ void GpuImageDecodeCache::OwnershipChanged(const DrawImage& draw_image,
     } else {
       DCHECK(image_data->decode.HasData());
       image_data->decode.Unlock();
+#if BUILDFLAG(IS_COBALT)
+      if (use_transfer_cache_) {
+        eviction_generation_.fetch_add(1, std::memory_order_release);
+      }
+#endif  // BUILDFLAG(IS_COBALT)
     }
   }
 
@@ -3246,6 +3443,11 @@ void GpuImageDecodeCache::DeleteImage(ImageData* image_data) {
       ids_pending_deletion_.push_back(*image_data->upload.transfer_cache_id());
   }
   image_data->upload.Reset();
+#if BUILDFLAG(IS_COBALT)
+  if (use_transfer_cache_) {
+    eviction_generation_.fetch_add(1, std::memory_order_release);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 void GpuImageDecodeCache::UnlockImage(ImageData* image_data) {
@@ -3264,6 +3466,11 @@ void GpuImageDecodeCache::UnlockImage(ImageData* image_data) {
     ids_pending_unlock_.push_back(*image_data->upload.transfer_cache_id());
   }
   image_data->upload.OnUnlock();
+#if BUILDFLAG(IS_COBALT)
+  if (use_transfer_cache_) {
+    eviction_generation_.fetch_add(1, std::memory_order_release);
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   // If we were holding onto an unmipped image for deferring deletion, do it now
   // it is guaranteed to have no-refs.

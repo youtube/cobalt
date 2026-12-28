@@ -127,6 +127,13 @@ cc_component("paint") {
     "transfer_cache_serialize_helper.h",
   ]
 
+  if (is_cobalt) {
+    sources += [
+      "cobalt_in_process_image_registry.cc",
+      "cobalt_in_process_image_registry.h",
+    ]
+  }
+
   defines = [ "CC_PAINT_IMPLEMENTATION=1" ]
 
   # cc/paint is intended to be a separate component from cc that can be

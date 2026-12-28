@@ -28,10 +28,18 @@
 #include "v8/include/v8-locker.h"
 #include "v8/include/v8-snapshot.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include <atomic>
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace gin {
 
 namespace {
+#if BUILDFLAG(IS_COBALT)
+std::atomic<v8::ArrayBuffer::Allocator*> g_array_buffer_allocator{nullptr};
+#else
 v8::ArrayBuffer::Allocator* g_array_buffer_allocator = nullptr;
+#endif  // BUILDFLAG(IS_COBALT)
 const intptr_t* g_reference_table = nullptr;
 v8::FatalErrorCallback g_fatal_error_callback = nullptr;
 v8::OOMErrorCallback g_oom_error_callback = nullptr;
@@ -47,7 +55,12 @@ std::unique_ptr<v8::Isolate::CreateParams> getModifiedIsolateParams(
   params->allow_atomics_wait =
       atomics_wait_mode ==
       IsolateHolder::AllowAtomicsWaitMode::kAllowAtomicsWait;
+#if BUILDFLAG(IS_COBALT)
+  params->array_buffer_allocator =
+      g_array_buffer_allocator.load(std::memory_order_acquire);
+#else
   params->array_buffer_allocator = g_array_buffer_allocator;
+#endif  // BUILDFLAG(IS_COBALT)
   // V8 takes ownership of the CppHeap.
   params->cpp_heap = cpp_heap.release();
   return params;
@@ -167,15 +180,26 @@ void IsolateHolder::Initialize(ScriptMode mode,
   V8Initializer::Initialize(mode, js_command_line_flags,
                             disallow_v8_feature_flag_overrides,
                             oom_error_callback);
+#if BUILDFLAG(IS_COBALT)
+  g_reference_table = reference_table;
+  g_fatal_error_callback = fatal_error_callback;
+  g_oom_error_callback = oom_error_callback;
+  g_array_buffer_allocator.store(allocator, std::memory_order_release);
+#else
   g_array_buffer_allocator = allocator;
   g_reference_table = reference_table;
   g_fatal_error_callback = fatal_error_callback;
   g_oom_error_callback = oom_error_callback;
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 // static
 bool IsolateHolder::Initialized() {
+#if BUILDFLAG(IS_COBALT)
+  return g_array_buffer_allocator.load(std::memory_order_acquire) != nullptr;
+#else
   return g_array_buffer_allocator;
+#endif  // BUILDFLAG(IS_COBALT)
 }
 
 // static
@@ -190,7 +214,12 @@ IsolateHolder::getDefaultIsolateParams() {
   params->code_event_handler = DebugImpl::GetJitCodeEventHandler();
   params->constraints.ConfigureDefaults(base::SysInfo::AmountOfPhysicalMemory(),
                                         base::SysInfo::AmountOfVirtualMemory());
+#if BUILDFLAG(IS_COBALT)
+  params->array_buffer_allocator =
+      g_array_buffer_allocator.load(std::memory_order_acquire);
+#else
   params->array_buffer_allocator = g_array_buffer_allocator;
+#endif  // BUILDFLAG(IS_COBALT)
   params->allow_atomics_wait = true;
   params->external_references = g_reference_table;
   params->embedder_wrapper_type_index = kWrapperInfoIndex;

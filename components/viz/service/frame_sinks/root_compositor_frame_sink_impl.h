@@ -143,6 +143,11 @@ class VIZ_SERVICE_EXPORT RootCompositorFrameSinkImpl
   ExternalBeginFrameSource* external_begin_frame_source() {
     return external_begin_frame_source_.get();
   }
+#if BUILDFLAG(IS_COBALT)
+  bool using_buffered_swap_begin_frame_source_for_testing() const {
+    return using_buffered_swap_begin_frame_source_;
+  }
+#endif  // BUILDFLAG(IS_COBALT)
 
   void SetHwSupportForMultipleRefreshRates(bool support);
 
@@ -163,7 +168,12 @@ class VIZ_SERVICE_EXPORT RootCompositorFrameSinkImpl
       std::unique_ptr<SyntheticBeginFrameSource> synthetic_begin_frame_source,
       std::unique_ptr<ExternalBeginFrameSource> external_begin_frame_source,
       std::unique_ptr<Display> display,
-      bool hw_support_for_multiple_refresh_rates);
+      bool hw_support_for_multiple_refresh_rates
+#if BUILDFLAG(IS_COBALT)
+      ,
+      bool using_buffered_swap_begin_frame_source
+#endif  // BUILDFLAG(IS_COBALT)
+  );
 
   void UpdateFrameIntervalDeciderSettings();
   void FrameIntervalDeciderResultCallback(
@@ -225,6 +235,9 @@ class VIZ_SERVICE_EXPORT RootCompositorFrameSinkImpl
 
   std::unique_ptr<StandaloneBeginFrameObserver>
       standalone_begin_frame_observer_;
+#if BUILDFLAG(IS_COBALT)
+  const bool using_buffered_swap_begin_frame_source_ = false;
+#endif  // BUILDFLAG(IS_COBALT)
 
   // |use_preferred_interval_| indicates if we should use the preferred interval
   // from FrameRateDecider to tick.
