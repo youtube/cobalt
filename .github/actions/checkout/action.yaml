@@ -32,31 +32,9 @@ runs:
         set -ex
 
         if [ ! -d "${DEST_PATH}/.git" ]; then
-<<<<<<< ours
-          retry() {
-            for delay in 0 5 15 30; do
-              sleep "${delay}"
-              rm -rf "${DEST_PATH}"
-              "$@" && return
-            done
-            return 1
-          }
-
-          depth_arg=()
-          if [ "${FETCH_DEPTH}" -ne 0 ]; then
-            depth_arg+=(--depth "${FETCH_DEPTH}")
-          fi
-
-          retry git clone \
-            --filter=blob:none \
-            "${depth_arg[@]}" \
-            "${REPO_URL}" \
-            "${DEST_PATH}"
-=======
           rm -rf "${DEST_PATH}"
           mkdir -p "${DEST_PATH}"
           git -C "${DEST_PATH}" init
->>>>>>> theirs
         else
           echo "Repository already exists at ${DEST_PATH}. Skipping init."
         fi
@@ -73,36 +51,12 @@ runs:
       env:
         REF: ${{ inputs.ref }}
         DEST_PATH: ${{ inputs.path }}
+        FETCH_DEPTH: ${{ inputs.fetch_depth }}
         GITHUB_BASE_REF: ${{ github.base_ref }}
         SQUASH_MERGE: ${{ inputs.squash_merge }}
       shell: bash
       run: |
         set -ex
-<<<<<<< ours
-
-        if [ "${SQUASH_MERGE}" = "true" ] && [ -n "${GITHUB_BASE_REF}" ]; then
-          retry() {
-            for delay in 0 5 15 30; do
-              sleep "${delay}"
-              "$@" && return
-            done
-            return 1
-          }
-
-          retry git -C "${DEST_PATH}" fetch --depth=500 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}" "${REF}"
-          commit_date=$(git -C "${DEST_PATH}" log -1 --format="%cI" "${REF}")
-          author_name=$(git -C "${DEST_PATH}" log -1 --format="%an" "${REF}")
-          author_email=$(git -C "${DEST_PATH}" log -1 --format="%ae" "${REF}")
-          author_name="${author_name:-${COMMIT_AUTHOR_NAME:-github-actions[bot]}}"
-          author_email="${author_email:-${COMMIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}}"
-
-          git -C "${DEST_PATH}" checkout "origin/${GITHUB_BASE_REF}"
-          git -C "${DEST_PATH}" \
-            -c "user.name=${author_name}" \
-            -c "user.email=${author_email}" \
-            merge --squash "${REF}"
-          git -C "${DEST_PATH}" \
-=======
         cd "${DEST_PATH}"
         retry() {
           for delay in 0 5 15 30; do
@@ -151,16 +105,12 @@ runs:
           git -c "user.name=${author_name}" -c "user.email=${author_email}" \
             merge --squash "${head_sha}"
           git \
->>>>>>> theirs
             -c "user.name=${author_name}" \
             -c "user.email=${author_email}" \
             commit --quiet --allow-empty \
             --date="${commit_date}" \
             --message "Squash merge ${REF} onto ${GITHUB_BASE_REF}"
         else
-<<<<<<< ours
-          git -C "${DEST_PATH}" checkout "${REF}"
-=======
           if [ "${FETCH_DEPTH}" -ne 0 ]; then
             retry git fetch --no-tags --no-recurse-submodules \
               --depth "${FETCH_DEPTH}" origin "${REF}"
@@ -176,5 +126,4 @@ runs:
           fi
 
           git checkout --force FETCH_HEAD
->>>>>>> theirs
         fi
