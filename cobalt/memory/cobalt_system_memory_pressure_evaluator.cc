@@ -116,17 +116,23 @@ uint64_t CobaltSystemMemoryPressureEvaluator::ResolveProcessMemoryBudget(
   }
 
   if (total_physical_memory_bytes == 0) {
+    const char* source = "SbSystemGetTotalCPUMemory()";
     int64_t total_cpu_memory = SbSystemGetTotalCPUMemory();
     if (total_cpu_memory > 0) {
       total_physical_memory_bytes = static_cast<uint64_t>(total_cpu_memory);
     } else {
-      total_physical_memory_bytes =
-          base::SysInfo::AmountOfPhysicalMemory().InBytesUnsigned();
+      source = "base::SysInfo::AmountOfActualPhysicalMemoryMB()";
+      const int actual_memory_mb =
+          base::SysInfo::AmountOfActualPhysicalMemoryMB();
+      if (actual_memory_mb > 0) {
+        total_physical_memory_bytes =
+            static_cast<uint64_t>(actual_memory_mb) * 1024 * 1024;
+      }
     }
     LOG(INFO) << "CobaltSystemMemoryPressureEvaluator: Resolved total physical "
               << "RAM: " << (total_physical_memory_bytes / (1024 * 1024))
-              << " MB via SbSystemGetTotalCPUMemory() ("
-              << total_physical_memory_bytes << " bytes).";
+              << " MB via " << source << " (" << total_physical_memory_bytes
+              << " bytes).";
   }
 
   // TODO(b/570097834): Align the device tiering logics with DICE.
@@ -323,6 +329,10 @@ void CobaltSystemMemoryPressureEvaluator::UpdateMemoryPressureLevel(
   bool notify = false;
   switch (current_vote()) {
     case base::MEMORY_PRESSURE_LEVEL_NONE:
+      if (old_vote != current_vote()) {
+        // Notify recovery so stateful M152 MemoryConsumer limits restore.
+        notify = true;
+      }
       break;
 
     case base::MEMORY_PRESSURE_LEVEL_MODERATE:

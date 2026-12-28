@@ -15,6 +15,7 @@
 #include "cobalt/browser/cobalt_content_browser_client.h"
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -44,6 +45,7 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "cobalt/browser/client_hint_headers/cobalt_header_value_provider.h"
 #include "cobalt/browser/cobalt_browser_interface_binders.h"
 #include "cobalt/browser/cobalt_browser_main_parts.h"
@@ -104,6 +106,7 @@
 #include "storage/browser/quota/quota_features.h"
 #include "storage/browser/quota/quota_settings.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom-shared.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
@@ -1305,6 +1308,16 @@ void CobaltContentBrowserClient::CreateFeatureListAndFieldTrials() {
   // Overrides for content/common and lower layers' switches.
   std::vector<base::FeatureList::FeatureOverrideInfo> feature_overrides =
       content::GetSwitchDependentFeatureOverrides(command_line);
+#if !BUILDFLAG(IS_ANDROID)
+  // Desktop WebAuthn/FIDO browser services are excluded on non-Android Cobalt,
+  // so disable blink::features::kWebAuth here (before
+  // RegisterExtraFeatureOverrides) so
+  // WebRuntimeFeatures::UpdateStatusFromBaseFeatures() hides
+  // window.PublicKeyCredential rather than re-enabling it.
+  feature_overrides.emplace_back(
+      std::cref(blink::features::kWebAuth),
+      base::FeatureList::OverrideState::OVERRIDE_DISABLE_FEATURE);
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   feature_list->InitFromCommandLine(
       command_line.GetSwitchValueASCII(::switches::kEnableFeatures),

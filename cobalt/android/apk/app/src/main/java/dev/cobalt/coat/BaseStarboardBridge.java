@@ -174,7 +174,6 @@ public class BaseStarboardBridge {
   private static final String DEFAULT_DEVICE_NAME = "Android";
   private static final int INVALID_GRAPHICS_MEMORY_KB = -1;
   private static volatile Boolean sWasLowMemoryKilledForTesting;
-  private final Natives mNatives = BaseStarboardBridgeJni.get();
 
   /**
    * Lightweight constructor used by test activities (e.g. CobaltTestActivity).
@@ -201,11 +200,12 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = false;
     mNativeApp = 0;
     sInstance = this;
-    mNatives.initializeFilesForTesting(
-        getAssetsFromContext(),
-        getFilesCanonicalPath(),
-        getCacheCanonicalPath(),
-        getNativeLibraryDir());
+    BaseStarboardBridgeJni.get()
+        .initializeFilesForTesting(
+            getAssetsFromContext(),
+            getFilesCanonicalPath(),
+            getCacheCanonicalPath(),
+            getNativeLibraryDir());
   }
 
   public BaseStarboardBridge(
@@ -220,7 +220,7 @@ public class BaseStarboardBridge {
 
     // Make sure the JNI stack is properly initialized first as there is a
     // race condition as soon as any of the following objects creates a new thread.
-    mNatives.initJNI(this);
+    BaseStarboardBridgeJni.get().initJNI(this);
 
     mAppContext = appContext;
     mActivityHolder = activityHolder;
@@ -236,17 +236,19 @@ public class BaseStarboardBridge {
     mIsAmatiDevice = appContext.getPackageManager().hasSystemFeature(AMATI_EXPERIENCE_FEATURE);
 
     mNativeApp =
-        mNatives.startNativeStarboard(
-            getAssetsFromContext(),
-            getFilesCanonicalPath(),
-            getCacheCanonicalPath(),
-            getNativeLibraryDir());
+        BaseStarboardBridgeJni.get()
+            .startNativeStarboard(
+                getAssetsFromContext(),
+                getFilesCanonicalPath(),
+                getCacheCanonicalPath(),
+                getNativeLibraryDir());
 
-    mNatives.handleDeepLink(startDeepLink, /* applicationStarted= */ false);
-    mNatives.setAndroidBuildFingerprint(getBuildFingerprint());
-    mNatives.setAndroidOSExperience(mIsAmatiDevice);
-    mNatives.setAndroidPlayServicesVersion(getPlayServicesVersion());
-    mNatives.setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
+    BaseStarboardBridgeJni.get().handleDeepLink(startDeepLink, /* applicationStarted= */ false);
+    BaseStarboardBridgeJni.get().setAndroidBuildFingerprint(getBuildFingerprint());
+    BaseStarboardBridgeJni.get().setAndroidOSExperience(mIsAmatiDevice);
+    BaseStarboardBridgeJni.get().setAndroidPlayServicesVersion(getPlayServicesVersion());
+    BaseStarboardBridgeJni.get()
+        .setYoutubeCertificationScope(getSystemProperty(YTS_CERT_SCOPE_SYSTEM_PROPERTY));
   }
 
   @NativeMethods
@@ -433,7 +435,7 @@ public class BaseStarboardBridge {
     if (mApplicationStopped) {
       // We can't restart the starboard app, so kill the process for a clean start next time.
       Log.i(TAG, "Activity destroyed after shutdown; killing app.");
-      mNatives.closeNativeStarboard(mNativeApp);
+      BaseStarboardBridgeJni.get().closeNativeStarboard(mNativeApp);
       mTtsHelper.shutdown();
       mAdvertisingId.shutdown();
       System.exit(0);
@@ -567,12 +569,12 @@ public class BaseStarboardBridge {
   // Initialize the platform's AudioTrackAudioSink. This must be done after the browser client
   // loads in the feature list and field trials.
   public void initializePlatformAudioSink() {
-    mNatives.initializePlatformAudioSink();
+    BaseStarboardBridgeJni.get().initializePlatformAudioSink();
   }
 
   /** Sends an event to the web app to navigate to the given URL */
   public void handleDeepLink(String url) {
-    mNatives.handleDeepLink(url, mApplicationStarted);
+    BaseStarboardBridgeJni.get().handleDeepLink(url, mApplicationStarted);
   }
 
   public AssetManager getAssetsFromContext() {
@@ -675,7 +677,7 @@ public class BaseStarboardBridge {
 
   private void onCaptionSettingsChanged() {
     if (mApplicationStarted && !mApplicationStopped) {
-      mNatives.sendCaptionSettingsChangedEvent();
+      BaseStarboardBridgeJni.get().sendCaptionSettingsChangedEvent();
     }
   }
 
@@ -1147,7 +1149,7 @@ public class BaseStarboardBridge {
     long appStartDuration =
         (javaStopTimestamp - javaStartTimestamp) / mTimeNanosecondsPerMicrosecond;
 
-    long cppTimestamp = mNatives.currentMonotonicTime();
+    long cppTimestamp = BaseStarboardBridgeJni.get().currentMonotonicTime();
     mAppStartTimestamp = cppTimestamp - appStartDuration;
   }
 
