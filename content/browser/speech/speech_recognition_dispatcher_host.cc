@@ -9,6 +9,7 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/lazy_instance.h"
+#include "build/build_config.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/render_frame_host_manager.h"
 #include "content/browser/speech/speech_recognition_manager_impl.h"
@@ -35,9 +36,11 @@
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
-#include "components/soda/soda_util.h"
+#include "components/soda/soda_util.h"  // nogncheck
 #endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // !BUILDFLAG(IS_COBALT)
 
 namespace content {
 

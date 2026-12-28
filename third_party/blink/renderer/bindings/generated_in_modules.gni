@@ -3647,7 +3647,7 @@ if (is_cobalt) {
 # generating the snapshot for android, blink is compiled with
 # current_os="linux" and target_os="android". Using target_os is necessary as
 # we need to compile in the same way as would happen when current_os="android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   generated_dictionary_sources_in_modules += [
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_multicast_group_options.cc",
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_multicast_group_options.h",
@@ -3698,7 +3698,7 @@ if (!target_os_is_android) {
 # generating the snapshot for Android, Blink is compiled with current_os =
 # "linux" and target_os = "android". Using target_os is necessary as we need to
 # compile in the same way as would happen when current_os = "android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   generated_union_sources_in_modules += [
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_union_unsignedlong_webprintingrange.cc",
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_union_unsignedlong_webprintingrange.h",
@@ -3761,7 +3761,7 @@ if (!target_os_is_android) {
 # generating the snapshot for android, blink is compiled with
 # current_os="linux" and target_os="android". Using target_os is necessary as
 # we need to compile in the same way as would happen when current_os="android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   generated_callback_function_sources_in_modules += [
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_smart_card_transaction_callback.cc",
     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_smart_card_transaction_callback.h",

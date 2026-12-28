@@ -74,7 +74,6 @@ group("cobalt_shell_lib_deps") {
     "//cobalt/build/configs:buildflags",
     "//cobalt/shell/browser/migrate_storage_record",
     "//components/cdm/renderer",
-    "//components/custom_handlers",
     "//components/embedder_support",
     "//components/embedder_support:user_agent",
     "//components/js_injection/browser",
@@ -85,7 +84,6 @@ group("cobalt_shell_lib_deps") {
     "//components/network_hints/browser",
     "//components/network_hints/renderer",
     "//components/network_session_configurator/common",
-    "//components/performance_manager",
     "//components/prefs",
     "//components/url_formatter",
     "//components/url_matcher",
@@ -424,11 +422,8 @@ repack("pak") {
     "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
     "$root_gen_dir/third_party/blink/public/resources/blink_scaled_resources_100_percent.pak",
     "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
-    "$root_gen_dir/third_party/blink/public/strings/permission_element_generated_strings.pak",
-    "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
     "$root_gen_dir/ui/resources/ui_resources_100_percent.pak",
     "$root_gen_dir/ui/strings/app_locale_settings_en-US.pak",
-    "$root_gen_dir/ui/strings/auto_image_annotation_strings_en-US.pak",
     "$root_gen_dir/ui/strings/ax_strings_en-US.pak",
     "$root_gen_dir/ui/strings/ui_strings_en-US.pak",
   ]
@@ -439,8 +434,6 @@ repack("pak") {
     "//third_party/blink/public:resources",
     "//third_party/blink/public:scaled_resources_100_percent",
     "//third_party/blink/public/strings",
-    "//third_party/blink/public/strings:permission_element_generated_strings",
-    "//third_party/blink/public/strings:permission_element_strings",
     "//ui/resources",
     "//ui/strings",
   ]
@@ -455,6 +448,9 @@ repack("pak") {
       "$root_gen_dir/content/process_resources.pak",
       "$root_gen_dir/content/service_worker_resources.pak",
       "$root_gen_dir/mojo/public/js/mojo_bindings_resources.pak",
+      "$root_gen_dir/third_party/blink/public/strings/permission_element_generated_strings.pak",
+      "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
+      "$root_gen_dir/ui/strings/auto_image_annotation_strings_en-US.pak",
       "$root_gen_dir/ui/webui/resources/webui_resources.pak",
     ]
     deps += [
@@ -463,6 +459,8 @@ repack("pak") {
       "//content/browser/resources",
       "//content/browser/resources/media:resources",
       "//mojo/public/js:resources",
+      "//third_party/blink/public/strings:permission_element_generated_strings",
+      "//third_party/blink/public/strings:permission_element_strings",
       "//ui/webui/resources",
     ]
   }

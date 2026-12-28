@@ -14,6 +14,7 @@
 
 import("//build/compiled_action.gni")
 import("//build/config/clang/clang.gni")
+import("//build/config/sanitizers/sanitizers.gni")
 import("//cobalt/build/cobalt_version.gni")
 import("//starboard/build/platform_path.gni")
 import("//starboard/content/fonts/variables.gni")
@@ -93,7 +94,8 @@ template("loader_final_target") {
       output_dir = root_build_dir
 
       sources = [ "//$starboard_path/starboard_loader.cc" ]
-      if (use_asan) {
+
+      if (is_asan) {
         sources += [ "//$starboard_path/sanitizer_options.cc" ]
       }
 
