@@ -18,18 +18,20 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
+#include "base/functional/callback.h"
 #include "media/starboard/starboard_drm_api.h"
 
 namespace media {
 
 // Fake StarboardDrmApi for StarboardCdm unit tests. Hands out distinct dummy
-// SbDrmSystem handles that are not backed by a Starboard DRM system, never
-// invokes the callbacks passed to CreateSystem(), and lets tests configure the
-// result of CreateSystem() and GetMetrics(). It tracks which handles are live
-// and CHECKs that every call is given one, so that a double, unknown or
-// use-after-destroy call fails the test.
+// SbDrmSystem handles that are not backed by a Starboard DRM system, lets tests
+// configure the result of CreateSystem() and GetMetrics(), and only invokes a
+// DRM callback when a test asks it to (see RunSessionUpdateRequestCallback()).
+// It tracks which handles are live and CHECKs that every call is given one, so
+// that a double, unknown or use-after-destroy call fails the test.
 //
 // Lifetime and ownership: Owned by the test fixture; must outlive every
 // StarboardCdm created with it. Every DRM system it creates must be passed to
@@ -77,6 +79,16 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
 
   void set_create_succeeds(bool succeeds) { create_succeeds_ = succeeds; }
 
+  // Sets a closure to run inside every GenerateSessionUpdateRequest() call.
+  void set_on_generate_session_update_request(base::RepeatingClosure closure) {
+    on_generate_session_update_request_ = std::move(closure);
+  }
+
+  // Sets a closure to run inside every UpdateSession() call.
+  void set_on_update_session(base::RepeatingClosure closure) {
+    on_update_session_ = std::move(closure);
+  }
+
   // Configures GetMetrics() to return |metrics| (or nullptr if std::nullopt).
   // When |reported_size_override| is set, writes that value to |*size| instead
   // of |metrics->size()| (for testing invalid/oversized sizes).
@@ -99,18 +111,41 @@ class FakeStarboardDrmApi final : public StarboardDrmApi {
     return static_cast<int>(live_systems_.size());
   }
   int get_metrics_count() const { return get_metrics_count_; }
+  int generate_session_update_request_count() const {
+    return generate_session_update_request_count_;
+  }
+  int update_session_count() const { return update_session_count_; }
+
+  // Answers and consumes the pending GenerateSessionUpdateRequest() call by
+  // invoking its callback with a successful license request for |session_id|.
+  // The request must belong to the most recently created DRM system.
+  void RunSessionUpdateRequestCallback(std::string_view session_id);
 
  private:
   // CHECKs that |drm_system| was created by this object and not destroyed yet.
   void CheckLive(SbDrmSystem drm_system) const;
 
   bool create_succeeds_ = true;
+  base::RepeatingClosure on_generate_session_update_request_;
+  base::RepeatingClosure on_update_session_;
   std::optional<std::string> metrics_;
   std::optional<int> reported_size_override_;
   int next_handle_id_ = 1;
   int create_count_ = 0;
   int destroy_count_ = 0;
   int get_metrics_count_ = 0;
+  int generate_session_update_request_count_ = 0;
+  int update_session_count_ = 0;
+  // The DRM system, context and update request callback of the most recent
+  // successful CreateSystem() call.
+  SbDrmSystem last_created_drm_system_ = kSbDrmSystemInvalid;
+  void* context_ = nullptr;
+  SbDrmSessionUpdateRequestFunc update_request_callback_ = nullptr;
+  struct PendingRequest {
+    SbDrmSystem drm_system;
+    int ticket;
+  };
+  std::optional<PendingRequest> pending_request_;
   std::set<SbDrmSystem> live_systems_;
 };
 
