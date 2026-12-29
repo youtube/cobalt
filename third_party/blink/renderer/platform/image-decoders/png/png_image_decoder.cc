@@ -121,9 +121,8 @@ bool PNGImageDecoder::CanAllowYUVDecodingForPNG() {
       Size().width() < 2 || Size().height() < 2) {
     return false;
   }
-  static const base::FeatureParam<int> kMinArea{
-      &features::kCobaltOpaquePngDecodeToYuv, "min_area", 64 * 64};
-  if (static_cast<int64_t>(Size().width()) * Size().height() < kMinArea.Get()) {
+  if (static_cast<int64_t>(Size().width()) * Size().height() <
+      features::kCobaltOpaquePngDecodeToYuvMinArea.Get()) {
     return false;
   }
   if (sk_sp<SkColorSpace> color_space = ColorSpaceForSkImages()) {

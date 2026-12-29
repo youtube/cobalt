@@ -2199,7 +2199,8 @@ TEST(PNGImageDecoderYuvTest, DisabledByDefault) {
 TEST(PNGImageDecoderYuvTest, OpaquePngDecodesToFullRangeYuvEvenAndOdd) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeaturesAndParameters(
-      {{features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}}}},
+      {{features::kCobaltOpaquePngDecodeToYuv,
+        {{"CobaltOpaquePngDecodeToYuv_min_area", "0"}}}},
       {skia::kRustyPngFeature});
   base::test::TaskEnvironment task_environment;
 
@@ -2364,7 +2365,8 @@ TEST(PNGImageDecoderYuvTest, OpaquePngDecodesToFullRangeYuvEvenAndOdd) {
 TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
-      features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}});
+      features::kCobaltOpaquePngDecodeToYuv,
+      {{"CobaltOpaquePngDecodeToYuv_min_area", "0"}});
 
   auto check_cannot_yuv = [](scoped_refptr<SharedBuffer> data,
                              ColorBehavior color_behavior,
@@ -2556,7 +2558,8 @@ TEST(PNGImageDecoderYuvTest, ExcludesUnsupportedPngsAndFailsTruncated) {
 TEST(PNGImageDecoderYuvTest, LifecycleSafetyAndApngHeaderSemantics) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
-      features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}});
+      features::kCobaltOpaquePngDecodeToYuv,
+      {{"CobaltOpaquePngDecodeToYuv_min_area", "0"}});
 
   scoped_refptr<SharedBuffer> simple_png =
       ReadFileToSharedBuffer("/images/resources/png-simple.png");
@@ -2689,8 +2692,9 @@ TEST(PNGImageDecoderYuvTest, LifecycleSafetyAndApngHeaderSemantics) {
 
 // User journey: Small opaque PNG UI icons remain on the lossless RGBA path to
 // avoid 4:2:0 chroma subsampling artifacts for negligible memory savings, while
-// larger artwork (at or above min_area, default 64x64) decodes to YUV and can
-// be tuned via the min_area feature parameter.
+// larger artwork (at or above CobaltOpaquePngDecodeToYuv_min_area, default
+// 64x64) decodes to YUV and can be tuned via the
+// CobaltOpaquePngDecodeToYuv_min_area feature parameter.
 TEST(PNGImageDecoderYuvTest, MinAreaThresholdAndParamOverride) {
   auto can_decode_size = [](int width, int height) {
     Vector<uint8_t> rgb(width * height * 3, 128);
@@ -2706,7 +2710,7 @@ TEST(PNGImageDecoderYuvTest, MinAreaThresholdAndParamOverride) {
     return decoder->CanDecodeToYUV();
   };
 
-  // Default min_area is 64x64 (4096 pixels).
+  // Default CobaltOpaquePngDecodeToYuv_min_area is 64x64 (4096 pixels).
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitAndEnableFeature(features::kCobaltOpaquePngDecodeToYuv);
@@ -2727,20 +2731,24 @@ TEST(PNGImageDecoderYuvTest, MinAreaThresholdAndParamOverride) {
     EXPECT_FALSE(decoder->CanDecodeToYUV());
   }
 
-  // Finch min_area override lowers the eligibility threshold.
+  // Finch CobaltOpaquePngDecodeToYuv_min_area override lowers the eligibility
+  // threshold.
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "256"}});
+        features::kCobaltOpaquePngDecodeToYuv,
+        {{"CobaltOpaquePngDecodeToYuv_min_area", "256"}});
     EXPECT_FALSE(can_decode_size(15, 16));
     EXPECT_TRUE(can_decode_size(16, 16));
   }
 
-  // Negative/zero min_area still respects the 2x2 minimum dimension guard.
+  // Negative/zero CobaltOpaquePngDecodeToYuv_min_area still respects the 2x2
+  // minimum dimension guard.
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitAndEnableFeatureWithParameters(
-        features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "-1"}});
+        features::kCobaltOpaquePngDecodeToYuv,
+        {{"CobaltOpaquePngDecodeToYuv_min_area", "-1"}});
     EXPECT_FALSE(can_decode_size(1, 8));
     EXPECT_TRUE(can_decode_size(2, 2));
   }
@@ -2752,7 +2760,8 @@ TEST(PNGImageDecoderYuvTest, MinAreaThresholdAndParamOverride) {
 TEST(PNGImageDecoderYuvTest, MissingIendStillDecodesToYuv) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeaturesAndParameters(
-      {{features::kCobaltOpaquePngDecodeToYuv, {{"min_area", "0"}}}},
+      {{features::kCobaltOpaquePngDecodeToYuv,
+        {{"CobaltOpaquePngDecodeToYuv_min_area", "0"}}}},
       {skia::kRustyPngFeature});
   base::test::TaskEnvironment task_environment;
 
