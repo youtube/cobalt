@@ -75,8 +75,9 @@ Configuration::UserOnExitStrategy Configuration::CobaltUserOnExitStrategy() {
 // the Starboard library, which cannot be verified across the DSO boundary.
 NO_SANITIZE("cfi-icall")
 int Configuration::CobaltLocalTypefaceCacheSizeInBytes() {
-  if (configuration_api_ && configuration_api_->CobaltSkiaCacheSizeInBytes) {
-    return configuration_api_->CobaltSkiaCacheSizeInBytes();
+  if (configuration_api_ &&
+      configuration_api_->CobaltLocalTypefaceCacheSizeInBytes) {
+    return configuration_api_->CobaltLocalTypefaceCacheSizeInBytes();
   }
   return 1024 * 1024 * 16;
 }

@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 
+#include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -55,11 +56,14 @@ scoped_refptr<base::SingleThreadTaskRunner>& GetTaskRunnerStorage() {
 }
 #endif
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 bool HasPlatformService(const std::string& service_name) {
   const base::ElapsedTimer timer;
   const CobaltExtensionPlatformServiceApi* platform_service_extension =
       PlatformServiceImpl::GetPlatformServiceApi();
-  if (!platform_service_extension) {
+  if (!platform_service_extension || !platform_service_extension->Has) {
     LOG(WARNING) << "The platform service extension is not implemented on this "
                  << "platform";
     base::UmaHistogramMicrosecondsTimes("Cobalt.PlatformService.Has.DurationUs",

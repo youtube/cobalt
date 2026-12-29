@@ -16,6 +16,7 @@
 
 #include <cstring>
 
+#include "base/compiler_specific.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
@@ -55,6 +56,9 @@ const StarboardExtensionLoaderAppMetricsApi* GetLoaderAppMetricsExtension() {
   return metrics_extension;
 }
 
+// CFI checks are disabled because this calls function pointers provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 void RecordLoaderAppTimeMetrics(
     const StarboardExtensionLoaderAppMetricsApi* metrics_extension) {
   int64_t elf_load_duration_us =
@@ -101,6 +105,9 @@ void RecordLoaderAppTimeMetrics(
             << unexplained_duration_us << " us";
 }
 
+// CFI checks are disabled because this calls a function pointer provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 void RecordLoaderAppSpaceMetrics(
     const StarboardExtensionLoaderAppMetricsApi* metrics_extension) {
   int64_t max_sampled_used_cpu_bytes =
@@ -128,6 +135,9 @@ void SetGetExtensionForTesting(GetExtensionCallback get_extension_callback) {
   testing_callback = std::move(get_extension_callback);
 }
 
+// CFI checks are disabled because this calls function pointers provided by
+// the Starboard library, which cannot be verified across the DSO boundary.
+NO_SANITIZE("cfi-icall")
 void RecordLoaderAppMetrics() {
   const auto* metrics_extension = GetLoaderAppMetricsExtension();
   if (!metrics_extension) {
