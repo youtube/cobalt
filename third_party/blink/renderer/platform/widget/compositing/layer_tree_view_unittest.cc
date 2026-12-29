@@ -32,6 +32,18 @@
 #include "third_party/blink/renderer/platform/scheduler/public/widget_scheduler.h"
 #include "third_party/blink/renderer/platform/widget/compositing/test/stub_layer_tree_view_delegate.h"
 
+#if BUILDFLAG(IS_COBALT)
+#if BUILDFLAG(IS_LINUX)
+#include <errno.h>
+#include <sys/resource.h>
+#endif
+#include <optional>
+
+#include "base/synchronization/waitable_event.h"
+#include "base/threading/platform_thread.h"
+#include "base/threading/thread.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 using testing::AllOf;
 using testing::Field;
 
@@ -672,6 +684,93 @@ TEST_F(LayerTreeViewDelegateChangeTest, ResetEventListenerPropertiesOnSwap) {
               cc::EventListenerProperties::kNone);
   }
 }
+
+#if BUILDFLAG(IS_COBALT)
+// Verifies the user experience when Cobalt async image checkering is enabled
+// for TV shelf browsing: LayerTreeView starts a dedicated kBackground image
+// worker thread (at OS nice +10 on Linux) rather than contending on foreground
+// ThreadPool workers, leaves the thread null when the setting is disabled,
+// keeps it alive across Disconnect(), and tears down LayerTreeHost before
+// joining the thread cleanly on destruction.
+TEST(LayerTreeViewTest, CobaltAsyncImageDecodeUsesBackgroundWorkerThread) {
+  base::test::TaskEnvironment task_environment;
+  cc::TestTaskGraphRunner test_task_graph_runner;
+  std::unique_ptr<PageScheduler> dummy_page_scheduler =
+      scheduler::CreateDummyPageScheduler();
+  StubLayerTreeViewDelegate delegate;
+
+  // Disabled by default: no dedicated Cobalt image worker thread is started.
+  {
+    LayerTreeView default_view(
+        &delegate,
+        dummy_page_scheduler->CreateWidgetScheduler(/*delegate=*/nullptr));
+    cc::LayerTreeSettings default_settings;
+    default_settings.checker_images_without_async_hint = false;
+    default_view.Initialize(
+        default_settings,
+        blink::scheduler::GetSingleThreadTaskRunnerForTesting(),
+        /*compositor_thread=*/nullptr, &test_task_graph_runner);
+    EXPECT_EQ(nullptr, default_view.cobalt_image_worker_thread_for_testing());
+  }
+
+  // Enabled: dedicated kBackground thread starts, runs at nice +10 on Linux,
+  // supports base::SyncPrimitives, survives Disconnect(), and joins cleanly on
+  // LayerTreeView teardown.
+  std::optional<LayerTreeView> view;
+  view.emplace(&delegate, dummy_page_scheduler->CreateWidgetScheduler(
+                              /*delegate=*/nullptr));
+  cc::LayerTreeSettings async_settings;
+  async_settings.enable_checker_imaging = true;
+  async_settings.checker_images_without_async_hint = true;
+  view->Initialize(async_settings,
+                   blink::scheduler::GetSingleThreadTaskRunnerForTesting(),
+                   /*compositor_thread=*/nullptr, &test_task_graph_runner);
+
+  base::Thread* worker_thread = view->cobalt_image_worker_thread_for_testing();
+  ASSERT_NE(nullptr, worker_thread);
+  EXPECT_TRUE(worker_thread->IsRunning());
+
+  const base::PlatformThreadId main_thread_id =
+      base::PlatformThread::CurrentId();
+  base::PlatformThreadId worker_thread_id = base::kInvalidThreadId;
+  base::ThreadType worker_thread_type = base::ThreadType::kDefault;
+#if BUILDFLAG(IS_LINUX)
+  int worker_nice = 0;
+  int worker_errno = 0;
+#endif
+  base::WaitableEvent done_event;
+  base::WaitableEvent sync_primitives_event;
+  sync_primitives_event.Signal();
+
+  worker_thread->task_runner()->PostTask(
+      FROM_HERE, base::BindLambdaForTesting([&]() {
+        worker_thread_id = base::PlatformThread::CurrentId();
+        worker_thread_type = base::PlatformThread::GetCurrentThreadType();
+        sync_primitives_event.Wait();
+#if BUILDFLAG(IS_LINUX)
+        errno = 0;
+        worker_nice = getpriority(PRIO_PROCESS, 0);
+        worker_errno = errno;
+#endif
+        done_event.Signal();
+      }));
+  done_event.Wait();
+
+  EXPECT_NE(base::kInvalidThreadId, worker_thread_id);
+  EXPECT_NE(main_thread_id, worker_thread_id);
+  EXPECT_EQ(base::ThreadType::kBackground, worker_thread_type);
+#if BUILDFLAG(IS_LINUX)
+  EXPECT_EQ(0, worker_errno);
+  EXPECT_EQ(10, worker_nice);
+#endif
+
+  // Disconnect keeps the worker thread alive until LayerTreeHost is destroyed
+  // in ~LayerTreeView().
+  view->Disconnect();
+  EXPECT_TRUE(worker_thread->IsRunning());
+  view.reset();
+}
+#endif
 
 }  // namespace
 }  // namespace blink

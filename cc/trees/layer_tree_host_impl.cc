@@ -850,8 +850,17 @@ void LayerTreeHostImpl::UpdateSyncTreeAfterCommitOrImplSideInvalidation() {
   // InvalidateRasterInducingScroll is performed since those update whether an
   // image should be animated based on its visibility and the updated data for
   // the image from the main frame.
+#if BUILDFLAG(IS_COBALT)
+  PaintImageIdFlatSet images_to_invalidate;
+  if (!direct_tiling_controller_ ||
+      !direct_tiling_controller_->ShouldDeferCheckerInvalidationsOnSyncTree(
+          sync_tree())) {
+    images_to_invalidate = tile_manager_.TakeImagesToInvalidateOnSyncTree();
+  }
+#else
   PaintImageIdFlatSet images_to_invalidate =
       tile_manager_.TakeImagesToInvalidateOnSyncTree();
+#endif
 
   const auto& animated_images =
       image_animation_controller_.AnimateForSyncTree(CurrentBeginFrameArgs());
@@ -1210,6 +1219,11 @@ LayerTreeHostImpl::GetScopedEventMetricsMonitor(
 void LayerTreeHostImpl::NotifyInputEvent(bool is_fling) {
   frame_rate_estimator_.NotifyInputEvent();
   has_non_fling_input_since_last_frame_ |= (!is_fling);
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->NotifyInputActivity();
+  }
+#endif
 }
 
 void LayerTreeHostImpl::QueueSwapPromiseForMainThreadScrollUpdate(
@@ -3608,6 +3622,12 @@ bool LayerTreeHostImpl::WillBeginImplFrame(const viz::BeginFrameArgs& args) {
 
   Animate();
 
+#if BUILDFLAG(IS_COBALT)
+  if (direct_tiling_controller_) {
+    direct_tiling_controller_->OnWillBeginImplFrame();
+  }
+#endif
+
   image_animation_controller_.WillBeginImplFrame(args);
 
   for (VideoFrameController* it : video_frame_controllers_) {
@@ -4093,10 +4113,7 @@ void LayerTreeHostImpl::ActivateSyncTree() {
 
 #if BUILDFLAG(IS_COBALT)
   if (direct_tiling_controller_) {
-    if (had_pending_commit) {
-      direct_tiling_controller_->ExtendActiveHoldoff();
-    }
-    direct_tiling_controller_->MaybeFlushCheckerImageInvalidation();
+    direct_tiling_controller_->OnActivateSyncTree(had_pending_commit);
   }
 #endif
 

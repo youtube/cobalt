@@ -42,11 +42,12 @@ class LayerTreeImpl;
 namespace cobalt {
 
 // Owns Cobalt's configurable direct-tiling burst holdoff timer
-// (LayerTreeSettings::direct_picture_quad_cache_holdoff, suppressed immediately
-// while an unoccluded video layer is visible), direct-settled checker-image
-// invalidation fast path (500 ms max deferral cap), and worker-raster GPU
-// SyncToken completion bridge on behalf of LayerTreeHostImpl. Allocated only
-// when LayerTreeSettings::use_direct_picture_quads_when_static is true.
+// (LayerTreeSettings::direct_picture_quad_cache_holdoff, suppressed once
+// stationary while an unoccluded video layer is visible), direct-settled
+// checker-image invalidation fast path (bounded by a holdoff-aware max deferral
+// cap), and worker-raster GPU SyncToken completion bridge on behalf of
+// LayerTreeHostImpl. Allocated only when
+// LayerTreeSettings::use_direct_picture_quads_when_static is true.
 class CC_EXPORT DirectTilingController {
  public:
   // Caches per-tree video and animation scan results for the lifetime of a
@@ -78,6 +79,7 @@ class CC_EXPORT DirectTilingController {
   void ExtendActiveHoldoff();
   void CancelHoldoff(bool mark_tiles_dirty,
                      bool cancel_checker_deferral = false);
+  void NotifyInputActivity();
   void OnHoldoffTimerFired();
   void InvalidateTreeScanCache() const;
 
@@ -87,11 +89,15 @@ class CC_EXPORT DirectTilingController {
                               bool did_prepare_tiles);
 
   bool HasActiveAnimationForDirectCheckerInvalidation() const;
+  bool ShouldDeferCheckerInvalidationsOnSyncTree(
+      const LayerTreeImpl* sync_tree) const;
   bool AffectedActivePictureLayersUseDirectQuads() const;
   void MaybeFlushCheckerImageInvalidation();
 
   void NotifyWhenWorkerRasterCommandsComplete(base::OnceClosure callback);
   void DidUpdateDirectPictureImages(const PaintImageIdFlatSet& updated_images);
+  void OnActivateSyncTree(bool had_pending_commit);
+  void OnWillBeginImplFrame();
 
   void SetHoldoffTickClockForTesting(const base::TickClock* tick_clock);
   bool is_holdoff_active_for_testing() const {
@@ -101,24 +107,39 @@ class CC_EXPORT DirectTilingController {
   bool is_checker_invalidation_timer_armed_for_testing() const {
     return checker_invalidation_timer_armed_;
   }
+  bool is_async_decode_pause_timer_armed_for_testing() const {
+    return async_decode_pause_timer_armed_;
+  }
+  bool has_pending_checker_drain_next_frame_for_testing() const {
+    return pending_checker_drain_next_frame_;
+  }
   size_t tree_scan_count_for_testing() const { return tree_scan_count_; }
 
  private:
+  base::TimeDelta GetCheckerInvalidationMaxDeferral() const;
   base::SingleThreadTaskRunner* GetTaskRunner() const;
   void ScheduleHoldoffTimer(base::TimeDelta delay);
   void ScheduleCheckerInvalidationDeferralTimerIfNeeded();
   void CancelCheckerInvalidationDeferralTimer();
   void OnCheckerInvalidationDeferralTimerFired();
+  void UpdateAsyncDecodePauseState();
+  void ScheduleAsyncDecodePauseTimer(base::TimeDelta delay);
+  void CancelAsyncDecodePauseTimer();
+  void OnAsyncDecodePauseTimerFired();
 
   raw_ptr<LayerTreeHostImpl> host_impl_;
   raw_ptr<const base::TickClock> tick_clock_ =
       base::DefaultTickClock::GetInstance();
   base::TimeTicks holdoff_until_;
   base::TimeTicks max_holdoff_until_;
+  base::TimeTicks last_input_activity_;
   bool timer_armed_ = false;
   base::CancelableOnceClosure holdoff_closure_;
   bool checker_invalidation_timer_armed_ = false;
   base::CancelableOnceClosure checker_invalidation_deferral_closure_;
+  bool async_decode_pause_timer_armed_ = false;
+  base::CancelableOnceClosure async_decode_pause_closure_;
+  bool pending_checker_drain_next_frame_ = false;
   mutable int tree_scan_cache_depth_ = 0;
   mutable std::optional<bool> cached_active_video_;
   mutable std::optional<bool> cached_active_animation_;

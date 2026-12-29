@@ -41,8 +41,37 @@ void AsyncCheckerImagePolicy::ResetPendingInvalidationStart() {
   oldest_pending_invalidation_time_ = base::TimeTicks();
 }
 
-bool AsyncCheckerImagePolicy::CanScheduleMoreDecodes() const {
-  return outstanding_image_decodes_.size() < max_concurrent_image_decodes_;
+bool AsyncCheckerImagePolicy::CanScheduleMoreDecodes(
+    size_t pending_invalidation_count) const {
+  return !IsAsyncDecodePauseActive() &&
+         pending_invalidation_count < kMaxPendingCheckerInvalidations &&
+         outstanding_image_decodes_.size() < max_concurrent_image_decodes_;
+}
+
+void AsyncCheckerImagePolicy::SetAsyncDecodesPaused(bool paused) {
+  if (!paused) {
+    async_decodes_paused_ = false;
+    async_decode_pause_start_ = base::TimeTicks();
+    return;
+  }
+  if (!async_decodes_paused_) {
+    async_decodes_paused_ = true;
+    async_decode_pause_start_ = NowTicks();
+  }
+}
+
+bool AsyncCheckerImagePolicy::IsAsyncDecodePauseActive() const {
+  return async_decodes_paused_ && (NowTicks() - async_decode_pause_start_) <
+                                      kMaxAsyncDecodePauseDuration;
+}
+
+base::TimeDelta AsyncCheckerImagePolicy::RemainingAsyncDecodePause() const {
+  if (!async_decodes_paused_) {
+    return base::TimeDelta();
+  }
+  return std::max(
+      base::TimeDelta(),
+      kMaxAsyncDecodePauseDuration - (NowTicks() - async_decode_pause_start_));
 }
 
 bool AsyncCheckerImagePolicy::IsDecodeInFlight(PaintImage::Id image_id) const {
@@ -131,6 +160,7 @@ void AsyncCheckerImagePolicy::ClearDecodePolicyTracking() {
   recheckerable_images_.clear();
   rechecker_history_.clear();
   InvalidateVerifiedResidentCache();
+  SetAsyncDecodesPaused(false);
 }
 
 }  // namespace cc::cobalt
