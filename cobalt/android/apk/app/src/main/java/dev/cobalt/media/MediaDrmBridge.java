@@ -30,6 +30,7 @@ import android.media.NotProvisionedException;
 import android.media.UnsupportedSchemeException;
 import android.os.Build;
 import android.util.Base64;
+import androidx.annotation.GuardedBy;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.VisibleForTesting;
 import java.nio.ByteBuffer;
@@ -88,8 +89,15 @@ public class MediaDrmBridge {
   // Added in API 23.
   private static final int MEDIA_DRM_EVENT_SESSION_RECLAIMED = MediaDrm.EVENT_SESSION_RECLAIMED;
 
+  // Guards mNativeMediaDrmBridge check-and-JNI-call pairs across callbacks and
+  // reset in destroy(). Never hold across release()/MediaDrm.close()/MediaCrypto.release().
+  private final Object mNativeBridgeLock = new Object();
+
   private MediaDrm mMediaDrm;
+
+  @GuardedBy("mNativeBridgeLock")
   private long mNativeMediaDrmBridge;
+
   private final UUID mSchemeUUID;
 
   // A session only for the purpose of creating a MediaCrypto object. Created
@@ -210,7 +218,9 @@ public class MediaDrmBridge {
   @CalledByNative
   void destroy() {
     try {
-      mNativeMediaDrmBridge = INVALID_NATIVE_MEDIA_DRM_BRIDGE;
+      synchronized (mNativeBridgeLock) {
+        mNativeMediaDrmBridge = INVALID_NATIVE_MEDIA_DRM_BRIDGE;
+      }
       if (mMediaDrm != null) {
         release();
       }
@@ -400,10 +410,12 @@ public class MediaDrmBridge {
       getConnectedHdcpLevelInfoV29(mMediaDrm);
     }
 
-    mNativeMediaDrmBridge = nativeMediaDrmBridge;
-    if (!isNativeMediaDrmBridgeValid()) {
-      throw new IllegalArgumentException(
-          String.format("Invalid nativeMediaDrmBridge value: |%d|.", nativeMediaDrmBridge));
+    synchronized (mNativeBridgeLock) {
+      mNativeMediaDrmBridge = nativeMediaDrmBridge;
+      if (!isNativeMediaDrmBridgeValid()) {
+        throw new IllegalArgumentException(
+            String.format("Invalid nativeMediaDrmBridge value: |%d|.", nativeMediaDrmBridge));
+      }
     }
 
     mMediaDrm.setOnEventListener(
@@ -436,15 +448,21 @@ public class MediaDrmBridge {
               byte[] sessionId,
               List<MediaDrm.KeyStatus> keyInformation,
               boolean hasNewUsableKey) {
-            MediaDrmBridgeJni.get()
-                .onKeyStatusChange(
-                    mNativeMediaDrmBridge,
-                    sessionId,
-                    keyInformation.stream()
-                        .map(
-                            keyStatus ->
-                                new KeyStatus(keyStatus.getKeyId(), keyStatus.getStatusCode()))
-                        .toArray(KeyStatus[]::new));
+            synchronized (mNativeBridgeLock) {
+              if (!isNativeMediaDrmBridgeValid()) {
+                return;
+              }
+
+              MediaDrmBridgeJni.get()
+                  .onKeyStatusChange(
+                      mNativeMediaDrmBridge,
+                      sessionId,
+                      keyInformation.stream()
+                          .map(
+                              keyStatus ->
+                                  new KeyStatus(keyStatus.getKeyId(), keyStatus.getStatusCode()))
+                          .toArray(KeyStatus[]::new));
+            }
           }
         },
         null);
@@ -507,14 +525,17 @@ public class MediaDrmBridge {
 
   private void onSessionMessage(
       int ticket, final byte[] sessionId, final MediaDrm.KeyRequest request) {
-    if (!isNativeMediaDrmBridgeValid()) {
-      return;
+    synchronized (mNativeBridgeLock) {
+      if (!isNativeMediaDrmBridgeValid()) {
+        return;
+      }
+
+      int requestType = request.getRequestType();
+
+      MediaDrmBridgeJni.get()
+          .onSessionMessage(
+              mNativeMediaDrmBridge, ticket, sessionId, requestType, request.getData());
     }
-
-    int requestType = request.getRequestType();
-
-    MediaDrmBridgeJni.get()
-        .onSessionMessage(mNativeMediaDrmBridge, ticket, sessionId, requestType, request.getData());
   }
 
   /**
@@ -806,6 +827,7 @@ public class MediaDrmBridge {
     }
   }
 
+  @GuardedBy("mNativeBridgeLock")
   private boolean isNativeMediaDrmBridgeValid() {
     return mNativeMediaDrmBridge != INVALID_NATIVE_MEDIA_DRM_BRIDGE;
   }
