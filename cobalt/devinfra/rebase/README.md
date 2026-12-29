@@ -171,10 +171,12 @@ Or pick a preset with `--mode`:
 
 `.github/workflows/ai_rebase_resolver.yaml` (manual `workflow_dispatch`) copies
 this directory from the workflow's own checkout to `${RUNNER_TEMP}/rebase`
-before switching `src/` to the PR / commit being resolved, and runs it from
-there, so the target branch's copy never runs with the job's credentials. Inputs: `pr_number` and/or `commit_sha`, `mode`, `model`,
-`expert_model`, `ai_branch_prefix` and `dry_run` (default `true`, skips
-pushing the AI branch and opening a PR).
+before switching `src/` to the PR / commit being resolved, and runs it in-process
+(`--local`) from there, so the target branch's copy never runs with the job's
+credentials and merged changes to `reasoning_engine/` take effect on the next CI
+run without redeploying the hosted Reasoning Engine. Inputs: `pr_number` and/or
+`commit_sha`, `mode`, `model`, `expert_model`, `ai_branch_prefix` and `dry_run`
+(default `true`, skips pushing the AI branch and opening a PR).
 
 ---
 
@@ -272,7 +274,8 @@ Rebase heuristics and error patterns are maintained in declarative Markdown file
 * **`reasoning_engine/skills/cobalt_rebase_patterns.md`**: Recurring Cobalt-specific patterns (e.g. Privacy Sandbox pruning) to preserve across rolls.
 
 Skills are loaded once when the engine starts, so edits take effect on the
-next run (or after redeploying the hosted engine with `reasoning_engine/deploy.py`).
+next local or CI run (or after redeploying the optional hosted engine with
+`reasoning_engine/deploy.py`).
 
 ---
 

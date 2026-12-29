@@ -32,7 +32,9 @@
 #endif  // !BUILDFLAG(IS_COBALT)
 #include "content/browser/ai/echo_ai_manager_impl.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#if !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 #include "content/browser/webauth/default_authenticator_request_client_delegate.h"
+#endif  // !BUILDFLAG(IS_COBALT) || BUILDFLAG(IS_ANDROID)
 #include "content/public/browser/anchor_element_preconnect_delegate.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_main_parts.h"
@@ -108,7 +110,9 @@
 #include "content/browser/renderer_host/navigation_transitions/navigation_transition_config.h"
 #include "content/public/browser/tts_environment_android.h"
 #else
+#if !BUILDFLAG(IS_COBALT)
 #include "content/public/browser/authenticator_request_client_delegate.h"
+#endif
 #include "third_party/blink/public/mojom/installedapp/related_application.mojom.h"
 #endif
 
@@ -1319,6 +1323,7 @@ ContentBrowserClient::GetWebAuthenticationDelegate() {
   return delegate.get();
 }
 
+#if !BUILDFLAG(IS_COBALT)
 #if !BUILDFLAG(IS_ANDROID)
 std::unique_ptr<AuthenticatorRequestClientDelegate>
 ContentBrowserClient::GetWebAuthenticationRequestDelegate(
@@ -1326,6 +1331,7 @@ ContentBrowserClient::GetWebAuthenticationRequestDelegate(
   return std::make_unique<DefaultAuthenticatorRequestClientDelegate>();
 }
 #endif
+#endif  // !BUILDFLAG(IS_COBALT)
 
 std::unique_ptr<net::ClientCertStore>
 ContentBrowserClient::CreateClientCertStore(BrowserContext* browser_context) {

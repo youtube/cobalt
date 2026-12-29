@@ -51,6 +51,11 @@
 #include "third_party/skia/include/core/SkPixmap.h"
 #include "third_party/skia/include/core/SkSurface.h"
 
+#if BUILDFLAG(IS_COBALT)
+#include "base/test/scoped_feature_list.h"
+#include "third_party/blink/public/common/features.h"
+#endif  // BUILDFLAG(IS_COBALT)
+
 namespace blink {
 
 namespace {
@@ -307,6 +312,37 @@ TEST_F(DeferredImageDecoderTest, singleFrameImageLoading) {
   ASSERT_TRUE(image);
   EXPECT_FALSE(decode_request_count_);
 }
+
+#if BUILDFLAG(IS_COBALT)
+// User journey: A single-frame image streams in multiple chunks with
+// CobaltDeferIncompleteImageDecode enabled. At the DeferredImageDecoder level,
+// CreateGenerator() returns null while data is still partial and returns a
+// valid generator once all data has been received.
+TEST_F(DeferredImageDecoderTest, singleFrameImageLoadingDeferred) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(
+      features::kCobaltDeferIncompleteImageDecode);
+
+  status_ = ImageFrame::kFramePartial;
+  lazy_decoder_->SetData(data_, false /* all_data_received */);
+  EXPECT_FALSE(lazy_decoder_->FrameIsReceivedAtIndex(0));
+  EXPECT_FALSE(lazy_decoder_->CreateGenerator());
+  EXPECT_TRUE(actual_decoder_);
+
+  status_ = ImageFrame::kFrameComplete;
+  data_->Append(base::span_from_cstring(" "));
+  lazy_decoder_->SetData(data_, true /* all_data_received */);
+  EXPECT_FALSE(actual_decoder_);
+  EXPECT_TRUE(lazy_decoder_->FrameIsReceivedAtIndex(0));
+
+  sk_sp<PaintImageGenerator> generator = lazy_decoder_->CreateGenerator();
+  ASSERT_TRUE(generator);
+  ASSERT_TRUE(generator->GetMetadataForDecodeAcceleration());
+  EXPECT_TRUE(generator->GetMetadataForDecodeAcceleration()
+                  ->all_data_received_prior_to_decode);
+  EXPECT_FALSE(decode_request_count_);
+}
+#endif  // BUILDFLAG(IS_COBALT)
 
 TEST_F(DeferredImageDecoderTest, multiFrameImageLoading) {
   repetition_count_ = 10;

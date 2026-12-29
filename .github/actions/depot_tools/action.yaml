@@ -31,9 +31,9 @@ runs:
         USE_CACHE: ${{ inputs.use_cache }}
       run: |
         if [[ "${USE_CACHE}" == "true" ]] && [[ -w "/runner-cache" ]]; then
-          echo "path=/runner-cache" >> ${GITHUB_OUTPUT}
+          echo "path=/runner-cache" >> "${GITHUB_OUTPUT}"
         else
-          echo "path=" >> ${GITHUB_OUTPUT}
+          echo "path=" >> "${GITHUB_OUTPUT}"
         fi
 
     - name: Authenticate with GoB
@@ -90,6 +90,7 @@ runs:
         if [ ! -f .gclient ]; then
           gclient config \
             --name=src \
+            --unmanaged \
             --custom-var="rbe_instance=\"${RBE_INSTANCE}\"" \
             --custom-var="reapi_backend_config_path=\"${REAPI_BACKEND_CONFIG_PATH}\"" \
             "${REPOSITORY}"
@@ -166,25 +167,34 @@ runs:
       if: inputs.run_sync == 'true' && steps.check-deps.outputs.deps_match != 'true'
       working-directory: cobalt
       env:
-        REF: ${{ github.sha }}
         # Prevent `git fetch` from scanning historical `<commit>:.gitmodules` blobs;
         # gclient syncs all sub-repositories directly.
         GIT_CONFIG_COUNT: 1
         GIT_CONFIG_KEY_0: fetch.recurseSubmodules
         GIT_CONFIG_VALUE_0: "false"
       run: |
+        retry() {
+          for delay in 0 5 15 30; do
+            sleep "${delay}"
+            "$@" && return
+          done
+          return 1
+        }
+
         # Synchronize sub-repositories with minimal disk footprint and network transfer:
+        # --jobs 8: cap concurrent GoB fetches per runner to avoid HTTP 429 burst throttling
         # --shallow / --no-history: fetch only latest commits without full commit history
         # --nohooks: defer hooks so they run as an explicit, separately timed workflow step
-        # --force / --delete_unversioned_trees: clean up untracked or mismatched trees left by prior builds
-        # --revision: pin checkout to the exact triggering commit SHA
-        gclient sync \
+        # --reset / --force / --delete_unversioned_trees: clean up dirty, broken, or removed
+        #   sub-repo trees left by prior builds (unmanaged `src` is skipped without --revision)
+        retry gclient sync \
+          --jobs 8 \
           --shallow \
           --no-history \
           --nohooks \
+          --reset \
           --force \
-          --delete_unversioned_trees \
-          --revision "${REF}"
+          --delete_unversioned_trees
 
     - name: Publish Golden Workspace Snapshot
       # Publish only when a sync actually happened (DEPS or .gclient changed, or

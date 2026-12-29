@@ -124,7 +124,6 @@ TEST(AndroidTvFlagMapTest, EnableCobaltQuicDeferAckOnlyPackets) {
 
 TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
   const base::CommandLine cmd_line = ExpandWith(
-      "AllowCriticalMemoryPressureHandlingInForeground,"
       "AreaBasedVideoBufferBudget,"
       "AvoidCCReuseResource,"
       "CobaltDynamicMojoPipeMediaSize=2048,"
@@ -165,8 +164,6 @@ TEST(AndroidTvFlagMapTest, AppliesAllExperiments) {
                            ::switches::kDecodedImageWorkingSetBudgetBytes));
   EXPECT_TRUE(cmd_line.HasSwitch(::switches::kEnableClippedImageScaling));
   EXPECT_TRUE(cmd_line.HasSwitch(::switches::kAvoidCCReuseResource));
-  EXPECT_TRUE(cmd_line.HasSwitch(
-      switches::kAllowCriticalMemoryPressureHandlingInForeground));
   EXPECT_TRUE(cmd_line.HasSwitch(switches::kUseStarboardLifecycle));
   EXPECT_TRUE(
       cmd_line.HasSwitch(switches::kEnableActivityLifecycleCoordination));

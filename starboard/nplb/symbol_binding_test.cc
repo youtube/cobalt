@@ -50,7 +50,8 @@ TEST(SymbolBindingTest, TellsOtherLibrariesApart) {
 // The library defines these, and so do the platform's libraries. Its own
 // code must use its own definitions, whatever else the process has loaded.
 TEST(SymbolBindingTest, UsesItsOwnDefinitions) {
-#if defined(ADDRESS_SANITIZER) || defined(THREAD_SANITIZER)
+#if defined(ADDRESS_SANITIZER) || defined(MEMORY_SANITIZER) || \
+    defined(THREAD_SANITIZER)
   GTEST_SKIP() << "The sanitizers' runtimes interpose these functions.";
 #endif
 

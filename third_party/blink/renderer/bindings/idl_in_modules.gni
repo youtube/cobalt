@@ -1305,14 +1305,10 @@ static_idl_files_in_modules = [
 ]
 
 if (is_cobalt && use_starboard_media) {
-  static_idl_files_in_modules += [
-    "//third_party/blink/renderer/modules/webgl/cobalt/oes_egl_image_external.idl",
-  ]
+  static_idl_files_in_modules += [ "//third_party/blink/renderer/modules/webgl/cobalt/oes_egl_image_external.idl" ]
 }
 if (is_cobalt && use_starboard_media && target_os_is_android) {
-  static_idl_files_in_modules += [
-    "//third_party/blink/renderer/modules/webgl/cobalt/cobalt_video_texture_transform.idl",
-  ]
+  static_idl_files_in_modules += [ "//third_party/blink/renderer/modules/webgl/cobalt/cobalt_video_texture_transform.idl" ]
 }
 
 if (is_cobalt) {
@@ -1369,6 +1365,33 @@ if (is_cobalt) {
     "//third_party/blink/renderer/modules/mediarecorder/media_recorder.idl",
   ]
 
+  _cobalt_unused_module_idls = filter_exclude(
+          static_idl_files_in_modules,
+          [
+            "//third_party/blink/renderer/modules/app_banner/*",
+            "//third_party/blink/renderer/modules/background_fetch/*",
+            "//third_party/blink/renderer/modules/badging/*",
+            "//third_party/blink/renderer/modules/contacts_picker/*",
+            "//third_party/blink/renderer/modules/delegated_ink/*",
+            "//third_party/blink/renderer/modules/eyedropper/*",
+            "//third_party/blink/renderer/modules/font_access/*",
+            "//third_party/blink/renderer/modules/global_privacy_control/*",
+            "//third_party/blink/renderer/modules/handwriting/*",
+            "//third_party/blink/renderer/modules/idle/*",
+            "//third_party/blink/renderer/modules/launch/*",
+            "//third_party/blink/renderer/modules/locked_mode/*",
+            "//third_party/blink/renderer/modules/managed_device/*",
+            "//third_party/blink/renderer/modules/payments/*",
+            "//third_party/blink/renderer/modules/shapedetection/*",
+            "//third_party/blink/renderer/modules/spell_check_custom_dictionary/*",
+            "//third_party/blink/renderer/modules/subapps/*",
+            "//third_party/blink/renderer/modules/web_install/*",
+            "//third_party/blink/renderer/modules/webmidi/*",
+            "//third_party/blink/renderer/modules/window_controls_overlay/*",
+          ])
+  static_idl_files_in_modules = []
+  static_idl_files_in_modules = _cobalt_unused_module_idls
+
   if (enable_in_app_dial) {
     static_idl_files_in_modules += get_path_info(
             [
@@ -1395,7 +1418,7 @@ if (!use_webrtc_peer_connection) {
 # generating the snapshot for android, blink is compiled with
 # current_os="linux" and target_os="android". Using target_os is necessary as
 # we need to compile in the same way as would happen when current_os="android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   static_idl_files_in_modules += [
     "//third_party/blink/renderer/modules/direct_sockets/socket_connection.idl",
     "//third_party/blink/renderer/modules/direct_sockets/socket_options.idl",
@@ -1413,7 +1436,7 @@ if (!target_os_is_android) {
 # generating the snapshot for Android, Blink is compiled with current_os =
 # "linux" and target_os = "android". Using target_os is necessary as we need to
 # compile in the same way as would happen when current_os = "android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   static_idl_files_in_modules += [
     "//third_party/blink/renderer/modules/printing/web_printer.idl",
     "//third_party/blink/renderer/modules/printing/web_printer_attributes.idl",
@@ -1430,7 +1453,7 @@ if (!target_os_is_android) {
 # generating the snapshot for android, blink is compiled with
 # current_os="linux" and target_os="android". Using target_os is necessary as
 # we need to compile in the same way as would happen when current_os="android".
-if (!target_os_is_android) {
+if (!target_os_is_android && !is_cobalt) {
   static_idl_files_in_modules += [
     "//third_party/blink/renderer/modules/smart_card/navigator_smart_card.idl",
     "//third_party/blink/renderer/modules/smart_card/smart_card_connection.idl",
@@ -1447,7 +1470,7 @@ if (!target_os_is_android) {
 # generating the snapshot for android, blink is compiled with
 # current_os="linux" and target_os="android". Using target_os is necessary as
 # we need to compile in the same way as would happen when current_os="android".
-if (!target_os_is_android && !is_ios) {
+if (!target_os_is_android && !is_ios && !is_cobalt) {
   static_idl_files_in_modules += [ "//third_party/blink/renderer/modules/awc/additional_windowing_controls.idl" ]
 }
 
@@ -1470,8 +1493,8 @@ if (enable_compute_pressure) {
   ]
 }
 
-# If in the future privacy sandbox components are removed from the code base, we should
-# delete this if block.
+# If in the future privacy sandbox components are removed from the code base, we
+# should delete this if block.
 if (!enable_privacy_sandbox_apis) {
   _filtered_static_idl_files = filter_exclude(
           static_idl_files_in_modules,
@@ -1514,6 +1537,10 @@ static_idl_files_in_modules_for_testing = [
   "//third_party/blink/renderer/modules/webaudio/testing/internals_web_audio.idl",
 ]
 
+if (is_cobalt) {
+  static_idl_files_in_modules_for_testing -= [ "//third_party/blink/renderer/modules/content_extraction/testing/internals_content_extraction.idl" ]
+}
+
 # Compute Pressure
 if (enable_compute_pressure) {
   static_idl_files_in_modules_for_testing += [
@@ -1531,8 +1558,8 @@ if (!use_webrtc_peer_connection) {
   static_idl_files_in_modules_for_testing = _filtered_testing_idl
 }
 
-# If in the future privacy sandbox components are removed from the code base, we should
-# delete this if block.
+# If in the future privacy sandbox components are removed from the code base, we
+# should delete this if block.
 if (!enable_privacy_sandbox_apis) {
   _filtered_static_idl_files_for_testing = filter_exclude(
           static_idl_files_in_modules_for_testing,

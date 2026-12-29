@@ -70,6 +70,13 @@ viz_component("host") {
     deps += [ "//ui/ozone" ]
   }
 
+  if (is_cobalt) {
+    deps -= [
+      "//services/webnn/host",
+      "//services/webnn/public/mojom",
+    ]
+  }
+
   if (is_win) {
     deps += [ "//services/webnn/public/cpp:win" ]
   }
