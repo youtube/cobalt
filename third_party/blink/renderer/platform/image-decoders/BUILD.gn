@@ -92,6 +92,10 @@ component("image_decoders") {
       "png/skia_png_rust_image_decoder.h",
     ]
   }
+
+  if (is_cobalt) {
+    deps += [ "//third_party/blink/public/common" ]
+  }
 }
 
 source_set("unit_tests") {
