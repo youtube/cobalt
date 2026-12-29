@@ -14,6 +14,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
 #include "base/types/optional_ref.h"
+#include "build/build_config.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "cc/scheduler/scheduler.h"
 #include "cc/trees/layer_tree_host_impl.h"
@@ -177,6 +178,9 @@ class CC_EXPORT SingleThreadProxy : public Proxy,
   void SetWaitingForScrollEvent(bool waiting_for_scroll_event) override;
 
   size_t CommitDurationSampleCountForTesting() const override;
+#if BUILDFLAG(IS_COBALT)
+  bool IsCommitPending() const override;
+#endif
 
   void RequestNewLayerTreeFrameSink();
 

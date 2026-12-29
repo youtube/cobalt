@@ -5,6 +5,7 @@
 #ifndef CC_TEST_FAKE_LAYER_TREE_HOST_IMPL_CLIENT_H_
 #define CC_TEST_FAKE_LAYER_TREE_HOST_IMPL_CLIENT_H_
 
+#include "build/build_config.h"
 #include "cc/trees/layer_tree_host_impl_client.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
 
@@ -68,6 +69,9 @@ class FakeLayerTreeHostImplClient : public LayerTreeHostImplClient {
   void SetHasActiveThreadedScroll(bool is_scrolling) override {}
   void SetWaitingForScrollEvent(bool waiting_for_scroll_event) override {}
   size_t CommitDurationSampleCountForTesting() const override;
+#if BUILDFLAG(IS_COBALT)
+  bool IsCommitPending() const override;
+#endif
 
   void reset_did_request_impl_side_invalidation() {
     did_request_impl_side_invalidation_ = false;
@@ -86,11 +90,18 @@ class FakeLayerTreeHostImplClient : public LayerTreeHostImplClient {
     is_synchronous_composite_ = value;
   }
 
+#if BUILDFLAG(IS_COBALT)
+  void set_is_commit_pending(bool value) { is_commit_pending_ = value; }
+#endif
+
  private:
   bool did_request_impl_side_invalidation_ = false;
   bool ready_to_activate_ = false;
   bool ready_to_draw_ = false;
   bool is_synchronous_composite_ = false;
+#if BUILDFLAG(IS_COBALT)
+  bool is_commit_pending_ = false;
+#endif
 };
 
 }  // namespace cc
