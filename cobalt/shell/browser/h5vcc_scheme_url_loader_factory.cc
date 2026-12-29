@@ -21,9 +21,14 @@
 #include "base/byte_size.h"
 #include "base/containers/map_util.h"
 #include "base/containers/span.h"
+<<<<<<< ours
 #include "base/feature_list.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/strings/strcat.h"
+=======
+#include "base/functional/bind.h"
+#include "base/no_destructor.h"
+>>>>>>> theirs
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -366,6 +371,46 @@ H5vccSchemeURLLoaderFactory::H5vccSchemeURLLoaderFactory(
 
 H5vccSchemeURLLoaderFactory::~H5vccSchemeURLLoaderFactory() = default;
 
+<<<<<<< ours
+=======
+// static
+std::string H5vccSchemeURLLoaderFactory::GetSplashDomain() {
+  return url::Origin::Create(
+             GURL(global_splash_domain_test_.value_or(kDefaultURL)))
+      .GetURL()
+      .spec();
+}
+
+// static
+uint64_t H5vccSchemeURLLoaderFactory::GetSplashContentSizeLimit() {
+  return global_splash_content_size_test_.value_or(kMaxSplashContentSize);
+}
+
+// static
+std::unique_ptr<SplashCacheReader>
+H5vccSchemeURLLoaderFactory::CreateSplashCacheReader(
+    BrowserContext* browser_context) {
+  return std::make_unique<SplashCacheReader>(browser_context, GetSplashDomain(),
+                                             GetSplashContentSizeLimit());
+}
+
+// static
+base::span<const uint8_t> H5vccSchemeURLLoaderFactory::GetBuiltInResource(
+    const std::string& name) {
+  // Built from this file only, so that the embedded data isn't duplicated.
+  static const base::NoDestructor<GeneratedResourceMap> resource_map([] {
+    GeneratedResourceMap map;
+    LoaderEmbeddedResources::GenerateMap(map);
+    return map;
+  }());
+  const FileContents* contents = base::FindOrNull(*resource_map, name);
+  if (!contents || !contents->data || contents->size <= 0) {
+    return {};
+  }
+  return base::span(contents->data, static_cast<size_t>(contents->size));
+}
+
+>>>>>>> theirs
 void H5vccSchemeURLLoaderFactory::CreateLoaderAndStart(
     mojo::PendingReceiver<network::mojom::URLLoader> receiver,
     int32_t request_id,
