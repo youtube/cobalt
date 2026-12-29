@@ -162,8 +162,9 @@ network::mojom::ReferrerPolicy ToReferrerPolicy(
 // Makes the request of Blink of `request`, as FetchManager makes the one of
 // a Request of script that has the mode "cors" and follows redirects.
 // Request and Headers of script are not made here, so what they refuse is
-// refused here: false if the URL is not one of http or https, or if a header
-// is not a header, or is one that script can't set.
+// refused here: false if the URL is not one of http or https, if it has a
+// user or a password, or if a header is not a header, or is one that script
+// can't set.
 //
 // `request` is in the guest's memory. Each string and array of it is read
 // once: get() checks the address each time (R16.36), and gives nothing if a
@@ -180,6 +181,11 @@ bool ToResourceRequest(const cobalt::wasm::guest::CobaltFetchRequest& request,
   }
   if (!url.ProtocolIsInHTTPFamily()) {
     *error = base::StrCat({"URL is not http(s): ", url_text});
+    return false;
+  }
+  if (!url.User().empty() || !url.Pass().empty()) {
+    // The URL is not in the message: it has the password.
+    *error = "URL has credentials";
     return false;
   }
   out->SetUrl(url);
