@@ -14,6 +14,7 @@
 
 package dev.cobalt.media;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -31,6 +32,9 @@ import android.media.DeniedByServerException;
 import android.media.MediaCrypto;
 import android.media.MediaDrm;
 import android.os.Build;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -59,6 +63,21 @@ import org.robolectric.util.ReflectionHelpers;
 @Config(manifest = Config.NONE)
 public class MediaDrmBridgeTest {
   private static final UUID WIDEVINE_UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed");
+
+  private static String captureLogs(Runnable action) throws UnsupportedEncodingException {
+    ByteArrayOutputStream logs = new ByteArrayOutputStream();
+    PrintStream previousStream = ShadowLog.stream;
+    try (PrintStream captureStream =
+        new PrintStream(logs, /* autoFlush= */ true, StandardCharsets.UTF_8.name())) {
+      ShadowLog.stream = captureStream;
+      try {
+        action.run();
+      } finally {
+        ShadowLog.stream = previousStream;
+      }
+    }
+    return logs.toString(StandardCharsets.UTF_8.name());
+  }
 
   private static void registerFakeSession(MediaDrmBridge bridge, byte[] sessionId, String mime) {
     ReflectionHelpers.setField(
@@ -198,18 +217,21 @@ public class MediaDrmBridgeTest {
     ReflectionHelpers.setField(bridge, "mMediaCrypto", mockMediaCrypto);
     registerFakeSession(bridge, sessionId, "video/mp4");
 
-    bridge.updateSession(/* ticket= */ 1, sessionId, new byte[] {1, 2, 3});
+    String updateLogs =
+        captureLogs(() -> bridge.updateSession(/* ticket= */ 1, sessionId, new byte[] {1, 2, 3}));
+    assertTrue(
+        "Expected ShadowLog.stream to capture error log from updateSession(): " + updateLogs,
+        updateLogs.contains(Log.TAG));
     verify(mockMediaDrm, times(1)).close();
     verify(mockMediaCrypto, times(1)).release();
     assertNull(bridge.getMediaCrypto());
 
     clearInvocations(mockMediaDrm);
-    ShadowLog.clear();
-    assertNull(bridge.getMetricsInBase64());
-    assertTrue(
+    String releaseMetricsLogs = captureLogs(() -> assertNull(bridge.getMetricsInBase64()));
+    assertFalse(
         "getMetricsInBase64() after release() should short-circuit without logging errors: "
-            + ShadowLog.getLogsForTag(Log.TAG),
-        ShadowLog.getLogsForTag(Log.TAG).isEmpty());
+            + releaseMetricsLogs,
+        releaseMetricsLogs.contains(Log.TAG));
     verify(mockMediaDrm, never()).openSession();
     verify(mockMediaDrm, never()).getPropertyByteArray(any());
 
@@ -223,12 +245,11 @@ public class MediaDrmBridgeTest {
     destroyedBridge.destroy();
 
     clearInvocations(mockMediaDrm2);
-    ShadowLog.clear();
-    assertNull(destroyedBridge.getMetricsInBase64());
-    assertTrue(
+    String destroyMetricsLogs = captureLogs(() -> assertNull(destroyedBridge.getMetricsInBase64()));
+    assertFalse(
         "getMetricsInBase64() after destroy() should short-circuit without logging errors: "
-            + ShadowLog.getLogsForTag(Log.TAG),
-        ShadowLog.getLogsForTag(Log.TAG).isEmpty());
+            + destroyMetricsLogs,
+        destroyMetricsLogs.contains(Log.TAG));
     verify(mockMediaDrm2, never()).openSession();
     verify(mockMediaDrm2, never()).getPropertyByteArray(any());
   }
