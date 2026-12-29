@@ -480,6 +480,22 @@ BASE_FEATURE(kCobaltDeferIncompleteImageDecode,
              "CobaltDeferIncompleteImageDecode",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Decodes completed static opaque 8-bit non-interlaced PNGs directly into
+// full-range multi-plane YUV 4:2:0 via libyuv::RAWToJ420 instead of RGBA_8888,
+// reducing decoded image cache and GPU texture memory by up to 62.5% for 1:1
+// draws (downscaled draws promote to 4:4:4 in GpuImageDecodeCache).
+BASE_FEATURE(kCobaltOpaquePngDecodeToYuv,
+             "CobaltOpaquePngDecodeToYuv",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+// Minimum pixel area (width * height) required for an opaque static PNG to use
+// the multi-plane YUV 4:2:0 decode path. Small icons below this threshold stay
+// on RGBA_8888 to avoid 4:2:0 chroma subsampling artifacts.
+BASE_FEATURE_PARAM(int,
+                   kCobaltOpaquePngDecodeToYuvMinArea,
+                   &kCobaltOpaquePngDecodeToYuv,
+                   "CobaltOpaquePngDecodeToYuv_min_area",
+                   64 * 64);
+
 // Enables preserving kTrivial3DTransform (e.g. translateZ(0)) on low-end
 // devices so that shelf tracks and carousels are promoted to dedicated
 // hardware-composited cc::PictureLayers rather than triggering CPU repaints.

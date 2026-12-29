@@ -28,6 +28,7 @@
     "NavigationBodyLoaderTest.*",
     "OpenTypeCpalLookupTest.*",
     "OpenTypeMathSupportTest.*",
+    "PNGImageDecoderYuvTest.*",
     "PNGTests.*",
     "Parameterized/StaticAVIFColorTests.*",
     "RTCVideoDecoderAdapterTest/RTCVideoDecoderAdapterTest.*",
