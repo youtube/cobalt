@@ -193,7 +193,6 @@ void StarboardCdm::SetServerCertificate(
 
   uint32_t promise_id = promises_.SavePromise(std::move(promise));
 
-  // Inserted before starting the timer, so that the latencies don't include it.
   auto iter = ticket_to_server_certificate_updated_map_
                   .insert({ticket, {.promise_id = promise_id}})
                   .first;
