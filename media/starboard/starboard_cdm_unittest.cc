@@ -245,6 +245,9 @@ TEST_F(StarboardCdmTest, UpdateSessionSkipsCallAndUmaForUnknownSession) {
 }
 
 TEST_F(StarboardCdmTest, CloseSessionRecordsLatency) {
+  constexpr base::TimeDelta kCallTime = base::Milliseconds(20);
+  fake_api_.set_on_close_session(base::BindLambdaForTesting(
+      [&]() { task_environment_.AdvanceClock(kCallTime); }));
   auto cdm = CreateCdm();
   ASSERT_TRUE(cdm->HasValidSbDrm());
   ASSERT_EQ(CreateSession(*cdm), kSessionId);
@@ -254,6 +257,8 @@ TEST_F(StarboardCdmTest, CloseSessionRecordsLatency) {
                     std::make_unique<MockCdmPromise>(/*expect_success=*/true));
   EXPECT_EQ(fake_api_.close_session_count(), 1);
   histogram_tester_.ExpectTotalCount(kSbDrmCloseSessionHistogram, 1);
+  EXPECT_EQ(histogram_tester_.GetTotalSum(kSbDrmCloseSessionHistogram),
+            kCallTime.InMicroseconds());
 }
 
 TEST_F(StarboardCdmTest, CloseSessionSkipsCallAndUmaForUnknownSession) {

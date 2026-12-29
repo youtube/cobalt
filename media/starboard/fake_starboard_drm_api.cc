@@ -79,6 +79,9 @@ void FakeStarboardDrmApi::CloseSession(SbDrmSystem drm_system,
                                        int session_id_size) {
   CheckLive(drm_system);
   ++close_session_count_;
+  if (on_close_session_) {
+    on_close_session_.Run();
+  }
 }
 
 bool FakeStarboardDrmApi::IsServerCertificateUpdatable(SbDrmSystem drm_system) {
