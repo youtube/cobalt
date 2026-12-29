@@ -1,5 +1,0 @@
-{
-  "failing_tests": [
-    "*VerticalVideoTest.*/*_vp9_*"
-  ]
-}
