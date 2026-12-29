@@ -24,6 +24,7 @@
 #include "starboard/android/shared/video_max_video_input_size.h"
 #include "starboard/android/shared/video_max_video_resolution.h"
 #include "starboard/android/shared/video_surface_view.h"
+#include "starboard/android/shared/video_surface_wait_metrics.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/log.h"
 #include "starboard/common/media.h"
@@ -191,27 +192,6 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
     return kSbPlayerInvalid;
   }
 
-  if (creation_param->output_mode != kSbPlayerOutputModeDecodeToTexture &&
-      // TODO: This is temporary for supporting background media playback.
-      //       Need to be removed with media refactor.
-      //
-      // Now this code is also used to avoid creating multiple punch-out player
-      // as it happens to work as is.  Note that even without the check here,
-      // SbPlayer will properly handle this by reporting error in VideoDecoder,
-      // when it fails to acquire the surface.
-      video_codec != kSbMediaVideoCodecNone) {
-    // Check the availability of the video window. As we only support one main
-    // player, and sub players are in decode to texture mode on Android, a
-    // single video window should be enough.
-    if (!starboard::VideoSurfaceHolder::IsVideoSurfaceAvailable() &&
-        !starboard::GetSurfaceViewForCurrentThread()) {
-      SB_LOG(ERROR) << "Video surface is not available now.";
-      player_error_func(kSbPlayerInvalid, context, kSbPlayerErrorDecode,
-                        "Video surface is not available now");
-      return kSbPlayerInvalid;
-    }
-  }
-
 #if !BUILDFLAG(IS_STARBOARD)
   bool use_exoplayer = starboard::features::FeatureList::IsEnabled(
       starboard::features::kEnableExoPlayer);
@@ -225,6 +205,41 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
         << "ExoPlayer does not support decode-to-texture mode or DRM playback, "
            "defaulting to FilterBasedPlayerWorkerHandler.";
     use_exoplayer = false;
+  }
+
+  if (creation_param->output_mode != kSbPlayerOutputModeDecodeToTexture &&
+      // TODO: This is temporary for supporting background media playback.
+      //       Need to be removed with media refactor.
+      //
+      // Now this code is also used to avoid creating multiple punch-out player
+      // as it happens to work as is.  Note that even without the check here,
+      // SbPlayer will properly handle this by reporting error in VideoDecoder,
+      // when it fails to acquire the surface.
+      video_codec != kSbMediaVideoCodecNone) {
+    // Check the availability of the video window. As we only support one main
+    // player, and sub players are in decode to texture mode on Android, a
+    // single video window should be enough.
+    //
+    // Skipped when kMediaVideoSurfaceWaitTimeoutMs is set: the video decoder
+    // then waits for a transiently unavailable surface, e.g. on resume.
+    // ExoPlayer doesn't wait, so it keeps the check.
+    const bool video_surface_wait_enabled =
+        starboard::GetExperimentalFeaturesForCurrentThread()
+            .Get(starboard::kMediaVideoSurfaceWaitTimeoutMs)
+            .value_or(0) > 0;
+    if ((use_exoplayer || !video_surface_wait_enabled) &&
+        !starboard::VideoSurfaceHolder::IsVideoSurfaceAvailable() &&
+        !starboard::GetSurfaceViewForCurrentThread()) {
+      SB_LOG(ERROR) << "Video surface is not available now.";
+      if (!video_surface_wait_enabled) {
+        starboard::RecordVideoSurfaceWaitOutcome(
+            starboard::VideoSurfaceWaitOutcome::kRejectedWaitDisabled,
+            /*wait_us=*/0);
+      }
+      player_error_func(kSbPlayerInvalid, context, kSbPlayerErrorDecode,
+                        "Video surface is not available now");
+      return kSbPlayerInvalid;
+    }
   }
 
   std::unique_ptr<PlayerWorker::Handler> handler;

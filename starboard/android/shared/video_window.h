@@ -25,6 +25,26 @@ namespace starboard {
 
 class VideoSurfaceHolder {
  public:
+  // Notified when the video surface may have become available to acquire: a
+  // new surface was set, or its holder released it. Called on the thread making
+  // the change (e.g. the Android UI thread or a decoder thread), never while
+  // the video surface is locked, so observers may call
+  // IsVideoSurfaceAvailable(). Observers should only post work, e.g. via
+  // JobOwner::Schedule(), as they are called with the observer list locked.
+  class AvailabilityObserver {
+   public:
+    virtual void OnVideoSurfaceMaybeAvailable() = 0;
+
+   protected:
+    ~AvailabilityObserver() = default;
+  };
+
+  // Adds or removes an observer. An observer must be removed before it is
+  // destroyed, and isn't called anymore once RemoveAvailabilityObserver()
+  // returns.
+  static void AddAvailabilityObserver(AvailabilityObserver* observer);
+  static void RemoveAvailabilityObserver(AvailabilityObserver* observer);
+
   // Return true only if the video surface is available.
   static bool IsVideoSurfaceAvailable();
 

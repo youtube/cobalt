@@ -308,6 +308,18 @@ class MediaCodecVideoDecoder::VideoSurfaceHolderAdapter : public VideoSurface {
   void ShowWithNextFrame() override {
     decoder_->ShowVideoSurfaceWithNextFrame();
   }
+  void AddAvailabilityObserver(
+      VideoSurfaceHolder::AvailabilityObserver* observer) override {
+    VideoSurfaceHolder::AddAvailabilityObserver(observer);
+  }
+  void RemoveAvailabilityObserver(
+      VideoSurfaceHolder::AvailabilityObserver* observer) override {
+    VideoSurfaceHolder::RemoveAvailabilityObserver(observer);
+  }
+  void RecordWaitOutcome(VideoSurfaceWaitOutcome outcome,
+                         int64_t wait_us) override {
+    RecordVideoSurfaceWaitOutcome(outcome, wait_us);
+  }
 
  private:
   MediaCodecVideoDecoder* const decoder_;
@@ -466,6 +478,14 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                        .Get(kMediaVideoCodecCreationRetryDelayMs)
                        .value_or(0)) *
           1'000LL),
+      video_surface_wait_timeout_us_(
+          output_mode_ == kSbPlayerOutputModePunchOut && !surface_view_
+              ? std::max(0,
+                         pipeline_config.experimental_features
+                             .Get(kMediaVideoSurfaceWaitTimeoutMs)
+                             .value_or(0)) *
+                    1'000LL
+              : 0),
       surface_texture_bridge_(
           output_mode_ == kSbPlayerOutputModeDecodeToTexture
               ? std::make_unique<VideoSurfaceTextureBridge>(this)
@@ -542,10 +562,14 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << ToString(apply_transaction_to_frame_on_surface_cleanup_)
                << ", codec_creation_retries=" << max_codec_creation_retries_
                << ", codec_creation_retry_base_delay_ms="
-               << codec_creation_retry_base_delay_us_ / 1'000;
+               << codec_creation_retry_base_delay_us_ / 1'000
+               << ", video_surface_wait_timeout_ms="
+               << video_surface_wait_timeout_us_ / 1'000;
 }
 
 MediaCodecVideoDecoder::~MediaCodecVideoDecoder() {
+  // Stop observing the surface availability before the decoder is gone.
+  MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kWaitCancelled);
   MaybeHideVideoSurfaceOnTeardown();
   TeardownCodec();
 
@@ -992,10 +1016,11 @@ MediaCodecVideoDecoder::InitializeCodec(
 
   auto j_output_surface = PrepareOutputSurface();
   if (!j_output_surface) {
-    // A missing surface or decode target isn't retried.
-    // TODO(b/545652710): Retry when the surface is missing too.
-    return Unexpected(std::move(j_output_surface).error());
+    // A missing decode target isn't retried, while a missing punch-out video
+    // surface is waited for if enabled.
+    return WaitForVideoSurface(j_output_surface.error());
   }
+  MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kAvailableAfterWait);
   auto result = CreateMediaDecoder(video_stream_info, *j_output_surface);
   if (result) {
     codec_creation_retry_attempts_ = 0;
@@ -1031,6 +1056,78 @@ MediaCodecVideoDecoder::InitializeCodec(
     return Unexpected(std::move(result).error());
   }
   return CodecInitStatus::kRetryScheduled;
+}
+
+Result<MediaCodecVideoDecoder::CodecInitStatus>
+MediaCodecVideoDecoder::WaitForVideoSurface(const std::string& error) {
+  SB_CHECK(BelongsToCurrentThread());
+  SB_CHECK(!codec_creation_retry_job_);
+
+  if (video_surface_wait_timeout_us_ == 0) {
+    return Failure(error);
+  }
+  const int64_t now_us = CurrentMonotonicTime();
+  if (!video_surface_wait_start_us_) {
+    SB_LOG(WARNING) << "Video surface is unavailable, waiting for up to "
+                    << video_surface_wait_timeout_us_ / 1'000 << "ms.";
+    video_surface_wait_start_us_ = now_us;
+    video_surface_->AddAvailabilityObserver(this);
+    // The surface may have become available after it failed to be acquired,
+    // but before the observer was added, so check again.
+    OnVideoSurfaceMaybeAvailable();
+  }
+  const int64_t waited_us = now_us - *video_surface_wait_start_us_;
+  if (waited_us >= video_surface_wait_timeout_us_) {
+    MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kWaitTimedOut);
+    return Failure(error + " Gave up waiting for the video surface after " +
+                   std::to_string(waited_us / 1'000) + "ms.");
+  }
+  // ResumeVideoSurfaceWait() normally retries before this job times out the
+  // wait.
+  codec_creation_retry_job_ =
+      Schedule([this] { RetryCodecCreation(); },
+               video_surface_wait_timeout_us_ - waited_us);
+  if (!codec_creation_retry_job_) {
+    // The job queue has stopped.
+    MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kWaitCancelled);
+    return Failure(error);
+  }
+  return CodecInitStatus::kRetryScheduled;
+}
+
+void MediaCodecVideoDecoder::OnVideoSurfaceMaybeAvailable() {
+  // May be called on any thread. The decoder stops observing before it's
+  // destroyed, and ~JobOwner() cancels the job if it hasn't run by then.
+  Schedule([this] { ResumeVideoSurfaceWait(); });
+}
+
+void MediaCodecVideoDecoder::ResumeVideoSurfaceWait() {
+  SB_CHECK(BelongsToCurrentThread());
+  // The wait may have ended, e.g. on Reset(), since this job was posted.
+  if (!video_surface_wait_start_us_) {
+    return;
+  }
+  SB_DCHECK(codec_creation_retry_job_);
+  // Remove the job timing out the wait; WaitForVideoSurface() schedules
+  // another one for the remaining time if the surface is still unavailable.
+  RemoveJobByToken(&codec_creation_retry_job_);
+  ContinueCodecInitialization();
+}
+
+void MediaCodecVideoDecoder::MaybeEndVideoSurfaceWait(
+    VideoSurfaceWaitOutcome outcome) {
+  if (!video_surface_wait_start_us_) {
+    return;
+  }
+  video_surface_->RemoveAvailabilityObserver(this);
+  const int64_t waited_us =
+      CurrentMonotonicTime() - *video_surface_wait_start_us_;
+  video_surface_wait_start_us_.reset();
+  if (outcome == VideoSurfaceWaitOutcome::kAvailableAfterWait) {
+    SB_LOG(INFO) << "Video surface became available after waiting for "
+                 << waited_us / 1'000 << "ms.";
+  }
+  video_surface_->RecordWaitOutcome(outcome, waited_us);
 }
 
 Result<jni_zero::ScopedJavaLocalRef<jobject>>
@@ -1166,10 +1263,11 @@ Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
 
     // Inputs may be pending either because codec initialization is gated on
     // the fps estimate (|needs_fps_to_initialize_codec_|), or because they
-    // arrived while a codec creation retry was pending.
+    // arrived while a codec creation retry or video surface wait was pending.
     if (needs_fps_to_initialize_codec_) {
       SB_DCHECK(!pending_input_buffers_.empty());
-    } else if (max_codec_creation_retries_ == 0) {
+    } else if (max_codec_creation_retries_ == 0 &&
+               video_surface_wait_timeout_us_ == 0) {
       SB_DCHECK(pending_input_buffers_.empty());
     }
     if (!pending_input_buffers_.empty()) {
@@ -1190,14 +1288,26 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
   // This job is running, so the job queue has already removed it; only the
   // token needs to be cleared.
   codec_creation_retry_job_ = JobQueue::JobToken::kUnscheduled;
+  ContinueCodecInitialization();
+}
 
+void MediaCodecVideoDecoder::ContinueCodecInitialization() {
+  SB_CHECK(BelongsToCurrentThread());
+  SB_CHECK(!codec_creation_retry_job_);
+
+  // InitializeCodec() resets the attempts once the codec is created.
+  const int codec_creation_retry_attempts = codec_creation_retry_attempts_;
   auto result = InitializeCodec(stream_info_);
   if (!result) {
-    std::string error_message =
-        "Failed to create MediaCodec after " +
-        std::to_string(codec_creation_retry_attempts_) +
-        (codec_creation_retry_attempts_ == 1 ? " retry: " : " retries: ") +
-        result.error();
+    // Only mention retries if any were scheduled.
+    std::string error_message = result.error();
+    if (codec_creation_retry_attempts_ > 0) {
+      error_message =
+          "Failed to create MediaCodec after " +
+          std::to_string(codec_creation_retry_attempts_) +
+          (codec_creation_retry_attempts_ == 1 ? " retry: " : " retries: ") +
+          error_message;
+    }
     SB_LOG(ERROR) << error_message;
     TeardownCodec();
     pending_input_buffers_.clear();
@@ -1207,7 +1317,9 @@ void MediaCodecVideoDecoder::RetryCodecCreation() {
   if (*result == CodecInitStatus::kRetryScheduled) {
     return;
   }
-  SB_LOG(INFO) << "MediaCodec created successfully after retry.";
+  if (codec_creation_retry_attempts > 0) {
+    SB_LOG(INFO) << "MediaCodec created successfully after retry.";
+  }
   // The end of stream may have been written while the retry was pending.
   if (end_of_stream_written_) {
     media_decoder_->WriteEndOfStream();
@@ -1219,9 +1331,12 @@ void MediaCodecVideoDecoder::CancelPendingCodecCreationRetry() {
   if (!codec_creation_retry_job_) {
     return;
   }
-  SB_LOG(INFO) << "Cancelling pending MediaCodec creation retry.";
+  SB_LOG(INFO) << (video_surface_wait_start_us_
+                       ? "Cancelling pending video surface wait."
+                       : "Cancelling pending MediaCodec creation retry.");
   RemoveJobByToken(&codec_creation_retry_job_);
   codec_creation_retry_attempts_ = 0;
+  MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kWaitCancelled);
   pending_input_buffers_.clear();
   // Release the output surface kept for the retry, so that it's available to
   // other players.
@@ -1631,6 +1746,7 @@ void MediaCodecVideoDecoder::ResetInternal(bool skip_flush) {
   // retry budget.
   codec_creation_retry_job_ = JobQueue::JobToken::kUnscheduled;
   codec_creation_retry_attempts_ = 0;
+  MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome::kWaitCancelled);
 
   // TODO(b/291959069): After flush |media_decoder_|, the output buffers
   // may have invalid frames. Reset |output_format_| to null here to skip max

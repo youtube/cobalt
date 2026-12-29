@@ -20,6 +20,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -54,6 +55,25 @@ jni_zero::ScopedJavaGlobalRef<jobject>& GetGlobalVideoSurface() {
 ANativeWindow* g_native_video_window = nullptr;
 // Global video surface pointer holder.
 VideoSurfaceHolder* g_video_surface_holder = nullptr;
+
+// Guards |GetAvailabilityObservers()|. Separate from GetViewSurfaceMutex(), as
+// observers are notified after the video surface is unlocked.
+SB_ONCE_INITIALIZE_FUNCTION(std::mutex, GetAvailabilityObserverMutex)
+
+std::vector<VideoSurfaceHolder::AvailabilityObserver*>&
+GetAvailabilityObservers() {
+  static NoDestructor<std::vector<VideoSurfaceHolder::AvailabilityObserver*>>
+      instance;
+  return *instance;
+}
+
+// Must not be called with GetViewSurfaceMutex() held.
+void NotifyAvailabilityObservers() {
+  std::lock_guard lock(*GetAvailabilityObserverMutex());
+  for (auto* observer : GetAvailabilityObservers()) {
+    observer->OnVideoSurfaceMaybeAvailable();
+  }
+}
 
 void ClearNativeWindow(void* raw_context) {
   ANativeWindow* native_window = static_cast<ANativeWindow*>(raw_context);
@@ -174,7 +194,7 @@ bool ShouldClearVideoSurfaceOnCallingThread() {
 void JNI_VideoSurfaceView_OnVideoSurfaceChanged(
     JNIEnv* env,
     const JavaParamRef<jobject>& surface) {
-  std::lock_guard lock(*GetViewSurfaceMutex());
+  std::unique_lock lock(*GetViewSurfaceMutex());
   if (g_video_surface_holder) {
     g_video_surface_holder->OnSurfaceDestroyed();
     g_video_surface_holder = NULL;
@@ -187,7 +207,26 @@ void JNI_VideoSurfaceView_OnVideoSurfaceChanged(
   if (surface) {
     GetGlobalVideoSurface().Reset(env, surface);
     g_native_video_window = ANativeWindow_fromSurface(env, surface.obj());
+    lock.unlock();
+    NotifyAvailabilityObservers();
   }
+}
+
+// static
+void VideoSurfaceHolder::AddAvailabilityObserver(
+    AvailabilityObserver* observer) {
+  SB_DCHECK(observer);
+  std::lock_guard lock(*GetAvailabilityObserverMutex());
+  auto& observers = GetAvailabilityObservers();
+  SB_DCHECK(std::ranges::find(observers, observer) == observers.end());
+  observers.push_back(observer);
+}
+
+// static
+void VideoSurfaceHolder::RemoveAvailabilityObserver(
+    AvailabilityObserver* observer) {
+  std::lock_guard lock(*GetAvailabilityObserverMutex());
+  std::erase(GetAvailabilityObservers(), observer);
 }
 
 // static
@@ -214,9 +253,11 @@ VideoSurfaceHolder::AcquireVideoSurface() {
 }
 
 void VideoSurfaceHolder::ReleaseVideoSurface() {
-  std::lock_guard lock(*GetViewSurfaceMutex());
+  std::unique_lock lock(*GetViewSurfaceMutex());
   if (g_video_surface_holder == this) {
     g_video_surface_holder = NULL;
+    lock.unlock();
+    NotifyAvailabilityObservers();
   }
 }
 

@@ -33,6 +33,7 @@
 #include "starboard/android/shared/media_codec_decoder.h"
 #include "starboard/android/shared/video_frame_tracker.h"
 #include "starboard/android/shared/video_surface_texture_bridge.h"
+#include "starboard/android/shared/video_surface_wait_metrics.h"
 #include "starboard/android/shared/video_window.h"
 #include "starboard/common/pass_key.h"
 #include "starboard/common/ref_counted.h"
@@ -82,11 +83,13 @@ inline bool IsAndroidVideoDecoderImprovementEnabled(
   return (decoder_improvements_flags & improvement_flag) != 0;
 }
 
-class MediaCodecVideoDecoder : public VideoDecoder,
-                               public MediaCodecDecoder::Host,
-                               public VideoSurfaceTextureBridge::Host,
-                               private JobQueue::JobOwner,
-                               private VideoSurfaceHolder {
+class MediaCodecVideoDecoder
+    : public VideoDecoder,
+      public MediaCodecDecoder::Host,
+      public VideoSurfaceTextureBridge::Host,
+      private JobQueue::JobOwner,
+      private VideoSurfaceHolder,
+      private VideoSurfaceHolder::AvailabilityObserver {
  public:
   struct StreamConfig {
     VideoStreamInfo video_stream_info;
@@ -132,6 +135,14 @@ class MediaCodecVideoDecoder : public VideoDecoder,
     virtual void Reset() = 0;
     virtual void SetVisible(bool visible) = 0;
     virtual void ShowWithNextFrame() = 0;
+    // Forwarded to VideoSurfaceHolder::Add/RemoveAvailabilityObserver().
+    virtual void AddAvailabilityObserver(
+        VideoSurfaceHolder::AvailabilityObserver* observer) = 0;
+    virtual void RemoveAvailabilityObserver(
+        VideoSurfaceHolder::AvailabilityObserver* observer) = 0;
+    // Forwarded to RecordVideoSurfaceWaitOutcome().
+    virtual void RecordWaitOutcome(VideoSurfaceWaitOutcome outcome,
+                                   int64_t wait_us) = 0;
   };
 
   class Sink;
@@ -194,16 +205,33 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnSurfaceDestroyed() override;
 
  private:
+  // VideoSurfaceHolder::AvailabilityObserver implementation, registered while
+  // waiting for the video surface. Called on any thread; posts
+  // ResumeVideoSurfaceWait().
+  void OnVideoSurfaceMaybeAvailable() override;
+
   // Outcome of a successful InitializeCodec() call.
   enum class CodecInitStatus { kCreated, kRetryScheduled };
 
   // Attempt to initialize the codec: estimates the fps if needed, prepares the
   // output surface and creates the media decoder. A failure to create the
   // MediaCodec itself is retried later while retry budget remains, keeping the
-  // prepared surface, and kRetryScheduled is returned. On failure, the caller
-  // tears the codec down with TeardownCodec().
+  // prepared surface, and kRetryScheduled is returned. A missing punch-out
+  // video surface is waited for until |video_surface_wait_timeout_us_|, also
+  // returning kRetryScheduled. On failure, the caller tears the codec down with
+  // TeardownCodec().
   Result<CodecInitStatus> InitializeCodec(
       const VideoStreamInfo& video_stream_info);
+  // Called when the punch-out video surface can't be acquired. If the surface
+  // wait is enabled and hasn't timed out, keeps waiting for a notification that
+  // the surface may be available, with a timeout job as a backstop.
+  Result<CodecInitStatus> WaitForVideoSurface(const std::string& error);
+  // Retries the codec initialization after a notification that the video
+  // surface may be available, if still waiting for it.
+  void ResumeVideoSurfaceWait();
+  // Ends the current video surface wait with |outcome|, if waiting: stops
+  // observing the surface availability and records the outcome.
+  void MaybeEndVideoSurfaceWait(VideoSurfaceWaitOutcome outcome);
   // Sets up the surface the codec renders to: the Android video surface in
   // punch-out mode, or a decode target in decode-to-texture mode. Reuses the
   // surface prepared by an earlier attempt that hasn't been torn down.
@@ -214,6 +242,10 @@ class MediaCodecVideoDecoder : public VideoDecoder,
       const VideoStreamInfo& video_stream_info,
       const jni_zero::JavaRef<jobject>& j_output_surface);
   void RetryCodecCreation();
+  // Continues a codec initialization that was retried or waited for the video
+  // surface: reports a failure, or forwards a pending end of stream once the
+  // codec is created.
+  void ContinueCodecInitialization();
   // Cancels a pending codec creation retry, if any, releasing the buffered
   // inputs and the output surface kept for it.
   void CancelPendingCodecCreationRetry();
@@ -413,9 +445,18 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // Retries scheduled in the current codec initialization episode; reset on
   // successful codec creation, cancellation, and Reset().
   int codec_creation_retry_attempts_ = 0;
-  // The scheduled codec creation retry job, if any.
+  // The scheduled codec creation retry job, if any. While waiting for the
+  // video surface, it's the job that times out the wait.
   JobQueue::JobToken codec_creation_retry_job_ =
       JobQueue::JobToken::kUnscheduled;
+
+  // From kMediaVideoSurfaceWaitTimeoutMs. 0 unless enabled and in punch-out
+  // mode with the global video surface, i.e. not an AndroidOverlay surface.
+  const int64_t video_surface_wait_timeout_us_;
+  // Monotonic time when the current wait for the video surface started, if a
+  // wait is in progress. The decoder observes the surface availability exactly
+  // while it's set.
+  std::optional<int64_t> video_surface_wait_start_us_;
 
   static NonNullResult<std::unique_ptr<MediaCodecVideoDecoder>> CreateInternal(
       std::unique_ptr<MediaCodec::Factory> media_codec_factory,
