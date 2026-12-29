@@ -121,11 +121,11 @@ class WasmEnv {
 
   bool is_dead() const { return is_dead_; }
 
-  // Reports a guest bug. Logs `message`, DCHECKs, marks the instance dead,
-  // invalidates all WasmEnvPtrs, and posts two tasks: one to shut down and
-  // destroy resources, and one to call OnFault(). Safe to call during an import
-  // or export because it does not invoke engine or resource code synchronously.
-  // No-op if already dead.
+  // Reports a guest bug. Logs `message`, marks the instance dead, invalidates
+  // all WasmEnvPtrs, and posts two tasks: one to shut down and destroy
+  // resources, and one to call OnFault(). The same in every build: the host
+  // keeps running. Safe to call during an import or export because it does not
+  // invoke engine or resource code synchronously. No-op if already dead.
   void Fault(std::string message);
 
   // The message of the fault that ended the instance; empty if the instance

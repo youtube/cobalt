@@ -81,10 +81,9 @@ void WasmEnv::Fault(std::string message) {
   if (is_dead_) {
     return;
   }
+  // A fault is a guest bug, not a broken invariant of the host: no DCHECK.
+  // Every build ends the instance and tells script (OnFault()).
   LOG(ERROR) << "wasm: fault: " << message;
-  // A fault is a guest bug, and the guest is first-party code: builds with
-  // DCHECKs stop here.
-  DCHECK(false);
   is_dead_ = true;
   fault_message_ = std::move(message);
   current_ = nullptr;
