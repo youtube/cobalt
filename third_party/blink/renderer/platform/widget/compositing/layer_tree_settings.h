@@ -27,6 +27,12 @@ PLATFORM_EXPORT size_t
 GetCobaltDefaultGpuMemoryLimitMB(const gfx::Size& screen_size,
                                  float device_scale_factor,
                                  int physical_memory_mb);
+
+// Computes the concurrent async image decode worker count for Cobalt direct
+// tiling given |requested_workers| (0 selects the automatic core-based cap:
+// clamp(cores / 2, 1, kMaxConcurrentCobaltImageDecodes)).
+PLATFORM_EXPORT size_t
+GetCobaltAsyncImageDecodeWorkerCount(int requested_workers, int num_processors);
 #endif  // BUILDFLAG(IS_COBALT)
 
 cc::LayerTreeSettings GenerateLayerTreeSettings(

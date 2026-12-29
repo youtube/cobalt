@@ -50,6 +50,13 @@ class CC_EXPORT AsyncCheckerImagePolicy {
   // indefinitely.
   static constexpr size_t kMaxRecheckersPerImage = 4;
   static constexpr base::TimeDelta kRecheckerCooldown = base::Seconds(1);
+  // Caps how long active animations can pause new async image decode dispatch
+  // so sustained animations never starve checkering indefinitely.
+  static constexpr base::TimeDelta kMaxAsyncDecodePauseDuration =
+      base::Milliseconds(750);
+  // Caps decoded images awaiting invalidation so bursts pause further dispatch
+  // until the queue drains, bounding ScopedDecodeHolder retention.
+  static constexpr size_t kMaxPendingCheckerInvalidations = 8u;
   explicit AsyncCheckerImagePolicy(size_t max_concurrent_image_decodes);
   AsyncCheckerImagePolicy(const AsyncCheckerImagePolicy&) = delete;
   AsyncCheckerImagePolicy& operator=(const AsyncCheckerImagePolicy&) = delete;
@@ -70,7 +77,10 @@ class CC_EXPORT AsyncCheckerImagePolicy {
         tick_clock ? tick_clock : base::DefaultTickClock::GetInstance();
   }
 
-  bool CanScheduleMoreDecodes() const;
+  bool CanScheduleMoreDecodes(size_t pending_invalidation_count) const;
+  void SetAsyncDecodesPaused(bool paused);
+  bool IsAsyncDecodePauseActive() const;
+  base::TimeDelta RemainingAsyncDecodePause() const;
   bool IsDecodeInFlight(PaintImage::Id image_id) const;
   void MarkDecodeStarted(PaintImage::Id image_id, PaintImage image);
   void MarkDecodeFinished(PaintImage::Id image_id);
@@ -101,6 +111,8 @@ class CC_EXPORT AsyncCheckerImagePolicy {
   raw_ptr<const base::TickClock> tick_clock_ =
       base::DefaultTickClock::GetInstance();
   base::TimeTicks oldest_pending_invalidation_time_;
+  bool async_decodes_paused_ = false;
+  base::TimeTicks async_decode_pause_start_;
   base::flat_map<PaintImage::Id, PaintImage> outstanding_image_decodes_;
   base::flat_set<PaintImage::Id> recheckerable_images_;
   base::flat_map<PaintImage::Id, RecheckerRecord> rechecker_history_;

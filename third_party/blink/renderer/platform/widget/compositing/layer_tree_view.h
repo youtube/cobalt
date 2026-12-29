@@ -22,6 +22,12 @@
 #include "ui/gfx/ca_layer_result.h"
 #include "ui/gfx/geometry/rect.h"
 
+#if BUILDFLAG(IS_COBALT)
+namespace base {
+class Thread;
+}  // namespace base
+#endif
+
 namespace cc {
 class AnimationHost;
 class LayerTreeFrameSink;
@@ -150,6 +156,11 @@ class PLATFORM_EXPORT LayerTreeView
   const cc::LayerTreeHost* layer_tree_host() const {
     return layer_tree_host_.get();
   }
+#if BUILDFLAG(IS_COBALT)
+  base::Thread* cobalt_image_worker_thread_for_testing() const {
+    return cobalt_image_worker_thread_.get();
+  }
+#endif
 
  protected:
   friend class RenderViewImplScaleFactorTest;
@@ -175,6 +186,12 @@ class PLATFORM_EXPORT LayerTreeView
   // be destroyed. It is not expected to be used at all after Disconnect()
   // outside of handling/dropping LayerTreeHost client calls.
   raw_ptr<LayerTreeViewDelegate> delegate_;
+#if BUILDFLAG(IS_COBALT)
+  // Declared before `layer_tree_host_` so ~LayerTreeView() tears down the
+  // compositor and posts ImageController::WorkerState deletion onto this
+  // thread before ~Thread() drains and joins it.
+  std::unique_ptr<base::Thread> cobalt_image_worker_thread_;
+#endif
   std::unique_ptr<cc::LayerTreeHost> layer_tree_host_;
 
   enum class FrameSinkState {

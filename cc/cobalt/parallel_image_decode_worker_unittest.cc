@@ -30,6 +30,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
+#include "base/test/test_simple_task_runner.h"
 #include "base/threading/thread_checker.h"
 #include "base/threading/thread_checker_impl.h"
 #include "base/threading/thread_restrictions.h"
@@ -214,6 +215,17 @@ class ParallelImageDecodeWorkerTest : public testing::Test {
   }
 
   void ResetController() { controller_.reset(); }
+  void EnableThreadPoolWorkers(ImageController* target_controller,
+                               size_t max_concurrent_tasks) {
+    target_controller->EnableParallelDecodeWorkers(max_concurrent_tasks);
+    ASSERT_NE(nullptr, target_controller->parallel_worker_for_testing());
+    // Hermetic Cobalt builds disable ThreadPool dispatch by default because
+    // PlatformThread::CanChangeThreadType() returns false. Force it on here so
+    // multi-worker tests exercise base::ThreadPool on all platforms; fallback
+    // behavior is covered separately below.
+    target_controller->parallel_worker_for_testing()
+        ->SetAllowThreadPoolForTesting(true);
+  }
   ImageController* controller() { return controller_.get(); }
   TestableCache* cache() { return &cache_; }
   const DrawImage& image() const { return image_; }
@@ -255,6 +267,12 @@ TEST_F(ParallelImageDecodeWorkerTest,
   cache()->SetTaskToUse(blocking_task);
   base::RunLoop blocking_loop;
   DecodeClient blocking_client;
+  base::RunLoop second_loop;
+  DecodeClient second_client;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&]() {
+    blocking_task->AllowToRun();
+    ResetController();
+  }));
   controller()->QueueImageDecode(
       image(),
       base::BindOnce(&DecodeClient::Callback,
@@ -264,8 +282,6 @@ TEST_F(ParallelImageDecodeWorkerTest,
 
   auto second_task = base::MakeRefCounted<SimpleTask>();
   cache()->SetTaskToUse(second_task);
-  base::RunLoop second_loop;
-  DecodeClient second_client;
   controller()->QueueImageDecode(
       image(),
       base::BindOnce(&DecodeClient::Callback, base::Unretained(&second_client),
@@ -290,8 +306,7 @@ TEST_F(ParallelImageDecodeWorkerTest,
 // decode.
 TEST_F(ParallelImageDecodeWorkerTest,
        ExecutesConcurrentOutOfRasterDecodesAcrossThreadPool) {
-  controller()->EnableParallelDecodeWorkers(4u);
-  ASSERT_NE(nullptr, controller()->parallel_worker_for_testing());
+  ASSERT_NO_FATAL_FAILURE(EnableThreadPoolWorkers(controller(), 4u));
   EXPECT_EQ(4u, controller()
                     ->parallel_worker_for_testing()
                     ->max_concurrent_tasks_for_testing());
@@ -301,6 +316,16 @@ TEST_F(ParallelImageDecodeWorkerTest,
 
   base::RunLoop blocking_loop;
   DecodeClient blocking_client;
+  base::RunLoop fast_loop;
+  int remaining_fast_callbacks = 3;
+  std::array<scoped_refptr<SimpleTask>, 3> fast_tasks;
+  std::array<DecodeClient, 3> fast_clients;
+  std::array<ImageController::ImageDecodeRequestId, 3> fast_ids;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&]() {
+    blocking_task->AllowToRun();
+    ResetController();
+  }));
+
   ImageController::ImageDecodeRequestId blocking_id =
       controller()->QueueImageDecode(
           image(),
@@ -309,8 +334,6 @@ TEST_F(ParallelImageDecodeWorkerTest,
                          blocking_loop.QuitClosure()),
           /*speculative=*/false);
 
-  base::RunLoop fast_loop;
-  int remaining_fast_callbacks = 3;
   auto on_fast_done = base::BindRepeating(
       [](int* remaining, base::RepeatingClosure quit_closure) {
         if (--(*remaining) == 0) {
@@ -319,9 +342,6 @@ TEST_F(ParallelImageDecodeWorkerTest,
       },
       base::Unretained(&remaining_fast_callbacks), fast_loop.QuitClosure());
 
-  std::array<scoped_refptr<SimpleTask>, 3> fast_tasks;
-  std::array<DecodeClient, 3> fast_clients;
-  std::array<ImageController::ImageDecodeRequestId, 3> fast_ids;
   for (size_t i = 0; i < 3; ++i) {
     fast_tasks[i] = base::MakeRefCounted<SimpleTask>(/*is_raster_task=*/false);
     cache()->SetTaskToUse(fast_tasks[i]);
@@ -358,7 +378,7 @@ TEST_F(ParallelImageDecodeWorkerTest,
 // decode cache references, and notifies pending clients.
 TEST_F(ParallelImageDecodeWorkerTest,
        StopsConcurrentWorkerTasksCleanlyWithRunningAndQueuedDecodes) {
-  controller()->EnableParallelDecodeWorkers(4u);
+  ASSERT_NO_FATAL_FAILURE(EnableThreadPoolWorkers(controller(), 4u));
 
   std::array<scoped_refptr<BlockingTask>, 6> tasks;
   std::array<DecodeClient, 6> clients;
@@ -389,7 +409,7 @@ TEST_F(ParallelImageDecodeWorkerTest,
 // previously queued CONTINUE_ON_SHUTDOWN WorkerEntry callbacks still pending.
 TEST_F(ParallelImageDecodeWorkerTest,
        StopsWhileTaskIsRunningAndResumesAfterCacheReattach) {
-  controller()->EnableParallelDecodeWorkers(4u);
+  ASSERT_NO_FATAL_FAILURE(EnableThreadPoolWorkers(controller(), 4u));
 
   auto blocking_task = base::MakeRefCounted<BlockingTask>();
   cache()->SetTaskToUse(blocking_task);
@@ -405,6 +425,10 @@ TEST_F(ParallelImageDecodeWorkerTest,
       base::Unretained(&remaining), resume_loop.QuitClosure());
 
   std::array<DecodeClient, 3> clients;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&]() {
+    blocking_task->AllowToRun();
+    ResetController();
+  }));
   controller()->QueueImageDecode(
       image(),
       base::BindOnce(&DecodeClient::Callback, base::Unretained(&clients[0]),
@@ -465,9 +489,10 @@ TEST_F(ParallelImageDecodeWorkerTest,
 // decode is still executing on a worker thread.
 TEST_F(ParallelImageDecodeWorkerTest,
        StaleCompletionAfterCacheResetDoesNotCompleteResumedRunningTask) {
-  controller()->EnableParallelDecodeWorkers(4u);
+  ASSERT_NO_FATAL_FAILURE(EnableThreadPoolWorkers(controller(), 4u));
 
   auto blocking_task = base::MakeRefCounted<BlockingTask>();
+  scoped_refptr<BlockingTask> resumed_task;
   cache()->SetTaskToUse(blocking_task);
 
   base::RunLoop resume_loop;
@@ -475,6 +500,13 @@ TEST_F(ParallelImageDecodeWorkerTest,
   ImageController::ImageDecodeRequestId callback_id = 0;
   ImageController::ImageDecodeResult callback_result =
       ImageController::ImageDecodeResult::FAILURE;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&]() {
+    blocking_task->AllowToRun();
+    if (resumed_task) {
+      resumed_task->AllowToRun();
+    }
+    ResetController();
+  }));
   ImageController::ImageDecodeRequestId decode_id =
       controller()->QueueImageDecode(
           image(),
@@ -512,7 +544,7 @@ TEST_F(ParallelImageDecodeWorkerTest,
   // orphaned decode ID, wait until the resumed task is actively inside
   // RunOnWorkerThread(), and pump the origin sequence so the stale
   // ImageDecodeCompleted(id) runs concurrently with the resumed task.
-  auto resumed_task = base::MakeRefCounted<BlockingTask>();
+  resumed_task = base::MakeRefCounted<BlockingTask>();
   cache()->SetTaskToUse(resumed_task);
   controller()->SetImageDecodeCache(cache());
   resumed_task->WaitUntilStarted();
@@ -537,13 +569,19 @@ TEST_F(ParallelImageDecodeWorkerTest,
 // only after the shared decode finishes.
 TEST_F(ParallelImageDecodeWorkerTest,
        SharedTileTaskRunsOnceAndCompletesBothRequestsUnderConcurrency4) {
-  controller()->EnableParallelDecodeWorkers(4u);
+  ASSERT_NO_FATAL_FAILURE(EnableThreadPoolWorkers(controller(), 4u));
 
   auto shared_task = base::MakeRefCounted<BlockingTask>();
   cache()->SetTaskToUse(shared_task);
 
   std::vector<ImageController::ImageDecodeRequestId> completion_order;
   base::RunLoop both_done_loop;
+  base::RunLoop fast_loop;
+  DecodeClient fast_client;
+  base::ScopedClosureRunner cleanup(base::BindLambdaForTesting([&]() {
+    shared_task->AllowToRun();
+    ResetController();
+  }));
   auto record_done = [&](ImageController::ImageDecodeRequestId id,
                          ImageController::ImageDecodeResult result) {
     EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, result);
@@ -569,8 +607,6 @@ TEST_F(ParallelImageDecodeWorkerTest,
   // confirming parallel workers are active without dispatching `second_id`.
   auto fast_task = base::MakeRefCounted<SimpleTask>();
   cache()->SetTaskToUse(fast_task);
-  base::RunLoop fast_loop;
-  DecodeClient fast_client;
   controller()->QueueImageDecode(
       image(),
       base::BindOnce(&DecodeClient::Callback, base::Unretained(&fast_client),
@@ -603,7 +639,8 @@ TEST_F(ParallelImageDecodeWorkerTest,
         base::ThreadPool::CreateSequencedTaskRunner(base::TaskTraits()),
         base::DoNothing());
     local_controller->SetImageDecodeCache(&local_cache);
-    local_controller->EnableParallelDecodeWorkers(4u);
+    ASSERT_NO_FATAL_FAILURE(
+        EnableThreadPoolWorkers(local_controller.get(), 4u));
 
     std::array<scoped_refptr<SimpleTask>, 8> tasks;
     for (size_t i = 0; i < tasks.size(); ++i) {
@@ -619,6 +656,84 @@ TEST_F(ParallelImageDecodeWorkerTest,
     CCTestSuite::RunUntilIdle();
     EXPECT_EQ(0, local_cache.number_of_refs());
   }
+}
+
+// Verifies the user experience on hermetic builds where ThreadPool cannot
+// lower worker priority to kBackground (leaving ThreadPool workers at
+// foreground priority): even when max_concurrent_tasks > 1,
+// ParallelImageDecodeWorker routes decodes to the dedicated low-priority
+// fallback runner and processes only one image per posted task so async
+// decode pauses take effect between images without draining the whole queue.
+TEST_F(ParallelImageDecodeWorkerTest,
+       FallsBackToSingleImageTasksOnFallbackRunnerWhenThreadPoolDisallowed) {
+  auto fallback_runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  TestableCache local_cache;
+  auto local_controller = std::make_unique<ImageController>(
+      base::SequencedTaskRunner::GetCurrentDefault(), fallback_runner,
+      base::DoNothing());
+  local_controller->SetImageDecodeCache(&local_cache);
+  local_controller->EnableParallelDecodeWorkers(2u);
+  ASSERT_NE(nullptr, local_controller->parallel_worker_for_testing());
+  local_controller->parallel_worker_for_testing()->SetAllowThreadPoolForTesting(
+      false);
+
+  auto first_task = base::MakeRefCounted<SimpleTask>();
+  auto second_task = base::MakeRefCounted<SimpleTask>();
+  DecodeClient first_client;
+  DecodeClient second_client;
+  base::RunLoop first_loop;
+  base::RunLoop second_loop;
+
+  local_cache.SetTaskToUse(first_task);
+  ImageController::ImageDecodeRequestId first_id =
+      local_controller->QueueImageDecode(
+          image(),
+          base::BindOnce(&DecodeClient::Callback,
+                         base::Unretained(&first_client),
+                         first_loop.QuitClosure()),
+          /*speculative=*/false);
+
+  local_cache.SetTaskToUse(second_task);
+  ImageController::ImageDecodeRequestId second_id =
+      local_controller->QueueImageDecode(
+          image(),
+          base::BindOnce(&DecodeClient::Callback,
+                         base::Unretained(&second_client),
+                         second_loop.QuitClosure()),
+          /*speculative=*/false);
+
+  // Dispatch must target fallback_runner (not base::ThreadPool) with one
+  // queued task for the single-worker fallback path.
+  CCTestSuite::RunUntilIdle();
+  EXPECT_EQ(1u, fallback_runner->NumPendingTasks());
+  EXPECT_FALSE(first_task->has_run());
+  EXPECT_FALSE(second_task->has_run());
+
+  // Running one fallback task must execute only the first image (not drain the
+  // entire queue in an unbounded loop).
+  fallback_runner->RunPendingTasks();
+  EXPECT_TRUE(first_task->has_run());
+  EXPECT_FALSE(second_task->has_run());
+  EXPECT_EQ(0u, fallback_runner->NumPendingTasks());
+
+  // Completing the first decode on the origin sequence schedules the next
+  // single-image task onto fallback_runner.
+  RunOrTimeout(&first_loop);
+  EXPECT_EQ(first_id, first_client.id());
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS, first_client.result());
+  EXPECT_EQ(1u, fallback_runner->NumPendingTasks());
+  EXPECT_FALSE(second_task->has_run());
+
+  fallback_runner->RunPendingTasks();
+  EXPECT_TRUE(second_task->has_run());
+  RunOrTimeout(&second_loop);
+  EXPECT_EQ(second_id, second_client.id());
+  EXPECT_EQ(ImageController::ImageDecodeResult::SUCCESS,
+            second_client.result());
+
+  local_controller->SetImageDecodeCache(nullptr);
+  local_controller.reset();
+  EXPECT_EQ(0, local_cache.number_of_refs());
 }
 
 }  // namespace
